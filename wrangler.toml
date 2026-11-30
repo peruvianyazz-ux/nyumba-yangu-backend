@@ -9,8 +9,8 @@ binding = "ASSETS"
 
 [[d1_databases]]
 binding = "DB"
-database_name = "maze_db"
-database_id = "REPLACE_WITH_YOUR_CLOUDFLARE_D1_DATABASE_ID"
+database_name = "maze-db"
+database_id = "05123ace-cc87-4b64-864a-cb6286bdc55b"
 
 [vars]
 APP_NAME = "Maze® — Nyumba Yangu"
