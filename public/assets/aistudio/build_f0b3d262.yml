@@ -1,0 +1,166 @@
+name: Build Device Apps
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Build version (x.y.z)"
+        required: true
+        default: "1.0.2"
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+      - name: Install Flet and fpdf2
+        run: pip install "flet[all]==1.0.1" "fpdf2>=2.8.0"
+      - name: Prepare device/build_src
+        run: python device/copy_shared.py
+      - name: Patch jni dependency override
+        shell: bash
+        run: |
+          python -c 'from pathlib import Path; f = Path("device/build_src/pyproject.toml"); txt = f.read_text(encoding="utf-8") if f.exists() else ""; f.write_text(txt + "\n[tool.flet.flutter.pubspec.dependency_overrides]\njni = \"^1.1.0\"\n", encoding="utf-8")'
+      - name: Accept Android Licenses
+        run: yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
+      - name: Build APK
+        working-directory: device/build_src
+        run: |
+          flet build apk --yes \
+            --project "maze" \
+            --product "Maze" \
+            --build-version "${{ inputs.version }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: device/build_src/build/apk/*.apk
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Flet and fpdf2
+        run: pip install "flet[all]==1.0.1" "fpdf2>=2.8.0"
+      - name: Prepare device/build_src
+        run: python device/copy_shared.py
+      - name: Patch jni dependency override
+        shell: bash
+        run: |
+          python -c 'from pathlib import Path; f = Path("device/build_src/pyproject.toml"); txt = f.read_text(encoding="utf-8") if f.exists() else ""; f.write_text(txt + "\n[tool.flet.flutter.pubspec.dependency_overrides]\njni = \"^1.1.0\"\n", encoding="utf-8")'
+      - name: Build Windows
+        shell: cmd
+        env:
+          PYTHONUTF8: "1"
+          PYTHONIOENCODING: "utf-8"
+        working-directory: device/build_src
+        run: echo y | flet build windows --yes --project "maze" --product "Maze" --build-version "${{ inputs.version }}"
+      - name: Build Inno Setup Installer (Maze-Setup.exe)
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe not found" }
+
+          $winRoot = (Resolve-Path "device/build_src/build/windows").Path
+          $exe = Get-ChildItem -Path $winRoot -Filter "*.exe" -File | Select-Object -First 1
+          if (-not $exe) {
+            $exe = Get-ChildItem -Path $winRoot -Filter "*.exe" -Recurse -File |
+              Where-Object { $_.Name -notlike "vc_redist*" -and $_.Name -notlike "unins*" } |
+              Select-Object -First 1
+          }
+          if (-not $exe) { throw "Built Windows .exe not found under $winRoot" }
+
+          $srcDir = $exe.Directory.FullName
+          $exeName = $exe.Name
+          $outDir = (New-Item -ItemType Directory -Force -Path "device/installer_out").FullName
+          $iconFile = (Resolve-Path "assets/icons/app.ico").Path
+          $issPath = Join-Path $env:RUNNER_TEMP "maze_installer.iss"
+
+          $iss = @"
+          [Setup]
+          AppId={{A7C9E4F2-8B13-4D6A-9E21-5F4C8A1B3D90}
+          AppName=Maze
+          AppVersion=${{ inputs.version }}
+          AppVerName=Maze ${{ inputs.version }}
+          AppPublisher=Maze Technologies Limited
+          DefaultDirName={localappdata}\Maze
+          DefaultGroupName=Maze
+          PrivilegesRequired=lowest
+          OutputDir=$outDir
+          OutputBaseFilename=Maze-Setup
+          SetupIconFile=$iconFile
+          UninstallDisplayIcon={app}\$exeName
+          Compression=lzma2
+          SolidCompression=yes
+          CloseApplications=yes
+          RestartApplications=yes
+
+          [Tasks]
+          Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional icons:"
+
+          [InstallDelete]
+          Type: filesandordirs; Name: "{app}\*"
+
+          [Files]
+          Source: "$srcDir\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+          [Icons]
+          Name: "{group}\Maze"; Filename: "{app}\$exeName"
+          Name: "{group}\Uninstall Maze"; Filename: "{uninstallexe}"
+          Name: "{autodesktop}\Maze"; Filename: "{app}\$exeName"; Tasks: desktopicon
+          "@
+
+          $issLines = ($iss -split "`r?`n") | ForEach-Object { $_.TrimStart() }
+          Set-Content -Path $issPath -Value ($issLines -join "`r`n") -Encoding UTF8
+          & $iscc $issPath
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: device/installer_out/Maze-Setup.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-build
+          path: device/build_src/build/windows/
+
+  publish-release:
+    needs: [build-android, build-windows]
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+    steps:
+      - uses: actions/download-artifact@v4
+        if: env.RELEASE_TOKEN != ''
+        with:
+          path: artifacts
+      - name: Prepare release assets
+        if: env.RELEASE_TOKEN != ''
+        shell: bash
+        run: |
+          mkdir -p release_assets
+          APK=$(find artifacts/android-apk -name "*.apk" | head -n 1)
+          cp "$APK" release_assets/Maze-latest.apk
+          cp artifacts/windows-installer/Maze-Setup.exe release_assets/Maze-Setup.exe
+      - name: Publish to maze-releases
+        if: env.RELEASE_TOKEN != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          repository: peruvianyazz-ux/maze-releases
+          token: ${{ secrets.RELEASE_TOKEN }}
+          tag_name: v${{ inputs.version }}
+          name: Maze v${{ inputs.version }}
+          files: |
+            release_assets/Maze-latest.apk
+            release_assets/Maze-Setup.exe

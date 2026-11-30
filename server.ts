@@ -1,0 +1,1090 @@
+import 'dotenv/config';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
+import { LISTS, SEP, stripStaticProducts } from './src/shared/syncCore.ts';
+import type { SyncChange } from './src/shared/types.ts';
+import {
+  ApiError,
+  decodePayload,
+  encodePayload,
+  HouseholdStore,
+  IP_LOGIN_LIMIT,
+  rateDigest,
+  SIGNUP_IP_LIMIT,
+  StorageError,
+  type StoredUserRecord,
+  USER_LOGIN_LIMIT,
+  WRONG_LOGIN,
+} from './server/storage.ts';
+
+const MAX_USERNAME_LEN = 64;
+const MAX_PASSWORD_LEN = 200;
+const MAX_CHANGES = 5000;
+const SESSION_COOKIE = 'maze_session';
+
+const VALID_KINDS = new Set([
+  'products',
+  'purchases',
+  'subscriptions',
+  'plans',
+  'shopping_items',
+  'trips',
+  'habits',
+  'custom_categories',
+  'custom_cadences',
+  'habit_day',
+  'month_field',
+]);
+
+let cachedStore: HouseholdStore | null = null;
+function getStore(): HouseholdStore {
+  if (!cachedStore) {
+    cachedStore = HouseholdStore.create();
+  }
+  return cachedStore;
+}
+
+function clientIp(req: Request): string {
+  const realIp = req.header('x-real-ip');
+  const fwd = req.header('x-forwarded-for');
+  if (realIp) return realIp.trim();
+  if (fwd) return fwd.split(',')[0].trim();
+  return req.ip || 'unknown';
+}
+
+function deviceLabelFromReq(req: Request): string {
+  const ua = (req.header('user-agent') || '').toLowerCase();
+  if (ua.includes('android')) return 'Android App / Mobile';
+  if (ua.includes('windows')) return 'Windows Desktop / Browser';
+  if (ua.includes('iphone') || ua.includes('ipad')) return 'iPhone / iPad Safari';
+  if (ua.includes('macintosh')) return 'Mac Browser';
+  if (ua.includes('linux')) return 'Linux Browser';
+  return 'Maze Web Session';
+}
+
+function parseCookies(req: Request): Record<string, string> {
+  const header = req.headers.cookie || '';
+  const out: Record<string, string> = {};
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    try {
+      out[k] = decodeURIComponent(v);
+    } catch {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+function isHttpsRequest(req: Request): boolean {
+  return req.secure || req.header('x-forwarded-proto') === 'https';
+}
+
+function setSessionCookie(req: Request, res: Response, token: string, persistent: boolean): void {
+  const https = isHttpsRequest(req);
+  const attrs = [`${SESSION_COOKIE}=${encodeURIComponent(token)}`, 'Path=/', 'HttpOnly'];
+  if (persistent) {
+    attrs.push('Max-Age=2592000');
+  }
+  if (https) {
+    attrs.push('SameSite=None', 'Secure', 'Partitioned');
+  } else {
+    attrs.push('SameSite=Lax');
+  }
+  res.setHeader('Set-Cookie', attrs.join('; '));
+}
+
+function clearSessionCookie(req: Request, res: Response): void {
+  const https = isHttpsRequest(req);
+  const attrs = [`${SESSION_COOKIE}=`, 'Path=/', 'HttpOnly', 'Max-Age=0'];
+  if (https) {
+    attrs.push('SameSite=None', 'Secure', 'Partitioned');
+  } else {
+    attrs.push('SameSite=Lax');
+  }
+  res.setHeader('Set-Cookie', attrs.join('; '));
+}
+
+function extractToken(req: Request): { token: string | null; viaCookie: boolean } {
+  const auth = req.header('authorization') || '';
+  const space = auth.indexOf(' ');
+  if (space > 0) {
+    const scheme = auth.slice(0, space).toLowerCase();
+    const val = auth.slice(space + 1).trim();
+    if (scheme === 'bearer' && val) {
+      return { token: val, viaCookie: false };
+    }
+  }
+  const cookies = parseCookies(req);
+  if (cookies[SESSION_COOKIE]) {
+    return { token: cookies[SESSION_COOKIE], viaCookie: true };
+  }
+  return { token: null, viaCookie: false };
+}
+
+function assertCsrfIfCookie(req: Request, viaCookie: boolean): void {
+  if (!viaCookie || req.method === 'GET' || req.method === 'HEAD') return;
+  if (req.header('x-requested-with')) return;
+  const origin = req.header('origin');
+  const host = req.header('x-forwarded-host') || req.header('host');
+  if (origin && host) {
+    try {
+      const originHost = new URL(origin).host;
+      if (originHost === host) return;
+    } catch {
+      // fall through
+    }
+  }
+  throw new ApiError(403, 'Cross-site request blocked');
+}
+
+function requireText(body: Record<string, unknown>, field: string, maxLen = 254): string {
+  const val = body[field];
+  if (typeof val !== 'string' || val.trim().length < 1 || val.trim().length > maxLen) {
+    throw new ApiError(400, `Missing or invalid ${field}`);
+  }
+  return val;
+}
+
+function requireCredentials(body: Record<string, unknown>): { username: string; password: string } {
+  const username = body.username;
+  const password = body.password;
+  if (
+    typeof username !== 'string' ||
+    typeof password !== 'string' ||
+    username.trim().length < 1 ||
+    username.trim().length > MAX_USERNAME_LEN ||
+    password.length < 1 ||
+    password.length > MAX_PASSWORD_LEN
+  ) {
+    throw new ApiError(400, 'Enter a username and password');
+  }
+  return { username, password };
+}
+
+function requireThreadArg(body: Record<string, unknown>): string | null {
+  const thread = body.thread;
+  if (thread === undefined || thread === null) return null;
+  if (typeof thread !== 'string' || thread.length > 64) {
+    throw new ApiError(400, 'Invalid conversation');
+  }
+  return thread;
+}
+
+function validateSyncChange(change: unknown): SyncChange {
+  if (!change || typeof change !== 'object' || Array.isArray(change)) {
+    throw new ApiError(400, 'Invalid change');
+  }
+  const rec = change as Record<string, unknown>;
+  const keys = Object.keys(rec);
+  if (keys.length !== 4 || !('kind' in rec && 'key' in rec && 'base' in rec && 'new' in rec)) {
+    throw new ApiError(400, 'Invalid change');
+  }
+  const kind = rec.kind;
+  const key = rec.key;
+  const nextVal = rec.new;
+  if (typeof kind !== 'string' || !VALID_KINDS.has(kind) || typeof key !== 'string') {
+    throw new ApiError(400, 'Invalid change');
+  }
+  if (nextVal !== null && nextVal !== undefined) {
+    if (kind in LISTS) {
+      const idField = LISTS[kind as keyof typeof LISTS];
+      if (!nextVal || typeof nextVal !== 'object' || Array.isArray(nextVal)) {
+        throw new ApiError(400, 'Invalid change');
+      }
+      const val = (nextVal as Record<string, unknown>)[idField];
+      if (typeof val !== 'string' || (kind === 'products' ? val.toLowerCase() : val) !== key) {
+        throw new ApiError(400, 'Invalid change');
+      }
+    } else if (kind === 'habits' || kind === 'custom_categories' || kind === 'custom_cadences') {
+      if (nextVal !== key) throw new ApiError(400, 'Invalid change');
+    } else if (kind === 'habit_day') {
+      const parts = key.split(SEP);
+      if (nextVal !== true || parts.length !== 3 || !/^\d+$/.test(parts[2])) {
+        throw new ApiError(400, 'Invalid change');
+      }
+    } else {
+      const parts = key.split(SEP);
+      if (parts.length !== 2 || parts[1] === 'habit_days') {
+        throw new ApiError(400, 'Invalid change');
+      }
+    }
+  }
+  return {
+    kind: kind as SyncChange['kind'],
+    key,
+    base: rec.base,
+    new: rec.new,
+  };
+}
+
+function wrap(
+  fn: (req: Request, res: Response) => Promise<void>
+): (req: Request, res: Response, next: NextFunction) => void {
+  return (req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    Promise.resolve(fn(req, res)).catch((err) => {
+      if (err instanceof ApiError) {
+        if (err.retry_after) {
+          res.setHeader('Retry-After', String(err.retry_after));
+        }
+        const payload: Record<string, unknown> = { error: err.message };
+        if (err.code) payload.code = err.code;
+        if (err.retry_after) payload.retry_after = err.retry_after;
+        res.status(err.status).json(payload);
+        return;
+      }
+      if (err instanceof StorageError) {
+        console.warn('[storage]', err.message);
+        res.status(503).json({ error: 'Online storage is unavailable. Please try again.' });
+        return;
+      }
+      console.error('[api]', err);
+      if (res.headersSent) {
+        next(err);
+        return;
+      }
+      res.status(500).json({ error: 'Something went wrong. Please try again.' });
+    });
+  };
+}
+
+async function gateRateLimit(req: Request, store: HouseholdStore, identifier: string) {
+  const userKey = `u:${rateDigest(identifier.trim().toLowerCase())}`;
+  const ipKey = `i:${rateDigest(clientIp(req))}`;
+  const wait = await store.checkRateLimit([
+    [userKey, USER_LOGIN_LIMIT],
+    [ipKey, IP_LOGIN_LIMIT],
+  ]);
+  if (wait > 0) {
+    throw new ApiError(
+      429,
+      `Too many wrong attempts. Try again in about ${Math.floor(wait / 60) + 1} min.`,
+      undefined,
+      wait
+    );
+  }
+  return { userKey, ipKey };
+}
+
+async function checkedUser(req: Request, store: HouseholdStore, body: Record<string, unknown>) {
+  const { username, password } = requireCredentials(body);
+  const { userKey, ipKey } = await gateRateLimit(req, store, username);
+  const { user, error } = await store.verifyCredentials(username, password, true);
+  if (!user) {
+    if (error === WRONG_LOGIN) {
+      await store.recordFailures([userKey, ipKey]);
+    }
+    throw new ApiError(401, error || WRONG_LOGIN);
+  }
+  await store.clearFailure(userKey);
+  return user;
+}
+
+async function requireSession(
+  req: Request
+): Promise<{ store: HouseholdStore; user: StoredUserRecord; token: string; body: Record<string, unknown> }> {
+  const { token, viaCookie } = extractToken(req);
+  if (!token) {
+    throw new ApiError(401, 'Please sign in again');
+  }
+  assertCsrfIfCookie(req, viaCookie);
+  const store = getStore();
+  const user = await store.userForToken(token);
+  if (!user || user.pending || user.approved === false) {
+    throw new ApiError(401, 'Please sign in again');
+  }
+  const body =
+    req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+      ? (req.body as Record<string, unknown>)
+      : {};
+  return { store, user, token, body };
+}
+
+const app = express();
+app.set('trust proxy', 1);
+app.use(express.json({ limit: '4mb' }));
+
+// ---------- Health & Session Restoration ----------
+app.get(
+  '/api/ping',
+  wrap(async (_req, res) => {
+    res.json({ ok: true });
+  })
+);
+
+app.get(
+  '/api/session',
+  wrap(async (req, res) => {
+    const { token } = extractToken(req);
+    if (!token) {
+      res.status(401).json({ error: 'Not signed in' });
+      return;
+    }
+    const store = getStore();
+    const user = await store.userForToken(token);
+    if (!user || user.pending || user.approved === false) {
+      clearSessionCookie(req, res);
+      res.status(401).json({ error: 'Please sign in again' });
+      return;
+    }
+    res.json({
+      token,
+      username: user.username,
+      uid: user.uid,
+      admin: Boolean(user.admin),
+      role: user.role || (user.admin ? 'admin' : 'consumer'),
+      email: user.email,
+      msg_visible: Boolean(user.msg_visible),
+      vendor_profile: user.vendor_profile || null,
+    });
+  })
+);
+
+// ---------- Authentication, Signup, Recovery & Sessions ----------
+app.post(
+  '/api/sign-in',
+  wrap(async (req, res) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const { username, password } = requireCredentials(body);
+    const store = getStore();
+    const { userKey, ipKey } = await gateRateLimit(req, store, username);
+    try {
+      const result = await store.signIn(username, password, deviceLabelFromReq(req));
+      await store.clearFailure(userKey);
+      if (body.web_cookie !== false) {
+        setSessionCookie(req, res, result.token, body.remember !== false);
+      }
+      res.json(result);
+    } catch (err) {
+      if (err instanceof ApiError && err.message === WRONG_LOGIN) {
+        await store.recordFailures([userKey, ipKey]);
+      }
+      throw err;
+    }
+  })
+);
+
+app.post(
+  '/api/signup',
+  wrap(async (req, res) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    if (body.accepted_terms === false) {
+      throw new ApiError(400, 'Please accept the Terms of Service and Privacy Policy');
+    }
+    const username = requireText(body, 'username', MAX_USERNAME_LEN);
+    const email = requireText(body, 'email', 254);
+    const password = requireText(body, 'password', MAX_PASSWORD_LEN);
+    const role = body.role === 'vendor' ? 'vendor' : 'consumer';
+    const store = getStore();
+    const ipKey = `s:${rateDigest(clientIp(req))}`;
+    const wait = await store.checkRateLimit([[ipKey, SIGNUP_IP_LIMIT]]);
+    if (wait > 0) {
+      throw new ApiError(
+        429,
+        `Too many sign-up attempts. Try again in about ${Math.floor(wait / 60) + 1} min.`,
+        undefined,
+        wait
+      );
+    }
+    await store.recordFailures([ipKey]);
+    res.json(await store.startSignup(username, email, password, role, body.vendor_profile));
+  })
+);
+
+app.post(
+  '/api/set-email',
+  wrap(async (req, res) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const store = getStore();
+    const user = await checkedUser(req, store, body);
+    const email = requireText(body, 'email', 254);
+    res.json(await store.setEmailForExistingUser(user, email));
+  })
+);
+
+app.post(
+  '/api/resend-code',
+  wrap(async (req, res) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const store = getStore();
+    const user = await checkedUser(req, store, body);
+    res.json(await store.resendVerificationCode(user));
+  })
+);
+
+app.post(
+  '/api/verify-email',
+  wrap(async (req, res) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const store = getStore();
+    const user = await checkedUser(req, store, body);
+    const code = requireText(body, 'code', 20);
+    const result = await store.confirmEmailCode(user, code, deviceLabelFromReq(req));
+    if (body.web_cookie !== false) {
+      setSessionCookie(req, res, result.token, body.remember !== false);
+    }
+    res.json(result);
+  })
+);
+
+app.post(
+  '/api/forgot-password/start',
+  wrap(async (req, res) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const identifier = requireText(body, 'identifier', 254);
+    const store = getStore();
+    const ipKey = `rp:${rateDigest(clientIp(req))}`;
+    const wait = await store.checkRateLimit([[ipKey, SIGNUP_IP_LIMIT]]);
+    if (wait > 0) {
+      throw new ApiError(
+        429,
+        `Too many reset attempts. Try again in about ${Math.floor(wait / 60) + 1} min.`,
+        undefined,
+        wait
+      );
+    }
+    await store.recordFailures([ipKey]);
+    res.json(await store.startPasswordReset(identifier));
+  })
+);
+
+app.post(
+  '/api/forgot-password/confirm',
+  wrap(async (req, res) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const identifier = requireText(body, 'identifier', 254);
+    const code = requireText(body, 'code', 20);
+    const newPassword = requireText(body, 'new_password', MAX_PASSWORD_LEN);
+    const store = getStore();
+    res.json(await store.confirmPasswordReset(identifier, code, newPassword));
+  })
+);
+
+app.post(
+  '/api/change-password',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    const currentPassword = requireText(body, 'current_password', MAX_PASSWORD_LEN);
+    const newPassword = requireText(body, 'new_password', MAX_PASSWORD_LEN);
+    const newToken = await store.changePassword(
+      user,
+      currentPassword,
+      newPassword,
+      deviceLabelFromReq(req)
+    );
+    if (parseCookies(req)[SESSION_COOKIE] || body.web_cookie) {
+      setSessionCookie(req, res, newToken, true);
+    }
+    res.json({ ok: true, token: newToken });
+  })
+);
+
+app.post(
+  '/api/username',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    const nextName = requireText(body, 'new_username', 64);
+    const username = await store.renameUsername(user, nextName);
+    res.json({ username });
+  })
+);
+
+app.post(
+  '/api/profile/settings',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json(
+      await store.updateProfileSettings(user, {
+        msg_visible: typeof body.msg_visible === 'boolean' ? body.msg_visible : undefined,
+        vendor_profile: 'vendor_profile' in body ? body.vendor_profile : undefined,
+        enable_vendor: typeof body.enable_vendor === 'boolean' ? body.enable_vendor : undefined,
+      })
+    );
+  })
+);
+
+app.get(
+  '/api/sessions',
+  wrap(async (req, res) => {
+    const { store, user, token } = await requireSession(req);
+    res.json({ sessions: await store.listActiveSessions(user, token) });
+  })
+);
+
+app.post(
+  '/api/sessions/revoke',
+  wrap(async (req, res) => {
+    const { store, user, token, body } = await requireSession(req);
+    const sessionId = requireText(body, 'id', 64);
+    await store.revokeSessionById(user, sessionId, token);
+    res.json({ ok: true, sessions: await store.listActiveSessions(user, token) });
+  })
+);
+
+app.post(
+  '/api/account/delete',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    const password = body.password;
+    if (typeof password !== 'string' || !password) {
+      throw new ApiError(400, 'Enter your current password to confirm account deletion');
+    }
+    await store.deleteOwnAccount(user.username, password);
+    clearSessionCookie(req, res);
+    res.json({ ok: true });
+  })
+);
+
+app.post(
+  '/api/sign-out',
+  wrap(async (req, res) => {
+    const { token, viaCookie } = extractToken(req);
+    assertCsrfIfCookie(req, viaCookie);
+    if (token) {
+      const store = getStore();
+      await store.revokeToken(token);
+    }
+    clearSessionCookie(req, res);
+    res.json({ ok: true });
+  })
+);
+
+// ---------- Offline-First Household Sync ----------
+app.post(
+  '/api/sync',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    let rawChanges: unknown;
+    if (typeof body.changes_z === 'string') {
+      rawChanges = decodePayload(body.changes_z);
+    } else if ('changes' in body) {
+      rawChanges = body.changes;
+    } else {
+      throw new ApiError(400, 'Missing list of changes');
+    }
+    if (!Array.isArray(rawChanges) || rawChanges.length > MAX_CHANGES) {
+      throw new ApiError(400, 'Invalid list of changes');
+    }
+
+    const clientRev = body.rev;
+    const clientPolTs = body.policies_updated;
+    if (rawChanges.length === 0 && typeof clientRev === 'number' && Number.isInteger(clientRev)) {
+      const meta = await store.syncMeta(user.uid);
+      if (meta.rev === clientRev) {
+        const reply: Record<string, unknown> = { changed: false, rev: meta.rev };
+        if (clientPolTs !== undefined && clientPolTs !== null && meta.policies.updated !== clientPolTs) {
+          if (body.compressed) {
+            reply.policies_z = encodePayload(meta.policies, true);
+          } else {
+            reply.policies = meta.policies;
+          }
+        }
+        res.json(reply);
+        return;
+      }
+    }
+
+    const validated = rawChanges.map(validateSyncChange);
+    const merged = await store.syncChanges(user.uid, validated);
+    const policies = await store.getPolicies();
+
+    if (body.compressed) {
+      const compact = stripStaticProducts(merged.data);
+      res.json({
+        changed: true,
+        rev: merged.rev,
+        data_z: encodePayload(compact, true),
+        policies_z: encodePayload(policies, true),
+        conflicts: merged.conflicts,
+      });
+      return;
+    }
+    res.json({
+      changed: true,
+      rev: merged.rev,
+      data: merged.data,
+      policies,
+      conflicts: merged.conflicts,
+    });
+  })
+);
+
+// ---------- Community Market Prices, Vendor Feed & Sponsored Ads ----------
+function formatMarketReply(
+  feed: Awaited<ReturnType<HouseholdStore['marketFeed']>>,
+  compressed: boolean
+) {
+  if (!feed.changed) return feed;
+  if (compressed) {
+    return {
+      changed: true,
+      rev: feed.rev,
+      prices_z: encodePayload({ entries: feed.prices }, true),
+      ads_z: encodePayload({ ads: feed.ads }, true),
+    };
+  }
+  return feed;
+}
+
+app.get(
+  '/api/market/prices',
+  wrap(async (req, res) => {
+    const { store, user } = await requireSession(req);
+    const revQ = req.query.rev;
+    const clientRev = typeof revQ === 'string' && /^\d+$/.test(revQ) ? Number.parseInt(revQ, 10) : null;
+    const compressed = req.query.compressed === '1' || req.query.compressed === 'true';
+    const feed = await store.marketFeed(user, clientRev, false);
+    res.json(formatMarketReply(feed, compressed));
+  })
+);
+
+app.post(
+  '/api/market/prices',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    if (body.action === 'delete') {
+      const result = await store.deleteMarketPrice(
+        user,
+        String(body.id || ''),
+        typeof body.reason === 'string' ? body.reason : undefined
+      );
+      res.json({ ok: true, ...result });
+      return;
+    }
+    if (body.action === 'fetch' || (!('product' in body) && 'rev' in body)) {
+      const clientRev =
+        typeof body.rev === 'number' && Number.isInteger(body.rev) ? body.rev : null;
+      const feed = await store.marketFeed(user, clientRev, false);
+      res.json(formatMarketReply(feed, Boolean(body.compressed)));
+      return;
+    }
+    const result = await store.shareMarketPrice(user, body);
+    res.json({ ok: true, ...result });
+  })
+);
+
+app.post(
+  '/api/market/prices/delete',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    const id = requireText(body, 'id', 64);
+    const reason = typeof body.reason === 'string' ? body.reason : undefined;
+    const result = await store.deleteMarketPrice(user, id, reason);
+    res.json({ ok: true, ...result });
+  })
+);
+
+app.delete(
+  '/api/market/prices/:id',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    const id = String(req.params.id || '');
+    const reason = typeof body.reason === 'string' ? body.reason : undefined;
+    const result = await store.deleteMarketPrice(user, id, reason);
+    res.json({ ok: true, ...result });
+  })
+);
+
+app.get(
+  '/api/market/vendors',
+  wrap(async (req, res) => {
+    const { store } = await requireSession(req);
+    const revQ = req.query.rev;
+    const clientRev = typeof revQ === 'string' && /^\d+$/.test(revQ) ? Number.parseInt(revQ, 10) : null;
+    const compressed = req.query.compressed === '1' || req.query.compressed === 'true';
+    const feed = await store.getVendorFeed(clientRev);
+    if (!feed.changed) {
+      res.json(feed);
+      return;
+    }
+    if (compressed) {
+      res.json({
+        changed: true,
+        rev: feed.rev,
+        vendors_z: encodePayload({ listings: feed.listings }, true),
+      });
+      return;
+    }
+    res.json(feed);
+  })
+);
+
+// ---------- Maze Business & POS Endpoints ----------
+app.get(
+  '/api/business/state',
+  wrap(async (req, res) => {
+    const { store, user } = await requireSession(req);
+    res.json(await store.getBusinessState(user));
+  })
+);
+
+app.post(
+  '/api/business/skus/bulk',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json(await store.bulkSaveVendorSkus(user, body.upserts, body.delete_ids));
+  })
+);
+
+app.post(
+  '/api/business/restocks',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json(
+      await store.recordVendorRestocks(
+        user,
+        body.items,
+        typeof body.date === 'string' ? body.date : undefined
+      )
+    );
+  })
+);
+
+app.post(
+  '/api/business/sales',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json(
+      await store.recordVendorSales(
+        user,
+        body.items,
+        typeof body.date === 'string' ? body.date : undefined
+      )
+    );
+  })
+);
+
+app.post(
+  '/api/business/ads',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json(await store.vendorSubmitAd(user, body));
+  })
+);
+
+app.get(
+  '/api/business/pos/status',
+  wrap(async (req, res) => {
+    const { store, user } = await requireSession(req);
+    const state = await store.getBusinessState(user);
+    res.json({ pos: state.pos });
+  })
+);
+
+app.post(
+  '/api/business/pos/key',
+  wrap(async (req, res) => {
+    const { store, user } = await requireSession(req);
+    res.json(await store.generatePosKey(user));
+  })
+);
+
+// External POS or automated store connector endpoint (authenticates via x-store-key / Bearer maze_pos_...)
+app.post(
+  '/api/business/pos/sync',
+  wrap(async (req, res) => {
+    const store = getStore();
+    const headerKey = req.header('x-store-key') || '';
+    const authHeader = req.header('authorization') || '';
+    const bearerKey = authHeader.toLowerCase().startsWith('bearer ')
+      ? authHeader.slice(7).trim()
+      : '';
+    const rawKey = headerKey || bearerKey;
+    const body = (req.body || {}) as Record<string, unknown>;
+    res.json(await store.processPosSync(rawKey, body.events));
+  })
+);
+
+// ---------- Messaging (Support + Peer Search & Direct Messages) ----------
+app.get(
+  '/api/messages/search',
+  wrap(async (req, res) => {
+    const { store, user } = await requireSession(req);
+    const q = typeof req.query.q === 'string' ? req.query.q : '';
+    res.json({ users: await store.searchMessageableUsers(user, q) });
+  })
+);
+
+app.post(
+  '/api/messages/send',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json(await store.sendMessages(user, requireThreadArg(body), body.messages));
+  })
+);
+
+app.post(
+  '/api/messages/thread',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json(await store.getThreadMessages(user, requireThreadArg(body)));
+  })
+);
+
+app.post(
+  '/api/messages/read',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json(await store.markThreadRead(user, requireThreadArg(body)));
+  })
+);
+
+app.post(
+  '/api/messages/threads',
+  wrap(async (req, res) => {
+    const { store, user } = await requireSession(req);
+    res.json({ threads: await store.listChatThreads(user) });
+  })
+);
+
+app.post(
+  '/api/messages/mark',
+  wrap(async (req, res) => {
+    const { store, user } = await requireSession(req);
+    res.json({ mark: await store.getMessageMark(user) });
+  })
+);
+
+// ---------- Admin Endpoints (Strictly username + email directory ONLY; zero private inspection) ----------
+app.post(
+  '/api/admin/accounts',
+  wrap(async (req, res) => {
+    const { store, user } = await requireSession(req);
+    res.json({ accounts: await store.adminAccounts(user) });
+  })
+);
+
+app.get(
+  '/api/admin/ads',
+  wrap(async (req, res) => {
+    const { store, user } = await requireSession(req);
+    res.json({ ads: await store.adminListAds(user) });
+  })
+);
+
+app.post(
+  '/api/admin/ads',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    const action = body.action || ('title' in body || 'ad' in body ? 'save' : 'list');
+    if (action === 'list') {
+      res.json({ ads: await store.adminListAds(user) });
+      return;
+    }
+    if (action === 'save') {
+      const payload =
+        body.ad && typeof body.ad === 'object' && !Array.isArray(body.ad)
+          ? (body.ad as Record<string, unknown>)
+          : body;
+      res.json(await store.adminSaveAd(user, payload));
+      return;
+    }
+    if (action === 'toggle') {
+      res.json(await store.adminToggleAd(user, String(body.id || '')));
+      return;
+    }
+    if (action === 'delete') {
+      res.json(await store.adminDeleteAd(user, String(body.id || '')));
+      return;
+    }
+    throw new ApiError(400, 'Unknown ads action');
+  })
+);
+
+app.get(
+  '/api/policies',
+  wrap(async (_req, res) => {
+    const store = getStore();
+    res.json({ policies: await store.getPolicies() });
+  })
+);
+
+app.get(
+  '/api/admin/policies',
+  wrap(async (req, res) => {
+    const { store, user } = await requireSession(req);
+    if (!user.admin) throw new ApiError(403, 'Not allowed');
+    res.json({ policies: await store.getPolicies() });
+  })
+);
+
+app.post(
+  '/api/admin/policies',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    if (!user.admin) throw new ApiError(403, 'Not allowed');
+    if (body.action === 'get' || (!body.action && Object.keys(body).length === 0)) {
+      res.json({ policies: await store.getPolicies() });
+      return;
+    }
+    const payload =
+      body.policies && typeof body.policies === 'object' && !Array.isArray(body.policies)
+        ? (body.policies as Record<string, unknown>)
+        : body;
+    res.json({ policies: await store.adminSavePolicies(user, payload) });
+  })
+);
+
+interface ReleaseAssetInfo {
+  tag: string;
+  name: string;
+  size: number;
+  url: string;
+  published_at: string;
+}
+
+interface ReleasesResponse {
+  latestTag: string;
+  portalUrl: string;
+  githubReleasesUrl: string;
+  android: ReleaseAssetInfo | null;
+  windowsExe: ReleaseAssetInfo | null;
+  windowsZip: ReleaseAssetInfo | null;
+}
+
+let cachedReleases: { expiresAt: number; data: ReleasesResponse } | null = null;
+
+async function fetchLiveReleases(): Promise<ReleasesResponse> {
+  const fallback: ReleasesResponse = {
+    latestTag: 'V2.0.0',
+    portalUrl: 'https://peruvianyazz-ux.github.io/maze-releases/',
+    githubReleasesUrl: 'https://github.com/peruvianyazz-ux/maze-releases/releases',
+    android: {
+      tag: 'V2.0.0',
+      name: 'maze.apk',
+      size: 11_800_000,
+      url: 'https://github.com/peruvianyazz-ux/maze-releases/releases/latest/download/maze.apk',
+      published_at: '2026-11-29T12:11:40Z',
+    },
+    windowsExe: {
+      tag: 'V2.0.0',
+      name: 'Maze-Setup.exe',
+      size: 0,
+      url: 'https://github.com/peruvianyazz-ux/maze-releases/releases/latest/download/Maze-Setup.exe',
+      published_at: '2026-11-29T12:11:40Z',
+    },
+    windowsZip: null,
+  };
+
+  if (cachedReleases && cachedReleases.expiresAt > Date.now()) {
+    return cachedReleases.data;
+  }
+
+  try {
+    const resp = await fetch(
+      'https://api.github.com/repos/peruvianyazz-ux/maze-releases/releases?per_page=10',
+      {
+        headers: {
+          Accept: 'application/vnd.github+json',
+          'User-Agent': 'Maze-App-Server',
+        },
+        signal: AbortSignal.timeout(5000),
+      }
+    );
+    if (!resp.ok) return cachedReleases?.data || fallback;
+    const list = (await resp.json()) as Array<{
+      tag_name?: string;
+      draft?: boolean;
+      prerelease?: boolean;
+      published_at?: string;
+      assets?: Array<{
+        name?: string;
+        size?: number;
+        browser_download_url?: string;
+      }>;
+    }>;
+    if (!Array.isArray(list) || list.length === 0) {
+      return cachedReleases?.data || fallback;
+    }
+
+    const published = list.filter((r) => !r.draft && !r.prerelease);
+    const source = published.length > 0 ? published : list;
+    let android: ReleaseAssetInfo | null = null;
+    let windowsExe: ReleaseAssetInfo | null = null;
+    let windowsZip: ReleaseAssetInfo | null = null;
+
+    for (const rel of source) {
+      const tag = String(rel.tag_name || 'Latest');
+      const publishedAt = String(rel.published_at || '');
+      for (const asset of rel.assets || []) {
+        const name = String(asset.name || '');
+        const lower = name.toLowerCase();
+        const url = String(asset.browser_download_url || '');
+        const size = Number(asset.size || 0);
+        if (!url) continue;
+        if (!android && lower.endsWith('.apk')) {
+          android = { tag, name, size, url, published_at: publishedAt };
+        }
+        if (!windowsExe && lower.endsWith('.exe')) {
+          windowsExe = { tag, name, size, url, published_at: publishedAt };
+        }
+        if (!windowsZip && lower.endsWith('.zip') && lower.includes('win')) {
+          windowsZip = { tag, name, size, url, published_at: publishedAt };
+        }
+      }
+      if (android && windowsExe && windowsZip) break;
+    }
+
+    const data: ReleasesResponse = {
+      latestTag: String(source[0]?.tag_name || fallback.latestTag),
+      portalUrl: fallback.portalUrl,
+      githubReleasesUrl: fallback.githubReleasesUrl,
+      android: android || fallback.android,
+      windowsExe: windowsExe || fallback.windowsExe,
+      windowsZip,
+    };
+    cachedReleases = { expiresAt: Date.now() + 5 * 60_000, data };
+    return data;
+  } catch {
+    return cachedReleases?.data || fallback;
+  }
+}
+
+app.get(
+  '/api/releases',
+  wrap(async (_req, res) => {
+    res.json(await fetchLiveReleases());
+  })
+);
+
+// ---------- Dev & Production Static Hosting ----------
+async function bootstrapLocalServer(): Promise<void> {
+  if (process.env.NODE_ENV !== 'production') {
+    const viteModule = 'vite';
+    const { createServer: createViteServer } = await import(viteModule);
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(process.cwd(), 'dist');
+    if (fs.existsSync(distDir)) {
+      app.use(express.static(distDir, { index: false }));
+      app.get(/^(?!\/api\/).*/, (_req, res) => {
+        res.sendFile(path.join(distDir, 'index.html'));
+      });
+    }
+  }
+
+  if (process.env.MAZE_NO_LISTEN !== '1') {
+    const port =
+      process.env.NODE_ENV === 'production'
+        ? Number.parseInt(process.env.PORT || '3000', 10) || 3000
+        : 3000;
+    app.listen(port, '0.0.0.0', () => {
+      console.log(`Maze® server running at http://0.0.0.0:${port}`);
+    });
+  }
+}
+
+if (!process.env.VERCEL) {
+  void bootstrapLocalServer();
+}
+
+export default app;

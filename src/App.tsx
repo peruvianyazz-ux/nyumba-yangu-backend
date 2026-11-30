@@ -1,0 +1,1023 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  BarChart3,
+  Briefcase,
+  CalendarDays,
+  CheckCircle2,
+  Download,
+  MessageSquare,
+  Receipt,
+  RefreshCw,
+  ShoppingCart,
+  Store,
+  User,
+  WifiOff,
+  X,
+} from 'lucide-react';
+import { AccountAndHelpModal } from './components/AccountAndHelpModal.tsx';
+import { AuthScreen } from './components/AuthScreen.tsx';
+import { BusinessApp } from './components/BusinessApp.tsx';
+import { CalendarView } from './components/CalendarView.tsx';
+import { DownloadsView } from './components/DownloadsView.tsx';
+import { MarketPricesView } from './components/MarketPricesView.tsx';
+import { PlannerView } from './components/PlannerView.tsx';
+import { PurchasesView, type PurchasePrefill } from './components/PurchasesView.tsx';
+import { SummaryView } from './components/SummaryView.tsx';
+import { SupportChatModal } from './components/SupportChatModal.tsx';
+import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall.ts';
+import { ApiHttpError, api } from './lib/api.ts';
+import {
+  clearAccountCache,
+  emptyAccountCache,
+  loadAccountCache,
+  saveAccountCache,
+  type AccountLocalCache,
+} from './lib/localCache.ts';
+import {
+  APP_VERSION,
+  defaultPolicies,
+  diffChanges,
+  finishSync,
+  isBuiltinReleasePortalUrl,
+  isNewerVersion,
+  resolveConflict,
+  resolveLiveDownloadUrl,
+} from './shared/syncCore.ts';
+import type {
+  ChatMessage,
+  HouseholdData,
+  Policies,
+  SessionInfo,
+  SyncConflict,
+} from './shared/types.ts';
+
+type MainTab = 'calendar' | 'purchases' | 'planner' | 'summary' | 'prices';
+type PortalKind = 'consumer' | 'vendor';
+
+const POLL_INTERVAL_MS = 600_000; // 10-minute background data sync
+const CHAT_MARK_POLL_MS = 60_000; // 60-second lightweight unread check
+const EDIT_DEBOUNCE_MS = 3_000; // 3-second post-edit sync debounce
+
+function makeId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID().replace(/-/g, '').slice(0, 12);
+  }
+  return Math.random().toString(36).slice(2, 14);
+}
+
+function isDownloadPath(pathname: string): boolean {
+  const clean = pathname.replace(/\/+$/, '').toLowerCase();
+  return clean === '/downloads' || clean === '/download' || clean === '/releases';
+}
+
+function isBusinessPath(pathname: string): boolean {
+  const clean = pathname.replace(/\/+$/, '').toLowerCase();
+  return clean === '/business' || clean.startsWith('/business/');
+}
+
+function canonicalPeerThreadId(uidA: string, uidB: string): string {
+  return uidA < uidB ? `peer:${uidA}:${uidB}` : `peer:${uidB}:${uidA}`;
+}
+
+export default function App() {
+  const [booting, setBooting] = useState(true);
+  const [showDownloads, setShowDownloads] = useState(() =>
+    typeof window !== 'undefined' ? isDownloadPath(window.location.pathname) : false
+  );
+  const [portal, setPortal] = useState<PortalKind>(() =>
+    typeof window !== 'undefined' && isBusinessPath(window.location.pathname)
+      ? 'vendor'
+      : 'consumer'
+  );
+  const [session, setSession] = useState<SessionInfo | null>(null);
+  const [cache, setCache] = useState<AccountLocalCache>(emptyAccountCache);
+  const [policies, setPolicies] = useState<Policies>(defaultPolicies);
+  const [activeTab, setActiveTab] = useState<MainTab>('calendar');
+  const [syncing, setSyncing] = useState(false);
+  const [chatLoading, setChatLoading] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [activeThreadId, setActiveThreadId] = useState('');
+  const [chatInitialTopic, setChatInitialTopic] = useState('');
+  const [hasUnreadChat, setHasUnreadChat] = useState(false);
+  const [accountModal, setAccountModal] = useState<{
+    open: boolean;
+    tab: 'account' | 'help' | 'admin';
+  }>({ open: false, tab: 'account' });
+  const [purchasePrefill, setPurchasePrefill] = useState<PurchasePrefill | null>(null);
+  const [toast, setToast] = useState<{ text: string; tone: 'ok' | 'err' } | null>(null);
+
+  const isOnline = useOnlineStatus();
+  const { isInstallable, isInstalled, install } = usePWAInstall();
+
+  const cacheRef = useRef(cache);
+  cacheRef.current = cache;
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
+  const syncTimerRef = useRef<number | null>(null);
+  const syncingRef = useRef(false);
+
+  const notify = useCallback((text: string, tone: 'ok' | 'err' = 'ok') => {
+    setToast({ text, tone });
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = window.setTimeout(() => setToast(null), 4000);
+    return () => window.clearTimeout(t);
+  }, [toast]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      setShowDownloads(isDownloadPath(window.location.pathname));
+      setPortal(isBusinessPath(window.location.pathname) ? 'vendor' : 'consumer');
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const navigatePortal = useCallback((next: PortalKind) => {
+    setPortal(next);
+    setShowDownloads(false);
+    if (typeof window !== 'undefined') {
+      const targetPath = next === 'vendor' ? '/business' : '/';
+      if (window.location.pathname !== targetPath) {
+        window.history.pushState({}, '', targetPath);
+      }
+    }
+  }, []);
+
+  const openDownloads = useCallback(() => {
+    setShowDownloads(true);
+    if (typeof window !== 'undefined' && !isDownloadPath(window.location.pathname)) {
+      window.history.pushState({}, '', '/downloads');
+    }
+  }, []);
+
+  const closeDownloads = useCallback(() => {
+    setShowDownloads(false);
+    if (typeof window !== 'undefined' && isDownloadPath(window.location.pathname)) {
+      window.history.pushState({}, '', portal === 'vendor' ? '/business' : '/');
+    }
+  }, [portal]);
+
+  const updateCache = useCallback(
+    (updater: (prev: AccountLocalCache) => AccountLocalCache) => {
+      setCache((prev) => {
+        const next = updater(prev);
+        if (sessionRef.current?.uid) {
+          saveAccountCache(sessionRef.current.uid, next);
+        }
+        return next;
+      });
+    },
+    []
+  );
+
+  // Sync household delta with backend
+  const syncNow = useCallback(
+    async (silent = false) => {
+      const s = sessionRef.current;
+      if (!s || syncingRef.current || !navigator.onLine) return;
+      syncingRef.current = true;
+      setSyncing(true);
+      try {
+        const snapshot = cacheRef.current;
+        const sentLocal = snapshot.local;
+        const changes = diffChanges(snapshot.base, sentLocal);
+        const res = await api.sync(
+          s.token,
+          changes,
+          changes.length > 0 ? null : snapshot.rev,
+          snapshot.policies.updated || ''
+        );
+
+        if (res.policies) {
+          setPolicies(res.policies);
+        }
+
+        if (res.changed && res.data) {
+          const remoteData = res.data;
+          updateCache((cur) => {
+            const merged = finishSync(cur.base, sentLocal, cur.local, remoteData, res.conflicts);
+            const allConflicts = [...cur.conflicts];
+            for (const c of res.conflicts) {
+              if (!allConflicts.some((e) => e.kind === c.kind && e.key === c.key)) {
+                allConflicts.push(c);
+              }
+            }
+            return {
+              ...cur,
+              base: merged.base,
+              local: merged.local,
+              conflicts: allConflicts,
+              rev: res.rev,
+              lastSynced: new Date().toISOString(),
+              policies: res.policies || cur.policies,
+            };
+          });
+          if (res.conflicts.length > 0 && !silent) {
+            notify(
+              `${res.conflicts.length} sync conflict(s) found — resolve in Account Settings`,
+              'err'
+            );
+          }
+        } else {
+          updateCache((cur) => ({
+            ...cur,
+            rev: res.rev,
+            lastSynced: new Date().toISOString(),
+            policies: res.policies || cur.policies,
+          }));
+        }
+      } catch (err) {
+        if (err instanceof ApiHttpError && err.status === 401) {
+          setSession(null);
+          notify('Session expired. Please sign in again.', 'err');
+        } else if (!silent) {
+          notify(
+            err instanceof Error ? err.message : 'Sync paused — changes stay saved on this device',
+            'err'
+          );
+        }
+      } finally {
+        syncingRef.current = false;
+        setSyncing(false);
+      }
+    },
+    [notify, updateCache]
+  );
+
+  // Refresh community market prices, ads & public vendor prices
+  const refreshMarket = useCallback(
+    async (force = false) => {
+      const s = sessionRef.current;
+      if (!s || !navigator.onLine) return;
+      try {
+        const curRev = force ? null : cacheRef.current.marketRev;
+        const [mktRes, venRes] = await Promise.all([
+          api.fetchMarket(s.token, curRev),
+          api.fetchVendorMarket(s.token, force ? null : cacheRef.current.vendorRev),
+        ]);
+        if (mktRes.changed || venRes.changed) {
+          updateCache((cur) => ({
+            ...cur,
+            ...(mktRes.changed
+              ? {
+                  marketRev: mktRes.rev,
+                  marketPrices: mktRes.prices || [],
+                  marketAds: mktRes.ads || [],
+                }
+              : {}),
+            ...(venRes.changed
+              ? {
+                  vendorRev: venRes.rev,
+                  vendorListings: venRes.listings || [],
+                }
+              : {}),
+          }));
+        }
+      } catch {
+        // Keep cached market prices offline
+      }
+    },
+    [updateCache]
+  );
+
+  const refreshVendorMarketOnly = useCallback(async () => {
+    const s = sessionRef.current;
+    if (!s || !navigator.onLine) return;
+    try {
+      const venRes = await api.fetchVendorMarket(s.token, null);
+      if (venRes.changed) {
+        updateCache((cur) => ({
+          ...cur,
+          vendorRev: venRes.rev,
+          vendorListings: venRes.listings || [],
+        }));
+      }
+    } catch {
+      // ignore offline
+    }
+  }, [updateCache]);
+
+  // Flush offline queued chat messages & fetch active thread (Support or Peer DM)
+  const refreshChat = useCallback(
+    async (targetThreadOverride?: string) => {
+      const s = sessionRef.current;
+      if (!s || !navigator.onLine) return;
+      setChatLoading(true);
+      try {
+        const queuedMap = cacheRef.current.chatQueued;
+        for (const [tidKey, qMsgs] of Object.entries(queuedMap)) {
+          if (qMsgs && qMsgs.length > 0) {
+            await api.sendMessages(
+              s.token,
+              qMsgs.map((m) => ({ id: m.id, body: m.body, created: m.created })),
+              tidKey
+            );
+            updateCache((cur) => {
+              const nextQ = { ...cur.chatQueued };
+              delete nextQ[tidKey];
+              return { ...cur, chatQueued: nextQ };
+            });
+          }
+        }
+
+        const threadsRes = await api.listThreads(s.token).catch(() => ({ threads: [] }));
+        const threads = threadsRes.threads || [];
+        const chosenTid =
+          targetThreadOverride || activeThreadId || threads[0]?.thread_id || s.uid;
+        setActiveThreadId(chosenTid);
+
+        const threadRes = await api.getThread(s.token, chosenTid);
+        await api.markChatRead(s.token, chosenTid).catch(() => null);
+        const markRes = await api.getChatMark(s.token).catch(() => ({ mark: '' }));
+
+        updateCache((cur) => ({
+          ...cur,
+          chatThreads: threads,
+          chatMessages: {
+            ...cur.chatMessages,
+            [chosenTid]: threadRes.messages || [],
+          },
+          chatMark: markRes.mark || cur.chatMark,
+        }));
+        setHasUnreadChat(threads.some((t) => t.thread_id !== chosenTid && t.unread > 0));
+      } catch {
+        // Offline / transient
+      } finally {
+        setChatLoading(false);
+      }
+    },
+    [activeThreadId, updateCache]
+  );
+
+  // Lightweight unread message mark check
+  const pollChatMark = useCallback(async () => {
+    const s = sessionRef.current;
+    if (!s || !navigator.onLine) return;
+    try {
+      const res = await api.getChatMark(s.token);
+      if (!res.mark || res.mark === '0' || res.mark === '0:0') {
+        setHasUnreadChat(false);
+        return;
+      }
+      if (res.mark !== cacheRef.current.chatMark) {
+        const threadsRes = await api.listThreads(s.token).catch(() => null);
+        if (threadsRes?.threads) {
+          setHasUnreadChat(threadsRes.threads.some((t) => t.unread > 0));
+          updateCache((cur) => ({ ...cur, chatThreads: threadsRes.threads }));
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }, [updateCache]);
+
+  // Boot: load policies + restore session from HttpOnly cookie
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const polRes = await api.getPolicies().catch(() => null);
+        if (active && polRes?.policies) {
+          setPolicies(polRes.policies);
+        }
+        const sess = await api.restoreSession().catch(() => null);
+        if (active && sess?.uid) {
+          const loaded = loadAccountCache(sess.uid);
+          setCache(loaded);
+          setSession(sess);
+          setActiveThreadId(sess.uid);
+        }
+      } finally {
+        if (active) setBooting(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Initial sync after login / session restore
+  useEffect(() => {
+    if (!session) return;
+    syncNow(true);
+    refreshMarket(false);
+    pollChatMark();
+  }, [session, syncNow, refreshMarket, pollChatMark]);
+
+  // 10-minute background data poll when visible & online
+  useEffect(() => {
+    if (!session) return;
+    const id = window.setInterval(() => {
+      if (document.visibilityState === 'visible' && navigator.onLine) {
+        syncNow(true);
+        refreshMarket(false);
+      }
+    }, POLL_INTERVAL_MS);
+    return () => window.clearInterval(id);
+  }, [session, syncNow, refreshMarket]);
+
+  // 60-second lightweight chat mark check
+  useEffect(() => {
+    if (!session) return;
+    const id = window.setInterval(() => {
+      if (document.visibilityState === 'visible' && navigator.onLine) {
+        pollChatMark();
+      }
+    }, CHAT_MARK_POLL_MS);
+    return () => window.clearInterval(id);
+  }, [session, pollChatMark]);
+
+  // Sync immediately when device comes back online
+  useEffect(() => {
+    if (session && isOnline) {
+      syncNow(true);
+      refreshMarket(false);
+    }
+  }, [session, isOnline, syncNow, refreshMarket]);
+
+  // Mutate local household data + schedule 3s debounced push
+  const handleUpdateData = useCallback(
+    (updater: (prev: HouseholdData) => HouseholdData) => {
+      updateCache((cur) => ({
+        ...cur,
+        local: updater(cur.local),
+      }));
+      if (syncTimerRef.current) {
+        window.clearTimeout(syncTimerRef.current);
+      }
+      syncTimerRef.current = window.setTimeout(() => {
+        syncNow(true);
+      }, EDIT_DEBOUNCE_MS);
+    },
+    [syncNow, updateCache]
+  );
+
+  const handleAuthenticated = useCallback((sess: SessionInfo) => {
+    const loaded = loadAccountCache(sess.uid);
+    setCache(loaded);
+    setSession(sess);
+    setActiveThreadId(sess.uid);
+    setActiveTab('calendar');
+    if (sess.role === 'vendor' && isBusinessPath(window.location.pathname)) {
+      setPortal('vendor');
+    }
+  }, []);
+
+  const handleShareMarketPrice = useCallback(
+    async (payload: {
+      product: string;
+      brand?: string;
+      qty: number;
+      unit: string;
+      store: string;
+      price: number;
+      anonymous: boolean;
+      date?: string;
+      entry_type?: 'purchase' | 'subscription';
+    }) => {
+      const s = sessionRef.current;
+      if (!s) return;
+      await api.shareMarketPrice(s.token, payload);
+      await refreshMarket(true);
+      notify(
+        payload.anonymous
+          ? 'Price shared anonymously to Community Market Prices'
+          : 'Price shared with your username to Community Market Prices'
+      );
+    },
+    [notify, refreshMarket]
+  );
+
+  const handleDeleteMarketPrice = useCallback(
+    async (id: string, reason?: string) => {
+      const s = sessionRef.current;
+      if (!s) return;
+      await api.deleteMarketPrice(s.token, id, reason);
+      await refreshMarket(true);
+      notify(reason ? 'Price removed and author notified' : 'Price listing deleted');
+    },
+    [notify, refreshMarket]
+  );
+
+  const handleOpenDirectChat = useCallback(
+    (targetUid: string, targetUsername: string, topic?: string) => {
+      const s = sessionRef.current;
+      if (!s) return;
+      const tid = canonicalPeerThreadId(s.uid, targetUid);
+      setActiveThreadId(tid);
+      setChatInitialTopic(topic || `Message to @${targetUsername}`);
+      setChatOpen(true);
+      refreshChat(tid);
+    },
+    [refreshChat]
+  );
+
+  const handleSendChat = useCallback(
+    async (body: string) => {
+      const s = sessionRef.current;
+      if (!s) return;
+      const targetTid = activeThreadId || s.uid;
+      const isPeer = targetTid.startsWith('peer:');
+
+      const msg: ChatMessage = {
+        id: makeId(),
+        thread_id: targetTid,
+        from: isPeer ? s.uid : s.admin && targetTid !== s.uid ? 'admin' : 'user',
+        sender_name: s.username,
+        body,
+        created: new Date().toISOString(),
+        received: new Date().toISOString(),
+        delivered: null,
+        read: null,
+        queued: true,
+      };
+
+      updateCache((cur) => ({
+        ...cur,
+        chatQueued: {
+          ...cur.chatQueued,
+          [targetTid]: [...(cur.chatQueued[targetTid] || []), msg],
+        },
+      }));
+
+      setChatInitialTopic('');
+      if (navigator.onLine) {
+        await refreshChat(targetTid);
+      }
+    },
+    [activeThreadId, refreshChat, updateCache]
+  );
+
+  const pendingCount = useMemo(
+    () => diffChanges(cache.base, cache.local).length,
+    [cache.base, cache.local]
+  );
+
+  if (showDownloads) {
+    return (
+      <DownloadsView
+        policies={policies}
+        isSignedIn={Boolean(session)}
+        onBack={closeDownloads}
+      />
+    );
+  }
+
+  if (booting) {
+    return (
+      <div className="min-h-screen bg-[#F5F7FA] flex items-center justify-center">
+        <div className="text-center space-y-2">
+          <img
+            src="/icon.png"
+            alt="Maze®"
+            className="w-12 h-12 rounded-xl mx-auto border border-slate-200"
+            referrerPolicy="no-referrer"
+          />
+          <p className="text-sm font-semibold text-slate-700">Loading Maze®...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!session) {
+    return (
+      <AuthScreen
+        portal={portal}
+        onSwitchPortal={navigatePortal}
+        onAuthenticated={handleAuthenticated}
+        initialPolicies={policies}
+        onOpenDownloads={openDownloads}
+      />
+    );
+  }
+
+  const currentThreadId = activeThreadId || session.uid;
+  const hasNewUpdate = isNewerVersion(policies.latest_android_version, APP_VERSION);
+
+  const NAV_ITEMS: Array<{ id: MainTab; label: string; icon: React.ReactNode }> = [
+    { id: 'calendar', label: 'Calendar', icon: <CalendarDays className="w-4 h-4" /> },
+    { id: 'purchases', label: 'Purchases', icon: <Receipt className="w-4 h-4" /> },
+    { id: 'planner', label: 'Planner', icon: <ShoppingCart className="w-4 h-4" /> },
+    { id: 'summary', label: 'Summary', icon: <BarChart3 className="w-4 h-4" /> },
+    { id: 'prices', label: 'Prices', icon: <Store className="w-4 h-4" /> },
+  ];
+
+  return (
+    <>
+      {portal === 'vendor' ? (
+        <BusinessApp
+          session={session}
+          householdData={cache.local}
+          vendorListings={cache.vendorListings}
+          ads={cache.marketAds}
+          unreadChat={hasUnreadChat}
+          isOnline={isOnline}
+          onSwitchToHousehold={() => navigatePortal('consumer')}
+          onUpdateSessionProfile={(next) =>
+            setSession((cur) => (cur ? { ...cur, ...next } : cur))
+          }
+          onRefreshVendorMarket={refreshVendorMarketOnly}
+          onOpenChat={(target) => {
+            if (target) {
+              handleOpenDirectChat(target.uid, target.username, target.topic);
+            } else {
+              setChatInitialTopic('');
+              setChatOpen(true);
+              refreshChat();
+            }
+          }}
+          onOpenAccount={(tab) => setAccountModal({ open: true, tab: tab || 'account' })}
+          onNotify={notify}
+        />
+      ) : (
+        <div className="min-h-screen bg-[#F5F7FA] text-[#0F172A] flex flex-col pb-20 lg:pb-6">
+          {/* Top Bar */}
+          <header className="sticky top-0 z-30 bg-white border-b border-slate-200">
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+              <div className="flex items-center gap-2.5 shrink-0">
+                <img
+                  src="/icon.png"
+                  alt="Maze®"
+                  className="w-9 h-9 rounded-xl border border-slate-200 object-cover"
+                  referrerPolicy="no-referrer"
+                />
+                <div>
+                  <span className="text-base font-bold tracking-tight text-slate-900">Maze®</span>
+                  <span className="hidden sm:block text-[11px] text-slate-500 leading-none">
+                    Nyumba Yangu
+                  </span>
+                </div>
+              </div>
+
+              <nav className="hidden lg:flex items-center gap-1" aria-label="Primary navigation">
+                {NAV_ITEMS.map((item) => {
+                  const active = activeTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setActiveTab(item.id)}
+                      className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[3px] text-sm font-semibold whitespace-nowrap shrink-0 transition-colors min-h-[40px] ${
+                        active
+                          ? 'bg-[#1F5FCF] text-white'
+                          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                      }`}
+                    >
+                      {item.icon}
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
+              </nav>
+
+              <div className="flex items-center gap-2 shrink-0">
+                {!isOnline && (
+                  <span className="inline-flex items-center gap-1 text-xs font-medium text-[#D97706] px-2 py-1">
+                    <WifiOff className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Offline</span>
+                  </span>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => navigatePortal('vendor')}
+                  title="Switch to Maze® Business"
+                  className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 rounded-[3px] border border-emerald-300 bg-emerald-50 text-xs font-semibold text-[#15803D] hover:bg-emerald-100 min-h-[40px] whitespace-nowrap"
+                >
+                  <Briefcase className="w-3.5 h-3.5" />
+                  <span>Business</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    syncNow(false);
+                    refreshMarket(false);
+                  }}
+                  disabled={syncing || !isOnline}
+                  title="Sync now"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[3px] border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 min-h-[40px] whitespace-nowrap"
+                >
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 ${syncing ? 'animate-spin text-[#1F5FCF]' : ''}`}
+                  />
+                  <span className="hidden sm:inline">
+                    {syncing ? 'Syncing' : pendingCount > 0 ? `Sync (${pendingCount})` : 'Synced'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setChatInitialTopic('');
+                    setChatOpen(true);
+                    refreshChat();
+                  }}
+                  aria-label="Messages"
+                  className="relative inline-flex items-center gap-1.5 px-3 py-2 rounded-[3px] border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[40px]"
+                >
+                  <MessageSquare className="w-4 h-4 text-[#1F5FCF]" />
+                  <span className="hidden sm:inline">Messages</span>
+                  {hasUnreadChat && (
+                    <span className="w-2 h-2 rounded-full bg-[#D92B2B]" aria-label="Unread messages" />
+                  )}
+                </button>
+
+                {!isInstalled && isInstallable && (
+                  <button
+                    type="button"
+                    onClick={install}
+                    className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 rounded-[3px] bg-blue-50 text-xs font-semibold text-[#1F5FCF] hover:bg-blue-100 min-h-[40px] whitespace-nowrap"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Install App
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setAccountModal({ open: true, tab: 'account' })}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[3px] bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 min-h-[40px] whitespace-nowrap"
+                >
+                  <User className="w-3.5 h-3.5" />
+                  <span className="max-w-[90px] truncate">{session.username}</span>
+                </button>
+              </div>
+            </div>
+          </header>
+
+          {/* Platform-Neutral Update Notice */}
+          {hasNewUpdate && (
+            <div className="bg-blue-50 border-b border-blue-200 px-4 py-2 text-xs text-slate-700">
+              <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  There is a new update available (<strong>v{policies.latest_android_version}</strong>).
+                </span>
+                {isBuiltinReleasePortalUrl(policies.android_download_url) ? (
+                  <button
+                    type="button"
+                    onClick={openDownloads}
+                    className="font-semibold text-[#1F5FCF] hover:underline"
+                  >
+                    View Release Portal
+                  </button>
+                ) : (
+                  <a
+                    href={resolveLiveDownloadUrl(policies.android_download_url)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-semibold text-[#1F5FCF] hover:underline"
+                  >
+                    View Release Portal
+                  </a>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Main Content */}
+          <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 pt-5 flex-1">
+            {activeTab === 'calendar' && (
+              <CalendarView
+                data={cache.local}
+                username={session.username}
+                readOnly={false}
+                onUpdateData={handleUpdateData}
+                onQuickAddShopping={(productName, brand) => {
+                  handleUpdateData((prev) => ({
+                    ...prev,
+                    shopping_items: [
+                      ...prev.shopping_items,
+                      {
+                        id: makeId(),
+                        product: productName,
+                        ...(brand ? { brand } : {}),
+                        qty: 1,
+                        unit: 'unit(s)',
+                        est_price: 0,
+                        trip_id: null,
+                        picked: false,
+                        by: session.username,
+                      },
+                    ],
+                  }));
+                  notify(`Added "${productName}" to Planner checklist`);
+                }}
+                onShareMarketPrice={handleShareMarketPrice}
+              />
+            )}
+
+            {activeTab === 'purchases' && (
+              <PurchasesView
+                data={cache.local}
+                username={session.username}
+                readOnly={false}
+                prefill={purchasePrefill}
+                onClearPrefill={() => setPurchasePrefill(null)}
+                onUpdateData={handleUpdateData}
+                onShareMarketPrice={handleShareMarketPrice}
+              />
+            )}
+
+            {activeTab === 'planner' && (
+              <PlannerView
+                data={cache.local}
+                username={session.username}
+                readOnly={false}
+                onUpdateData={handleUpdateData}
+                onShareMarketPrice={handleShareMarketPrice}
+              />
+            )}
+
+            {activeTab === 'summary' && (
+              <SummaryView
+                data={cache.local}
+                username={session.username}
+                ads={cache.marketAds}
+                onNotify={(msg) => notify(msg)}
+              />
+            )}
+
+            {activeTab === 'prices' && (
+              <MarketPricesView
+                prices={cache.marketPrices}
+                vendorListings={cache.vendorListings}
+                ads={cache.marketAds}
+                products={cache.local.products}
+                purchases={cache.local.purchases}
+                plannerItems={cache.local.shopping_items}
+                username={session.username}
+                isAdmin={session.admin}
+                onSharePrice={handleShareMarketPrice}
+                onDeletePrice={handleDeleteMarketPrice}
+                onMessageUser={handleOpenDirectChat}
+                onSaveAd={async (ad) => {
+                  const res = await api.adminSaveAd(session.token, ad);
+                  updateCache((cur) => ({
+                    ...cur,
+                    marketRev: res.rev,
+                    marketAds: res.ads,
+                  }));
+                  notify('Sponsored promotion saved');
+                }}
+                onToggleAd={async (id) => {
+                  const res = await api.adminToggleAd(session.token, id);
+                  updateCache((cur) => ({
+                    ...cur,
+                    marketRev: res.rev,
+                    marketAds: res.ads,
+                  }));
+                }}
+                onDeleteAd={async (id) => {
+                  const res = await api.adminDeleteAd(session.token, id);
+                  updateCache((cur) => ({
+                    ...cur,
+                    marketRev: res.rev,
+                    marketAds: res.ads,
+                  }));
+                  notify('Sponsored promotion deleted');
+                }}
+              />
+            )}
+          </main>
+
+          {/* Mobile Bottom Navigation */}
+          <nav
+            aria-label="Mobile navigation"
+            className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 px-2 py-1.5 grid grid-cols-5 gap-1"
+          >
+            {NAV_ITEMS.map((item) => {
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveTab(item.id)}
+                  className={`min-h-[48px] rounded-[3px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors ${
+                    active ? 'text-[#1F5FCF] bg-blue-50/70' : 'text-slate-500'
+                  }`}
+                >
+                  {item.icon}
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+      )}
+
+      {/* Direct & Support Chat Modal */}
+      <SupportChatModal
+        open={chatOpen}
+        onClose={() => setChatOpen(false)}
+        token={session.token}
+        myUid={session.uid}
+        isAdmin={session.admin}
+        threads={cache.chatThreads}
+        activeThreadId={currentThreadId}
+        messages={cache.chatMessages[currentThreadId] || []}
+        queuedMessages={cache.chatQueued[currentThreadId] || []}
+        loading={chatLoading}
+        initialTopic={chatInitialTopic}
+        onSelectThread={(tid) => {
+          setActiveThreadId(tid);
+          refreshChat(tid);
+        }}
+        onRefresh={() => refreshChat(currentThreadId)}
+        onSendMessage={handleSendChat}
+      />
+
+      {/* Account, Help & Admin Modal */}
+      <AccountAndHelpModal
+        open={accountModal.open}
+        initialTab={accountModal.tab}
+        onClose={() => setAccountModal((s) => ({ ...s, open: false }))}
+        session={session}
+        lastSynced={cache.lastSynced}
+        pendingCount={pendingCount}
+        syncing={syncing}
+        conflicts={cache.conflicts}
+        policies={policies}
+        onSyncNow={() => syncNow(false)}
+        onResolveConflict={(conflict: SyncConflict, keep: 'mine' | 'theirs') => {
+          updateCache((cur) => {
+            const resolved = resolveConflict(cur.base, cur.local, conflict, keep);
+            return {
+              ...cur,
+              base: resolved.base,
+              local: resolved.local,
+              conflicts: cur.conflicts.filter(
+                (c) => !(c.kind === conflict.kind && c.key === conflict.key)
+              ),
+            };
+          });
+          notify('Conflict resolved — syncing...');
+          window.setTimeout(() => syncNow(true), 400);
+        }}
+        onRenameUsername={async (newName) => {
+          const res = await api.renameUsername(session.token, newName);
+          setSession((cur) => (cur ? { ...cur, username: res.username } : cur));
+          notify(`Username updated to @${res.username}`);
+        }}
+        onToggleMessageVisibility={async (visible) => {
+          const res = await api.updateProfileSettings(session.token, { msg_visible: visible });
+          setSession((cur) => (cur ? { ...cur, msg_visible: res.msg_visible } : cur));
+          await refreshVendorMarketOnly();
+          notify(
+            res.msg_visible
+              ? 'Your username is now visible in Message Search'
+              : 'Your username is hidden from Message Search'
+          );
+        }}
+        onChangePassword={async (curr, next) => {
+          const res = await api.changePassword(session.token, curr, next);
+          setSession((cur) => (cur ? { ...cur, token: res.token } : cur));
+        }}
+        onDeleteAccount={async (password) => {
+          await api.deleteAccount(session.token, password);
+          clearAccountCache(session.uid);
+          setSession(null);
+          setAccountModal({ open: false, tab: 'account' });
+          notify('Account and cloud data permanently deleted');
+        }}
+        onSignOut={async () => {
+          await api.signOut(session.token).catch(() => null);
+          setSession(null);
+          setAccountModal({ open: false, tab: 'account' });
+        }}
+        onSavePolicies={async (next) => {
+          const res = await api.adminSavePolicies(session.token, next);
+          setPolicies(res.policies);
+        }}
+        onOpenDownloads={openDownloads}
+      />
+
+      {/* Toast Notification */}
+      {toast && (
+        <div className="fixed bottom-20 lg:bottom-6 right-4 sm:right-6 z-50 max-w-sm">
+          <div
+            role="status"
+            className={`rounded-xl border px-4 py-3 text-xs sm:text-sm font-medium bg-white flex items-center gap-2.5 ${
+              toast.tone === 'err'
+                ? 'border-red-300 text-[#D92B2B]'
+                : 'border-emerald-300 text-[#16A34A]'
+            }`}
+          >
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span className="flex-1 text-slate-800">{toast.text}</span>
+            <button
+              type="button"
+              onClick={() => setToast(null)}
+              className="text-slate-400 hover:text-slate-700 p-0.5"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}

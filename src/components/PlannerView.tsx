@@ -1,0 +1,1239 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Calendar,
+  CalendarCheck2,
+  Check,
+  CheckSquare,
+  CreditCard,
+  Plus,
+  Share2,
+  ShoppingCart,
+  Trash2,
+  X,
+} from 'lucide-react';
+import {
+  formatDisplayDate,
+  formatMoney,
+  formatQty,
+  nextDueDate,
+  overdueSubscriptions,
+  restockSuggestions,
+  todayIsoDate,
+} from '../shared/summaryCore.ts';
+import { UNITS } from '../shared/syncCore.ts';
+import type {
+  HouseholdData,
+  PersonalPlan,
+  Purchase,
+  ShoppingItem,
+  ShoppingTrip,
+  SubscriptionRecord,
+} from '../shared/types.ts';
+import { ProductSearchPicker } from './ProductSearchPicker.tsx';
+
+type PlannerTab = 'all' | 'items' | 'trips' | 'suggestions' | 'plans';
+type ShareChoice = 'private' | 'username' | 'anonymous';
+
+interface PlannerViewProps {
+  data: HouseholdData;
+  username: string;
+  readOnly?: boolean;
+  onUpdateData: (updater: (prev: HouseholdData) => HouseholdData) => void;
+  onShareMarketPrice?: (payload: {
+    product: string;
+    brand?: string;
+    qty: number;
+    unit: string;
+    store: string;
+    price: number;
+    anonymous: boolean;
+    date?: string;
+    entry_type?: 'purchase' | 'subscription';
+  }) => Promise<void>;
+}
+
+export const PlannerView: React.FC<PlannerViewProps> = ({
+  data,
+  username,
+  readOnly = false,
+  onUpdateData,
+  onShareMarketPrice,
+}) => {
+  const [tab, setTab] = useState<PlannerTab>('all');
+  const [selectedTripId, setSelectedTripId] = useState<string | 'all'>('all');
+
+  const [tripForm, setTripForm] = useState({
+    open: false,
+    title: '',
+    date: todayIsoDate(),
+    notes: '',
+  });
+
+  const [planForm, setPlanForm] = useState({
+    open: false,
+    title: '',
+    date: todayIsoDate(),
+    notes: '',
+  });
+
+  const [itemForm, setItemForm] = useState({
+    open: false,
+    product: '',
+    brand: '',
+    qty: '1',
+    unit: 'unit(s)',
+    estPrice: '',
+    tripId: '',
+  });
+
+  const [convertModal, setConvertModal] = useState<{
+    open: boolean;
+    store: string;
+    date: string;
+    shareChoice: ShareChoice;
+    saving: boolean;
+  }>({
+    open: false,
+    store: '',
+    date: todayIsoDate(),
+    shareChoice: 'private',
+    saving: false,
+  });
+
+  const overdueSubs = useMemo(() => overdueSubscriptions(data), [data]);
+  const suggestions = useMemo(() => restockSuggestions(data), [data]);
+  const todayIso = todayIsoDate();
+
+  const visibleItems = useMemo(() => {
+    if (selectedTripId === 'all') return data.shopping_items;
+    return data.shopping_items.filter((i) => i.trip_id === selectedTripId);
+  }, [data.shopping_items, selectedTripId]);
+
+  const pickedCount = useMemo(
+    () => visibleItems.filter((i) => i.picked).length,
+    [visibleItems]
+  );
+
+  const allVisiblePicked = visibleItems.length > 0 && pickedCount === visibleItems.length;
+
+  const estTotal = useMemo(
+    () =>
+      visibleItems.reduce((sum, i) => sum + Number(i.qty || 0) * Number(i.est_price || 0), 0),
+    [visibleItems]
+  );
+
+  const toggleSelectAll = () => {
+    if (readOnly || visibleItems.length === 0) return;
+    const ids = new Set(visibleItems.map((i) => i.id));
+    const targetState = !allVisiblePicked;
+    onUpdateData((prev) => ({
+      ...prev,
+      shopping_items: prev.shopping_items.map((i) =>
+        ids.has(i.id) ? { ...i, picked: targetState } : i
+      ),
+    }));
+  };
+
+  const deleteSelectedItems = () => {
+    if (readOnly || pickedCount === 0) return;
+    const pickedVisibleIds = new Set(visibleItems.filter((i) => i.picked).map((i) => i.id));
+    onUpdateData((prev) => ({
+      ...prev,
+      shopping_items: prev.shopping_items.filter((i) => !pickedVisibleIds.has(i.id)),
+    }));
+  };
+
+  const handleAddTrip = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!tripForm.title.trim()) return;
+    const trip: ShoppingTrip = {
+      id: Math.random().toString(36).slice(2, 12),
+      title: tripForm.title.trim(),
+      date: tripForm.date || todayIsoDate(),
+      notes: tripForm.notes.trim(),
+      done: false,
+      by: username,
+    };
+    onUpdateData((prev) => ({ ...prev, trips: [trip, ...prev.trips] }));
+    setTripForm({ open: false, title: '', date: todayIsoDate(), notes: '' });
+  };
+
+  const toggleTripDone = (id: string) => {
+    if (readOnly) return;
+    onUpdateData((prev) => ({
+      ...prev,
+      trips: prev.trips.map((t) => (t.id === id ? { ...t, done: !t.done } : t)),
+    }));
+  };
+
+  const deleteTrip = (id: string) => {
+    if (readOnly) return;
+    onUpdateData((prev) => ({
+      ...prev,
+      trips: prev.trips.filter((t) => t.id !== id),
+      shopping_items: prev.shopping_items.map((i) =>
+        i.trip_id === id ? { ...i, trip_id: null } : i
+      ),
+    }));
+    if (selectedTripId === id) setSelectedTripId('all');
+  };
+
+  const handleAddPlan = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!planForm.title.trim()) return;
+    const plan: PersonalPlan = {
+      id: Math.random().toString(36).slice(2, 12),
+      title: planForm.title.trim(),
+      date: planForm.date || todayIsoDate(),
+      notes: planForm.notes.trim(),
+      done: false,
+      missed_dismissed: false,
+      by: username,
+    };
+    onUpdateData((prev) => ({ ...prev, plans: [plan, ...(prev.plans || [])] }));
+    setPlanForm({ open: false, title: '', date: todayIsoDate(), notes: '' });
+  };
+
+  const togglePlanDone = (id: string) => {
+    if (readOnly) return;
+    onUpdateData((prev) => ({
+      ...prev,
+      plans: (prev.plans || []).map((pl) =>
+        pl.id === id ? { ...pl, done: !pl.done, missed_dismissed: true } : pl
+      ),
+    }));
+  };
+
+  const dismissMissedPlan = (id: string) => {
+    if (readOnly) return;
+    onUpdateData((prev) => ({
+      ...prev,
+      plans: (prev.plans || []).map((pl) =>
+        pl.id === id ? { ...pl, missed_dismissed: true } : pl
+      ),
+    }));
+  };
+
+  const deletePlan = (id: string) => {
+    if (readOnly) return;
+    onUpdateData((prev) => ({
+      ...prev,
+      plans: (prev.plans || []).filter((pl) => pl.id !== id),
+    }));
+  };
+
+  const handlePayOverdueSubscription = (sub: SubscriptionRecord) => {
+    if (readOnly) return;
+    const paid = todayIsoDate();
+    const renewed: SubscriptionRecord = {
+      id: Math.random().toString(36).slice(2, 12),
+      name: sub.name,
+      frequency: sub.frequency,
+      price: sub.price,
+      paid_date: paid,
+      next_due: nextDueDate(paid, sub.frequency),
+      provider: sub.provider,
+      note: sub.note,
+      by: username,
+    };
+    onUpdateData((prev) => ({
+      ...prev,
+      subscriptions: [renewed, ...(prev.subscriptions || [])],
+    }));
+  };
+
+  const handleAddItem = (e: React.FormEvent) => {
+    e.preventDefault();
+    const product = itemForm.product.trim();
+    if (!product) return;
+    const qty = Number(itemForm.qty || 1);
+    const estPrice = Number(itemForm.estPrice || 0);
+    const item: ShoppingItem = {
+      id: Math.random().toString(36).slice(2, 12),
+      product,
+      ...(itemForm.brand.trim() ? { brand: itemForm.brand.trim() } : {}),
+      qty: Number.isFinite(qty) && qty > 0 ? qty : 1,
+      unit: itemForm.unit,
+      est_price: Number.isFinite(estPrice) && estPrice >= 0 ? estPrice : 0,
+      trip_id: itemForm.tripId || (selectedTripId !== 'all' ? selectedTripId : null),
+      picked: false,
+      by: username,
+    };
+    onUpdateData((prev) => ({ ...prev, shopping_items: [item, ...prev.shopping_items] }));
+    setItemForm({
+      open: false,
+      product: '',
+      brand: '',
+      qty: '1',
+      unit: 'unit(s)',
+      estPrice: '',
+      tripId: '',
+    });
+  };
+
+  const addRestockToList = (product: string, brand?: string) => {
+    if (readOnly) return;
+    const item: ShoppingItem = {
+      id: Math.random().toString(36).slice(2, 12),
+      product,
+      ...(brand ? { brand } : {}),
+      qty: 1,
+      unit: 'unit(s)',
+      est_price: 0,
+      trip_id: selectedTripId !== 'all' ? selectedTripId : null,
+      picked: false,
+      by: username,
+    };
+    onUpdateData((prev) => ({ ...prev, shopping_items: [item, ...prev.shopping_items] }));
+  };
+
+  const togglePicked = (id: string) => {
+    if (readOnly) return;
+    onUpdateData((prev) => ({
+      ...prev,
+      shopping_items: prev.shopping_items.map((i) =>
+        i.id === id ? { ...i, picked: !i.picked } : i
+      ),
+    }));
+  };
+
+  const deleteItem = (id: string) => {
+    if (readOnly) return;
+    onUpdateData((prev) => ({
+      ...prev,
+      shopping_items: prev.shopping_items.filter((i) => i.id !== id),
+    }));
+  };
+
+  const handleConvertPicked = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const store = convertModal.store.trim();
+    const bought = convertModal.date || todayIsoDate();
+    const picked = visibleItems.filter((i) => i.picked);
+    const pickedIds = new Set(picked.map((i) => i.id));
+    if (picked.length === 0) return;
+
+    setConvertModal((s) => ({ ...s, saving: true }));
+    const newPurchases: Purchase[] = picked.map((i) => ({
+      id: Math.random().toString(36).slice(2, 12),
+      product: i.product,
+      ...(i.brand ? { brand: i.brand } : {}),
+      bought,
+      qty: i.qty || 1,
+      unit: i.unit || 'unit(s)',
+      unit_price: i.est_price || 0,
+      store,
+      depleted: '',
+      note: 'Converted from shopping list',
+      by: username,
+    }));
+
+    onUpdateData((prev) => ({
+      ...prev,
+      shopping_items: prev.shopping_items.filter((i) => !pickedIds.has(i.id)),
+      purchases: [...newPurchases, ...prev.purchases],
+    }));
+
+    if (convertModal.shareChoice !== 'private' && store && onShareMarketPrice) {
+      for (const p of newPurchases) {
+        if (p.unit_price > 0) {
+          await onShareMarketPrice({
+            product: p.product,
+            brand: p.brand,
+            qty: p.qty,
+            unit: p.unit || 'unit(s)',
+            store,
+            price: p.unit_price,
+            anonymous: convertModal.shareChoice === 'anonymous',
+            date: bought,
+            entry_type: 'purchase',
+          }).catch(() => undefined);
+        }
+      }
+    }
+
+    setConvertModal({
+      open: false,
+      store: '',
+      date: todayIsoDate(),
+      shareChoice: 'private',
+      saving: false,
+    });
+  };
+
+  const showTrips = tab === 'all' || tab === 'trips';
+  const showSuggestions = tab === 'all' || tab === 'suggestions';
+  const showItems = tab === 'all' || tab === 'items';
+  const showPlans = tab === 'all' || tab === 'plans';
+
+  return (
+    <div className="space-y-4">
+      {/* Straight-edged rectangular Apple-bubble filter tabs */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(
+            [
+              { id: 'all' as const, label: 'All Planner' },
+              { id: 'items' as const, label: 'Items' },
+              { id: 'trips' as const, label: 'Trips' },
+              { id: 'suggestions' as const, label: 'Suggestions' },
+              { id: 'plans' as const, label: 'Personal Plans' },
+            ] as const
+          ).map((btn) => (
+            <button
+              key={btn.id}
+              type="button"
+              onClick={() => setTab(btn.id)}
+              className={`px-3 py-2 rounded-[3px] border text-xs font-semibold min-h-[38px] transition-colors ${
+                tab === btn.id
+                  ? 'bg-[#1F5FCF] border-[#1F5FCF] text-white'
+                  : 'bg-[#F5F7FA] border-slate-200 text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              {btn.label}
+              {btn.id === 'suggestions' && overdueSubs.length > 0 && (
+                <span className="ml-1.5 px-1.5 py-0.5 rounded-[2px] bg-amber-300 text-amber-950 text-[10px] font-bold">
+                  {overdueSubs.length}
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
+
+        {!readOnly && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() =>
+                setPlanForm({ open: true, title: '', date: todayIsoDate(), notes: '' })
+              }
+              className="inline-flex items-center gap-1 px-3 py-2 rounded-[3px] border border-slate-300 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50 min-h-[38px]"
+            >
+              <CalendarCheck2 className="w-3.5 h-3.5 text-[#1F5FCF]" />
+              New Plan / Note
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setTripForm({ open: true, title: '', date: todayIsoDate(), notes: '' })
+              }
+              className="inline-flex items-center gap-1 px-3 py-2 rounded-[3px] border border-slate-300 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50 min-h-[38px]"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              New Trip
+            </button>
+          </div>
+        )}
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Left column: Trips, Suggestions & Personal Plans */}
+        {(showTrips || showSuggestions || showPlans) && (
+          <div
+            className={`${
+              showItems ? 'lg:col-span-5' : 'lg:col-span-12'
+            } space-y-6`}
+          >
+            {showTrips && (
+              <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-base font-bold text-slate-900">Shopping Trips</h2>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Plan store visits and assign items
+                    </p>
+                  </div>
+                  {!readOnly && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setTripForm({ open: true, title: '', date: todayIsoDate(), notes: '' })
+                      }
+                      className="inline-flex items-center gap-1 px-3 py-2 rounded-[3px] bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] min-h-[38px] whitespace-nowrap shrink-0"
+                    >
+                      <Plus className="w-4 h-4" />
+                      New Trip
+                    </button>
+                  )}
+                </div>
+
+                <div className="mt-4 flex items-center gap-1.5 overflow-x-auto pb-1">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedTripId('all')}
+                    className={`px-3 py-1.5 rounded-[3px] text-xs font-medium whitespace-nowrap shrink-0 ${
+                      selectedTripId === 'all'
+                        ? 'bg-slate-900 text-white'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    }`}
+                  >
+                    All Items ({data.shopping_items.length})
+                  </button>
+                  {data.trips.map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setSelectedTripId(t.id)}
+                      className={`px-3 py-1.5 rounded-[3px] text-xs font-medium whitespace-nowrap shrink-0 ${
+                        selectedTripId === t.id
+                          ? 'bg-slate-900 text-white'
+                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      }`}
+                    >
+                      {t.title}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="mt-3 divide-y divide-slate-100">
+                  {data.trips.length === 0 ? (
+                    <p className="py-6 text-center text-xs text-slate-500">
+                      No shopping trips planned yet.
+                    </p>
+                  ) : (
+                    data.trips.map((t) => (
+                      <div key={t.id} className="py-2.5 flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          disabled={readOnly}
+                          onClick={() => toggleTripDone(t.id)}
+                          className="flex items-start gap-2.5 text-left min-w-0 flex-1"
+                        >
+                          <span
+                            className={`mt-0.5 w-4 h-4 rounded border flex items-center justify-center shrink-0 ${
+                              t.done
+                                ? 'bg-emerald-600 border-emerald-600 text-white'
+                                : 'border-slate-300 bg-white'
+                            }`}
+                          >
+                            {t.done && <Check className="w-3 h-3" />}
+                          </span>
+                          <div className="min-w-0">
+                            <p
+                              className={`text-sm font-medium truncate ${
+                                t.done ? 'line-through text-slate-400' : 'text-slate-900'
+                              }`}
+                            >
+                              {t.title}
+                            </p>
+                            <p className="text-xs text-slate-500 flex items-center gap-1 mt-0.5">
+                              <Calendar className="w-3 h-3" />
+                              {formatDisplayDate(t.date)}
+                              {t.notes ? ` · ${t.notes}` : ''}
+                            </p>
+                          </div>
+                        </button>
+                        {!readOnly && (
+                          <button
+                            type="button"
+                            onClick={() => deleteTrip(t.id)}
+                            className="p-1.5 text-slate-400 hover:text-[#D92B2B] rounded-lg"
+                            aria-label="Delete trip"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+              </section>
+            )}
+
+            {/* Personal Plans / Events / Going-to / Errands with Notes & Dismissible Missed Orange Badge */}
+            {showPlans && (
+              <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-base font-bold text-slate-900">
+                      Personal Plans &amp; Schedules
+                    </h2>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Events, errands, visits &amp; reminders with notes
+                    </p>
+                  </div>
+                  {!readOnly && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPlanForm({ open: true, title: '', date: todayIsoDate(), notes: '' })
+                      }
+                      className="inline-flex items-center gap-1 px-3 py-2 rounded-[3px] bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] min-h-[38px]"
+                    >
+                      <Plus className="w-4 h-4" />
+                      Add Plan
+                    </button>
+                  )}
+                </div>
+
+                <div className="mt-3 divide-y divide-slate-100">
+                  {(data.plans || []).length === 0 ? (
+                    <p className="py-5 text-center text-xs text-slate-500">
+                      No personal plans or events added yet.
+                    </p>
+                  ) : (
+                    (data.plans || []).map((pl) => {
+                      const isMissed =
+                        Boolean(pl.date) &&
+                        pl.date < todayIso &&
+                        !pl.done &&
+                        !pl.missed_dismissed;
+                      return (
+                        <div key={pl.id} className="py-2.5 flex items-start justify-between gap-2">
+                          <button
+                            type="button"
+                            disabled={readOnly}
+                            onClick={() => togglePlanDone(pl.id)}
+                            className="flex items-start gap-2.5 text-left min-w-0 flex-1"
+                          >
+                            <span
+                              className={`mt-0.5 w-4 h-4 rounded border flex items-center justify-center shrink-0 ${
+                                pl.done
+                                  ? 'bg-[#16A34A] border-[#16A34A] text-white'
+                                  : 'border-slate-300 bg-white'
+                              }`}
+                            >
+                              {pl.done && <Check className="w-3 h-3" />}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span
+                                  className={`text-sm font-medium ${
+                                    pl.done ? 'line-through text-slate-400' : 'text-slate-900'
+                                  }`}
+                                >
+                                  {pl.title}
+                                </span>
+                                {pl.done && (
+                                  <span className="px-1.5 py-0.5 rounded-[3px] bg-emerald-100 text-emerald-800 text-[10px] font-semibold">
+                                    Done
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-xs text-slate-500 mt-0.5">
+                                {formatDisplayDate(pl.date)}
+                                {pl.notes ? ` · ${pl.notes}` : ''}
+                              </p>
+                            </div>
+                          </button>
+                          <div className="flex items-center gap-1 shrink-0">
+                            {isMissed && !readOnly && (
+                              <button
+                                type="button"
+                                onClick={() => dismissMissedPlan(pl.id)}
+                                title="Click to dismiss missed reminder"
+                                className="px-2 py-1 rounded-[3px] bg-orange-100 border border-orange-300 text-orange-800 text-[11px] font-semibold hover:bg-orange-200"
+                              >
+                                Missed ×
+                              </button>
+                            )}
+                            {!readOnly && (
+                              <button
+                                type="button"
+                                onClick={() => deletePlan(pl.id)}
+                                aria-label="Delete plan"
+                                className="p-1.5 text-slate-400 hover:text-[#D92B2B] rounded-lg"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </section>
+            )}
+
+            {/* Suggested Restocks & Overdue Subscriptions Pinned on Top */}
+            {showSuggestions && (
+              <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
+                <div>
+                  <h2 className="text-base font-bold text-slate-900">
+                    Suggestions &amp; Due Renewals
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Overdue subscriptions &amp; items due within 7 days
+                  </p>
+                </div>
+
+                <div className="mt-3 divide-y divide-slate-100 max-h-80 overflow-y-auto">
+                  {overdueSubs
+                    .filter((item) => item.overdue && item.subscription)
+                    .map((item) => {
+                      const sub = item.subscription!;
+                      return (
+                        <div
+                          key={`sub-${sub.id}`}
+                          className="py-2.5 flex items-center justify-between gap-2 bg-amber-50/40 px-2 rounded-lg"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <CreditCard className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                              <p className="text-sm font-semibold text-slate-900 truncate">
+                                {sub.name} ({sub.frequency})
+                              </p>
+                              <span className="px-1.5 py-0.5 rounded-[3px] bg-amber-100 border border-amber-300 text-amber-800 text-[10px] font-bold shrink-0">
+                                Overdue
+                              </span>
+                            </div>
+                            <p className="text-xs text-amber-800 mt-0.5 tabular-nums">
+                              Was due {formatDisplayDate(sub.next_due)} · {formatMoney(sub.price)}
+                            </p>
+                          </div>
+                          {!readOnly && (
+                            <button
+                              type="button"
+                              onClick={() => handlePayOverdueSubscription(sub)}
+                              className="px-2.5 py-1.5 rounded-[3px] bg-amber-500 text-white text-xs font-semibold hover:bg-amber-600 whitespace-nowrap shrink-0"
+                            >
+                              Mark Paid
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+
+                  {overdueSubs.filter((item) => item.overdue).length === 0 &&
+                  suggestions.length === 0 ? (
+                    <p className="py-6 text-center text-xs text-slate-500">
+                      Everything looks stocked and up to date for the next 7 days.
+                    </p>
+                  ) : (
+                    suggestions
+                      .filter((s) => !(s.kind === 'subscription' && s.overdue))
+                      .map((s) => (
+                      <div
+                        key={s.product}
+                        className="py-2.5 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium text-slate-900 truncate">
+                            {s.product}
+                            {s.brand ? <span className="text-slate-500"> · {s.brand}</span> : null}
+                          </p>
+                          <p
+                            className={`text-xs mt-0.5 ${
+                              s.overdue ? 'text-[#D92B2B] font-medium' : 'text-amber-700'
+                            }`}
+                          >
+                            {s.overdue ? 'Overdue' : `Due ${formatDisplayDate(s.dueDate)}`} ·{' '}
+                            {s.reason}
+                          </p>
+                        </div>
+                        {!readOnly && (
+                          <button
+                            type="button"
+                            onClick={() => addRestockToList(s.product, s.brand)}
+                            className="px-2.5 py-1.5 rounded-[3px] border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                          >
+                            + Add
+                          </button>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+              </section>
+            )}
+          </div>
+        )}
+
+        {/* Right 7 cols: Products to Shop Checklist with Select All */}
+        {showItems && (
+          <section
+            className={`${
+              showTrips || showSuggestions || showPlans ? 'lg:col-span-7' : 'lg:col-span-12'
+            } bg-white border border-slate-200 rounded-2xl p-4 sm:p-6`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900">Products to Shop</h2>
+                <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
+                  {visibleItems.length} items · Estimated {formatMoney(estTotal)}
+                </p>
+              </div>
+              {!readOnly && (
+                <div className="flex flex-wrap items-center gap-2">
+                  {visibleItems.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={toggleSelectAll}
+                      className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-[3px] border text-xs font-semibold min-h-[40px] ${
+                        allVisiblePicked
+                          ? 'bg-slate-900 border-slate-900 text-white'
+                          : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <CheckSquare className="w-3.5 h-3.5" />
+                      {allVisiblePicked ? 'Unselect All' : 'Select All'}
+                    </button>
+                  )}
+                  {pickedCount > 0 && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setConvertModal({
+                            open: true,
+                            store: '',
+                            date: todayIsoDate(),
+                            shareChoice: 'private',
+                            saving: false,
+                          })
+                        }
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[3px] bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 min-h-[40px] whitespace-nowrap shrink-0"
+                      >
+                        <CheckSquare className="w-4 h-4" />
+                        Buy {pickedCount} Picked
+                      </button>
+                      <button
+                        type="button"
+                        onClick={deleteSelectedItems}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[3px] border border-red-200 bg-red-50 text-[#D92B2B] text-xs font-semibold hover:bg-red-100 min-h-[40px]"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Delete {pickedCount}
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setItemForm({
+                        open: true,
+                        product: '',
+                        brand: '',
+                        qty: '1',
+                        unit: 'unit(s)',
+                        estPrice: '',
+                        tripId: selectedTripId !== 'all' ? selectedTripId : '',
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[3px] bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] min-h-[40px] whitespace-nowrap shrink-0"
+                  >
+                    <Plus className="w-4 h-4" />
+                    Add Item
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="mt-4 border-t border-slate-100 divide-y divide-slate-100">
+              {visibleItems.length === 0 ? (
+                <div className="py-12 text-center">
+                  <ShoppingCart className="w-8 h-8 text-slate-300 mx-auto mb-2" />
+                  <p className="text-sm text-slate-500">Your shopping list is clear.</p>
+                </div>
+              ) : (
+                visibleItems.map((item) => {
+                  const tripTitle = item.trip_id
+                    ? data.trips.find((t) => t.id === item.trip_id)?.title
+                    : null;
+                  return (
+                    <div key={item.id} className="py-3 flex items-center justify-between gap-3">
+                      <button
+                        type="button"
+                        disabled={readOnly}
+                        onClick={() => togglePicked(item.id)}
+                        className="flex items-center gap-3 text-left min-w-0 flex-1 min-h-[40px]"
+                      >
+                        <span
+                          className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 ${
+                            item.picked
+                              ? 'bg-[#1F5FCF] border-[#1F5FCF] text-white'
+                              : 'border-slate-300 bg-white'
+                          }`}
+                        >
+                          {item.picked && <Check className="w-3.5 h-3.5" />}
+                        </span>
+                        <div className="min-w-0">
+                          <p
+                            className={`text-sm font-medium truncate ${
+                              item.picked ? 'line-through text-slate-400' : 'text-slate-900'
+                            }`}
+                          >
+                            {item.product}
+                            {item.brand ? (
+                              <span className="text-slate-500 font-normal"> · {item.brand}</span>
+                            ) : null}
+                          </p>
+                          <p className="text-xs text-slate-500 tabular-nums">
+                            {formatQty(item.qty)} {item.unit || 'unit(s)'}
+                            {item.est_price ? ` · est. ${formatMoney(item.est_price)}` : ''}
+                            {tripTitle ? ` · ${tripTitle}` : ''}
+                          </p>
+                        </div>
+                      </button>
+                      {!readOnly && (
+                        <button
+                          type="button"
+                          onClick={() => deleteItem(item.id)}
+                          className="p-2 text-slate-400 hover:text-[#D92B2B] rounded-lg"
+                          aria-label="Remove shopping item"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </section>
+        )}
+      </div>
+
+      {/* New Trip Modal */}
+      {tripForm.open && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4">
+          <form
+            onSubmit={handleAddTrip}
+            className="w-full max-w-md bg-white rounded-2xl border border-slate-200 p-5 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900">Schedule Shopping Trip</h3>
+              <button
+                type="button"
+                onClick={() => setTripForm((s) => ({ ...s, open: false }))}
+                className="text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Trip Title</label>
+              <input
+                type="text"
+                required
+                value={tripForm.title}
+                onChange={(e) => setTripForm((s) => ({ ...s, title: e.target.value }))}
+                placeholder="e.g. Weekend Supermarket Run"
+                className="w-full min-h-[42px] rounded-xl border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Date</label>
+              <input
+                type="date"
+                value={tripForm.date}
+                onChange={(e) => setTripForm((s) => ({ ...s, date: e.target.value }))}
+                className="w-full min-h-[42px] rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Notes (Optional)
+              </label>
+              <input
+                type="text"
+                value={tripForm.notes}
+                onChange={(e) => setTripForm((s) => ({ ...s, notes: e.target.value }))}
+                placeholder="Store or budget notes"
+                className="w-full min-h-[42px] rounded-xl border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setTripForm((s) => ({ ...s, open: false }))}
+                className="px-4 py-2 rounded-[3px] border border-slate-300 text-xs font-semibold text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-[3px] bg-[#1F5FCF] text-white text-xs font-semibold"
+              >
+                Save Trip
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* New Personal Plan / Note Modal */}
+      {planForm.open && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4">
+          <form
+            onSubmit={handleAddPlan}
+            className="w-full max-w-md bg-white rounded-2xl border border-slate-200 p-5 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900">Add Personal Plan / Event</h3>
+              <button
+                type="button"
+                onClick={() => setPlanForm((s) => ({ ...s, open: false }))}
+                className="text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                What are you planning?
+              </label>
+              <input
+                type="text"
+                required
+                value={planForm.title}
+                onChange={(e) => setPlanForm((s) => ({ ...s, title: e.target.value }))}
+                placeholder="e.g. Visit family, Dentist appointment, Pay rent"
+                className="w-full min-h-[42px] rounded-xl border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Date</label>
+              <input
+                type="date"
+                value={planForm.date}
+                onChange={(e) => setPlanForm((s) => ({ ...s, date: e.target.value }))}
+                className="w-full min-h-[42px] rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Notes</label>
+              <textarea
+                rows={3}
+                value={planForm.notes}
+                onChange={(e) => setPlanForm((s) => ({ ...s, notes: e.target.value }))}
+                placeholder="Time, venue, details, or reminders..."
+                className="w-full rounded-xl border border-slate-300 p-3 text-sm"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setPlanForm((s) => ({ ...s, open: false }))}
+                className="px-4 py-2 rounded-[3px] border border-slate-300 text-xs font-semibold text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-[3px] bg-[#1F5FCF] text-white text-xs font-semibold"
+              >
+                Save Plan
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* New Shopping Item Modal */}
+      {itemForm.open && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4">
+          <form
+            onSubmit={handleAddItem}
+            className="w-full max-w-md bg-white rounded-2xl border border-slate-200 p-5 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900">Add Product to Shop</h3>
+              <button
+                type="button"
+                onClick={() => setItemForm((s) => ({ ...s, open: false }))}
+                className="text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Product</label>
+              <ProductSearchPicker
+                products={data.products}
+                value={itemForm.product}
+                required
+                onChange={(name, match) =>
+                  setItemForm((s) => ({
+                    ...s,
+                    product: name,
+                    brand: match ? match.brand || s.brand : s.brand,
+                  }))
+                }
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Brand (Optional)
+              </label>
+              <input
+                type="text"
+                value={itemForm.brand}
+                onChange={(e) => setItemForm((s) => ({ ...s, brand: e.target.value }))}
+                placeholder="Optional brand preference"
+                className="w-full min-h-[42px] rounded-xl border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Qty</label>
+                <input
+                  type="number"
+                  step="any"
+                  min="0.01"
+                  value={itemForm.qty}
+                  onChange={(e) => setItemForm((s) => ({ ...s, qty: e.target.value }))}
+                  className="w-full min-h-[42px] rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Unit</label>
+                <select
+                  value={itemForm.unit}
+                  onChange={(e) => setItemForm((s) => ({ ...s, unit: e.target.value }))}
+                  className="w-full min-h-[42px] rounded-xl border border-slate-300 px-2 py-2 text-sm bg-white"
+                >
+                  {UNITS.map((u) => (
+                    <option key={u} value={u}>
+                      {u}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Est. Ksh</label>
+                <input
+                  type="number"
+                  step="any"
+                  min="0"
+                  value={itemForm.estPrice}
+                  onChange={(e) => setItemForm((s) => ({ ...s, estPrice: e.target.value }))}
+                  placeholder="0"
+                  className="w-full min-h-[42px] rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Assign to Trip (Optional)
+              </label>
+              <select
+                value={itemForm.tripId}
+                onChange={(e) => setItemForm((s) => ({ ...s, tripId: e.target.value }))}
+                className="w-full min-h-[42px] rounded-xl border border-slate-300 px-2.5 py-2 text-sm bg-white"
+              >
+                <option value="">Unassigned</option>
+                {data.trips.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.title} ({t.date})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setItemForm((s) => ({ ...s, open: false }))}
+                className="px-4 py-2 rounded-[3px] border border-slate-300 text-xs font-semibold text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-[3px] bg-[#1F5FCF] text-white text-xs font-semibold"
+              >
+                Add to List
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Convert Picked Items Modal with Community Market Share Options */}
+      {convertModal.open && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4">
+          <form
+            onSubmit={handleConvertPicked}
+            className="w-full max-w-md bg-white rounded-2xl border border-slate-200 p-5 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900">
+                Convert {pickedCount} Picked Items
+              </h3>
+              <button
+                type="button"
+                onClick={() => setConvertModal((s) => ({ ...s, open: false }))}
+                className="text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-600">
+              Creates logged purchases using each item&apos;s quantity and estimated unit price.
+            </p>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Store / Market
+              </label>
+              <input
+                type="text"
+                value={convertModal.store}
+                onChange={(e) => setConvertModal((s) => ({ ...s, store: e.target.value }))}
+                placeholder="e.g. Naivas"
+                className="w-full min-h-[42px] rounded-xl border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Date Bought</label>
+              <input
+                type="date"
+                value={convertModal.date}
+                onChange={(e) => setConvertModal((s) => ({ ...s, date: e.target.value }))}
+                className="w-full min-h-[42px] rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono"
+              />
+            </div>
+
+            {onShareMarketPrice && (
+              <div className="p-3 rounded-xl bg-[#F5F7FA] border border-slate-200 space-y-2">
+                <p className="text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5">
+                  <Share2 className="w-3.5 h-3.5 text-[#1F5FCF]" />
+                  Share Prices to Community Market
+                </p>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      { id: 'private' as const, label: 'Keep Private' },
+                      { id: 'username' as const, label: `As ${username}` },
+                      { id: 'anonymous' as const, label: 'Anonymously' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setConvertModal((s) => ({ ...s, shareChoice: opt.id }))}
+                      className={`px-2 py-2 rounded-[3px] border text-xs font-semibold truncate ${
+                        convertModal.shareChoice === opt.id
+                          ? 'bg-[#1F5FCF] border-[#1F5FCF] text-white'
+                          : 'bg-white border-slate-200 text-slate-700'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setConvertModal((s) => ({ ...s, open: false }))}
+                className="px-4 py-2 rounded-[3px] border border-slate-300 text-xs font-semibold text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={convertModal.saving}
+                className="px-4 py-2 rounded-[3px] bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700"
+              >
+                {convertModal.saving ? 'Saving...' : 'Log Purchases'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+};

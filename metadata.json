@@ -1,0 +1,6 @@
+{
+  "name": "Maze® — Nyumba Yangu",
+  "description": "Household inventory, purchase ledger, shopping planner, and community market prices across Web, Windows, and Android.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

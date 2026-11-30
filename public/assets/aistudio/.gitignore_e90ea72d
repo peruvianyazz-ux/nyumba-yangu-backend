@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.env
+.env*.local
+.vercel/
+HouseholdTracker/
+household_*.json
+device/build_src/

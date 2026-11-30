@@ -1,0 +1,22 @@
+{
+  "appId": "com.mazetechnologies.maze",
+  "productName": "Maze",
+  "directories": {
+    "output": "release-desktop"
+  },
+  "files": [
+    "dist/**/*",
+    "desktop/electron-main.cjs",
+    "public/icon.png"
+  ],
+  "win": {
+    "target": ["nsis"],
+    "icon": "public/icon.png",
+    "artifactName": "Maze-Setup.exe"
+  },
+  "nsis": {
+    "oneClick": false,
+    "allowToChangeInstallationDirectory": true,
+    "shortcutName": "Maze Nyumba Yangu"
+  }
+}

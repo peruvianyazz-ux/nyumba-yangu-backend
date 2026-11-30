@@ -1,0 +1,2503 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import { isValidKenyanCounty } from '../src/shared/kenyaLocations.ts';
+import {
+  applyChanges,
+  cloneValue,
+  deepEqual,
+  defaultPolicies,
+  emptyHouseholdData,
+  MARKET_MAX_ENTRIES,
+  MAX_ADS,
+  normalizeAd,
+  normalizeMarketEntry,
+  normalizePolicies,
+  resolveLiveDownloadUrl,
+  stripStaticProducts,
+  withStaticProducts,
+} from '../src/shared/syncCore.ts';
+import type {
+  ActiveSessionInfo,
+  AdminAccountSummary,
+  ChatMessage,
+  ChatThreadSummary,
+  HouseholdData,
+  MarketPriceEntry,
+  Policies,
+  PosConnectorStatus,
+  PosSyncEvent,
+  SearchableUser,
+  SponsoredAd,
+  SyncChange,
+  VendorListing,
+  VendorProfile,
+  VendorRestockPurchase,
+  VendorSale,
+  VendorSku,
+} from '../src/shared/types.ts';
+import { mailerMode, sendPasswordResetCode, sendVerificationCode } from './mailer.ts';
+
+const KEY_PREFIX = process.env.HOUSEHOLD_KEY_PREFIX || '';
+export const USERS_KEY = `${KEY_PREFIX}hh:users`;
+export const DATA_KEY_PREFIX = `${KEY_PREFIX}hh:data:`;
+export const REV_KEY_PREFIX = `${KEY_PREFIX}hh:rev:`;
+export const RATE_KEY_PREFIX = `${KEY_PREFIX}hh:rl:`;
+export const CODE_KEY_PREFIX = `${KEY_PREFIX}hh:code:`;
+export const RESET_KEY_PREFIX = `${KEY_PREFIX}hh:reset:`;
+export const MSG_KEY_PREFIX = `${KEY_PREFIX}hh:msg:`;
+export const PEER_THREADS_PREFIX = `${KEY_PREFIX}hh:peerlist:`;
+export const MARK_KEY = `${KEY_PREFIX}hh:msgmark`;
+export const MARK_PREFIX = `${KEY_PREFIX}hh:msgmark:`;
+export const MARKET_PRICES_KEY = `${KEY_PREFIX}market:prices`;
+export const MARKET_REV_KEY = `${KEY_PREFIX}market:rev`;
+export const MARKET_ADS_KEY = `${KEY_PREFIX}market:ads`;
+export const VENDOR_STATE_PREFIX = `${KEY_PREFIX}vendor:state:`;
+export const VENDOR_LISTINGS_KEY = `${KEY_PREFIX}vendor:listings`;
+export const VENDOR_REV_KEY = `${KEY_PREFIX}vendor:rev`;
+export const POS_KEY_HASH_PREFIX = `${KEY_PREFIX}vendor:poskey:`;
+export const POLICIES_KEY = `${KEY_PREFIX}app:policies`;
+
+export const PBKDF2_ITERATIONS = 200_000;
+export const MIN_PASSWORD_LEN = 8;
+export const TOKEN_DAYS = 30;
+export const PENDING_SECONDS = 86_400;
+export const CODE_TTL = 900;
+export const MAX_OTP_ATTEMPTS = 5;
+export const RESEND_COOLDOWN = 30;
+export const SENDS_PER_HOUR = 8;
+export const WINDOW_SECONDS = 300;
+export const USER_LOGIN_LIMIT = 5;
+export const IP_LOGIN_LIMIT = 30;
+export const SIGNUP_IP_LIMIT = 10;
+export const MAX_MSG_BODY = 2000;
+export const MAX_MSG_BATCH = 50;
+export const MAX_MSG_THREAD = 500;
+export const MAX_VENDOR_SKUS = 1000;
+export const MAX_VENDOR_LOGS = 2000;
+export const MAX_POS_EVENTS = 200;
+export const WRONG_LOGIN = 'Wrong username or password.';
+export const UNVERIFIED_MSG = 'Verify your email to finish creating your account.';
+
+const USERNAME_RE = /^[A-Za-z0-9 _.\-]{2,30}$/;
+const EMAIL_RE = /^[^@\s]{1,64}@[^@\s]{1,190}\.[^@\s.]{2,}$/;
+const MSG_ID_RE = /^[A-Za-z0-9_-]{8,40}$/;
+
+const SAVE_IF_UNCHANGED_LUA =
+  "local c = redis.call('GET', KEYS[1]) " +
+  "local h = '' if c then h = redis.sha1hex(c) end " +
+  'if h ~= ARGV[1] then return 0 end ' +
+  "redis.call('SET', KEYS[1], ARGV[2]) return 1";
+
+const COUNT_FAILURE_LUA =
+  "local c = redis.call('INCR', KEYS[1]) " +
+  "if c == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end " +
+  'return c';
+
+export class ApiError extends Error {
+  status: number;
+  code?: string;
+  retry_after?: number;
+
+  constructor(status: number, message: string, code?: string, retryAfter?: number) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    this.retry_after = retryAfter;
+  }
+}
+
+export class StorageError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'StorageError';
+  }
+}
+
+export class ConflictError extends StorageError {
+  constructor(message = 'This was changed on another device') {
+    super(message);
+    this.name = 'ConflictError';
+  }
+}
+
+export function fingerprint(text: string | null | undefined): string {
+  if (text === null || text === undefined) return '';
+  return crypto.createHash('sha1').update(text, 'utf8').digest('hex');
+}
+
+export function compressText(text: string): string {
+  const compressed = zlib.deflateSync(Buffer.from(text, 'utf8'), { level: 6 });
+  return `Z:${compressed.toString('base64')}`;
+}
+
+export function decompressText(text: string | null | undefined): string | null {
+  if (text === null || text === undefined) return null;
+  if (!text.startsWith('Z:')) return text;
+  try {
+    const buf = Buffer.from(text.slice(2), 'base64');
+    return zlib.inflateSync(buf).toString('utf8');
+  } catch {
+    throw new StorageError('Saved data is damaged and could not be read');
+  }
+}
+
+export function encodePayload(value: unknown, compress = true): string {
+  const text = JSON.stringify(value);
+  return compress ? compressText(text) : text;
+}
+
+export function decodePayload<T = Record<string, unknown>>(text: string | null | undefined): T | null {
+  if (text === null || text === undefined) return null;
+  const raw = decompressText(text);
+  if (raw === null) return null;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    throw new StorageError('Saved data is damaged and could not be read');
+  }
+}
+
+export interface KvClient {
+  isRemote: boolean;
+  get(key: string): Promise<string | null>;
+  getMany(keys: string[]): Promise<Array<string | null>>;
+  saveIfUnchanged(key: string, expectedFingerprint: string, value: string): Promise<void>;
+  countFailure(key: string, windowSeconds: number): Promise<number>;
+  secondsLeft(key: string): Promise<number>;
+  delete(key: string): Promise<void>;
+  setEx(key: string, value: string, ttlSeconds: number): Promise<void>;
+  bump(key: string): Promise<number>;
+}
+
+class RedisKvClient implements KvClient {
+  isRemote = true;
+  private url: string;
+  private token: string;
+
+  constructor(url: string, token: string) {
+    this.url = url.replace(/\/+$/, '');
+    this.token = token;
+  }
+
+  static fromEnv(): RedisKvClient | null {
+    for (const prefix of ['KV_REST_API', 'UPSTASH_REDIS_REST']) {
+      const url = process.env[`${prefix}_URL`];
+      const token = process.env[`${prefix}_TOKEN`];
+      if (url && token) {
+        return new RedisKvClient(url, token);
+      }
+    }
+    return null;
+  }
+
+  private async command(...parts: Array<string | number>): Promise<unknown> {
+    let response: Response;
+    try {
+      response = await fetch(this.url, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${this.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(parts),
+        signal: AbortSignal.timeout(8000),
+      });
+    } catch (err) {
+      throw new StorageError(
+        `Could not reach online storage (${err instanceof Error ? err.message : 'network'})`
+      );
+    }
+
+    let reply: { result?: unknown; error?: string };
+    try {
+      reply = (await response.json()) as { result?: unknown; error?: string };
+    } catch {
+      throw new StorageError('Online storage returned an invalid response');
+    }
+    if (reply.error) {
+      throw new StorageError(`Online storage refused the request: ${reply.error}`);
+    }
+    return reply.result ?? null;
+  }
+
+  async get(key: string): Promise<string | null> {
+    const res = await this.command('GET', key);
+    return res === null || res === undefined ? null : String(res);
+  }
+
+  async getMany(keys: string[]): Promise<Array<string | null>> {
+    if (!keys.length) return [];
+    const res = await this.command('MGET', ...keys);
+    if (!Array.isArray(res)) return keys.map(() => null);
+    return res.map((v) => (v === null || v === undefined ? null : String(v)));
+  }
+
+  async saveIfUnchanged(key: string, expectedFingerprint: string, value: string): Promise<void> {
+    const res = await this.command('EVAL', SAVE_IF_UNCHANGED_LUA, 1, key, expectedFingerprint, value);
+    if (Number(res) !== 1) {
+      throw new ConflictError();
+    }
+  }
+
+  async countFailure(key: string, windowSeconds: number): Promise<number> {
+    const res = await this.command('EVAL', COUNT_FAILURE_LUA, 1, key, windowSeconds);
+    return Number(res || 0);
+  }
+
+  async secondsLeft(key: string): Promise<number> {
+    const ttl = await this.command('TTL', key);
+    return typeof ttl === 'number' && ttl > 0 ? ttl : 0;
+  }
+
+  async delete(key: string): Promise<void> {
+    await this.command('DEL', key);
+  }
+
+  async setEx(key: string, value: string, ttlSeconds: number): Promise<void> {
+    await this.command('SET', key, value, 'EX', Math.max(1, Math.floor(ttlSeconds)));
+  }
+
+  async bump(key: string): Promise<number> {
+    const res = await this.command('INCR', key);
+    return Number(res || 1);
+  }
+}
+
+class LocalKvClient implements KvClient {
+  isRemote = false;
+  private folder: string;
+  private temp = new Map<string, { value: string; expiresAt: number | null }>();
+
+  constructor(folder: string) {
+    this.folder = folder;
+  }
+
+  private filePath(key: string): string {
+    const hash = crypto.createHash('sha256').update(key, 'utf8').digest('hex').slice(0, 40);
+    return path.join(this.folder, `${hash}.json`);
+  }
+
+  private liveTemp(key: string): { value: string; expiresAt: number | null } | null {
+    const item = this.temp.get(key);
+    if (!item) return null;
+    if (item.expiresAt === null || item.expiresAt > Date.now()) {
+      return item;
+    }
+    this.temp.delete(key);
+    return null;
+  }
+
+  async get(key: string): Promise<string | null> {
+    const tempItem = this.liveTemp(key);
+    if (tempItem) return tempItem.value;
+    try {
+      return fs.readFileSync(this.filePath(key), 'utf8');
+    } catch {
+      return null;
+    }
+  }
+
+  async getMany(keys: string[]): Promise<Array<string | null>> {
+    return Promise.all(keys.map((k) => this.get(k)));
+  }
+
+  async saveIfUnchanged(key: string, expectedFingerprint: string, value: string): Promise<void> {
+    const cur = await this.get(key);
+    if (fingerprint(cur) !== expectedFingerprint) {
+      throw new ConflictError();
+    }
+    fs.mkdirSync(this.folder, { recursive: true });
+    const target = this.filePath(key);
+    const tmp = `${target}.tmp`;
+    fs.writeFileSync(tmp, value, 'utf8');
+    fs.renameSync(tmp, target);
+  }
+
+  async countFailure(key: string, windowSeconds: number): Promise<number> {
+    const item = this.liveTemp(key);
+    const count = item ? Number.parseInt(item.value, 10) + 1 : 1;
+    const expiresAt = item ? item.expiresAt : Date.now() + windowSeconds * 1000;
+    this.temp.set(key, { value: String(count), expiresAt });
+    return count;
+  }
+
+  async secondsLeft(key: string): Promise<number> {
+    const item = this.liveTemp(key);
+    if (!item || !item.expiresAt) return 0;
+    return Math.max(0, Math.ceil((item.expiresAt - Date.now()) / 1000));
+  }
+
+  async delete(key: string): Promise<void> {
+    this.temp.delete(key);
+    try {
+      fs.unlinkSync(this.filePath(key));
+    } catch {
+      // ignore missing file
+    }
+  }
+
+  async setEx(key: string, value: string, ttlSeconds: number): Promise<void> {
+    this.temp.set(key, { value, expiresAt: Date.now() + ttlSeconds * 1000 });
+  }
+
+  async bump(key: string): Promise<number> {
+    const cur = await this.get(key);
+    const next = (cur ? Number.parseInt(cur, 10) || 0 : 0) + 1;
+    fs.mkdirSync(this.folder, { recursive: true });
+    fs.writeFileSync(this.filePath(key), String(next), 'utf8');
+    this.temp.delete(key);
+    return next;
+  }
+}
+
+export interface StoredTokenRecord {
+  id: string;
+  user: string;
+  expires: number;
+  device_label: string;
+  created: string;
+  last_seen: string;
+}
+
+export interface StoredUserRecord {
+  uid: string;
+  username: string;
+  salt: string;
+  iterations: number;
+  hash: string;
+  admin: boolean;
+  role: 'consumer' | 'vendor' | 'admin';
+  msg_visible: boolean;
+  vendor_profile?: VendorProfile | null;
+  approved: boolean;
+  email: string | null;
+  email_verified: boolean;
+  pending: boolean;
+  pending_email: string | null;
+  created: string;
+  created_ts: number;
+  previous_usernames?: string[];
+}
+
+interface AuthDocument {
+  users: StoredUserRecord[];
+  tokens: Record<string, StoredTokenRecord>;
+  requests: unknown[];
+  messages: unknown[];
+}
+
+interface VendorStateDocument {
+  skus: VendorSku[];
+  restocks: VendorRestockPurchase[];
+  sales: VendorSale[];
+  pos_key_hash?: string | null;
+  pos_key_prefix?: string | null;
+  pos_last_sync?: string | null;
+  pos_events: PosSyncEvent[];
+}
+
+function nowUtcIso(): string {
+  return new Date().toISOString();
+}
+
+function todayIso(): string {
+  const tz = process.env.APP_TIMEZONE || 'Africa/Nairobi';
+  try {
+    const fmt = new Intl.DateTimeFormat('en-CA', {
+      timeZone: tz,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    });
+    return fmt.format(new Date());
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
+}
+
+export function hashPassword(password: string, saltHex: string, iterations = PBKDF2_ITERATIONS): string {
+  return crypto
+    .pbkdf2Sync(Buffer.from(password, 'utf8'), Buffer.from(saltHex, 'hex'), iterations, 32, 'sha256')
+    .toString('hex');
+}
+
+export function tokenDigest(token: string): string {
+  return crypto.createHash('sha256').update(token, 'utf8').digest('hex');
+}
+
+export function rateDigest(text: string): string {
+  return crypto.createHash('sha256').update(text, 'utf8').digest('hex').slice(0, 32);
+}
+
+export function normalizeEmail(raw: unknown): string {
+  const email = String(raw ?? '').trim().toLowerCase();
+  if (email.length > 254 || !EMAIL_RE.test(email)) {
+    throw new ApiError(400, 'Enter a valid email address');
+  }
+  return email;
+}
+
+export function maskEmail(email: string): string {
+  const [name, domain = ''] = email.split('@');
+  return `${name.slice(0, 1)}${'*'.repeat(Math.max(1, name.length - 1))}@${domain}`;
+}
+
+function otpHash(uid: string, email: string, code: string, purpose = 'verify'): string {
+  const base = purpose === 'verify' ? `${uid}:${email}:${code}` : `${purpose}:${uid}:${email}:${code}`;
+  return crypto.createHash('sha256').update(base, 'utf8').digest('hex');
+}
+
+function normalizeVendorProfile(raw: unknown, requireFields = false): VendorProfile | null {
+  if (!raw || typeof raw !== 'object') {
+    if (requireFields) throw new ApiError(400, 'County, town, and exact location are required');
+    return null;
+  }
+  const rec = raw as Record<string, unknown>;
+  const shop_name = String(rec.shop_name ?? '').trim().slice(0, 80);
+  const county = String(rec.county ?? '').trim().slice(0, 50);
+  const town = String(rec.town ?? '').trim().slice(0, 60);
+  const exact_location = String(rec.exact_location ?? '').trim().slice(0, 160);
+  const contact_info = String(rec.contact_info ?? '').trim().slice(0, 80);
+  if (requireFields) {
+    if (!county || !isValidKenyanCounty(county)) {
+      throw new ApiError(400, 'Select a valid Kenyan county (1-47)');
+    }
+    if (!town) {
+      throw new ApiError(400, 'Select or enter your town');
+    }
+    if (!exact_location) {
+      throw new ApiError(400, 'Enter your exact shop/stall street or building location');
+    }
+  }
+  if (!county && !town && !exact_location && !shop_name && !contact_info) return null;
+  return {
+    shop_name,
+    county,
+    town,
+    exact_location,
+    ...(contact_info ? { contact_info } : {}),
+  };
+}
+
+export function makePeerThreadId(uidA: string, uidB: string): string {
+  return uidA < uidB ? `peer:${uidA}:${uidB}` : `peer:${uidB}:${uidA}`;
+}
+
+export class HouseholdStore {
+  kv: KvClient;
+
+  constructor(kv: KvClient) {
+    this.kv = kv;
+  }
+
+  static create(): HouseholdStore {
+    const remote = RedisKvClient.fromEnv();
+    if (!remote && process.env.VERCEL) {
+      throw new StorageError('Storage is not connected. Add Upstash Redis to this project, then redeploy.');
+    }
+    const baseDir = process.env.HOUSEHOLD_DATA_DIR || path.join(process.cwd(), '.maze-local-kv');
+    return new HouseholdStore(remote || new LocalKvClient(baseDir));
+  }
+
+  private withAuthDefaults(rawDoc: Partial<AuthDocument> | null): AuthDocument {
+    const doc: AuthDocument = {
+      users: Array.isArray(rawDoc?.users) ? rawDoc.users : [],
+      tokens:
+        rawDoc?.tokens && typeof rawDoc.tokens === 'object'
+          ? (rawDoc.tokens as Record<string, StoredTokenRecord>)
+          : {},
+      requests: Array.isArray(rawDoc?.requests) ? rawDoc.requests : [],
+      messages: Array.isArray(rawDoc?.messages) ? rawDoc.messages : [],
+    };
+    for (const u of doc.users) {
+      if (!u.uid) {
+        u.uid = crypto
+          .createHash('sha256')
+          .update(String(u.username || '').toLowerCase(), 'utf8')
+          .digest('hex')
+          .slice(0, 20);
+      }
+      if (u.email === undefined) u.email = null;
+      if (u.email_verified === undefined) u.email_verified = false;
+      if (u.approved === undefined) u.approved = true;
+      if (u.pending === undefined) u.pending = false;
+      if (!u.role) {
+        u.role = u.admin ? 'admin' : 'consumer';
+      }
+      if (u.msg_visible === undefined) {
+        u.msg_visible = u.role === 'vendor';
+      }
+    }
+    for (const [digest, t] of Object.entries(doc.tokens)) {
+      if (!t.id) t.id = digest.slice(0, 12);
+      if (!t.device_label) t.device_label = 'Maze Device';
+      if (!t.created) t.created = nowUtcIso();
+      if (!t.last_seen) t.last_seen = t.created;
+    }
+    return doc;
+  }
+
+  private async loadAuth(): Promise<{ raw: string | null; doc: AuthDocument }> {
+    const raw = await this.kv.get(USERS_KEY);
+    const decoded = decodePayload<Partial<AuthDocument>>(raw);
+    return { raw, doc: this.withAuthDefaults(decoded) };
+  }
+
+  private async mutateAuth<T>(fn: (doc: AuthDocument) => { changed: boolean; result: T }): Promise<T> {
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const { raw, doc } = await this.loadAuth();
+      const { changed, result } = fn(doc);
+      if (!changed) return result;
+      try {
+        await this.kv.saveIfUnchanged(USERS_KEY, fingerprint(raw), encodePayload(doc, true));
+        return result;
+      } catch (err) {
+        if (err instanceof ConflictError && attempt < 3) continue;
+        if (err instanceof ConflictError) {
+          throw new ApiError(409, 'The account store is busy. Please try again.');
+        }
+        throw err;
+      }
+    }
+    throw new ApiError(409, 'The account store is busy. Please try again.');
+  }
+
+  private findUser(doc: AuthDocument, username: string): StoredUserRecord | undefined {
+    const needle = username.trim().toLowerCase();
+    return doc.users.find((u) => u.username.toLowerCase() === needle);
+  }
+
+  private findUserByIdentifier(doc: AuthDocument, identifier: string): StoredUserRecord | undefined {
+    const needle = identifier.trim().toLowerCase();
+    return doc.users.find(
+      (u) =>
+        u.username.toLowerCase() === needle ||
+        (u.email_verified && u.email && u.email.toLowerCase() === needle)
+    );
+  }
+
+  private emailTaken(doc: AuthDocument, email: string, excludeUsername?: string): boolean {
+    const excludeKey = (excludeUsername || '').toLowerCase();
+    const target = email.toLowerCase();
+    return doc.users.some(
+      (u) =>
+        u.email_verified &&
+        (u.email || '').toLowerCase() === target &&
+        u.username.toLowerCase() !== excludeKey
+    );
+  }
+
+  private dropTokens(doc: AuthDocument, username: string): void {
+    const target = username.toLowerCase();
+    for (const [digest, entry] of Object.entries(doc.tokens)) {
+      if (entry.user.toLowerCase() === target) {
+        delete doc.tokens[digest];
+      }
+    }
+  }
+
+  // ---------- Rate Limiter ----------
+  async checkRateLimit(checks: Array<[string, number]>): Promise<number> {
+    const keys = checks.map(([k]) => RATE_KEY_PREFIX + k);
+    const counts = await this.kv.getMany(keys);
+    for (let i = 0; i < checks.length; i += 1) {
+      const [, limit] = checks[i];
+      const count = counts[i] !== null ? Number.parseInt(counts[i]!, 10) : 0;
+      if (count >= limit) {
+        const left = await this.kv.secondsLeft(keys[i]);
+        return left || WINDOW_SECONDS;
+      }
+    }
+    return 0;
+  }
+
+  async recordFailures(keys: string[]): Promise<void> {
+    await Promise.all(keys.map((k) => this.kv.countFailure(RATE_KEY_PREFIX + k, WINDOW_SECONDS)));
+  }
+
+  async clearFailure(key: string): Promise<void> {
+    await this.kv.delete(RATE_KEY_PREFIX + key);
+  }
+
+  // ---------- Verification, Auth & Sessions ----------
+  private needsEmail(user: StoredUserRecord): boolean {
+    return mailerMode() === 'smtp' && !user.email_verified && !user.pending;
+  }
+
+  async verifyCredentials(
+    username: string,
+    password: string,
+    allowPending = false
+  ): Promise<{ user: StoredUserRecord | null; error: string | null }> {
+    const { doc } = await this.loadAuth();
+    const user = this.findUser(doc, username);
+    if (user && user.approved === false) {
+      return { user: null, error: 'Your account is awaiting admin approval.' };
+    }
+    if (!user) {
+      hashPassword(password || '', '00'.repeat(16), PBKDF2_ITERATIONS);
+      return { user: null, error: WRONG_LOGIN };
+    }
+    const candidateHex = hashPassword(password || '', user.salt, user.iterations || PBKDF2_ITERATIONS);
+    const ok = crypto.timingSafeEqual(Buffer.from(candidateHex, 'hex'), Buffer.from(user.hash, 'hex'));
+    if (!ok) {
+      return { user: null, error: WRONG_LOGIN };
+    }
+    if (user.pending && !allowPending) {
+      return { user: null, error: UNVERIFIED_MSG };
+    }
+    return { user, error: null };
+  }
+
+  async createToken(username: string, deviceLabel = 'Web Browser'): Promise<string> {
+    const token = crypto.randomBytes(32).toString('base64url');
+    const nowSec = Math.floor(Date.now() / 1000);
+    const stamp = nowUtcIso();
+    const cleanDevice = String(deviceLabel || 'Maze Device').trim().slice(0, 80) || 'Maze Device';
+    await this.mutateAuth((doc) => {
+      for (const [h, t] of Object.entries(doc.tokens)) {
+        if (t.expires <= nowSec) delete doc.tokens[h];
+      }
+      const digest = tokenDigest(token);
+      doc.tokens[digest] = {
+        id: digest.slice(0, 12),
+        user: username,
+        expires: nowSec + TOKEN_DAYS * 86_400,
+        device_label: cleanDevice,
+        created: stamp,
+        last_seen: stamp,
+      };
+      return { changed: true, result: undefined };
+    });
+    return token;
+  }
+
+  async userForToken(token: string | null | undefined): Promise<StoredUserRecord | null> {
+    if (!token) return null;
+    const { doc } = await this.loadAuth();
+    const digest = tokenDigest(token);
+    const rec = doc.tokens[digest];
+    if (!rec) return null;
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (rec.expires <= nowSec) return null;
+    return this.findUser(doc, rec.user) || null;
+  }
+
+  async revokeToken(token: string | null | undefined): Promise<void> {
+    if (!token) return;
+    const digest = tokenDigest(token);
+    await this.mutateAuth((doc) => {
+      if (!doc.tokens[digest]) return { changed: false, result: undefined };
+      delete doc.tokens[digest];
+      return { changed: true, result: undefined };
+    });
+  }
+
+  async listActiveSessions(user: StoredUserRecord, currentToken: string): Promise<ActiveSessionInfo[]> {
+    const { doc } = await this.loadAuth();
+    const currentDigest = tokenDigest(currentToken);
+    const nowSec = Math.floor(Date.now() / 1000);
+    const needle = user.username.toLowerCase();
+    const list: ActiveSessionInfo[] = [];
+    for (const [digest, rec] of Object.entries(doc.tokens)) {
+      if (rec.expires > nowSec && rec.user.toLowerCase() === needle) {
+        list.push({
+          id: rec.id || digest.slice(0, 12),
+          device_label: rec.device_label || 'Maze Device',
+          created: rec.created || '',
+          last_seen: rec.last_seen || rec.created || '',
+          current: digest === currentDigest,
+        });
+      }
+    }
+    return list.sort((a, b) => (a.current === b.current ? b.created.localeCompare(a.created) : a.current ? -1 : 1));
+  }
+
+  async revokeSessionById(user: StoredUserRecord, sessionId: string, currentToken: string): Promise<void> {
+    const cleanId = sessionId.trim();
+    const currentDigest = tokenDigest(currentToken);
+    const needle = user.username.toLowerCase();
+    await this.mutateAuth((doc) => {
+      let changed = false;
+      for (const [digest, rec] of Object.entries(doc.tokens)) {
+        const id = rec.id || digest.slice(0, 12);
+        if (rec.user.toLowerCase() === needle && id === cleanId) {
+          if (digest === currentDigest) {
+            throw new ApiError(400, 'Use Sign Out to end your current session');
+          }
+          delete doc.tokens[digest];
+          changed = true;
+        }
+      }
+      if (!changed) throw new ApiError(404, 'Session not found');
+      return { changed: true, result: undefined };
+    });
+  }
+
+  private sessionReply(user: StoredUserRecord, token: string) {
+    return {
+      token,
+      username: user.username,
+      uid: user.uid,
+      admin: Boolean(user.admin),
+      role: user.role || (user.admin ? 'admin' : 'consumer'),
+      email: user.email,
+      msg_visible: Boolean(user.msg_visible),
+      vendor_profile: user.vendor_profile || null,
+    };
+  }
+
+  async signIn(username: string, password: string, deviceLabel = 'Web Browser') {
+    const { user, error } = await this.verifyCredentials(username, password, false);
+    if (!user) {
+      if (error === UNVERIFIED_MSG) {
+        throw new ApiError(403, error, 'unverified');
+      }
+      throw new ApiError(401, error || WRONG_LOGIN);
+    }
+    if (this.needsEmail(user)) {
+      throw new ApiError(403, 'Add and verify your email to continue.', 'email_required');
+    }
+    const token = await this.createToken(user.username, deviceLabel);
+    return this.sessionReply(user, token);
+  }
+
+  private async issueCode(
+    uid: string,
+    username: string,
+    email: string,
+    purpose: 'verify' | 'reset'
+  ): Promise<void> {
+    const prefix = purpose === 'verify' ? CODE_KEY_PREFIX : RESET_KEY_PREFIX;
+    const codeKey = `${prefix}${uid}:code`;
+    const triesKey = `${prefix}${uid}:tries`;
+    const coolKey = `${prefix}${uid}:cool`;
+    const sendsKey = `${prefix}${uid}:sends`;
+
+    if ((await this.kv.get(coolKey)) !== null) {
+      const wait = (await this.kv.secondsLeft(coolKey)) || RESEND_COOLDOWN;
+      throw new ApiError(429, `Please wait ${wait} seconds before asking for another code.`, 'cooldown', wait);
+    }
+    if ((await this.kv.countFailure(sendsKey, 3600)) > SENDS_PER_HOUR) {
+      throw new ApiError(429, 'Too many codes requested. Try again in an hour.', 'too_many', 3600);
+    }
+
+    const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
+    await this.kv.setEx(codeKey, JSON.stringify({ h: otpHash(uid, email, code, purpose) }), CODE_TTL);
+    await this.kv.setEx(coolKey, '1', RESEND_COOLDOWN);
+    await this.kv.delete(triesKey);
+
+    try {
+      if (purpose === 'verify') {
+        await sendVerificationCode(email, code, username, CODE_TTL / 60);
+      } else {
+        await sendPasswordResetCode(email, code, username, CODE_TTL / 60);
+      }
+    } catch (err) {
+      await this.kv.delete(codeKey);
+      await this.kv.delete(coolKey);
+      const msg = err instanceof Error ? err.message : 'Could not send email';
+      throw new ApiError(503, `${msg}. Please try again in a moment.`, 'mail_failed');
+    }
+  }
+
+  private async verifyOtp(uid: string, email: string, codeRaw: string, purpose: 'verify' | 'reset'): Promise<void> {
+    const code = String(codeRaw || '').replace(/\D+/g, '');
+    const prefix = purpose === 'verify' ? CODE_KEY_PREFIX : RESET_KEY_PREFIX;
+    const codeKey = `${prefix}${uid}:code`;
+    const triesKey = `${prefix}${uid}:tries`;
+
+    const raw = await this.kv.get(codeKey);
+    if (raw === null) {
+      throw new ApiError(400, 'That code has expired. Request a new one.', 'code_expired');
+    }
+    const triesRaw = await this.kv.get(triesKey);
+    if (triesRaw !== null && Number.parseInt(triesRaw, 10) >= MAX_OTP_ATTEMPTS) {
+      throw new ApiError(429, 'Too many wrong codes. Request a new one.', 'too_many');
+    }
+
+    let expectedHash = '';
+    try {
+      expectedHash = String((JSON.parse(raw) as { h?: string }).h || '');
+    } catch {
+      expectedHash = '';
+    }
+    const actualHash = otpHash(uid, email, code, purpose);
+    const valid =
+      code.length === 6 &&
+      expectedHash.length === actualHash.length &&
+      crypto.timingSafeEqual(Buffer.from(expectedHash, 'hex'), Buffer.from(actualHash, 'hex'));
+
+    if (!valid) {
+      const used = await this.kv.countFailure(triesKey, CODE_TTL);
+      if (used >= MAX_OTP_ATTEMPTS) {
+        await this.kv.delete(codeKey);
+        throw new ApiError(429, 'Too many wrong codes. Request a new one.', 'too_many');
+      }
+      throw new ApiError(400, `Wrong code. ${MAX_OTP_ATTEMPTS - used} attempt(s) left.`, 'wrong_code');
+    }
+
+    await this.kv.delete(codeKey);
+    await this.kv.delete(triesKey);
+  }
+
+  async startSignup(
+    usernameRaw: string,
+    emailRaw: string,
+    password: string,
+    role: 'consumer' | 'vendor' = 'consumer',
+    vendorProfileRaw?: unknown
+  ) {
+    if (mailerMode() === 'off') {
+      throw new ApiError(503, 'Email sending is not set up on this server yet.', 'mail_off');
+    }
+    const username = usernameRaw.trim();
+    if (!USERNAME_RE.test(username)) {
+      throw new ApiError(400, 'Username: 2-30 letters, numbers, spaces, _ . -');
+    }
+    if ((password || '').length < MIN_PASSWORD_LEN) {
+      throw new ApiError(400, `Password must be at least ${MIN_PASSWORD_LEN} characters`);
+    }
+    const email = normalizeEmail(emailRaw);
+    const chosenRole = role === 'vendor' ? 'vendor' : 'consumer';
+    const vendorProfile = vendorProfileRaw
+      ? normalizeVendorProfile(vendorProfileRaw, chosenRole === 'vendor')
+      : null;
+    const nowSec = Math.floor(Date.now() / 1000);
+
+    const createdUser = await this.mutateAuth((doc) => {
+      const cutoff = nowSec - PENDING_SECONDS;
+      doc.users = doc.users.filter((u) => !(u.pending && (u.created_ts || 0) < cutoff));
+
+      if (this.findUser(doc, username)) {
+        throw new ApiError(400, 'That username is already taken');
+      }
+      if (this.emailTaken(doc, email)) {
+        throw new ApiError(400, 'That email is already registered');
+      }
+      const salt = crypto.randomBytes(16).toString('hex');
+      const isFirst = doc.users.length === 0;
+      const newUser: StoredUserRecord = {
+        uid: crypto.randomBytes(10).toString('hex'),
+        username,
+        salt,
+        iterations: PBKDF2_ITERATIONS,
+        hash: hashPassword(password, salt, PBKDF2_ITERATIONS),
+        admin: isFirst,
+        role: isFirst ? 'admin' : chosenRole,
+        msg_visible: chosenRole === 'vendor',
+        vendor_profile: vendorProfile,
+        approved: true,
+        email: null,
+        email_verified: false,
+        pending: true,
+        pending_email: email,
+        created: todayIso(),
+        created_ts: nowSec,
+      };
+      doc.users.push(newUser);
+      return { changed: true, result: newUser };
+    });
+
+    await this.issueCode(createdUser.uid, createdUser.username, email, 'verify');
+    return { pending: true, email: maskEmail(email), cooldown: RESEND_COOLDOWN };
+  }
+
+  async setEmailForExistingUser(user: StoredUserRecord, emailRaw: string) {
+    if (mailerMode() === 'off') {
+      throw new ApiError(503, 'Email sending is not set up on this server yet.', 'mail_off');
+    }
+    const email = normalizeEmail(emailRaw);
+    const updated = await this.mutateAuth((doc) => {
+      const target = this.findUser(doc, user.username);
+      if (!target) throw new ApiError(404, 'Account not found');
+      if (this.emailTaken(doc, email, target.username)) {
+        throw new ApiError(400, 'That email is already registered');
+      }
+      target.pending_email = email;
+      return { changed: true, result: target };
+    });
+    await this.issueCode(updated.uid, updated.username, email, 'verify');
+    return { pending: true, email: maskEmail(email), cooldown: RESEND_COOLDOWN };
+  }
+
+  async resendVerificationCode(user: StoredUserRecord) {
+    const { doc } = await this.loadAuth();
+    const fresh = this.findUser(doc, user.username);
+    if (!fresh || !fresh.pending_email) {
+      throw new ApiError(400, 'There is no email waiting to be verified');
+    }
+    await this.issueCode(fresh.uid, fresh.username, fresh.pending_email, 'verify');
+    return { pending: true, email: maskEmail(fresh.pending_email), cooldown: RESEND_COOLDOWN };
+  }
+
+  async confirmEmailCode(user: StoredUserRecord, code: string, deviceLabel = 'Web Browser') {
+    const { doc } = await this.loadAuth();
+    const fresh = this.findUser(doc, user.username);
+    const email = fresh?.pending_email;
+    if (!fresh || !email) {
+      throw new ApiError(400, 'There is no email waiting to be verified');
+    }
+    await this.verifyOtp(fresh.uid, email, code, 'verify');
+    const confirmed = await this.mutateAuth((d) => {
+      const target = this.findUser(d, fresh.username);
+      if (!target || !target.pending_email) {
+        throw new ApiError(400, 'There is no email waiting to be verified');
+      }
+      if (this.emailTaken(d, target.pending_email, target.username)) {
+        throw new ApiError(400, 'That email is already registered');
+      }
+      target.email = target.pending_email;
+      target.email_verified = true;
+      target.pending = false;
+      target.pending_email = null;
+      return { changed: true, result: target };
+    });
+    const token = await this.createToken(confirmed.username, deviceLabel);
+    return this.sessionReply(confirmed, token);
+  }
+
+  // ---------- Forgot Password / Account Recovery ----------
+  async startPasswordReset(identifierRaw: string) {
+    if (mailerMode() === 'off') {
+      throw new ApiError(503, 'Email sending is not set up on this server yet.', 'mail_off');
+    }
+    const identifier = String(identifierRaw || '').trim();
+    if (!identifier) {
+      throw new ApiError(400, 'Enter your username or verified email address');
+    }
+    const { doc } = await this.loadAuth();
+    const user = this.findUserByIdentifier(doc, identifier);
+    if (!user || user.pending || !user.email_verified || !user.email) {
+      throw new ApiError(
+        400,
+        'No verified email is linked to that account. Contact support if you need help.'
+      );
+    }
+    await this.issueCode(user.uid, user.username, user.email, 'reset');
+    return { sent: true, username: user.username, email: maskEmail(user.email), cooldown: RESEND_COOLDOWN };
+  }
+
+  async confirmPasswordReset(identifierRaw: string, codeRaw: string, newPassword: string) {
+    if ((newPassword || '').length < MIN_PASSWORD_LEN) {
+      throw new ApiError(400, `Password must be at least ${MIN_PASSWORD_LEN} characters`);
+    }
+    const { doc } = await this.loadAuth();
+    const user = this.findUserByIdentifier(doc, String(identifierRaw || '').trim());
+    if (!user || user.pending || !user.email_verified || !user.email) {
+      throw new ApiError(400, 'Account or verified email not found');
+    }
+    await this.verifyOtp(user.uid, user.email, codeRaw, 'reset');
+    await this.mutateAuth((d) => {
+      const target = this.findUser(d, user.username);
+      if (!target) throw new ApiError(404, 'Account not found');
+      const salt = crypto.randomBytes(16).toString('hex');
+      target.salt = salt;
+      target.iterations = PBKDF2_ITERATIONS;
+      target.hash = hashPassword(newPassword, salt, PBKDF2_ITERATIONS);
+      this.dropTokens(d, target.username);
+      return { changed: true, result: undefined };
+    });
+    return { ok: true, username: user.username };
+  }
+
+  async changePassword(
+    user: StoredUserRecord,
+    currentPassword: string,
+    newPassword: string,
+    deviceLabel = 'Web Browser'
+  ): Promise<string> {
+    const { user: verified } = await this.verifyCredentials(user.username, currentPassword, true);
+    if (!verified) {
+      throw new ApiError(401, 'Current password is incorrect');
+    }
+    if ((newPassword || '').length < MIN_PASSWORD_LEN) {
+      throw new ApiError(400, `Password must be at least ${MIN_PASSWORD_LEN} characters`);
+    }
+    await this.mutateAuth((doc) => {
+      const target = this.findUser(doc, verified.username);
+      if (!target) throw new ApiError(404, 'Account not found');
+      const salt = crypto.randomBytes(16).toString('hex');
+      target.salt = salt;
+      target.iterations = PBKDF2_ITERATIONS;
+      target.hash = hashPassword(newPassword, salt, PBKDF2_ITERATIONS);
+      this.dropTokens(doc, target.username);
+      return { changed: true, result: undefined };
+    });
+    return this.createToken(verified.username, deviceLabel);
+  }
+
+  async renameUsername(user: StoredUserRecord, newUsernameRaw: string): Promise<string> {
+    const nextName = newUsernameRaw.trim();
+    if (!USERNAME_RE.test(nextName)) {
+      throw new ApiError(400, 'Username: 2-30 letters, numbers, spaces, _ . -');
+    }
+    const oldName = user.username;
+    await this.mutateAuth((doc) => {
+      const target = this.findUser(doc, oldName);
+      if (!target) throw new ApiError(404, 'Account not found');
+      if (nextName === target.username) {
+        throw new ApiError(400, 'That is already your username');
+      }
+      const other = this.findUser(doc, nextName);
+      if (other && other !== target) {
+        throw new ApiError(400, 'That username is already taken');
+      }
+      target.previous_usernames = [...(target.previous_usernames || []), target.username].slice(-10);
+      target.username = nextName;
+      for (const t of Object.values(doc.tokens)) {
+        if (t.user.toLowerCase() === oldName.toLowerCase()) {
+          t.user = nextName;
+        }
+      }
+      return { changed: true, result: undefined };
+    });
+    return nextName;
+  }
+
+  async updateProfileSettings(
+    user: StoredUserRecord,
+    payload: {
+      msg_visible?: boolean;
+      vendor_profile?: unknown;
+      enable_vendor?: boolean;
+    }
+  ) {
+    let nextProfile: VendorProfile | null | undefined;
+    if (payload.vendor_profile !== undefined) {
+      nextProfile = normalizeVendorProfile(
+        payload.vendor_profile,
+        Boolean(payload.enable_vendor || user.role === 'vendor')
+      );
+    }
+
+    const updated = await this.mutateAuth((doc) => {
+      const target = this.findUser(doc, user.username);
+      if (!target) throw new ApiError(404, 'Account not found');
+      let changed = false;
+      if (typeof payload.msg_visible === 'boolean' && target.msg_visible !== payload.msg_visible) {
+        target.msg_visible = payload.msg_visible;
+        changed = true;
+      }
+      if (payload.enable_vendor && target.role === 'consumer' && !target.admin) {
+        target.role = 'vendor';
+        if (payload.msg_visible === undefined) target.msg_visible = true;
+        changed = true;
+      }
+      if (nextProfile !== undefined) {
+        target.vendor_profile = nextProfile;
+        changed = true;
+      }
+      return { changed, result: target };
+    });
+
+    if (updated.vendor_profile) {
+      const vState = await this.loadVendorState(updated.uid);
+      await this.rebuildPublicVendorListings(updated, vState.skus);
+    }
+
+    return {
+      msg_visible: Boolean(updated.msg_visible),
+      role: updated.role,
+      vendor_profile: updated.vendor_profile || null,
+    };
+  }
+
+  async deleteOwnAccount(username: string, password: string): Promise<void> {
+    const { user, error } = await this.verifyCredentials(username, password, true);
+    if (!user) {
+      throw new ApiError(401, error || WRONG_LOGIN);
+    }
+    await this.mutateAuth((doc) => {
+      const target = this.findUser(doc, user.username);
+      if (!target) throw new ApiError(404, 'Account not found');
+      if (target.admin && doc.users.some((u) => u !== target && !u.pending)) {
+        throw new ApiError(400, 'Remove other accounts before deleting the admin account');
+      }
+      doc.users = doc.users.filter((u) => u !== target);
+      this.dropTokens(doc, target.username);
+      return { changed: true, result: undefined };
+    });
+
+    const uid = user.uid;
+    await this.removeVendorListingsForUid(uid).catch(() => undefined);
+    const keys = [
+      DATA_KEY_PREFIX + uid,
+      REV_KEY_PREFIX + uid,
+      MSG_KEY_PREFIX + uid,
+      PEER_THREADS_PREFIX + uid,
+      MARK_PREFIX + uid,
+      VENDOR_STATE_PREFIX + uid,
+      `${CODE_KEY_PREFIX}${uid}:code`,
+      `${CODE_KEY_PREFIX}${uid}:tries`,
+      `${CODE_KEY_PREFIX}${uid}:cool`,
+      `${CODE_KEY_PREFIX}${uid}:sends`,
+      `${RESET_KEY_PREFIX}${uid}:code`,
+      `${RESET_KEY_PREFIX}${uid}:tries`,
+      `${RESET_KEY_PREFIX}${uid}:cool`,
+      `${RESET_KEY_PREFIX}${uid}:sends`,
+    ];
+    await Promise.all(keys.map((k) => this.kv.delete(k).catch(() => undefined)));
+  }
+
+  // ---------- Household Data & Sync ----------
+  async dataForUid(uid: string): Promise<HouseholdData> {
+    const raw = await this.kv.get(DATA_KEY_PREFIX + uid);
+    const decoded = decodePayload<Partial<HouseholdData>>(raw);
+    return decoded ? withStaticProducts(decoded) : emptyHouseholdData();
+  }
+
+  async getPolicies(): Promise<Policies> {
+    const raw = await this.kv.get(POLICIES_KEY);
+    const doc = decodePayload<Partial<Policies>>(raw) || {};
+    const base = defaultPolicies();
+    for (const [k, v] of Object.entries(doc)) {
+      if (v !== undefined && v !== null) {
+        (base as unknown as Record<string, unknown>)[k] = v;
+      }
+    }
+    base.android_download_url = resolveLiveDownloadUrl(base.android_download_url);
+    return base;
+  }
+
+  async syncMeta(uid: string): Promise<{ rev: number; policies: Policies }> {
+    const [revRaw, polRaw] = await this.kv.getMany([REV_KEY_PREFIX + uid, POLICIES_KEY]);
+    const rev = revRaw !== null ? Number.parseInt(revRaw, 10) || 0 : 0;
+    const doc = decodePayload<Partial<Policies>>(polRaw) || {};
+    const policies = defaultPolicies();
+    for (const [k, v] of Object.entries(doc)) {
+      if (v !== undefined && v !== null) {
+        (policies as unknown as Record<string, unknown>)[k] = v;
+      }
+    }
+    policies.android_download_url = resolveLiveDownloadUrl(policies.android_download_url);
+    return { rev, policies };
+  }
+
+  async syncChanges(uid: string, changes: SyncChange[]) {
+    const dataKey = DATA_KEY_PREFIX + uid;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const raw = await this.kv.get(dataKey);
+      const current = decodePayload<Partial<HouseholdData>>(raw);
+      const hydrated = current ? withStaticProducts(current) : emptyHouseholdData();
+      const { data: merged, conflicts } = applyChanges(hydrated, changes);
+      if (!deepEqual(merged, hydrated)) {
+        const compact = stripStaticProducts(merged);
+        try {
+          await this.kv.saveIfUnchanged(dataKey, fingerprint(raw), encodePayload(compact, true));
+          const rev = await this.kv.bump(REV_KEY_PREFIX + uid);
+          return { data: merged, rev, conflicts };
+        } catch (err) {
+          if (err instanceof ConflictError && attempt < 2) continue;
+          if (err instanceof ConflictError) {
+            throw new ApiError(409, 'The account is busy. Try again');
+          }
+          throw err;
+        }
+      }
+      const revRaw = await this.kv.get(REV_KEY_PREFIX + uid);
+      return {
+        data: hydrated,
+        rev: revRaw !== null ? Number.parseInt(revRaw, 10) || 0 : 0,
+        conflicts,
+      };
+    }
+    throw new ApiError(409, 'The account is busy. Try again');
+  }
+
+  // ---------- Market Prices, Vendor Listings & Sponsored Ads ----------
+  private canUserDeletePrice(entry: MarketPriceEntry, user: StoredUserRecord): boolean {
+    if (user.admin) return true;
+    if (entry.owner_uid) return entry.owner_uid === user.uid;
+    return !entry.anonymous && entry.display_name.toLowerCase() === user.username.toLowerCase();
+  }
+
+  private sanitizePriceForViewer(
+    entry: MarketPriceEntry,
+    user: StoredUserRecord,
+    visibleByUid: Map<string, boolean>
+  ): MarketPriceEntry {
+    const isMine = entry.owner_uid
+      ? entry.owner_uid === user.uid
+      : !entry.anonymous && entry.display_name.toLowerCase() === user.username.toLowerCase();
+    const isAnon = Boolean(entry.anonymous || entry.display_name === 'Anonymous');
+    const allowMsg =
+      !isAnon && !isMine && entry.owner_uid ? Boolean(visibleByUid.get(entry.owner_uid)) : false;
+    return {
+      id: entry.id,
+      product: entry.product,
+      brand: entry.brand || '',
+      qty: entry.qty,
+      unit: entry.unit,
+      store: entry.store,
+      price: entry.price,
+      display_name: entry.display_name,
+      date: entry.date,
+      anonymous: isAnon,
+      is_mine: isMine,
+      owner_uid: !isAnon ? entry.owner_uid : undefined,
+      allow_message: allowMsg,
+      entry_type: entry.entry_type || 'purchase',
+    };
+  }
+
+  async marketFeed(user: StoredUserRecord, clientRev: number | null = null, includeAllAds = false) {
+    const [revRaw, pricesRaw, adsRaw] = await this.kv.getMany([
+      MARKET_REV_KEY,
+      MARKET_PRICES_KEY,
+      MARKET_ADS_KEY,
+    ]);
+    const rev = revRaw !== null ? Number.parseInt(revRaw, 10) || 0 : 0;
+    if (clientRev !== null && clientRev === rev && rev > 0) {
+      return { changed: false as const, rev };
+    }
+    const { doc: authDoc } = await this.loadAuth();
+    const visibleByUid = new Map<string, boolean>(
+      authDoc.users.filter((u) => !u.pending).map((u) => [u.uid, Boolean(u.msg_visible)])
+    );
+
+    const pricesDoc = decodePayload<{ entries?: MarketPriceEntry[] }>(pricesRaw) || {};
+    const adsDoc = decodePayload<{ ads?: SponsoredAd[] }>(adsRaw) || {};
+    const prices = (pricesDoc.entries || []).map((e) =>
+      this.sanitizePriceForViewer(e, user, visibleByUid)
+    );
+    let ads = [...(adsDoc.ads || [])];
+    if (!includeAllAds) {
+      ads = ads.filter((a) => Boolean(a.active));
+    }
+    return { changed: true as const, rev, prices, ads };
+  }
+
+  async shareMarketPrice(user: StoredUserRecord, payload: Record<string, unknown>) {
+    const entryId = crypto.randomBytes(5).toString('hex');
+    let entry: MarketPriceEntry;
+    try {
+      entry = normalizeMarketEntry(payload, user.username, entryId, todayIso(), user.uid);
+    } catch (err) {
+      throw new ApiError(400, err instanceof Error ? err.message : 'Invalid price entry');
+    }
+
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const raw = await this.kv.get(MARKET_PRICES_KEY);
+      const doc = decodePayload<{ entries?: MarketPriceEntry[] }>(raw) || {};
+      const entries = [entry, ...(doc.entries || []).filter((e) => e.id !== entry.id)].slice(
+        0,
+        MARKET_MAX_ENTRIES
+      );
+      try {
+        await this.kv.saveIfUnchanged(MARKET_PRICES_KEY, fingerprint(raw), encodePayload({ entries }, true));
+        const rev = await this.kv.bump(MARKET_REV_KEY);
+        return {
+          entry: this.sanitizePriceForViewer(entry, user, new Map([[user.uid, Boolean(user.msg_visible)]])),
+          rev,
+        };
+      } catch (err) {
+        if (err instanceof ConflictError && attempt < 3) continue;
+        if (err instanceof ConflictError) {
+          throw new ApiError(409, 'Market feed is busy. Please try again.');
+        }
+        throw err;
+      }
+    }
+    throw new ApiError(500, 'Could not share price.');
+  }
+
+  async deleteMarketPrice(user: StoredUserRecord, priceId: string, reason?: string) {
+    const targetId = String(priceId || '').trim();
+    if (!targetId) throw new ApiError(400, 'Missing price id');
+
+    let removedEntry: MarketPriceEntry | null = null;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const raw = await this.kv.get(MARKET_PRICES_KEY);
+      const doc = decodePayload<{ entries?: MarketPriceEntry[] }>(raw) || {};
+      const existing = doc.entries || [];
+      const found = existing.find((e) => e.id === targetId);
+      if (!found) {
+        throw new ApiError(404, 'Market price entry not found');
+      }
+      if (!this.canUserDeletePrice(found, user)) {
+        throw new ApiError(403, 'You can only remove market prices you shared.');
+      }
+      removedEntry = found;
+      const kept = existing.filter((e) => e.id !== targetId);
+      try {
+        await this.kv.saveIfUnchanged(
+          MARKET_PRICES_KEY,
+          fingerprint(raw),
+          encodePayload({ entries: kept }, true)
+        );
+        await this.kv.bump(MARKET_REV_KEY);
+        break;
+      } catch (err) {
+        if (err instanceof ConflictError && attempt < 3) continue;
+        if (err instanceof ConflictError) {
+          throw new ApiError(409, 'Market feed is busy. Please try again.');
+        }
+        throw err;
+      }
+    }
+
+    if (removedEntry && user.admin) {
+      let targetUid = removedEntry.owner_uid || '';
+      if (!targetUid && !removedEntry.anonymous && removedEntry.display_name) {
+        const { doc } = await this.loadAuth();
+        const owner = this.findUser(doc, removedEntry.display_name);
+        if (owner) targetUid = owner.uid;
+      }
+      if (targetUid && targetUid !== user.uid) {
+        const cleanReason =
+          String(reason || '').trim().slice(0, 300) || 'Violated community price guidelines';
+        const brandTxt = removedEntry.brand ? ` (${removedEntry.brand})` : '';
+        await this.addSystemMessage(
+          targetUid,
+          `Moderation notice: Your shared market price for "${removedEntry.product}${brandTxt}" at ${removedEntry.store} was removed by Admin. Reason: ${cleanReason}.`
+        );
+      }
+    }
+
+    const [revRaw] = await this.kv.getMany([MARKET_REV_KEY]);
+    const rev = revRaw !== null ? Number.parseInt(revRaw, 10) || 0 : 0;
+    return { deleted: targetId, rev };
+  }
+
+  private requireAdmin(user: StoredUserRecord): void {
+    if (!user.admin) {
+      throw new ApiError(403, 'Not allowed');
+    }
+  }
+
+  async adminListAds(user: StoredUserRecord): Promise<SponsoredAd[]> {
+    this.requireAdmin(user);
+    const doc = decodePayload<{ ads?: SponsoredAd[] }>(await this.kv.get(MARKET_ADS_KEY)) || {};
+    return [...(doc.ads || [])];
+  }
+
+  private async mutateAds(
+    user: StoredUserRecord,
+    change: (ads: SponsoredAd[]) => SponsoredAd[],
+    allowVendor = false
+  ): Promise<{ ads: SponsoredAd[]; rev: number }> {
+    if (!allowVendor) this.requireAdmin(user);
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const raw = await this.kv.get(MARKET_ADS_KEY);
+      const doc = decodePayload<{ ads?: SponsoredAd[] }>(raw) || {};
+      const updated = change([...(doc.ads || [])]).slice(0, MAX_ADS);
+      try {
+        await this.kv.saveIfUnchanged(
+          MARKET_ADS_KEY,
+          fingerprint(raw),
+          encodePayload({ ads: updated }, true)
+        );
+        const rev = await this.kv.bump(MARKET_REV_KEY);
+        return { ads: updated, rev };
+      } catch (err) {
+        if (err instanceof ConflictError && attempt < 3) continue;
+        if (err instanceof ConflictError) {
+          throw new ApiError(409, 'Ads storage is busy. Try again.');
+        }
+        throw err;
+      }
+    }
+    return { ads: [], rev: 0 };
+  }
+
+  async adminSaveAd(user: StoredUserRecord, payload: Record<string, unknown>) {
+    const adId = String(payload.id || '').trim() || crypto.randomBytes(5).toString('hex');
+    let ad: SponsoredAd;
+    try {
+      ad = normalizeAd(payload, adId, nowUtcIso().slice(0, 19));
+    } catch (err) {
+      throw new ApiError(400, err instanceof Error ? err.message : 'Invalid ad');
+    }
+    return this.mutateAds(user, (ads) => {
+      const idx = ads.findIndex((a) => a.id === adId);
+      if (idx >= 0) {
+        ads[idx] = { ...ads[idx], ...ad };
+      } else {
+        ads.unshift(ad);
+      }
+      return ads;
+    });
+  }
+
+  async vendorSubmitAd(user: StoredUserRecord, payload: Record<string, unknown>) {
+    if (user.role !== 'vendor' && !user.admin) {
+      throw new ApiError(403, 'Vendor account required');
+    }
+    const adId = crypto.randomBytes(5).toString('hex');
+    let ad: SponsoredAd;
+    try {
+      ad = normalizeAd(
+        {
+          ...payload,
+          sponsor: payload.sponsor || user.vendor_profile?.shop_name || user.username,
+          owner_uid: user.uid,
+          active: Boolean(user.admin && payload.active !== false),
+          status: user.admin ? 'active' : 'pending',
+        },
+        adId,
+        nowUtcIso().slice(0, 19)
+      );
+    } catch (err) {
+      throw new ApiError(400, err instanceof Error ? err.message : 'Invalid ad submission');
+    }
+    const res = await this.mutateAds(
+      user,
+      (ads) => [ad, ...ads],
+      true
+    );
+    return { ad, rev: res.rev };
+  }
+
+  async vendorListOwnAds(user: StoredUserRecord): Promise<SponsoredAd[]> {
+    const doc = decodePayload<{ ads?: SponsoredAd[] }>(await this.kv.get(MARKET_ADS_KEY)) || {};
+    return (doc.ads || []).filter((a) => a.owner_uid === user.uid);
+  }
+
+  async adminToggleAd(user: StoredUserRecord, adId: string) {
+    return this.mutateAds(user, (ads) => {
+      const found = ads.find((a) => a.id === adId);
+      if (!found) throw new ApiError(404, 'Ad not found');
+      found.active = !Boolean(found.active);
+      found.status = found.active ? 'active' : 'paused';
+      return ads;
+    });
+  }
+
+  async adminDeleteAd(user: StoredUserRecord, adId: string) {
+    return this.mutateAds(user, (ads) => {
+      const kept = ads.filter((a) => a.id !== adId);
+      if (kept.length === ads.length) throw new ApiError(404, 'Ad not found');
+      return kept;
+    });
+  }
+
+  async adminSavePolicies(user: StoredUserRecord, payload: Record<string, unknown>): Promise<Policies> {
+    this.requireAdmin(user);
+    let doc: Policies;
+    try {
+      doc = normalizePolicies(payload, nowUtcIso().slice(0, 19));
+    } catch (err) {
+      throw new ApiError(400, err instanceof Error ? err.message : 'Invalid policies');
+    }
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const raw = await this.kv.get(POLICIES_KEY);
+      try {
+        await this.kv.saveIfUnchanged(POLICIES_KEY, fingerprint(raw), encodePayload(doc, true));
+        return doc;
+      } catch (err) {
+        if (err instanceof ConflictError && attempt < 3) continue;
+        if (err instanceof ConflictError) {
+          throw new ApiError(409, 'Policies storage is busy. Try again.');
+        }
+        throw err;
+      }
+    }
+    return doc;
+  }
+
+  // ---------- Admin Accounts Directory (STRICT PRIVACY: Username + Email ONLY) ----------
+  async adminAccounts(admin: StoredUserRecord): Promise<AdminAccountSummary[]> {
+    this.requireAdmin(admin);
+    const { doc } = await this.loadAuth();
+    const active = doc.users.filter((u) => !u.pending);
+    const out: AdminAccountSummary[] = active.map((u) => ({
+      uid: u.uid,
+      username: u.username,
+      email: u.email,
+      email_verified: Boolean(u.email_verified),
+      admin: Boolean(u.admin),
+      role: u.role || (u.admin ? 'admin' : 'consumer'),
+      created: u.created,
+    }));
+    return out.sort((a, b) => {
+      if (a.admin !== b.admin) return a.admin ? -1 : 1;
+      return a.username.toLowerCase().localeCompare(b.username.toLowerCase());
+    });
+  }
+
+  // ---------- Maze Business / Vendor Inventory, Sales & POS Sync ----------
+  private emptyVendorState(): VendorStateDocument {
+    return {
+      skus: [],
+      restocks: [],
+      sales: [],
+      pos_key_hash: null,
+      pos_key_prefix: null,
+      pos_last_sync: null,
+      pos_events: [],
+    };
+  }
+
+  private async loadVendorState(uid: string): Promise<VendorStateDocument> {
+    const raw = await this.kv.get(VENDOR_STATE_PREFIX + uid);
+    const doc = decodePayload<Partial<VendorStateDocument>>(raw) || {};
+    return {
+      skus: Array.isArray(doc.skus) ? doc.skus : [],
+      restocks: Array.isArray(doc.restocks) ? doc.restocks : [],
+      sales: Array.isArray(doc.sales) ? doc.sales : [],
+      pos_key_hash: doc.pos_key_hash || null,
+      pos_key_prefix: doc.pos_key_prefix || null,
+      pos_last_sync: doc.pos_last_sync || null,
+      pos_events: Array.isArray(doc.pos_events) ? doc.pos_events : [],
+    };
+  }
+
+  private async mutateVendorState<T>(
+    uid: string,
+    fn: (doc: VendorStateDocument) => { changed: boolean; result: T }
+  ): Promise<T> {
+    const key = VENDOR_STATE_PREFIX + uid;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const raw = await this.kv.get(key);
+      const parsed = decodePayload<Partial<VendorStateDocument>>(raw) || {};
+      const doc: VendorStateDocument = {
+        skus: Array.isArray(parsed.skus) ? parsed.skus : [],
+        restocks: Array.isArray(parsed.restocks) ? parsed.restocks : [],
+        sales: Array.isArray(parsed.sales) ? parsed.sales : [],
+        pos_key_hash: parsed.pos_key_hash || null,
+        pos_key_prefix: parsed.pos_key_prefix || null,
+        pos_last_sync: parsed.pos_last_sync || null,
+        pos_events: Array.isArray(parsed.pos_events) ? parsed.pos_events : [],
+      };
+      const { changed, result } = fn(doc);
+      if (!changed) return result;
+      doc.skus = doc.skus.slice(0, MAX_VENDOR_SKUS);
+      doc.restocks = doc.restocks.slice(0, MAX_VENDOR_LOGS);
+      doc.sales = doc.sales.slice(0, MAX_VENDOR_LOGS);
+      doc.pos_events = doc.pos_events.slice(0, MAX_POS_EVENTS);
+      try {
+        await this.kv.saveIfUnchanged(key, fingerprint(raw), encodePayload(doc, true));
+        return result;
+      } catch (err) {
+        if (err instanceof ConflictError && attempt < 3) continue;
+        if (err instanceof ConflictError) {
+          throw new ApiError(409, 'Vendor inventory store is busy. Please try again.');
+        }
+        throw err;
+      }
+    }
+    throw new ApiError(409, 'Vendor inventory store is busy. Please try again.');
+  }
+
+  private async removeVendorListingsForUid(uid: string): Promise<void> {
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const raw = await this.kv.get(VENDOR_LISTINGS_KEY);
+      const doc = decodePayload<{ listings?: VendorListing[] }>(raw) || {};
+      const next = (doc.listings || []).filter((l) => l.vendor_uid !== uid);
+      try {
+        await this.kv.saveIfUnchanged(
+          VENDOR_LISTINGS_KEY,
+          fingerprint(raw),
+          encodePayload({ listings: next }, true)
+        );
+        await this.kv.bump(VENDOR_REV_KEY);
+        return;
+      } catch (err) {
+        if (err instanceof ConflictError && attempt < 3) continue;
+        throw err;
+      }
+    }
+  }
+
+  private async rebuildPublicVendorListings(user: StoredUserRecord, skus: VendorSku[]): Promise<number> {
+    const profile = user.vendor_profile;
+    const hasMandatoryLocation = Boolean(
+      profile && profile.county && profile.town && profile.exact_location
+    );
+
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const raw = await this.kv.get(VENDOR_LISTINGS_KEY);
+      const doc = decodePayload<{ listings?: VendorListing[] }>(raw) || {};
+      const others = (doc.listings || []).filter((l) => l.vendor_uid !== user.uid);
+      const mine: VendorListing[] = hasMandatoryLocation
+        ? skus
+            .filter((sku) => sku.published !== false)
+            .map((sku) => ({
+              id: `${user.uid}:${sku.id}`,
+              vendor_uid: user.uid,
+              vendor_username: user.username,
+              shop_name: profile!.shop_name || user.username,
+              county: profile!.county,
+              town: profile!.town,
+              exact_location: profile!.exact_location,
+              contact_info: sku.contact_info || profile!.contact_info || undefined,
+              allow_message: Boolean(user.msg_visible),
+              product: sku.name,
+              brand: sku.brand || undefined,
+              category: sku.category,
+              unit: sku.unit,
+              price: sku.sell_price,
+              units_remaining: Math.max(0, sku.units_remaining),
+              updated: sku.updated || nowUtcIso(),
+            }))
+        : [];
+
+      const next = [...mine, ...others].slice(0, 1500);
+      try {
+        await this.kv.saveIfUnchanged(
+          VENDOR_LISTINGS_KEY,
+          fingerprint(raw),
+          encodePayload({ listings: next }, true)
+        );
+        return await this.kv.bump(VENDOR_REV_KEY);
+      } catch (err) {
+        if (err instanceof ConflictError && attempt < 3) continue;
+        if (err instanceof ConflictError) {
+          throw new ApiError(409, 'Vendor marketplace is busy. Please try again.');
+        }
+        throw err;
+      }
+    }
+    return 0;
+  }
+
+  async getVendorFeed(clientRev: number | null = null) {
+    const [revRaw, listingsRaw] = await this.kv.getMany([VENDOR_REV_KEY, VENDOR_LISTINGS_KEY]);
+    const rev = revRaw !== null ? Number.parseInt(revRaw, 10) || 0 : 0;
+    if (clientRev !== null && clientRev === rev && rev > 0) {
+      return { changed: false as const, rev };
+    }
+    const doc = decodePayload<{ listings?: VendorListing[] }>(listingsRaw) || {};
+    return {
+      changed: true as const,
+      rev,
+      listings: Array.isArray(doc.listings) ? doc.listings : [],
+    };
+  }
+
+  async getBusinessState(user: StoredUserRecord) {
+    const state = await this.loadVendorState(user.uid);
+    const ads = await this.vendorListOwnAds(user);
+    const pos: PosConnectorStatus = {
+      configured: Boolean(state.pos_key_hash),
+      key_prefix: state.pos_key_prefix || null,
+      last_sync: state.pos_last_sync || null,
+      events: state.pos_events,
+    };
+    return {
+      profile: user.vendor_profile || null,
+      msg_visible: Boolean(user.msg_visible),
+      skus: state.skus,
+      restocks: state.restocks,
+      sales: state.sales,
+      ads,
+      pos,
+    };
+  }
+
+  async bulkSaveVendorSkus(
+    user: StoredUserRecord,
+    upserts: unknown,
+    deleteIds: unknown
+  ) {
+    const cleanDeletes = new Set<string>(
+      Array.isArray(deleteIds) ? deleteIds.map((id) => String(id || '').trim()).filter(Boolean) : []
+    );
+    const rows = Array.isArray(upserts) ? upserts : [];
+    const stamp = nowUtcIso();
+
+    const skus = await this.mutateVendorState(user.uid, (doc) => {
+      if (cleanDeletes.size > 0) {
+        doc.skus = doc.skus.filter((s) => !cleanDeletes.has(s.id));
+      }
+      for (const raw of rows) {
+        if (!raw || typeof raw !== 'object') continue;
+        const r = raw as Record<string, unknown>;
+        const name = String(r.name ?? '').trim().slice(0, 100);
+        if (!name) continue;
+        const id = String(r.id || '').trim() || crypto.randomBytes(5).toString('hex');
+        const skuCode =
+          String(r.sku_code || '').trim().slice(0, 40) ||
+          name.replace(/[^A-Za-z0-9]+/g, '-').toUpperCase().slice(0, 16);
+        const cost = Number(r.cost_price ?? 0);
+        const sell = Number(r.sell_price ?? 0);
+        const units = Number(r.units_remaining ?? 0);
+        const reorder = Number(r.reorder_level ?? 5);
+        if (!Number.isFinite(cost) || cost < 0 || !Number.isFinite(sell) || sell < 0) {
+          throw new ApiError(400, `Invalid price for "${name}"`);
+        }
+        if (!Number.isFinite(units) || units < 0) {
+          throw new ApiError(400, `Units remaining cannot be negative for "${name}"`);
+        }
+        const sku: VendorSku = {
+          id,
+          sku_code: skuCode,
+          barcode: String(r.barcode || '').trim().slice(0, 40) || undefined,
+          name,
+          brand: String(r.brand || '').trim().slice(0, 60) || undefined,
+          category: String(r.category || 'General').trim().slice(0, 50),
+          unit: String(r.unit || 'unit(s)').trim().slice(0, 20),
+          cost_price: cost,
+          sell_price: sell,
+          units_remaining: Math.round(units * 1000) / 1000,
+          reorder_level: Math.max(0, Math.round(reorder)),
+          published: r.published === undefined ? true : Boolean(r.published),
+          contact_info: String(r.contact_info || '').trim().slice(0, 80) || undefined,
+          updated: stamp,
+        };
+        const idx = doc.skus.findIndex((s) => s.id === sku.id);
+        if (idx >= 0) {
+          doc.skus[idx] = sku;
+        } else {
+          doc.skus.unshift(sku);
+        }
+      }
+      return { changed: true, result: doc.skus };
+    });
+
+    const rev = await this.rebuildPublicVendorListings(user, skus);
+    return { skus, vendor_rev: rev };
+  }
+
+  async recordVendorRestocks(user: StoredUserRecord, itemsRaw: unknown, dateIso?: string) {
+    if (!Array.isArray(itemsRaw) || itemsRaw.length === 0) {
+      throw new ApiError(400, 'Add at least one restock item');
+    }
+    const cleanDate = String(dateIso || todayIso()).slice(0, 10) || todayIso();
+    const stamp = nowUtcIso();
+
+    const result = await this.mutateVendorState(user.uid, (doc) => {
+      const added: VendorRestockPurchase[] = [];
+      for (const raw of itemsRaw) {
+        if (!raw || typeof raw !== 'object') continue;
+        const r = raw as Record<string, unknown>;
+        const itemName = String(r.item_name ?? r.name ?? '').trim().slice(0, 100);
+        if (!itemName) throw new ApiError(400, 'Item name is required for restock purchases');
+        const qty = Number(r.qty ?? 0);
+        const unitCost = Number(r.unit_cost ?? 0);
+        if (!Number.isFinite(qty) || qty <= 0 || !Number.isFinite(unitCost) || unitCost < 0) {
+          throw new ApiError(400, `Enter valid quantity & unit cost for "${itemName}"`);
+        }
+        const supplier = String(r.supplier || 'Wholesale').trim().slice(0, 80);
+        const category = String(r.category || 'Inventory').trim().slice(0, 50);
+        const skuId = String(r.sku_id || '').trim();
+        let sku = skuId
+          ? doc.skus.find((s) => s.id === skuId)
+          : doc.skus.find((s) => s.name.toLowerCase() === itemName.toLowerCase());
+
+        if (sku) {
+          sku.units_remaining = Math.round((sku.units_remaining + qty) * 1000) / 1000;
+          sku.cost_price = unitCost;
+          if (r.sell_price !== undefined && Number(r.sell_price) >= 0) {
+            sku.sell_price = Number(r.sell_price);
+          }
+          sku.updated = stamp;
+        } else if (r.add_to_skus !== false) {
+          const newSku: VendorSku = {
+            id: crypto.randomBytes(5).toString('hex'),
+            sku_code: itemName.replace(/[^A-Za-z0-9]+/g, '-').toUpperCase().slice(0, 16),
+            name: itemName,
+            brand: String(r.brand || '').trim().slice(0, 60) || undefined,
+            category,
+            unit: String(r.unit || 'unit(s)').trim().slice(0, 20),
+            cost_price: unitCost,
+            sell_price:
+              r.sell_price !== undefined && Number(r.sell_price) >= 0
+                ? Number(r.sell_price)
+                : Math.round(unitCost * 1.2),
+            units_remaining: qty,
+            reorder_level: 5,
+            published: true,
+            updated: stamp,
+          };
+          doc.skus.unshift(newSku);
+          sku = newSku;
+        }
+
+        const entry: VendorRestockPurchase = {
+          id: crypto.randomBytes(5).toString('hex'),
+          sku_id: sku?.id,
+          item_name: itemName,
+          supplier,
+          category,
+          qty,
+          unit_cost: unitCost,
+          total_cost: Math.round(qty * unitCost * 100) / 100,
+          date: String(r.date || cleanDate).slice(0, 10),
+          note: String(r.note || '').trim().slice(0, 160) || undefined,
+        };
+        added.push(entry);
+      }
+      doc.restocks = [...added, ...doc.restocks];
+      return { changed: true, result: { skus: doc.skus, restocks: doc.restocks } };
+    });
+
+    await this.rebuildPublicVendorListings(user, result.skus);
+    return result;
+  }
+
+  async recordVendorSales(user: StoredUserRecord, itemsRaw: unknown, dateIso?: string) {
+    if (!Array.isArray(itemsRaw) || itemsRaw.length === 0) {
+      throw new ApiError(400, 'Select at least one SKU sale');
+    }
+    const cleanDate = String(dateIso || todayIso()).slice(0, 10) || todayIso();
+    const stamp = nowUtcIso();
+
+    const result = await this.mutateVendorState(user.uid, (doc) => {
+      const added: VendorSale[] = [];
+      for (const raw of itemsRaw) {
+        if (!raw || typeof raw !== 'object') continue;
+        const r = raw as Record<string, unknown>;
+        const skuId = String(r.sku_id || '').trim();
+        const sku = doc.skus.find((s) => s.id === skuId);
+        if (!sku) throw new ApiError(404, 'Selected SKU not found');
+        const qty = Number(r.qty ?? 0);
+        if (!Number.isFinite(qty) || qty <= 0) {
+          throw new ApiError(400, `Quantity must be above 0 for "${sku.name}"`);
+        }
+        const unitPrice =
+          r.unit_price !== undefined && Number(r.unit_price) >= 0
+            ? Number(r.unit_price)
+            : sku.sell_price;
+        sku.units_remaining = Math.max(0, Math.round((sku.units_remaining - qty) * 1000) / 1000);
+        sku.updated = stamp;
+
+        const total = Math.round(qty * unitPrice * 100) / 100;
+        const cogs = Math.round(qty * sku.cost_price * 100) / 100;
+        added.push({
+          id: crypto.randomBytes(5).toString('hex'),
+          sku_id: sku.id,
+          sku_name: sku.name,
+          qty,
+          unit_price: unitPrice,
+          cost_price: sku.cost_price,
+          total,
+          profit: Math.round((total - cogs) * 100) / 100,
+          channel: 'manual',
+          date: String(r.date || cleanDate).slice(0, 10),
+          note: String(r.note || '').trim().slice(0, 160) || undefined,
+        });
+      }
+      doc.sales = [...added, ...doc.sales];
+      return { changed: true, result: { skus: doc.skus, sales: doc.sales } };
+    });
+
+    await this.rebuildPublicVendorListings(user, result.skus);
+    return result;
+  }
+
+  async generatePosKey(user: StoredUserRecord) {
+    const rawKey = `maze_pos_${crypto.randomBytes(18).toString('base64url')}`;
+    const hash = crypto.createHash('sha256').update(rawKey, 'utf8').digest('hex');
+    const prefix = rawKey.slice(0, 14);
+
+    const prevState = await this.loadVendorState(user.uid);
+    if (prevState.pos_key_hash) {
+      await this.kv.delete(POS_KEY_HASH_PREFIX + prevState.pos_key_hash).catch(() => undefined);
+    }
+
+    await this.kv.saveIfUnchanged(
+      POS_KEY_HASH_PREFIX + hash,
+      '',
+      JSON.stringify({ uid: user.uid, created: nowUtcIso() })
+    );
+
+    const pos = await this.mutateVendorState(user.uid, (doc) => {
+      doc.pos_key_hash = hash;
+      doc.pos_key_prefix = prefix;
+      return {
+        changed: true,
+        result: {
+          configured: true,
+          key_prefix: prefix,
+          last_sync: doc.pos_last_sync || null,
+          events: doc.pos_events,
+        },
+      };
+    });
+
+    return { api_key: rawKey, pos };
+  }
+
+  async processPosSync(rawKey: string, eventsRaw: unknown) {
+    const cleanKey = String(rawKey || '').trim();
+    if (!cleanKey.startsWith('maze_pos_')) {
+      throw new ApiError(401, 'Invalid POS Store Sync API Key');
+    }
+    const hash = crypto.createHash('sha256').update(cleanKey, 'utf8').digest('hex');
+    const mappingRaw = await this.kv.get(POS_KEY_HASH_PREFIX + hash);
+    if (!mappingRaw) {
+      throw new ApiError(401, 'Invalid or revoked POS Store Sync API Key');
+    }
+    const mapping = JSON.parse(mappingRaw) as { uid: string };
+    const { doc: authDoc } = await this.loadAuth();
+    const vendor = authDoc.users.find((u) => u.uid === mapping.uid && !u.pending);
+    if (!vendor) {
+      throw new ApiError(404, 'Vendor account not found');
+    }
+
+    if (!Array.isArray(eventsRaw) || eventsRaw.length === 0 || eventsRaw.length > 250) {
+      throw new ApiError(400, 'Send between 1 and 250 POS sync events per batch');
+    }
+
+    const stamp = nowUtcIso();
+    const today = todayIso();
+
+    const summary = await this.mutateVendorState(vendor.uid, (doc) => {
+      if (doc.pos_key_hash !== hash) {
+        throw new ApiError(401, 'Revoked POS Store Sync API Key');
+      }
+      const seenIds = new Set(doc.pos_events.map((e) => e.event_id));
+      let applied = 0;
+      let duplicate = 0;
+      let unmatched = 0;
+      const newEvents: PosSyncEvent[] = [];
+
+      for (const rawEv of eventsRaw) {
+        if (!rawEv || typeof rawEv !== 'object') continue;
+        const r = rawEv as Record<string, unknown>;
+        const eventId = String(r.event_id || '').trim().slice(0, 64) || crypto.randomBytes(6).toString('hex');
+        const type =
+          r.type === 'restock' || r.type === 'price_update' ? r.type : 'sale';
+        const skuRef = String(r.sku_code || r.barcode || r.sku_name || '').trim().slice(0, 80);
+        const qty = Number(r.qty ?? 1);
+
+        if (seenIds.has(eventId)) {
+          duplicate += 1;
+          newEvents.push({
+            id: crypto.randomBytes(4).toString('hex'),
+            event_id: eventId,
+            type,
+            sku_ref: skuRef,
+            qty,
+            status: 'duplicate',
+            message: 'Skipped duplicate POS event',
+            created: stamp,
+          });
+          continue;
+        }
+        seenIds.add(eventId);
+
+        const needle = skuRef.toLowerCase();
+        const sku = doc.skus.find(
+          (s) =>
+            (needle && s.sku_code.toLowerCase() === needle) ||
+            (needle && (s.barcode || '').toLowerCase() === needle) ||
+            (needle && s.name.toLowerCase() === needle)
+        );
+
+        if (!sku) {
+          unmatched += 1;
+          newEvents.push({
+            id: crypto.randomBytes(4).toString('hex'),
+            event_id: eventId,
+            type,
+            sku_ref: skuRef || 'unknown',
+            qty,
+            status: 'unmatched',
+            message: `No SKU matched "${skuRef}"`,
+            created: stamp,
+          });
+          continue;
+        }
+
+        if (type === 'sale') {
+          const saleQty = Number.isFinite(qty) && qty > 0 ? qty : 1;
+          const unitPrice =
+            r.unit_price !== undefined && Number(r.unit_price) >= 0
+              ? Number(r.unit_price)
+              : sku.sell_price;
+          sku.units_remaining = Math.max(0, Math.round((sku.units_remaining - saleQty) * 1000) / 1000);
+          sku.updated = stamp;
+          const total = Math.round(saleQty * unitPrice * 100) / 100;
+          const cogs = Math.round(saleQty * sku.cost_price * 100) / 100;
+          doc.sales.unshift({
+            id: crypto.randomBytes(5).toString('hex'),
+            sku_id: sku.id,
+            sku_name: sku.name,
+            qty: saleQty,
+            unit_price: unitPrice,
+            cost_price: sku.cost_price,
+            total,
+            profit: Math.round((total - cogs) * 100) / 100,
+            channel: 'pos',
+            date: String(r.date || today).slice(0, 10),
+            note: `POS sync ${eventId}`,
+          });
+          applied += 1;
+          newEvents.push({
+            id: crypto.randomBytes(4).toString('hex'),
+            event_id: eventId,
+            type,
+            sku_ref: sku.sku_code,
+            qty: saleQty,
+            status: 'applied',
+            message: `Deducted ${saleQty} -> ${sku.units_remaining} left`,
+            created: stamp,
+          });
+        } else if (type === 'restock') {
+          const addQty = Number.isFinite(qty) && qty > 0 ? qty : 1;
+          const unitCost =
+            r.unit_cost !== undefined && Number(r.unit_cost) >= 0
+              ? Number(r.unit_cost)
+              : sku.cost_price;
+          sku.units_remaining = Math.round((sku.units_remaining + addQty) * 1000) / 1000;
+          sku.cost_price = unitCost;
+          sku.updated = stamp;
+          doc.restocks.unshift({
+            id: crypto.randomBytes(5).toString('hex'),
+            sku_id: sku.id,
+            item_name: sku.name,
+            supplier: String(r.supplier || 'POS Sync').slice(0, 80),
+            category: sku.category,
+            qty: addQty,
+            unit_cost: unitCost,
+            total_cost: Math.round(addQty * unitCost * 100) / 100,
+            date: String(r.date || today).slice(0, 10),
+            note: `POS restock ${eventId}`,
+          });
+          applied += 1;
+          newEvents.push({
+            id: crypto.randomBytes(4).toString('hex'),
+            event_id: eventId,
+            type,
+            sku_ref: sku.sku_code,
+            qty: addQty,
+            status: 'applied',
+            message: `Added ${addQty} -> ${sku.units_remaining} units`,
+            created: stamp,
+          });
+        } else {
+          const nextPrice = Number(r.sell_price ?? r.price ?? -1);
+          if (Number.isFinite(nextPrice) && nextPrice >= 0) {
+            sku.sell_price = nextPrice;
+            sku.updated = stamp;
+            applied += 1;
+            newEvents.push({
+              id: crypto.randomBytes(4).toString('hex'),
+              event_id: eventId,
+              type,
+              sku_ref: sku.sku_code,
+              qty: 0,
+              status: 'applied',
+              message: `Price updated to Ksh ${nextPrice}`,
+              created: stamp,
+            });
+          }
+        }
+      }
+
+      doc.pos_last_sync = stamp;
+      doc.pos_events = [...newEvents, ...doc.pos_events].slice(0, MAX_POS_EVENTS);
+      return {
+        changed: true,
+        result: { skus: doc.skus, applied, duplicate, unmatched, last_sync: stamp },
+      };
+    });
+
+    if (summary.applied > 0) {
+      await this.rebuildPublicVendorListings(vendor, summary.skus);
+    }
+
+    return {
+      applied: summary.applied,
+      duplicate: summary.duplicate,
+      unmatched: summary.unmatched,
+      last_sync: summary.last_sync,
+    };
+  }
+
+  // ---------- Messaging (Support + Peer Search Messaging) ----------
+  private threadKey(threadId: string): string {
+    return MSG_KEY_PREFIX + threadId;
+  }
+
+  async searchMessageableUsers(caller: StoredUserRecord, query: string): Promise<SearchableUser[]> {
+    const q = query.trim().toLowerCase();
+    const { doc } = await this.loadAuth();
+    return doc.users
+      .filter((u) => {
+        if (u.pending || u.approved === false || u.uid === caller.uid) return false;
+        if (!u.msg_visible) return false;
+        if (!q) return true;
+        return (
+          u.username.toLowerCase().includes(q) ||
+          (u.vendor_profile?.shop_name || '').toLowerCase().includes(q) ||
+          (u.vendor_profile?.town || '').toLowerCase().includes(q)
+        );
+      })
+      .slice(0, 30)
+      .map((u) => ({
+        uid: u.uid,
+        username: u.username,
+        role: u.role || (u.admin ? 'admin' : 'consumer'),
+        shop_name: u.vendor_profile?.shop_name || undefined,
+        county: u.vendor_profile?.county || undefined,
+        town: u.vendor_profile?.town || undefined,
+      }));
+  }
+
+  private async registerPeerThread(uidA: string, uidB: string, peerThreadId: string): Promise<void> {
+    for (const uid of [uidA, uidB]) {
+      const key = PEER_THREADS_PREFIX + uid;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const raw = await this.kv.get(key);
+        const list = decodePayload<string[]>(raw) || [];
+        if (list.includes(peerThreadId)) break;
+        const next = [peerThreadId, ...list].slice(0, 100);
+        try {
+          await this.kv.saveIfUnchanged(key, fingerprint(raw), encodePayload(next, false));
+          break;
+        } catch (err) {
+          if (err instanceof ConflictError && attempt < 2) continue;
+          break;
+        }
+      }
+    }
+  }
+
+  private async resolveTargetThread(
+    user: StoredUserRecord,
+    threadArg?: string | null
+  ): Promise<{
+    kind: 'support' | 'peer';
+    threadId: string;
+    peerName: string;
+    otherUid: string | null;
+    side: string;
+  }> {
+    const cleanArg = (threadArg || '').trim();
+    if (cleanArg.startsWith('peer:')) {
+      const parts = cleanArg.split(':');
+      if (parts.length !== 3) throw new ApiError(400, 'Invalid peer conversation');
+      const [, u1, u2] = parts;
+      if (user.uid !== u1 && user.uid !== u2) {
+        throw new ApiError(403, 'Not allowed');
+      }
+      const otherUid = user.uid === u1 ? u2 : u1;
+      const { doc } = await this.loadAuth();
+      const other = doc.users.find((u) => u.uid === otherUid && !u.pending);
+      if (!other) throw new ApiError(404, 'User not found');
+
+      const canonicalId = makePeerThreadId(u1, u2);
+      // Require recipient to be searchable unless an existing thread already exists
+      if (!other.msg_visible) {
+        const existingRaw = await this.kv.get(this.threadKey(canonicalId));
+        if (!existingRaw) {
+          throw new ApiError(403, 'This user is not accepting direct message requests');
+        }
+      }
+      return {
+        kind: 'peer',
+        threadId: canonicalId,
+        peerName: other.username,
+        otherUid,
+        side: user.uid,
+      };
+    }
+
+    if (user.admin) {
+      const { doc } = await this.loadAuth();
+      const target = cleanArg
+        ? doc.users.find((u) => u.uid === cleanArg && !u.admin && !u.pending)
+        : undefined;
+      if (!target) throw new ApiError(404, 'Conversation not found');
+      return {
+        kind: 'support',
+        threadId: target.uid,
+        peerName: target.username,
+        otherUid: target.uid,
+        side: 'admin',
+      };
+    }
+
+    if (cleanArg && cleanArg !== user.uid) {
+      throw new ApiError(403, 'Not allowed');
+    }
+    return {
+      kind: 'support',
+      threadId: user.uid,
+      peerName: 'Maze Support',
+      otherUid: null,
+      side: 'user',
+    };
+  }
+
+  private isIncoming(kind: 'support' | 'peer', side: string, m: ChatMessage): boolean {
+    if (kind === 'peer') {
+      return m.from !== side && m.from !== 'system';
+    }
+    return side === 'admin' ? m.from === 'user' || m.from === 'system' : m.from === 'admin';
+  }
+
+  private async mutateThread(
+    threadId: string,
+    markUids: string[],
+    bumpGlobalAdminMark: boolean,
+    change: (doc: { uid: string; thread_id: string; messages: ChatMessage[] }) => boolean
+  ) {
+    const key = this.threadKey(threadId);
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const raw = await this.kv.get(key);
+      const doc = decodePayload<{ uid?: string; thread_id?: string; messages?: ChatMessage[] }>(raw) || {};
+      const normalized = {
+        uid: doc.uid || threadId,
+        thread_id: threadId,
+        messages: Array.isArray(doc.messages) ? doc.messages : [],
+      };
+      if (!change(normalized)) return normalized;
+      if (normalized.messages.length > MAX_MSG_THREAD) {
+        normalized.messages = normalized.messages.slice(-MAX_MSG_THREAD);
+      }
+      try {
+        await this.kv.saveIfUnchanged(key, fingerprint(raw), encodePayload(normalized, true));
+        await Promise.all(markUids.map((uid) => this.kv.bump(MARK_PREFIX + uid)));
+        if (bumpGlobalAdminMark) {
+          await this.kv.bump(MARK_KEY);
+        }
+        return normalized;
+      } catch (err) {
+        if (err instanceof ConflictError && attempt < 3) continue;
+        if (err instanceof ConflictError) {
+          throw new ApiError(409, 'The chat is busy. Try again.');
+        }
+        throw err;
+      }
+    }
+    throw new ApiError(409, 'The chat is busy. Try again.');
+  }
+
+  async addSystemMessage(uid: string, body: string): Promise<void> {
+    const stamp = nowUtcIso();
+    await this.mutateThread(uid, [uid], true, (doc) => {
+      doc.messages.push({
+        id: `sys${Date.now().toString(36)}${doc.messages.length}`,
+        thread_id: uid,
+        from: 'system',
+        body: body.slice(0, MAX_MSG_BODY),
+        created: stamp,
+        received: stamp,
+        delivered: null,
+        read: null,
+      });
+      return true;
+    });
+  }
+
+  async sendMessages(
+    user: StoredUserRecord,
+    threadArg: string | null | undefined,
+    items: unknown
+  ) {
+    const target = await this.resolveTargetThread(user, threadArg);
+    if (!Array.isArray(items) || items.length === 0 || items.length > MAX_MSG_BATCH) {
+      throw new ApiError(400, `Send between 1 and ${MAX_MSG_BATCH} messages at a time`);
+    }
+
+    const clean: Array<Omit<ChatMessage, 'received' | 'delivered' | 'read'>> = [];
+    for (const item of items) {
+      if (!item || typeof item !== 'object') throw new ApiError(400, 'Invalid message');
+      const rec = item as Record<string, unknown>;
+      if (typeof rec.id !== 'string' || !MSG_ID_RE.test(rec.id)) {
+        throw new ApiError(400, 'Invalid message');
+      }
+      if (typeof rec.body !== 'string' || rec.body.trim().length < 1 || rec.body.trim().length > MAX_MSG_BODY) {
+        throw new ApiError(400, `A message must be 1 to ${MAX_MSG_BODY} characters`);
+      }
+      const created = typeof rec.created === 'string' ? rec.created.slice(0, 40) : '';
+      clean.push({
+        id: rec.id,
+        thread_id: target.threadId,
+        from: target.side,
+        sender_name: user.username,
+        body: rec.body.trim(),
+        created,
+      });
+    }
+
+    const markUids =
+      target.kind === 'peer' && target.otherUid
+        ? [user.uid, target.otherUid]
+        : [target.threadId];
+
+    await this.mutateThread(
+      target.threadId,
+      markUids,
+      target.kind === 'support',
+      (doc) => {
+        const have = new Set(doc.messages.map((m) => m.id));
+        const fresh = clean.filter((m) => !have.has(m.id));
+        for (const m of fresh) {
+          doc.messages.push({
+            ...m,
+            received: nowUtcIso(),
+            delivered: null,
+            read: null,
+          });
+        }
+        return fresh.length > 0;
+      }
+    );
+
+    if (target.kind === 'peer' && target.otherUid) {
+      await this.registerPeerThread(user.uid, target.otherUid, target.threadId);
+    }
+
+    return { stored: clean.map((m) => m.id), thread_id: target.threadId };
+  }
+
+  async getThreadMessages(user: StoredUserRecord, threadArg?: string | null) {
+    const target = await this.resolveTargetThread(user, threadArg);
+    const stamp = nowUtcIso();
+    const markUids =
+      target.kind === 'peer' && target.otherUid
+        ? [user.uid, target.otherUid]
+        : [target.threadId];
+
+    const doc = await this.mutateThread(
+      target.threadId,
+      markUids,
+      target.kind === 'support',
+      (d) => {
+        let changed = false;
+        for (const m of d.messages) {
+          if (this.isIncoming(target.kind, target.side, m) && !m.delivered) {
+            m.delivered = stamp;
+            changed = true;
+          }
+        }
+        return changed;
+      }
+    );
+    return {
+      uid: target.threadId,
+      thread_id: target.threadId,
+      username: target.peerName,
+      kind: target.kind,
+      messages: doc.messages,
+    };
+  }
+
+  async markThreadRead(user: StoredUserRecord, threadArg?: string | null) {
+    const target = await this.resolveTargetThread(user, threadArg);
+    const stamp = nowUtcIso();
+    const markUids =
+      target.kind === 'peer' && target.otherUid
+        ? [user.uid, target.otherUid]
+        : [target.threadId];
+    let count = 0;
+    await this.mutateThread(
+      target.threadId,
+      markUids,
+      target.kind === 'support',
+      (d) => {
+        for (const m of d.messages) {
+          if (this.isIncoming(target.kind, target.side, m) && !m.read) {
+            m.delivered = m.delivered || stamp;
+            m.read = stamp;
+            count += 1;
+          }
+        }
+        return count > 0;
+      }
+    );
+    return { read: count };
+  }
+
+  async listChatThreads(user: StoredUserRecord): Promise<ChatThreadSummary[]> {
+    const { doc } = await this.loadAuth();
+    const usersByUid = new Map(doc.users.map((u) => [u.uid, u]));
+    const threads: ChatThreadSummary[] = [];
+
+    if (user.admin) {
+      const clients = doc.users.filter((u) => !u.admin && !u.pending);
+      if (clients.length) {
+        const raws = await this.kv.getMany(clients.map((u) => this.threadKey(u.uid)));
+        clients.forEach((u, idx) => {
+          const parsed = decodePayload<{ messages?: ChatMessage[] }>(raws[idx]) || {};
+          const msgs = parsed.messages || [];
+          const last = msgs.length ? msgs[msgs.length - 1] : null;
+          const unread = msgs.filter((m) => this.isIncoming('support', 'admin', m) && !m.read).length;
+          threads.push({
+            uid: u.uid,
+            thread_id: u.uid,
+            username: u.username,
+            kind: 'support',
+            unread,
+            last: last
+              ? {
+                  id: last.id,
+                  from: last.from,
+                  body: last.body,
+                  created: last.created,
+                  received: last.received,
+                }
+              : null,
+          });
+        });
+      }
+    } else {
+      const rawSup = await this.kv.get(this.threadKey(user.uid));
+      const supParsed = decodePayload<{ messages?: ChatMessage[] }>(rawSup) || {};
+      const supMsgs = supParsed.messages || [];
+      const supLast = supMsgs.length ? supMsgs[supMsgs.length - 1] : null;
+      threads.push({
+        uid: user.uid,
+        thread_id: user.uid,
+        username: 'Maze Support',
+        kind: 'support',
+        unread: supMsgs.filter((m) => this.isIncoming('support', 'user', m) && !m.read).length,
+        last: supLast
+          ? {
+              id: supLast.id,
+              from: supLast.from,
+              body: supLast.body,
+              created: supLast.created,
+              received: supLast.received,
+            }
+          : null,
+      });
+    }
+
+    // Peer threads
+    const peerIdsRaw = await this.kv.get(PEER_THREADS_PREFIX + user.uid);
+    const peerIds = decodePayload<string[]>(peerIdsRaw) || [];
+    if (peerIds.length > 0) {
+      const peerRaws = await this.kv.getMany(peerIds.map((pid) => this.threadKey(pid)));
+      peerIds.forEach((pid, idx) => {
+        const parts = pid.split(':');
+        if (parts.length !== 3) return;
+        const otherUid = parts[1] === user.uid ? parts[2] : parts[1];
+        const otherUser = usersByUid.get(otherUid);
+        const parsed = decodePayload<{ messages?: ChatMessage[] }>(peerRaws[idx]) || {};
+        const msgs = parsed.messages || [];
+        const last = msgs.length ? msgs[msgs.length - 1] : null;
+        const unread = msgs.filter((m) => this.isIncoming('peer', user.uid, m) && !m.read).length;
+        threads.push({
+          uid: pid,
+          thread_id: pid,
+          username: otherUser?.username || 'Deleted Member',
+          kind: 'peer',
+          unread,
+          last: last
+            ? {
+                id: last.id,
+                from: last.from,
+                body: last.body,
+                created: last.created,
+                received: last.received,
+              }
+            : null,
+        });
+      });
+    }
+
+    return threads.sort((a, b) => {
+      if (a.last && b.last) return (b.last.received || '').localeCompare(a.last.received || '');
+      if (a.last && !b.last) return -1;
+      if (!a.last && b.last) return 1;
+      return a.username.toLowerCase().localeCompare(b.username.toLowerCase());
+    });
+  }
+
+  async getMessageMark(user: StoredUserRecord): Promise<string> {
+    if (user.admin) {
+      const [g, u] = await this.kv.getMany([MARK_KEY, MARK_PREFIX + user.uid]);
+      return `${g || '0'}:${u || '0'}`;
+    }
+    return (await this.kv.get(MARK_PREFIX + user.uid)) || '0';
+  }
+}
