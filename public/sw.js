@@ -1,4 +1,4 @@
-const CACHE_NAME = 'maze-shell-v1';
+const CACHE_NAME = 'maze-shell-v2';
 const SHELL_ASSETS = [
   '/',
   '/manifest.json',
@@ -8,6 +8,7 @@ const SHELL_ASSETS = [
   '/splash.png',
   '/icons/Icon-192.png',
   '/icons/Icon-512.png',
+  '/data/kenya-catalog-extra-1000.json',
 ];
 
 self.addEventListener('install', (event) => {

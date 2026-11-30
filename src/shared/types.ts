@@ -157,6 +157,7 @@ export interface VendorProfile {
   town: string;
   exact_location: string;
   contact_info?: string;
+  icon?: string;
 }
 
 export interface VendorSku {
@@ -247,6 +248,7 @@ export interface VendorListing {
   id: string;
   vendor_uid: string;
   vendor_username: string;
+  vendor_icon?: string;
   shop_name: string;
   county: string;
   town: string;
@@ -344,6 +346,9 @@ export interface ChatMessage {
   thread_id: string;
   from: 'user' | 'admin' | 'system' | string;
   sender_name?: string;
+  sender_icon?: string;
+  sender_role?: 'consumer' | 'vendor' | 'admin';
+  sender_shop_name?: string;
   body: string;
   created: string;
   received: string;
@@ -357,6 +362,9 @@ export interface ChatThreadSummary {
   thread_id: string;
   username: string;
   kind?: 'support' | 'peer';
+  role?: 'consumer' | 'vendor' | 'admin';
+  shop_name?: string;
+  icon?: string;
   unread: number;
   last: {
     id: string;
@@ -374,6 +382,24 @@ export interface SearchableUser {
   shop_name?: string;
   county?: string;
   town?: string;
+  icon?: string;
+}
+
+export interface ExtraCatalogItem {
+  id: string;
+  name: string;
+  department:
+    | 'Hardware & Construction'
+    | 'Clothes & Fashion'
+    | 'Shoes & Footwear'
+    | 'Fast Food & Restaurant Food'
+    | 'Groceries & Household';
+  category: string;
+  brand?: string;
+  unit: string;
+  ref_price: number;
+  store_hint: string;
+  image_url?: string;
 }
 
 export interface ActiveSessionInfo {

@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ChevronLeft,
+  ChevronRight,
   CheckSquare,
   Flag,
   MapPin,
@@ -11,6 +13,7 @@ import {
   Share2,
   ShieldAlert,
   Store,
+  Tag,
   Trash2,
   X,
 } from 'lucide-react';
@@ -25,12 +28,21 @@ import type {
   SponsoredAdStatus,
   VendorListing,
 } from '../shared/types.ts';
+import {
+  MARKETPLACE_DEPARTMENTS,
+  mapRawDepartment,
+  useExtraKenyanCatalog,
+  type MarketplaceDepartment,
+} from '../lib/extraCatalog.ts';
+import { getProductVisual } from '../lib/productVisuals.ts';
 import { ProductSearchPicker } from './ProductSearchPicker.tsx';
+import { ProductThumbnail } from './ProductThumbnail.tsx';
 import { SponsoredAdBanner } from './SponsoredAdBanner.tsx';
+import { StoreAvatar } from './StoreIconPicker.tsx';
 import heroFreshMarket from '../assets/images/hero_fresh_market_1796047339987.jpg';
-import { resolveProductVisual } from '../lib/visualAssets.ts';
 
 type MarketSubTab = 'market' | 'share' | 'vendors';
+const CATALOG_PAGE_SIZE = 40;
 
 interface MarketPricesViewProps {
   prices: MarketPriceEntry[];
@@ -95,8 +107,12 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
 }) => {
   const [subTab, setSubTab] = useState<MarketSubTab>('market');
   const [search, setSearch] = useState('');
+  const [department, setDepartment] = useState<MarketplaceDepartment>('All');
+  const [crowdOnly, setCrowdOnly] = useState(false);
+  const [page, setPage] = useState(1);
   const [vendorSearch, setVendorSearch] = useState('');
   const [countyFilter, setCountyFilter] = useState('All');
+  const { items: extraCatalog, loading: extraCatalogLoading } = useExtraKenyanCatalog();
 
   // Share tab state: selectable planner picked items + recent logged purchases + manual entry
   const pickedPlannerCandidates = useMemo(
@@ -202,17 +218,122 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
     error: '',
   });
 
+  const productCatMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const pr of products) {
+      map.set(pr.name.toLowerCase(), pr.category);
+    }
+    return map;
+  }, [products]);
+
   const filteredPrices = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return prices;
-    return prices.filter(
-      (p) =>
+    return prices.filter((p) => {
+      const cat = productCatMap.get(p.product.toLowerCase());
+      const dept = mapRawDepartment(cat, p.product);
+      if (department !== 'All' && dept !== department) return false;
+      if (!q) return true;
+      return (
         p.product.toLowerCase().includes(q) ||
         (p.brand || '').toLowerCase().includes(q) ||
         p.store.toLowerCase().includes(q) ||
         p.display_name.toLowerCase().includes(q)
-    );
-  }, [prices, search]);
+      );
+    });
+  }, [prices, search, department, productCatMap]);
+
+  type DirectoryCatalogRow = {
+    id: string;
+    name: string;
+    department: Exclude<MarketplaceDepartment, 'All'>;
+    brand: string;
+    unit: string;
+    ref_price: number | null;
+    store_hint: string;
+    is_new?: boolean;
+  };
+
+  const unifiedCatalogRows = useMemo<DirectoryCatalogRow[]>(() => {
+    const seen = new Set<string>();
+    const list: DirectoryCatalogRow[] = [];
+
+    // 1. Preserve 100% of existing household catalog products first
+    for (const p of products) {
+      const key = p.name.trim().toLowerCase();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      list.push({
+        id: `base:${p.name}`,
+        name: p.name,
+        department: mapRawDepartment(p.category, p.name),
+        brand: p.brand || '',
+        unit: 'unit(s)',
+        ref_price: null,
+        store_hint: p.category || 'Kenyan Retail',
+        is_new: false,
+      });
+    }
+
+    // 2. Append all 1,000 NEW Kenyan products across 5 departments
+    for (const item of extraCatalog) {
+      const key = item.name.trim().toLowerCase();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      list.push({
+        id: item.id,
+        name: item.name,
+        department: mapRawDepartment(item.department, item.name),
+        brand: item.brand || '',
+        unit: item.unit || 'unit(s)',
+        ref_price: typeof item.ref_price === 'number' ? item.ref_price : null,
+        store_hint: item.store_hint || 'Kenyan Market',
+        is_new: true,
+      });
+    }
+
+    return list;
+  }, [products, extraCatalog]);
+
+  const departmentCounts = useMemo(() => {
+    const counts: Record<MarketplaceDepartment, number> = {
+      All: prices.length + unifiedCatalogRows.length,
+      Groceries: 0,
+      Hardware: 0,
+      'Clothes & Fashion': 0,
+      Shoes: 0,
+      'Fast Food & Dining': 0,
+    };
+    for (const p of prices) {
+      const dept = mapRawDepartment(productCatMap.get(p.product.toLowerCase()), p.product);
+      counts[dept] += 1;
+    }
+    for (const row of unifiedCatalogRows) {
+      counts[row.department] += 1;
+    }
+    return counts;
+  }, [prices, unifiedCatalogRows, productCatMap]);
+
+  const filteredCatalogRows = useMemo(() => {
+    if (crowdOnly) return [];
+    const q = search.trim().toLowerCase();
+    return unifiedCatalogRows.filter((row) => {
+      if (department !== 'All' && row.department !== department) return false;
+      if (!q) return true;
+      return (
+        row.name.toLowerCase().includes(q) ||
+        row.brand.toLowerCase().includes(q) ||
+        row.store_hint.toLowerCase().includes(q) ||
+        row.department.toLowerCase().includes(q)
+      );
+    });
+  }, [unifiedCatalogRows, search, department, crowdOnly]);
+
+  const totalCatalogPages = Math.max(1, Math.ceil(filteredCatalogRows.length / CATALOG_PAGE_SIZE));
+  const safePage = Math.min(page, totalCatalogPages);
+  const paginatedCatalogRows = useMemo(() => {
+    const start = (safePage - 1) * CATALOG_PAGE_SIZE;
+    return filteredCatalogRows.slice(start, start + CATALOG_PAGE_SIZE);
+  }, [filteredCatalogRows, safePage]);
 
   const vendorCounties = useMemo(() => {
     const set = new Set(vendorListings.map((v) => v.county).filter(Boolean));
@@ -223,6 +344,8 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
     const q = vendorSearch.trim().toLowerCase();
     return vendorListings.filter((v) => {
       if (countyFilter !== 'All' && v.county !== countyFilter) return false;
+      const dept = mapRawDepartment(v.category, v.product);
+      if (department !== 'All' && dept !== department) return false;
       if (!q) return true;
       return (
         v.product.toLowerCase().includes(q) ||
@@ -233,7 +356,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
         v.exact_location.toLowerCase().includes(q)
       );
     });
-  }, [vendorListings, vendorSearch, countyFilter]);
+  }, [vendorListings, vendorSearch, countyFilter, department]);
 
   const activeAds = useMemo(() => ads.filter((a) => isAdLive(a)), [ads]);
 
@@ -491,238 +614,493 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
         </div>
       </div>
 
-      <div className="bg-white/95 border border-slate-200/90 rounded-2xl p-4 sm:p-6 shadow-sm shadow-slate-900/[0.04]">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <h2 className="text-lg font-bold text-slate-900">
-              User-Published Community Marketplace
-            </h2>
-            <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
-              Crowd-shared prices ({prices.length}) &amp; verified Kenyan vendor shelves (
-              {vendorListings.length})
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Straight rectangular switcher tabs */}
-            {(
-              [
-                { id: 'market' as const, label: 'Market Prices' },
-                { id: 'share' as const, label: 'Share Prices' },
-                { id: 'vendors' as const, label: 'Vendor Prices' },
-              ] as const
-            ).map((btn) => (
-              <button
-                key={btn.id}
-                type="button"
-                onClick={() => setSubTab(btn.id)}
-                className={`px-3.5 py-2 rounded-xl border text-xs font-semibold min-h-[40px] whitespace-nowrap shrink-0 transition-colors ${
-                  subTab === btn.id
-                    ? btn.id === 'vendors'
-                      ? 'bg-[#2EAB48] border-[#2EAB48] text-white'
-                      : 'bg-[#1F5FCF] border-[#1F5FCF] text-white'
-                    : 'bg-[#F5F7FA] border-slate-300 text-slate-700 hover:bg-slate-100'
-                }`}
-              >
-                {btn.label}
-              </button>
-            ))}
-
-            {isAdmin && (
-              <button
-                type="button"
-                onClick={() => {
-                  resetAdForm();
-                  setAdsModalOpen(true);
-                }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[40px] whitespace-nowrap shrink-0"
-              >
-                <Megaphone className="w-4 h-4 text-[#D97706]" />
-                Manage Ads
-              </button>
-            )}
-          </div>
+      {/* Translucent Frosted-Glass Community Marketplace layered over soft warm Kenyan market ambient backdrop */}
+      <div className="relative rounded-3xl overflow-hidden shadow-[0_14px_42px_rgba(15,23,42,0.08)]">
+        <div aria-hidden="true" className="absolute inset-0 pointer-events-none select-none overflow-hidden">
+          <img
+            src={heroFreshMarket}
+            alt=""
+            className="w-full h-full object-cover scale-110 blur-2xl opacity-30 saturate-125"
+            referrerPolicy="no-referrer"
+          />
+          <div
+            className="absolute inset-0"
+            style={{
+              background:
+                'radial-gradient(circle at 12% 14%, rgba(251, 191, 36, 0.22), transparent 50%), radial-gradient(circle at 88% 82%, rgba(16, 185, 129, 0.22), transparent 50%), linear-gradient(135deg, rgba(255, 247, 237, 0.85) 0%, rgba(240, 249, 255, 0.85) 100%)',
+            }}
+          />
         </div>
 
-        {/* SUB-TAB 1: COMMUNITY MARKET PRICES */}
-        {subTab === 'market' && (
-          <>
-            <div className="mt-4 relative max-w-md">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search product, brand, store, or contributor..."
-                className="w-full min-h-[42px] rounded-xl border border-slate-300 pl-9 pr-8 py-2 text-sm focus:border-[#1F5FCF] focus:outline-none"
-              />
-              {search && (
+        <div
+          className="relative z-10 rounded-3xl p-4 sm:p-6"
+          style={{
+            background: 'rgba(255, 255, 255, 0.74)',
+            backdropFilter: 'blur(14px)',
+            WebkitBackdropFilter: 'blur(14px)',
+            border: '1px solid rgba(255, 255, 255, 0.5)',
+          }}
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <h2 className="text-lg font-bold text-slate-900">
+                User-Published Community Marketplace
+              </h2>
+              <p className="text-xs text-slate-600 mt-0.5 tabular-nums">
+                Crowd-shared prices ({prices.length}) · Kenyan retail catalog (
+                {unifiedCatalogRows.length.toLocaleString()}) · Verified vendor shelves (
+                {vendorListings.length})
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {(
+                [
+                  { id: 'market' as const, label: 'Market Prices' },
+                  { id: 'share' as const, label: 'Share Prices' },
+                  { id: 'vendors' as const, label: 'Vendor Prices' },
+                ] as const
+              ).map((btn) => {
+                const active = subTab === btn.id;
+                return (
+                  <button
+                    key={btn.id}
+                    type="button"
+                    onClick={() => setSubTab(btn.id)}
+                    style={
+                      active
+                        ? btn.id === 'vendors'
+                          ? { background: 'linear-gradient(135deg, #16a34a 0%, #10b981 100%)' }
+                          : { background: 'linear-gradient(135deg, #0284c7 0%, #2563eb 100%)' }
+                        : undefined
+                    }
+                    className={`px-[18px] py-2 rounded-full border text-xs font-semibold min-h-[38px] whitespace-nowrap shrink-0 transition-all duration-150 ${
+                      active
+                        ? 'border-transparent text-white shadow-[0_4px_14px_rgba(37,99,235,0.28)]'
+                        : 'bg-white/75 backdrop-blur-md border-white/80 text-slate-700 hover:bg-white hover:-translate-y-px shadow-xs'
+                    }`}
+                  >
+                    {btn.label}
+                  </button>
+                );
+              })}
+
+              {isAdmin && (
                 <button
                   type="button"
-                  onClick={() => setSearch('')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                  onClick={() => {
+                    resetAdForm();
+                    setAdsModalOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-[18px] py-2 rounded-full border border-amber-300/70 bg-amber-50/80 backdrop-blur-md text-xs font-semibold text-amber-900 hover:bg-amber-100/90 hover:-translate-y-px min-h-[38px] whitespace-nowrap shrink-0 transition-all shadow-xs"
                 >
-                  <X className="w-4 h-4" />
+                  <Megaphone className="w-4 h-4 text-[#D97706]" strokeWidth={1.75} />
+                  Manage Ads
                 </button>
               )}
             </div>
+          </div>
 
-            <div className="mt-5 border-t border-slate-100 divide-y divide-slate-100">
-              {filteredPrices.length === 0 ? (
-                <div className="py-12 text-center">
-                  <p className="text-sm text-slate-500">
-                    No market prices match your search. Switch to &ldquo;Share Prices&rdquo; to post
-                    one.
-                  </p>
-                </div>
-              ) : (
-                filteredPrices.map((entry) => {
-                  const matchedCat = products.find((pr) => pr.name === entry.product)?.category;
-                  const visual = resolveProductVisual(entry.product, matchedCat);
-                  return (
-                  <div
-                    key={entry.id}
-                    className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-blue-50/40 px-2 rounded-xl transition-colors"
+          {/* Horizontally Scrollable Glass Pill Department Filters (Market & Vendors) */}
+          {(subTab === 'market' || subTab === 'vendors') && (
+            <div className="mt-4 flex items-center gap-2 overflow-x-auto pb-1.5 no-scrollbar">
+              {MARKETPLACE_DEPARTMENTS.map((dept) => {
+                const active = department === dept.id;
+                const countLabel =
+                  dept.id === 'All'
+                    ? `${Math.max(1075, departmentCounts.All).toLocaleString()}+`
+                    : departmentCounts[dept.id].toLocaleString();
+                return (
+                  <button
+                    key={dept.id}
+                    type="button"
+                    onClick={() => {
+                      setDepartment(dept.id);
+                      setPage(1);
+                    }}
+                    style={
+                      active
+                        ? { background: 'linear-gradient(135deg, #0284c7 0%, #2563eb 100%)' }
+                        : undefined
+                    }
+                    className={`px-[18px] py-2 rounded-full border text-xs font-semibold whitespace-nowrap shrink-0 transition-all duration-150 ${
+                      active
+                        ? 'border-transparent text-white shadow-[0_4px_12px_rgba(37,99,235,0.28)]'
+                        : 'bg-white/78 backdrop-blur-md border-white/80 text-slate-700 hover:bg-white hover:-translate-y-px shadow-xs'
+                    }`}
                   >
-                    <div className="min-w-0 flex-1 flex items-center gap-3">
-                      <img
-                        src={visual.image}
-                        alt={entry.product}
-                        className="w-11 h-11 rounded-xl object-cover shrink-0 border border-slate-200/80 bg-slate-100"
-                        referrerPolicy="no-referrer"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-baseline gap-x-2">
-                          <span className="text-sm font-semibold text-slate-900">{entry.product}</span>
-                          {entry.brand && (
-                            <span className="text-xs font-medium text-slate-500">· {entry.brand}</span>
-                          )}
-                          <span className="text-xs text-slate-500 font-mono tabular-nums">
-                            ({formatQty(entry.qty)} {entry.unit})
-                          </span>
-                        </div>
-                        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
-                          <span className="font-medium text-slate-700">{entry.store}</span>
-                          <span aria-hidden="true">·</span>
-                          <span>
-                            By{' '}
-                            <strong className="font-medium text-slate-700">
-                              {entry.display_name}
-                            </strong>
-                          </span>
-                          <span aria-hidden="true">·</span>
-                          <span>{formatDisplayDate(entry.date)}</span>
-                        </div>
-                      </div>
-                    </div>
+                    {dept.label}{' '}
+                    <span className={active ? 'text-blue-100' : 'text-slate-500'}>
+                      ({countLabel})
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
-                    <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
-                      <span className="font-mono text-sm font-bold text-slate-900 tabular-nums">
-                        {formatMoney(entry.price)}
-                      </span>
+          {/* SUB-TAB 1: COMMUNITY MARKET PRICES & 1,500+ KENYAN PRODUCT DIRECTORY */}
+          {subTab === 'market' && (
+            <>
+              <div className="mt-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="relative flex-1 max-w-md">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={search}
+                    onChange={(e) => {
+                      setSearch(e.target.value);
+                      setPage(1);
+                    }}
+                    placeholder="Search cement, unga, sneakers, pilau, stores..."
+                    className="w-full min-h-[42px] rounded-full border border-white/80 bg-white/85 backdrop-blur-md pl-10 pr-9 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0284c7] focus:outline-none shadow-xs"
+                  />
+                  {search && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearch('');
+                        setPage(1);
+                      }}
+                      aria-label="Clear search"
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
 
-                      <div className="flex items-center gap-1.5">
-                        {!entry.anonymous &&
-                          !entry.is_mine &&
-                          entry.allow_message &&
-                          entry.owner_uid &&
-                          onMessageUser && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onMessageUser(
-                                  entry.owner_uid!,
-                                  entry.display_name,
-                                  `Market inquiry: ${entry.product} at ${entry.store}`
-                                )
-                              }
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-blue-200 bg-blue-50 text-xs font-semibold text-[#1F5FCF] hover:bg-blue-100 min-h-[36px]"
-                            >
-                              <MessageCircle className="w-3.5 h-3.5" />
-                              Message
-                            </button>
-                          )}
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCrowdOnly((v) => !v);
+                      setPage(1);
+                    }}
+                    className={`px-[18px] py-2 rounded-full border text-xs font-semibold transition-all whitespace-nowrap ${
+                      crowdOnly
+                        ? 'bg-emerald-600 border-emerald-600 text-white shadow-xs'
+                        : 'bg-white/78 border-white/80 text-slate-700 hover:bg-white'
+                    }`}
+                  >
+                    {crowdOnly ? `Showing Crowd Posts (${filteredPrices.length})` : `Crowd Verified (${filteredPrices.length})`}
+                  </button>
+                </div>
+              </div>
 
-                        {entry.is_mine && (
-                          <>
-                            {confirmDeleteId === entry.id ? (
-                              <div className="flex items-center gap-1">
-                                <button
-                                  type="button"
-                                  disabled={deletingId === entry.id}
-                                  onClick={() => handleOwnDelete(entry.id)}
-                                  className="px-2.5 py-1.5 rounded-xl bg-[#D92B2B] text-white text-xs font-semibold hover:bg-red-700"
+              {/* Crowd-Shared Price Listings */}
+              {filteredPrices.length > 0 && (
+                <div className="mt-5 space-y-2">
+                  <div className="flex items-center justify-between px-1">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                      Crowd-Verified Store Prices ({filteredPrices.length})
+                    </h3>
+                  </div>
+
+                  <div className="space-y-2">
+                    {filteredPrices.map((entry) => {
+                      const matchedCat = productCatMap.get(entry.product.toLowerCase());
+                      const visual = getProductVisual(entry.product, matchedCat);
+                      return (
+                        <div
+                          key={entry.id}
+                          style={{
+                            background: 'rgba(255, 255, 255, 0.74)',
+                            backdropFilter: 'blur(14px)',
+                            WebkitBackdropFilter: 'blur(14px)',
+                            border: '1px solid rgba(255, 255, 255, 0.5)',
+                          }}
+                          className="p-3 sm:p-3.5 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-white/90 transition-all shadow-xs"
+                        >
+                          <div className="min-w-0 flex-1 flex items-center gap-3">
+                            <ProductThumbnail
+                              title={entry.product}
+                              department={matchedCat}
+                              size="md"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-sm font-semibold text-slate-900">
+                                  {entry.product}
+                                </span>
+                                {entry.brand && (
+                                  <span className="text-xs font-medium text-slate-500">
+                                    · {entry.brand}
+                                  </span>
+                                )}
+                                <span className="text-xs text-slate-500 font-mono tabular-nums">
+                                  ({formatQty(entry.qty)} {entry.unit})
+                                </span>
+                                <span
+                                  className={`px-2 py-0.5 rounded-full border text-[10px] font-semibold ${visual.badgeClass}`}
                                 >
-                                  {deletingId === entry.id ? '...' : 'Confirm'}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmDeleteId(null)}
-                                  className="px-2 py-1.5 rounded-xl border border-slate-300 text-xs text-slate-600"
-                                >
-                                  Cancel
-                                </button>
+                                  {visual.department}
+                                </span>
                               </div>
-                            ) : (
+                              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-600">
+                                <span className="font-semibold text-slate-800">{entry.store}</span>
+                                <span aria-hidden="true">·</span>
+                                <span>
+                                  By{' '}
+                                  <strong className="font-medium text-slate-800">
+                                    {entry.display_name}
+                                  </strong>
+                                </span>
+                                <span aria-hidden="true">·</span>
+                                <span>{formatDisplayDate(entry.date)}</span>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+                            <span className="font-mono text-sm font-bold text-slate-900 tabular-nums">
+                              {formatMoney(entry.price)}
+                            </span>
+
+                            <div className="flex items-center gap-1.5">
+                              {!entry.anonymous &&
+                                !entry.is_mine &&
+                                entry.allow_message &&
+                                entry.owner_uid &&
+                                onMessageUser && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onMessageUser(
+                                        entry.owner_uid!,
+                                        entry.display_name,
+                                        `Market inquiry: ${entry.product} at ${entry.store}`
+                                      )
+                                    }
+                                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-blue-200 bg-blue-50/90 text-xs font-semibold text-[#1F5FCF] hover:bg-blue-100 min-h-[34px]"
+                                  >
+                                    <MessageCircle className="w-3.5 h-3.5" />
+                                    Message
+                                  </button>
+                                )}
+
+                              {entry.is_mine && (
+                                <>
+                                  {confirmDeleteId === entry.id ? (
+                                    <div className="flex items-center gap-1">
+                                      <button
+                                        type="button"
+                                        disabled={deletingId === entry.id}
+                                        onClick={() => handleOwnDelete(entry.id)}
+                                        className="px-3 py-1.5 rounded-full bg-[#D92B2B] text-white text-xs font-semibold hover:bg-red-700"
+                                      >
+                                        {deletingId === entry.id ? '...' : 'Confirm'}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmDeleteId(null)}
+                                        className="px-2.5 py-1.5 rounded-full border border-slate-300 bg-white text-xs text-slate-600"
+                                      >
+                                        Cancel
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteId(entry.id)}
+                                      title="Delete my price listing"
+                                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-slate-200 bg-white/80 text-xs font-medium text-slate-600 hover:text-[#D92B2B] hover:border-red-200 hover:bg-red-50 min-h-[34px]"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                      Delete
+                                    </button>
+                                  )}
+                                </>
+                              )}
+
+                              {!entry.is_mine && onReportPrice && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setReportModal({
+                                      entry,
+                                      reasonPreset: REPORT_REASONS[0],
+                                      customNote: '',
+                                      saving: false,
+                                      error: '',
+                                    })
+                                  }
+                                  title="Report listing"
+                                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-slate-200 bg-white/80 text-xs font-medium text-slate-600 hover:text-[#D97706] hover:border-amber-200 hover:bg-amber-50 min-h-[34px]"
+                                >
+                                  <Flag className="w-3.5 h-3.5" />
+                                  Report
+                                </button>
+                              )}
+
+                              {isAdmin && !entry.is_mine && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setModModal({
+                                      entry,
+                                      reasonPreset: MODERATION_REASONS[0],
+                                      customNote: '',
+                                      saving: false,
+                                      error: '',
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-amber-200 bg-amber-50 text-xs font-medium text-[#D97706] hover:bg-amber-100 min-h-[34px]"
+                                >
+                                  <ShieldAlert className="w-3.5 h-3.5" />
+                                  Moderate
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Kenyan Product Directory (Preserved Existing + 1,000 New Kenyan Products, Paginated 40/page) */}
+              {!crowdOnly && (
+                <div className="mt-6 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                      Kenyan Market Directory ({filteredCatalogRows.length.toLocaleString()} items)
+                      {extraCatalogLoading ? ' · Loading...' : ''}
+                    </h3>
+                    {totalCatalogPages > 1 && (
+                      <span className="text-xs font-semibold text-slate-600 tabular-nums">
+                        Page {safePage} of {totalCatalogPages}
+                      </span>
+                    )}
+                  </div>
+
+                  {paginatedCatalogRows.length === 0 ? (
+                    <div className="py-10 text-center rounded-2xl bg-white/60 border border-white/60">
+                      <p className="text-sm text-slate-600">
+                        No market items match your filter. Switch to &ldquo;Share Prices&rdquo; to post one.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                      {paginatedCatalogRows.map((item) => {
+                        const visual = getProductVisual(item.name, item.department);
+                        return (
+                          <div
+                            key={item.id}
+                            style={{
+                              background: 'rgba(255, 255, 255, 0.74)',
+                              backdropFilter: 'blur(14px)',
+                              WebkitBackdropFilter: 'blur(14px)',
+                              border: '1px solid rgba(255, 255, 255, 0.5)',
+                            }}
+                            className="p-3 rounded-2xl flex items-center justify-between gap-3 hover:bg-white/92 transition-all shadow-xs"
+                          >
+                            <div className="flex items-center gap-3 min-w-0 flex-1">
+                              <ProductThumbnail
+                                title={item.name}
+                                department={item.department}
+                                size="md"
+                              />
+                              <div className="min-w-0 flex-1">
+                                <p className="text-sm font-semibold text-slate-900 truncate">
+                                  {item.name}
+                                </p>
+                                <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600">
+                                  <span
+                                    className={`px-2 py-0.5 rounded-full border text-[10px] font-semibold ${visual.badgeClass}`}
+                                  >
+                                    {item.department}
+                                  </span>
+                                  {item.brand && (
+                                    <span className="font-medium text-slate-700 truncate max-w-[110px]">
+                                      {item.brand}
+                                    </span>
+                                  )}
+                                  <span className="text-slate-400">·</span>
+                                  <span className="truncate max-w-[140px]">{item.store_hint}</span>
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="flex flex-col items-end gap-1 shrink-0">
+                              {item.ref_price !== null ? (
+                                <span className="font-mono text-xs sm:text-sm font-bold text-slate-900 tabular-nums">
+                                  {formatMoney(item.ref_price)}
+                                  <span className="text-[10px] font-normal text-slate-500">
+                                    /{item.unit}
+                                  </span>
+                                </span>
+                              ) : (
+                                <span className="text-[11px] font-medium text-slate-500">
+                                  Reference SKU
+                                </span>
+                              )}
                               <button
                                 type="button"
-                                onClick={() => setConfirmDeleteId(entry.id)}
-                                title="Delete my price listing"
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs font-medium text-slate-600 hover:text-[#D92B2B] hover:border-red-200 hover:bg-red-50 min-h-[36px]"
+                                onClick={() => {
+                                  setShareForm((s) => ({
+                                    ...s,
+                                    product: item.name,
+                                    brand: item.brand || '',
+                                    unit: item.unit || 'unit(s)',
+                                    store: item.store_hint || '',
+                                    price: item.ref_price !== null ? String(item.ref_price) : '',
+                                    error: '',
+                                    success: '',
+                                  }));
+                                  setSubTab('share');
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/90 border border-slate-200/80 text-[11px] font-semibold text-[#0284c7] hover:bg-blue-50 transition-colors"
                               >
-                                <Trash2 className="w-3.5 h-3.5" />
-                                Delete
+                                <Tag className="w-3 h-3" />
+                                Log Price
                               </button>
-                            )}
-                          </>
-                        )}
-
-                        {!entry.is_mine && onReportPrice && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setReportModal({
-                                entry,
-                                reasonPreset: REPORT_REASONS[0],
-                                customNote: '',
-                                saving: false,
-                                error: '',
-                              })
-                            }
-                            title="Report listing"
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs font-medium text-slate-600 hover:text-[#D97706] hover:border-amber-200 hover:bg-amber-50 min-h-[36px]"
-                          >
-                            <Flag className="w-3.5 h-3.5" />
-                            Report
-                          </button>
-                        )}
-
-                        {isAdmin && !entry.is_mine && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setModModal({
-                                entry,
-                                reasonPreset: MODERATION_REASONS[0],
-                                customNote: '',
-                                saving: false,
-                                error: '',
-                              })
-                            }
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-amber-200 bg-amber-50 text-xs font-medium text-[#D97706] hover:bg-amber-100 min-h-[36px]"
-                          >
-                            <ShieldAlert className="w-3.5 h-3.5" />
-                            Moderate
-                          </button>
-                        )}
-                      </div>
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
-                  </div>
-                  );
-                })
+                  )}
+
+                  {totalCatalogPages > 1 && (
+                    <div className="pt-2 flex items-center justify-between gap-3">
+                      <button
+                        type="button"
+                        disabled={safePage <= 1}
+                        onClick={() => setPage((p) => Math.max(1, p - 1))}
+                        className="inline-flex items-center gap-1 px-[18px] py-2 rounded-full border border-white/80 bg-white/80 text-xs font-semibold text-slate-700 hover:bg-white disabled:opacity-45 shadow-xs"
+                      >
+                        <ChevronLeft className="w-4 h-4" />
+                        Previous
+                      </button>
+                      <span className="text-xs font-semibold text-slate-700 tabular-nums">
+                        Showing {(safePage - 1) * CATALOG_PAGE_SIZE + 1}–
+                        {Math.min(safePage * CATALOG_PAGE_SIZE, filteredCatalogRows.length)} of{' '}
+                        {filteredCatalogRows.length.toLocaleString()}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={safePage >= totalCatalogPages}
+                        onClick={() => setPage((p) => Math.min(totalCatalogPages, p + 1))}
+                        className="inline-flex items-center gap-1 px-[18px] py-2 rounded-full border border-white/80 bg-white/80 text-xs font-semibold text-slate-700 hover:bg-white disabled:opacity-45 shadow-xs"
+                      >
+                        Next
+                        <ChevronRight className="w-4 h-4" />
+                      </button>
+                    </div>
+                  )}
+                </div>
               )}
-            </div>
-          </>
-        )}
+
+              {crowdOnly && filteredPrices.length === 0 && (
+                <div className="mt-5 py-12 text-center rounded-2xl bg-white/60 border border-white/60">
+                  <p className="text-sm text-slate-600">
+                    No crowd-shared market prices match your search. Switch to &ldquo;Share Prices&rdquo; to post one.
+                  </p>
+                </div>
+              )}
+            </>
+          )}
 
         {/* SUB-TAB 2: SHARE PRICES (From Planner / Purchases with unselect OR Manual Entry) */}
         {subTab === 'share' && (
@@ -1005,19 +1383,19 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
           <div className="mt-4 space-y-5">
             <div className="flex flex-col sm:flex-row gap-3">
               <div className="relative flex-1">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   value={vendorSearch}
                   onChange={(e) => setVendorSearch(e.target.value)}
                   placeholder="Search product, shop name, town, or location..."
-                  className="w-full min-h-[42px] rounded-xl border border-slate-300 pl-9 pr-3 text-sm focus:border-[#2EAB48] focus:outline-none"
+                  className="w-full min-h-[42px] rounded-full border border-white/80 bg-white/85 backdrop-blur-md pl-10 pr-3 text-sm focus:border-[#2EAB48] focus:outline-none shadow-xs"
                 />
               </div>
               <select
                 value={countyFilter}
                 onChange={(e) => setCountyFilter(e.target.value)}
-                className="min-h-[42px] rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700"
+                className="min-h-[42px] rounded-full border border-white/80 bg-white/85 backdrop-blur-md px-4 text-xs font-semibold text-slate-700 shadow-xs"
               >
                 {vendorCounties.map((c) => (
                   <option key={c} value={c}>
@@ -1028,94 +1406,104 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
             </div>
 
             {filteredVendors.length === 0 ? (
-              <div className="py-12 text-center border-t border-slate-100">
-                <Store className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-                <p className="text-sm text-slate-500">
+              <div className="py-12 text-center border-t border-white/50">
+                <Store className="w-8 h-8 text-slate-400 mx-auto mb-2" />
+                <p className="text-sm text-slate-600">
                   No vendor shelf prices found yet. Verified vendors publish live prices from Maze®
                   Business.
                 </p>
               </div>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 border-t border-slate-100 pt-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 border-t border-white/50 pt-4">
                 {filteredVendors.map((v) => {
-                  const visual = resolveProductVisual(v.product, v.category);
                   return (
-                  <div
-                    key={v.id}
-                    className="p-4 rounded-2xl border border-slate-200/90 bg-gradient-to-br from-white to-[#F4FAF6] flex flex-col justify-between gap-3 shadow-xs hover:border-[#2EAB48]/60 transition-colors"
-                  >
-                    <div>
-                      <div className="flex items-start gap-3">
-                        <img
-                          src={visual.image}
-                          alt={v.product}
-                          className="w-14 h-14 rounded-xl object-cover shrink-0 border border-slate-200/80 bg-slate-100"
-                          referrerPolicy="no-referrer"
-                        />
-                        <div className="flex-1 min-w-0 flex items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <h3 className="text-sm font-bold text-slate-900 truncate">
-                              {v.product}
-                              {v.brand ? (
-                                <span className="font-normal text-slate-500"> · {v.brand}</span>
-                              ) : null}
-                            </h3>
-                            <p className="text-xs font-semibold text-[#2EAB48] mt-0.5 flex items-center gap-1">
-                              <Store className="w-3.5 h-3.5 shrink-0" />
-                              <span className="truncate">{v.shop_name}</span>
-                            </p>
+                    <div
+                      key={v.id}
+                      style={{
+                        background: 'rgba(255, 255, 255, 0.78)',
+                        backdropFilter: 'blur(14px)',
+                        WebkitBackdropFilter: 'blur(14px)',
+                        border: '1px solid rgba(255, 255, 255, 0.6)',
+                      }}
+                      className="p-4 rounded-2xl flex flex-col justify-between gap-3 shadow-xs hover:bg-white/95 hover:border-[#2EAB48]/60 transition-all"
+                    >
+                      <div>
+                        <div className="flex items-start gap-3">
+                          <ProductThumbnail
+                            title={v.product}
+                            department={v.category}
+                            size="lg"
+                          />
+                          <div className="flex-1 min-w-0 flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <h3 className="text-sm font-bold text-slate-900 truncate">
+                                {v.product}
+                                {v.brand ? (
+                                  <span className="font-normal text-slate-500"> · {v.brand}</span>
+                                ) : null}
+                              </h3>
+                              <div className="text-xs font-semibold text-[#2EAB48] mt-1 flex items-center gap-1.5">
+                                <StoreAvatar
+                                  icon={v.vendor_icon}
+                                  name={v.shop_name}
+                                  size="xs"
+                                  verified
+                                  role="vendor"
+                                />
+                                <span className="truncate">{v.shop_name}</span>
+                              </div>
+                            </div>
+                            <span className="font-mono text-sm font-bold text-slate-900 tabular-nums shrink-0">
+                              {formatMoney(v.price)}
+                              <span className="text-[11px] font-normal text-slate-500">/{v.unit}</span>
+                            </span>
                           </div>
-                          <span className="font-mono text-sm font-bold text-slate-900 tabular-nums shrink-0">
-                            {formatMoney(v.price)}
-                            <span className="text-[11px] font-normal text-slate-500">/{v.unit}</span>
-                          </span>
+                        </div>
+
+                        <div className="mt-2.5 space-y-1 text-xs text-slate-600">
+                          <p className="flex items-start gap-1">
+                            <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
+                            <span>
+                              {v.county} County · {v.town} · {v.exact_location}
+                            </span>
+                          </p>
+                          {v.contact_info && (
+                            <p className="text-[11px] text-slate-500">Contact: {v.contact_info}</p>
+                          )}
                         </div>
                       </div>
 
-                      <div className="mt-2.5 space-y-1 text-xs text-slate-600">
-                        <p className="flex items-start gap-1">
-                          <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
-                          <span>
-                            {v.county} County · {v.town} · {v.exact_location}
-                          </span>
-                        </p>
-                        {v.contact_info && (
-                          <p className="text-[11px] text-slate-500">Contact: {v.contact_info}</p>
+                      <div className="flex items-center justify-between pt-2 border-t border-slate-200/70">
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold tabular-nums ${
+                            v.units_remaining > 0
+                              ? 'bg-[#ECF9F0] text-[#248F3B]'
+                              : 'bg-red-100 text-[#D92B2B]'
+                          }`}
+                        >
+                          {v.units_remaining > 0
+                            ? `${formatQty(v.units_remaining)} units left`
+                            : 'Out of stock'}
+                        </span>
+
+                        {v.allow_message && onMessageUser && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onMessageUser(
+                                v.vendor_uid,
+                                v.vendor_username,
+                                `Vendor inquiry (${v.shop_name}): ${v.product}`
+                              )
+                            }
+                            className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full bg-[#2EAB48] text-white text-xs font-semibold hover:bg-[#248F3B] shadow-xs"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" />
+                            Message Vendor
+                          </button>
                         )}
                       </div>
                     </div>
-
-                    <div className="flex items-center justify-between pt-2 border-t border-slate-200/70">
-                      <span
-                        className={`px-2 py-0.5 rounded-xl text-[11px] font-semibold tabular-nums ${
-                          v.units_remaining > 0
-                            ? 'bg-[#ECF9F0] text-[#248F3B]'
-                            : 'bg-red-100 text-[#D92B2B]'
-                        }`}
-                      >
-                        {v.units_remaining > 0
-                          ? `${formatQty(v.units_remaining)} units left`
-                          : 'Out of stock'}
-                      </span>
-
-                      {v.allow_message && onMessageUser && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onMessageUser(
-                              v.vendor_uid,
-                              v.vendor_username,
-                              `Vendor inquiry (${v.shop_name}): ${v.product}`
-                            )
-                          }
-                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#2EAB48] text-white text-xs font-semibold hover:bg-[#248F3B]"
-                        >
-                          <MessageCircle className="w-3.5 h-3.5" />
-                          Message Vendor
-                        </button>
-                      )}
-                    </div>
-                  </div>
                   );
                 })}
               </div>
@@ -1123,7 +1511,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
 
             {/* Expandable Sponsored Banners Placed Directly Under Vendor Prices */}
             {activeAds.length > 0 && (
-              <div className="pt-4 border-t border-slate-100">
+              <div className="pt-4 border-t border-white/50">
                 <SponsoredAdBanner
                   ads={activeAds}
                   heading="Sponsored Vendor Offers"
@@ -1134,6 +1522,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
             )}
           </div>
         )}
+        </div>
       </div>
 
       {/* Expandable Sponsored Promotions Grid (Market & Share Views) */}

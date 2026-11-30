@@ -496,6 +496,21 @@ function otpHash(uid: string, email: string, code: string, purpose = 'verify'): 
   return crypto.createHash('sha256').update(base, 'utf8').digest('hex');
 }
 
+const PRESET_ICON_RE = /^icon:[a-z0-9-]{2,40}$/;
+const WEBP_ICON_DATA_RE = /^data:image\/webp;base64,[A-Za-z0-9+/=]{20,12000}$/;
+
+function sanitizeStoreIcon(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (PRESET_ICON_RE.test(trimmed)) return trimmed;
+  if (WEBP_ICON_DATA_RE.test(trimmed)) return trimmed;
+  if (trimmed.startsWith('data:image/')) {
+    throw new ApiError(400, 'Store logo must be compressed to WebP under 8 KB.');
+  }
+  return undefined;
+}
+
 function normalizeVendorProfile(raw: unknown, requireFields = false): VendorProfile | null {
   if (!raw || typeof raw !== 'object') {
     if (requireFields) throw new ApiError(400, 'County, town, and exact location are required');
@@ -507,6 +522,7 @@ function normalizeVendorProfile(raw: unknown, requireFields = false): VendorProf
   const town = String(rec.town ?? '').trim().slice(0, 60);
   const exact_location = String(rec.exact_location ?? '').trim().slice(0, 160);
   const contact_info = String(rec.contact_info ?? '').trim().slice(0, 80);
+  const icon = sanitizeStoreIcon(rec.icon);
   if (requireFields) {
     if (!county || !isValidKenyanCounty(county)) {
       throw new ApiError(400, 'Select a valid Kenyan county (1-47)');
@@ -518,13 +534,14 @@ function normalizeVendorProfile(raw: unknown, requireFields = false): VendorProf
       throw new ApiError(400, 'Enter your exact shop/stall street or building location');
     }
   }
-  if (!county && !town && !exact_location && !shop_name && !contact_info) return null;
+  if (!county && !town && !exact_location && !shop_name && !contact_info && !icon) return null;
   return {
     shop_name,
     county,
     town,
     exact_location,
     ...(contact_info ? { contact_info } : {}),
+    ...(icon ? { icon } : {}),
   };
 }
 
@@ -2004,6 +2021,7 @@ export class HouseholdStore {
               id: `${user.uid}:${sku.id}`,
               vendor_uid: user.uid,
               vendor_username: user.username,
+              ...(profile?.icon ? { vendor_icon: profile.icon } : {}),
               shop_name: profile!.shop_name || user.username,
               county: profile!.county,
               town: profile!.town,
@@ -2046,10 +2064,20 @@ export class HouseholdStore {
       return { changed: false as const, rev };
     }
     const doc = decodePayload<{ listings?: VendorListing[] }>(listingsRaw) || {};
+    const rawListings = Array.isArray(doc.listings) ? doc.listings : [];
+    const { doc: authDoc } = await this.loadAuth();
+    const iconByUid = new Map<string, string>();
+    for (const u of authDoc.users) {
+      if (u.vendor_profile?.icon) iconByUid.set(u.uid, u.vendor_profile.icon);
+    }
+    const listings = rawListings.map((l) => {
+      const latestIcon = iconByUid.get(l.vendor_uid) || l.vendor_icon;
+      return latestIcon ? { ...l, vendor_icon: latestIcon } : l;
+    });
     return {
       changed: true as const,
       rev,
-      listings: Array.isArray(doc.listings) ? doc.listings : [],
+      listings,
     };
   }
 
@@ -3019,6 +3047,7 @@ export class HouseholdStore {
         shop_name: u.vendor_profile?.shop_name || undefined,
         county: u.vendor_profile?.county || undefined,
         town: u.vendor_profile?.town || undefined,
+        icon: u.vendor_profile?.icon || undefined,
       }));
   }
 
@@ -3195,6 +3224,9 @@ export class HouseholdStore {
         thread_id: target.threadId,
         from: target.side,
         sender_name: user.username,
+        ...(user.vendor_profile?.icon ? { sender_icon: user.vendor_profile.icon } : {}),
+        sender_role: user.role || (user.admin ? 'admin' : 'consumer'),
+        ...(user.vendor_profile?.shop_name ? { sender_shop_name: user.vendor_profile.shop_name } : {}),
         body: rec.body.trim(),
         created,
       });
@@ -3254,12 +3286,41 @@ export class HouseholdStore {
         return changed;
       }
     );
+    const { doc: authDoc } = await this.loadAuth();
+    const otherUser = target.otherUid ? authDoc.users.find((u) => u.uid === target.otherUid) : undefined;
+    const otherMeta = otherUser
+      ? {
+          role: (otherUser.role || (otherUser.admin ? 'admin' : 'consumer')) as 'consumer' | 'vendor' | 'admin',
+          shop_name: otherUser.vendor_profile?.shop_name || undefined,
+          icon: otherUser.vendor_profile?.icon || undefined,
+        }
+      : {};
+    const enrichedMessages = doc.messages.map((m) => {
+      if (m.from === user.uid || (target.kind === 'support' && m.from === target.side)) {
+        return {
+          ...m,
+          sender_icon: m.sender_icon || user.vendor_profile?.icon,
+          sender_role: m.sender_role || (user.role || (user.admin ? 'admin' : 'consumer')),
+          sender_shop_name: m.sender_shop_name || user.vendor_profile?.shop_name,
+        };
+      }
+      if (target.kind === 'peer' && otherUser && m.from === otherUser.uid) {
+        return {
+          ...m,
+          sender_icon: otherMeta.icon || m.sender_icon,
+          sender_role: otherMeta.role || m.sender_role,
+          sender_shop_name: otherMeta.shop_name || m.sender_shop_name,
+        };
+      }
+      return m;
+    });
     return {
       uid: target.threadId,
       thread_id: target.threadId,
       username: target.peerName,
       kind: target.kind,
-      messages: doc.messages,
+      ...otherMeta,
+      messages: enrichedMessages,
     };
   }
 
@@ -3308,6 +3369,9 @@ export class HouseholdStore {
             thread_id: u.uid,
             username: u.username,
             kind: 'support',
+            role: (u.role || 'consumer') as 'consumer' | 'vendor' | 'admin',
+            shop_name: u.vendor_profile?.shop_name || undefined,
+            icon: u.vendor_profile?.icon || undefined,
             unread,
             last: last
               ? {
@@ -3331,6 +3395,8 @@ export class HouseholdStore {
         thread_id: user.uid,
         username: 'Maze Support',
         kind: 'support',
+        role: 'admin',
+        icon: 'icon:maze-support',
         unread: supMsgs.filter((m) => this.isIncoming('support', 'user', m) && !m.read).length,
         last: supLast
           ? {
@@ -3363,6 +3429,9 @@ export class HouseholdStore {
           thread_id: pid,
           username: otherUser?.username || 'Deleted Member',
           kind: 'peer',
+          role: otherUser ? (otherUser.role || (otherUser.admin ? 'admin' : 'consumer')) : undefined,
+          shop_name: otherUser?.vendor_profile?.shop_name || undefined,
+          icon: otherUser?.vendor_profile?.icon || undefined,
           unread,
           last: last
             ? {

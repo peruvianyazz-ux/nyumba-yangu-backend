@@ -40,6 +40,7 @@ import {
 } from 'lucide-react';
 import { ApiHttpError, api } from '../lib/api.ts';
 import { downloadBusinessSummaryPdf, printBusinessSheet } from '../lib/pdfGenerator.ts';
+import { StoreAvatar, StoreIconPicker } from './StoreIconPicker.tsx';
 import { KENYA_COUNTIES, searchKenyaTowns, townsForCounty } from '../shared/kenyaLocations.ts';
 import {
   analyzeSkuIntelligence,
@@ -407,6 +408,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         town: profile.town.trim(),
         exact_location: profile.exact_location.trim(),
         contact_info: (profile.contact_info || '').trim(),
+        ...(profile.icon ? { icon: profile.icon } : {}),
       };
       const res = await api.updateProfileSettings(session.token, {
         enable_vendor: true,
@@ -1347,12 +1349,22 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       <header className="sticky top-0 z-30 bg-white/88 backdrop-blur-md border-b border-slate-200/80 shadow-xs">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-3">
           <div className="flex items-center gap-2.5 shrink-0 min-w-0">
-            <img
-              src="/business-icon.png"
-              alt="Maze® Business"
-              className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl border border-slate-200 object-cover shrink-0 shadow-xs"
-              referrerPolicy="no-referrer"
-            />
+            {profile.icon ? (
+              <StoreAvatar
+                icon={profile.icon}
+                name={profile.shop_name || session.username}
+                size="sm"
+                verified
+                role="vendor"
+              />
+            ) : (
+              <img
+                src="/business-icon.png"
+                alt="Maze® Business"
+                className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl border border-slate-200 object-cover shrink-0 shadow-xs"
+                referrerPolicy="no-referrer"
+              />
+            )}
             <div className="min-w-0">
               <span className="text-sm sm:text-base font-bold tracking-tight text-slate-900 whitespace-nowrap">
                 Maze® Business
@@ -1597,13 +1609,21 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                 />
               </div>
 
-              <div className="flex items-end">
+              <div className="sm:col-span-2 lg:col-span-3">
+                <StoreIconPicker
+                  value={profile.icon}
+                  shopName={profile.shop_name || session.username}
+                  onChange={(nextIcon) => setProfile((p) => ({ ...p, icon: nextIcon }))}
+                />
+              </div>
+
+              <div className="flex items-end sm:col-span-2 lg:col-span-3">
                 <button
                   type="submit"
                   disabled={saving}
-                  className="w-full px-4 py-2.5 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white text-sm font-semibold min-h-[42px]"
+                  className="px-6 py-2.5 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white text-sm font-semibold min-h-[42px]"
                 >
-                  {saving ? 'Saving...' : 'Save Shop Location'}
+                  {saving ? 'Saving...' : 'Save Shop Location & Store Identity'}
                 </button>
               </div>
             </form>
@@ -1627,18 +1647,27 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                 />
                 <div className="absolute inset-0 bg-gradient-to-r from-[#0B2315]/94 via-[#123822]/84 to-[#123822]/30" />
                 <div className="relative z-10 p-4 sm:p-6 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-                  <div className="max-w-2xl">
-                    <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-emerald-300">
-                      Merchant POS &amp; Shelf Command
-                    </p>
-                    <h2 className="mt-1 text-lg sm:text-2xl font-extrabold text-white tracking-tight">
-                      {profile.shop_name || session.username}
-                      {profile.town ? ` · ${profile.town}` : ''}
-                    </h2>
-                    <p className="mt-1 text-xs sm:text-sm text-emerald-100/90 tabular-nums">
-                      {bizSummary.sku_count} active SKUs · {bizSummary.low_stock_count} low-stock alerts · Retail stock value{' '}
-                      {formatMoney(bizSummary.stock_valuation_retail)}
-                    </p>
+                  <div className="max-w-2xl flex items-center gap-3.5">
+                    <StoreAvatar
+                      icon={profile.icon || 'icon:mart-bag'}
+                      name={profile.shop_name || session.username}
+                      size="lg"
+                      verified
+                      role="vendor"
+                    />
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-emerald-300">
+                        Merchant POS &amp; Shelf Command
+                      </p>
+                      <h2 className="mt-0.5 text-lg sm:text-2xl font-extrabold text-white tracking-tight truncate">
+                        {profile.shop_name || session.username}
+                        {profile.town ? ` · ${profile.town}` : ''}
+                      </h2>
+                      <p className="mt-1 text-xs sm:text-sm text-emerald-100/90 tabular-nums">
+                        {bizSummary.sku_count} active SKUs · {bizSummary.low_stock_count} low-stock alerts · Retail stock value{' '}
+                        {formatMoney(bizSummary.stock_valuation_retail)}
+                      </p>
+                    </div>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
@@ -2964,9 +2993,18 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                               <div className="flex-1 min-w-0 flex items-start justify-between gap-2">
                                 <div className="min-w-0">
                                   <h3 className="text-sm font-bold text-slate-900 truncate">{item.product}</h3>
-                                  <p className="text-xs font-semibold text-[#2EAB48] truncate">
-                                    {item.shop_name || item.vendor_username}
-                                  </p>
+                                  <div className="mt-1 flex items-center gap-1.5 min-w-0">
+                                    <StoreAvatar
+                                      icon={item.vendor_icon}
+                                      name={item.shop_name || item.vendor_username}
+                                      size="xs"
+                                      verified
+                                      role="vendor"
+                                    />
+                                    <p className="text-xs font-semibold text-[#2EAB48] truncate">
+                                      {item.shop_name || item.vendor_username}
+                                    </p>
+                                  </div>
                                 </div>
                                 <span className="text-sm font-bold text-slate-900 tabular-nums shrink-0">
                                   {formatMoney(item.price)}
@@ -3430,11 +3468,12 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                 {/* Dark Emerald Shop Profile Hero Card */}
                 <section className="bg-gradient-to-br from-[#0B2315] via-[#123822] to-[#195331] text-white rounded-3xl p-5 sm:p-6 shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div className="flex items-center gap-3.5 min-w-0">
-                    <img
-                      src="/business-icon.png"
-                      alt="Maze® Business"
-                      className="w-13 h-13 rounded-2xl border border-white/25 object-cover shrink-0 bg-white shadow-sm"
-                      referrerPolicy="no-referrer"
+                    <StoreAvatar
+                      icon={profile.icon || 'icon:mart-bag'}
+                      name={profile.shop_name || session.username}
+                      size="lg"
+                      verified
+                      role="vendor"
                     />
                     <div className="min-w-0">
                       <h2 className="text-base sm:text-lg font-bold text-white truncate">

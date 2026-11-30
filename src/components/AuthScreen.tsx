@@ -25,8 +25,9 @@ import {
 } from '../shared/syncCore.ts';
 import type { Policies, SessionInfo, VendorProfile } from '../shared/types.ts';
 import { usePWAInstall } from '../hooks/usePWAInstall.ts';
-import authBgBusiness from '../assets/images/auth_bg_business_1796047338870.jpg';
-import authBgConsumer from '../assets/images/auth_bg_consumer_1796047340102.jpg';
+import { StoreIconPicker } from './StoreIconPicker.tsx';
+import authBgBusiness from '../assets/images/auth_bg_business.webp';
+import authBgConsumer from '../assets/images/auth_bg_consumer.webp';
 
 type AuthMode = 'login' | 'signup' | 'verify' | 'set_email' | 'forgot_start' | 'forgot_confirm';
 
@@ -47,13 +48,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 }) => {
   const isBusiness = portal === 'vendor';
   const accentBg = isBusiness ? 'bg-[#2EAB48] hover:bg-[#248F3B]' : 'bg-[#1F5FCF] hover:bg-[#194EB0]';
-  const accentText = isBusiness ? 'text-[#2EAB48]' : 'text-[#1F5FCF]';
-  const accentRing = isBusiness
-    ? 'focus:border-[#2EAB48] focus:ring-[#2EAB48]/20'
-    : 'focus:border-[#1F5FCF] focus:ring-[#1F5FCF]/20';
-  const accentCheckbox = isBusiness
-    ? 'text-[#2EAB48] focus:ring-[#2EAB48]'
-    : 'text-[#1F5FCF] focus:ring-[#1F5FCF]';
+  const accentText = 'text-lime-300';
+  const accentRing = 'focus:border-lime-300/70 focus:ring-lime-300/30';
+  const accentCheckbox = 'text-emerald-500 focus:ring-lime-300';
 
   const [mode, setMode] = useState<AuthMode>('login');
   const [username, setUsername] = useState('');
@@ -81,6 +78,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [town, setTown] = useState('Nairobi CBD');
   const [exactLocation, setExactLocation] = useState('');
   const [contactInfo, setContactInfo] = useState('');
+  const [vendorIcon, setVendorIcon] = useState<string | undefined>('icon:mart-bag');
 
   useEffect(() => {
     setAccountRole(isBusiness ? 'vendor' : 'consumer');
@@ -167,6 +165,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         town: town.trim(),
         exact_location: exactLocation.trim(),
         contact_info: contactInfo.trim() || undefined,
+        icon: vendorIcon || undefined,
       };
     }
 
@@ -309,187 +308,105 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     }
   };
 
+  const glassInput = `w-full min-h-[44px] rounded-xl border border-white/25 bg-white/15 backdrop-blur-md px-3.5 py-2 text-sm text-white placeholder:text-white/60 focus:outline-none focus:ring-2 ${accentRing}`;
+  const glassSelect =
+    'w-full min-h-[40px] rounded-xl border border-white/25 bg-slate-900/75 px-3 text-xs text-white focus:outline-none focus:ring-2 focus:ring-lime-300/40';
+  const primaryBtn =
+    'w-full min-h-[46px] rounded-xl text-slate-950 text-sm font-bold disabled:opacity-60 transition-all shadow-[0_8px_24px_rgba(16,185,129,0.35)] hover:brightness-105 active:scale-[0.99]';
+  const primaryGradient = {
+    background: 'linear-gradient(90deg, #a3e635 0%, #10b981 100%)',
+  };
+
   return (
-    <div className="relative min-h-screen flex flex-col justify-between px-4 py-6 sm:px-8 overflow-x-hidden">
+    <div
+      className="relative min-h-screen flex flex-col justify-between px-4 py-6 sm:px-8 overflow-x-hidden"
+      style={{
+        background: isBusiness
+          ? 'radial-gradient(circle at 18% 18%, rgba(16, 185, 129, 0.42), transparent 46%), radial-gradient(circle at 85% 22%, rgba(163, 230, 53, 0.25), transparent 42%), linear-gradient(135deg, #062114 0%, #0d3622 52%, #07190e 100%)'
+          : 'radial-gradient(circle at 20% 20%, rgba(56, 189, 248, 0.35), transparent 45%), radial-gradient(circle at 82% 78%, rgba(16, 185, 129, 0.28), transparent 46%), linear-gradient(135deg, #091326 0%, #112a54 55%, #081224 100%)',
+      }}
+    >
+      {/* Full-Viewport Compressed WebP Landscape Backdrop + Atmospheric Overlay */}
       <div className="fixed inset-0 z-0 pointer-events-none select-none overflow-hidden">
         <img
           src={isBusiness ? authBgBusiness : authBgConsumer}
           alt=""
           aria-hidden="true"
-          className="w-full h-full object-cover scale-[1.02]"
+          className="w-full h-full object-cover scale-[1.03]"
         />
         <div
           className={`absolute inset-0 ${
             isBusiness
-              ? 'bg-gradient-to-br from-[#082412]/78 via-[#103B20]/58 to-[#071A0E]/82'
-              : 'bg-gradient-to-br from-[#0B1730]/74 via-[#122B5B]/55 to-[#091224]/82'
+              ? 'bg-gradient-to-br from-[#061f12]/72 via-[#0f3823]/56 to-[#05160c]/78'
+              : 'bg-gradient-to-br from-[#09152b]/72 via-[#102952]/56 to-[#071122]/78'
           }`}
         />
       </div>
 
-      <div className="relative z-10 max-w-5xl w-full mx-auto my-auto grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
-        {/* Left column: Domain Overview */}
-        <div className="lg:col-span-6 bg-white/92 backdrop-blur-xl border border-white/70 rounded-3xl p-6 sm:p-8 flex flex-col justify-between shadow-2xl shadow-slate-950/20">
-          <div>
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3.5">
-                <img
-                  src={isBusiness ? '/business-icon.png' : '/icon.png'}
-                  alt={isBusiness ? 'Maze® Business icon' : 'Maze® icon'}
-                  className="w-12 h-12 rounded-2xl border border-slate-200/80 object-cover bg-white shadow-sm"
-                  referrerPolicy="no-referrer"
-                />
-                <div>
-                  <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-                    {isBusiness ? 'Maze® Business' : 'Maze®'}
-                  </h1>
-                  <p className="text-sm text-slate-500">
-                    {isBusiness
-                      ? 'Vendor Stock, Sales & Store Prices'
-                      : 'Nyumba Yangu · Home Manager'}
-                  </p>
-                </div>
+      {/* Centered Frosted Glass Auth Card */}
+      <div className="relative z-10 w-full mx-auto my-auto flex flex-col items-center justify-center py-2">
+        <div
+          className={`w-full ${
+            mode === 'signup' && accountRole === 'vendor' ? 'max-w-2xl' : 'max-w-md'
+          } transition-all duration-300 rounded-[24px] p-6 sm:p-8 text-white shadow-[0_24px_64px_rgba(2,6,23,0.55)]`}
+          style={{
+            backdropFilter: 'blur(18px) saturate(160%)',
+            WebkitBackdropFilter: 'blur(18px) saturate(160%)',
+            background: 'rgba(255, 255, 255, 0.14)',
+            border: '1px solid rgba(255, 255, 255, 0.25)',
+          }}
+        >
+          {/* Brand Header + Household / Business Portal Switcher */}
+          <div className="flex items-center justify-between gap-3 mb-5">
+            <div className="flex items-center gap-3 min-w-0">
+              <img
+                src={isBusiness ? '/business-icon.png' : '/icon.png'}
+                alt={isBusiness ? 'Maze® Business icon' : 'Maze® icon'}
+                className="w-11 h-11 rounded-2xl border border-white/30 object-cover bg-white/90 shadow-sm shrink-0"
+                referrerPolicy="no-referrer"
+              />
+              <div className="min-w-0">
+                <h1 className="text-xl font-bold tracking-tight text-white truncate">
+                  {isBusiness ? 'Maze® Business' : 'Maze®'}
+                </h1>
+                <p className="text-xs text-white/75 truncate">
+                  {isBusiness
+                    ? 'Vendor Stock, POS & Live Shelf Prices'
+                    : 'Nyumba Yangu · Home Manager'}
+                </p>
               </div>
-              {onSwitchPortal && (
+            </div>
+
+            {onSwitchPortal && (
+              <div className="inline-flex p-1 rounded-full bg-slate-950/35 border border-white/20 shrink-0">
                 <button
                   type="button"
-                  onClick={() => onSwitchPortal(isBusiness ? 'consumer' : 'vendor')}
-                  className={`px-3.5 py-2 rounded-xl border text-xs font-semibold min-h-[40px] transition-colors ${
-                    isBusiness
-                      ? 'border-blue-200 bg-blue-50 text-[#1F5FCF] hover:bg-blue-100'
-                      : 'border-[#BCE6C6] bg-[#ECF9F0] text-[#2EAB48] hover:bg-[#DDF5E4]'
+                  onClick={() => onSwitchPortal('consumer')}
+                  className={`px-3 py-1.5 rounded-full text-[11px] font-semibold transition-all ${
+                    !isBusiness
+                      ? 'bg-white text-slate-950 shadow-xs'
+                      : 'text-white/80 hover:text-white'
                   }`}
                 >
-                  {isBusiness ? 'Household Portal' : 'Maze® Business'}
+                  Household
                 </button>
-              )}
-            </div>
-
-            <h2 className="mt-8 text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight text-balance">
-              {isBusiness
-                ? 'Live vendor inventory, sales margins, and POS store sync.'
-                : 'Thoughtful household planning, spending records, and price insights.'}
-            </h2>
-            <p className="mt-3 text-sm sm:text-base text-slate-600 leading-relaxed">
-              {isBusiness
-                ? 'Manage fast-moving stock, edit SKUs in bulk, log sales with automatic stock updates, connect your POS database, and publish real-time prices across all 47 Kenyan counties.'
-                : 'Maze® (Nyumba Yangu) brings household supplies, subscriptions, shopping trips, expense tracking, and community & vendor prices together in one organized workspace.'}
-            </p>
-
-            <div className="mt-8 space-y-4 border-t border-slate-100 pt-6">
-              <div className="flex items-start gap-3">
-                {isBusiness ? (
-                  <Store className={`w-5 h-5 ${accentText} shrink-0 mt-0.5`} />
-                ) : (
-                  <BookOpen className={`w-5 h-5 ${accentText} shrink-0 mt-0.5`} />
-                )}
-                <div>
-                  <p className="text-sm font-semibold text-slate-900">
-                    {isBusiness
-                      ? 'Bulk Stock Control & Real-Time Vendor Listings'
-                      : 'Household Ledger, Subscriptions & Printable Statements'}
-                  </p>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    {isBusiness
-                      ? 'Every sale immediately deducts remaining stock and updates buyers on Vendor Prices.'
-                      : 'Track custom categories, shopping habits, personal plans, recurring bills, and A4 PDFs.'}
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-start gap-3">
-                <Smartphone className={`w-5 h-5 ${accentText} shrink-0 mt-0.5`} />
-                <div>
-                  <p className="text-sm font-semibold text-slate-900">
-                    Continuity Across Web, Android &amp; Windows
-                  </p>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Compact apps under 15 MB with compressed background sync across all signed-in devices.
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-start gap-3">
-                <ShieldCheck className={`w-5 h-5 ${accentText} shrink-0 mt-0.5`} />
-                <div>
-                  <p className="text-sm font-semibold text-slate-900">
-                    Private Accounts &amp; Regulatory Care
-                  </p>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Protected household and vendor records handled in accordance with the Kenya Data
-                    Protection Act, 2019.
-                  </p>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div className="mt-8 pt-4 border-t border-slate-100 flex flex-wrap items-center gap-3 text-xs text-slate-500">
-            <button
-              type="button"
-              onClick={() => setLegalTab('setup')}
-              className={`inline-flex items-center gap-1 ${accentText} hover:underline font-medium min-h-[36px]`}
-            >
-              <HelpCircle className="w-3.5 h-3.5" />
-              Setup &amp; App Downloads
-            </button>
-            <span aria-hidden="true">·</span>
-            <button
-              type="button"
-              onClick={() => setLegalTab('privacy')}
-              className="hover:text-slate-900 hover:underline min-h-[36px]"
-            >
-              Privacy Policy
-            </button>
-            <span aria-hidden="true">·</span>
-            <button
-              type="button"
-              onClick={() => setLegalTab('terms')}
-              className="hover:text-slate-900 hover:underline min-h-[36px]"
-            >
-              Terms of Service
-            </button>
-            {onOpenDownloads && (
-              <>
-                <span aria-hidden="true">·</span>
                 <button
                   type="button"
-                  onClick={onOpenDownloads}
-                  className={`${accentText} font-semibold hover:underline min-h-[36px]`}
+                  onClick={() => onSwitchPortal('vendor')}
+                  className={`px-3 py-1.5 rounded-full text-[11px] font-semibold transition-all ${
+                    isBusiness
+                      ? 'bg-emerald-400 text-slate-950 shadow-xs'
+                      : 'text-white/80 hover:text-white'
+                  }`}
                 >
-                  Download Apps (.apk / .exe)
+                  Business
                 </button>
-              </>
-            )}
-            {!isInstalled && isInstallable && (
-              <>
-                <span aria-hidden="true">·</span>
-                <button
-                  type="button"
-                  onClick={install}
-                  className={`${accentText} font-semibold hover:underline min-h-[36px]`}
-                >
-                  Install Web App
-                </button>
-              </>
-            )}
-            {!isInstalled && !isInstallable && isIOS && (
-              <>
-                <span aria-hidden="true">·</span>
-                <button
-                  type="button"
-                  onClick={() => setShowIOSGuide(true)}
-                  className={`${accentText} font-semibold hover:underline min-h-[36px]`}
-                >
-                  Install on iOS
-                </button>
-              </>
+              </div>
             )}
           </div>
-        </div>
 
-        {/* Right column: Auth Form Card */}
-        <div className="lg:col-span-6 bg-white/94 backdrop-blur-xl border border-white/70 rounded-3xl p-6 sm:p-8 flex flex-col justify-center shadow-2xl shadow-slate-950/20">
-          <div className="mb-6">
-            <h2 className="text-xl font-bold text-slate-900">
+          <div className="mb-5">
+            <h2 className="text-lg sm:text-xl font-bold text-white">
               {mode === 'login' && `Sign in to ${isBusiness ? 'Maze® Business' : 'your account'}`}
               {mode === 'signup' &&
                 (accountRole === 'vendor'
@@ -500,9 +417,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               {mode === 'forgot_start' && 'Reset your password'}
               {mode === 'forgot_confirm' && 'Enter reset code & new password'}
             </h2>
-            <p className="text-sm text-slate-500 mt-1">
+            <p className="text-xs sm:text-sm text-white/80 mt-1 leading-relaxed">
               {mode === 'login' &&
-                `Enter your credentials to access your ${isBusiness ? 'vendor' : 'household'} workspace.`}
+                `Enter your credentials to access your ${isBusiness ? 'vendor POS & catalog' : 'household & market'} workspace.`}
               {mode === 'signup' && 'We will email a 6-digit verification code to confirm your address.'}
               {mode === 'verify' &&
                 `Enter the 6-digit code sent to ${maskedEmail || 'your email'}. Valid for 15 minutes.`}
@@ -516,20 +433,14 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           {error && (
             <div
               role="alert"
-              className="mb-4 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-[#D92B2B]"
+              className="mb-4 rounded-xl border border-red-300/50 bg-red-950/60 backdrop-blur-md px-3.5 py-2.5 text-xs sm:text-sm text-red-100"
             >
               {error}
             </div>
           )}
 
           {info && (
-            <div
-              className={`mb-4 rounded-xl border px-3.5 py-2.5 text-sm ${
-                isBusiness
-                  ? 'border-[#BCE6C6] bg-[#ECF9F0] text-[#248F3B]'
-                  : 'border-blue-200 bg-blue-50 text-[#1F5FCF]'
-              }`}
-            >
+            <div className="mb-4 rounded-xl border border-lime-300/40 bg-emerald-950/55 backdrop-blur-md px-3.5 py-2.5 text-xs sm:text-sm text-lime-100">
               {info}
             </div>
           )}
@@ -537,20 +448,20 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           {mode === 'login' && (
             <form onSubmit={handleSignIn} className="space-y-4">
               <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1.5">Username</label>
+                <label className="block text-xs font-semibold text-white/90 mb-1.5">Username</label>
                 <input
                   type="text"
                   autoComplete="username"
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
-                  className={`w-full min-h-[44px] rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 ${accentRing}`}
+                  className={glassInput}
                   placeholder="Your username"
                 />
               </div>
 
               <div>
                 <div className="flex items-center justify-between mb-1.5">
-                  <label className="block text-sm font-medium text-slate-700">Password</label>
+                  <label className="block text-xs font-semibold text-white/90">Password</label>
                   <button
                     type="button"
                     onClick={() => {
@@ -558,7 +469,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                       setResetIdentifier(username);
                       setMode('forgot_start');
                     }}
-                    className={`text-xs font-medium ${accentText} hover:underline`}
+                    className={`text-xs font-semibold ${accentText} hover:underline`}
                   >
                     Forgot password?
                   </button>
@@ -569,26 +480,26 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     autoComplete="current-password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    className={`w-full min-h-[44px] rounded-xl border border-slate-300 px-3.5 py-2 pr-11 text-sm focus:outline-none focus:ring-2 ${accentRing}`}
+                    className={`${glassInput} pr-11`}
                     placeholder="Minimum 8 characters"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPass((v) => !v)}
                     aria-label={showPass ? 'Hide password' : 'Show password'}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 p-2 text-slate-500 hover:text-slate-700"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 p-2 text-white/75 hover:text-white"
                   >
                     {showPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                 </div>
               </div>
 
-              <label className="flex items-center gap-2.5 text-sm text-slate-700 cursor-pointer select-none">
+              <label className="flex items-center gap-2.5 text-xs sm:text-sm text-white/90 cursor-pointer select-none">
                 <input
                   type="checkbox"
                   checked={remember}
                   onChange={(e) => setRemember(e.target.checked)}
-                  className={`h-4 w-4 rounded border-slate-300 ${accentCheckbox}`}
+                  className={`h-4 w-4 rounded border-white/40 bg-white/15 ${accentCheckbox}`}
                 />
                 <span>Keep me signed in on this device</span>
               </label>
@@ -596,12 +507,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               <button
                 type="submit"
                 disabled={loading}
-                className={`w-full min-h-[44px] rounded-xl text-white text-sm font-semibold disabled:opacity-60 transition-colors shadow-sm ${accentBg}`}
+                style={primaryGradient}
+                className={primaryBtn}
               >
                 {loading ? 'Signing in...' : 'Sign in'}
               </button>
 
-              <div className="pt-2 text-center">
+              <div className="pt-1 text-center">
                 <button
                   type="button"
                   onClick={() => {
@@ -610,7 +522,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     setPassword2('');
                     setMode('signup');
                   }}
-                  className={`text-sm font-medium ${accentText} hover:underline min-h-[40px]`}
+                  className={`text-xs sm:text-sm font-semibold ${accentText} hover:underline min-h-[38px]`}
                 >
                   New here? Create an account
                 </button>
@@ -625,49 +537,51 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 <button
                   type="button"
                   onClick={() => setAccountRole('consumer')}
-                  className={`min-h-[42px] rounded-xl border text-xs font-semibold transition-colors ${
+                  className={`min-h-[42px] rounded-xl border text-xs font-semibold transition-all flex items-center justify-center gap-1.5 ${
                     accountRole === 'consumer'
-                      ? 'border-[#1F5FCF] bg-blue-50 text-[#1F5FCF]'
-                      : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+                      ? 'border-lime-300/70 bg-white/25 text-white shadow-xs'
+                      : 'border-white/20 bg-white/5 text-white/75 hover:bg-white/15'
                   }`}
                 >
+                  <BookOpen className="w-3.5 h-3.5" />
                   Household Member
                 </button>
                 <button
                   type="button"
                   onClick={() => setAccountRole('vendor')}
-                  className={`min-h-[42px] rounded-xl border text-xs font-semibold transition-colors ${
+                  className={`min-h-[42px] rounded-xl border text-xs font-semibold transition-all flex items-center justify-center gap-1.5 ${
                     accountRole === 'vendor'
-                      ? 'border-[#2EAB48] bg-[#ECF9F0] text-[#2EAB48]'
-                      : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+                      ? 'border-lime-300/70 bg-emerald-500/35 text-white shadow-xs'
+                      : 'border-white/20 bg-white/5 text-white/75 hover:bg-white/15'
                   }`}
                 >
+                  <Store className="w-3.5 h-3.5" />
                   Business Vendor
                 </button>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-sm font-medium text-slate-700 mb-1.5">Username</label>
+                  <label className="block text-xs font-semibold text-white/90 mb-1.5">Username</label>
                   <input
                     type="text"
                     autoComplete="username"
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
-                    className={`w-full min-h-[44px] rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 ${accentRing}`}
+                    className={glassInput}
                     placeholder="2-30 characters"
                   />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-slate-700 mb-1.5">Email</label>
+                  <label className="block text-xs font-semibold text-white/90 mb-1.5">Email</label>
                   <div className="relative">
-                    <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <Mail className="w-4 h-4 text-white/60 absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
                       type="email"
                       autoComplete="email"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
-                      className={`w-full min-h-[44px] rounded-xl border border-slate-300 pl-9 pr-3 py-2 text-sm focus:outline-none focus:ring-2 ${accentRing}`}
+                      className={`${glassInput} pl-9 pr-3`}
                       placeholder="you@example.com"
                     />
                   </div>
@@ -675,13 +589,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               </div>
 
               {accountRole === 'vendor' && (
-                <div className="rounded-xl border border-[#BCE6C6] bg-[#ECF9F0]/70 p-3.5 space-y-3">
-                  <p className="text-xs font-bold text-[#248F3B]">
-                    Shop Location (Mandatory for Vendor Prices)
+                <div className="rounded-2xl border border-white/25 bg-slate-950/35 p-3.5 space-y-3">
+                  <p className="text-xs font-bold text-lime-300">
+                    Shop Location &amp; Store Identity (Mandatory for Vendor Prices)
                   </p>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                      <label className="block text-xs font-medium text-white/85 mb-1">
                         Shop Name (Optional)
                       </label>
                       <input
@@ -689,11 +603,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                         value={shopName}
                         onChange={(e) => setShopName(e.target.value)}
                         placeholder="Defaults to username"
-                        className="w-full min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 text-xs"
+                        className="w-full min-h-[40px] rounded-xl border border-white/25 bg-white/15 px-3 text-xs text-white placeholder:text-white/55"
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                      <label className="block text-xs font-medium text-white/85 mb-1">
                         Contact Phone / Email (Optional)
                       </label>
                       <input
@@ -701,11 +615,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                         value={contactInfo}
                         onChange={(e) => setContactInfo(e.target.value)}
                         placeholder="+254 7..."
-                        className="w-full min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 text-xs"
+                        className="w-full min-h-[40px] rounded-xl border border-white/25 bg-white/15 px-3 text-xs text-white placeholder:text-white/55"
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                      <label className="block text-xs font-medium text-white/85 mb-1">
                         County (47 Kenyan Counties) *
                       </label>
                       <select
@@ -716,7 +630,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                           const list = townsForCounty(c);
                           if (list.length > 0) setTown(list[0]);
                         }}
-                        className="w-full min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 text-xs"
+                        className={glassSelect}
                       >
                         {KENYA_COUNTIES.map((c) => (
                           <option key={c.code} value={c.name}>
@@ -726,7 +640,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                       </select>
                     </div>
                     <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                      <label className="block text-xs font-medium text-white/85 mb-1">
                         Town / Centre *
                       </label>
                       <input
@@ -734,7 +648,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                         value={town}
                         onChange={(e) => setTown(e.target.value)}
                         placeholder="Type or select town"
-                        className="w-full min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 text-xs"
+                        className="w-full min-h-[40px] rounded-xl border border-white/25 bg-white/15 px-3 text-xs text-white placeholder:text-white/55"
                       />
                       <datalist id="signup-kenya-towns">
                         {(filteredTowns.length
@@ -747,7 +661,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     </div>
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                    <label className="block text-xs font-medium text-white/85 mb-1">
                       Exact Street / Building / Estate Location *
                     </label>
                     <input
@@ -755,7 +669,15 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                       value={exactLocation}
                       onChange={(e) => setExactLocation(e.target.value)}
                       placeholder="e.g. Kimathi Street, Stall 14, Ground Floor"
-                      className="w-full min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 text-xs"
+                      className="w-full min-h-[40px] rounded-xl border border-white/25 bg-white/15 px-3 text-xs text-white placeholder:text-white/55"
+                    />
+                  </div>
+                  <div className="bg-white/95 rounded-xl text-slate-900 overflow-hidden">
+                    <StoreIconPicker
+                      value={vendorIcon}
+                      shopName={shopName || username || 'Your Store'}
+                      onChange={setVendorIcon}
+                      compact
                     />
                   </div>
                 </div>
@@ -763,19 +685,29 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                  <label className="block text-xs font-semibold text-white/90 mb-1.5">
                     Password (min 8)
                   </label>
-                  <input
-                    type={showPass ? 'text' : 'password'}
-                    autoComplete="new-password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className={`w-full min-h-[44px] rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 ${accentRing}`}
-                  />
+                  <div className="relative">
+                    <input
+                      type={showPass ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      className={`${glassInput} pr-10`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPass((v) => !v)}
+                      aria-label={showPass ? 'Hide password' : 'Show password'}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-white/75 hover:text-white"
+                    >
+                      {showPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                  <label className="block text-xs font-semibold text-white/90 mb-1.5">
                     Repeat password
                   </label>
                   <input
@@ -783,24 +715,24 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     autoComplete="new-password"
                     value={password2}
                     onChange={(e) => setPassword2(e.target.value)}
-                    className={`w-full min-h-[44px] rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 ${accentRing}`}
+                    className={glassInput}
                   />
                 </div>
               </div>
 
-              <label className="flex items-start gap-2.5 text-xs text-slate-600 cursor-pointer">
+              <label className="flex items-start gap-2.5 text-xs text-white/85 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={acceptedTerms}
                   onChange={(e) => setAcceptedTerms(e.target.checked)}
-                  className={`mt-0.5 h-4 w-4 rounded border-slate-300 ${accentCheckbox}`}
+                  className={`mt-0.5 h-4 w-4 rounded border-white/40 bg-white/15 ${accentCheckbox}`}
                 />
                 <span>
                   I agree to the{' '}
                   <button
                     type="button"
                     onClick={() => setLegalTab('terms')}
-                    className={`${accentText} underline font-medium`}
+                    className={`${accentText} underline font-semibold`}
                   >
                     Terms of Service
                   </button>{' '}
@@ -808,7 +740,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   <button
                     type="button"
                     onClick={() => setLegalTab('privacy')}
-                    className={`${accentText} underline font-medium`}
+                    className={`${accentText} underline font-semibold`}
                   >
                     Privacy Policy
                   </button>
@@ -816,26 +748,27 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 </span>
               </label>
 
-              <p className="text-[11px] text-slate-500 leading-relaxed">
-                Email verification uses a one-time 6-digit code. You can permanently delete your account and cloud data anytime under Settings.
+              <p className="text-[11px] text-white/70 leading-relaxed">
+                Email verification uses a one-time 6-digit code. Protected in accordance with the Kenya Data Protection Act, 2019 — delete your account and cloud data anytime.
               </p>
 
               <button
                 type="submit"
                 disabled={loading}
-                className={`w-full min-h-[44px] rounded-xl text-white text-sm font-semibold disabled:opacity-60 transition-colors shadow-sm ${accentBg}`}
+                style={primaryGradient}
+                className={primaryBtn}
               >
                 {loading ? 'Sending code...' : 'Create account & send code'}
               </button>
 
-              <div className="pt-2 text-center">
+              <div className="pt-1 text-center">
                 <button
                   type="button"
                   onClick={() => {
                     clearFeedback();
                     setMode('login');
                   }}
-                  className="text-sm font-medium text-slate-600 hover:text-slate-900 hover:underline min-h-[40px]"
+                  className="text-xs sm:text-sm font-medium text-white/85 hover:text-white hover:underline min-h-[38px]"
                 >
                   Back to sign in
                 </button>
@@ -846,7 +779,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           {mode === 'set_email' && (
             <form onSubmit={handleSetEmail} className="space-y-4">
               <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                <label className="block text-xs font-semibold text-white/90 mb-1.5">
                   Email address
                 </label>
                 <input
@@ -854,25 +787,26 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   autoComplete="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className={`w-full min-h-[44px] rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 ${accentRing}`}
+                  className={glassInput}
                   placeholder="you@example.com"
                 />
               </div>
               <button
                 type="submit"
                 disabled={loading}
-                className={`w-full min-h-[44px] rounded-xl text-white text-sm font-semibold disabled:opacity-60 transition-colors shadow-sm ${accentBg}`}
+                style={primaryGradient}
+                className={primaryBtn}
               >
                 {loading ? 'Sending code...' : 'Send 6-digit code'}
               </button>
-              <div className="pt-2 text-center">
+              <div className="pt-1 text-center">
                 <button
                   type="button"
                   onClick={() => {
                     clearFeedback();
                     setMode('login');
                   }}
-                  className="text-sm font-medium text-slate-600 hover:underline min-h-[40px]"
+                  className="text-xs sm:text-sm font-medium text-white/85 hover:text-white hover:underline min-h-[38px]"
                 >
                   Back to sign in
                 </button>
@@ -883,7 +817,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           {mode === 'verify' && (
             <form onSubmit={handleVerify} className="space-y-4">
               <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                <label className="block text-xs font-semibold text-white/90 mb-1.5">
                   6-digit verification code
                 </label>
                 <input
@@ -892,14 +826,15 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   maxLength={6}
                   value={code}
                   onChange={(e) => setCode(e.target.value.replace(/\D+/g, '').slice(0, 6))}
-                  className={`w-full min-h-[44px] rounded-xl border border-slate-300 px-3.5 py-2 text-center font-mono text-lg tracking-widest focus:outline-none focus:ring-2 ${accentRing}`}
+                  className={`${glassInput} text-center font-mono text-lg tracking-widest`}
                   placeholder="000000"
                 />
               </div>
               <button
                 type="submit"
                 disabled={loading}
-                className={`w-full min-h-[44px] rounded-xl text-white text-sm font-semibold disabled:opacity-60 transition-colors shadow-sm ${accentBg}`}
+                style={primaryGradient}
+                className={primaryBtn}
               >
                 {loading ? 'Verifying...' : 'Verify & sign in'}
               </button>
@@ -908,7 +843,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   type="button"
                   disabled={loading || cooldown > 0}
                   onClick={handleResend}
-                  className={`text-xs font-medium ${accentText} hover:underline min-h-[36px] disabled:text-slate-400 disabled:no-underline`}
+                  className={`text-xs font-semibold ${accentText} hover:underline min-h-[36px] disabled:text-white/40 disabled:no-underline`}
                 >
                   {cooldown > 0 ? `Resend code (${cooldown}s)` : 'Send a new code'}
                 </button>
@@ -918,7 +853,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     clearFeedback();
                     setMode('login');
                   }}
-                  className="text-xs font-medium text-slate-600 hover:underline min-h-[36px]"
+                  className="text-xs font-medium text-white/80 hover:text-white hover:underline min-h-[36px]"
                 >
                   Back to sign in
                 </button>
@@ -929,16 +864,16 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           {mode === 'forgot_start' && (
             <form onSubmit={handleForgotStart} className="space-y-4">
               <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                <label className="block text-xs font-semibold text-white/90 mb-1.5">
                   Username or verified email
                 </label>
                 <div className="relative">
-                  <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <Lock className="w-4 h-4 text-white/60 absolute left-3.5 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     value={resetIdentifier}
                     onChange={(e) => setResetIdentifier(e.target.value)}
-                    className={`w-full min-h-[44px] rounded-xl border border-slate-300 pl-10 pr-3.5 py-2 text-sm focus:outline-none focus:ring-2 ${accentRing}`}
+                    className={`${glassInput} pl-10`}
                     placeholder="Username or you@example.com"
                   />
                 </div>
@@ -946,18 +881,19 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               <button
                 type="submit"
                 disabled={loading}
-                className={`w-full min-h-[44px] rounded-xl text-white text-sm font-semibold disabled:opacity-60 transition-colors shadow-sm ${accentBg}`}
+                style={primaryGradient}
+                className={primaryBtn}
               >
                 {loading ? 'Sending reset code...' : 'Send 6-digit reset code'}
               </button>
-              <div className="pt-2 text-center">
+              <div className="pt-1 text-center">
                 <button
                   type="button"
                   onClick={() => {
                     clearFeedback();
                     setMode('login');
                   }}
-                  className="text-sm font-medium text-slate-600 hover:underline min-h-[40px]"
+                  className="text-xs sm:text-sm font-medium text-white/85 hover:text-white hover:underline min-h-[38px]"
                 >
                   Back to sign in
                 </button>
@@ -968,7 +904,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           {mode === 'forgot_confirm' && (
             <form onSubmit={handleForgotConfirm} className="space-y-4">
               <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                <label className="block text-xs font-semibold text-white/90 mb-1.5">
                   6-digit reset code
                 </label>
                 <input
@@ -977,38 +913,39 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   maxLength={6}
                   value={code}
                   onChange={(e) => setCode(e.target.value.replace(/\D+/g, '').slice(0, 6))}
-                  className={`w-full min-h-[44px] rounded-xl border border-slate-300 px-3.5 py-2 text-center font-mono text-lg tracking-widest focus:outline-none focus:ring-2 ${accentRing}`}
+                  className={`${glassInput} text-center font-mono text-lg tracking-widest`}
                   placeholder="000000"
                 />
               </div>
               <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                <label className="block text-xs font-semibold text-white/90 mb-1.5">
                   New password (min 8 characters)
                 </label>
                 <input
-                  type="password"
+                  type={showPass ? 'text' : 'password'}
                   autoComplete="new-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className={`w-full min-h-[44px] rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 ${accentRing}`}
+                  className={glassInput}
                 />
               </div>
               <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                <label className="block text-xs font-semibold text-white/90 mb-1.5">
                   Confirm new password
                 </label>
                 <input
-                  type="password"
+                  type={showPass ? 'text' : 'password'}
                   autoComplete="new-password"
                   value={password2}
                   onChange={(e) => setPassword2(e.target.value)}
-                  className={`w-full min-h-[44px] rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 ${accentRing}`}
+                  className={glassInput}
                 />
               </div>
               <button
                 type="submit"
                 disabled={loading}
-                className={`w-full min-h-[44px] rounded-xl text-white text-sm font-semibold disabled:opacity-60 transition-colors shadow-sm ${accentBg}`}
+                style={primaryGradient}
+                className={primaryBtn}
               >
                 {loading ? 'Resetting password...' : 'Reset password'}
               </button>
@@ -1017,7 +954,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   type="button"
                   disabled={loading || cooldown > 0}
                   onClick={() => handleForgotStart()}
-                  className={`text-xs font-medium ${accentText} hover:underline min-h-[36px] disabled:text-slate-400 disabled:no-underline`}
+                  className={`text-xs font-semibold ${accentText} hover:underline min-h-[36px] disabled:text-white/40 disabled:no-underline`}
                 >
                   {cooldown > 0 ? `Resend reset code (${cooldown}s)` : 'Resend reset code'}
                 </button>
@@ -1027,17 +964,90 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     clearFeedback();
                     setMode('login');
                   }}
-                  className="text-xs font-medium text-slate-600 hover:underline min-h-[36px]"
+                  className="text-xs font-medium text-white/80 hover:text-white hover:underline min-h-[36px]"
                 >
                   Back to sign in
                 </button>
               </div>
             </form>
           )}
+
+          {/* Kenya Data Protection Act, 2019 Notice & Legal Links */}
+          <div className="mt-6 pt-4 border-t border-white/20 space-y-2.5">
+            <div className="flex items-start gap-2 text-[11px] text-white/80 leading-relaxed">
+              <ShieldCheck className="w-4 h-4 text-lime-300 shrink-0 mt-0.5" />
+              <span>
+                Kenya Data Protection Act, 2019 compliant · Compact &lt;15 MB apps synced across Web, Android &amp; Windows.
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-white/75">
+              <button
+                type="button"
+                onClick={() => setLegalTab('setup')}
+                className="inline-flex items-center gap-1 text-lime-300 hover:underline font-medium min-h-[30px]"
+              >
+                <HelpCircle className="w-3.5 h-3.5" />
+                Setup &amp; Apps
+              </button>
+              <span aria-hidden="true">·</span>
+              <button
+                type="button"
+                onClick={() => setLegalTab('privacy')}
+                className="hover:text-white hover:underline min-h-[30px]"
+              >
+                Privacy Policy
+              </button>
+              <span aria-hidden="true">·</span>
+              <button
+                type="button"
+                onClick={() => setLegalTab('terms')}
+                className="hover:text-white hover:underline min-h-[30px]"
+              >
+                Terms
+              </button>
+              {onOpenDownloads && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <button
+                    type="button"
+                    onClick={onOpenDownloads}
+                    className="inline-flex items-center gap-1 text-lime-300 font-semibold hover:underline min-h-[30px]"
+                  >
+                    <Smartphone className="w-3 h-3" />
+                    .apk / .exe
+                  </button>
+                </>
+              )}
+              {!isInstalled && isInstallable && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <button
+                    type="button"
+                    onClick={install}
+                    className="text-lime-300 font-semibold hover:underline min-h-[30px]"
+                  >
+                    Install Web App
+                  </button>
+                </>
+              )}
+              {!isInstalled && !isInstallable && isIOS && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <button
+                    type="button"
+                    onClick={() => setShowIOSGuide(true)}
+                    className="text-lime-300 font-semibold hover:underline min-h-[30px]"
+                  >
+                    Install on iOS
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
         </div>
       </div>
 
-      <footer className="relative z-10 max-w-5xl w-full mx-auto mt-8 pt-4 border-t border-white/20 flex flex-wrap items-center justify-between gap-2 text-xs text-white/85">
+      <footer className="relative z-10 max-w-5xl w-full mx-auto mt-6 pt-3 border-t border-white/15 flex flex-wrap items-center justify-between gap-2 text-[11px] text-white/75">
         <span>{COPYRIGHT_NOTICE}</span>
         <span>
           {COMPANY_NAME} · {COMPANY_ADDRESS} · Support: {SUPPORT_EMAIL} / {SUPPORT_PHONE}

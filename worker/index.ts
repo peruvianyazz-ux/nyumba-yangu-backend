@@ -484,6 +484,21 @@ function formatSessionReply(u: DbUserRow, token: string) {
   };
 }
 
+const PRESET_ICON_RE = /^icon:[a-z0-9-]{2,40}$/;
+const WEBP_ICON_DATA_RE = /^data:image\/webp;base64,[A-Za-z0-9+/=]{20,12000}$/;
+
+function sanitizeStoreIcon(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (PRESET_ICON_RE.test(trimmed)) return trimmed;
+  if (WEBP_ICON_DATA_RE.test(trimmed)) return trimmed;
+  if (trimmed.startsWith('data:image/')) {
+    throw new EdgeApiError(400, 'Store logo must be compressed to WebP under 8 KB.');
+  }
+  return undefined;
+}
+
 function normalizeVendorProfile(raw: unknown, requireFields = false): VendorProfile | null {
   if (!raw || typeof raw !== 'object') {
     if (requireFields) throw new EdgeApiError(400, 'County, town, and exact location are required');
@@ -495,6 +510,7 @@ function normalizeVendorProfile(raw: unknown, requireFields = false): VendorProf
   const town = String(rec.town ?? '').trim().slice(0, 60);
   const exact_location = String(rec.exact_location ?? '').trim().slice(0, 160);
   const contact_info = String(rec.contact_info ?? '').trim().slice(0, 80);
+  const icon = sanitizeStoreIcon(rec.icon);
   if (requireFields) {
     if (!county || !isValidKenyanCounty(county)) {
       throw new EdgeApiError(400, 'Select a valid Kenyan county (1-47)');
@@ -502,13 +518,14 @@ function normalizeVendorProfile(raw: unknown, requireFields = false): VendorProf
     if (!town) throw new EdgeApiError(400, 'Select or enter your town');
     if (!exact_location) throw new EdgeApiError(400, 'Enter your exact shop/stall street or building location');
   }
-  if (!county && !town && !exact_location && !shop_name && !contact_info) return null;
+  if (!county && !town && !exact_location && !shop_name && !contact_info && !icon) return null;
   return {
     shop_name,
     county,
     town,
     exact_location,
     ...(contact_info ? { contact_info } : {}),
+    ...(icon ? { icon } : {}),
   };
 }
 
@@ -2031,12 +2048,23 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         if (clientRev !== null && clientRev === rev && rev > 0) {
           return json({ changed: false, rev });
         }
-        const rows = await env.DB.prepare('SELECT * FROM vendor_listings ORDER BY updated DESC LIMIT 1500')
-          .all<VendorListingRow>();
+        const [rows, vendorUsers] = await Promise.all([
+          env.DB.prepare('SELECT * FROM vendor_listings ORDER BY updated DESC LIMIT 1500').all<VendorListingRow>(),
+          env.DB.prepare('SELECT uid, vendor_profile FROM users WHERE pending = 0 AND vendor_profile IS NOT NULL').all<{
+            uid: string;
+            vendor_profile: string | null;
+          }>(),
+        ]);
+        const iconByUid = new Map<string, string>();
+        for (const vu of vendorUsers.results) {
+          const prof = parseVendorProfile(vu.vendor_profile);
+          if (prof?.icon) iconByUid.set(vu.uid, prof.icon);
+        }
         const listings: VendorListing[] = rows.results.map((r) => ({
           id: r.id,
           vendor_uid: r.vendor_uid,
           vendor_username: r.vendor_username,
+          ...(iconByUid.get(r.vendor_uid) ? { vendor_icon: iconByUid.get(r.vendor_uid) } : {}),
           shop_name: r.shop_name,
           county: r.county,
           town: r.town,
@@ -3031,6 +3059,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               shop_name: prof?.shop_name || undefined,
               county: prof?.county || undefined,
               town: prof?.town || undefined,
+              icon: prof?.icon || undefined,
             };
           });
         return json({ users });
@@ -3043,6 +3072,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         if (!Array.isArray(items) || items.length === 0 || items.length > MAX_MSG_BATCH) {
           return json({ error: `Send between 1 and ${MAX_MSG_BATCH} messages at a time` }, 400);
         }
+        const senderProf = parseVendorProfile(user.vendor_profile);
+        const senderRole = (user.role || (user.admin ? 'admin' : 'consumer')) as 'consumer' | 'vendor' | 'admin';
         const clean: Array<Omit<ChatMessage, 'received' | 'delivered' | 'read'>> = [];
         for (const item of items) {
           if (!item || typeof item !== 'object') return json({ error: 'Invalid message' }, 400);
@@ -3058,6 +3089,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             thread_id: target.threadId,
             from: target.side,
             sender_name: user.username,
+            ...(senderProf?.icon ? { sender_icon: senderProf.icon } : {}),
+            sender_role: senderRole,
+            ...(senderProf?.shop_name ? { sender_shop_name: senderProf.shop_name } : {}),
             body: rec.body.trim(),
             created: typeof rec.created === 'string' ? rec.created.slice(0, 40) : '',
           });
@@ -3130,12 +3164,47 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             .run();
           await kvBump(env.DB, `msgmark:${user.uid}`);
         }
+        let otherMeta: { role?: 'consumer' | 'vendor' | 'admin'; shop_name?: string; icon?: string } = {};
+        if (target.otherUid) {
+          const otherRow = await env.DB.prepare('SELECT role, admin, vendor_profile FROM users WHERE uid = ?')
+            .bind(target.otherUid)
+            .first<{ role: string; admin: number; vendor_profile: string | null }>();
+          if (otherRow) {
+            const prof = parseVendorProfile(otherRow.vendor_profile);
+            otherMeta = {
+              role: (otherRow.role || (otherRow.admin ? 'admin' : 'consumer')) as 'consumer' | 'vendor' | 'admin',
+              shop_name: prof?.shop_name || undefined,
+              icon: prof?.icon || undefined,
+            };
+          }
+        }
+        const myProf = parseVendorProfile(user.vendor_profile);
+        const enrichedMessages = messages.map((m) => {
+          if (m.from === user.uid || (target.kind === 'support' && m.from === target.side)) {
+            return {
+              ...m,
+              sender_icon: m.sender_icon || myProf?.icon,
+              sender_role: m.sender_role || ((user.role || (user.admin ? 'admin' : 'consumer')) as 'consumer' | 'vendor' | 'admin'),
+              sender_shop_name: m.sender_shop_name || myProf?.shop_name,
+            };
+          }
+          if (target.kind === 'peer' && target.otherUid && m.from === target.otherUid) {
+            return {
+              ...m,
+              sender_icon: otherMeta.icon || m.sender_icon,
+              sender_role: otherMeta.role || m.sender_role,
+              sender_shop_name: otherMeta.shop_name || m.sender_shop_name,
+            };
+          }
+          return m;
+        });
         return json({
           uid: target.threadId,
           thread_id: target.threadId,
           username: target.peerName,
           kind: target.kind,
-          messages,
+          ...otherMeta,
+          messages: enrichedMessages,
         });
       }
 
@@ -3169,8 +3238,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/messages/threads' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
-        const usersRows = await env.DB.prepare('SELECT uid, username, admin FROM users WHERE pending = 0')
-          .all<{ uid: string; username: string; admin: number }>();
+        const usersRows = await env.DB.prepare('SELECT uid, username, admin, role, vendor_profile FROM users WHERE pending = 0')
+          .all<{ uid: string; username: string; admin: number; role: string; vendor_profile: string | null }>();
         const usersByUid = new Map(usersRows.results.map((u) => [u.uid, u]));
         const threadRows = await env.DB.prepare('SELECT * FROM chat_threads').all<{
           thread_id: string;
@@ -3188,11 +3257,15 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             const msgs: ChatMessage[] = tRow ? JSON.parse(tRow.messages) : [];
             const last = msgs.length ? msgs[msgs.length - 1] : null;
             const unread = msgs.filter((m) => isIncomingMsg('support', 'admin', m) && !m.read).length;
+            const uProf = parseVendorProfile(u.vendor_profile);
             threads.push({
               uid: u.uid,
               thread_id: u.uid,
               username: u.username,
               kind: 'support',
+              role: (u.role || 'consumer') as 'consumer' | 'vendor' | 'admin',
+              shop_name: uProf?.shop_name || undefined,
+              icon: uProf?.icon || undefined,
               unread,
               last: last
                 ? { id: last.id, from: last.from, body: last.body, created: last.created, received: last.received }
@@ -3208,6 +3281,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             thread_id: user.uid,
             username: 'Maze Support',
             kind: 'support',
+            role: 'admin',
+            icon: 'icon:maze-support',
             unread: supMsgs.filter((m) => isIncomingMsg('support', 'user', m) && !m.read).length,
             last: supLast
               ? { id: supLast.id, from: supLast.from, body: supLast.body, created: supLast.created, received: supLast.received }
@@ -3221,6 +3296,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           if (parts.length !== 3 || (parts[1] !== user.uid && parts[2] !== user.uid)) continue;
           const otherUid = parts[1] === user.uid ? parts[2] : parts[1];
           const other = usersByUid.get(otherUid);
+          const otherProf = other ? parseVendorProfile(other.vendor_profile) : null;
           const msgs: ChatMessage[] = JSON.parse(tRow.messages);
           const last = msgs.length ? msgs[msgs.length - 1] : null;
           const unread = msgs.filter((m) => isIncomingMsg('peer', user.uid, m) && !m.read).length;
@@ -3229,6 +3305,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             thread_id: tRow.thread_id,
             username: other?.username || 'Deleted Member',
             kind: 'peer',
+            role: other ? ((other.role || (other.admin ? 'admin' : 'consumer')) as 'consumer' | 'vendor' | 'admin') : undefined,
+            shop_name: otherProf?.shop_name || undefined,
+            icon: otherProf?.icon || undefined,
             unread,
             last: last
               ? { id: last.id, from: last.from, body: last.body, created: last.created, received: last.received }

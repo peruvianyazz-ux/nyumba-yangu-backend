@@ -458,12 +458,16 @@ export const api = {
     ),
 
   getThread: (token: string | null, thread?: string | null) =>
-    requestJson<{ uid: string; thread_id: string; username: string; messages: ChatMessage[] }>(
-      'POST',
-      '/api/messages/thread',
-      thread ? { thread } : {},
-      token
-    ),
+    requestJson<{
+      uid: string;
+      thread_id: string;
+      username: string;
+      kind?: 'support' | 'peer';
+      role?: 'consumer' | 'vendor' | 'admin';
+      shop_name?: string;
+      icon?: string;
+      messages: ChatMessage[];
+    }>('POST', '/api/messages/thread', thread ? { thread } : {}, token),
 
   markChatRead: (token: string | null, thread?: string | null) =>
     requestJson<{ read: number }>('POST', '/api/messages/read', thread ? { thread } : {}, token),

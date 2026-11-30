@@ -1,0 +1,529 @@
+import React, { useRef, useState } from 'react';
+import {
+  Apple,
+  BadgeCheck,
+  Beef,
+  Bike,
+  BookOpen,
+  Boxes,
+  Calculator,
+  ChefHat,
+  Coffee,
+  Cross,
+  Droplets,
+  Fish,
+  Flame,
+  Footprints,
+  Hammer,
+  Headphones,
+  Home,
+  Laptop,
+  PaintRoller,
+  PawPrint,
+  Pizza,
+  Scissors,
+  Shirt,
+  ShoppingBag,
+  ShoppingBasket,
+  Smartphone,
+  Sparkles,
+  Sprout,
+  Store,
+  Sun,
+  Trash2,
+  Upload,
+  UtensilsCrossed,
+  Wheat,
+  Wrench,
+} from 'lucide-react';
+
+export interface StoreIconPreset {
+  id: string;
+  label: string;
+  gradient: string;
+  renderIcon: (cls: string) => React.ReactNode;
+}
+
+export const STORE_ICON_PRESETS: StoreIconPreset[] = [
+  {
+    id: 'icon:mart-bag',
+    label: 'Minimart Bag',
+    gradient: 'from-emerald-500 to-teal-700',
+    renderIcon: (cls) => <ShoppingBag className={cls} />,
+  },
+  {
+    id: 'icon:grocery-basket',
+    label: 'Fresh Grocery',
+    gradient: 'from-lime-500 to-emerald-700',
+    renderIcon: (cls) => <ShoppingBasket className={cls} />,
+  },
+  {
+    id: 'icon:general-store',
+    label: 'Duka / Storefront',
+    gradient: 'from-emerald-600 to-green-800',
+    renderIcon: (cls) => <Store className={cls} />,
+  },
+  {
+    id: 'icon:fruit-stand',
+    label: 'Mama Mboga',
+    gradient: 'from-green-500 to-lime-600',
+    renderIcon: (cls) => <Apple className={cls} />,
+  },
+  {
+    id: 'icon:hardware-hammer',
+    label: 'Hardware & Timber',
+    gradient: 'from-amber-500 to-orange-700',
+    renderIcon: (cls) => <Hammer className={cls} />,
+  },
+  {
+    id: 'icon:wrench-tools',
+    label: 'Spares & Tools',
+    gradient: 'from-slate-600 to-slate-800',
+    renderIcon: (cls) => <Wrench className={cls} />,
+  },
+  {
+    id: 'icon:paint-roller',
+    label: 'Paint & Finish',
+    gradient: 'from-orange-500 to-rose-600',
+    renderIcon: (cls) => <PaintRoller className={cls} />,
+  },
+  {
+    id: 'icon:fashion-hanger',
+    label: 'Clothes & Boutique',
+    gradient: 'from-fuchsia-500 to-purple-700',
+    renderIcon: (cls) => <Shirt className={cls} />,
+  },
+  {
+    id: 'icon:sneaker',
+    label: 'Shoes & Footwear',
+    gradient: 'from-sky-500 to-indigo-700',
+    renderIcon: (cls) => <Footprints className={cls} />,
+  },
+  {
+    id: 'icon:tailor-scissors',
+    label: 'Tailor & Textiles',
+    gradient: 'from-violet-500 to-purple-700',
+    renderIcon: (cls) => <Scissors className={cls} />,
+  },
+  {
+    id: 'icon:burger',
+    label: 'Fast Food & Grill',
+    gradient: 'from-red-500 to-orange-600',
+    renderIcon: (cls) => <Pizza className={cls} />,
+  },
+  {
+    id: 'icon:chef-hat',
+    label: 'Hotel & Eatery',
+    gradient: 'from-amber-500 to-red-600',
+    renderIcon: (cls) => <ChefHat className={cls} />,
+  },
+  {
+    id: 'icon:dining-plate',
+    label: 'Restaurant',
+    gradient: 'from-orange-500 to-amber-700',
+    renderIcon: (cls) => <UtensilsCrossed className={cls} />,
+  },
+  {
+    id: 'icon:coffee-cup',
+    label: 'Cafe & Chai',
+    gradient: 'from-amber-700 to-stone-900',
+    renderIcon: (cls) => <Coffee className={cls} />,
+  },
+  {
+    id: 'icon:bakery-bread',
+    label: 'Bakery & Cereals',
+    gradient: 'from-yellow-500 to-amber-700',
+    renderIcon: (cls) => <Wheat className={cls} />,
+  },
+  {
+    id: 'icon:butchery-meat',
+    label: 'Butchery & Nyama',
+    gradient: 'from-rose-600 to-red-800',
+    renderIcon: (cls) => <Beef className={cls} />,
+  },
+  {
+    id: 'icon:fish-market',
+    label: 'Fish & Tilapia',
+    gradient: 'from-cyan-500 to-blue-700',
+    renderIcon: (cls) => <Fish className={cls} />,
+  },
+  {
+    id: 'icon:pharmacy-cross',
+    label: 'Chemist & Pharmacy',
+    gradient: 'from-emerald-500 to-cyan-700',
+    renderIcon: (cls) => <Cross className={cls} />,
+  },
+  {
+    id: 'icon:electronics',
+    label: 'Electronics',
+    gradient: 'from-blue-600 to-indigo-800',
+    renderIcon: (cls) => <Laptop className={cls} />,
+  },
+  {
+    id: 'icon:phone-tech',
+    label: 'Phones & Accessories',
+    gradient: 'from-indigo-500 to-blue-700',
+    renderIcon: (cls) => <Smartphone className={cls} />,
+  },
+  {
+    id: 'icon:gas-cylinder',
+    label: 'LPG Gas & Energy',
+    gradient: 'from-orange-500 to-red-700',
+    renderIcon: (cls) => <Flame className={cls} />,
+  },
+  {
+    id: 'icon:water-drop',
+    label: 'Water Refill',
+    gradient: 'from-sky-400 to-blue-600',
+    renderIcon: (cls) => <Droplets className={cls} />,
+  },
+  {
+    id: 'icon:home-bedding',
+    label: 'Home & Beddings',
+    gradient: 'from-teal-500 to-emerald-700',
+    renderIcon: (cls) => <Home className={cls} />,
+  },
+  {
+    id: 'icon:laundry-sparkle',
+    label: 'Cosmetics & Care',
+    gradient: 'from-pink-500 to-rose-700',
+    renderIcon: (cls) => <Sparkles className={cls} />,
+  },
+  {
+    id: 'icon:bookshop',
+    label: 'Bookshop & Stationery',
+    gradient: 'from-blue-500 to-sky-700',
+    renderIcon: (cls) => <BookOpen className={cls} />,
+  },
+  {
+    id: 'icon:pet-paw',
+    label: 'Agrovet & Feeds',
+    gradient: 'from-lime-600 to-green-800',
+    renderIcon: (cls) => <PawPrint className={cls} />,
+  },
+  {
+    id: 'icon:agri-seed',
+    label: 'Farm & Seeds',
+    gradient: 'from-green-600 to-emerald-800',
+    renderIcon: (cls) => <Sprout className={cls} />,
+  },
+  {
+    id: 'icon:solar-energy',
+    label: 'Solar & Lights',
+    gradient: 'from-amber-400 to-orange-600',
+    renderIcon: (cls) => <Sun className={cls} />,
+  },
+  {
+    id: 'icon:delivery-bike',
+    label: 'Boda & Delivery',
+    gradient: 'from-cyan-600 to-teal-800',
+    renderIcon: (cls) => <Bike className={cls} />,
+  },
+  {
+    id: 'icon:wholesale-box',
+    label: 'Wholesale Depot',
+    gradient: 'from-stone-600 to-stone-800',
+    renderIcon: (cls) => <Boxes className={cls} />,
+  },
+  {
+    id: 'icon:pos-register',
+    label: 'Supermarket Till',
+    gradient: 'from-emerald-600 to-teal-900',
+    renderIcon: (cls) => <Calculator className={cls} />,
+  },
+  {
+    id: 'icon:audio-tech',
+    label: 'Sound & Gadgets',
+    gradient: 'from-purple-600 to-indigo-900',
+    renderIcon: (cls) => <Headphones className={cls} />,
+  },
+];
+
+const PRESET_MAP = new Map(STORE_ICON_PRESETS.map((p) => [p.id, p]));
+
+const MAX_WEBP_BYTES = 8192;
+
+function estimateDataUrlBytes(dataUrl: string): number {
+  const comma = dataUrl.indexOf(',');
+  if (comma === -1) return dataUrl.length;
+  const b64 = dataUrl.slice(comma + 1);
+  return Math.floor((b64.length * 3) / 4);
+}
+
+export async function compressStoreLogoToWebP(
+  file: File
+): Promise<{ dataUrl: string; bytes: number }> {
+  if (!file.type.startsWith('image/')) {
+    throw new Error('Select a valid PNG, JPG, or WebP image file.');
+  }
+
+  const bitmapUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Could not decode selected image.'));
+      el.src = bitmapUrl;
+    });
+
+    const size = 96;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas compression is unavailable in this browser.');
+
+    const minSide = Math.min(img.naturalWidth || img.width, img.naturalHeight || img.height);
+    const sx = Math.max(0, Math.floor(((img.naturalWidth || img.width) - minSide) / 2));
+    const sy = Math.max(0, Math.floor(((img.naturalHeight || img.height) - minSide) / 2));
+
+    ctx.clearRect(0, 0, size, size);
+    ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+
+    const qualities = [0.75, 0.65, 0.55, 0.45, 0.35, 0.25];
+    let bestDataUrl = '';
+    let bestBytes = Infinity;
+
+    for (const q of qualities) {
+      const candidate = canvas.toDataURL('image/webp', q);
+      if (!candidate.startsWith('data:image/webp;base64,')) {
+        throw new Error('WebP encoding is not supported in this browser — pick a preset emblem.');
+      }
+      const bytes = estimateDataUrlBytes(candidate);
+      bestDataUrl = candidate;
+      bestBytes = bytes;
+      if (bytes <= MAX_WEBP_BYTES) {
+        return { dataUrl: candidate, bytes };
+      }
+    }
+
+    if (bestBytes > MAX_WEBP_BYTES) {
+      throw new Error('Image is still over 8 KB after compression. Try a simpler logo or choose a preset icon.');
+    }
+    return { dataUrl: bestDataUrl, bytes: bestBytes };
+  } finally {
+    URL.revokeObjectURL(bitmapUrl);
+  }
+}
+
+export interface StoreAvatarProps {
+  icon?: string | null;
+  name?: string | null;
+  size?: 'xs' | 'sm' | 'chat' | 'md' | 'lg';
+  verified?: boolean;
+  role?: 'consumer' | 'vendor' | 'admin';
+  className?: string;
+}
+
+const SIZE_MAP = {
+  xs: { box: 'w-7 h-7 rounded-[9px]', icon: 'w-3.5 h-3.5', text: 'text-[10px]', badge: 'w-3 h-3 -bottom-0.5 -right-0.5' },
+  sm: { box: 'w-9 h-9 rounded-[11px]', icon: 'w-4 h-4', text: 'text-xs', badge: 'w-3.5 h-3.5 -bottom-0.5 -right-0.5' },
+  chat: { box: 'w-10 h-10 rounded-[12px]', icon: 'w-5 h-5', text: 'text-xs', badge: 'w-4 h-4 -bottom-1 -right-1' },
+  md: { box: 'w-12 h-12 rounded-[14px]', icon: 'w-6 h-6', text: 'text-sm', badge: 'w-4 h-4 -bottom-1 -right-1' },
+  lg: { box: 'w-14 h-14 rounded-[14px]', icon: 'w-7 h-7', text: 'text-base', badge: 'w-4 h-4 -bottom-1 -right-1' },
+};
+
+export const StoreAvatar: React.FC<StoreAvatarProps> = ({
+  icon,
+  name,
+  size = 'md',
+  verified = false,
+  role,
+  className = '',
+}) => {
+  const [imgFailed, setImgFailed] = useState(false);
+  const dims = SIZE_MAP[size];
+  const cleanName = (name || 'Maze Store').trim();
+  const initials = cleanName
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() || '')
+    .join('') || 'MZ';
+
+  const isCustomWebp = Boolean(icon && icon.startsWith('data:image/webp;base64,') && !imgFailed);
+  const preset = icon ? PRESET_MAP.get(icon) : undefined;
+  const isSupport = icon === 'icon:maze-support' || role === 'admin';
+
+  return (
+    <div className={`relative inline-flex shrink-0 ${className}`}>
+      {isCustomWebp ? (
+        <img
+          src={icon!}
+          alt={cleanName}
+          onError={() => setImgFailed(true)}
+          className={`${dims.box} object-cover border border-white/25 bg-white shadow-sm`}
+          referrerPolicy="no-referrer"
+        />
+      ) : preset ? (
+        <div
+          className={`${dims.box} bg-gradient-to-br ${preset.gradient} text-white flex items-center justify-center shadow-sm border border-white/20`}
+          aria-label={preset.label}
+        >
+          {preset.renderIcon(dims.icon)}
+        </div>
+      ) : isSupport ? (
+        <div
+          className={`${dims.box} bg-gradient-to-br from-blue-500 to-indigo-700 text-white flex items-center justify-center shadow-sm border border-white/25`}
+        >
+          <Sparkles className={dims.icon} />
+        </div>
+      ) : role === 'vendor' ? (
+        <div
+          className={`${dims.box} bg-gradient-to-br from-emerald-500 to-teal-700 text-white flex items-center justify-center shadow-sm border border-white/20`}
+        >
+          <Store className={dims.icon} />
+        </div>
+      ) : (
+        <div
+          className={`${dims.box} bg-gradient-to-br from-slate-600 to-slate-800 text-white font-bold ${dims.text} flex items-center justify-center shadow-sm border border-white/20`}
+        >
+          {initials}
+        </div>
+      )}
+
+      {verified && (
+        <span
+          title="Verified Business"
+          className={`absolute ${dims.badge} rounded-full bg-white text-[#2EAB48] flex items-center justify-center shadow-xs`}
+        >
+          <BadgeCheck className="w-full h-full fill-emerald-500 text-white" />
+        </span>
+      )}
+    </div>
+  );
+};
+
+interface StoreIconPickerProps {
+  value?: string;
+  shopName?: string;
+  onChange: (nextIcon: string | undefined) => void;
+  compact?: boolean;
+}
+
+export const StoreIconPicker: React.FC<StoreIconPickerProps> = ({
+  value,
+  shopName,
+  onChange,
+  compact = false,
+}) => {
+  const fileRef = useRef<HTMLInputElement | null>(null);
+  const [uploadErr, setUploadErr] = useState('');
+  const [compressing, setCompressing] = useState(false);
+
+  const isCustom = Boolean(value && value.startsWith('data:image/webp;base64,'));
+  const customBytes = isCustom && value ? estimateDataUrlBytes(value) : 0;
+
+  const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setUploadErr('');
+    setCompressing(true);
+    try {
+      const { dataUrl } = await compressStoreLogoToWebP(file);
+      onChange(dataUrl);
+    } catch (err) {
+      setUploadErr(err instanceof Error ? err.message : 'Logo upload failed');
+    } finally {
+      setCompressing(false);
+    }
+  };
+
+  return (
+    <div className="rounded-2xl border border-emerald-200/80 bg-emerald-50/40 p-3.5 sm:p-4 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <StoreAvatar
+            icon={value || 'icon:mart-bag'}
+            name={shopName || 'Your Store'}
+            size={compact ? 'md' : 'lg'}
+            verified
+            role="vendor"
+          />
+          <div>
+            <p className="text-xs font-bold text-slate-900">
+              Store Icon / Business Profile Picture (PFP)
+            </p>
+            <p className="text-[11px] text-slate-600">
+              Shown in Messages, Vendor Prices &amp; Storefront badge.{' '}
+              {isCustom
+                ? `Custom WebP (${(customBytes / 1024).toFixed(1)} KB)`
+                : value
+                  ? PRESET_MAP.get(value)?.label || 'Preset Emblem'
+                  : 'Default Store Emblem (0 B DB)'}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            onChange={handleFile}
+            className="hidden"
+          />
+          <button
+            type="button"
+            disabled={compressing}
+            onClick={() => fileRef.current?.click()}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#2EAB48]/40 bg-white text-[#248F3B] hover:bg-emerald-50 text-xs font-semibold min-h-[36px] transition-colors"
+          >
+            <Upload className="w-3.5 h-3.5" />
+            {compressing ? 'Compressing...' : 'Upload Logo (WebP <8KB)'}
+          </button>
+          {value && (
+            <button
+              type="button"
+              onClick={() => onChange(undefined)}
+              title="Reset store icon"
+              className="p-2 rounded-xl border border-slate-200 bg-white text-slate-500 hover:text-red-600 hover:border-red-200 min-h-[36px]"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {uploadErr && (
+        <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
+          {uploadErr}
+        </p>
+      )}
+
+      <div>
+        <p className="text-[11px] font-semibold text-slate-600 mb-2">
+          Or pick a curated store emblem ({STORE_ICON_PRESETS.length} presets · 0 bytes extra storage):
+        </p>
+        <div
+          className={`grid ${
+            compact ? 'grid-cols-8 sm:grid-cols-10' : 'grid-cols-8 sm:grid-cols-11 lg:grid-cols-16'
+          } gap-1.5`}
+        >
+          {STORE_ICON_PRESETS.map((preset) => {
+            const active = value === preset.id;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                title={preset.label}
+                aria-label={preset.label}
+                onClick={() => {
+                  setUploadErr('');
+                  onChange(preset.id);
+                }}
+                className={`group relative aspect-square rounded-[12px] bg-gradient-to-br ${preset.gradient} text-white flex items-center justify-center transition-all ${
+                  active
+                    ? 'ring-2 ring-offset-2 ring-[#2EAB48] scale-105 shadow-md'
+                    : 'opacity-85 hover:opacity-100 hover:scale-105'
+                }`}
+              >
+                {preset.renderIcon('w-4 h-4')}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+};

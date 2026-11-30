@@ -26,6 +26,7 @@ import { DownloadsView } from './components/DownloadsView.tsx';
 import { MarketPricesView } from './components/MarketPricesView.tsx';
 import { PlannerView } from './components/PlannerView.tsx';
 import { PurchasesView, type PurchasePrefill } from './components/PurchasesView.tsx';
+import { ProductSprite } from './components/ProductSprite.tsx';
 import { SummaryView } from './components/SummaryView.tsx';
 import { SupportChatModal } from './components/SupportChatModal.tsx';
 import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall.ts';
@@ -567,6 +568,9 @@ export default function App() {
         thread_id: targetTid,
         from: isPeer ? s.uid : s.admin && targetTid !== s.uid ? 'admin' : 'user',
         sender_name: s.username,
+        sender_icon: s.vendor_profile?.icon,
+        sender_role: s.admin ? 'admin' : s.role,
+        sender_shop_name: s.vendor_profile?.shop_name,
         body,
         created: new Date().toISOString(),
         received: new Date().toISOString(),
@@ -647,24 +651,25 @@ export default function App() {
   const hasNewUpdate = isNewerVersion(policies.latest_android_version, APP_VERSION);
 
   const DESKTOP_NAV_ITEMS: Array<{ id: MainTab; label: string; icon: React.ReactNode }> = [
-    { id: 'calendar', label: 'Calendar', icon: <CalendarDays className="w-4 h-4" /> },
-    { id: 'purchases', label: 'Purchases', icon: <Receipt className="w-4 h-4" /> },
-    { id: 'planner', label: 'Planner', icon: <ShoppingCart className="w-4 h-4" /> },
-    { id: 'summary', label: 'Summary', icon: <BarChart3 className="w-4 h-4" /> },
-    { id: 'prices', label: 'Prices', icon: <Store className="w-4 h-4" /> },
-    { id: 'more', label: 'More', icon: <LayoutGrid className="w-4 h-4" /> },
+    { id: 'calendar', label: 'Calendar', icon: <CalendarDays className="w-4 h-4" strokeWidth={1.75} /> },
+    { id: 'purchases', label: 'Purchases', icon: <Receipt className="w-4 h-4" strokeWidth={1.75} /> },
+    { id: 'planner', label: 'Planner', icon: <ShoppingCart className="w-4 h-4" strokeWidth={1.75} /> },
+    { id: 'summary', label: 'Summary', icon: <BarChart3 className="w-4 h-4" strokeWidth={1.75} /> },
+    { id: 'prices', label: 'Prices', icon: <Store className="w-4 h-4" strokeWidth={1.75} /> },
+    { id: 'more', label: 'More', icon: <LayoutGrid className="w-4 h-4" strokeWidth={1.75} /> },
   ];
 
   const MOBILE_NAV_ITEMS: Array<{ id: MainTab; label: string; icon: React.ReactNode }> = [
-    { id: 'calendar', label: 'Calendar', icon: <CalendarDays className="w-4 h-4" /> },
-    { id: 'purchases', label: 'Purchases', icon: <Receipt className="w-4 h-4" /> },
-    { id: 'planner', label: 'Planner', icon: <ShoppingCart className="w-4 h-4" /> },
-    { id: 'prices', label: 'Prices', icon: <Store className="w-4 h-4" /> },
-    { id: 'more', label: 'More', icon: <LayoutGrid className="w-4 h-4" /> },
+    { id: 'calendar', label: 'Calendar', icon: <CalendarDays className="w-4 h-4" strokeWidth={1.75} /> },
+    { id: 'purchases', label: 'Purchases', icon: <Receipt className="w-4 h-4" strokeWidth={1.75} /> },
+    { id: 'planner', label: 'Planner', icon: <ShoppingCart className="w-4 h-4" strokeWidth={1.75} /> },
+    { id: 'prices', label: 'Prices', icon: <Store className="w-4 h-4" strokeWidth={1.75} /> },
+    { id: 'more', label: 'More', icon: <LayoutGrid className="w-4 h-4" strokeWidth={1.75} /> },
   ];
 
   return (
     <>
+      <ProductSprite />
       {portal === 'vendor' ? (
         <BusinessApp
           session={session}
@@ -693,14 +698,14 @@ export default function App() {
         />
       ) : (
         <div className="min-h-screen bg-gradient-to-br from-[#D7E6FB] via-[#EAF1FB] to-[#E3ECFA] text-[#0F172A] flex flex-col pb-24 lg:pb-8">
-          {/* Top Bar */}
-          <header className="sticky top-0 z-30 bg-white/88 backdrop-blur-md border-b border-slate-200/80 shadow-xs">
-            <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+          {/* Top Bar with Translucent Glass Navigation Dock */}
+          <header className="sticky top-0 z-30 bg-white/55 backdrop-blur-xl border-b border-white/50 shadow-[0_4px_24px_rgba(15,23,42,0.05)]">
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 h-[70px] flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 shrink-0">
                 <img
                   src="/icon.png"
                   alt="Maze®"
-                  className="w-9 h-9 rounded-xl border border-slate-200 object-cover shadow-xs"
+                  className="w-9 h-9 rounded-xl border border-white/70 object-cover shadow-xs"
                   referrerPolicy="no-referrer"
                 />
                 <div>
@@ -711,7 +716,16 @@ export default function App() {
                 </div>
               </div>
 
-              <nav className="hidden lg:flex items-center gap-1" aria-label="Primary navigation">
+              <nav
+                className="hidden lg:flex items-center gap-1 rounded-[18px] p-[5px] shadow-[0_6px_24px_rgba(15,23,42,0.06)]"
+                aria-label="Primary navigation"
+                style={{
+                  background: 'rgba(255, 255, 255, 0.68)',
+                  backdropFilter: 'blur(18px)',
+                  WebkitBackdropFilter: 'blur(18px)',
+                  border: '1px solid rgba(255, 255, 255, 0.45)',
+                }}
+              >
                 {DESKTOP_NAV_ITEMS.map((item) => {
                   const active = activeTab === item.id;
                   return (
@@ -719,10 +733,15 @@ export default function App() {
                       key={item.id}
                       type="button"
                       onClick={() => setActiveTab(item.id)}
-                      className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-sm font-semibold whitespace-nowrap shrink-0 transition-colors min-h-[40px] ${
+                      style={
                         active
-                          ? 'bg-[#1F5FCF] text-white shadow-xs'
-                          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                          ? { background: 'linear-gradient(135deg, #0284c7 0%, #2563eb 100%)' }
+                          : undefined
+                      }
+                      className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[13px] text-[13px] font-semibold whitespace-nowrap shrink-0 transition-all duration-150 min-h-[38px] ${
+                        active
+                          ? 'text-white shadow-[0_4px_14px_rgba(37,99,235,0.35)]'
+                          : 'text-[#334155] hover:bg-white/90 hover:-translate-y-px hover:text-slate-950 hover:shadow-xs'
                       }`}
                     >
                       {item.icon}
@@ -732,10 +751,10 @@ export default function App() {
                 })}
               </nav>
 
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                 {!isOnline && (
-                  <span className="inline-flex items-center gap-1 text-xs font-medium text-[#D97706] px-2 py-1">
-                    <WifiOff className="w-3.5 h-3.5" />
+                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#D97706] bg-amber-50/85 border border-amber-200/70 rounded-full px-2.5 py-1 backdrop-blur-md">
+                    <WifiOff className="w-3.5 h-3.5" strokeWidth={1.75} />
                     <span className="hidden sm:inline">Offline</span>
                   </span>
                 )}
@@ -744,9 +763,9 @@ export default function App() {
                   type="button"
                   onClick={() => navigatePortal('vendor')}
                   title="Switch to Maze® Business"
-                  className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#BCE6C6] bg-[#ECF9F0] text-xs font-semibold text-[#2EAB48] hover:bg-[#DDF5E4] min-h-[40px] whitespace-nowrap transition-colors"
+                  className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-emerald-300/70 bg-emerald-50/75 backdrop-blur-md text-xs font-semibold text-[#248F3B] hover:bg-emerald-100/85 hover:-translate-y-px min-h-[38px] whitespace-nowrap transition-all shadow-xs"
                 >
-                  <Briefcase className="w-3.5 h-3.5" />
+                  <Briefcase className="w-3.5 h-3.5" strokeWidth={1.75} />
                   <span>Business</span>
                 </button>
 
@@ -758,11 +777,25 @@ export default function App() {
                   }}
                   disabled={syncing || !isOnline}
                   title="Sync now"
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 min-h-[40px] whitespace-nowrap transition-colors"
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border backdrop-blur-md text-xs font-semibold disabled:opacity-50 min-h-[38px] whitespace-nowrap transition-all hover:-translate-y-px shadow-xs ${
+                    pendingCount > 0
+                      ? 'border-amber-300/70 bg-amber-50/80 text-amber-800 hover:bg-amber-100/85'
+                      : 'border-emerald-300/60 bg-emerald-500/10 text-emerald-800 hover:bg-emerald-500/18'
+                  }`}
                 >
-                  <RefreshCw
-                    className={`w-3.5 h-3.5 ${syncing ? 'animate-spin text-[#1F5FCF]' : ''}`}
-                  />
+                  {syncing ? (
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#0284c7]" strokeWidth={1.75} />
+                  ) : (
+                    <span
+                      className={`w-2 h-2 rounded-full shrink-0 ${
+                        !isOnline
+                          ? 'bg-slate-400'
+                          : pendingCount > 0
+                            ? 'bg-amber-500 animate-pulse'
+                            : 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.7)]'
+                      }`}
+                    />
+                  )}
                   <span className="hidden sm:inline">
                     {syncing ? 'Syncing' : pendingCount > 0 ? `Sync (${pendingCount})` : 'Synced'}
                   </span>
@@ -776,9 +809,9 @@ export default function App() {
                     refreshChat();
                   }}
                   aria-label="Messages"
-                  className="relative inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[40px] transition-colors"
+                  className="relative inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-white/70 bg-white/72 backdrop-blur-md text-xs font-semibold text-[#334155] hover:bg-white/95 hover:-translate-y-px min-h-[38px] transition-all shadow-xs"
                 >
-                  <MessageSquare className="w-4 h-4 text-[#1F5FCF]" />
+                  <MessageSquare className="w-4 h-4 text-[#0284c7]" strokeWidth={1.75} />
                   <span className="hidden sm:inline">Messages</span>
                   {hasUnreadChat && (
                     <span className="w-2 h-2 rounded-full bg-[#D92B2B]" aria-label="Unread messages" />
@@ -789,9 +822,9 @@ export default function App() {
                   <button
                     type="button"
                     onClick={install}
-                    className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-50 text-xs font-semibold text-[#1F5FCF] hover:bg-blue-100 min-h-[40px] whitespace-nowrap transition-colors"
+                    className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-sky-400/55 bg-white/60 backdrop-blur-md text-xs font-semibold text-[#0284c7] hover:bg-white/90 hover:-translate-y-px min-h-[38px] whitespace-nowrap transition-all shadow-xs"
                   >
-                    <Download className="w-3.5 h-3.5" />
+                    <Download className="w-3.5 h-3.5" strokeWidth={1.75} />
                     Install App
                   </button>
                 )}
@@ -799,9 +832,9 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setAccountModal({ open: true, tab: 'account' })}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 min-h-[40px] whitespace-nowrap transition-colors"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-slate-900/90 backdrop-blur-md border border-slate-700/60 text-white text-xs font-semibold hover:bg-slate-800 hover:-translate-y-px min-h-[38px] whitespace-nowrap transition-all shadow-xs"
                 >
-                  <User className="w-3.5 h-3.5" />
+                  <User className="w-3.5 h-3.5" strokeWidth={1.75} />
                   <span className="max-w-[90px] truncate">{session.username}</span>
                 </button>
               </div>
