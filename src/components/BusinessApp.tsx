@@ -1797,7 +1797,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                 <div className="inline-flex rounded-xl border border-slate-300 bg-white p-1 shrink-0">
                   <button
                     type="button"
-                    onClick={() => setProfile((p) => ({ ...p, stock_display_mode: 'exact' }))}
+                    disabled={saving}
+                    onClick={() => handleToggleStockDisplayMode('exact')}
                     className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
                       stockDisplayMode === 'exact'
                         ? 'bg-[#2EAB48] text-white shadow-xs'
@@ -1808,7 +1809,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setProfile((p) => ({ ...p, stock_display_mode: 'relative' }))}
+                    disabled={saving}
+                    onClick={() => handleToggleStockDisplayMode('relative')}
                     className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
                       stockDisplayMode === 'relative'
                         ? 'bg-[#2EAB48] text-white shadow-xs'
@@ -2186,11 +2188,14 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                               className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 space-y-2"
                             >
                               <div className="flex items-start justify-between gap-2">
-                                <div className="min-w-0">
-                                  <p className="text-sm font-bold text-slate-900 leading-snug">{r.item_name}</p>
-                                  <p className="text-xs text-slate-500 mt-0.5">
-                                    {formatDisplayDate(r.date)} · {r.supplier}
-                                  </p>
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <ProductThumbnail title={r.item_name} department={r.category} size="sm" />
+                                  <div className="min-w-0">
+                                    <p className="text-sm font-bold text-slate-900 leading-snug truncate">{r.item_name}</p>
+                                    <p className="text-xs text-slate-500 mt-0.5 truncate">
+                                      {formatDisplayDate(r.date)} · {r.supplier}
+                                    </p>
+                                  </div>
                                 </div>
                                 <span
                                   className={`px-2 py-0.5 rounded-xl text-[10px] font-bold uppercase shrink-0 ${
@@ -2250,7 +2255,12 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                               return (
                                 <tr key={r.id}>
                                   <td className="py-2 pr-3 text-slate-600">{formatDisplayDate(r.date)}</td>
-                                  <td className="py-2 pr-3 font-medium text-slate-900">{r.item_name}</td>
+                                  <td className="py-2 pr-3 font-medium text-slate-900">
+                                    <div className="flex items-center gap-2">
+                                      <ProductThumbnail title={r.item_name} department={r.category} size="sm" />
+                                      <span>{r.item_name}</span>
+                                    </div>
+                                  </td>
                                   <td className="py-2 pr-3 text-slate-600">{r.supplier}</td>
                                   <td className="py-2 pr-3">
                                     <span
@@ -3383,15 +3393,18 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                               className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 space-y-2"
                             >
                               <div className="flex items-start justify-between gap-2">
-                                <div className="min-w-0">
-                                  <p className="text-sm font-bold text-slate-900 leading-snug">{s.sku_name}</p>
-                                  <p className="text-xs text-slate-500 mt-0.5">
-                                    {formatDisplayDate(s.date)} · {s.channel === 'pos' ? 'POS' : 'Counter'}
-                                    {s.cashier_name ? ` · ${s.cashier_name}` : ''}
-                                  </p>
-                                  {s.customer_name && (
-                                    <p className="text-[11px] text-slate-500">Customer: {s.customer_name}</p>
-                                  )}
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <ProductThumbnail title={s.sku_name} size="sm" />
+                                  <div className="min-w-0">
+                                    <p className="text-sm font-bold text-slate-900 leading-snug truncate">{s.sku_name}</p>
+                                    <p className="text-xs text-slate-500 mt-0.5 truncate">
+                                      {formatDisplayDate(s.date)} · {s.channel === 'pos' ? 'POS' : 'Counter'}
+                                      {s.cashier_name ? ` · ${s.cashier_name}` : ''}
+                                    </p>
+                                    {s.customer_name && (
+                                      <p className="text-[11px] text-slate-500 truncate">Customer: {s.customer_name}</p>
+                                    )}
+                                  </div>
                                 </div>
                                 <span
                                   className={`px-2 py-0.5 rounded-xl text-[10px] font-bold uppercase shrink-0 ${
@@ -3478,12 +3491,17 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                 <tr key={s.id}>
                                   <td className="py-2 pr-3 text-slate-600">{formatDisplayDate(s.date)}</td>
                                   <td className="py-2 pr-3 font-medium text-slate-900">
-                                    {s.sku_name}
-                                    {s.customer_name && (
-                                      <span className="block text-[11px] text-slate-500">
-                                        Customer: {s.customer_name}
-                                      </span>
-                                    )}
+                                    <div className="flex items-center gap-2">
+                                      <ProductThumbnail title={s.sku_name} size="sm" />
+                                      <div>
+                                        <span>{s.sku_name}</span>
+                                        {s.customer_name && (
+                                          <span className="block text-[11px] text-slate-500">
+                                            Customer: {s.customer_name}
+                                          </span>
+                                        )}
+                                      </div>
+                                    </div>
                                   </td>
                                   <td className="py-2 pr-3 text-xs">
                                     <span
@@ -3627,10 +3645,14 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     ) : (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         {filteredListings.map((item) => {
+                          const effectiveMode =
+                            item.vendor_uid === session.uid && profile.stock_display_mode
+                              ? profile.stock_display_mode
+                              : item.stock_display_mode || 'exact';
                           const stockBadge = getStockAvailabilityBadge(
                             item.units_remaining,
                             item.initial_stock,
-                            item.stock_display_mode || 'exact'
+                            effectiveMode
                           );
                           const pillClass = stockBadge.badgeClass;
                           return (

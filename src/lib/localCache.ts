@@ -67,6 +67,9 @@ export function loadAccountCache(uid: string): AccountLocalCache {
     if (!raw) return emptyAccountCache();
     const parsed = JSON.parse(raw) as Partial<AccountLocalCache>;
     const def = emptyAccountCache();
+    const vendorListings = Array.isArray(parsed.vendorListings) ? parsed.vendorListings : [];
+    const hasStaleVendorCache =
+      vendorListings.length > 0 && vendorListings.every((v) => v.stock_display_mode === undefined);
     return {
       base: parsed.base ? withStaticProducts(parsed.base) : def.base,
       local: parsed.local ? withStaticProducts(parsed.local) : def.local,
@@ -76,8 +79,8 @@ export function loadAccountCache(uid: string): AccountLocalCache {
       marketRev: typeof parsed.marketRev === 'number' ? parsed.marketRev : null,
       marketPrices: Array.isArray(parsed.marketPrices) ? parsed.marketPrices : [],
       marketAds: Array.isArray(parsed.marketAds) ? parsed.marketAds : [],
-      vendorRev: typeof parsed.vendorRev === 'number' ? parsed.vendorRev : null,
-      vendorListings: Array.isArray(parsed.vendorListings) ? parsed.vendorListings : [],
+      vendorRev: hasStaleVendorCache ? null : typeof parsed.vendorRev === 'number' ? parsed.vendorRev : null,
+      vendorListings,
       policies: { ...def.policies, ...(parsed.policies || {}) },
       seenVersion: typeof parsed.seenVersion === 'string' ? parsed.seenVersion : APP_VERSION,
       chatThreads: Array.isArray(parsed.chatThreads) ? parsed.chatThreads : [],

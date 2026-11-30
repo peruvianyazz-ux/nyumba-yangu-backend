@@ -12,9 +12,11 @@ export type ProductIconKey =
   | 'milk'
   | 'bread'
   | 'egg'
+  | 'tea'
   | 'tea_coffee'
   | 'noodles'
   | 'spice'
+  | 'peanut_butter'
   | 'honey_jam'
   | 'water'
   | 'tomato'
@@ -61,6 +63,8 @@ export type ProductIconKey =
   | 'pizza'
   | 'chicken'
   | 'fries'
+  | 'pilau'
+  | 'chapati'
   | 'pastry'
   | 'drink'
   | 'basket';
@@ -165,12 +169,15 @@ const RAW_PHRASE_RULES: PhraseVisualEntry[] = [
   { phrase: 'salad oil', iconKey: 'cooking_oil', label: 'Cooking Oil', department: 'Groceries' },
   { phrase: 'olive oil', iconKey: 'cooking_oil', label: 'Olive Oil', department: 'Groceries' },
   { phrase: 'corn oil', iconKey: 'cooking_oil', label: 'Corn Oil', department: 'Groceries' },
+  { phrase: 'cooking fat', iconKey: 'cooking_oil', label: 'Cooking Fat', department: 'Groceries' },
   { phrase: 'elianto', iconKey: 'cooking_oil', label: 'Cooking Oil', department: 'Groceries' },
   { phrase: 'fresh fri', iconKey: 'cooking_oil', label: 'Cooking Oil', department: 'Groceries' },
   { phrase: 'salit', iconKey: 'cooking_oil', label: 'Cooking Oil', department: 'Groceries' },
   { phrase: 'rina', iconKey: 'cooking_oil', label: 'Cooking Oil', department: 'Groceries' },
   { phrase: 'kimbo', iconKey: 'cooking_oil', label: 'Cooking Fat', department: 'Groceries' },
   { phrase: 'kasuku', iconKey: 'cooking_oil', label: 'Cooking Fat', department: 'Groceries' },
+  { phrase: 'oil', iconKey: 'cooking_oil', label: 'Cooking Oil', department: 'Groceries' },
+  { phrase: 'brown cane sugar', iconKey: 'sugar', label: 'Brown Sugar', department: 'Groceries' },
   { phrase: 'brown sugar', iconKey: 'sugar', label: 'Brown Sugar', department: 'Groceries' },
   { phrase: 'white sugar', iconKey: 'sugar', label: 'White Sugar', department: 'Groceries' },
   { phrase: 'mumias sugar', iconKey: 'sugar', label: 'Sugar Pack', department: 'Groceries' },
@@ -190,7 +197,8 @@ const RAW_PHRASE_RULES: PhraseVisualEntry[] = [
   { phrase: 'black pepper', iconKey: 'spice', label: 'Black Pepper', department: 'Groceries' },
   { phrase: 'yeast', iconKey: 'spice', label: 'Baking Yeast', department: 'Groceries' },
   { phrase: 'royco', iconKey: 'spice', label: 'Seasoning', department: 'Groceries' },
-  { phrase: 'peanut butter', iconKey: 'honey_jam', label: 'Peanut Butter', department: 'Groceries' },
+  { phrase: 'peanut butter creamy', iconKey: 'peanut_butter', label: 'Peanut Butter', department: 'Groceries' },
+  { phrase: 'peanut butter', iconKey: 'peanut_butter', label: 'Peanut Butter', department: 'Groceries' },
   { phrase: 'blue band', iconKey: 'honey_jam', label: 'Margarine', department: 'Groceries' },
   { phrase: 'margarine', iconKey: 'honey_jam', label: 'Margarine', department: 'Groceries' },
   { phrase: 'pure honey', iconKey: 'honey_jam', label: 'Pure Honey', department: 'Groceries' },
@@ -204,9 +212,16 @@ const RAW_PHRASE_RULES: PhraseVisualEntry[] = [
 
   // --- Dairy, Bakery, Eggs, Tea & Water ---
   { phrase: 'long life uht milk', iconKey: 'milk', label: 'Fresh Milk', department: 'Groceries' },
-  { phrase: 'fresh milk', iconKey: 'milk', label: 'Fresh Milk', department: 'Groceries' },
+  { phrase: 'long-life uht milk', iconKey: 'milk', label: 'Fresh Milk', department: 'Groceries' },
+  { phrase: 'fresh whole milk', iconKey: 'milk', label: 'Fresh Milk', department: 'Groceries' },
   { phrase: 'brookside milk', iconKey: 'milk', label: 'Fresh Milk', department: 'Groceries' },
+  { phrase: 'fresha milk', iconKey: 'milk', label: 'Fresh Milk', department: 'Groceries' },
   { phrase: 'tuzo milk', iconKey: 'milk', label: 'Fresh Milk', department: 'Groceries' },
+  { phrase: 'fresh milk', iconKey: 'milk', label: 'Fresh Milk', department: 'Groceries' },
+  { phrase: 'whole milk', iconKey: 'milk', label: 'Fresh Milk', department: 'Groceries' },
+  { phrase: 'brookside', iconKey: 'milk', label: 'Fresh Milk', department: 'Groceries' },
+  { phrase: 'fresha', iconKey: 'milk', label: 'Fresh Milk', department: 'Groceries' },
+  { phrase: 'maziwa', iconKey: 'milk', label: 'Fresh Milk', department: 'Groceries' },
   { phrase: 'yoghurt', iconKey: 'milk', label: 'Yoghurt', department: 'Groceries' },
   { phrase: 'yogurt', iconKey: 'milk', label: 'Yoghurt', department: 'Groceries' },
   { phrase: 'milk', iconKey: 'milk', label: 'Milk Carton', department: 'Groceries' },
@@ -221,8 +236,17 @@ const RAW_PHRASE_RULES: PhraseVisualEntry[] = [
   { phrase: 'kienyeji eggs', iconKey: 'egg', label: 'Kienyeji Eggs', department: 'Groceries' },
   { phrase: 'eggs', iconKey: 'egg', label: 'Fresh Eggs', department: 'Groceries' },
   { phrase: 'egg', iconKey: 'egg', label: 'Fresh Eggs', department: 'Groceries' },
-  { phrase: 'ketepa tea', iconKey: 'tea_coffee', label: 'Kenyan Tea', department: 'Groceries' },
-  { phrase: 'tea leaves', iconKey: 'tea_coffee', label: 'Tea Leaves', department: 'Groceries' },
+  { phrase: 'kenyan black tea leaves', iconKey: 'tea', label: 'Kenyan Tea', department: 'Groceries' },
+  { phrase: 'black tea leaves', iconKey: 'tea', label: 'Kenyan Tea', department: 'Groceries' },
+  { phrase: 'kericho gold', iconKey: 'tea', label: 'Kenyan Tea', department: 'Groceries' },
+  { phrase: 'ketepa tea', iconKey: 'tea', label: 'Kenyan Tea', department: 'Groceries' },
+  { phrase: 'tea leaves', iconKey: 'tea', label: 'Tea Leaves', department: 'Groceries' },
+  { phrase: 'green tea', iconKey: 'tea', label: 'Green Tea', department: 'Groceries' },
+  { phrase: 'black tea', iconKey: 'tea', label: 'Black Tea', department: 'Groceries' },
+  { phrase: 'ketepa', iconKey: 'tea', label: 'Kenyan Tea', department: 'Groceries' },
+  { phrase: 'kericho', iconKey: 'tea', label: 'Kenyan Tea', department: 'Groceries' },
+  { phrase: 'majani', iconKey: 'tea', label: 'Tea Leaves', department: 'Groceries' },
+  { phrase: 'tea', iconKey: 'tea', label: 'Tea Leaves', department: 'Groceries' },
   { phrase: 'nescafe', iconKey: 'tea_coffee', label: 'Coffee', department: 'Groceries' },
   { phrase: 'coffee', iconKey: 'tea_coffee', label: 'Coffee', department: 'Groceries' },
   { phrase: 'milo', iconKey: 'tea_coffee', label: 'Cocoa Drink', department: 'Groceries' },
@@ -353,10 +377,15 @@ const RAW_PHRASE_RULES: PhraseVisualEntry[] = [
   { phrase: 'pizza', iconKey: 'pizza', label: 'Pizza', department: 'Fast Food & Dining' },
   { phrase: 'masala fries', iconKey: 'fries', label: 'Fries', department: 'Fast Food & Dining' },
   { phrase: 'french fries', iconKey: 'fries', label: 'Fries', department: 'Fast Food & Dining' },
+  { phrase: 'chips', iconKey: 'fries', label: 'Chips & Fries', department: 'Fast Food & Dining' },
+  { phrase: 'fries', iconKey: 'fries', label: 'Fries', department: 'Fast Food & Dining' },
   { phrase: 'chicken wings', iconKey: 'chicken', label: 'Grill & Chicken', department: 'Fast Food & Dining' },
   { phrase: 'nyama choma', iconKey: 'chicken', label: 'Nyama Choma', department: 'Fast Food & Dining' },
   { phrase: 'fried chicken', iconKey: 'chicken', label: 'Fried Chicken', department: 'Fast Food & Dining' },
-  { phrase: 'chicken pilau', iconKey: 'rice', label: 'Pilau Meal', department: 'Fast Food & Dining' },
+  { phrase: 'chicken pilau', iconKey: 'pilau', label: 'Pilau Meal', department: 'Fast Food & Dining' },
+  { phrase: 'beef pilau', iconKey: 'pilau', label: 'Pilau Meal', department: 'Fast Food & Dining' },
+  { phrase: 'pilau', iconKey: 'pilau', label: 'Pilau Meal', department: 'Fast Food & Dining' },
+  { phrase: 'chapati', iconKey: 'chapati', label: 'Chapati', department: 'Fast Food & Dining' },
   { phrase: 'samosa', iconKey: 'pastry', label: 'Samosa & Snacks', department: 'Fast Food & Dining' },
   { phrase: 'mandazi', iconKey: 'pastry', label: 'Mandazi & Snacks', department: 'Fast Food & Dining' },
   { phrase: 'milkshake', iconKey: 'drink', label: 'Cafe & Drinks', department: 'Fast Food & Dining' },
@@ -420,7 +449,7 @@ const KEYWORD_RULES: KeywordVisualRule[] = [
   },
   {
     pattern:
-      /\b(cooking oil|vegetable oil|corn oil|sunflower oil|elianto|salit|rina|fresh fri|olive oil|kimbo|kasuku)\b/i,
+      /\b(cooking oil|vegetable oil|corn oil|sunflower oil|elianto|salit|rina|fresh fri|olive oil|kimbo|kasuku|oil)\b/i,
     iconKey: 'cooking_oil',
     label: 'Cooking Oil',
     department: 'Groceries',
@@ -432,7 +461,13 @@ const KEYWORD_RULES: KeywordVisualRule[] = [
     department: 'Groceries',
   },
   {
-    pattern: /\b(honey|jam|peanut butter|blue band|margarine|nutella|spread)\b/i,
+    pattern: /\b(peanut butter)\b/i,
+    iconKey: 'peanut_butter',
+    label: 'Peanut Butter',
+    department: 'Groceries',
+  },
+  {
+    pattern: /\b(honey|jam|blue band|margarine|nutella|spread)\b/i,
     iconKey: 'honey_jam',
     label: 'Spreads & Honey',
     department: 'Groceries',
@@ -444,7 +479,7 @@ const KEYWORD_RULES: KeywordVisualRule[] = [
     department: 'Groceries',
   },
   {
-    pattern: /\b(milk|uht|brookside|tuzo|ilo|fresha|kinangop|mala|yoghurt|yogurt|butter|ghee|cheese|cream|dairy)\b/i,
+    pattern: /\b(milk|uht|maziwa|brookside|tuzo|ilo|fresha|kinangop|mala|yoghurt|yogurt|butter|ghee|cheese|cream|dairy)\b/i,
     iconKey: 'milk',
     label: 'Dairy',
     department: 'Groceries',
@@ -462,9 +497,15 @@ const KEYWORD_RULES: KeywordVisualRule[] = [
     department: 'Groceries',
   },
   {
-    pattern: /\b(ketepa|kericho gold|tea leaves|green tea|coffee|nescafe|dormans|milo|cocoa|drinking chocolate)\b/i,
+    pattern: /\b(ketepa|kericho|kericho gold|tea leaves|green tea|black tea|majani|tea)\b/i,
+    iconKey: 'tea',
+    label: 'Tea Leaves',
+    department: 'Groceries',
+  },
+  {
+    pattern: /\b(coffee|nescafe|dormans|milo|cocoa|drinking chocolate)\b/i,
     iconKey: 'tea_coffee',
-    label: 'Tea & Coffee',
+    label: 'Coffee & Cocoa',
     department: 'Groceries',
   },
   {
@@ -651,12 +692,18 @@ const KEYWORD_RULES: KeywordVisualRule[] = [
   },
   {
     pattern: /\b(pilau|biryani|rice bowl|githeri|mukimo|matoke|ugali|curry|wok|platter|tilapia meal|fish & chips)\b/i,
-    iconKey: 'rice',
-    label: 'Kenyan Meals & Rice',
+    iconKey: 'pilau',
+    label: 'Kenyan Meals & Pilau',
     department: 'Fast Food & Dining',
   },
   {
-    pattern: /\b(samosa|mandazi|chapati|mahamri|croissant|waffle|pancake|muffin|donut|doughnut|cake|pie|spring roll)\b/i,
+    pattern: /\b(chapati|mahamri)\b/i,
+    iconKey: 'chapati',
+    label: 'Chapati & Flatbread',
+    department: 'Fast Food & Dining',
+  },
+  {
+    pattern: /\b(samosa|mandazi|croissant|waffle|pancake|muffin|donut|doughnut|cake|pie|spring roll)\b/i,
     iconKey: 'pastry',
     label: 'Pastries & Snacks',
     department: 'Fast Food & Dining',

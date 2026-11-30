@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, Plus, Search, X } from 'lucide-react';
 import type { Product } from '../shared/types.ts';
+import { ProductThumbnail } from './ProductThumbnail.tsx';
 
 interface ProductSearchPickerProps {
   products: Product[];
@@ -198,16 +199,19 @@ export const ProductSearchPicker: React.FC<ProductSearchPickerProps> = ({
                         : 'hover:bg-slate-50'
                   }`}
                 >
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium text-slate-900 truncate">
-                      {prod.name}
-                      {prod.brand ? (
-                        <span className="text-xs font-normal text-slate-500"> · {prod.brand}</span>
-                      ) : null}
-                    </p>
-                    <p className="text-[11px] text-slate-500 truncate">
-                      {prod.category} · {prod.cadence}
-                    </p>
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <ProductThumbnail title={prod.name} department={prod.category} size="sm" />
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-slate-900 truncate">
+                        {prod.name}
+                        {prod.brand ? (
+                          <span className="text-xs font-normal text-slate-500"> · {prod.brand}</span>
+                        ) : null}
+                      </p>
+                      <p className="text-[11px] text-slate-500 truncate">
+                        {prod.category} · {prod.cadence}
+                      </p>
+                    </div>
                   </div>
                   {isSelected && <Check className="w-4 h-4 text-[#1F5FCF] shrink-0" />}
                 </button>

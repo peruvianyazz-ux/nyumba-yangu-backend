@@ -799,11 +799,10 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                         : tile.cardBg
                     }`}
                   >
-                    <img
-                      src={tile.image}
-                      alt={tile.title}
-                      className="w-9 h-9 rounded-lg object-cover shrink-0 border border-white/80 shadow-xs"
-                      referrerPolicy="no-referrer"
+                    <ProductThumbnail
+                      title={tile.sampleProduct}
+                      department={tile.categoryFilter}
+                      size="sm"
                     />
                     <div className="min-w-0">
                       <p className="text-[11px] font-bold text-slate-900 truncate leading-tight">

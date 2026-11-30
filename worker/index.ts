@@ -2092,7 +2092,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         }
         const listings: VendorListing[] = rows.results.map((r) => {
           const initialStock = initialStockByListingId.get(r.id);
-          const mode = modeByUid.get(r.vendor_uid);
+          const mode = modeByUid.get(r.vendor_uid) || 'exact';
           return {
             id: r.id,
             vendor_uid: r.vendor_uid,
@@ -2111,7 +2111,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             price: r.price,
             units_remaining: r.units_remaining,
             ...(initialStock !== undefined ? { initial_stock: initialStock } : {}),
-            ...(mode ? { stock_display_mode: mode } : {}),
+            stock_display_mode: mode,
             updated: r.updated,
           };
         });
@@ -3535,6 +3535,15 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             user.vendor_profile = JSON.stringify(bizPitch.vendorProfile);
             user.msg_visible = 1;
             await env.DB.prepare('UPDATE users SET vendor_profile = ?, msg_visible = 1 WHERE uid = ?')
+              .bind(user.vendor_profile, user.uid)
+              .run();
+          } else if (!curProfile.stock_display_mode && bizPitch.vendorProfile.stock_display_mode) {
+            const nextProfile = {
+              ...curProfile,
+              stock_display_mode: bizPitch.vendorProfile.stock_display_mode,
+            };
+            user.vendor_profile = JSON.stringify(nextProfile);
+            await env.DB.prepare('UPDATE users SET vendor_profile = ? WHERE uid = ?')
               .bind(user.vendor_profile, user.uid)
               .run();
           }

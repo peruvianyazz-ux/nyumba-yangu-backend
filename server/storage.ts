@@ -2088,11 +2088,11 @@ export class HouseholdStore {
     }
     const listings = rawListings.map((l) => {
       const latestIcon = iconByUid.get(l.vendor_uid) || l.vendor_icon;
-      const latestMode = modeByUid.get(l.vendor_uid) || l.stock_display_mode;
+      const latestMode = modeByUid.get(l.vendor_uid) || l.stock_display_mode || 'exact';
       return {
         ...l,
         ...(latestIcon ? { vendor_icon: latestIcon } : {}),
-        ...(latestMode ? { stock_display_mode: latestMode } : {}),
+        stock_display_mode: latestMode,
       };
     });
     return {
@@ -2615,6 +2615,15 @@ export class HouseholdStore {
         });
         user.vendor_profile = bizPitch.vendorProfile;
         user.msg_visible = true;
+      } else if (!user.vendor_profile.stock_display_mode && bizPitch.vendorProfile.stock_display_mode) {
+        const nextProfile = {
+          ...user.vendor_profile,
+          stock_display_mode: bizPitch.vendorProfile.stock_display_mode,
+        };
+        await this.updateProfileSettings(user, {
+          vendor_profile: nextProfile,
+        });
+        user.vendor_profile = nextProfile;
       }
 
       // Personal Household merge (keep user's real records, replace/prepend pitch_* records)

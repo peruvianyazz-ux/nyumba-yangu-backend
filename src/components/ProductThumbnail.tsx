@@ -28,49 +28,50 @@ function renderInlineProductSvg(iconKey: ProductIconKey, px: number): React.Reac
     case 'flour':
       return (
         <svg {...common}>
-          {/* Cinched Flour Packet with Wheat Emblem */}
+          {/* Crisp White & Warm-Gold 2kg Flour Packet with Rolled Top Seal & Wheat Emblem */}
           <path
-            d="M22 10h20l-3 7h6c5 0 9 5 9 13v17c0 6-4 9-10 9H20c-6 0-10-3-10-9V30c0-8 4-13 9-13h6l-3-7z"
-            fill="#FDE68A"
-            stroke="#92400E"
+            d="M21 10h22l-3 6h6c5 0 8 5 8 13v18c0 6-4 9-10 9H20c-6 0-10-3-10-9V29c0-8 3-13 8-13h6l-3-6z"
+            fill="#FFFFFF"
+            stroke="#B45309"
             strokeWidth="2.5"
             strokeLinejoin="round"
           />
-          <rect x="21" y="15" width="22" height="5" rx="2.5" fill="#16A34A" stroke="#14532D" strokeWidth="1.8" />
-          <rect x="17" y="26" width="30" height="22" rx="5" fill="#FFFBEB" stroke="#D97706" strokeWidth="1.8" />
-          <path d="M32 44V30" stroke="#B45309" strokeWidth="2.2" strokeLinecap="round" />
-          <ellipse cx="28.5" cy="34" rx="2.8" ry="1.8" transform="rotate(-30 28.5 34)" fill="#F59E0B" />
-          <ellipse cx="35.5" cy="34" rx="2.8" ry="1.8" transform="rotate(30 35.5 34)" fill="#F59E0B" />
-          <ellipse cx="28.5" cy="39" rx="2.8" ry="1.8" transform="rotate(-30 28.5 39)" fill="#D97706" />
-          <ellipse cx="35.5" cy="39" rx="2.8" ry="1.8" transform="rotate(30 35.5 39)" fill="#D97706" />
+          <rect x="20" y="14" width="24" height="5.5" rx="2.5" fill="#F59E0B" stroke="#92400E" strokeWidth="1.8" />
+          <rect x="16" y="25" width="32" height="24" rx="5" fill="#FFFBEB" stroke="#F59E0B" strokeWidth="2" />
+          <path d="M32 45V30" stroke="#B45309" strokeWidth="2.2" strokeLinecap="round" />
+          <ellipse cx="28" cy="34" rx="3" ry="1.8" transform="rotate(-30 28 34)" fill="#F59E0B" />
+          <ellipse cx="36" cy="34" rx="3" ry="1.8" transform="rotate(30 36 34)" fill="#F59E0B" />
+          <ellipse cx="28" cy="39.5" rx="3" ry="1.8" transform="rotate(-30 28 39.5)" fill="#D97706" />
+          <ellipse cx="36" cy="39.5" rx="3" ry="1.8" transform="rotate(30 36 39.5)" fill="#D97706" />
         </svg>
       );
 
     case 'rice':
       return (
         <svg {...common}>
-          <path d="M22 12c0 3 3 4 3 7M32 9c0 3 3 4 3 7M42 12c0 3 3 4 3 7" stroke="#94A3B8" strokeWidth="2.4" strokeLinecap="round" fill="none" />
-          <path d="M13 33c0-10 8-15 19-15s19 5 19 15H13z" fill="#FFFFFF" stroke="#CBD5E1" strokeWidth="2.2" />
-          <ellipse cx="25" cy="26" rx="2.4" ry="1.2" transform="rotate(-20 25 26)" fill="#E2E8F0" />
-          <ellipse cx="35" cy="24" rx="2.4" ry="1.2" transform="rotate(20 35 24)" fill="#E2E8F0" />
-          <ellipse cx="31" cy="29" rx="2.6" ry="1.2" fill="#E2E8F0" />
-          <path d="M10 33h44c0 12-9 20-22 20S10 45 10 33z" fill="#0EA5E9" stroke="#0369A1" strokeWidth="2.4" />
-          <rect x="22" y="53" width="20" height="4" rx="2" fill="#0369A1" />
-          <path d="M16 39h32" stroke="#BAE6FD" strokeWidth="2.2" strokeLinecap="round" />
+          {/* Red & Cream Rice Sack / Steaming Bowl with White Rice Grains */}
+          <path d="M22 11c0 3 3 4 3 7M32 8c0 3 3 4 3 7M42 11c0 3 3 4 3 7" stroke="#94A3B8" strokeWidth="2.4" strokeLinecap="round" fill="none" />
+          <path d="M13 33c0-10 8-15 19-15s19 5 19 15H13z" fill="#FFFBEB" stroke="#D97706" strokeWidth="2" />
+          <ellipse cx="25" cy="26" rx="2.5" ry="1.2" transform="rotate(-20 25 26)" fill="#FFFFFF" stroke="#CBD5E1" strokeWidth="0.9" />
+          <ellipse cx="35" cy="24" rx="2.5" ry="1.2" transform="rotate(20 35 24)" fill="#FFFFFF" stroke="#CBD5E1" strokeWidth="0.9" />
+          <ellipse cx="31" cy="29" rx="2.7" ry="1.2" fill="#FFFFFF" stroke="#CBD5E1" strokeWidth="0.9" />
+          <path d="M10 33h44c0 12-9 20-22 20S10 45 10 33z" fill="#DC2626" stroke="#991B1B" strokeWidth="2.4" />
+          <rect x="22" y="53" width="20" height="4" rx="2" fill="#991B1B" />
+          <path d="M16 39h32" stroke="#FEF3C7" strokeWidth="2.6" strokeLinecap="round" />
         </svg>
       );
 
     case 'beans':
       return (
         <svg {...common}>
-          {/* Open Sack / Bowl of Yellow Beans & Green Grams */}
-          <path d="M14 28c0-9 8-14 18-14s18 5 18 14H14z" fill="#FEF3C7" stroke="#92400E" strokeWidth="2.2" />
-          <ellipse cx="23" cy="24" rx="4.2" ry="2.7" transform="rotate(-20 23 24)" fill="#EAB308" stroke="#854D0E" strokeWidth="1.3" />
-          <ellipse cx="32" cy="21" rx="4.2" ry="2.7" transform="rotate(15 32 21)" fill="#CA8A04" stroke="#854D0E" strokeWidth="1.3" />
-          <ellipse cx="40" cy="25" rx="4.2" ry="2.7" transform="rotate(25 40 25)" fill="#FACC15" stroke="#854D0E" strokeWidth="1.3" />
-          <ellipse cx="29" cy="27" rx="4.2" ry="2.7" fill="#D97706" stroke="#78350F" strokeWidth="1.3" />
-          <path d="M10 30h44c0 13-9 22-22 22S10 43 10 30z" fill="#D97706" stroke="#78350F" strokeWidth="2.4" />
-          <path d="M16 37h32" stroke="#FDE68A" strokeWidth="2.4" strokeLinecap="round" />
+          {/* Warm Terracotta Bowl / Sack Filled with Oval Golden-Yellow Beans */}
+          <path d="M14 28c0-9 8-14 18-14s18 5 18 14H14z" fill="#FEF3C7" stroke="#9A3412" strokeWidth="2.2" />
+          <ellipse cx="23" cy="24" rx="4.4" ry="2.8" transform="rotate(-20 23 24)" fill="#FACC15" stroke="#A16207" strokeWidth="1.3" />
+          <ellipse cx="32" cy="21" rx="4.4" ry="2.8" transform="rotate(15 32 21)" fill="#EAB308" stroke="#A16207" strokeWidth="1.3" />
+          <ellipse cx="40" cy="25" rx="4.4" ry="2.8" transform="rotate(25 40 25)" fill="#FDE047" stroke="#A16207" strokeWidth="1.3" />
+          <ellipse cx="29" cy="27" rx="4.4" ry="2.8" fill="#FACC15" stroke="#854D0E" strokeWidth="1.3" />
+          <path d="M10 30h44c0 13-9 22-22 22S10 43 10 30z" fill="#C2410C" stroke="#7C2D12" strokeWidth="2.4" />
+          <path d="M16 37h32" stroke="#FDBA74" strokeWidth="2.4" strokeLinecap="round" />
         </svg>
       );
 
@@ -138,6 +139,24 @@ function renderInlineProductSvg(iconKey: ProductIconKey, px: number): React.Reac
         </svg>
       );
 
+    case 'tea':
+      return (
+        <svg {...common}>
+          {/* Emerald-Green Tea Leaves Box with Green Tea Leaf Emblem */}
+          <rect x="13" y="13" width="38" height="41" rx="6" fill="#10B981" stroke="#065F46" strokeWidth="2.4" />
+          <path d="M13 21h38" stroke="#047857" strokeWidth="2.2" />
+          <rect x="18" y="25" width="28" height="23" rx="4" fill="#ECFDF5" stroke="#059669" strokeWidth="1.8" />
+          <path
+            d="M25 41c0-8 6-12 14-12 0 8-5 13-14 12z"
+            fill="#16A34A"
+            stroke="#14532D"
+            strokeWidth="1.8"
+            strokeLinejoin="round"
+          />
+          <path d="M25 41l10-9" stroke="#DCFCE7" strokeWidth="1.8" strokeLinecap="round" />
+        </svg>
+      );
+
     case 'tea_coffee':
       return (
         <svg {...common}>
@@ -165,6 +184,18 @@ function renderInlineProductSvg(iconKey: ProductIconKey, px: number): React.Reac
           <rect x="17" y="17" width="30" height="36" rx="7" fill="#FCA5A5" stroke="#991B1B" strokeWidth="2.4" />
           <rect x="21" y="25" width="22" height="17" rx="3" fill="#FFFBEB" stroke="#B45309" strokeWidth="1.6" />
           <circle cx="32" cy="33.5" r="4" fill="#EA580C" />
+        </svg>
+      );
+
+    case 'peanut_butter':
+      return (
+        <svg {...common}>
+          {/* Amber Peanut Butter Jar with Brown Lid & Peanut Icon */}
+          <rect x="20" y="8" width="24" height="8" rx="2.5" fill="#78350F" stroke="#451A03" strokeWidth="2" />
+          <rect x="15" y="16" width="34" height="38" rx="9" fill="#F59E0B" stroke="#92400E" strokeWidth="2.4" />
+          <rect x="19" y="24" width="26" height="20" rx="3.5" fill="#FFFBEB" stroke="#B45309" strokeWidth="1.6" />
+          <ellipse cx="29" cy="34" rx="4.2" ry="3.3" fill="#D97706" stroke="#78350F" strokeWidth="1.4" />
+          <ellipse cx="35" cy="34" rx="4.2" ry="3.3" fill="#B45309" stroke="#78350F" strokeWidth="1.4" />
         </svg>
       );
 
@@ -386,10 +417,13 @@ function renderInlineProductSvg(iconKey: ProductIconKey, px: number): React.Reac
     case 'paint':
       return (
         <svg {...common}>
-          <rect x="14" y="18" width="32" height="36" rx="5" fill="#2563EB" stroke="#1E3A8A" strokeWidth="2.4" />
-          <rect x="11" y="13" width="38" height="8" rx="3.5" fill="#E2E8F0" stroke="#475569" strokeWidth="2" />
-          <path d="M20 21v11a4 4 0 008 0V21h6v7a3.5 3.5 0 007 0v-7z" fill="#FACC15" stroke="#CA8A04" strokeWidth="1.5" />
-          <path d="M46 21c5 0 8 5 8 11s-3 10-8 10" fill="none" stroke="#64748B" strokeWidth="3" strokeLinecap="round" />
+          {/* Colorful Paint Bucket with Dripping Brush */}
+          <rect x="13" y="22" width="31" height="32" rx="5" fill="#2563EB" stroke="#1E3A8A" strokeWidth="2.4" />
+          <rect x="10" y="17" width="37" height="7" rx="3" fill="#E2E8F0" stroke="#475569" strokeWidth="2" />
+          <path d="M18 24v10a3.5 3.5 0 007 0V24h6v7a3.5 3.5 0 007 0v-7z" fill="#FACC15" stroke="#CA8A04" strokeWidth="1.5" />
+          <path d="M44 25c5 0 7 4 7 9s-2 9-7 9" fill="none" stroke="#64748B" strokeWidth="2.8" strokeLinecap="round" />
+          <path d="M38 11l7-4 5 7-7 4z" fill="#D97706" stroke="#78350F" strokeWidth="1.8" strokeLinejoin="round" />
+          <rect x="33" y="11" width="9" height="8" rx="2" fill="#EC4899" stroke="#831843" strokeWidth="1.8" />
         </svg>
       );
 
@@ -426,9 +460,10 @@ function renderInlineProductSvg(iconKey: ProductIconKey, px: number): React.Reac
     case 'hammer':
       return (
         <svg {...common}>
-          <path d="M16 14h26c5 0 8 4 9 9-4-2-7-2-10-1v4H16V14z" fill="#475569" stroke="#0F172A" strokeWidth="2.4" strokeLinejoin="round" />
-          <rect x="25" y="25" width="9" height="30" rx="4" fill="#D97706" stroke="#78350F" strokeWidth="2.4" />
-          <rect x="26" y="42" width="7" height="10" rx="2" fill="#1E293B" />
+          {/* Steel Claw Hammer with Yellow/Black Grip Handle */}
+          <path d="M15 13h27c5 0 8 4 9 9-4-2-7-2-10-1v4H15V13z" fill="#94A3B8" stroke="#1E293B" strokeWidth="2.4" strokeLinejoin="round" />
+          <rect x="25" y="25" width="9" height="30" rx="4" fill="#FACC15" stroke="#854D0E" strokeWidth="2.2" />
+          <rect x="25.5" y="40" width="8" height="12" rx="3" fill="#1E293B" />
         </svg>
       );
 
@@ -606,6 +641,32 @@ function renderInlineProductSvg(iconKey: ProductIconKey, px: number): React.Reac
         </svg>
       );
 
+    case 'pilau':
+      return (
+        <svg {...common}>
+          {/* Spiced Golden-Amber Pilau Rice Platter */}
+          <ellipse cx="32" cy="41" rx="23" ry="12" fill="#F8FAFC" stroke="#475569" strokeWidth="2.3" />
+          <path d="M13 38c3-13 13-19 19-19s16 6 19 19z" fill="#D97706" stroke="#92400E" strokeWidth="2.2" strokeLinejoin="round" />
+          <circle cx="26" cy="31" r="2.4" fill="#7C2D12" />
+          <circle cx="36" cy="29" r="2.4" fill="#7C2D12" />
+          <circle cx="32" cy="35" r="2.2" fill="#16A34A" />
+          <path d="M22 25l4-2M39 24l3 2" stroke="#FDE68A" strokeWidth="2" strokeLinecap="round" />
+        </svg>
+      );
+
+    case 'chapati':
+      return (
+        <svg {...common}>
+          {/* Layered Golden Chapati Flatbreads on Plate */}
+          <ellipse cx="32" cy="40" rx="23" ry="12" fill="#FFFFFF" stroke="#64748B" strokeWidth="2.2" />
+          <ellipse cx="32" cy="36" rx="18" ry="10" fill="#F59E0B" stroke="#92400E" strokeWidth="2.2" />
+          <ellipse cx="30" cy="31" rx="16" ry="9" fill="#FBBF24" stroke="#92400E" strokeWidth="2.2" />
+          <circle cx="24" cy="30" r="1.8" fill="#B45309" />
+          <circle cx="34" cy="28" r="2" fill="#B45309" />
+          <circle cx="37" cy="33" r="1.5" fill="#B45309" />
+        </svg>
+      );
+
     case 'pastry':
       return (
         <svg {...common}>
@@ -635,6 +696,17 @@ function renderInlineProductSvg(iconKey: ProductIconKey, px: number): React.Reac
   }
 }
 
+export function isCustomVendorUploadUrl(url?: string | null): boolean {
+  if (!url || typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  if (/^data:image\//i.test(trimmed)) return true;
+  if (/^\/r2\/custom-/i.test(trimmed) || /^https?:\/\/[^/]+\/r2\/custom-/i.test(trimmed)) {
+    return true;
+  }
+  return false;
+}
+
 export const ProductThumbnail: React.FC<ProductThumbnailProps> = ({
   title,
   department,
@@ -647,11 +719,7 @@ export const ProductThumbnail: React.FC<ProductThumbnailProps> = ({
   const dims = SIZE_CLASSES[size];
 
   const validImageUrl =
-    imageUrl &&
-    !imgFailed &&
-    (/^https?:\/\//i.test(imageUrl) || /^data:image\//i.test(imageUrl))
-      ? imageUrl
-      : null;
+    imageUrl && !imgFailed && isCustomVendorUploadUrl(imageUrl) ? imageUrl.trim() : null;
 
   return (
     <div
