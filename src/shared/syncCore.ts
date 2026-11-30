@@ -63,9 +63,9 @@ export function isBuiltinReleasePortalUrl(raw?: unknown): boolean {
 export const SUPPORT_EMAIL = 'mazeverif@gmail.com';
 export const SUPPORT_PHONE = '0702 708 683';
 export const SUPPORT_WA_URL = 'https://wa.me/254702708683';
-export const COMPANY_NAME = 'Maze Technologies Limited';
+export const COMPANY_NAME = 'Maze Technologies';
 export const COMPANY_ADDRESS = 'P.O. Box 00100, Nairobi, Kenya';
-export const COPYRIGHT_NOTICE = '© 2026 Maze Technologies Limited. All rights reserved.';
+export const COPYRIGHT_NOTICE = '© 2026 Maze Technologies. All rights reserved.';
 
 export const CATEGORIES = [
   'All',
@@ -529,6 +529,21 @@ export function cleanHttpUrl(url: unknown): string {
   return text.slice(0, 500);
 }
 
+export function cleanImageUrl(url: unknown): string {
+  const text = String(url ?? '').trim();
+  if (!text) return '';
+  if (text.startsWith('https://') || text.startsWith('http://')) {
+    return text.slice(0, 500);
+  }
+  if (/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(text)) {
+    if (text.length > 350_000) {
+      throw new Error('Uploaded poster image exceeds 250 KB limit');
+    }
+    return text;
+  }
+  throw new Error('Poster image must be a valid https:// URL or JPEG/PNG/WebP upload');
+}
+
 export function normalizeMarketEntry(
   payload: Record<string, unknown>,
   displayName: string,
@@ -579,27 +594,44 @@ export function normalizeAd(
   adId: string,
   nowIso: string
 ): SponsoredAd {
-  const title = String(payload.title ?? '').trim().slice(0, 80);
-  const description = String(payload.description ?? '').trim().slice(0, 220);
-  const sponsor = String(payload.sponsor ?? '').trim().slice(0, 60);
+  const title = String(payload.title ?? '').trim().slice(0, 90);
+  const description = String(payload.description ?? '').trim().slice(0, 600);
+  const sponsor = String(payload.sponsor ?? payload.shop_name ?? '').trim().slice(0, 70);
   if (!title || !description || !sponsor) {
     throw new Error('Title, description, and sponsor / store name are required');
   }
+  const validStatuses = new Set(['unpaid', 'published', 'suspended', 'pending', 'active', 'paused']);
+  const rawStatus = typeof payload.status === 'string' ? payload.status : '';
+  const active = payload.active === undefined ? rawStatus === 'published' || rawStatus === 'active' : Boolean(payload.active);
+  const status: SponsoredAd['status'] = validStatuses.has(rawStatus)
+    ? (rawStatus as SponsoredAd['status'])
+    : active
+      ? 'active'
+      : 'paused';
+
   return {
     id: adId,
     title,
     description,
     sponsor,
     link_url: cleanHttpUrl(payload.link_url),
-    image_url: cleanHttpUrl(payload.image_url),
-    active: payload.active === undefined ? true : Boolean(payload.active),
+    image_url: cleanImageUrl(payload.image_url),
+    active,
     owner_uid: typeof payload.owner_uid === 'string' ? payload.owner_uid : undefined,
-    status:
-      payload.status === 'pending' || payload.status === 'active' || payload.status === 'paused'
-        ? payload.status
-        : payload.active === false
-          ? 'paused'
-          : 'active',
+    owner_username: typeof payload.owner_username === 'string' ? payload.owner_username.slice(0, 60) : undefined,
+    shop_name: typeof payload.shop_name === 'string' ? payload.shop_name.trim().slice(0, 80) : sponsor,
+    county: typeof payload.county === 'string' ? payload.county.trim().slice(0, 60) : undefined,
+    town: typeof payload.town === 'string' ? payload.town.trim().slice(0, 60) : undefined,
+    exact_location:
+      typeof payload.exact_location === 'string' ? payload.exact_location.trim().slice(0, 120) : undefined,
+    contact_info: typeof payload.contact_info === 'string' ? payload.contact_info.trim().slice(0, 80) : undefined,
+    offer_policy: typeof payload.offer_policy === 'string' ? payload.offer_policy.trim().slice(0, 300) : undefined,
+    payment_method:
+      typeof payload.payment_method === 'string' ? payload.payment_method.trim().slice(0, 120) : undefined,
+    mpesa_receipt:
+      typeof payload.mpesa_receipt === 'string' ? payload.mpesa_receipt.trim().slice(0, 60) : undefined,
+    amount_kes: Number.isFinite(Number(payload.amount_kes)) ? Number(payload.amount_kes) : undefined,
+    status,
     updated: nowIso,
   };
 }
@@ -611,52 +643,55 @@ export const DEFAULT_SETUP_GUIDE =
   '- Sign in once while online; after that, Maze® works offline and syncs bundled updates automatically.\n\n' +
   '2. Windows Desktop App (Maze-Setup.exe)\n' +
   '- Install Maze-Setup.exe on Windows 10 or Windows 11 for both Maze® Household and Maze® Business.\n' +
-  '- Sign in with your existing account to sync purchases, subscriptions, planner, sales, and market prices.\n\n' +
+  '- Sign in with your existing account to sync purchases, subscriptions, planner, sales, POS cashiers, and market prices.\n\n' +
   '3. Web & Installable PWA (iPhone / iPad / Chrome / Edge)\n' +
   '- Open Maze® Household (/) or Maze® Business (/business) on the web and tap "Install App".\n' +
   '- All changes cache locally immediately and sync in compressed bundles every 10 minutes or shortly after edits.\n\n' +
   '4. Printing & A4 PDF Export\n' +
-  '- Tap Download A4 PDF or Print Statement inside Summary on Web, Android, or Windows to save or print reports directly.\n\n' +
-  '5. Maze® Business & Live Store / POS Sync\n' +
-  '- Vendors select their Kenyan County, Town, and Exact Location, manage bulk purchases & SKU inventory, record live stock-deducting sales, and generate a Store Sync API Key for real-time POS / spreadsheet stock sync.';
+  '- Tap Download A4 PDF or Print / Android PDF inside Summary on Web, Android, or Windows to save or print reports directly.\n\n' +
+  '5. Maze® Business, Multi-Cashier PIN & M-Pesa Express Paid Ads\n' +
+  '- Store owners configure their Kenyan County, Town, and Exact Location, manage bulk purchases & SKU inventory with market benchmarks, set up 4-digit Cashier Till PINs to lock counter devices to POS Sales only, sync external tills via Store Sync API Key, and publish instant store ads via M-Pesa Express (STK Push).';
 
 export const DEFAULT_PRIVACY_POLICY =
-  'Maze® (Nyumba Yangu & Maze® Business), operated by Maze Technologies Limited (P.O. Box 00100, Nairobi, Kenya), respects your privacy and complies with the Kenya Data Protection Act, 2019, as well as Google Play and Microsoft Store data safety standards.\n\n' +
-  '1. Data Controller & Contact\n' +
-  '- Company: Maze Technologies Limited, P.O. Box 00100, Nairobi, Kenya\n' +
-  '- Privacy & Support Email: mazeverif@gmail.com | Phone / WhatsApp: 0702 708 683\n\n' +
-  '2. What Data We Collect & Strict Admin Isolation\n' +
-  '- Account Identity: Username, verified email address, account role (Consumer or Vendor), and signed-in session device labels you can inspect and revoke anytime.\n' +
-  '- Private Household Records: Custom categories, purchases, subscriptions, habits, and personal plans are private to your account. Administrators cannot inspect private household spend totals or item ledgers — admin account directories display usernames and email addresses only.\n' +
-  '- Optional Community Market Prices: Prices you explicitly share (anonymously or under your username).\n' +
-  '- Vendor Storefront Data (Maze® Business): Mandatory County, Town, Exact Location, optional Shop Name and Contact Info, plus published prices and live remaining stock shown on Vendor Prices.\n' +
-  '- Messaging Visibility Control: Other users can only search your username to message you if you enable "Visible in Message Search" in Settings (off by default for consumers; on by default for vendors).\n\n' +
-  '3. How Your Data Is Protected\n' +
-  '- Encrypted Transport & Compressed Sync: Changes sync in compressed batches using optimistic conflict protection.\n' +
-  '- Username Renaming: If you change your username, your old username is released and Maze® cannot guarantee you can reclaim it later.\n\n' +
-  '4. Your Rights & Permanent Deletion\n' +
-  '- You may export PDF statements or permanently delete your account and all synced cloud records anytime via Settings -> Delete Account & Cloud Data.';
+  'Maze® (Nyumba Yangu & Maze® Business), operated by Maze Technologies (Sole Proprietorship, P.O. Box 00100, Nairobi, Kenya), respects your privacy and complies with the Kenya Data Protection Act, 2019, as well as Google Play and Microsoft Store data safety standards.\n\n' +
+  '1. Data Controller, Sole Proprietorship & Successor Entity Transfer\n' +
+  '- Operator: Maze Technologies (Sole Proprietorship), P.O. Box 00100, Nairobi, Kenya.\n' +
+  '- Privacy & Support Email: mazeverif@gmail.com | Phone / WhatsApp: 0702 708 683.\n' +
+  '- Successor Entity Clause: If Maze Technologies incorporates into a limited company or transfers its platform operations to a successor legal entity, all intellectual property, cloud accounts, and active privacy obligations automatically transfer cleanly to that successor entity without disrupting your service or weakening your data protections.\n\n' +
+  '2. Strict Consumer Expense Isolation & Admin Separation\n' +
+  '- Account Identity & OTP: Username, OTP-verified email address, account role (Consumer or Business), and signed-in session device labels you can inspect and revoke anytime.\n' +
+  '- Strict Consumer Expense Isolation: Your private household purchases, custom categories, subscriptions, habits, and personal plans are completely isolated from Maze® Business vendors and paid promotions. Vendor ads NEVER track, profile, or access your household spending; vendor contact is strictly consumer-initiated when you choose to tap an ad or start a private chat.\n' +
+  '- Admin Directory Boundary: Administrators cannot inspect private household spend totals or item ledgers — admin account directories display usernames and email addresses only.\n\n' +
+  '3. Merchant POS & Inventory Confidentiality\n' +
+  '- Store cost prices, profit margins, restock invoices, cashier shift totals, 4-digit cashier PIN hashes, and M-Pesa/cash sales ledgers belong strictly to the store account and are never exposed publicly.\n' +
+  '- Only SKUs explicitly marked "Public" appear on Vendor Prices alongside Store Name, County, Town, and Exact Location.\n\n' +
+  '4. Community Market Privacy & Reporting\n' +
+  '- When sharing Community Market Prices (anonymously or with your username), NEVER post phone numbers, personal names, or photos of private individuals without consent. Every community price row includes an in-app Report button for prompt moderation.\n\n' +
+  '5. Your Rights & Permanent Deletion\n' +
+  '- You may export A4 PDF statements or permanently delete your account and all synced cloud records anytime via Settings -> Delete Account & Cloud Data.';
 
 export const DEFAULT_TERMS_OF_SERVICE =
   'Maze® Household & Maze® Business — Terms of Service & End-User License Agreement (EULA)\n' +
-  'Effective: 2026  |  Maze Technologies Limited, P.O. Box 00100, Nairobi, Kenya\n\n' +
-  '1. License Grant & Dual Portals\n' +
+  'Effective: 2026  |  Maze Technologies (Sole Proprietorship), P.O. Box 00100, Nairobi, Kenya\n\n' +
+  '1. License Grant, Dual Portals & Successor Assignment\n' +
   '- Maze® Household grants a personal, non-exclusive license for household inventory, subscriptions, shopping planning, and expenditure records.\n' +
-  '- Maze® Business grants participating merchants and shops a commercial workspace for stock management, POS sync, Vendor Prices publishing, and paid ad requests.\n\n' +
-  '2. Community Marketplace, Vendors & Messaging Conduct\n' +
-  '- Community prices and vendor stock listings must reflect truthful local prices and genuine availability. Spam, harassment via direct messaging, or misleading locations/prices may result in listing removal or suspension.\n' +
-  '- Maze® acts solely as a user-published and vendor-published marketplace platform and does not guarantee third-party store availability or prices.\n\n' +
-  '3. Username Changes & Account Security\n' +
-  '- Keep your password, Store Sync API keys, and signed-in devices secure. When renaming your username, the previous username becomes immediately available to others without guarantee of recovery.\n\n' +
+  '- Maze® Business grants participating merchants and cashiers a commercial workspace for stock management, 4-digit Cashier Till PIN control, POS sync, Vendor Prices publishing, and paid M-Pesa Express promotions.\n' +
+  '- Successor Assignment: All platform rights, trademarks, and active user agreements with Maze Technologies transfer automatically to any incorporated or successor entity operating Maze®.\n\n' +
+  '2. Community Marketplace, Vendors & Reporting Conduct\n' +
+  '- Community prices and vendor stock listings must reflect truthful local prices and genuine availability. Posting phone numbers, personal names, or photos of individuals without consent, spam, or misleading prices will lead to listing removal or account suspension.\n' +
+  '- Users may flag inaccurate or abusive community entries via the built-in Report button.\n\n' +
+  '3. Paid Ads via M-Pesa Express & Account Security\n' +
+  '- Self-serve promotional ads publish live once Safaricom M-Pesa Express STK callback confirms payment. Ads remain subject to policy moderation and may be suspended if found misleading or non-compliant.\n' +
+  '- Keep your OTP-verified email, password, 4-digit cashier PINs, and Store Sync API keys secure.\n\n' +
   '4. Termination & Governing Law\n' +
-  '- You may delete your account and all synced data anytime in Settings. Governed by the laws of the Republic of Kenya. © 2026 Maze Technologies Limited.';
+  '- You may delete your account and all synced cloud data anytime via Account Settings. Governed by the laws of the Republic of Kenya. © 2026 Maze Technologies.';
 
 export const DEFAULT_AD_POLICY =
-  'Maze® Paid Ads & Vendor Standards:\n\n' +
-  "- Clearly Labelled: Every promotional card carries a 'Sponsored' badge and sponsor name.\n" +
-  '- Paid Vendor Submissions: Vendors may submit promotional ads in Maze® Business for Admin review and approval before going live across Summary & Community Market screens.\n' +
-  '- Zero Intrusive Pop-ups & No Behavioral Selling: Promotions never track or sell your private household ledger.\n' +
-  '- Prohibited Content: Fraudulent pricing, counterfeit goods, gambling, tobacco/alcohol, adult content, and unverified medical claims are prohibited.';
+  'Maze® Paid Ads & M-Pesa Express Vendor Standards:\n\n' +
+  "- Clearly Labelled & Click-to-Expand: Promotional cards show a compact 'Sponsored' badge, store location, headline, and thumbnail, expanding cleanly only when clicked to reveal full offer policy, payment methods, and 'Learn More · Private Chat'.\n" +
+  '- Instant STK Push Publishing: Vendors submit their shop poster, offer policy, and accepted payment methods in Maze® Business and confirm payment via Safaricom M-Pesa Express STK Push. Verified callbacks publish the ad immediately across Summary, Market Prices, and Vendor Prices.\n' +
+  '- Zero Intrusive Pop-ups & Strict Consumer Isolation: Promotions never track or read your private household purchase ledger.\n' +
+  '- Moderation & Prohibited Content: Administrators can suspend non-compliant ads anytime. Fraudulent pricing, counterfeit goods, gambling, tobacco/alcohol, adult content, personal data without consent, and unverified medical claims are prohibited.';
 
 export function defaultPolicies(): Policies {
   return {

@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   CheckSquare,
-  ExternalLink,
+  Flag,
   MapPin,
   Megaphone,
   MessageCircle,
@@ -14,7 +14,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { formatDisplayDate, formatMoney, formatQty, todayIsoDate } from '../shared/summaryCore.ts';
+import { formatDisplayDate, formatMoney, formatQty, isAdLive, todayIsoDate } from '../shared/summaryCore.ts';
 import { UNITS } from '../shared/syncCore.ts';
 import type {
   MarketPriceEntry,
@@ -22,9 +22,11 @@ import type {
   Purchase,
   ShoppingItem,
   SponsoredAd,
+  SponsoredAdStatus,
   VendorListing,
 } from '../shared/types.ts';
 import { ProductSearchPicker } from './ProductSearchPicker.tsx';
+import { SponsoredAdBanner } from './SponsoredAdBanner.tsx';
 
 type MarketSubTab = 'market' | 'share' | 'vendors';
 
@@ -49,9 +51,11 @@ interface MarketPricesViewProps {
     entry_type?: 'purchase' | 'subscription';
   }) => Promise<void>;
   onDeletePrice: (id: string, reason?: string) => Promise<void>;
+  onReportPrice?: (id: string, reason: string) => Promise<void>;
   onMessageUser?: (targetUid: string, targetUsername: string, topic?: string) => void;
   onSaveAd: (ad: Record<string, unknown>) => Promise<void>;
   onToggleAd: (id: string) => Promise<void>;
+  onModerateAd?: (id: string, status: SponsoredAdStatus) => Promise<void>;
   onDeleteAd: (id: string) => Promise<void>;
 }
 
@@ -60,6 +64,13 @@ const MODERATION_REASONS = [
   'False or Misleading Price',
   'Inappropriate Content',
   'Duplicate / Off-Topic',
+] as const;
+
+const REPORT_REASONS = [
+  'False or Misleading Price',
+  'Contains Personal Info / Phone Number',
+  'Spam or Advertising',
+  'Inappropriate Content',
 ] as const;
 
 export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
@@ -73,9 +84,11 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
   isAdmin,
   onSharePrice,
   onDeletePrice,
+  onReportPrice,
   onMessageUser,
   onSaveAd,
   onToggleAd,
+  onModerateAd,
   onDeleteAd,
 }) => {
   const [subTab, setSubTab] = useState<MarketSubTab>('market');
@@ -160,6 +173,20 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
     error: '',
   });
 
+  const [reportModal, setReportModal] = useState<{
+    entry: MarketPriceEntry | null;
+    reasonPreset: string;
+    customNote: string;
+    saving: boolean;
+    error: string;
+  }>({
+    entry: null,
+    reasonPreset: REPORT_REASONS[0],
+    customNote: '',
+    saving: false,
+    error: '',
+  });
+
   const [adsModalOpen, setAdsModalOpen] = useState(false);
   const [adForm, setAdForm] = useState({
     id: '',
@@ -206,7 +233,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
     });
   }, [vendorListings, vendorSearch, countyFilter]);
 
-  const activeAds = useMemo(() => ads.filter((a) => a.active), [ads]);
+  const activeAds = useMemo(() => ads.filter((a) => isAdLive(a)), [ads]);
 
   const toggleCandidate = (key: string) => {
     setSelectedCandidateKeys((prev) => {
@@ -354,6 +381,31 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
     }
   };
 
+  const handleReportSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reportModal.entry || !onReportPrice) return;
+    const reasonText = reportModal.customNote.trim()
+      ? `${reportModal.reasonPreset}: ${reportModal.customNote.trim()}`
+      : reportModal.reasonPreset;
+    setReportModal((s) => ({ ...s, saving: true, error: '' }));
+    try {
+      await onReportPrice(reportModal.entry.id, reasonText);
+      setReportModal({
+        entry: null,
+        reasonPreset: REPORT_REASONS[0],
+        customNote: '',
+        saving: false,
+        error: '',
+      });
+    } catch (err) {
+      setReportModal((s) => ({
+        ...s,
+        saving: false,
+        error: err instanceof Error ? err.message : 'Could not submit report',
+      }));
+    }
+  };
+
   const resetAdForm = () => {
     setAdForm({
       id: '',
@@ -427,7 +479,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                 className={`px-3.5 py-2 rounded-[3px] border text-xs font-semibold min-h-[40px] whitespace-nowrap shrink-0 transition-colors ${
                   subTab === btn.id
                     ? btn.id === 'vendors'
-                      ? 'bg-[#15803D] border-[#15803D] text-white'
+                      ? 'bg-[#2EAB48] border-[#2EAB48] text-white'
                       : 'bg-[#1F5FCF] border-[#1F5FCF] text-white'
                     : 'bg-[#F5F7FA] border-slate-300 text-slate-700 hover:bg-slate-100'
                 }`}
@@ -574,6 +626,26 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                           </>
                         )}
 
+                        {!entry.is_mine && onReportPrice && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setReportModal({
+                                entry,
+                                reasonPreset: REPORT_REASONS[0],
+                                customNote: '',
+                                saving: false,
+                                error: '',
+                              })
+                            }
+                            title="Report listing"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[3px] border border-slate-200 text-xs font-medium text-slate-600 hover:text-[#D97706] hover:border-amber-200 hover:bg-amber-50 min-h-[36px]"
+                          >
+                            <Flag className="w-3.5 h-3.5" />
+                            Report
+                          </button>
+                        )}
+
                         {isAdmin && !entry.is_mine && (
                           <button
                             type="button"
@@ -603,7 +675,11 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
 
         {/* SUB-TAB 2: SHARE PRICES (From Planner / Purchases with unselect OR Manual Entry) */}
         {subTab === 'share' && (
-          <div className="mt-5 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <div className="mt-5 space-y-4">
+            <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-900">
+              Community Privacy Rule: Share only product names, brands, stores, and prices. Never post personal phone numbers, home addresses, or private household details.
+            </div>
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             {/* Left 6 cols: Select from Planner Done or Logged Purchases */}
             <div className="lg:col-span-6 p-4 rounded-2xl border border-slate-200 bg-[#F5F7FA] space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -869,12 +945,13 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                 {shareForm.saving ? 'Publishing...' : 'Publish Price to Community'}
               </button>
             </form>
+            </div>
           </div>
         )}
 
         {/* SUB-TAB 3: LIVE VENDOR PRICES */}
         {subTab === 'vendors' && (
-          <div className="mt-4 space-y-4">
+          <div className="mt-4 space-y-5">
             <div className="flex flex-col sm:flex-row gap-3">
               <div className="relative flex-1">
                 <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -883,7 +960,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                   value={vendorSearch}
                   onChange={(e) => setVendorSearch(e.target.value)}
                   placeholder="Search product, shop name, town, or location..."
-                  className="w-full min-h-[42px] rounded-xl border border-slate-300 pl-9 pr-3 text-sm focus:border-[#15803D] focus:outline-none"
+                  className="w-full min-h-[42px] rounded-xl border border-slate-300 pl-9 pr-3 text-sm focus:border-[#2EAB48] focus:outline-none"
                 />
               </div>
               <select
@@ -923,7 +1000,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                               <span className="font-normal text-slate-500"> · {v.brand}</span>
                             ) : null}
                           </h3>
-                          <p className="text-xs font-semibold text-[#15803D] mt-0.5 flex items-center gap-1">
+                          <p className="text-xs font-semibold text-[#2EAB48] mt-0.5 flex items-center gap-1">
                             <Store className="w-3.5 h-3.5" />
                             {v.shop_name}
                           </p>
@@ -951,7 +1028,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                       <span
                         className={`px-2 py-0.5 rounded-[3px] text-[11px] font-semibold tabular-nums ${
                           v.units_remaining > 0
-                            ? 'bg-emerald-100 text-emerald-800'
+                            ? 'bg-[#ECF9F0] text-[#248F3B]'
                             : 'bg-red-100 text-[#D92B2B]'
                         }`}
                       >
@@ -970,7 +1047,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                               `Vendor inquiry (${v.shop_name}): ${v.product}`
                             )
                           }
-                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[3px] bg-[#15803D] text-white text-xs font-semibold hover:bg-[#166534]"
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[3px] bg-[#2EAB48] text-white text-xs font-semibold hover:bg-[#248F3B]"
                         >
                           <MessageCircle className="w-3.5 h-3.5" />
                           Message Vendor
@@ -981,55 +1058,30 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                 ))}
               </div>
             )}
+
+            {/* Expandable Sponsored Banners Placed Directly Under Vendor Prices */}
+            {activeAds.length > 0 && (
+              <div className="pt-4 border-t border-slate-100">
+                <SponsoredAdBanner
+                  ads={activeAds}
+                  heading="Sponsored Vendor Offers"
+                  accent="green"
+                  onMessageUser={onMessageUser}
+                />
+              </div>
+            )}
           </div>
         )}
       </div>
 
-      {/* Sponsored Promotions Grid */}
-      {activeAds.length > 0 && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {activeAds.map((ad) => (
-            <div
-              key={ad.id}
-              className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 flex items-start justify-between gap-4"
-            >
-              <div className="flex items-start gap-3.5 min-w-0">
-                {ad.image_url && (
-                  <img
-                    src={ad.image_url}
-                    alt={ad.title}
-                    className="w-14 h-14 rounded-xl object-cover border border-slate-200 shrink-0"
-                    referrerPolicy="no-referrer"
-                  />
-                )}
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5 text-xs">
-                    <span className="font-semibold uppercase tracking-wide text-[#D97706]">
-                      Sponsored
-                    </span>
-                    <span className="text-slate-400" aria-hidden="true">
-                      ·
-                    </span>
-                    <span className="font-medium text-slate-700 truncate">{ad.sponsor}</span>
-                  </div>
-                  <h3 className="mt-1 text-sm font-bold text-slate-900">{ad.title}</h3>
-                  <p className="mt-1 text-xs text-slate-600 leading-relaxed">{ad.description}</p>
-                  {ad.link_url && (
-                    <a
-                      href={ad.link_url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-[#1F5FCF] hover:underline"
-                    >
-                      View Promotion
-                      <ExternalLink className="w-3 h-3" />
-                    </a>
-                  )}
-                </div>
-              </div>
-            </div>
-          ))}
-        </div>
+      {/* Expandable Sponsored Promotions Grid (Market & Share Views) */}
+      {subTab !== 'vendors' && activeAds.length > 0 && (
+        <SponsoredAdBanner
+          ads={activeAds}
+          heading="Sponsored Offers"
+          accent="blue"
+          onMessageUser={onMessageUser}
+        />
       )}
 
       {/* Admin Moderation Modal */}
@@ -1150,45 +1202,72 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                     Promotions &amp; Vendor Submissions ({ads.length})
                   </h4>
                   <div className="border border-slate-200 rounded-xl divide-y divide-slate-100">
-                    {ads.map((ad) => (
+                    {ads.map((ad) => {
+                      const live = isAdLive(ad);
+                      const statusLabel =
+                        ad.status === 'suspended'
+                          ? 'Suspended'
+                          : ad.status === 'unpaid'
+                            ? 'Unpaid Draft'
+                            : ad.status === 'pending'
+                              ? 'Pending Approval'
+                              : live
+                                ? 'Live / Published'
+                                : 'Paused';
+                      return (
                       <div
                         key={ad.id}
                         className="p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
                       >
                         <div className="min-w-0">
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <span
                               className={`text-[11px] font-semibold ${
-                                ad.active
-                                  ? 'text-[#16A34A]'
-                                  : ad.status === 'pending'
-                                    ? 'text-[#D97706]'
-                                    : 'text-slate-400'
+                                live
+                                  ? 'text-[#2EAB48]'
+                                  : ad.status === 'suspended'
+                                    ? 'text-[#D92B2B]'
+                                    : ad.status === 'pending' || ad.status === 'unpaid'
+                                      ? 'text-[#D97706]'
+                                      : 'text-slate-400'
                               }`}
                             >
-                              {ad.active ? 'Active' : ad.status === 'pending' ? 'Pending Approval' : 'Paused'}
+                              {statusLabel}
                             </span>
                             <span className="text-sm font-semibold text-slate-900 truncate">
                               {ad.title}
                             </span>
                           </div>
-                          <p className="text-xs text-slate-500 truncate">{ad.sponsor}</p>
+                          <p className="text-xs text-slate-500 truncate">
+                            {ad.shop_name || ad.sponsor}
+                            {ad.town ? ` · ${ad.town}` : ''}
+                            {ad.mpesa_receipt ? ` · M-Pesa: ${ad.mpesa_receipt}` : ''}
+                          </p>
+                          {(ad.offer_policy || ad.payment_method) && (
+                            <p className="text-[11px] text-slate-400 truncate mt-0.5">
+                              {[ad.offer_policy, ad.payment_method].filter(Boolean).join(' · ')}
+                            </p>
+                          )}
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
                           <button
                             type="button"
-                            onClick={() => onToggleAd(ad.id)}
+                            onClick={() =>
+                              onModerateAd
+                                ? onModerateAd(ad.id, live ? 'suspended' : 'published')
+                                : onToggleAd(ad.id)
+                            }
                             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[3px] border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 min-h-[34px]"
                           >
-                            {ad.active ? (
+                            {live ? (
                               <>
-                                <PauseCircle className="w-3.5 h-3.5" />
-                                Pause
+                                <PauseCircle className="w-3.5 h-3.5 text-[#D97706]" />
+                                Suspend
                               </>
                             ) : (
                               <>
-                                <PlayCircle className="w-3.5 h-3.5 text-[#16A34A]" />
-                                Approve / Resume
+                                <PlayCircle className="w-3.5 h-3.5 text-[#2EAB48]" />
+                                Publish
                               </>
                             )}
                           </button>
@@ -1221,7 +1300,8 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                           </button>
                         </div>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -1340,6 +1420,89 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                 className="px-4 py-2 rounded-[3px] bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] disabled:opacity-60 min-h-[40px] whitespace-nowrap"
               >
                 {adForm.saving ? 'Saving...' : adForm.id ? 'Save Ad' : 'Publish Ad'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Community Report Price Modal */}
+      {reportModal.entry && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4">
+          <form
+            onSubmit={handleReportSubmit}
+            className="w-full max-w-md bg-white rounded-2xl border border-slate-200 flex flex-col max-h-[90vh]"
+          >
+            <div className="p-5 border-b border-slate-200 flex items-center justify-between shrink-0">
+              <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                <Flag className="w-4 h-4 text-[#D97706]" />
+                Report Price Listing
+              </h3>
+              <button
+                type="button"
+                onClick={() => setReportModal((s) => ({ ...s, entry: null }))}
+                className="text-slate-400 hover:text-slate-700 p-1"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-5 overflow-y-auto space-y-4">
+              {reportModal.error && (
+                <p className="text-xs text-[#D92B2B] bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                  {reportModal.error}
+                </p>
+              )}
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700 space-y-1">
+                <p className="font-semibold text-slate-900">
+                  {reportModal.entry.product} · {formatMoney(reportModal.entry.price)}
+                </p>
+                <p>
+                  Store: {reportModal.entry.store} · By {reportModal.entry.display_name}
+                </p>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Reason for Report
+                </label>
+                <select
+                  value={reportModal.reasonPreset}
+                  onChange={(e) => setReportModal((s) => ({ ...s, reasonPreset: e.target.value }))}
+                  className="w-full min-h-[42px] rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
+                >
+                  {REPORT_REASONS.map((reason) => (
+                    <option key={reason} value={reason}>
+                      {reason}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Additional Details (Optional)
+                </label>
+                <textarea
+                  rows={2}
+                  value={reportModal.customNote}
+                  onChange={(e) => setReportModal((s) => ({ ...s, customNote: e.target.value }))}
+                  placeholder="Describe the issue..."
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+            </div>
+            <div className="p-4 border-t border-slate-200 flex justify-end gap-2 shrink-0 bg-white rounded-b-2xl">
+              <button
+                type="button"
+                onClick={() => setReportModal((s) => ({ ...s, entry: null }))}
+                className="px-4 py-2 rounded-[3px] border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[40px]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={reportModal.saving}
+                className="px-4 py-2 rounded-[3px] bg-[#D97706] text-white text-xs font-semibold hover:bg-amber-700 disabled:opacity-60 min-h-[40px]"
+              >
+                {reportModal.saving ? 'Reporting...' : 'Submit Report'}
               </button>
             </div>
           </form>

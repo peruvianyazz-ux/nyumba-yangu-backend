@@ -124,3 +124,51 @@ CREATE TABLE IF NOT EXISTS kv_store (
   v TEXT NOT NULL,
   expires_at INTEGER
 );
+
+CREATE TABLE IF NOT EXISTS shop_staff (
+  id TEXT PRIMARY KEY,
+  shop_uid TEXT NOT NULL,
+  name TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'cashier',
+  pin_salt TEXT NOT NULL,
+  pin_hash TEXT NOT NULL,
+  active INTEGER NOT NULL DEFAULT 1,
+  created TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS ads (
+  id TEXT PRIMARY KEY,
+  owner_uid TEXT NOT NULL,
+  owner_username TEXT,
+  shop_name TEXT NOT NULL,
+  county TEXT,
+  town TEXT,
+  exact_location TEXT,
+  contact_info TEXT,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL,
+  offer_policy TEXT,
+  payment_method TEXT,
+  link_url TEXT,
+  image_url TEXT,
+  status TEXT NOT NULL DEFAULT 'unpaid',
+  active INTEGER NOT NULL DEFAULT 0,
+  amount_kes INTEGER NOT NULL DEFAULT 100,
+  mpesa_receipt TEXT,
+  updated TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS mpesa_payments (
+  checkout_request_id TEXT PRIMARY KEY,
+  merchant_request_id TEXT,
+  ad_id TEXT NOT NULL,
+  owner_uid TEXT NOT NULL,
+  phone TEXT NOT NULL,
+  amount INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  mpesa_receipt TEXT,
+  result_code INTEGER,
+  result_desc TEXT,
+  created TEXT NOT NULL,
+  updated TEXT NOT NULL
+);

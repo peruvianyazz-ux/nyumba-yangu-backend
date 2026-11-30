@@ -176,6 +176,19 @@ export interface VendorSku {
   updated: string;
 }
 
+export type VendorStaffRole = 'owner' | 'manager' | 'cashier';
+
+export interface VendorStaffMember {
+  id: string;
+  shop_uid: string;
+  name: string;
+  role: VendorStaffRole;
+  active: boolean;
+  created: string;
+}
+
+export type SalePaymentMethod = 'cash' | 'mpesa' | 'credit' | 'split';
+
 export interface VendorSale {
   id: string;
   sku_id: string;
@@ -188,6 +201,13 @@ export interface VendorSale {
   channel: 'manual' | 'pos';
   date: string;
   note?: string;
+  payment_method?: SalePaymentMethod;
+  cash_amount?: number;
+  mpesa_amount?: number;
+  customer_name?: string;
+  paid?: boolean;
+  cashier_id?: string;
+  cashier_name?: string;
 }
 
 export interface VendorRestockPurchase {
@@ -201,6 +221,8 @@ export interface VendorRestockPurchase {
   total_cost: number;
   date: string;
   note?: string;
+  payment_status?: 'paid' | 'credit';
+  paid?: boolean;
 }
 
 export interface PosSyncEvent {
@@ -240,6 +262,14 @@ export interface VendorListing {
   updated: string;
 }
 
+export type SponsoredAdStatus =
+  | 'unpaid'
+  | 'published'
+  | 'suspended'
+  | 'pending'
+  | 'active'
+  | 'paused';
+
 export interface SponsoredAd {
   id: string;
   title: string;
@@ -249,8 +279,54 @@ export interface SponsoredAd {
   image_url: string;
   active: boolean;
   owner_uid?: string;
-  status?: 'pending' | 'active' | 'paused';
+  owner_username?: string;
+  shop_name?: string;
+  county?: string;
+  town?: string;
+  exact_location?: string;
+  contact_info?: string;
+  offer_policy?: string;
+  payment_method?: string;
+  mpesa_receipt?: string;
+  amount_kes?: number;
+  status?: SponsoredAdStatus;
   updated: string;
+}
+
+export interface MpesaPaymentRecord {
+  checkout_request_id: string;
+  merchant_request_id?: string;
+  ad_id: string;
+  owner_uid: string;
+  phone: string;
+  amount: number;
+  status: 'pending' | 'completed' | 'failed';
+  mpesa_receipt?: string;
+  result_code?: number;
+  result_desc?: string;
+  created: string;
+  updated: string;
+}
+
+export interface SkuIntelligence {
+  skuId: string;
+  marginPct: number;
+  profitPerUnit: number;
+  sold30d: number;
+  daysOfCover: number | null;
+  marketAvgPrice: number | null;
+  pricePosition: 'below_market' | 'at_market' | 'above_market' | 'unbenchmarked';
+  reorderCapitalNeeded: number;
+}
+
+export interface ShiftPaymentSummary {
+  cashTotal: number;
+  mpesaTotal: number;
+  creditTotal: number;
+  splitTotal: number;
+  totalRevenue: number;
+  saleCount: number;
+  unpaidCreditCount: number;
 }
 
 export interface Policies {

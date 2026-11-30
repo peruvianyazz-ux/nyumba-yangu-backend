@@ -1,13 +1,18 @@
 import { CADENCE_DAYS, NO_DEPLETE_CATEGORIES, NO_DEPLETE_NAMES } from './syncCore.ts';
 import type {
   HouseholdData,
+  MarketPriceEntry,
   PersonalPlan,
   Product,
   Purchase,
+  ShiftPaymentSummary,
+  SkuIntelligence,
+  SponsoredAd,
   StatementResult,
   StatementRow,
   SubscriptionFrequency,
   SubscriptionRecord,
+  VendorListing,
   VendorRestockPurchase,
   VendorSale,
   VendorSku,
@@ -472,5 +477,152 @@ export function summarizeBusiness(
     low_stock_count: lowStockCount,
     sales_count: sales.length,
     sku_count: skus.length,
+  };
+}
+
+export function isAdLive(ad: SponsoredAd): boolean {
+  if (!ad.active) return false;
+  return ad.status !== 'unpaid' && ad.status !== 'suspended' && ad.status !== 'paused';
+}
+
+function normalizeProductNameKey(name: string): string {
+  return String(name || '')
+    .toLowerCase()
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+export function analyzeSkuIntelligence(
+  skus: VendorSku[],
+  sales: VendorSale[],
+  marketPrices: MarketPriceEntry[],
+  vendorListings: VendorListing[],
+  today = new Date()
+): Record<string, SkuIntelligence> {
+  const cutoffMs = today.getTime() - 30 * 86_400_000;
+  const sold30BySku = new Map<string, number>();
+
+  for (const s of sales) {
+    const dt = parseIsoDate(s.date);
+    if (!dt || dt.getTime() >= cutoffMs) {
+      sold30BySku.set(s.sku_id, (sold30BySku.get(s.sku_id) || 0) + Math.max(0, Number(s.qty || 0)));
+    }
+  }
+
+  const marketUnitPricesByName = new Map<string, number[]>();
+  for (const m of marketPrices) {
+    const key = normalizeProductNameKey(m.product);
+    if (!key) continue;
+    const qty = Math.max(1, Number(m.qty || 1));
+    const unitVal = Number(m.price || 0) / qty;
+    if (unitVal > 0) {
+      marketUnitPricesByName.set(key, [...(marketUnitPricesByName.get(key) || []), unitVal]);
+    }
+  }
+  for (const v of vendorListings) {
+    const key = normalizeProductNameKey(v.product);
+    if (!key) continue;
+    const price = Number(v.price || 0);
+    if (price > 0) {
+      marketUnitPricesByName.set(key, [...(marketUnitPricesByName.get(key) || []), price]);
+    }
+  }
+
+  const out: Record<string, SkuIntelligence> = {};
+  for (const sku of skus) {
+    const sell = Number(sku.sell_price || 0);
+    const cost = Number(sku.cost_price || 0);
+    const profitPerUnit = sell - cost;
+    const marginPct = sell > 0 ? Math.round((profitPerUnit / sell) * 1000) / 10 : 0;
+    const sold30d = sold30BySku.get(sku.id) || 0;
+    const dailyVelocity = sold30d / 30;
+    const unitsRemaining = Math.max(0, Number(sku.units_remaining || 0));
+    const daysOfCover =
+      dailyVelocity > 0 ? Math.max(0, Math.round((unitsRemaining / dailyVelocity) * 10) / 10) : null;
+
+    const skuKey = normalizeProductNameKey(sku.name);
+    let benchmarkSamples = marketUnitPricesByName.get(skuKey) || [];
+    if (benchmarkSamples.length === 0 && skuKey) {
+      for (const [k, vals] of marketUnitPricesByName.entries()) {
+        if (k.includes(skuKey) || skuKey.includes(k)) {
+          benchmarkSamples = [...benchmarkSamples, ...vals];
+        }
+      }
+    }
+    const marketAvgPrice =
+      benchmarkSamples.length > 0
+        ? Math.round((benchmarkSamples.reduce((a, b) => a + b, 0) / benchmarkSamples.length) * 100) / 100
+        : null;
+
+    let pricePosition: SkuIntelligence['pricePosition'] = 'unbenchmarked';
+    if (marketAvgPrice && marketAvgPrice > 0 && sell > 0) {
+      const diffRatio = (sell - marketAvgPrice) / marketAvgPrice;
+      if (diffRatio <= -0.03) pricePosition = 'below_market';
+      else if (diffRatio >= 0.03) pricePosition = 'above_market';
+      else pricePosition = 'at_market';
+    }
+
+    const targetStock = Math.max(Number(sku.reorder_level || 0) * 2, Number(sku.reorder_level || 0));
+    const reorderCapitalNeeded =
+      unitsRemaining <= Number(sku.reorder_level || 0)
+        ? Math.max(0, (targetStock - unitsRemaining) * cost)
+        : 0;
+
+    out[sku.id] = {
+      skuId: sku.id,
+      marginPct,
+      profitPerUnit,
+      sold30d,
+      daysOfCover,
+      marketAvgPrice,
+      pricePosition,
+      reorderCapitalNeeded: Math.round(reorderCapitalNeeded * 100) / 100,
+    };
+  }
+  return out;
+}
+
+export function summarizeShiftPayments(sales: VendorSale[]): ShiftPaymentSummary {
+  let cashTotal = 0;
+  let mpesaTotal = 0;
+  let creditTotal = 0;
+  let splitTotal = 0;
+  let totalRevenue = 0;
+  let unpaidCreditCount = 0;
+
+  for (const s of sales) {
+    const rev = Number(s.total || Number(s.qty || 0) * Number(s.unit_price || 0));
+    totalRevenue += rev;
+    const method = s.payment_method || (s.channel === 'pos' ? 'mpesa' : 'cash');
+    if (method === 'mpesa') {
+      mpesaTotal += rev;
+    } else if (method === 'credit') {
+      creditTotal += rev;
+      if (s.paid === false) unpaidCreditCount += 1;
+    } else if (method === 'split') {
+      splitTotal += rev;
+      const c = Number(s.cash_amount || 0);
+      const m = Number(s.mpesa_amount || 0);
+      if (c + m > 0) {
+        cashTotal += c;
+        mpesaTotal += m;
+      } else {
+        cashTotal += rev / 2;
+        mpesaTotal += rev / 2;
+      }
+    } else {
+      cashTotal += rev;
+    }
+  }
+
+  return {
+    cashTotal: Math.round(cashTotal * 100) / 100,
+    mpesaTotal: Math.round(mpesaTotal * 100) / 100,
+    creditTotal: Math.round(creditTotal * 100) / 100,
+    splitTotal: Math.round(splitTotal * 100) / 100,
+    totalRevenue: Math.round(totalRevenue * 100) / 100,
+    saleCount: sales.length,
+    unpaidCreditCount,
   };
 }

@@ -173,3 +173,143 @@ test('summarizeBusiness calculates spend, revenue, COGS, gross profit, margin an
   assert.equal(biz.stock_valuation_retail, 2600);
   assert.equal(biz.total_units, 40);
 });
+
+import {
+  analyzeSkuIntelligence,
+  isAdLive,
+  summarizeShiftPayments,
+} from './summaryCore.ts';
+import { cleanImageUrl, normalizeAd } from './syncCore.ts';
+import {
+  buildBusinessPitchData,
+  buildPersonalPitchData,
+  isPitchRecordId,
+} from './pitchSeedData.ts';
+
+test('pitchSeedData builds 50+ personal and business records with clean pitch_ IDs', () => {
+  const personal = buildPersonalPitchData('demo');
+  assert.equal(personal.purchases.length, 50);
+  assert.equal(personal.subscriptions?.length, 10);
+  assert.equal(personal.plans?.length, 15);
+  assert.equal(personal.shopping_items.length, 15);
+  assert.equal(personal.trips.length, 6);
+  assert.ok(isPitchRecordId(personal.purchases[0].id));
+  assert.equal(isPitchRecordId('real_purchase_1'), false);
+
+  const biz = buildBusinessPitchData();
+  assert.equal(biz.skus.length, 50);
+  assert.equal(biz.restocks.length, 50);
+  assert.equal(biz.sales.length, 50);
+  assert.equal(biz.ads.length, 4);
+  assert.equal(biz.marketPrices.length, 25);
+  assert.ok(isPitchRecordId(biz.skus[0].id));
+});
+
+test('analyzeSkuIntelligence and summarizeShiftPayments calculate benchmarks, cover days, and shift splits', () => {
+  const skus: VendorSku[] = [
+    {
+      id: 'sku1',
+      sku_code: 'SKU-1',
+      name: 'Pishori Rice 2kg',
+      category: 'Pantry & Kitchen',
+      unit: 'kg',
+      cost_price: 340,
+      sell_price: 400,
+      units_remaining: 10,
+      reorder_level: 12,
+      published: true,
+      updated: '2026-11-29',
+    },
+  ];
+  const sales: VendorSale[] = [
+    {
+      id: 's1',
+      sku_id: 'sku1',
+      sku_name: 'Pishori Rice 2kg',
+      qty: 15,
+      unit_price: 400,
+      cost_price: 340,
+      total: 6000,
+      profit: 900,
+      channel: 'manual',
+      date: '2026-11-28',
+      payment_method: 'split',
+      cash_amount: 2000,
+      mpesa_amount: 4000,
+    },
+    {
+      id: 's2',
+      sku_id: 'sku1',
+      sku_name: 'Pishori Rice 2kg',
+      qty: 5,
+      unit_price: 400,
+      cost_price: 340,
+      total: 2000,
+      profit: 300,
+      channel: 'pos',
+      date: '2026-11-29',
+      payment_method: 'credit',
+      paid: false,
+    },
+  ];
+  const market = [
+    {
+      id: 'm1',
+      product: 'Pishori Rice 2kg',
+      qty: 1,
+      unit: 'kg',
+      store: 'Naivas',
+      price: 440,
+      display_name: 'Member',
+      date: '2026-11-28',
+    },
+  ];
+
+  const intel = analyzeSkuIntelligence(skus, sales, market, [], new Date(2026, 10, 29));
+  assert.equal(intel.sku1.marginPct, 15);
+  assert.equal(intel.sku1.profitPerUnit, 60);
+  assert.equal(intel.sku1.pricePosition, 'below_market');
+  assert.equal(intel.sku1.reorderCapitalNeeded, (24 - 10) * 340);
+
+  const shift = summarizeShiftPayments(sales);
+  assert.equal(shift.cashTotal, 2000);
+  assert.equal(shift.mpesaTotal, 4000);
+  assert.equal(shift.creditTotal, 2000);
+  assert.equal(shift.unpaidCreditCount, 1);
+  assert.equal(shift.totalRevenue, 8000);
+});
+
+test('cleanImageUrl and normalizeAd reject XSS SVG URIs and enforce live status gating', () => {
+  assert.throws(() => cleanImageUrl('data:image/svg+xml;base64,PHN2Zz4='));
+  assert.throws(() => cleanImageUrl('javascript:alert(1)'));
+  assert.ok(cleanImageUrl('data:image/jpeg;base64,/9j/4AAQSkZJRg==').startsWith('data:image/jpeg'));
+
+  const unpaidAd = normalizeAd(
+    {
+      title: 'Flash Sugar Promo',
+      description: 'Save on 2kg brown sugar today.',
+      sponsor: 'Kasuku Mart',
+      status: 'unpaid',
+      active: false,
+    },
+    'ad_1',
+    '2026-11-29T10:00:00Z'
+  );
+  assert.equal(isAdLive(unpaidAd), false);
+
+  const liveAd = normalizeAd(
+    {
+      title: 'Flash Sugar Promo',
+      description: 'Save on 2kg brown sugar today.',
+      sponsor: 'Kasuku Mart',
+      offer_policy: 'Valid weekends',
+      payment_method: 'M-Pesa Till 550011',
+      status: 'published',
+      active: true,
+    },
+    'ad_2',
+    '2026-11-29T10:00:00Z'
+  );
+  assert.equal(isAdLive(liveAd), true);
+  assert.equal(liveAd.offer_policy, 'Valid weekends');
+});

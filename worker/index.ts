@@ -1,6 +1,12 @@
 import { deflate, inflate } from 'pako';
 import { isValidKenyanCounty } from '../src/shared/kenyaLocations.ts';
 import {
+  buildBusinessPitchData,
+  buildPersonalPitchData,
+  isPitchRecordId,
+} from '../src/shared/pitchSeedData.ts';
+import { isAdLive } from '../src/shared/summaryCore.ts';
+import {
   applyChanges,
   defaultPolicies,
   emptyHouseholdData,
@@ -22,17 +28,21 @@ import type {
   ChatThreadSummary,
   HouseholdData,
   MarketPriceEntry,
+  MpesaPaymentRecord,
   Policies,
   PosConnectorStatus,
   PosSyncEvent,
+  SalePaymentMethod,
   SearchableUser,
   SponsoredAd,
+  SponsoredAdStatus,
   SyncChange,
   VendorListing,
   VendorProfile,
   VendorRestockPurchase,
   VendorSale,
   VendorSku,
+  VendorStaffMember,
 } from '../src/shared/types.ts';
 
 interface D1PreparedStatement {
@@ -57,6 +67,13 @@ export interface Env {
   RESEND_API_KEY?: string;
   SMTP_FROM?: string;
   APP_TIMEZONE?: string;
+  MPESA_CONSUMER_KEY?: string;
+  MPESA_CONSUMER_SECRET?: string;
+  MPESA_SHORTCODE?: string;
+  MPESA_PASSKEY?: string;
+  MPESA_CALLBACK_URL?: string;
+  MPESA_ENV?: string;
+  MPESA_AD_FEE_KES?: string;
 }
 
 const PBKDF2_ITERATIONS = 200_000;
@@ -168,6 +185,54 @@ interface SponsoredAdRow {
   image_url: string | null;
   active: number;
   status: string | null;
+  updated: string;
+}
+
+interface ExtendedAdRow {
+  id: string;
+  owner_uid: string;
+  owner_username: string | null;
+  shop_name: string;
+  county: string | null;
+  town: string | null;
+  exact_location: string | null;
+  contact_info: string | null;
+  title: string;
+  description: string;
+  offer_policy: string | null;
+  payment_method: string | null;
+  link_url: string | null;
+  image_url: string | null;
+  status: string;
+  active: number;
+  amount_kes: number;
+  mpesa_receipt: string | null;
+  updated: string;
+}
+
+interface ShopStaffRow {
+  id: string;
+  shop_uid: string;
+  name: string;
+  role: 'owner' | 'manager' | 'cashier';
+  pin_salt: string;
+  pin_hash: string;
+  active: number;
+  created: string;
+}
+
+interface MpesaPaymentRow {
+  checkout_request_id: string;
+  merchant_request_id: string | null;
+  ad_id: string;
+  owner_uid: string;
+  phone: string;
+  amount: number;
+  status: string;
+  mpesa_receipt: string | null;
+  result_code: number | null;
+  result_desc: string | null;
+  created: string;
   updated: string;
 }
 
@@ -897,24 +962,193 @@ async function rebuildVendorListings(db: D1Database, user: DbUserRow, skus: Vend
   return kvBump(db, 'vendor:rev');
 }
 
+const NATIVE_ALLOWED_ORIGINS = new Set([
+  'https://localhost',
+  'http://localhost',
+  'capacitor://localhost',
+  'ionic://localhost',
+  'null',
+]);
+
+function withCors(req: Request, res: Response): Response {
+  const origin = req.headers.get('origin');
+  if (!origin || !NATIVE_ALLOWED_ORIGINS.has(origin)) return res;
+  const headers = new Headers(res.headers);
+  headers.set('Access-Control-Allow-Origin', origin);
+  headers.set('Vary', 'Origin');
+  headers.set('Access-Control-Allow-Credentials', 'true');
+  headers.set('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+  headers.set(
+    'Access-Control-Allow-Headers',
+    'Content-Type, Authorization, X-Requested-With, X-Store-Key'
+  );
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+}
+
+let extendedTablesEnsured = false;
+async function ensureExtendedTables(db: D1Database): Promise<void> {
+  if (extendedTablesEnsured) return;
+  await db
+    .prepare(
+      'CREATE TABLE IF NOT EXISTS shop_staff (id TEXT PRIMARY KEY, shop_uid TEXT NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL DEFAULT \'cashier\', pin_salt TEXT NOT NULL, pin_hash TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, created TEXT NOT NULL)'
+    )
+    .run();
+  await db
+    .prepare(
+      'CREATE TABLE IF NOT EXISTS ads (id TEXT PRIMARY KEY, owner_uid TEXT NOT NULL, owner_username TEXT, shop_name TEXT NOT NULL, county TEXT, town TEXT, exact_location TEXT, contact_info TEXT, title TEXT NOT NULL, description TEXT NOT NULL, offer_policy TEXT, payment_method TEXT, link_url TEXT, image_url TEXT, status TEXT NOT NULL DEFAULT \'unpaid\', active INTEGER NOT NULL DEFAULT 0, amount_kes INTEGER NOT NULL DEFAULT 100, mpesa_receipt TEXT, updated TEXT NOT NULL)'
+    )
+    .run();
+  await db
+    .prepare(
+      'CREATE TABLE IF NOT EXISTS mpesa_payments (checkout_request_id TEXT PRIMARY KEY, merchant_request_id TEXT, ad_id TEXT NOT NULL, owner_uid TEXT NOT NULL, phone TEXT NOT NULL, amount INTEGER NOT NULL, status TEXT NOT NULL DEFAULT \'pending\', mpesa_receipt TEXT, result_code INTEGER, result_desc TEXT, created TEXT NOT NULL, updated TEXT NOT NULL)'
+    )
+    .run();
+  extendedTablesEnsured = true;
+}
+
+function normalizeKenyaMsisdn(raw: unknown): string {
+  const digits = String(raw ?? '').replace(/\D+/g, '');
+  if (/^254[17]\d{8}$/.test(digits)) return digits;
+  if (/^0[17]\d{8}$/.test(digits)) return `254${digits.slice(1)}`;
+  if (/^[17]\d{8}$/.test(digits)) return `254${digits}`;
+  throw new EdgeApiError(400, 'Enter a valid Safaricom M-Pesa number (e.g. 0712345678 or 254712345678)');
+}
+
+function darajaTimestamp(): string {
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return (
+    String(d.getUTCFullYear()) +
+    pad(d.getUTCMonth() + 1) +
+    pad(d.getUTCDate()) +
+    pad(d.getUTCHours()) +
+    pad(d.getUTCMinutes()) +
+    pad(d.getUTCSeconds())
+  );
+}
+
+async function hashStaffPinEdge(pin: string, salt: string): Promise<string> {
+  return sha256Hex(`maze-staff:${salt}:${pin}`);
+}
+
+function mapAdStatus(rawStatus: string | null, active: boolean): SponsoredAdStatus {
+  if (rawStatus === 'published' || rawStatus === 'active') return 'published';
+  if (rawStatus === 'suspended' || rawStatus === 'paused') return 'suspended';
+  if (rawStatus === 'unpaid' || rawStatus === 'pending') return 'unpaid';
+  return active ? 'published' : 'unpaid';
+}
+
 function mapAdRow(row: SponsoredAdRow): SponsoredAd {
+  const active = Boolean(row.active);
   return {
     id: row.id,
     title: row.title,
     description: row.description,
     sponsor: row.sponsor,
+    shop_name: row.sponsor,
     link_url: row.link_url || '',
     image_url: row.image_url || '',
-    active: Boolean(row.active),
+    active,
     owner_uid: row.owner_uid || undefined,
-    status:
-      row.status === 'pending' || row.status === 'active' || row.status === 'paused'
-        ? row.status
-        : row.active
-          ? 'active'
-          : 'paused',
+    status: mapAdStatus(row.status, active),
     updated: row.updated,
   };
+}
+
+function mapExtendedAdRow(row: ExtendedAdRow): SponsoredAd {
+  const active = Boolean(row.active);
+  return {
+    id: row.id,
+    title: row.title,
+    description: row.description,
+    sponsor: row.shop_name,
+    shop_name: row.shop_name,
+    county: row.county || undefined,
+    town: row.town || undefined,
+    exact_location: row.exact_location || undefined,
+    contact_info: row.contact_info || undefined,
+    offer_policy: row.offer_policy || undefined,
+    payment_method: row.payment_method || undefined,
+    link_url: row.link_url || '',
+    image_url: row.image_url || '',
+    active,
+    owner_uid: row.owner_uid,
+    owner_username: row.owner_username || undefined,
+    status: mapAdStatus(row.status, active),
+    amount_kes: row.amount_kes || 100,
+    mpesa_receipt: row.mpesa_receipt || undefined,
+    updated: row.updated,
+  };
+}
+
+async function listAllAdsEdge(db: D1Database): Promise<SponsoredAd[]> {
+  await ensureExtendedTables(db);
+  const extRows = await db
+    .prepare('SELECT * FROM ads ORDER BY updated DESC LIMIT ?')
+    .bind(MAX_ADS)
+    .all<ExtendedAdRow>();
+  const legacyRows = await db
+    .prepare('SELECT * FROM sponsored_ads ORDER BY updated DESC LIMIT ?')
+    .bind(MAX_ADS)
+    .all<SponsoredAdRow>();
+  const byId = new Map<string, SponsoredAd>();
+  for (const r of legacyRows.results) {
+    byId.set(r.id, mapAdRow(r));
+  }
+  for (const r of extRows.results) {
+    byId.set(r.id, mapExtendedAdRow(r));
+  }
+  return Array.from(byId.values())
+    .sort((a, b) => (b.updated || '').localeCompare(a.updated || ''))
+    .slice(0, MAX_ADS);
+}
+
+async function upsertExtendedAdEdge(db: D1Database, ad: SponsoredAd): Promise<void> {
+  await ensureExtendedTables(db);
+  const status = mapAdStatus(ad.status || null, Boolean(ad.active));
+  const activeFlag = status === 'published' && ad.active ? 1 : 0;
+  await db
+    .prepare(
+      'INSERT OR REPLACE INTO ads (id, owner_uid, owner_username, shop_name, county, town, exact_location, contact_info, title, description, offer_policy, payment_method, link_url, image_url, status, active, amount_kes, mpesa_receipt, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    )
+    .bind(
+      ad.id,
+      ad.owner_uid || '',
+      ad.owner_username || null,
+      ad.shop_name || ad.sponsor,
+      ad.county || null,
+      ad.town || null,
+      ad.exact_location || null,
+      ad.contact_info || null,
+      ad.title,
+      ad.description,
+      ad.offer_policy || null,
+      ad.payment_method || null,
+      ad.link_url || '',
+      ad.image_url || '',
+      status,
+      activeFlag,
+      ad.amount_kes || 100,
+      ad.mpesa_receipt || null,
+      ad.updated
+    )
+    .run();
+}
+
+async function listShopStaffEdge(db: D1Database, shopUid: string): Promise<VendorStaffMember[]> {
+  await ensureExtendedTables(db);
+  const rows = await db
+    .prepare('SELECT id, shop_uid, name, role, active, created FROM shop_staff WHERE shop_uid = ? ORDER BY created ASC')
+    .bind(shopUid)
+    .all<{ id: string; shop_uid: string; name: string; role: 'owner' | 'manager' | 'cashier'; active: number; created: string }>();
+  return rows.results.map((r) => ({
+    id: r.id,
+    shop_uid: r.shop_uid,
+    name: r.name,
+    role: r.role,
+    active: Boolean(r.active),
+    created: r.created,
+  }));
 }
 
 // ---------- Messaging Helpers ----------
@@ -1072,16 +1306,30 @@ function validateSyncChange(change: unknown): SyncChange {
 // ---------- Main Edge Router ----------
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    const url = new URL(request.url);
-    const pathname = url.pathname;
-
-    if (!pathname.startsWith('/api/')) {
-      if (env.ASSETS) return env.ASSETS.fetch(request);
-      return new Response('Maze Edge Worker active', { status: 200 });
+    const resp = await handleWorkerRequest(request, env);
+    if (new URL(request.url).pathname.startsWith('/api/')) {
+      return withCors(request, resp);
     }
+    return resp;
+  },
+};
 
-    try {
-      // ---------- Health & Public Info ----------
+async function handleWorkerRequest(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  const pathname = url.pathname;
+
+  if (!pathname.startsWith('/api/')) {
+    if (env.ASSETS) return env.ASSETS.fetch(request);
+    return new Response('Maze Edge Worker active', { status: 200 });
+  }
+
+  if (request.method === 'OPTIONS') {
+    return new Response(null, { status: 204 });
+  }
+
+  try {
+    await ensureExtendedTables(env.DB);
+    // ---------- Health & Public Info ----------
       if (pathname === '/api/ping' && request.method === 'GET') {
         return json({ ok: true, edge: 'cloudflare-d1' });
       }
@@ -1636,10 +1884,8 @@ export default {
           };
         });
 
-        const adRows = await env.DB.prepare('SELECT * FROM sponsored_ads WHERE active = 1 ORDER BY updated DESC LIMIT ?')
-          .bind(MAX_ADS)
-          .all<SponsoredAdRow>();
-        const ads = adRows.results.map(mapAdRow);
+        const allAds = await listAllAdsEdge(env.DB);
+        const ads = allAds.filter((a) => isAdLive(a));
 
         if (compressed) {
           return {
@@ -1748,6 +1994,24 @@ export default {
         return handleDeleteMarketPrice(user, priceId, typeof body.reason === 'string' ? body.reason : undefined);
       }
 
+      if (pathname === '/api/market/prices/report' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        const cleanId = String(body.id || '').trim();
+        const cleanReason = String(body.reason || '').trim().slice(0, 300);
+        if (!cleanId) return json({ error: 'Missing listing id' }, 400);
+        if (!cleanReason) return json({ error: 'Please explain why you are reporting this listing' }, 400);
+        const entry = await env.DB.prepare('SELECT * FROM market_prices WHERE id = ?')
+          .bind(cleanId)
+          .first<MarketPriceRow>();
+        if (!entry) return json({ error: 'Market price listing not found' }, 404);
+        await addSystemMessageEdge(
+          env.DB,
+          user.uid,
+          `[Listing Report] User @${user.username} reported listing #${entry.id} ("${entry.product}" at ${entry.store}, Ksh ${entry.price}, shared by ${entry.display_name}). Reason: ${cleanReason}`
+        );
+        return json({ ok: true });
+      }
+
       if (pathname === '/api/market/vendors' && request.method === 'GET') {
         await requireSession(request, env);
         const revQ = url.searchParams.get('rev');
@@ -1788,9 +2052,8 @@ export default {
       if (pathname === '/api/business/state' && request.method === 'GET') {
         const { user } = await requireSession(request, env);
         const state = await loadVendorState(env.DB, user.uid);
-        const adRows = await env.DB.prepare('SELECT * FROM sponsored_ads WHERE owner_uid = ? ORDER BY updated DESC')
-          .bind(user.uid)
-          .all<SponsoredAdRow>();
+        const allAds = await listAllAdsEdge(env.DB);
+        const staff = await listShopStaffEdge(env.DB, user.uid);
         const pos: PosConnectorStatus = {
           configured: Boolean(state.pos_key_hash),
           key_prefix: state.pos_key_prefix || null,
@@ -1803,7 +2066,8 @@ export default {
           skus: state.skus,
           restocks: state.restocks,
           sales: state.sales,
-          ads: adRows.results.map(mapAdRow),
+          staff,
+          ads: allAds.filter((a) => a.owner_uid === user.uid),
           pos,
         });
       }
@@ -1919,6 +2183,7 @@ export default {
             state.skus.unshift(newSku);
             sku = newSku;
           }
+          const paymentStatus = r.payment_status === 'credit' ? 'credit' : 'paid';
           added.push({
             id: randomHex(5),
             sku_id: sku?.id,
@@ -1930,9 +2195,69 @@ export default {
             total_cost: Math.round(qty * unitCost * 100) / 100,
             date: String(r.date || cleanDate).slice(0, 10),
             note: String(r.note || '').trim().slice(0, 160) || undefined,
+            payment_status: paymentStatus,
+            paid: r.paid === undefined ? paymentStatus !== 'credit' : Boolean(r.paid),
           });
         }
         state.restocks = [...added, ...state.restocks];
+        await saveVendorState(env.DB, user.uid, state);
+        await rebuildVendorListings(env.DB, user, state.skus);
+        return json({ skus: state.skus, restocks: state.restocks });
+      }
+
+      if (pathname === '/api/business/restocks/manage' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        const id = String(body.id || '').trim();
+        const action = body.action === 'delete' ? 'delete' : 'update';
+        if (!id) return json({ error: 'Missing restock id' }, 400);
+        const stamp = nowUtcIso();
+        const state = await loadVendorState(env.DB, user.uid);
+        const idx = state.restocks.findIndex((r) => r.id === id);
+        if (idx < 0) return json({ error: 'Restock record not found' }, 404);
+        const existing = state.restocks[idx];
+        const sku = existing.sku_id ? state.skus.find((s) => s.id === existing.sku_id) : undefined;
+
+        if (action === 'delete') {
+          if (sku) {
+            sku.units_remaining = Math.max(0, Math.round((sku.units_remaining - existing.qty) * 1000) / 1000);
+            sku.updated = stamp;
+          }
+          state.restocks.splice(idx, 1);
+        } else {
+          const nextQty = body.qty !== undefined ? Number(body.qty) : existing.qty;
+          const nextCost = body.unit_cost !== undefined ? Number(body.unit_cost) : existing.unit_cost;
+          if (!Number.isFinite(nextQty) || nextQty <= 0 || !Number.isFinite(nextCost) || nextCost < 0) {
+            return json({ error: 'Enter valid quantity and unit cost' }, 400);
+          }
+          const deltaQty = nextQty - existing.qty;
+          if (sku) {
+            sku.units_remaining = Math.max(0, Math.round((sku.units_remaining + deltaQty) * 1000) / 1000);
+            sku.cost_price = nextCost;
+            sku.updated = stamp;
+          }
+          const payStatus =
+            body.payment_status === 'credit' || body.payment_status === 'paid'
+              ? body.payment_status
+              : existing.payment_status || 'paid';
+          state.restocks[idx] = {
+            ...existing,
+            supplier:
+              body.supplier !== undefined
+                ? String(body.supplier).trim().slice(0, 80) || existing.supplier
+                : existing.supplier,
+            category:
+              body.category !== undefined
+                ? String(body.category).trim().slice(0, 50) || existing.category
+                : existing.category,
+            qty: nextQty,
+            unit_cost: nextCost,
+            total_cost: Math.round(nextQty * nextCost * 100) / 100,
+            date: body.date !== undefined ? String(body.date).slice(0, 10) || existing.date : existing.date,
+            note: body.note !== undefined ? String(body.note).trim().slice(0, 160) || undefined : existing.note,
+            payment_status: payStatus,
+            paid: body.paid !== undefined ? Boolean(body.paid) : payStatus !== 'credit',
+          };
+        }
         await saveVendorState(env.DB, user.uid, state);
         await rebuildVendorListings(env.DB, user, state.skus);
         return json({ skus: state.skus, restocks: state.restocks });
@@ -1965,6 +2290,12 @@ export default {
           sku.updated = stamp;
           const total = Math.round(qty * unitPrice * 100) / 100;
           const cogs = Math.round(qty * sku.cost_price * 100) / 100;
+          const pm: SalePaymentMethod =
+            r.payment_method === 'mpesa' ||
+            r.payment_method === 'credit' ||
+            r.payment_method === 'split'
+              ? r.payment_method
+              : 'cash';
           added.push({
             id: randomHex(5),
             sku_id: sku.id,
@@ -1977,12 +2308,168 @@ export default {
             channel: 'manual',
             date: String(r.date || cleanDate).slice(0, 10),
             note: String(r.note || '').trim().slice(0, 160) || undefined,
+            payment_method: pm,
+            cash_amount:
+              r.cash_amount !== undefined && Number.isFinite(Number(r.cash_amount))
+                ? Number(r.cash_amount)
+                : pm === 'cash'
+                  ? total
+                  : 0,
+            mpesa_amount:
+              r.mpesa_amount !== undefined && Number.isFinite(Number(r.mpesa_amount))
+                ? Number(r.mpesa_amount)
+                : pm === 'mpesa'
+                  ? total
+                  : 0,
+            customer_name: String(r.customer_name || '').trim().slice(0, 60) || undefined,
+            paid: r.paid === undefined ? pm !== 'credit' : Boolean(r.paid),
+            cashier_id: typeof r.cashier_id === 'string' ? r.cashier_id.slice(0, 40) : undefined,
+            cashier_name: typeof r.cashier_name === 'string' ? r.cashier_name.slice(0, 60) : undefined,
           });
         }
         state.sales = [...added, ...state.sales];
         await saveVendorState(env.DB, user.uid, state);
         await rebuildVendorListings(env.DB, user, state.skus);
         return json({ skus: state.skus, sales: state.sales });
+      }
+
+      if (pathname === '/api/business/sales/manage' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        const id = String(body.id || '').trim();
+        const action = body.action === 'delete' ? 'delete' : 'update';
+        if (!id) return json({ error: 'Missing sale id' }, 400);
+        const stamp = nowUtcIso();
+        const state = await loadVendorState(env.DB, user.uid);
+        const idx = state.sales.findIndex((s) => s.id === id);
+        if (idx < 0) return json({ error: 'Sale record not found' }, 404);
+        const existing = state.sales[idx];
+        const sku = state.skus.find((s) => s.id === existing.sku_id);
+
+        if (action === 'delete') {
+          if (sku) {
+            sku.units_remaining = Math.round((sku.units_remaining + existing.qty) * 1000) / 1000;
+            sku.updated = stamp;
+          }
+          state.sales.splice(idx, 1);
+        } else {
+          const nextQty = body.qty !== undefined ? Number(body.qty) : existing.qty;
+          const nextPrice = body.unit_price !== undefined ? Number(body.unit_price) : existing.unit_price;
+          if (!Number.isFinite(nextQty) || nextQty <= 0 || !Number.isFinite(nextPrice) || nextPrice < 0) {
+            return json({ error: 'Enter valid quantity and unit price' }, 400);
+          }
+          if (sku) {
+            const restoreDelta = existing.qty - nextQty;
+            sku.units_remaining = Math.max(0, Math.round((sku.units_remaining + restoreDelta) * 1000) / 1000);
+            sku.updated = stamp;
+          }
+          const total = Math.round(nextQty * nextPrice * 100) / 100;
+          const cogs = Math.round(nextQty * existing.cost_price * 100) / 100;
+          const pm: SalePaymentMethod =
+            body.payment_method === 'cash' ||
+            body.payment_method === 'mpesa' ||
+            body.payment_method === 'credit' ||
+            body.payment_method === 'split'
+              ? body.payment_method
+              : existing.payment_method || 'cash';
+          state.sales[idx] = {
+            ...existing,
+            qty: nextQty,
+            unit_price: nextPrice,
+            total,
+            profit: Math.round((total - cogs) * 100) / 100,
+            date: body.date !== undefined ? String(body.date).slice(0, 10) || existing.date : existing.date,
+            note: body.note !== undefined ? String(body.note).trim().slice(0, 160) || undefined : existing.note,
+            payment_method: pm,
+            cash_amount:
+              body.cash_amount !== undefined ? Number(body.cash_amount) : pm === 'cash' ? total : existing.cash_amount,
+            mpesa_amount:
+              body.mpesa_amount !== undefined ? Number(body.mpesa_amount) : pm === 'mpesa' ? total : existing.mpesa_amount,
+            customer_name:
+              body.customer_name !== undefined
+                ? String(body.customer_name).trim().slice(0, 60) || undefined
+                : existing.customer_name,
+            paid: body.paid !== undefined ? Boolean(body.paid) : pm !== 'credit',
+          };
+        }
+        await saveVendorState(env.DB, user.uid, state);
+        await rebuildVendorListings(env.DB, user, state.skus);
+        return json({ skus: state.skus, sales: state.sales });
+      }
+
+      if (pathname === '/api/business/staff' && request.method === 'GET') {
+        const { user } = await requireSession(request, env);
+        return json({ staff: await listShopStaffEdge(env.DB, user.uid) });
+      }
+
+      if (pathname === '/api/business/staff/save' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        const action = body.action === 'delete' ? 'delete' : 'save';
+        const stamp = nowUtcIso();
+        if (action === 'delete') {
+          const id = String(body.id || '').trim();
+          await env.DB.prepare('DELETE FROM shop_staff WHERE id = ? AND shop_uid = ?')
+            .bind(id, user.uid)
+            .run();
+          return json({ staff: await listShopStaffEdge(env.DB, user.uid) });
+        }
+        const id = String(body.id || '').trim() || `st_${randomHex(5)}`;
+        const name = String(body.name || '').trim().slice(0, 60);
+        if (!name) return json({ error: 'Staff member name is required' }, 400);
+        const role = body.role === 'manager' || body.role === 'owner' ? body.role : 'cashier';
+        const pinRaw = typeof body.pin === 'string' ? body.pin.trim() : '';
+        const existing = await env.DB.prepare('SELECT * FROM shop_staff WHERE id = ? AND shop_uid = ?')
+          .bind(id, user.uid)
+          .first<ShopStaffRow>();
+        if (!existing && !/^\d{4}$/.test(pinRaw)) {
+          return json({ error: 'Enter a 4-digit numeric Till PIN' }, 400);
+        }
+        if (pinRaw && !/^\d{4}$/.test(pinRaw)) {
+          return json({ error: 'PIN must be exactly 4 digits' }, 400);
+        }
+        const pinSalt = pinRaw ? randomHex(8) : existing!.pin_salt;
+        const pinHash = pinRaw ? await hashStaffPinEdge(pinRaw, pinSalt) : existing!.pin_hash;
+        const active = body.active === undefined ? 1 : body.active ? 1 : 0;
+        await env.DB.prepare(
+          'INSERT OR REPLACE INTO shop_staff (id, shop_uid, name, role, pin_salt, pin_hash, active, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+        )
+          .bind(id, user.uid, name, role, pinSalt, pinHash, active, existing?.created || stamp)
+          .run();
+        return json({ staff: await listShopStaffEdge(env.DB, user.uid) });
+      }
+
+      if (pathname === '/api/business/staff/verify-pin' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        if (typeof body.password === 'string' && body.password.length > 0) {
+          const verified = await verifyCredentials(env.DB, user.username, body.password, true);
+          if (!verified) return json({ error: 'Incorrect owner password' }, 401);
+          return json({ ok: true, unlocked_owner: true, staff: null });
+        }
+        const pin = String(body.pin || '').trim();
+        if (!/^\d{4}$/.test(pin)) return json({ error: 'Enter a 4-digit PIN' }, 400);
+        const staffRows = await env.DB.prepare('SELECT * FROM shop_staff WHERE shop_uid = ? AND active = 1')
+          .bind(user.uid)
+          .all<ShopStaffRow>();
+        let matched: ShopStaffRow | null = null;
+        for (const s of staffRows.results) {
+          const candidate = await hashStaffPinEdge(pin, s.pin_salt);
+          if (constantTimeEqualHex(candidate, s.pin_hash)) {
+            matched = s;
+            break;
+          }
+        }
+        if (!matched) return json({ error: 'Invalid 4-digit Till PIN' }, 401);
+        return json({
+          ok: true,
+          unlocked_owner: matched.role === 'owner' || matched.role === 'manager',
+          staff: {
+            id: matched.id,
+            shop_uid: matched.shop_uid,
+            name: matched.name,
+            role: matched.role,
+            active: Boolean(matched.active),
+            created: matched.created,
+          } satisfies VendorStaffMember,
+        });
       }
 
       if (pathname === '/api/business/ads' && request.method === 'POST') {
@@ -1996,31 +2483,211 @@ export default {
           {
             ...body,
             sponsor: body.sponsor || profile?.shop_name || user.username,
+            shop_name: body.shop_name || profile?.shop_name || user.username,
+            county: body.county || profile?.county,
+            town: body.town || profile?.town,
+            exact_location: body.exact_location || profile?.exact_location,
+            contact_info: body.contact_info || profile?.contact_info,
             owner_uid: user.uid,
+            owner_username: user.username,
             active: Boolean(user.admin && body.active !== false),
-            status: user.admin ? 'active' : 'pending',
+            status: user.admin ? 'published' : 'unpaid',
           },
           adId,
           nowUtcIso().slice(0, 19)
         );
-        await env.DB.prepare(
-          'INSERT OR REPLACE INTO sponsored_ads (id, owner_uid, title, description, sponsor, link_url, image_url, active, status, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-        )
-          .bind(
-            ad.id,
-            user.uid,
-            ad.title,
-            ad.description,
-            ad.sponsor,
-            ad.link_url,
-            ad.image_url,
-            ad.active ? 1 : 0,
-            ad.status || 'pending',
-            ad.updated
-          )
-          .run();
+        await upsertExtendedAdEdge(env.DB, ad);
         const rev = await kvBump(env.DB, 'market:rev');
         return json({ ad, rev });
+      }
+
+      if (pathname === '/api/business/ads/publish-request' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        if (user.role !== 'vendor' && !user.admin) {
+          return json({ error: 'Vendor account required' }, 403);
+        }
+        const phone = normalizeKenyaMsisdn(body.phone);
+        const adId = String(body.id || '').trim() || `ad_${randomHex(5)}`;
+        const feeKes = Math.max(1, Number.parseInt(env.MPESA_AD_FEE_KES || '100', 10) || 100);
+        const profile = parseVendorProfile(user.vendor_profile);
+
+        const ad = normalizeAd(
+          {
+            ...body,
+            id: adId,
+            sponsor: body.sponsor || body.shop_name || profile?.shop_name || user.username,
+            shop_name: body.shop_name || profile?.shop_name || user.username,
+            county: body.county || profile?.county,
+            town: body.town || profile?.town,
+            exact_location: body.exact_location || profile?.exact_location,
+            contact_info: body.contact_info || profile?.contact_info,
+            owner_uid: user.uid,
+            owner_username: user.username,
+            amount_kes: feeKes,
+            active: false,
+            status: 'unpaid',
+          },
+          adId,
+          nowUtcIso().slice(0, 19)
+        );
+        await upsertExtendedAdEdge(env.DB, ad);
+
+        const consumerKey = (env.MPESA_CONSUMER_KEY || '').trim();
+        const consumerSecret = (env.MPESA_CONSUMER_SECRET || '').trim();
+        const shortcode = (env.MPESA_SHORTCODE || '').trim();
+        const passkey = (env.MPESA_PASSKEY || '').trim();
+        const callbackUrl = (env.MPESA_CALLBACK_URL || '').trim();
+        if (!consumerKey || !consumerSecret || !shortcode || !passkey || !callbackUrl) {
+          return json(
+            {
+              error: 'M-Pesa Express payment gateway is not configured on this server yet. Your ad draft has been saved as Unpaid.',
+              code: 'mpesa_not_configured',
+            },
+            503
+          );
+        }
+
+        const darajaBase =
+          (env.MPESA_ENV || 'sandbox').toLowerCase() === 'production'
+            ? 'https://api.safaricom.co.ke'
+            : 'https://sandbox.safaricom.co.ke';
+
+        const authToken = btoa(`${consumerKey}:${consumerSecret}`);
+        const oauthResp = await fetch(`${darajaBase}/oauth/v1/generate?grant_type=client_credentials`, {
+          method: 'GET',
+          headers: { Authorization: `Basic ${authToken}` },
+        });
+        const oauthJson = (await oauthResp.json().catch(() => ({}))) as { access_token?: string; errorMessage?: string };
+        if (!oauthResp.ok || !oauthJson.access_token) {
+          return json({ error: oauthJson.errorMessage || 'Could not authenticate with Safaricom Daraja' }, 502);
+        }
+
+        const timestamp = darajaTimestamp();
+        const stkPassword = btoa(`${shortcode}${passkey}${timestamp}`);
+        const stkResp = await fetch(`${darajaBase}/mpesa/stkpush/v1/processrequest`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${oauthJson.access_token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            BusinessShortCode: shortcode,
+            Password: stkPassword,
+            Timestamp: timestamp,
+            TransactionType: 'CustomerPayBillOnline',
+            Amount: feeKes,
+            PartyA: phone,
+            PartyB: shortcode,
+            PhoneNumber: phone,
+            CallBackURL: callbackUrl,
+            AccountReference: 'MAZE-AD',
+            TransactionDesc: `Maze Ad ${ad.id}`.slice(0, 20),
+          }),
+        });
+        const stkJson = (await stkResp.json().catch(() => ({}))) as {
+          CheckoutRequestID?: string;
+          MerchantRequestID?: string;
+          CustomerMessage?: string;
+          errorMessage?: string;
+        };
+        if (!stkResp.ok || !stkJson.CheckoutRequestID) {
+          return json({ error: stkJson.errorMessage || 'Safaricom M-Pesa Express STK push failed' }, 502);
+        }
+
+        const stamp = nowUtcIso();
+        await env.DB.prepare(
+          'INSERT OR REPLACE INTO mpesa_payments (checkout_request_id, merchant_request_id, ad_id, owner_uid, phone, amount, status, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        )
+          .bind(
+            stkJson.CheckoutRequestID,
+            stkJson.MerchantRequestID || null,
+            ad.id,
+            user.uid,
+            phone,
+            feeKes,
+            'pending',
+            stamp,
+            stamp
+          )
+          .run();
+
+        return json({
+          ok: true,
+          ad,
+          checkout_request_id: stkJson.CheckoutRequestID,
+          merchant_request_id: stkJson.MerchantRequestID,
+          amount_kes: feeKes,
+          customer_message: stkJson.CustomerMessage || 'Check your phone to enter your M-Pesa PIN.',
+        });
+      }
+
+      if (pathname.startsWith('/api/business/ads/') && pathname.endsWith('/status') && request.method === 'GET') {
+        const { user } = await requireSession(request, env);
+        const adId = decodeURIComponent(pathname.slice('/api/business/ads/'.length, -'/status'.length));
+        const allAds = await listAllAdsEdge(env.DB);
+        const ad = allAds.find((a) => a.id === adId);
+        if (!ad) return json({ error: 'Ad not found' }, 404);
+        if (ad.owner_uid !== user.uid && !user.admin) return json({ error: 'Not allowed' }, 403);
+        const pRow = await env.DB.prepare(
+          'SELECT * FROM mpesa_payments WHERE ad_id = ? ORDER BY created DESC LIMIT 1'
+        )
+          .bind(adId)
+          .first<MpesaPaymentRow>();
+        const payment: MpesaPaymentRecord | null = pRow
+          ? {
+              checkout_request_id: pRow.checkout_request_id,
+              merchant_request_id: pRow.merchant_request_id || undefined,
+              ad_id: pRow.ad_id,
+              owner_uid: pRow.owner_uid,
+              phone: pRow.phone,
+              amount: pRow.amount,
+              status: pRow.status === 'completed' || pRow.status === 'failed' ? pRow.status : 'pending',
+              mpesa_receipt: pRow.mpesa_receipt || undefined,
+              result_code: pRow.result_code ?? undefined,
+              result_desc: pRow.result_desc || undefined,
+              created: pRow.created,
+              updated: pRow.updated,
+            }
+          : null;
+        return json({ ad, payment });
+      }
+
+      if (pathname === '/api/mpesa/callback' && request.method === 'POST') {
+        const stk = ((body.Body as Record<string, unknown> | undefined)?.stkCallback || {}) as {
+          CheckoutRequestID?: string;
+          ResultCode?: number;
+          ResultDesc?: string;
+          CallbackMetadata?: { Item?: Array<{ Name?: string; Value?: unknown }> };
+        };
+        const checkoutId = String(stk.CheckoutRequestID || '').trim();
+        if (checkoutId) {
+          const resultCode = Number(stk.ResultCode ?? -1);
+          const resultDesc = String(stk.ResultDesc || '').slice(0, 200);
+          const metaItems = stk.CallbackMetadata?.Item || [];
+          const receiptItem = metaItems.find((i) => i.Name === 'MpesaReceiptNumber');
+          const mpesaReceipt = receiptItem?.Value ? String(receiptItem.Value).slice(0, 60) : null;
+          const stamp = nowUtcIso();
+          const payRow = await env.DB.prepare('SELECT ad_id FROM mpesa_payments WHERE checkout_request_id = ?')
+            .bind(checkoutId)
+            .first<{ ad_id: string }>();
+          await env.DB.prepare(
+            'UPDATE mpesa_payments SET status = ?, result_code = ?, result_desc = ?, mpesa_receipt = COALESCE(?, mpesa_receipt), updated = ? WHERE checkout_request_id = ?'
+          )
+            .bind(resultCode === 0 ? 'completed' : 'failed', resultCode, resultDesc, mpesaReceipt, stamp, checkoutId)
+            .run();
+          if (resultCode === 0 && payRow?.ad_id) {
+            await env.DB.prepare(
+              'UPDATE ads SET status = ?, active = 1, mpesa_receipt = COALESCE(?, mpesa_receipt), updated = ? WHERE id = ?'
+            )
+              .bind('published', mpesaReceipt, stamp.slice(0, 19), payRow.ad_id)
+              .run();
+            await env.DB.prepare('UPDATE sponsored_ads SET active = 1, status = ?, updated = ? WHERE id = ?')
+              .bind('published', stamp.slice(0, 19), payRow.ad_id)
+              .run();
+            await kvBump(env.DB, 'market:rev');
+          }
+        }
+        return json({ ResultCode: 0, ResultDesc: 'Accepted' });
       }
 
       if (pathname === '/api/business/pos/status' && request.method === 'GET') {
@@ -2533,10 +3200,7 @@ export default {
         const action = request.method === 'GET' ? 'list' : body.action || ('title' in body || 'ad' in body ? 'save' : 'list');
 
         if (action === 'list') {
-          const rows = await env.DB.prepare('SELECT * FROM sponsored_ads ORDER BY updated DESC LIMIT ?')
-            .bind(MAX_ADS)
-            .all<SponsoredAdRow>();
-          return json({ ads: rows.results.map(mapAdRow) });
+          return json({ ads: await listAllAdsEdge(env.DB) });
         }
         if (action === 'save') {
           const payload =
@@ -2544,58 +3208,357 @@ export default {
               ? (body.ad as Record<string, unknown>)
               : body;
           const adId = String(payload.id || '').trim() || randomHex(5);
-          const existing = await env.DB.prepare('SELECT owner_uid FROM sponsored_ads WHERE id = ?')
-            .bind(adId)
-            .first<{ owner_uid: string | null }>();
-          const ad = normalizeAd(payload, adId, nowUtcIso().slice(0, 19));
-          await env.DB.prepare(
-            'INSERT OR REPLACE INTO sponsored_ads (id, owner_uid, title, description, sponsor, link_url, image_url, active, status, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-          )
-            .bind(
-              ad.id,
-              existing?.owner_uid || ad.owner_uid || user.uid,
-              ad.title,
-              ad.description,
-              ad.sponsor,
-              ad.link_url,
-              ad.image_url,
-              ad.active ? 1 : 0,
-              ad.status || (ad.active ? 'active' : 'paused'),
-              ad.updated
-            )
-            .run();
+          const allExisting = await listAllAdsEdge(env.DB);
+          const existing = allExisting.find((a) => a.id === adId);
+          const ad = normalizeAd(
+            {
+              ...payload,
+              owner_uid: existing?.owner_uid || payload.owner_uid || user.uid,
+              owner_username: existing?.owner_username || user.username,
+            },
+            adId,
+            nowUtcIso().slice(0, 19)
+          );
+          await upsertExtendedAdEdge(env.DB, ad);
           const rev = await kvBump(env.DB, 'market:rev');
-          const rows = await env.DB.prepare('SELECT * FROM sponsored_ads ORDER BY updated DESC LIMIT ?')
-            .bind(MAX_ADS)
-            .all<SponsoredAdRow>();
-          return json({ ads: rows.results.map(mapAdRow), rev });
+          return json({ ads: await listAllAdsEdge(env.DB), rev });
         }
         if (action === 'toggle') {
           const id = String(body.id || '').trim();
-          const existing = await env.DB.prepare('SELECT active FROM sponsored_ads WHERE id = ?')
-            .bind(id)
-            .first<{ active: number }>();
+          const existing = (await listAllAdsEdge(env.DB)).find((a) => a.id === id);
           if (!existing) return json({ error: 'Ad not found' }, 404);
-          const nextActive = existing.active ? 0 : 1;
+          const nextActive = !Boolean(existing.active);
+          await upsertExtendedAdEdge(env.DB, {
+            ...existing,
+            active: nextActive,
+            status: nextActive ? 'published' : 'suspended',
+            updated: nowUtcIso().slice(0, 19),
+          });
           await env.DB.prepare('UPDATE sponsored_ads SET active = ?, status = ?, updated = ? WHERE id = ?')
-            .bind(nextActive, nextActive ? 'active' : 'paused', nowUtcIso().slice(0, 19), id)
+            .bind(nextActive ? 1 : 0, nextActive ? 'published' : 'suspended', nowUtcIso().slice(0, 19), id)
             .run();
           const rev = await kvBump(env.DB, 'market:rev');
-          const rows = await env.DB.prepare('SELECT * FROM sponsored_ads ORDER BY updated DESC LIMIT ?')
-            .bind(MAX_ADS)
-            .all<SponsoredAdRow>();
-          return json({ ads: rows.results.map(mapAdRow), rev });
+          return json({ ads: await listAllAdsEdge(env.DB), rev });
         }
         if (action === 'delete') {
           const id = String(body.id || '').trim();
+          await env.DB.prepare('DELETE FROM ads WHERE id = ?').bind(id).run();
           await env.DB.prepare('DELETE FROM sponsored_ads WHERE id = ?').bind(id).run();
           const rev = await kvBump(env.DB, 'market:rev');
-          const rows = await env.DB.prepare('SELECT * FROM sponsored_ads ORDER BY updated DESC LIMIT ?')
-            .bind(MAX_ADS)
-            .all<SponsoredAdRow>();
-          return json({ ads: rows.results.map(mapAdRow), rev });
+          return json({ ads: await listAllAdsEdge(env.DB), rev });
         }
         return json({ error: 'Unknown ads action' }, 400);
+      }
+
+      if (
+        pathname.startsWith('/api/admin/ads/') &&
+        pathname.endsWith('/moderate') &&
+        request.method === 'POST'
+      ) {
+        const { user } = await requireSession(request, env, body);
+        if (!user.admin) return json({ error: 'Not allowed' }, 403);
+        const adId = decodeURIComponent(pathname.slice('/api/admin/ads/'.length, -'/moderate'.length));
+        const existing = (await listAllAdsEdge(env.DB)).find((a) => a.id === adId);
+        if (!existing) return json({ error: 'Ad not found' }, 404);
+        const targetStatus: SponsoredAdStatus = body.status === 'suspended' ? 'suspended' : 'published';
+        const nextAd: SponsoredAd = {
+          ...existing,
+          status: targetStatus,
+          active: targetStatus === 'published',
+          updated: nowUtcIso().slice(0, 19),
+        };
+        await upsertExtendedAdEdge(env.DB, nextAd);
+        await env.DB.prepare('UPDATE sponsored_ads SET active = ?, status = ?, updated = ? WHERE id = ?')
+          .bind(nextAd.active ? 1 : 0, targetStatus, nextAd.updated, adId)
+          .run();
+        const rev = await kvBump(env.DB, 'market:rev');
+        return json({ ad: nextAd, ads: await listAllAdsEdge(env.DB), rev });
+      }
+
+      if (pathname === '/api/admin/demo-seed' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        if (!user.admin) return json({ error: 'Not allowed' }, 403);
+        const action = body.action === 'inject' || body.action === 'clear' ? body.action : 'status';
+
+        const countCurrent = async () => {
+          const hRow = await env.DB.prepare('SELECT payload FROM household_ledgers WHERE uid = ?')
+            .bind(user.uid)
+            .first<{ payload: string }>();
+          const hData: HouseholdData = hRow
+            ? withStaticProducts(decodeZ<Partial<HouseholdData>>(hRow.payload))
+            : emptyHouseholdData();
+          const v = await loadVendorState(env.DB, user.uid);
+          const mRows = await env.DB.prepare('SELECT id FROM market_prices').all<{ id: string }>();
+          const ads = await listAllAdsEdge(env.DB);
+          const staff = await listShopStaffEdge(env.DB, user.uid);
+          return {
+            personal_purchases: hData.purchases.filter((x) => isPitchRecordId(x.id)).length,
+            personal_subscriptions: (hData.subscriptions || []).filter((x) => isPitchRecordId(x.id)).length,
+            personal_plans: (hData.plans || []).filter((x) => isPitchRecordId(x.id)).length,
+            business_skus: v.skus.filter((x) => isPitchRecordId(x.id)).length,
+            business_restocks: v.restocks.filter((x) => isPitchRecordId(x.id)).length,
+            business_sales: v.sales.filter((x) => isPitchRecordId(x.id)).length,
+            business_staff: staff.filter((x) => isPitchRecordId(x.id)).length,
+            market_prices: mRows.results.filter((x) => isPitchRecordId(x.id)).length,
+            ads: ads.filter((x) => isPitchRecordId(x.id)).length,
+          };
+        };
+
+        if (action === 'status') {
+          return json({ ok: true, action, counts: await countCurrent() });
+        }
+
+        const stamp = nowUtcIso();
+        const hRow = await env.DB.prepare('SELECT payload, rev FROM household_ledgers WHERE uid = ?')
+          .bind(user.uid)
+          .first<{ payload: string; rev: number }>();
+        const curHousehold: HouseholdData = hRow
+          ? withStaticProducts(decodeZ<Partial<HouseholdData>>(hRow.payload))
+          : emptyHouseholdData();
+        const curRev = hRow?.rev ?? 0;
+
+        if (action === 'inject') {
+          const personalPitch = buildPersonalPitchData(user.username);
+          const bizPitch = buildBusinessPitchData();
+          const curProfile = parseVendorProfile(user.vendor_profile);
+          if (!curProfile?.county || !curProfile?.town || !curProfile?.exact_location) {
+            user.vendor_profile = JSON.stringify(bizPitch.vendorProfile);
+            user.msg_visible = 1;
+            await env.DB.prepare('UPDATE users SET vendor_profile = ?, msg_visible = 1 WHERE uid = ?')
+              .bind(user.vendor_profile, user.uid)
+              .run();
+          }
+
+          const mergedHousehold: HouseholdData = {
+            ...curHousehold,
+            custom_categories: Array.from(
+              new Set([...(curHousehold.custom_categories || []), ...(personalPitch.custom_categories || [])])
+            ),
+            custom_cadences: Array.from(
+              new Set([...(curHousehold.custom_cadences || []), ...(personalPitch.custom_cadences || [])])
+            ),
+            months: { ...curHousehold.months, ...personalPitch.months },
+            purchases: [
+              ...personalPitch.purchases,
+              ...curHousehold.purchases.filter((p) => !isPitchRecordId(p.id)),
+            ],
+            subscriptions: [
+              ...(personalPitch.subscriptions || []),
+              ...(curHousehold.subscriptions || []).filter((s) => !isPitchRecordId(s.id)),
+            ],
+            plans: [
+              ...(personalPitch.plans || []),
+              ...(curHousehold.plans || []).filter((pl) => !isPitchRecordId(pl.id)),
+            ],
+            shopping_items: [
+              ...personalPitch.shopping_items,
+              ...curHousehold.shopping_items.filter((i) => !isPitchRecordId(i.id)),
+            ],
+            trips: [
+              ...personalPitch.trips,
+              ...curHousehold.trips.filter((t) => !isPitchRecordId(t.id)),
+            ],
+          };
+          await env.DB.prepare('INSERT OR REPLACE INTO household_ledgers (uid, payload, rev, updated) VALUES (?, ?, ?, ?)')
+            .bind(user.uid, encodeZ(stripStaticProducts(mergedHousehold)), curRev + 1, stamp)
+            .run();
+
+          const vState = await loadVendorState(env.DB, user.uid);
+          vState.skus = [...bizPitch.skus, ...vState.skus.filter((s) => !isPitchRecordId(s.id))];
+          vState.restocks = [...bizPitch.restocks, ...vState.restocks.filter((r) => !isPitchRecordId(r.id))];
+          vState.sales = [...bizPitch.sales, ...vState.sales.filter((s) => !isPitchRecordId(s.id))];
+          await saveVendorState(env.DB, user.uid, vState);
+          await rebuildVendorListings(env.DB, user, vState.skus);
+
+          for (const sp of bizPitch.defaultStaffPresets) {
+            const salt = randomHex(8);
+            const pinHash = await hashStaffPinEdge(sp.pin, salt);
+            await env.DB.prepare(
+              'INSERT OR REPLACE INTO shop_staff (id, shop_uid, name, role, pin_salt, pin_hash, active, created) VALUES (?, ?, ?, ?, ?, ?, 1, ?)'
+            )
+              .bind(sp.id, user.uid, sp.name, sp.role, salt, pinHash, stamp)
+              .run();
+          }
+
+          for (const m of bizPitch.marketPrices) {
+            await env.DB.prepare(
+              'INSERT OR REPLACE INTO market_prices (id, owner_uid, product, brand, qty, unit, store, price, display_name, date, anonymous, entry_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+            )
+              .bind(
+                m.id,
+                user.uid,
+                m.product,
+                m.brand,
+                m.qty,
+                m.unit,
+                m.store,
+                m.price,
+                m.anonymous ? 'Anonymous' : user.username,
+                m.date,
+                m.anonymous ? 1 : 0,
+                m.entry_type
+              )
+              .run();
+          }
+          for (const a of bizPitch.ads) {
+            await upsertExtendedAdEdge(env.DB, {
+              ...a,
+              owner_uid: user.uid,
+              owner_username: user.username,
+              updated: stamp.slice(0, 19),
+            });
+          }
+          await kvBump(env.DB, 'market:rev');
+          return json({ ok: true, action, counts: await countCurrent() });
+        }
+
+        // clear ONLY pitch_* records
+        const cleanedHousehold: HouseholdData = {
+          ...curHousehold,
+          purchases: curHousehold.purchases.filter((p) => !isPitchRecordId(p.id)),
+          subscriptions: (curHousehold.subscriptions || []).filter((s) => !isPitchRecordId(s.id)),
+          plans: (curHousehold.plans || []).filter((pl) => !isPitchRecordId(pl.id)),
+          shopping_items: curHousehold.shopping_items.filter((i) => !isPitchRecordId(i.id)),
+          trips: curHousehold.trips.filter((t) => !isPitchRecordId(t.id)),
+        };
+        await env.DB.prepare('INSERT OR REPLACE INTO household_ledgers (uid, payload, rev, updated) VALUES (?, ?, ?, ?)')
+          .bind(user.uid, encodeZ(stripStaticProducts(cleanedHousehold)), curRev + 1, stamp)
+          .run();
+
+        const vState = await loadVendorState(env.DB, user.uid);
+        vState.skus = vState.skus.filter((s) => !isPitchRecordId(s.id));
+        vState.restocks = vState.restocks.filter((r) => !isPitchRecordId(r.id));
+        vState.sales = vState.sales.filter((s) => !isPitchRecordId(s.id));
+        await saveVendorState(env.DB, user.uid, vState);
+        await rebuildVendorListings(env.DB, user, vState.skus);
+
+        await env.DB.prepare("DELETE FROM shop_staff WHERE shop_uid = ? AND id LIKE 'pitch_%'").bind(user.uid).run();
+        await env.DB.prepare("DELETE FROM market_prices WHERE id LIKE 'pitch_%'").run();
+        await env.DB.prepare("DELETE FROM ads WHERE id LIKE 'pitch_%'").run();
+        await env.DB.prepare("DELETE FROM sponsored_ads WHERE id LIKE 'pitch_%'").run();
+        await kvBump(env.DB, 'market:rev');
+        return json({ ok: true, action, counts: await countCurrent() });
+      }
+
+      if (pathname === '/api/admin/import-legacy' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        if (!user.admin) return json({ error: 'Not allowed' }, 403);
+        const cleanUrl = String(body.upstash_url || '').trim().replace(/\/+$/, '');
+        const cleanToken = String(body.upstash_token || '').trim();
+        if (!cleanUrl.startsWith('https://') || !cleanToken) {
+          return json({ error: 'Enter a valid https:// Upstash REST URL and REST Token' }, 400);
+        }
+
+        const legacyGet = async (key: string): Promise<string | null> => {
+          const resp = await fetch(cleanUrl, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${cleanToken}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify(['GET', key]),
+          });
+          if (!resp.ok) throw new EdgeApiError(502, `Legacy Upstash connection failed (HTTP ${resp.status})`);
+          const payload = (await resp.json().catch(() => ({}))) as { result?: unknown };
+          return typeof payload.result === 'string' ? payload.result : null;
+        };
+
+        let importedUsers = 0;
+        let importedLedgers = 0;
+        let importedMarket = 0;
+        let importedAds = 0;
+
+        const usersRaw = await legacyGet('hh:users');
+        if (usersRaw) {
+          const usersDoc = decodeZ<{ users?: Array<Record<string, unknown>> }>(usersRaw);
+          for (const lu of usersDoc.users || []) {
+            if (!lu || lu.pending || typeof lu.uid !== 'string' || typeof lu.username !== 'string') continue;
+            const exists = await env.DB.prepare('SELECT uid FROM users WHERE uid = ? OR username = ?')
+              .bind(lu.uid, lu.username)
+              .first();
+            if (!exists) {
+              await env.DB.prepare(
+                'INSERT INTO users (uid, username, salt, iterations, hash, admin, role, msg_visible, vendor_profile, approved, email, email_verified, pending, pending_email, created, created_ts, previous_usernames) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, 1, ?, ?, 0, NULL, ?, ?, ?)'
+              )
+                .bind(
+                  lu.uid,
+                  lu.username,
+                  String(lu.salt || ''),
+                  Number(lu.iterations || PBKDF2_ITERATIONS),
+                  String(lu.hash || ''),
+                  lu.role === 'vendor' ? 'vendor' : 'consumer',
+                  lu.msg_visible ? 1 : 0,
+                  lu.vendor_profile ? JSON.stringify(lu.vendor_profile) : null,
+                  lu.email ? String(lu.email) : null,
+                  lu.email_verified ? 1 : 0,
+                  String(lu.created || todayIso(env)),
+                  Number(lu.created_ts || Math.floor(Date.now() / 1000)),
+                  JSON.stringify(Array.isArray(lu.previous_usernames) ? lu.previous_usernames : [])
+                )
+                .run();
+              importedUsers += 1;
+            }
+            const dRaw = await legacyGet(`hh:data:${lu.uid}`);
+            if (dRaw) {
+              const hasLedger = await env.DB.prepare('SELECT uid FROM household_ledgers WHERE uid = ?')
+                .bind(lu.uid)
+                .first();
+              if (!hasLedger) {
+                await env.DB.prepare('INSERT INTO household_ledgers (uid, payload, rev, updated) VALUES (?, ?, 1, ?)')
+                  .bind(lu.uid, dRaw, nowUtcIso())
+                  .run();
+                importedLedgers += 1;
+              }
+            }
+          }
+        }
+
+        const mktRaw = await legacyGet('market:prices');
+        if (mktRaw) {
+          const mktDoc = decodeZ<{ entries?: MarketPriceEntry[] }>(mktRaw);
+          for (const e of mktDoc.entries || []) {
+            if (!e?.id) continue;
+            const exists = await env.DB.prepare('SELECT id FROM market_prices WHERE id = ?').bind(e.id).first();
+            if (exists) continue;
+            await env.DB.prepare(
+              'INSERT INTO market_prices (id, owner_uid, product, brand, qty, unit, store, price, display_name, date, anonymous, entry_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+            )
+              .bind(
+                e.id,
+                e.owner_uid || null,
+                e.product,
+                e.brand || '',
+                e.qty,
+                e.unit,
+                e.store,
+                e.price,
+                e.display_name,
+                e.date,
+                e.anonymous ? 1 : 0,
+                e.entry_type || 'purchase'
+              )
+              .run();
+            importedMarket += 1;
+          }
+          if (importedMarket > 0) await kvBump(env.DB, 'market:rev');
+        }
+
+        const adsRaw = await legacyGet('market:ads');
+        if (adsRaw) {
+          const adsDoc = decodeZ<{ ads?: SponsoredAd[] }>(adsRaw);
+          const existingAds = new Set((await listAllAdsEdge(env.DB)).map((a) => a.id));
+          for (const a of adsDoc.ads || []) {
+            if (!a?.id || existingAds.has(a.id)) continue;
+            await upsertExtendedAdEdge(env.DB, a);
+            importedAds += 1;
+          }
+          if (importedAds > 0) await kvBump(env.DB, 'market:rev');
+        }
+
+        return json({
+          ok: true,
+          imported_users: importedUsers,
+          imported_ledgers: importedLedgers,
+          imported_market_prices: importedMarket,
+          imported_ads: importedAds,
+        });
       }
 
       if (pathname === '/api/admin/policies' && (request.method === 'GET' || request.method === 'POST')) {
@@ -2625,5 +3588,4 @@ export default {
       }
       return json({ error: err instanceof Error ? err.message : 'Server error' }, 500);
     }
-  },
-};
+}

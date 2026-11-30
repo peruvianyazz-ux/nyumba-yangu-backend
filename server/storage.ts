@@ -4,6 +4,12 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { isValidKenyanCounty } from '../src/shared/kenyaLocations.ts';
 import {
+  buildBusinessPitchData,
+  buildPersonalPitchData,
+  isPitchRecordId,
+} from '../src/shared/pitchSeedData.ts';
+import { isAdLive } from '../src/shared/summaryCore.ts';
+import {
   applyChanges,
   cloneValue,
   deepEqual,
@@ -25,9 +31,11 @@ import type {
   ChatThreadSummary,
   HouseholdData,
   MarketPriceEntry,
+  MpesaPaymentRecord,
   Policies,
   PosConnectorStatus,
   PosSyncEvent,
+  SalePaymentMethod,
   SearchableUser,
   SponsoredAd,
   SyncChange,
@@ -36,6 +44,7 @@ import type {
   VendorRestockPurchase,
   VendorSale,
   VendorSku,
+  VendorStaffMember,
 } from '../src/shared/types.ts';
 import { mailerMode, sendPasswordResetCode, sendVerificationCode } from './mailer.ts';
 
@@ -53,6 +62,7 @@ export const MARK_PREFIX = `${KEY_PREFIX}hh:msgmark:`;
 export const MARKET_PRICES_KEY = `${KEY_PREFIX}market:prices`;
 export const MARKET_REV_KEY = `${KEY_PREFIX}market:rev`;
 export const MARKET_ADS_KEY = `${KEY_PREFIX}market:ads`;
+export const MPESA_PAYMENTS_KEY = `${KEY_PREFIX}mpesa:payments`;
 export const VENDOR_STATE_PREFIX = `${KEY_PREFIX}vendor:state:`;
 export const VENDOR_LISTINGS_KEY = `${KEY_PREFIX}vendor:listings`;
 export const VENDOR_REV_KEY = `${KEY_PREFIX}vendor:rev`;
@@ -388,14 +398,51 @@ interface AuthDocument {
   messages: unknown[];
 }
 
+interface StoredStaffRecord extends VendorStaffMember {
+  pin_salt: string;
+  pin_hash: string;
+}
+
 interface VendorStateDocument {
   skus: VendorSku[];
   restocks: VendorRestockPurchase[];
   sales: VendorSale[];
+  staff?: StoredStaffRecord[];
   pos_key_hash?: string | null;
   pos_key_prefix?: string | null;
   pos_last_sync?: string | null;
   pos_events: PosSyncEvent[];
+}
+
+function hashStaffPin(pin: string, salt: string): string {
+  return crypto.createHash('sha256').update(`${salt}:${pin}`).digest('hex');
+}
+
+function timingSafeHexEqual(aHex: string, bHex: string): boolean {
+  const a = Buffer.from(aHex || '', 'hex');
+  const b = Buffer.from(bHex || '', 'hex');
+  if (a.length === 0 || a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+function normalizeKenyaMsisdn(raw: unknown): string {
+  const digits = String(raw ?? '').replace(/\D+/g, '');
+  if (digits.startsWith('254') && digits.length === 12 && (digits[3] === '7' || digits[3] === '1')) {
+    return digits;
+  }
+  if (digits.startsWith('0') && digits.length === 10 && (digits[1] === '7' || digits[1] === '1')) {
+    return `254${digits.slice(1)}`;
+  }
+  if ((digits.startsWith('7') || digits.startsWith('1')) && digits.length === 9) {
+    return `254${digits}`;
+  }
+  throw new ApiError(400, 'Enter a valid Safaricom M-Pesa phone number (e.g. 0712345678 or 254712345678)');
+}
+
+function darajaTimestamp(): string {
+  const d = new Date();
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}${p(d.getUTCHours())}${p(d.getUTCMinutes())}${p(d.getUTCSeconds())}`;
 }
 
 function nowUtcIso(): string {
@@ -1265,9 +1312,27 @@ export class HouseholdStore {
     );
     let ads = [...(adsDoc.ads || [])];
     if (!includeAllAds) {
-      ads = ads.filter((a) => Boolean(a.active));
+      ads = ads.filter((a) => isAdLive(a));
     }
     return { changed: true as const, rev, prices, ads };
+  }
+
+  async reportMarketPrice(user: StoredUserRecord, priceId: string, reason: string) {
+    const cleanId = String(priceId || '').trim();
+    const cleanReason = String(reason || '').trim().slice(0, 300);
+    if (!cleanId) throw new ApiError(400, 'Missing listing id');
+    if (!cleanReason) throw new ApiError(400, 'Please explain why you are reporting this listing');
+
+    const raw = await this.kv.get(MARKET_PRICES_KEY);
+    const doc = decodePayload<{ entries?: MarketPriceEntry[] }>(raw) || {};
+    const entry = (doc.entries || []).find((e) => e.id === cleanId);
+    if (!entry) throw new ApiError(404, 'Market price listing not found');
+
+    await this.addSystemMessage(
+      user.uid,
+      `[Listing Report] User @${user.username} reported listing #${entry.id} ("${entry.product}" at ${entry.store}, Ksh ${entry.price}, shared by ${entry.display_name}). Reason: ${cleanReason}`
+    );
+    return { ok: true };
   }
 
   async shareMarketPrice(user: StoredUserRecord, payload: Record<string, unknown>) {
@@ -1427,15 +1492,22 @@ export class HouseholdStore {
       throw new ApiError(403, 'Vendor account required');
     }
     const adId = crypto.randomBytes(5).toString('hex');
+    const profile = user.vendor_profile;
     let ad: SponsoredAd;
     try {
       ad = normalizeAd(
         {
           ...payload,
-          sponsor: payload.sponsor || user.vendor_profile?.shop_name || user.username,
+          sponsor: payload.sponsor || profile?.shop_name || user.username,
+          shop_name: payload.shop_name || profile?.shop_name || user.username,
+          county: payload.county || profile?.county,
+          town: payload.town || profile?.town,
+          exact_location: payload.exact_location || profile?.exact_location,
+          contact_info: payload.contact_info || profile?.contact_info,
           owner_uid: user.uid,
+          owner_username: user.username,
           active: Boolean(user.admin && payload.active !== false),
-          status: user.admin ? 'active' : 'pending',
+          status: user.admin ? 'published' : 'unpaid',
         },
         adId,
         nowUtcIso().slice(0, 19)
@@ -1443,12 +1515,243 @@ export class HouseholdStore {
     } catch (err) {
       throw new ApiError(400, err instanceof Error ? err.message : 'Invalid ad submission');
     }
-    const res = await this.mutateAds(
+    const res = await this.mutateAds(user, (ads) => [ad, ...ads], true);
+    return { ad, rev: res.rev };
+  }
+
+  async requestAdPublish(user: StoredUserRecord, payload: Record<string, unknown>) {
+    if (user.role !== 'vendor' && !user.admin) {
+      throw new ApiError(403, 'Vendor account required');
+    }
+    const phone = normalizeKenyaMsisdn(payload.phone);
+    const adId = String(payload.id || '').trim() || `ad_${crypto.randomBytes(5).toString('hex')}`;
+    const feeKes = Math.max(1, Number.parseInt(process.env.MPESA_AD_FEE_KES || '100', 10) || 100);
+    const profile = user.vendor_profile;
+
+    let ad: SponsoredAd;
+    try {
+      ad = normalizeAd(
+        {
+          ...payload,
+          id: adId,
+          sponsor: payload.sponsor || payload.shop_name || profile?.shop_name || user.username,
+          shop_name: payload.shop_name || profile?.shop_name || user.username,
+          county: payload.county || profile?.county,
+          town: payload.town || profile?.town,
+          exact_location: payload.exact_location || profile?.exact_location,
+          contact_info: payload.contact_info || profile?.contact_info,
+          owner_uid: user.uid,
+          owner_username: user.username,
+          amount_kes: feeKes,
+          active: false,
+          status: 'unpaid',
+        },
+        adId,
+        nowUtcIso().slice(0, 19)
+      );
+    } catch (err) {
+      throw new ApiError(400, err instanceof Error ? err.message : 'Invalid ad details');
+    }
+
+    await this.mutateAds(
       user,
-      (ads) => [ad, ...ads],
+      (ads) => {
+        const idx = ads.findIndex((a) => a.id === ad.id);
+        if (idx >= 0) ads[idx] = { ...ads[idx], ...ad };
+        else ads.unshift(ad);
+        return ads;
+      },
       true
     );
-    return { ad, rev: res.rev };
+
+    const consumerKey = (process.env.MPESA_CONSUMER_KEY || '').trim();
+    const consumerSecret = (process.env.MPESA_CONSUMER_SECRET || '').trim();
+    const shortcode = (process.env.MPESA_SHORTCODE || '').trim();
+    const passkey = (process.env.MPESA_PASSKEY || '').trim();
+    const callbackUrl = (process.env.MPESA_CALLBACK_URL || '').trim();
+
+    if (!consumerKey || !consumerSecret || !shortcode || !passkey || !callbackUrl) {
+      throw new ApiError(
+        503,
+        'M-Pesa Express payment gateway is not configured on this server yet. Your ad draft has been saved as Unpaid.',
+        'mpesa_not_configured'
+      );
+    }
+
+    const darajaBase =
+      (process.env.MPESA_ENV || 'sandbox').toLowerCase() === 'production'
+        ? 'https://api.safaricom.co.ke'
+        : 'https://sandbox.safaricom.co.ke';
+
+    const authToken = Buffer.from(`${consumerKey}:${consumerSecret}`).toString('base64');
+    const oauthResp = await fetch(`${darajaBase}/oauth/v1/generate?grant_type=client_credentials`, {
+      method: 'GET',
+      headers: { Authorization: `Basic ${authToken}` },
+      signal: AbortSignal.timeout(12_000),
+    });
+    const oauthJson = (await oauthResp.json().catch(() => ({}))) as { access_token?: string; errorMessage?: string };
+    if (!oauthResp.ok || !oauthJson.access_token) {
+      throw new ApiError(502, oauthJson.errorMessage || 'Could not authenticate with Safaricom Daraja');
+    }
+
+    const timestamp = darajaTimestamp();
+    const stkPassword = Buffer.from(`${shortcode}${passkey}${timestamp}`).toString('base64');
+    const stkResp = await fetch(`${darajaBase}/mpesa/stkpush/v1/processrequest`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${oauthJson.access_token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        BusinessShortCode: shortcode,
+        Password: stkPassword,
+        Timestamp: timestamp,
+        TransactionType: 'CustomerPayBillOnline',
+        Amount: feeKes,
+        PartyA: phone,
+        PartyB: shortcode,
+        PhoneNumber: phone,
+        CallBackURL: callbackUrl,
+        AccountReference: 'MAZE-AD',
+        TransactionDesc: `Maze Ad ${ad.id}`.slice(0, 20),
+      }),
+      signal: AbortSignal.timeout(15_000),
+    });
+
+    const stkJson = (await stkResp.json().catch(() => ({}))) as {
+      CheckoutRequestID?: string;
+      MerchantRequestID?: string;
+      ResponseCode?: string;
+      CustomerMessage?: string;
+      errorMessage?: string;
+    };
+    if (!stkResp.ok || !stkJson.CheckoutRequestID) {
+      throw new ApiError(502, stkJson.errorMessage || 'Safaricom M-Pesa Express STK push failed');
+    }
+
+    const stamp = nowUtcIso();
+    const payment: MpesaPaymentRecord = {
+      checkout_request_id: stkJson.CheckoutRequestID,
+      merchant_request_id: stkJson.MerchantRequestID,
+      ad_id: ad.id,
+      owner_uid: user.uid,
+      phone,
+      amount: feeKes,
+      status: 'pending',
+      created: stamp,
+      updated: stamp,
+    };
+
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const raw = await this.kv.get(MPESA_PAYMENTS_KEY);
+      const list = decodePayload<MpesaPaymentRecord[]>(raw) || [];
+      list.unshift(payment);
+      try {
+        await this.kv.saveIfUnchanged(MPESA_PAYMENTS_KEY, fingerprint(raw), encodePayload(list.slice(0, 500), true));
+        break;
+      } catch (err) {
+        if (err instanceof ConflictError && attempt < 2) continue;
+        throw err;
+      }
+    }
+
+    return {
+      ok: true,
+      ad,
+      checkout_request_id: payment.checkout_request_id,
+      merchant_request_id: payment.merchant_request_id,
+      amount_kes: feeKes,
+      customer_message: stkJson.CustomerMessage || 'Check your phone to enter your M-Pesa PIN.',
+    };
+  }
+
+  async handleMpesaCallback(body: Record<string, unknown>) {
+    const stk = ((body.Body as Record<string, unknown> | undefined)?.stkCallback || {}) as {
+      CheckoutRequestID?: string;
+      MerchantRequestID?: string;
+      ResultCode?: number;
+      ResultDesc?: string;
+      CallbackMetadata?: { Item?: Array<{ Name?: string; Value?: unknown }> };
+    };
+    const checkoutId = String(stk.CheckoutRequestID || '').trim();
+    if (!checkoutId) {
+      return { ResultCode: 0, ResultDesc: 'Accepted' };
+    }
+    const resultCode = Number(stk.ResultCode ?? -1);
+    const resultDesc = String(stk.ResultDesc || '').slice(0, 200);
+    const metaItems = stk.CallbackMetadata?.Item || [];
+    const receiptItem = metaItems.find((i) => i.Name === 'MpesaReceiptNumber');
+    const mpesaReceipt = receiptItem?.Value ? String(receiptItem.Value).slice(0, 60) : undefined;
+    const stamp = nowUtcIso();
+
+    let matchedAdId = '';
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const raw = await this.kv.get(MPESA_PAYMENTS_KEY);
+      const list = decodePayload<MpesaPaymentRecord[]>(raw) || [];
+      const rec = list.find((p) => p.checkout_request_id === checkoutId);
+      if (!rec) break;
+      matchedAdId = rec.ad_id;
+      rec.status = resultCode === 0 ? 'completed' : 'failed';
+      rec.result_code = resultCode;
+      rec.result_desc = resultDesc;
+      if (mpesaReceipt) rec.mpesa_receipt = mpesaReceipt;
+      rec.updated = stamp;
+      try {
+        await this.kv.saveIfUnchanged(MPESA_PAYMENTS_KEY, fingerprint(raw), encodePayload(list, true));
+        break;
+      } catch (err) {
+        if (err instanceof ConflictError && attempt < 3) continue;
+        throw err;
+      }
+    }
+
+    if (resultCode === 0 && matchedAdId) {
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        const raw = await this.kv.get(MARKET_ADS_KEY);
+        const doc = decodePayload<{ ads?: SponsoredAd[] }>(raw) || {};
+        const ads = doc.ads || [];
+        const ad = ads.find((a) => a.id === matchedAdId);
+        if (!ad) break;
+        ad.status = 'published';
+        ad.active = true;
+        if (mpesaReceipt) ad.mpesa_receipt = mpesaReceipt;
+        ad.updated = stamp.slice(0, 19);
+        try {
+          await this.kv.saveIfUnchanged(MARKET_ADS_KEY, fingerprint(raw), encodePayload({ ads }, true));
+          await this.kv.bump(MARKET_REV_KEY);
+          break;
+        } catch (err) {
+          if (err instanceof ConflictError && attempt < 3) continue;
+          throw err;
+        }
+      }
+    }
+
+    return { ResultCode: 0, ResultDesc: 'Accepted' };
+  }
+
+  async getVendorAdStatus(user: StoredUserRecord, adId: string) {
+    const doc = decodePayload<{ ads?: SponsoredAd[] }>(await this.kv.get(MARKET_ADS_KEY)) || {};
+    const ad = (doc.ads || []).find((a) => a.id === adId);
+    if (!ad) throw new ApiError(404, 'Ad not found');
+    if (ad.owner_uid !== user.uid && !user.admin) throw new ApiError(403, 'Not allowed');
+    const payments = decodePayload<MpesaPaymentRecord[]>(await this.kv.get(MPESA_PAYMENTS_KEY)) || [];
+    const payment = payments.find((p) => p.ad_id === adId) || null;
+    return { ad, payment };
+  }
+
+  async adminModerateAd(user: StoredUserRecord, adId: string, statusRaw: string) {
+    const targetStatus = statusRaw === 'suspended' ? 'suspended' : 'published';
+    const res = await this.mutateAds(user, (ads) => {
+      const found = ads.find((a) => a.id === adId);
+      if (!found) throw new ApiError(404, 'Ad not found');
+      found.status = targetStatus;
+      found.active = targetStatus === 'published';
+      found.updated = nowUtcIso().slice(0, 19);
+      return ads;
+    });
+    const ad = res.ads.find((a) => a.id === adId) || null;
+    return { ad, ads: res.ads, rev: res.rev };
   }
 
   async vendorListOwnAds(user: StoredUserRecord): Promise<SponsoredAd[]> {
@@ -1461,7 +1764,8 @@ export class HouseholdStore {
       const found = ads.find((a) => a.id === adId);
       if (!found) throw new ApiError(404, 'Ad not found');
       found.active = !Boolean(found.active);
-      found.status = found.active ? 'active' : 'paused';
+      found.status = found.active ? 'published' : 'suspended';
+      found.updated = nowUtcIso().slice(0, 19);
       return ads;
     });
   }
@@ -1524,6 +1828,7 @@ export class HouseholdStore {
       skus: [],
       restocks: [],
       sales: [],
+      staff: [],
       pos_key_hash: null,
       pos_key_prefix: null,
       pos_last_sync: null,
@@ -1538,6 +1843,7 @@ export class HouseholdStore {
       skus: Array.isArray(doc.skus) ? doc.skus : [],
       restocks: Array.isArray(doc.restocks) ? doc.restocks : [],
       sales: Array.isArray(doc.sales) ? doc.sales : [],
+      staff: Array.isArray(doc.staff) ? doc.staff : [],
       pos_key_hash: doc.pos_key_hash || null,
       pos_key_prefix: doc.pos_key_prefix || null,
       pos_last_sync: doc.pos_last_sync || null,
@@ -1557,6 +1863,7 @@ export class HouseholdStore {
         skus: Array.isArray(parsed.skus) ? parsed.skus : [],
         restocks: Array.isArray(parsed.restocks) ? parsed.restocks : [],
         sales: Array.isArray(parsed.sales) ? parsed.sales : [],
+        staff: Array.isArray(parsed.staff) ? parsed.staff : [],
         pos_key_hash: parsed.pos_key_hash || null,
         pos_key_prefix: parsed.pos_key_prefix || null,
         pos_last_sync: parsed.pos_last_sync || null,
@@ -1683,6 +1990,7 @@ export class HouseholdStore {
       skus: state.skus,
       restocks: state.restocks,
       sales: state.sales,
+      staff: (state.staff || []).map(({ pin_salt: _s, pin_hash: _h, ...pub }) => pub),
       ads,
       pos,
     };
@@ -1807,6 +2115,7 @@ export class HouseholdStore {
           sku = newSku;
         }
 
+        const paymentStatus = r.payment_status === 'credit' ? 'credit' : 'paid';
         const entry: VendorRestockPurchase = {
           id: crypto.randomBytes(5).toString('hex'),
           sku_id: sku?.id,
@@ -1818,10 +2127,79 @@ export class HouseholdStore {
           total_cost: Math.round(qty * unitCost * 100) / 100,
           date: String(r.date || cleanDate).slice(0, 10),
           note: String(r.note || '').trim().slice(0, 160) || undefined,
+          payment_status: paymentStatus,
+          paid: r.paid === undefined ? paymentStatus !== 'credit' : Boolean(r.paid),
         };
         added.push(entry);
       }
       doc.restocks = [...added, ...doc.restocks];
+      return { changed: true, result: { skus: doc.skus, restocks: doc.restocks } };
+    });
+
+    await this.rebuildPublicVendorListings(user, result.skus);
+    return result;
+  }
+
+  async manageVendorRestock(user: StoredUserRecord, payload: Record<string, unknown>) {
+    const id = String(payload.id || '').trim();
+    const action = payload.action === 'delete' ? 'delete' : 'update';
+    if (!id) throw new ApiError(400, 'Missing restock id');
+    const stamp = nowUtcIso();
+
+    const result = await this.mutateVendorState(user.uid, (doc) => {
+      const idx = doc.restocks.findIndex((r) => r.id === id);
+      if (idx < 0) throw new ApiError(404, 'Restock record not found');
+      const existing = doc.restocks[idx];
+      const sku = existing.sku_id ? doc.skus.find((s) => s.id === existing.sku_id) : undefined;
+
+      if (action === 'delete') {
+        if (sku) {
+          sku.units_remaining = Math.max(
+            0,
+            Math.round((sku.units_remaining - existing.qty) * 1000) / 1000
+          );
+          sku.updated = stamp;
+        }
+        doc.restocks.splice(idx, 1);
+        return { changed: true, result: { skus: doc.skus, restocks: doc.restocks } };
+      }
+
+      const nextQty = payload.qty !== undefined ? Number(payload.qty) : existing.qty;
+      const nextCost = payload.unit_cost !== undefined ? Number(payload.unit_cost) : existing.unit_cost;
+      if (!Number.isFinite(nextQty) || nextQty <= 0 || !Number.isFinite(nextCost) || nextCost < 0) {
+        throw new ApiError(400, 'Enter valid quantity and unit cost');
+      }
+      const deltaQty = nextQty - existing.qty;
+      if (sku) {
+        sku.units_remaining = Math.max(0, Math.round((sku.units_remaining + deltaQty) * 1000) / 1000);
+        sku.cost_price = nextCost;
+        sku.updated = stamp;
+      }
+      const payStatus =
+        payload.payment_status === 'credit' || payload.payment_status === 'paid'
+          ? payload.payment_status
+          : existing.payment_status || 'paid';
+
+      doc.restocks[idx] = {
+        ...existing,
+        supplier:
+          payload.supplier !== undefined
+            ? String(payload.supplier).trim().slice(0, 80) || existing.supplier
+            : existing.supplier,
+        category:
+          payload.category !== undefined
+            ? String(payload.category).trim().slice(0, 50) || existing.category
+            : existing.category,
+        qty: nextQty,
+        unit_cost: nextCost,
+        total_cost: Math.round(nextQty * nextCost * 100) / 100,
+        date:
+          payload.date !== undefined ? String(payload.date).slice(0, 10) || existing.date : existing.date,
+        note:
+          payload.note !== undefined ? String(payload.note).trim().slice(0, 160) || undefined : existing.note,
+        payment_status: payStatus,
+        paid: payload.paid !== undefined ? Boolean(payload.paid) : payStatus !== 'credit',
+      };
       return { changed: true, result: { skus: doc.skus, restocks: doc.restocks } };
     });
 
@@ -1857,6 +2235,12 @@ export class HouseholdStore {
 
         const total = Math.round(qty * unitPrice * 100) / 100;
         const cogs = Math.round(qty * sku.cost_price * 100) / 100;
+        const pm: SalePaymentMethod =
+          r.payment_method === 'mpesa' ||
+          r.payment_method === 'credit' ||
+          r.payment_method === 'split'
+            ? r.payment_method
+            : 'cash';
         added.push({
           id: crypto.randomBytes(5).toString('hex'),
           sku_id: sku.id,
@@ -1869,6 +2253,23 @@ export class HouseholdStore {
           channel: 'manual',
           date: String(r.date || cleanDate).slice(0, 10),
           note: String(r.note || '').trim().slice(0, 160) || undefined,
+          payment_method: pm,
+          cash_amount:
+            r.cash_amount !== undefined && Number.isFinite(Number(r.cash_amount))
+              ? Number(r.cash_amount)
+              : pm === 'cash'
+                ? total
+                : 0,
+          mpesa_amount:
+            r.mpesa_amount !== undefined && Number.isFinite(Number(r.mpesa_amount))
+              ? Number(r.mpesa_amount)
+              : pm === 'mpesa'
+                ? total
+                : 0,
+          customer_name: String(r.customer_name || '').trim().slice(0, 60) || undefined,
+          paid: r.paid === undefined ? pm !== 'credit' : Boolean(r.paid),
+          cashier_id: typeof r.cashier_id === 'string' ? r.cashier_id.slice(0, 40) : undefined,
+          cashier_name: typeof r.cashier_name === 'string' ? r.cashier_name.slice(0, 60) : undefined,
         });
       }
       doc.sales = [...added, ...doc.sales];
@@ -1877,6 +2278,419 @@ export class HouseholdStore {
 
     await this.rebuildPublicVendorListings(user, result.skus);
     return result;
+  }
+
+  async manageVendorSale(user: StoredUserRecord, payload: Record<string, unknown>) {
+    const id = String(payload.id || '').trim();
+    const action = payload.action === 'delete' ? 'delete' : 'update';
+    if (!id) throw new ApiError(400, 'Missing sale id');
+    const stamp = nowUtcIso();
+
+    const result = await this.mutateVendorState(user.uid, (doc) => {
+      const idx = doc.sales.findIndex((s) => s.id === id);
+      if (idx < 0) throw new ApiError(404, 'Sale record not found');
+      const existing = doc.sales[idx];
+      const sku = doc.skus.find((s) => s.id === existing.sku_id);
+
+      if (action === 'delete') {
+        if (sku) {
+          sku.units_remaining = Math.round((sku.units_remaining + existing.qty) * 1000) / 1000;
+          sku.updated = stamp;
+        }
+        doc.sales.splice(idx, 1);
+        return { changed: true, result: { skus: doc.skus, sales: doc.sales } };
+      }
+
+      const nextQty = payload.qty !== undefined ? Number(payload.qty) : existing.qty;
+      const nextPrice =
+        payload.unit_price !== undefined ? Number(payload.unit_price) : existing.unit_price;
+      if (!Number.isFinite(nextQty) || nextQty <= 0 || !Number.isFinite(nextPrice) || nextPrice < 0) {
+        throw new ApiError(400, 'Enter valid quantity and unit price');
+      }
+      if (sku) {
+        const restoreDelta = existing.qty - nextQty;
+        sku.units_remaining = Math.max(0, Math.round((sku.units_remaining + restoreDelta) * 1000) / 1000);
+        sku.updated = stamp;
+      }
+      const total = Math.round(nextQty * nextPrice * 100) / 100;
+      const cogs = Math.round(nextQty * existing.cost_price * 100) / 100;
+      const pm: SalePaymentMethod =
+        payload.payment_method === 'cash' ||
+        payload.payment_method === 'mpesa' ||
+        payload.payment_method === 'credit' ||
+        payload.payment_method === 'split'
+          ? payload.payment_method
+          : existing.payment_method || 'cash';
+
+      doc.sales[idx] = {
+        ...existing,
+        qty: nextQty,
+        unit_price: nextPrice,
+        total,
+        profit: Math.round((total - cogs) * 100) / 100,
+        date: payload.date !== undefined ? String(payload.date).slice(0, 10) || existing.date : existing.date,
+        note: payload.note !== undefined ? String(payload.note).trim().slice(0, 160) || undefined : existing.note,
+        payment_method: pm,
+        cash_amount:
+          payload.cash_amount !== undefined ? Number(payload.cash_amount) : pm === 'cash' ? total : existing.cash_amount,
+        mpesa_amount:
+          payload.mpesa_amount !== undefined ? Number(payload.mpesa_amount) : pm === 'mpesa' ? total : existing.mpesa_amount,
+        customer_name:
+          payload.customer_name !== undefined
+            ? String(payload.customer_name).trim().slice(0, 60) || undefined
+            : existing.customer_name,
+        paid: payload.paid !== undefined ? Boolean(payload.paid) : pm !== 'credit',
+      };
+      return { changed: true, result: { skus: doc.skus, sales: doc.sales } };
+    });
+
+    await this.rebuildPublicVendorListings(user, result.skus);
+    return result;
+  }
+
+  async listStaff(user: StoredUserRecord): Promise<VendorStaffMember[]> {
+    const state = await this.loadVendorState(user.uid);
+    return (state.staff || []).map(({ pin_salt: _s, pin_hash: _h, ...pub }) => pub);
+  }
+
+  async saveStaffMember(user: StoredUserRecord, payload: Record<string, unknown>): Promise<VendorStaffMember[]> {
+    const action = payload.action === 'delete' ? 'delete' : 'save';
+    const stamp = nowUtcIso();
+    return this.mutateVendorState(user.uid, (doc) => {
+      doc.staff = doc.staff || [];
+      if (action === 'delete') {
+        const id = String(payload.id || '').trim();
+        doc.staff = doc.staff.filter((st) => st.id !== id);
+        return {
+          changed: true,
+          result: doc.staff.map(({ pin_salt: _s, pin_hash: _h, ...pub }) => pub),
+        };
+      }
+      const id = String(payload.id || '').trim() || `st_${crypto.randomBytes(5).toString('hex')}`;
+      const name = String(payload.name || '').trim().slice(0, 60);
+      if (!name) throw new ApiError(400, 'Staff member name is required');
+      const role = payload.role === 'manager' || payload.role === 'owner' ? payload.role : 'cashier';
+      const pinRaw = typeof payload.pin === 'string' ? payload.pin.trim() : '';
+      const existing = doc.staff.find((s) => s.id === id);
+      if (!existing && !/^\d{4}$/.test(pinRaw)) {
+        throw new ApiError(400, 'Enter a 4-digit numeric Till PIN');
+      }
+      if (pinRaw && !/^\d{4}$/.test(pinRaw)) {
+        throw new ApiError(400, 'PIN must be exactly 4 digits');
+      }
+      const pinSalt = pinRaw ? crypto.randomBytes(8).toString('hex') : existing!.pin_salt;
+      const pinHash = pinRaw ? hashStaffPin(pinRaw, pinSalt) : existing!.pin_hash;
+      const rec: StoredStaffRecord = {
+        id,
+        shop_uid: user.uid,
+        name,
+        role,
+        active: payload.active === undefined ? true : Boolean(payload.active),
+        created: existing?.created || stamp,
+        pin_salt: pinSalt,
+        pin_hash: pinHash,
+      };
+      const idx = doc.staff.findIndex((s) => s.id === id);
+      if (idx >= 0) doc.staff[idx] = rec;
+      else doc.staff.push(rec);
+      return {
+        changed: true,
+        result: doc.staff.map(({ pin_salt: _s, pin_hash: _h, ...pub }) => pub),
+      };
+    });
+  }
+
+  async verifyStaffPin(user: StoredUserRecord, payload: Record<string, unknown>) {
+    if (typeof payload.password === 'string' && payload.password.length > 0) {
+      const candidate = hashPassword(payload.password, user.salt, user.iterations);
+      if (timingSafeHexEqual(candidate, user.hash)) {
+        return { ok: true, unlocked_owner: true, staff: null };
+      }
+      throw new ApiError(401, 'Incorrect owner password');
+    }
+    const pin = String(payload.pin || '').trim();
+    if (!/^\d{4}$/.test(pin)) {
+      throw new ApiError(400, 'Enter a 4-digit PIN');
+    }
+    const state = await this.loadVendorState(user.uid);
+    const activeStaff = (state.staff || []).filter((s) => s.active !== false);
+    const match = activeStaff.find((s) => timingSafeHexEqual(hashStaffPin(pin, s.pin_salt), s.pin_hash));
+    if (!match) {
+      throw new ApiError(401, 'Invalid 4-digit Till PIN');
+    }
+    const { pin_salt: _s, pin_hash: _h, ...pub } = match;
+    return {
+      ok: true,
+      unlocked_owner: match.role === 'owner' || match.role === 'manager',
+      staff: pub as VendorStaffMember,
+    };
+  }
+
+  async adminDemoSeed(user: StoredUserRecord, actionRaw: string) {
+    this.requireAdmin(user);
+    const action = actionRaw === 'inject' || actionRaw === 'clear' ? actionRaw : 'status';
+
+    const countCurrent = async () => {
+      const h = await this.dataForUid(user.uid);
+      const v = await this.loadVendorState(user.uid);
+      const mktRaw = await this.kv.get(MARKET_PRICES_KEY);
+      const mktDoc = decodePayload<{ entries?: MarketPriceEntry[] }>(mktRaw) || {};
+      const adsRaw = await this.kv.get(MARKET_ADS_KEY);
+      const adsDoc = decodePayload<{ ads?: SponsoredAd[] }>(adsRaw) || {};
+      return {
+        personal_purchases: h.purchases.filter((x) => isPitchRecordId(x.id)).length,
+        personal_subscriptions: (h.subscriptions || []).filter((x) => isPitchRecordId(x.id)).length,
+        personal_plans: (h.plans || []).filter((x) => isPitchRecordId(x.id)).length,
+        business_skus: v.skus.filter((x) => isPitchRecordId(x.id)).length,
+        business_restocks: v.restocks.filter((x) => isPitchRecordId(x.id)).length,
+        business_sales: v.sales.filter((x) => isPitchRecordId(x.id)).length,
+        business_staff: (v.staff || []).filter((x) => isPitchRecordId(x.id)).length,
+        market_prices: (mktDoc.entries || []).filter((x) => isPitchRecordId(x.id)).length,
+        ads: (adsDoc.ads || []).filter((x) => isPitchRecordId(x.id)).length,
+      };
+    };
+
+    if (action === 'status') {
+      return { ok: true, action, counts: await countCurrent() };
+    }
+
+    if (action === 'inject') {
+      const personalPitch = buildPersonalPitchData(user.username);
+      const bizPitch = buildBusinessPitchData();
+      const stamp = nowUtcIso();
+
+      // Ensure vendor profile exists on Admin account so public Vendor Prices reflect SKUs
+      if (!user.vendor_profile?.county || !user.vendor_profile?.town || !user.vendor_profile?.exact_location) {
+        await this.updateProfileSettings(user, {
+          msg_visible: true,
+          vendor_profile: bizPitch.vendorProfile,
+        });
+        user.vendor_profile = bizPitch.vendorProfile;
+        user.msg_visible = true;
+      }
+
+      // Personal Household merge (keep user's real records, replace/prepend pitch_* records)
+      const curHousehold = await this.dataForUid(user.uid);
+      const mergedHousehold: HouseholdData = {
+        ...curHousehold,
+        custom_categories: Array.from(
+          new Set([...(curHousehold.custom_categories || []), ...(personalPitch.custom_categories || [])])
+        ),
+        custom_cadences: Array.from(
+          new Set([...(curHousehold.custom_cadences || []), ...(personalPitch.custom_cadences || [])])
+        ),
+        months: { ...curHousehold.months, ...personalPitch.months },
+        purchases: [
+          ...personalPitch.purchases,
+          ...curHousehold.purchases.filter((p) => !isPitchRecordId(p.id)),
+        ],
+        subscriptions: [
+          ...(personalPitch.subscriptions || []),
+          ...(curHousehold.subscriptions || []).filter((s) => !isPitchRecordId(s.id)),
+        ],
+        plans: [
+          ...(personalPitch.plans || []),
+          ...(curHousehold.plans || []).filter((pl) => !isPitchRecordId(pl.id)),
+        ],
+        shopping_items: [
+          ...personalPitch.shopping_items,
+          ...curHousehold.shopping_items.filter((i) => !isPitchRecordId(i.id)),
+        ],
+        trips: [
+          ...personalPitch.trips,
+          ...curHousehold.trips.filter((t) => !isPitchRecordId(t.id)),
+        ],
+      };
+      const dataKey = DATA_KEY_PREFIX + user.uid;
+      const curRaw = await this.kv.get(dataKey);
+      await this.kv.saveIfUnchanged(
+        dataKey,
+        fingerprint(curRaw),
+        encodePayload(stripStaticProducts(mergedHousehold), true)
+      );
+      await this.kv.bump(REV_KEY_PREFIX + user.uid);
+
+      // Business SKUs, Restocks, Sales & Staff
+      const nextVendor = await this.mutateVendorState(user.uid, (doc) => {
+        doc.skus = [...bizPitch.skus, ...doc.skus.filter((s) => !isPitchRecordId(s.id))];
+        doc.restocks = [...bizPitch.restocks, ...doc.restocks.filter((r) => !isPitchRecordId(r.id))];
+        doc.sales = [...bizPitch.sales, ...doc.sales.filter((s) => !isPitchRecordId(s.id))];
+        const seededStaff: StoredStaffRecord[] = bizPitch.defaultStaffPresets.map((sp) => {
+          const salt = crypto.randomBytes(8).toString('hex');
+          return {
+            id: sp.id,
+            shop_uid: user.uid,
+            name: sp.name,
+            role: sp.role,
+            active: true,
+            created: stamp,
+            pin_salt: salt,
+            pin_hash: hashStaffPin(sp.pin, salt),
+          };
+        });
+        doc.staff = [...seededStaff, ...(doc.staff || []).filter((st) => !isPitchRecordId(st.id))];
+        return { changed: true, result: doc };
+      });
+      await this.rebuildPublicVendorListings(user, nextVendor.skus);
+
+      // Market prices
+      const mktRaw = await this.kv.get(MARKET_PRICES_KEY);
+      const mktDoc = decodePayload<{ entries?: MarketPriceEntry[] }>(mktRaw) || {};
+      const mktEntries: MarketPriceEntry[] = [
+        ...bizPitch.marketPrices.map((m) => ({
+          ...m,
+          owner_uid: user.uid,
+          display_name: m.anonymous ? 'Anonymous' : user.username,
+          allow_message: false,
+        })),
+        ...(mktDoc.entries || []).filter((e) => !isPitchRecordId(e.id)),
+      ].slice(0, MARKET_MAX_ENTRIES);
+      await this.kv.saveIfUnchanged(
+        MARKET_PRICES_KEY,
+        fingerprint(mktRaw),
+        encodePayload({ entries: mktEntries }, true)
+      );
+
+      // Ads
+      await this.mutateAds(user, (ads) => {
+        const seededAds: SponsoredAd[] = bizPitch.ads.map((a) => ({
+          ...a,
+          owner_uid: user.uid,
+          owner_username: user.username,
+          updated: stamp.slice(0, 19),
+        }));
+        return [...seededAds, ...ads.filter((a) => !isPitchRecordId(a.id))];
+      });
+
+      return { ok: true, action, counts: await countCurrent() };
+    }
+
+    // action === 'clear' -> remove ONLY pitch_* records safely
+    const curHousehold = await this.dataForUid(user.uid);
+    const cleanedHousehold: HouseholdData = {
+      ...curHousehold,
+      purchases: curHousehold.purchases.filter((p) => !isPitchRecordId(p.id)),
+      subscriptions: (curHousehold.subscriptions || []).filter((s) => !isPitchRecordId(s.id)),
+      plans: (curHousehold.plans || []).filter((pl) => !isPitchRecordId(pl.id)),
+      shopping_items: curHousehold.shopping_items.filter((i) => !isPitchRecordId(i.id)),
+      trips: curHousehold.trips.filter((t) => !isPitchRecordId(t.id)),
+    };
+    const dataKey = DATA_KEY_PREFIX + user.uid;
+    const curRaw = await this.kv.get(dataKey);
+    await this.kv.saveIfUnchanged(
+      dataKey,
+      fingerprint(curRaw),
+      encodePayload(stripStaticProducts(cleanedHousehold), true)
+    );
+    await this.kv.bump(REV_KEY_PREFIX + user.uid);
+
+    const cleanedVendor = await this.mutateVendorState(user.uid, (doc) => {
+      doc.skus = doc.skus.filter((s) => !isPitchRecordId(s.id));
+      doc.restocks = doc.restocks.filter((r) => !isPitchRecordId(r.id));
+      doc.sales = doc.sales.filter((s) => !isPitchRecordId(s.id));
+      doc.staff = (doc.staff || []).filter((st) => !isPitchRecordId(st.id));
+      return { changed: true, result: doc };
+    });
+    await this.rebuildPublicVendorListings(user, cleanedVendor.skus);
+
+    const mktRaw = await this.kv.get(MARKET_PRICES_KEY);
+    const mktDoc = decodePayload<{ entries?: MarketPriceEntry[] }>(mktRaw) || {};
+    await this.kv.saveIfUnchanged(
+      MARKET_PRICES_KEY,
+      fingerprint(mktRaw),
+      encodePayload({ entries: (mktDoc.entries || []).filter((e) => !isPitchRecordId(e.id)) }, true)
+    );
+
+    await this.mutateAds(user, (ads) => ads.filter((a) => !isPitchRecordId(a.id)));
+    return { ok: true, action, counts: await countCurrent() };
+  }
+
+  async adminImportLegacy(user: StoredUserRecord, upstashUrlRaw: string, upstashTokenRaw: string) {
+    this.requireAdmin(user);
+    const cleanUrl = String(upstashUrlRaw || '').trim().replace(/\/+$/, '');
+    const cleanToken = String(upstashTokenRaw || '').trim();
+    if (!cleanUrl.startsWith('https://') || !cleanToken) {
+      throw new ApiError(400, 'Enter a valid https:// Upstash REST URL and REST Token');
+    }
+
+    const legacyGet = async (key: string): Promise<string | null> => {
+      const resp = await fetch(cleanUrl, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${cleanToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(['GET', key]),
+        signal: AbortSignal.timeout(12_000),
+      });
+      if (!resp.ok) throw new ApiError(502, `Legacy Upstash connection failed (HTTP ${resp.status})`);
+      const payload = (await resp.json().catch(() => ({}))) as { result?: unknown };
+      return typeof payload.result === 'string' ? payload.result : null;
+    };
+
+    let importedUsers = 0;
+    let importedLedgers = 0;
+    let importedMarket = 0;
+    let importedAds = 0;
+
+    const usersRaw = await legacyGet(USERS_KEY);
+    const legacyUsersDoc = decodePayload<Partial<AuthDocument>>(usersRaw);
+    if (legacyUsersDoc && Array.isArray(legacyUsersDoc.users)) {
+      await this.mutateAuth((authDoc) => {
+        const haveUids = new Set(authDoc.users.map((u) => u.uid));
+        const haveNames = new Set(authDoc.users.map((u) => u.username.toLowerCase()));
+        for (const lu of legacyUsersDoc.users || []) {
+          if (!lu || lu.pending || haveUids.has(lu.uid) || haveNames.has(lu.username.toLowerCase())) {
+            continue;
+          }
+          authDoc.users.push({ ...lu, admin: false });
+          importedUsers += 1;
+        }
+        return { changed: importedUsers > 0, result: undefined };
+      });
+      for (const lu of legacyUsersDoc.users) {
+        if (!lu || lu.pending) continue;
+        const dRaw = await legacyGet(DATA_KEY_PREFIX + lu.uid);
+        if (dRaw && !(await this.kv.get(DATA_KEY_PREFIX + lu.uid))) {
+          await this.kv.saveIfUnchanged(DATA_KEY_PREFIX + lu.uid, '', dRaw);
+          importedLedgers += 1;
+        }
+      }
+    }
+
+    const mktRaw = await legacyGet(MARKET_PRICES_KEY);
+    const legacyMkt = decodePayload<{ entries?: MarketPriceEntry[] }>(mktRaw);
+    if (legacyMkt?.entries?.length) {
+      const curRaw = await this.kv.get(MARKET_PRICES_KEY);
+      const curDoc = decodePayload<{ entries?: MarketPriceEntry[] }>(curRaw) || {};
+      const haveIds = new Set((curDoc.entries || []).map((e) => e.id));
+      const fresh = legacyMkt.entries.filter((e) => !haveIds.has(e.id));
+      if (fresh.length > 0) {
+        await this.kv.saveIfUnchanged(
+          MARKET_PRICES_KEY,
+          fingerprint(curRaw),
+          encodePayload({ entries: [...(curDoc.entries || []), ...fresh].slice(0, MARKET_MAX_ENTRIES) }, true)
+        );
+        await this.kv.bump(MARKET_REV_KEY);
+        importedMarket = fresh.length;
+      }
+    }
+
+    const adsRaw = await legacyGet(MARKET_ADS_KEY);
+    const legacyAds = decodePayload<{ ads?: SponsoredAd[] }>(adsRaw);
+    if (legacyAds?.ads?.length) {
+      await this.mutateAds(user, (curAds) => {
+        const haveIds = new Set(curAds.map((a) => a.id));
+        const fresh = legacyAds.ads!.filter((a) => !haveIds.has(a.id));
+        importedAds = fresh.length;
+        return [...curAds, ...fresh];
+      });
+    }
+
+    return {
+      ok: true,
+      imported_users: importedUsers,
+      imported_ledgers: importedLedgers,
+      imported_market_prices: importedMarket,
+      imported_ads: importedAds,
+    };
   }
 
   async generatePosKey(user: StoredUserRecord) {

@@ -5,20 +5,101 @@ import type {
   ChatThreadSummary,
   HouseholdData,
   MarketPriceEntry,
+  MpesaPaymentRecord,
   Policies,
   PosConnectorStatus,
+  SalePaymentMethod,
   SearchableUser,
   SessionInfo,
   SponsoredAd,
+  SponsoredAdStatus,
   SyncConflict,
   VendorListing,
   VendorProfile,
   VendorRestockPurchase,
   VendorSale,
   VendorSku,
+  VendorStaffMember,
+  VendorStaffRole,
 } from '../shared/types.ts';
 import { decodeZ, encodeZ } from './compress.ts';
 import { stripStaticProducts, withStaticProducts } from '../shared/syncCore.ts';
+
+export const DEFAULT_CLOUDFLARE_API_URL = 'https://nyumba-yangu-backend.peruvianyazz.workers.dev';
+const NATIVE_TOKEN_KEY = 'maze_native_token_v1';
+const SERVER_OVERRIDE_KEY = 'maze_server_url';
+
+export function isNativeShell(): boolean {
+  if (typeof window === 'undefined') return false;
+  const proto = window.location.protocol;
+  if (proto === 'capacitor:' || proto === 'ionic:' || proto === 'file:') return true;
+  if (
+    window.location.hostname === 'localhost' &&
+    !window.location.port &&
+    proto === 'https:'
+  ) {
+    return true;
+  }
+  return Boolean(
+    (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.()
+  );
+}
+
+export function getApiBaseUrl(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    const custom = localStorage.getItem(SERVER_OVERRIDE_KEY);
+    if (custom && /^https?:\/\//i.test(custom.trim())) {
+      return custom.trim().replace(/\/+$/, '');
+    }
+  } catch {
+    // ignore storage access issues
+  }
+  const envBase = (import.meta as unknown as { env?: { VITE_API_BASE_URL?: string } }).env?.VITE_API_BASE_URL;
+  if (envBase && /^https?:\/\//i.test(envBase.trim())) {
+    return envBase.trim().replace(/\/+$/, '');
+  }
+  if (isNativeShell()) {
+    return DEFAULT_CLOUDFLARE_API_URL;
+  }
+  return '';
+}
+
+export function setApiBaseUrl(url: string): void {
+  try {
+    const clean = url.trim().replace(/\/+$/, '');
+    if (clean) localStorage.setItem(SERVER_OVERRIDE_KEY, clean);
+    else localStorage.removeItem(SERVER_OVERRIDE_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+export function getStoredToken(): string | null {
+  if (!isNativeShell()) return null;
+  try {
+    return localStorage.getItem(NATIVE_TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredToken(token: string | null): void {
+  if (!isNativeShell()) return;
+  try {
+    if (token) localStorage.setItem(NATIVE_TOKEN_KEY, token);
+    else localStorage.removeItem(NATIVE_TOKEN_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+function resolveApiUrl(path: string): string {
+  if (/^https?:\/\//i.test(path)) return path;
+  const base = getApiBaseUrl();
+  if (!base) return path;
+  return `${base}${path.startsWith('/') ? path : `/${path}`}`;
+}
 
 export class ApiHttpError extends Error {
   status: number;
@@ -48,13 +129,14 @@ async function requestJson<T>(
   if (body !== undefined) {
     headers['Content-Type'] = 'application/json';
   }
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
+  const effectiveToken = token || getStoredToken();
+  if (effectiveToken && !extraHeaders?.['x-store-key']) {
+    headers.Authorization = `Bearer ${effectiveToken}`;
   }
 
   let response: Response;
   try {
-    response = await fetch(path, {
+    response = await fetch(resolveApiUrl(path), {
       method,
       headers,
       credentials: 'include',
@@ -81,13 +163,16 @@ export const api = {
 
   restoreSession: () => requestJson<SessionInfo>('GET', '/api/session'),
 
-  signIn: (username: string, password: string, remember: boolean) =>
-    requestJson<SessionInfo>('POST', '/api/sign-in', {
+  signIn: async (username: string, password: string, remember: boolean) => {
+    const res = await requestJson<SessionInfo>('POST', '/api/sign-in', {
       username,
       password,
       remember,
-      web_cookie: true,
-    }),
+      web_cookie: !isNativeShell(),
+    });
+    if (res.token) setStoredToken(res.token);
+    return res;
+  },
 
   signup: (
     username: string,
@@ -119,14 +204,17 @@ export const api = {
       password,
     }),
 
-  verifyEmail: (username: string, password: string, code: string, remember: boolean) =>
-    requestJson<SessionInfo>('POST', '/api/verify-email', {
+  verifyEmail: async (username: string, password: string, code: string, remember: boolean) => {
+    const res = await requestJson<SessionInfo>('POST', '/api/verify-email', {
       username,
       password,
       code,
       remember,
-      web_cookie: true,
-    }),
+      web_cookie: !isNativeShell(),
+    });
+    if (res.token) setStoredToken(res.token);
+    return res;
+  },
 
   startPasswordReset: (identifier: string) =>
     requestJson<{ sent: boolean; username: string; email: string; cooldown?: number }>(
@@ -142,13 +230,20 @@ export const api = {
       new_password: newPassword,
     }),
 
-  changePassword: (token: string | null, currentPassword: string, newPassword: string) =>
-    requestJson<{ ok: boolean; token: string }>(
+  changePassword: async (token: string | null, currentPassword: string, newPassword: string) => {
+    const res = await requestJson<{ ok: boolean; token: string }>(
       'POST',
       '/api/change-password',
-      { current_password: currentPassword, new_password: newPassword, web_cookie: true },
+      {
+        current_password: currentPassword,
+        new_password: newPassword,
+        web_cookie: !isNativeShell(),
+      },
       token
-    ),
+    );
+    if (res.token) setStoredToken(res.token);
+    return res;
+  },
 
   renameUsername: (token: string | null, newUsername: string) =>
     requestJson<{ username: string }>('POST', '/api/username', { new_username: newUsername }, token),
@@ -178,11 +273,17 @@ export const api = {
       token
     ),
 
-  deleteAccount: (token: string | null, password: string) =>
-    requestJson<{ ok: boolean }>('POST', '/api/account/delete', { password }, token),
+  deleteAccount: async (token: string | null, password: string) => {
+    const res = await requestJson<{ ok: boolean }>('POST', '/api/account/delete', { password }, token);
+    setStoredToken(null);
+    return res;
+  },
 
-  signOut: (token: string | null) =>
-    requestJson<{ ok: boolean }>('POST', '/api/sign-out', {}, token),
+  signOut: async (token: string | null) => {
+    const res = await requestJson<{ ok: boolean }>('POST', '/api/sign-out', {}, token);
+    setStoredToken(null);
+    return res;
+  },
 
   sync: async (
     token: string | null,
@@ -328,6 +429,14 @@ export const api = {
       token
     ),
 
+  reportMarketPrice: (token: string | null, id: string, reason: string) =>
+    requestJson<{ ok: boolean }>(
+      'POST',
+      '/api/market/prices/report',
+      { id, reason },
+      token
+    ),
+
   searchMessageUsers: (token: string | null, q: string) =>
     requestJson<{ users: SearchableUser[] }>(
       'GET',
@@ -373,6 +482,7 @@ export const api = {
       skus: VendorSku[];
       restocks: VendorRestockPurchase[];
       sales: VendorSale[];
+      staff?: VendorStaffMember[];
       ads: SponsoredAd[];
       pos: PosConnectorStatus;
     }>('GET', '/api/business/state', undefined, token),
@@ -398,6 +508,8 @@ export const api = {
       unit_cost: number;
       sell_price?: number;
       note?: string;
+      payment_status?: 'paid' | 'credit';
+      paid?: boolean;
     }>,
     date?: string
   ) =>
@@ -408,6 +520,28 @@ export const api = {
       token
     ),
 
+  manageVendorRestock: (
+    token: string | null,
+    payload: {
+      action: 'update' | 'delete';
+      id: string;
+      qty?: number;
+      unit_cost?: number;
+      supplier?: string;
+      category?: string;
+      date?: string;
+      note?: string;
+      payment_status?: 'paid' | 'credit';
+      paid?: boolean;
+    }
+  ) =>
+    requestJson<{ skus: VendorSku[]; restocks: VendorRestockPurchase[] }>(
+      'POST',
+      '/api/business/restocks/manage',
+      payload,
+      token
+    ),
+
   recordVendorSales: (
     token: string | null,
     items: Array<{
@@ -415,6 +549,13 @@ export const api = {
       qty: number;
       unit_price?: number;
       note?: string;
+      payment_method?: SalePaymentMethod;
+      cash_amount?: number;
+      mpesa_amount?: number;
+      customer_name?: string;
+      paid?: boolean;
+      cashier_id?: string;
+      cashier_name?: string;
     }>,
     date?: string
   ) =>
@@ -425,17 +566,104 @@ export const api = {
       token
     ),
 
+  manageVendorSale: (
+    token: string | null,
+    payload: {
+      action: 'update' | 'delete';
+      id: string;
+      qty?: number;
+      unit_price?: number;
+      date?: string;
+      note?: string;
+      payment_method?: SalePaymentMethod;
+      cash_amount?: number;
+      mpesa_amount?: number;
+      customer_name?: string;
+      paid?: boolean;
+    }
+  ) =>
+    requestJson<{ skus: VendorSku[]; sales: VendorSale[] }>(
+      'POST',
+      '/api/business/sales/manage',
+      payload,
+      token
+    ),
+
+  listStaff: (token: string | null) =>
+    requestJson<{ staff: VendorStaffMember[] }>('GET', '/api/business/staff', undefined, token),
+
+  saveStaffMember: (
+    token: string | null,
+    payload: {
+      action: 'save' | 'delete';
+      id?: string;
+      name?: string;
+      role?: VendorStaffRole;
+      pin?: string;
+      active?: boolean;
+    }
+  ) =>
+    requestJson<{ staff: VendorStaffMember[] }>(
+      'POST',
+      '/api/business/staff/save',
+      payload,
+      token
+    ),
+
+  verifyStaffPin: (
+    token: string | null,
+    payload: { pin?: string; password?: string }
+  ) =>
+    requestJson<{ ok: boolean; unlocked_owner: boolean; staff: VendorStaffMember | null }>(
+      'POST',
+      '/api/business/staff/verify-pin',
+      payload,
+      token
+    ),
+
   submitVendorAd: (
     token: string | null,
     payload: {
       title: string;
       description: string;
       sponsor?: string;
+      offer_policy?: string;
+      payment_method?: string;
       link_url?: string;
       image_url?: string;
     }
   ) =>
     requestJson<{ ad: SponsoredAd; rev: number }>('POST', '/api/business/ads', payload, token),
+
+  requestAdPublish: (
+    token: string | null,
+    payload: {
+      id?: string;
+      title: string;
+      description: string;
+      offer_policy?: string;
+      payment_method?: string;
+      link_url?: string;
+      image_url?: string;
+      phone: string;
+    }
+  ) =>
+    requestJson<{
+      ok: boolean;
+      ad: SponsoredAd;
+      checkout_request_id: string;
+      merchant_request_id: string;
+      amount_kes: number;
+      customer_message: string;
+    }>('POST', '/api/business/ads/publish-request', payload, token),
+
+  getAdStatus: (token: string | null, id: string) =>
+    requestJson<{ ad: SponsoredAd | null; payment: MpesaPaymentRecord | null }>(
+      'GET',
+      `/api/business/ads/${encodeURIComponent(id)}/status`,
+      undefined,
+      token
+    ),
 
   getPosStatus: (token: string | null) =>
     requestJson<{ pos: PosConnectorStatus }>('GET', '/api/business/pos/status', undefined, token),
@@ -491,11 +719,57 @@ export const api = {
       token
     ),
 
+  adminModerateAd: (token: string | null, id: string, status: SponsoredAdStatus) =>
+    requestJson<{ ad: SponsoredAd; ads: SponsoredAd[]; rev: number }>(
+      'POST',
+      `/api/admin/ads/${encodeURIComponent(id)}/moderate`,
+      { status },
+      token
+    ),
+
   adminDeleteAd: (token: string | null, id: string) =>
     requestJson<{ ads: SponsoredAd[]; rev: number }>(
       'POST',
       '/api/admin/ads',
       { action: 'delete', id },
+      token
+    ),
+
+  adminDemoSeed: (
+    token: string | null,
+    action: 'status' | 'inject' | 'clear'
+  ) =>
+    requestJson<{
+      ok: boolean;
+      action: string;
+      counts: {
+        personal_purchases: number;
+        personal_subscriptions: number;
+        personal_plans: number;
+        business_skus: number;
+        business_restocks: number;
+        business_sales: number;
+        business_staff: number;
+        market_prices: number;
+        ads: number;
+      };
+    }>('POST', '/api/admin/demo-seed', { action }, token),
+
+  adminImportLegacy: (
+    token: string | null,
+    upstashUrl: string,
+    upstashToken: string
+  ) =>
+    requestJson<{
+      ok: boolean;
+      imported_users: number;
+      imported_ledgers: number;
+      imported_market_prices: number;
+      imported_ads: number;
+    }>(
+      'POST',
+      '/api/admin/import-legacy',
+      { upstash_url: upstashUrl, upstash_token: upstashToken },
       token
     ),
 

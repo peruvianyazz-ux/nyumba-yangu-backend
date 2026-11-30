@@ -309,6 +309,33 @@ const app = express();
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '4mb' }));
 
+const NATIVE_ALLOWED_ORIGINS = new Set([
+  'https://localhost',
+  'http://localhost',
+  'capacitor://localhost',
+  'ionic://localhost',
+  'null',
+]);
+
+app.use((req, res, next) => {
+  const origin = req.header('origin');
+  if (origin && NATIVE_ALLOWED_ORIGINS.has(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+    res.setHeader(
+      'Access-Control-Allow-Headers',
+      'Content-Type, Authorization, X-Requested-With, X-Store-Key'
+    );
+  }
+  if (req.method === 'OPTIONS') {
+    res.status(204).end();
+    return;
+  }
+  next();
+});
+
 // ---------- Health & Session Restoration ----------
 app.get(
   '/api/ping',
@@ -690,6 +717,16 @@ app.delete(
   })
 );
 
+app.post(
+  '/api/market/prices/report',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    const id = requireText(body, 'id', 64);
+    const reason = requireText(body, 'reason', 300);
+    res.json(await store.reportMarketPrice(user, id, reason));
+  })
+);
+
 app.get(
   '/api/market/vendors',
   wrap(async (req, res) => {
@@ -746,6 +783,14 @@ app.post(
 );
 
 app.post(
+  '/api/business/restocks/manage',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json(await store.manageVendorRestock(user, body));
+  })
+);
+
+app.post(
   '/api/business/sales',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
@@ -760,10 +805,68 @@ app.post(
 );
 
 app.post(
+  '/api/business/sales/manage',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json(await store.manageVendorSale(user, body));
+  })
+);
+
+app.get(
+  '/api/business/staff',
+  wrap(async (req, res) => {
+    const { store, user } = await requireSession(req);
+    res.json({ staff: await store.listStaff(user) });
+  })
+);
+
+app.post(
+  '/api/business/staff/save',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json({ staff: await store.saveStaffMember(user, body) });
+  })
+);
+
+app.post(
+  '/api/business/staff/verify-pin',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json(await store.verifyStaffPin(user, body));
+  })
+);
+
+app.post(
   '/api/business/ads',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
     res.json(await store.vendorSubmitAd(user, body));
+  })
+);
+
+app.post(
+  '/api/business/ads/publish-request',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json(await store.requestAdPublish(user, body));
+  })
+);
+
+app.get(
+  '/api/business/ads/:id/status',
+  wrap(async (req, res) => {
+    const { store, user } = await requireSession(req);
+    res.json(await store.getVendorAdStatus(user, String(req.params.id || '')));
+  })
+);
+
+// Safaricom Daraja M-Pesa Express Webhook Callback (unauthenticated)
+app.post(
+  '/api/mpesa/callback',
+  wrap(async (req, res) => {
+    const store = getStore();
+    const body = (req.body || {}) as Record<string, unknown>;
+    res.json(await store.handleMpesaCallback(body));
   })
 );
 
@@ -893,6 +996,38 @@ app.post(
       return;
     }
     throw new ApiError(400, 'Unknown ads action');
+  })
+);
+
+app.post(
+  '/api/admin/ads/:id/moderate',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json(
+      await store.adminModerateAd(user, String(req.params.id || ''), String(body.status || ''))
+    );
+  })
+);
+
+app.post(
+  '/api/admin/demo-seed',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json(await store.adminDemoSeed(user, String(body.action || 'status')));
+  })
+);
+
+app.post(
+  '/api/admin/import-legacy',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json(
+      await store.adminImportLegacy(
+        user,
+        String(body.upstash_url || ''),
+        String(body.upstash_token || '')
+      )
+    );
   })
 );
 

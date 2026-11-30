@@ -4,10 +4,14 @@ import {
   Briefcase,
   CalendarDays,
   CheckCircle2,
+  ChevronRight,
   Download,
+  HelpCircle,
+  LayoutGrid,
   MessageSquare,
   Receipt,
   RefreshCw,
+  Shield,
   ShoppingCart,
   Store,
   User,
@@ -51,7 +55,7 @@ import type {
   SyncConflict,
 } from './shared/types.ts';
 
-type MainTab = 'calendar' | 'purchases' | 'planner' | 'summary' | 'prices';
+type MainTab = 'calendar' | 'purchases' | 'planner' | 'summary' | 'prices' | 'more';
 type PortalKind = 'consumer' | 'vendor';
 
 const POLL_INTERVAL_MS = 600_000; // 10-minute background data sync
@@ -502,6 +506,16 @@ export default function App() {
     [notify, refreshMarket]
   );
 
+  const handleReportMarketPrice = useCallback(
+    async (id: string, reason: string) => {
+      const s = sessionRef.current;
+      if (!s) return;
+      await api.reportMarketPrice(s.token, id, reason);
+      notify('Report sent to Maze moderation');
+    },
+    [notify]
+  );
+
   const handleOpenDirectChat = useCallback(
     (targetUid: string, targetUsername: string, topic?: string) => {
       const s = sessionRef.current;
@@ -597,12 +611,21 @@ export default function App() {
   const currentThreadId = activeThreadId || session.uid;
   const hasNewUpdate = isNewerVersion(policies.latest_android_version, APP_VERSION);
 
-  const NAV_ITEMS: Array<{ id: MainTab; label: string; icon: React.ReactNode }> = [
+  const DESKTOP_NAV_ITEMS: Array<{ id: MainTab; label: string; icon: React.ReactNode }> = [
     { id: 'calendar', label: 'Calendar', icon: <CalendarDays className="w-4 h-4" /> },
     { id: 'purchases', label: 'Purchases', icon: <Receipt className="w-4 h-4" /> },
     { id: 'planner', label: 'Planner', icon: <ShoppingCart className="w-4 h-4" /> },
     { id: 'summary', label: 'Summary', icon: <BarChart3 className="w-4 h-4" /> },
     { id: 'prices', label: 'Prices', icon: <Store className="w-4 h-4" /> },
+    { id: 'more', label: 'More', icon: <LayoutGrid className="w-4 h-4" /> },
+  ];
+
+  const MOBILE_NAV_ITEMS: Array<{ id: MainTab; label: string; icon: React.ReactNode }> = [
+    { id: 'calendar', label: 'Calendar', icon: <CalendarDays className="w-4 h-4" /> },
+    { id: 'purchases', label: 'Purchases', icon: <Receipt className="w-4 h-4" /> },
+    { id: 'planner', label: 'Planner', icon: <ShoppingCart className="w-4 h-4" /> },
+    { id: 'prices', label: 'Prices', icon: <Store className="w-4 h-4" /> },
+    { id: 'more', label: 'More', icon: <LayoutGrid className="w-4 h-4" /> },
   ];
 
   return (
@@ -611,6 +634,7 @@ export default function App() {
         <BusinessApp
           session={session}
           householdData={cache.local}
+          marketPrices={cache.marketPrices}
           vendorListings={cache.vendorListings}
           ads={cache.marketAds}
           unreadChat={hasUnreadChat}
@@ -653,7 +677,7 @@ export default function App() {
               </div>
 
               <nav className="hidden lg:flex items-center gap-1" aria-label="Primary navigation">
-                {NAV_ITEMS.map((item) => {
+                {DESKTOP_NAV_ITEMS.map((item) => {
                   const active = activeTab === item.id;
                   return (
                     <button
@@ -685,7 +709,7 @@ export default function App() {
                   type="button"
                   onClick={() => navigatePortal('vendor')}
                   title="Switch to Maze® Business"
-                  className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 rounded-[3px] border border-emerald-300 bg-emerald-50 text-xs font-semibold text-[#15803D] hover:bg-emerald-100 min-h-[40px] whitespace-nowrap"
+                  className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 rounded-[3px] border border-[#BCE6C6] bg-[#ECF9F0] text-xs font-semibold text-[#2EAB48] hover:bg-[#DDF5E4] min-h-[40px] whitespace-nowrap"
                 >
                   <Briefcase className="w-3.5 h-3.5" />
                   <span>Business</span>
@@ -837,6 +861,7 @@ export default function App() {
                 data={cache.local}
                 username={session.username}
                 ads={cache.marketAds}
+                onMessageUser={handleOpenDirectChat}
                 onNotify={(msg) => notify(msg)}
               />
             )}
@@ -853,6 +878,7 @@ export default function App() {
                 isAdmin={session.admin}
                 onSharePrice={handleShareMarketPrice}
                 onDeletePrice={handleDeleteMarketPrice}
+                onReportPrice={handleReportMarketPrice}
                 onMessageUser={handleOpenDirectChat}
                 onSaveAd={async (ad) => {
                   const res = await api.adminSaveAd(session.token, ad);
@@ -871,6 +897,15 @@ export default function App() {
                     marketAds: res.ads,
                   }));
                 }}
+                onModerateAd={async (id, status) => {
+                  const res = await api.adminModerateAd(session.token, id, status);
+                  updateCache((cur) => ({
+                    ...cur,
+                    marketRev: res.rev,
+                    marketAds: res.ads,
+                  }));
+                  notify(`Promotion updated (${status})`);
+                }}
                 onDeleteAd={async (id) => {
                   const res = await api.adminDeleteAd(session.token, id);
                   updateCache((cur) => ({
@@ -882,6 +917,202 @@ export default function App() {
                 }}
               />
             )}
+
+            {activeTab === 'more' && (
+              <div className="space-y-6">
+                {/* Profile Header Card */}
+                <div className="bg-white border border-slate-200 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="flex items-center gap-4">
+                    <div className="w-12 h-12 rounded-2xl bg-[#1F5FCF] text-white flex items-center justify-center text-base font-bold shrink-0">
+                      {session.username.slice(0, 2).toUpperCase()}
+                    </div>
+                    <div className="min-w-0">
+                      <h2 className="text-base sm:text-lg font-bold text-slate-900 truncate">
+                        {session.username}
+                      </h2>
+                      <p className="text-xs text-slate-500 mt-0.5 truncate">
+                        {session.admin
+                          ? 'Administrator'
+                          : session.role === 'vendor'
+                            ? 'Household & Business Account'
+                            : 'Household Member'}{' '}
+                        · {session.email || 'Verified account'}
+                      </p>
+                      <p className="text-xs text-slate-600 mt-1 tabular-nums">
+                        {pendingCount > 0
+                          ? `${pendingCount} pending change(s)`
+                          : 'Cloud ledger synced'}
+                        {cache.lastSynced
+                          ? ` · ${new Date(cache.lastSynced).toLocaleTimeString()}`
+                          : ''}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setAccountModal({ open: true, tab: 'account' })}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[3px] border border-slate-300 text-xs font-semibold text-slate-800 hover:bg-slate-50 min-h-[40px] self-start sm:self-center shrink-0"
+                  >
+                    Account Settings
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {/* Quick Actions (2-Col Bento) */}
+                <section className="space-y-2.5">
+                  <h3 className="text-sm font-bold text-slate-900">Quick Actions</h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <button
+                      type="button"
+                      onClick={() => navigatePortal('vendor')}
+                      className="text-left bg-white border border-[#BCE6C6] hover:border-[#2EAB48] rounded-2xl p-4 sm:p-5 flex items-center justify-between gap-3 transition-colors"
+                    >
+                      <div className="flex items-center gap-3.5 min-w-0">
+                        <div className="w-11 h-11 rounded-xl bg-[#ECF9F0] border border-[#BCE6C6] flex items-center justify-center shrink-0">
+                          <img
+                            src="/business-icon.png"
+                            alt="Maze Business"
+                            className="w-7 h-7 object-contain"
+                            referrerPolicy="no-referrer"
+                          />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold text-slate-900">
+                            Switch to Maze® Business
+                          </p>
+                          <p className="text-xs text-slate-500 mt-0.5">
+                            Open Quick POS, cashier PINs, stock &amp; M-Pesa ads
+                          </p>
+                        </div>
+                      </div>
+                      <ChevronRight className="w-4 h-4 text-[#2EAB48] shrink-0" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('summary')}
+                      className="text-left bg-white border border-slate-200 hover:border-[#1F5FCF] rounded-2xl p-4 sm:p-5 flex items-center justify-between gap-3 transition-colors"
+                    >
+                      <div className="flex items-center gap-3.5 min-w-0">
+                        <div className="w-11 h-11 rounded-xl bg-blue-50 border border-blue-200 text-[#1F5FCF] flex items-center justify-center shrink-0">
+                          <BarChart3 className="w-5 h-5" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold text-slate-900">
+                            Financial Summary &amp; A4 PDFs
+                          </p>
+                          <p className="text-xs text-slate-500 mt-0.5">
+                            Monthly totals, daily activity &amp; printable statements
+                          </p>
+                        </div>
+                      </div>
+                      <ChevronRight className="w-4 h-4 text-[#1F5FCF] shrink-0" />
+                    </button>
+                  </div>
+                </section>
+
+                {/* Quick Care (3-Col Bento) */}
+                <section className="space-y-2.5">
+                  <h3 className="text-sm font-bold text-slate-900">Quick Care</h3>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        syncNow(false);
+                        refreshMarket(true);
+                      }}
+                      className="bg-white border border-slate-200 hover:border-slate-300 rounded-2xl p-4 flex flex-col items-start gap-2.5 text-left min-h-[108px]"
+                    >
+                      <div className="w-9 h-9 rounded-xl bg-blue-50 text-[#1F5FCF] flex items-center justify-center">
+                        <RefreshCw className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`} />
+                      </div>
+                      <div>
+                        <p className="text-xs font-bold text-slate-900">Sync Ledger Now</p>
+                        <p className="text-[11px] text-slate-500 mt-0.5">Refresh cloud data</p>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setChatInitialTopic('');
+                        setChatOpen(true);
+                        refreshChat();
+                      }}
+                      className="relative bg-white border border-slate-200 hover:border-slate-300 rounded-2xl p-4 flex flex-col items-start gap-2.5 text-left min-h-[108px]"
+                    >
+                      <div className="w-9 h-9 rounded-xl bg-blue-50 text-[#1F5FCF] flex items-center justify-center">
+                        <MessageSquare className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <p className="text-xs font-bold text-slate-900">
+                          Messages {hasUnreadChat ? '(New)' : ''}
+                        </p>
+                        <p className="text-[11px] text-slate-500 mt-0.5">Support &amp; direct chat</p>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setAccountModal({ open: true, tab: 'account' })}
+                      className="bg-white border border-slate-200 hover:border-slate-300 rounded-2xl p-4 flex flex-col items-start gap-2.5 text-left min-h-[108px]"
+                    >
+                      <div className="w-9 h-9 rounded-xl bg-slate-100 text-slate-800 flex items-center justify-center">
+                        <User className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <p className="text-xs font-bold text-slate-900">Account &amp; Security</p>
+                        <p className="text-[11px] text-slate-500 mt-0.5">Devices, password &amp; privacy</p>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={openDownloads}
+                      className="bg-white border border-slate-200 hover:border-slate-300 rounded-2xl p-4 flex flex-col items-start gap-2.5 text-left min-h-[108px]"
+                    >
+                      <div className="w-9 h-9 rounded-xl bg-[#ECF9F0] text-[#2EAB48] flex items-center justify-center">
+                        <Download className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <p className="text-xs font-bold text-slate-900">Android &amp; Windows Apps</p>
+                        <p className="text-[11px] text-slate-500 mt-0.5">Download .apk / .exe</p>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setAccountModal({ open: true, tab: 'help' })}
+                      className="bg-white border border-slate-200 hover:border-slate-300 rounded-2xl p-4 flex flex-col items-start gap-2.5 text-left min-h-[108px]"
+                    >
+                      <div className="w-9 h-9 rounded-xl bg-amber-50 text-[#D97706] flex items-center justify-center">
+                        <HelpCircle className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <p className="text-xs font-bold text-slate-900">Help, Privacy &amp; PDFs</p>
+                        <p className="text-[11px] text-slate-500 mt-0.5">Guides, DPA &amp; Terms</p>
+                      </div>
+                    </button>
+
+                    {session.admin && (
+                      <button
+                        type="button"
+                        onClick={() => setAccountModal({ open: true, tab: 'admin' })}
+                        className="bg-white border border-[#BCE6C6] hover:border-[#2EAB48] rounded-2xl p-4 flex flex-col items-start gap-2.5 text-left min-h-[108px]"
+                      >
+                        <div className="w-9 h-9 rounded-xl bg-[#ECF9F0] text-[#2EAB48] flex items-center justify-center">
+                          <Shield className="w-4 h-4" />
+                        </div>
+                        <div>
+                          <p className="text-xs font-bold text-slate-900">Admin Console</p>
+                          <p className="text-[11px] text-slate-500 mt-0.5">Pitch demo data &amp; migration</p>
+                        </div>
+                      </button>
+                    )}
+                  </div>
+                </section>
+              </div>
+            )}
           </main>
 
           {/* Mobile Bottom Navigation */}
@@ -889,7 +1120,7 @@ export default function App() {
             aria-label="Mobile navigation"
             className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 px-2 py-1.5 grid grid-cols-5 gap-1"
           >
-            {NAV_ITEMS.map((item) => {
+            {MOBILE_NAV_ITEMS.map((item) => {
               const active = activeTab === item.id;
               return (
                 <button
@@ -993,6 +1224,13 @@ export default function App() {
           setPolicies(res.policies);
         }}
         onOpenDownloads={openDownloads}
+        onDataMutated={() => {
+          updateCache((cur) => ({ ...cur, rev: null, marketRev: null, vendorRev: null }));
+          window.setTimeout(() => {
+            syncNow(true);
+            refreshMarket(true);
+          }, 150);
+        }}
       />
 
       {/* Toast Notification */}

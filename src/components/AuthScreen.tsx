@@ -44,13 +44,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   onOpenDownloads,
 }) => {
   const isBusiness = portal === 'vendor';
-  const accentBg = isBusiness ? 'bg-[#15803D] hover:bg-[#166534]' : 'bg-[#1F5FCF] hover:bg-[#194EB0]';
-  const accentText = isBusiness ? 'text-[#15803D]' : 'text-[#1F5FCF]';
+  const accentBg = isBusiness ? 'bg-[#2EAB48] hover:bg-[#248F3B]' : 'bg-[#1F5FCF] hover:bg-[#194EB0]';
+  const accentText = isBusiness ? 'text-[#2EAB48]' : 'text-[#1F5FCF]';
   const accentRing = isBusiness
-    ? 'focus:border-[#15803D] focus:ring-[#15803D]/20'
+    ? 'focus:border-[#2EAB48] focus:ring-[#2EAB48]/20'
     : 'focus:border-[#1F5FCF] focus:ring-[#1F5FCF]/20';
   const accentCheckbox = isBusiness
-    ? 'text-[#15803D] focus:ring-[#15803D]'
+    ? 'text-[#2EAB48] focus:ring-[#2EAB48]'
     : 'text-[#1F5FCF] focus:ring-[#1F5FCF]';
 
   const [mode, setMode] = useState<AuthMode>('login');
@@ -316,8 +316,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-3.5">
                 <img
-                  src="/icon.png"
-                  alt="Maze® icon"
+                  src={isBusiness ? '/business-icon.png' : '/icon.png'}
+                  alt={isBusiness ? 'Maze® Business icon' : 'Maze® icon'}
                   className="w-12 h-12 rounded-xl border border-slate-200 object-cover bg-slate-50"
                   referrerPolicy="no-referrer"
                 />
@@ -339,7 +339,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   className={`px-3 py-1.5 rounded-[3px] border text-xs font-semibold min-h-[36px] ${
                     isBusiness
                       ? 'border-blue-200 bg-blue-50 text-[#1F5FCF] hover:bg-blue-100'
-                      : 'border-emerald-200 bg-emerald-50 text-[#15803D] hover:bg-emerald-100'
+                      : 'border-[#BCE6C6] bg-[#ECF9F0] text-[#2EAB48] hover:bg-[#DDF5E4]'
                   }`}
                 >
                   {isBusiness ? 'Household Portal' : 'Maze® Business'}
@@ -508,7 +508,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             <div
               className={`mb-4 rounded-xl border px-3.5 py-2.5 text-sm ${
                 isBusiness
-                  ? 'border-emerald-200 bg-emerald-50 text-[#15803D]'
+                  ? 'border-[#BCE6C6] bg-[#ECF9F0] text-[#248F3B]'
                   : 'border-blue-200 bg-blue-50 text-[#1F5FCF]'
               }`}
             >
@@ -620,7 +620,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   onClick={() => setAccountRole('vendor')}
                   className={`min-h-[40px] rounded-[3px] border text-xs font-semibold ${
                     accountRole === 'vendor'
-                      ? 'border-[#15803D] bg-emerald-50 text-[#15803D]'
+                      ? 'border-[#2EAB48] bg-[#ECF9F0] text-[#2EAB48]'
                       : 'border-slate-200 text-slate-600 hover:bg-slate-50'
                   }`}
                 >
@@ -657,8 +657,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               </div>
 
               {accountRole === 'vendor' && (
-                <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5 space-y-3">
-                  <p className="text-xs font-bold text-[#15803D]">
+                <div className="rounded-xl border border-[#BCE6C6] bg-[#ECF9F0]/70 p-3.5 space-y-3">
+                  <p className="text-xs font-bold text-[#248F3B]">
                     Shop Location (Mandatory for Vendor Prices)
                   </p>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -797,6 +797,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   .
                 </span>
               </label>
+
+              <p className="text-[11px] text-slate-500 leading-relaxed">
+                Email verification uses a one-time 6-digit code. You can permanently delete your account and cloud data anytime under Settings.
+              </p>
 
               <button
                 type="submit"

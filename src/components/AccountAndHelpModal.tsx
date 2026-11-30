@@ -51,6 +51,7 @@ interface AccountAndHelpModalProps {
   onSignOut: () => Promise<void>;
   onSavePolicies: (next: Partial<Policies>) => Promise<void>;
   onOpenDownloads?: () => void;
+  onDataMutated?: () => void;
 }
 
 export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
@@ -72,6 +73,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
   onSignOut,
   onSavePolicies,
   onOpenDownloads,
+  onDataMutated,
 }) => {
   const [tab, setTab] = useState<'account' | 'help' | 'admin'>(initialTab);
   const [newUsername, setNewUsername] = useState(session.username);
@@ -90,6 +92,21 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
   const [accounts, setAccounts] = useState<AdminAccountSummary[]>([]);
   const [loadingAccounts, setLoadingAccounts] = useState(false);
   const [policyDraft, setPolicyDraft] = useState<Policies>(policies);
+  const [demoCounts, setDemoCounts] = useState<{
+    personal_purchases: number;
+    personal_subscriptions: number;
+    personal_plans: number;
+    business_skus: number;
+    business_restocks: number;
+    business_sales: number;
+    business_staff: number;
+    market_prices: number;
+    ads: number;
+  } | null>(null);
+  const [demoBusy, setDemoBusy] = useState(false);
+  const [legacyUrl, setLegacyUrl] = useState('');
+  const [legacyToken, setLegacyToken] = useState('');
+  const [legacyBusy, setLegacyBusy] = useState(false);
 
   useEffect(() => {
     if (open) {
@@ -126,6 +143,10 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
           })
         )
         .finally(() => setLoadingAccounts(false));
+      api
+        .adminDemoSeed(session.token, 'status')
+        .then((res) => setDemoCounts(res.counts))
+        .catch(() => null);
     }
   }, [open, tab, session.admin, session.token]);
 
@@ -246,8 +267,64 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
     }
   };
 
+  const handleDemoSeedAction = async (action: 'inject' | 'clear') => {
+    setFeedback(null);
+    setDemoBusy(true);
+    try {
+      const res = await api.adminDemoSeed(session.token, action);
+      setDemoCounts(res.counts);
+      setFeedback({
+        type: 'ok',
+        text:
+          action === 'inject'
+            ? 'Injected 50+ editable pitch demo records across Personal, Business & Market.'
+            : 'Cleared all pitch demo records (real user data untouched).',
+      });
+      onDataMutated?.();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Could not update demo dataset',
+      });
+    } finally {
+      setDemoBusy(false);
+    }
+  };
+
+  const handleLegacyImport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!legacyUrl.trim() || !legacyToken.trim()) {
+      setFeedback({ type: 'err', text: 'Enter both Upstash REST URL and REST Token.' });
+      return;
+    }
+    setFeedback(null);
+    setLegacyBusy(true);
+    try {
+      const res = await api.adminImportLegacy(session.token, legacyUrl.trim(), legacyToken.trim());
+      setLegacyUrl('');
+      setLegacyToken('');
+      setFeedback({
+        type: 'ok',
+        text: `Imported ${res.imported_users} user(s), ${res.imported_ledgers} ledger(s), ${res.imported_market_prices} market price(s), ${res.imported_ads} ad(s).`,
+      });
+      onDataMutated?.();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Legacy Upstash import failed',
+      });
+    } finally {
+      setLegacyBusy(false);
+    }
+  };
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-3 sm:p-4">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-3 sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Account, Help & Admin Console"
+    >
       <div className="w-full max-w-3xl bg-white rounded-2xl border border-slate-200 flex flex-col max-h-[90vh]">
         {/* Modal Header & Tabs */}
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3 shrink-0">
@@ -834,6 +911,114 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                     className="px-4 py-2 rounded-[3px] bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] disabled:opacity-50 min-h-[40px]"
                   >
                     {busy ? 'Publishing...' : 'Publish Policies'}
+                  </button>
+                </div>
+              </form>
+
+              {/* Native 50-Record Pitch Demo Data Manager */}
+              <div className="p-4 rounded-xl border border-[#BCE6C6] bg-[#ECF9F0]/60 space-y-3">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <h4 className="text-sm font-bold text-slate-900">
+                      Pitch Demo Dataset (50+ Editable Records)
+                    </h4>
+                    <p className="text-xs text-slate-600 mt-0.5">
+                      Injects sample purchases, subscriptions, plans, shop SKUs, restocks, sales, staff (Till PINs 1234 &amp; 2580), community prices, and vendor ads. Edit/delete individually or clear all pitch records in one click.
+                    </p>
+                  </div>
+                </div>
+
+                {demoCounts && (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs tabular-nums">
+                    <div className="bg-white border border-slate-200 rounded-lg px-3 py-2">
+                      <span className="text-slate-500">Purchases / Subs / Plans</span>
+                      <p className="font-mono font-bold text-slate-900">
+                        {demoCounts.personal_purchases} / {demoCounts.personal_subscriptions} /{' '}
+                        {demoCounts.personal_plans}
+                      </p>
+                    </div>
+                    <div className="bg-white border border-slate-200 rounded-lg px-3 py-2">
+                      <span className="text-slate-500">SKUs / Restocks / Sales</span>
+                      <p className="font-mono font-bold text-slate-900">
+                        {demoCounts.business_skus} / {demoCounts.business_restocks} /{' '}
+                        {demoCounts.business_sales}
+                      </p>
+                    </div>
+                    <div className="bg-white border border-slate-200 rounded-lg px-3 py-2 col-span-2 sm:col-span-1">
+                      <span className="text-slate-500">Staff / Market / Ads</span>
+                      <p className="font-mono font-bold text-slate-900">
+                        {demoCounts.business_staff} / {demoCounts.market_prices} / {demoCounts.ads}
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    disabled={demoBusy}
+                    onClick={() => handleDemoSeedAction('inject')}
+                    className="px-4 py-2 rounded-[3px] bg-[#2EAB48] text-white text-xs font-semibold hover:bg-[#248F3B] disabled:opacity-50 min-h-[40px]"
+                  >
+                    {demoBusy ? 'Working...' : 'Inject 50+ Demo Records'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={demoBusy}
+                    onClick={() => handleDemoSeedAction('clear')}
+                    className="px-4 py-2 rounded-[3px] border border-red-300 bg-white text-xs font-semibold text-[#D92B2B] hover:bg-red-50 disabled:opacity-50 min-h-[40px]"
+                  >
+                    Clear Pitch Demo Records
+                  </button>
+                </div>
+              </div>
+
+              {/* Legacy Upstash Migration Import */}
+              <form
+                onSubmit={handleLegacyImport}
+                className="p-4 rounded-xl border border-slate-200 space-y-3"
+              >
+                <div>
+                  <h4 className="text-sm font-bold text-slate-900">
+                    Legacy Upstash Migration Import
+                  </h4>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Import accounts, household ledgers, market prices, and ads from an existing Upstash Redis REST store without disturbing Vercel.
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Upstash REST URL
+                    </label>
+                    <input
+                      type="url"
+                      value={legacyUrl}
+                      onChange={(e) => setLegacyUrl(e.target.value)}
+                      placeholder="https://....upstash.io"
+                      className="w-full min-h-[40px] rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Upstash REST Token
+                    </label>
+                    <input
+                      type="password"
+                      value={legacyToken}
+                      onChange={(e) => setLegacyToken(e.target.value)}
+                      placeholder="AXXX..."
+                      className="w-full min-h-[40px] rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-mono"
+                    />
+                  </div>
+                </div>
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={legacyBusy}
+                    className="px-4 py-2 rounded-[3px] bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-50 min-h-[40px]"
+                  >
+                    {legacyBusy ? 'Importing...' : 'Run Legacy Import'}
                   </button>
                 </div>
               </form>

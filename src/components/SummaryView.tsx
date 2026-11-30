@@ -3,7 +3,6 @@ import {
   CalendarRange,
   CheckCircle2,
   CreditCard,
-  ExternalLink,
   FileDown,
   Printer,
   Receipt,
@@ -17,19 +16,28 @@ import {
   dailyActivityForDate,
   formatDisplayDate,
   formatMoney,
+  isAdLive,
   summarizeHousehold,
   todayIsoDate,
 } from '../shared/summaryCore.ts';
 import type { HouseholdData, SponsoredAd } from '../shared/types.ts';
+import { SponsoredAdBanner } from './SponsoredAdBanner.tsx';
 
 interface SummaryViewProps {
   data: HouseholdData;
   username: string;
   ads: SponsoredAd[];
+  onMessageUser?: (targetUid: string, targetUsername: string, topic?: string) => void;
   onNotify?: (msg: string) => void;
 }
 
-export const SummaryView: React.FC<SummaryViewProps> = ({ data, username, ads, onNotify }) => {
+export const SummaryView: React.FC<SummaryViewProps> = ({
+  data,
+  username,
+  ads,
+  onMessageUser,
+  onNotify,
+}) => {
   const [startIso, setStartIso] = useState('');
   const [endIso, setEndIso] = useState('');
   const [activityDate, setActivityDate] = useState(todayIsoDate());
@@ -47,8 +55,7 @@ export const SummaryView: React.FC<SummaryViewProps> = ({ data, username, ads, o
   );
 
   const topMax = summary.top_products[0]?.spent || 1;
-  const activeAds = useMemo(() => ads.filter((a) => a.active), [ads]);
-  const featuredAd = activeAds[0] || null;
+  const activeAds = useMemo(() => ads.filter((a) => isAdLive(a)), [ads]);
 
   const handleExportPdf = () => {
     downloadStatementPdf(username, data, startIso || null, endIso || null);
@@ -353,45 +360,13 @@ export const SummaryView: React.FC<SummaryViewProps> = ({ data, username, ads, o
         </div>
       </div>
 
-      {/* Horizontal Sponsored Promotion */}
-      {featuredAd && (
-        <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-start gap-4 min-w-0">
-            {featuredAd.image_url && (
-              <img
-                src={featuredAd.image_url}
-                alt={featuredAd.title}
-                className="w-16 h-16 rounded-xl object-cover border border-slate-200 shrink-0"
-                referrerPolicy="no-referrer"
-              />
-            )}
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 text-xs text-slate-500">
-                <span className="font-semibold uppercase tracking-wide text-[#D97706]">
-                  Sponsored
-                </span>
-                <span aria-hidden="true">·</span>
-                <span className="font-medium text-slate-700 truncate">{featuredAd.sponsor}</span>
-              </div>
-              <h4 className="mt-1 text-sm font-bold text-slate-900">{featuredAd.title}</h4>
-              <p className="mt-0.5 text-xs text-slate-600 line-clamp-2">
-                {featuredAd.description}
-              </p>
-            </div>
-          </div>
-
-          {featuredAd.link_url && (
-            <a
-              href={featuredAd.link_url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-[3px] border border-slate-300 text-xs font-semibold text-[#1F5FCF] hover:bg-blue-50 whitespace-nowrap shrink-0 min-h-[40px]"
-            >
-              Visit Offer
-              <ExternalLink className="w-3.5 h-3.5" />
-            </a>
-          )}
-        </div>
+      {/* Compact Expandable Sponsored Promotion */}
+      {activeAds.length > 0 && (
+        <SponsoredAdBanner
+          ads={activeAds.slice(0, 1)}
+          onMessageUser={onMessageUser}
+          accent="blue"
+        />
       )}
     </div>
   );
