@@ -30,14 +30,37 @@ export function mapRawDepartment(
   deptOrCat?: string | null,
   title?: string | null
 ): Exclude<MarketplaceDepartment, 'All'> {
-  const raw = `${deptOrCat || ''} ${title || ''}`.toLowerCase();
+  const dept = (deptOrCat || '').trim().toLowerCase();
+  const item = (title || '').trim().toLowerCase();
+  const raw = `${dept} ${item}`.trim();
+
+  // 1. Respect explicit department labels first
+  if (/^hardware|^tools/.test(dept) || /hardware & construction/.test(dept)) {
+    return 'Hardware';
+  }
+  if (/^shoes|^footwear/.test(dept) || /shoes & footwear/.test(dept)) {
+    return 'Shoes';
+  }
+  if (/^clothes|^fashion/.test(dept) || /clothes & fashion/.test(dept)) {
+    return 'Clothes & Fashion';
+  }
+  if (/fast food & restaurant|fast food & dining|^dining/.test(dept)) {
+    return 'Fast Food & Dining';
+  }
+  if (/groceries|pantry|cleaning|laundry|bath|personal care|medicine|beddings|utilities/.test(dept)) {
+    return 'Groceries';
+  }
+
+  // 2. Hardware & Construction keywords
   if (
-    /hardware|construction|cement|mabati|rebar|steel|plumbing|ppr|hdpe|paint|crown|duracoat|timber|plywood|mdf|tile|drill|grinder|hammer|wrench|spanner|weld|padlock|conduit|breaker|socket|inverter|solar|pump|sand|ballast|cabro|tarpaulin|tools/i.test(
+    /hardware|construction|cement|mabati|rebar|steel|plumbing|ppr|hdpe|paint|crown|duracoat|timber|plywood|mdf|tile|drill|grinder|hammer|wrench|spanner|weld|padlock|conduit|breaker|socket|inverter|solar|pump|sand|ballast|cabro|tarpaulin|tools|wheelbarrow|ladder/i.test(
       raw
     )
   ) {
     return 'Hardware';
   }
+
+  // 3. Shoes & Footwear keywords
   if (
     /shoe|footwear|sneaker|trainer|boot|gumboot|sandal|akala|heel|pump|loafer|slipper|clog|croc|cleat|bata|toughees|oxford|brogue|moccasin/i.test(
       raw
@@ -45,13 +68,27 @@ export function mapRawDepartment(
   ) {
     return 'Shoes';
   }
+
+  // 4. Baking / Cooking Ingredients & Staple Groceries MUST match BEFORE prepared dishes
+  //    (e.g. "Chapati Baking Flour", "Pilau Masala", "Chicken Cube / Royco")
   if (
-    /fast food|restaurant|dining|nyama choma|mbuzi|pilau|biryani|samosa|mandazi|chapati|rolex|mutura|githeri|mukimo|matoke|galitos|kfc|burger|pizza|fries|chips|shawarma|java house|artcaffe|cj's|subway|milkshake|waffle|croissant|steak|calamari|prawn|noodle wok|tikka|curry|bhajia|kenchic|combo|platter/i.test(
+    /\b(baking flour|wheat flour|maize flour|corn flour|self[- ]raising|all[- ]purpose|atta|flour|unga|wimbi|uji|millet|sorghum|cassava|oats|rice|pishori|basmati|sugar|cooking oil|vegetable oil|yeast|baking powder|salt|masala|spice|mchuzi|royco|milk|yoghurt|mala|ghee|margarine|butter|bread|eggs|ketepa|nescafe)\b/i.test(
+      raw
+    )
+  ) {
+    return 'Groceries';
+  }
+
+  // 5. Fast Food & Prepared Restaurant Dishes
+  if (
+    /\b(fast food|restaurant|dining|nyama choma|mbuzi|pilau|biryani|samosa|mandazi|chapati|rolex|mutura|githeri|mukimo|matoke|galitos|kfc|burger|cheeseburger|pizza|fries|chips|shawarma|java house|artcaffe|cj's|subway|milkshake|waffle|croissant|steak|calamari|prawn|noodle wok|tikka|curry|bhajia|kenchic|combo|platter|fried chicken|roast chicken|chicken wings)\b/i.test(
       raw
     )
   ) {
     return 'Fast Food & Dining';
   }
+
+  // 6. Clothes & Fashion
   if (
     /clothes|fashion|shirt|tee|t-shirt|polo|jeans|trouser|chino|jogger|hoodie|jacket|sweater|cardigan|blazer|dress|skirt|blouse|suit|necktie|socks|boxer|brief|panties|bra|pajama|kanzu|kikoy|shuka|kitenge|leso|khanga|hijab|abaya|maternity|uniform|hat|cap|backpack|sling bag/i.test(
       raw
@@ -59,6 +96,7 @@ export function mapRawDepartment(
   ) {
     return 'Clothes & Fashion';
   }
+
   return 'Groceries';
 }
 

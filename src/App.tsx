@@ -26,7 +26,6 @@ import { DownloadsView } from './components/DownloadsView.tsx';
 import { MarketPricesView } from './components/MarketPricesView.tsx';
 import { PlannerView } from './components/PlannerView.tsx';
 import { PurchasesView, type PurchasePrefill } from './components/PurchasesView.tsx';
-import { ProductSprite } from './components/ProductSprite.tsx';
 import { SummaryView } from './components/SummaryView.tsx';
 import { SupportChatModal } from './components/SupportChatModal.tsx';
 import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall.ts';
@@ -669,7 +668,6 @@ export default function App() {
 
   return (
     <>
-      <ProductSprite />
       {portal === 'vendor' ? (
         <BusinessApp
           session={session}
