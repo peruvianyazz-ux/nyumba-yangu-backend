@@ -17,7 +17,14 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { formatDisplayDate, formatMoney, formatQty, isAdLive, todayIsoDate } from '../shared/summaryCore.ts';
+import {
+  formatDisplayDate,
+  formatMoney,
+  formatQty,
+  getStockAvailabilityBadge,
+  isAdLive,
+  todayIsoDate,
+} from '../shared/summaryCore.ts';
 import { UNITS } from '../shared/syncCore.ts';
 import type {
   MarketPriceEntry,
@@ -1474,17 +1481,21 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                       </div>
 
                       <div className="flex items-center justify-between pt-2 border-t border-slate-200/70">
-                        <span
-                          className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold tabular-nums ${
-                            v.units_remaining > 0
-                              ? 'bg-[#ECF9F0] text-[#248F3B]'
-                              : 'bg-red-100 text-[#D92B2B]'
-                          }`}
-                        >
-                          {v.units_remaining > 0
-                            ? `${formatQty(v.units_remaining)} units left`
-                            : 'Out of stock'}
-                        </span>
+                        {(() => {
+                          const stockBadge = getStockAvailabilityBadge(
+                            v.units_remaining,
+                            v.initial_stock,
+                            v.stock_display_mode || 'exact'
+                          );
+                          const pillClass = stockBadge.badgeClass;
+                          return (
+                            <span
+                              className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold tabular-nums ${pillClass}`}
+                            >
+                              {stockBadge.label}
+                            </span>
+                          );
+                        })()}
 
                         {v.allow_message && onMessageUser && (
                           <button

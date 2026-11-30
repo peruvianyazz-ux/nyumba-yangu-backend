@@ -47,6 +47,7 @@ import {
   formatDisplayDate,
   formatMoney,
   formatQty,
+  getStockAvailabilityBadge,
   summarizeBusiness,
   summarizeShiftPayments,
   todayIsoDate,
@@ -59,6 +60,7 @@ import type {
   SalePaymentMethod,
   SessionInfo,
   SponsoredAd,
+  StockDisplayMode,
   VendorListing,
   VendorProfile,
   VendorRestockPurchase,
@@ -74,10 +76,11 @@ import {
   StaffManagerModal,
   type PosReceiptData,
 } from './BusinessModals.tsx';
+import { ProductThumbnail } from './ProductThumbnail.tsx';
 import { SponsoredAdBanner } from './SponsoredAdBanner.tsx';
 import { SummaryView } from './SummaryView.tsx';
 import heroBusinessStore from '../assets/images/hero_business_store_1796047340431.jpg';
-import { VISUAL_BANNERS, resolveProductVisual } from '../lib/visualAssets.ts';
+import { VISUAL_BANNERS } from '../lib/visualAssets.ts';
 
 type BizTab = 'purchases' | 'inventory' | 'sales' | 'market' | 'summary' | 'more';
 
@@ -132,6 +135,7 @@ interface SkuDraftRow {
   cost_price: string;
   sell_price: string;
   units_remaining: string;
+  initial_stock?: number;
   reorder_level: string;
   published: boolean;
   contact_info: string;
@@ -153,6 +157,7 @@ function toSkuDraft(s: VendorSku): SkuDraftRow {
     cost_price: String(s.cost_price ?? 0),
     sell_price: String(s.sell_price ?? 0),
     units_remaining: String(s.units_remaining ?? 0),
+    initial_stock: s.initial_stock,
     reorder_level: String(s.reorder_level ?? 5),
     published: Boolean(s.published),
     contact_info: s.contact_info || '',
@@ -409,6 +414,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         exact_location: profile.exact_location.trim(),
         contact_info: (profile.contact_info || '').trim(),
         ...(profile.icon ? { icon: profile.icon } : {}),
+        ...(profile.stock_display_mode ? { stock_display_mode: profile.stock_display_mode } : {}),
       };
       const res = await api.updateProfileSettings(session.token, {
         enable_vendor: true,
@@ -429,6 +435,46 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     }
   };
 
+  const stockDisplayMode: StockDisplayMode = profile.stock_display_mode || 'exact';
+
+  const handleToggleStockDisplayMode = async (nextMode: StockDisplayMode) => {
+    const nextProfile: VendorProfile = {
+      ...profile,
+      stock_display_mode: nextMode,
+    };
+    setProfile(nextProfile);
+    if (!locationComplete) {
+      onNotify(
+        nextMode === 'relative'
+          ? 'Buyer stock mode set to Relative Availability (save location to publish).'
+          : 'Buyer stock mode set to Exact Units Left (save location to publish).'
+      );
+      return;
+    }
+    setSaving(true);
+    try {
+      const res = await api.updateProfileSettings(session.token, {
+        enable_vendor: true,
+        vendor_profile: nextProfile,
+      });
+      setProfile(res.vendor_profile || nextProfile);
+      onUpdateSessionProfile({
+        role: res.role,
+        vendor_profile: res.vendor_profile || nextProfile,
+      });
+      await onRefreshVendorMarket();
+      onNotify(
+        nextMode === 'relative'
+          ? 'Public stock badges switched to Relative Availability'
+          : 'Public stock badges switched to Exact Units Left'
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to update stock display mode', 'err');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   // Bulk SKU Editor handlers
   const handleAddSkuRow = () => {
     setSkuDrafts((prev) => [
@@ -444,6 +490,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         cost_price: '0',
         sell_price: '0',
         units_remaining: '0',
+        initial_stock: 0,
         reorder_level: '5',
         published: true,
         contact_info: profile.contact_info || '',
@@ -465,21 +512,29 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     }
     setSaving(true);
     try {
-      const upserts: Partial<VendorSku>[] = validDrafts.map((d) => ({
-        ...(d.isNew ? {} : { id: d.id }),
-        sku_code: d.sku_code.trim() || d.name.trim().slice(0, 8).toUpperCase(),
-        barcode: d.barcode.trim(),
-        name: d.name.trim(),
-        brand: d.brand.trim(),
-        category: d.category,
-        unit: d.unit,
-        cost_price: Math.max(0, Number(d.cost_price || 0)),
-        sell_price: Math.max(0, Number(d.sell_price || 0)),
-        units_remaining: Math.max(0, Number(d.units_remaining || 0)),
-        reorder_level: Math.max(0, Number(d.reorder_level || 0)),
-        published: d.published,
-        contact_info: d.contact_info.trim(),
-      }));
+      const upserts: Partial<VendorSku>[] = validDrafts.map((d) => {
+        const nextUnits = Math.max(0, Number(d.units_remaining || 0));
+        const initStock =
+          d.isNew || nextUnits > (d.initial_stock ?? 0)
+            ? nextUnits
+            : d.initial_stock ?? nextUnits;
+        return {
+          ...(d.isNew ? {} : { id: d.id }),
+          sku_code: d.sku_code.trim() || d.name.trim().slice(0, 8).toUpperCase(),
+          barcode: d.barcode.trim(),
+          name: d.name.trim(),
+          brand: d.brand.trim(),
+          category: d.category,
+          unit: d.unit,
+          cost_price: Math.max(0, Number(d.cost_price || 0)),
+          sell_price: Math.max(0, Number(d.sell_price || 0)),
+          units_remaining: nextUnits,
+          initial_stock: initStock,
+          reorder_level: Math.max(0, Number(d.reorder_level || 0)),
+          published: d.published,
+          contact_info: d.contact_info.trim(),
+        };
+      });
       const res = await api.bulkSaveSkus(session.token, upserts, deletedSkuIds);
       const savedSkus = res.skus || [];
       setSkus(savedSkus);
@@ -560,6 +615,121 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     a.click();
     URL.revokeObjectURL(url);
     onNotify('Inventory Intelligence CSV exported');
+  };
+
+  const handleImportInventoryCsv = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!locationComplete) {
+      setEditingLocation(true);
+      onNotify('Set your Kenyan County, Town, and Exact Location before importing SKUs.', 'err');
+      return;
+    }
+    try {
+      const rawText = await file.text();
+      const lines = rawText
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+      if (lines.length === 0) {
+        onNotify('CSV file is empty.', 'err');
+        return;
+      }
+      const parseCsvLine = (line: string): string[] => {
+        const out: string[] = [];
+        let cur = '';
+        let inQuotes = false;
+        for (let i = 0; i < line.length; i += 1) {
+          const ch = line[i];
+          if (ch === '"') {
+            if (inQuotes && line[i + 1] === '"') {
+              cur += '"';
+              i += 1;
+            } else {
+              inQuotes = !inQuotes;
+            }
+          } else if (ch === ',' && !inQuotes) {
+            out.push(cur.trim());
+            cur = '';
+          } else {
+            cur += ch;
+          }
+        }
+        out.push(cur.trim());
+        return out;
+      };
+      const firstCells = parseCsvLine(lines[0]).map((c) => c.toLowerCase());
+      const hasHeader =
+        firstCells.some((c) => c.includes('product') || c.includes('name') || c.includes('sku'));
+      const dataLines = hasHeader ? lines.slice(1) : lines;
+      const findCol = (needle: string[], fallbackIdx: number) => {
+        if (!hasHeader) return fallbackIdx;
+        const idx = firstCells.findIndex((c) => needle.some((n) => c.includes(n)));
+        return idx >= 0 ? idx : -1;
+      };
+      const iCode = findCol(['sku', 'code'], 0);
+      const iBarcode = findCol(['barcode'], -1);
+      const iName = findCol(['product', 'name', 'item'], 1);
+      const iBrand = findCol(['brand'], -1);
+      const iCat = findCol(['category', 'dept'], 2);
+      const iUnit = findCol(['unit'], 3);
+      const iCost = findCol(['cost'], 4);
+      const iSell = findCol(['sell', 'price'], 5);
+      const iStock = findCol(['stock', 'qty', 'available'], 6);
+      const iReorder = findCol(['reorder', 'alert'], 7);
+
+      const imported: Partial<VendorSku>[] = [];
+      for (const line of dataLines) {
+        const cols = parseCsvLine(line);
+        const name = (iName >= 0 ? cols[iName] : cols[1] || cols[0] || '').trim();
+        if (!name) continue;
+        const rawCode = iCode >= 0 ? (cols[iCode] || '').trim() : '';
+        const existing = skus.find(
+          (s) =>
+            (rawCode && s.sku_code.toLowerCase() === rawCode.toLowerCase()) ||
+            s.name.toLowerCase() === name.toLowerCase()
+        );
+        const uploadedStock = Math.max(0, Number((iStock >= 0 ? cols[iStock] : cols[6]) || 0) || 0);
+        imported.push({
+          ...(existing ? { id: existing.id } : {}),
+          sku_code:
+            rawCode ||
+            existing?.sku_code ||
+            name.replace(/[^A-Za-z0-9]+/g, '-').toUpperCase().slice(0, 16),
+          barcode: (iBarcode >= 0 ? cols[iBarcode] : existing?.barcode) || '',
+          name,
+          brand: (iBrand >= 0 ? cols[iBrand] : existing?.brand) || '',
+          category: (iCat >= 0 ? cols[iCat] : '') || existing?.category || 'Pantry & Kitchen',
+          unit: (iUnit >= 0 ? cols[iUnit] : '') || existing?.unit || 'unit(s)',
+          cost_price: Math.max(0, Number((iCost >= 0 ? cols[iCost] : cols[4]) || 0) || 0),
+          sell_price: Math.max(0, Number((iSell >= 0 ? cols[iSell] : cols[5]) || 0) || 0),
+          units_remaining: uploadedStock,
+          initial_stock: uploadedStock,
+          reorder_level: Math.max(
+            0,
+            Math.round(Number((iReorder >= 0 ? cols[iReorder] : cols[7]) || existing?.reorder_level || 5) || 5)
+          ),
+          published: true,
+          contact_info: profile.contact_info || existing?.contact_info || '',
+        });
+      }
+      if (imported.length === 0) {
+        onNotify('No valid SKU rows found in CSV.', 'err');
+        return;
+      }
+      setSaving(true);
+      const res = await api.bulkSaveSkus(session.token, imported, []);
+      const savedSkus = res.skus || [];
+      setSkus(savedSkus);
+      setSkuDrafts(savedSkus.map(toSkuDraft));
+      await onRefreshVendorMarket();
+      onNotify(`Imported ${imported.length} SKU(s) with baseline initial stock`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to import inventory CSV', 'err');
+    } finally {
+      setSaving(false);
+    }
   };
 
   // Multi-item Restock handler
@@ -1344,9 +1514,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       : 0;
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-[#D5F2DF] via-[#E8F7EE] to-[#E1F3E8] text-[#0F172A] flex flex-col pb-24 lg:pb-8">
+    <div className="min-h-screen bg-gradient-to-br from-[#D5F2DF] via-[#E8F7EE] to-[#E1F3E8] text-[#0F172A] flex flex-col pb-[calc(5.75rem+env(safe-area-inset-bottom,0px))] lg:pb-8">
       {/* Top Bar */}
-      <header className="sticky top-0 z-30 bg-white/88 backdrop-blur-md border-b border-slate-200/80 shadow-xs">
+      <header className="sticky top-0 z-30 safe-top bg-white/88 backdrop-blur-md border-b border-slate-200/80 shadow-xs">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-3">
           <div className="flex items-center gap-2.5 shrink-0 min-w-0">
             {profile.icon ? (
@@ -1615,6 +1785,39 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   shopName={profile.shop_name || session.username}
                   onChange={(nextIcon) => setProfile((p) => ({ ...p, icon: nextIcon }))}
                 />
+              </div>
+
+              <div className="sm:col-span-2 lg:col-span-3 rounded-xl border border-slate-200 bg-slate-50/80 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <div>
+                  <p className="text-xs font-bold text-slate-900">Buyer Stock Display Mode</p>
+                  <p className="text-[11px] text-slate-500">
+                    Choose whether shoppers see exact units or hybrid tiers (In Stock / Low Stock / Only X left).
+                  </p>
+                </div>
+                <div className="inline-flex rounded-xl border border-slate-300 bg-white p-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setProfile((p) => ({ ...p, stock_display_mode: 'exact' }))}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                      stockDisplayMode === 'exact'
+                        ? 'bg-[#2EAB48] text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Exact Units Left
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setProfile((p) => ({ ...p, stock_display_mode: 'relative' }))}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                      stockDisplayMode === 'relative'
+                        ? 'bg-[#2EAB48] text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Relative Availability
+                  </button>
+                </div>
               </div>
 
               <div className="flex items-end sm:col-span-2 lg:col-span-3">
@@ -1973,72 +2176,127 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   {restocks.length === 0 ? (
                     <p className="text-sm text-slate-500">No restock batches recorded yet.</p>
                   ) : (
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-sm">
-                        <thead>
-                          <tr className="border-b border-slate-200 text-left text-xs text-slate-500">
-                            <th className="py-2 pr-3">Date</th>
-                            <th className="py-2 pr-3">Item</th>
-                            <th className="py-2 pr-3">Supplier</th>
-                            <th className="py-2 pr-3">Terms</th>
-                            <th className="py-2 pr-3 text-right">Qty</th>
-                            <th className="py-2 pr-3 text-right">Unit Cost</th>
-                            <th className="py-2 pr-3 text-right">Total Cost</th>
-                            <th className="py-2 text-right">Actions</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100">
-                          {restocks.slice(0, 60).map((r) => {
-                            const isCreditUnpaid = r.payment_status === 'credit' && !r.paid;
-                            return (
-                              <tr key={r.id}>
-                                <td className="py-2 pr-3 text-slate-600">{formatDisplayDate(r.date)}</td>
-                                <td className="py-2 pr-3 font-medium text-slate-900">{r.item_name}</td>
-                                <td className="py-2 pr-3 text-slate-600">{r.supplier}</td>
-                                <td className="py-2 pr-3">
-                                  <span
-                                    className={`inline-block px-2 py-0.5 rounded-xl text-[10px] font-bold uppercase ${
-                                      isCreditUnpaid
-                                        ? 'bg-amber-50 text-[#D97706]'
-                                        : 'bg-[#ECF9F0] text-[#248F3B]'
-                                    }`}
+                    <>
+                      <div className="md:hidden space-y-2.5">
+                        {restocks.slice(0, 60).map((r) => {
+                          const isCreditUnpaid = r.payment_status === 'credit' && !r.paid;
+                          return (
+                            <div
+                              key={r.id}
+                              className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 space-y-2"
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <p className="text-sm font-bold text-slate-900 leading-snug">{r.item_name}</p>
+                                  <p className="text-xs text-slate-500 mt-0.5">
+                                    {formatDisplayDate(r.date)} · {r.supplier}
+                                  </p>
+                                </div>
+                                <span
+                                  className={`px-2 py-0.5 rounded-xl text-[10px] font-bold uppercase shrink-0 ${
+                                    isCreditUnpaid
+                                      ? 'bg-amber-50 text-[#D97706]'
+                                      : 'bg-[#ECF9F0] text-[#248F3B]'
+                                  }`}
+                                >
+                                  {isCreditUnpaid ? 'Supplier Credit' : 'Paid'}
+                                </span>
+                              </div>
+                              <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/70">
+                                <div className="text-xs text-slate-700 tabular-nums">
+                                  <span className="font-semibold">{formatQty(r.qty)}</span> × {formatMoney(r.unit_cost)} ={' '}
+                                  <strong className="text-slate-900">{formatMoney(r.total_cost)}</strong>
+                                </div>
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingRestock(r)}
+                                    className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700"
                                   >
-                                    {isCreditUnpaid ? 'Supplier Credit' : 'Paid'}
-                                  </span>
-                                </td>
-                                <td className="py-2 pr-3 text-right tabular-nums">{formatQty(r.qty)}</td>
-                                <td className="py-2 pr-3 text-right tabular-nums">
-                                  {formatMoney(r.unit_cost)}
-                                </td>
-                                <td className="py-2 pr-3 text-right font-semibold tabular-nums">
-                                  {formatMoney(r.total_cost)}
-                                </td>
-                                <td className="py-2 text-right">
-                                  <div className="inline-flex items-center gap-1.5">
-                                    <button
-                                      type="button"
-                                      onClick={() => setEditingRestock(r)}
-                                      className="px-2 py-1 rounded-xl border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                                    Edit
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteRestock(r.id)}
+                                    disabled={saving}
+                                    aria-label={`Delete restock ${r.item_name}`}
+                                    className="p-1.5 rounded-lg border border-slate-300 bg-white text-slate-400 hover:text-[#D92B2B]"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                      <div className="hidden md:block overflow-x-auto">
+                        <table className="w-full text-sm">
+                          <thead>
+                            <tr className="border-b border-slate-200 text-left text-xs text-slate-500">
+                              <th className="py-2 pr-3">Date</th>
+                              <th className="py-2 pr-3">Item</th>
+                              <th className="py-2 pr-3">Supplier</th>
+                              <th className="py-2 pr-3">Terms</th>
+                              <th className="py-2 pr-3 text-right">Qty</th>
+                              <th className="py-2 pr-3 text-right">Unit Cost</th>
+                              <th className="py-2 pr-3 text-right">Total Cost</th>
+                              <th className="py-2 text-right">Actions</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {restocks.slice(0, 60).map((r) => {
+                              const isCreditUnpaid = r.payment_status === 'credit' && !r.paid;
+                              return (
+                                <tr key={r.id}>
+                                  <td className="py-2 pr-3 text-slate-600">{formatDisplayDate(r.date)}</td>
+                                  <td className="py-2 pr-3 font-medium text-slate-900">{r.item_name}</td>
+                                  <td className="py-2 pr-3 text-slate-600">{r.supplier}</td>
+                                  <td className="py-2 pr-3">
+                                    <span
+                                      className={`inline-block px-2 py-0.5 rounded-xl text-[10px] font-bold uppercase ${
+                                        isCreditUnpaid
+                                          ? 'bg-amber-50 text-[#D97706]'
+                                          : 'bg-[#ECF9F0] text-[#248F3B]'
+                                      }`}
                                     >
-                                      Edit
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleDeleteRestock(r.id)}
-                                      disabled={saving}
-                                      aria-label={`Delete restock ${r.item_name}`}
-                                      className="p-1.5 rounded-xl border border-slate-200 text-slate-400 hover:text-[#D92B2B]"
-                                    >
-                                      <Trash2 className="w-3.5 h-3.5" />
-                                    </button>
-                                  </div>
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
+                                      {isCreditUnpaid ? 'Supplier Credit' : 'Paid'}
+                                    </span>
+                                  </td>
+                                  <td className="py-2 pr-3 text-right tabular-nums">{formatQty(r.qty)}</td>
+                                  <td className="py-2 pr-3 text-right tabular-nums">
+                                    {formatMoney(r.unit_cost)}
+                                  </td>
+                                  <td className="py-2 pr-3 text-right font-semibold tabular-nums">
+                                    {formatMoney(r.total_cost)}
+                                  </td>
+                                  <td className="py-2 text-right">
+                                    <div className="inline-flex items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => setEditingRestock(r)}
+                                        className="px-2 py-1 rounded-xl border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                                      >
+                                        Edit
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDeleteRestock(r.id)}
+                                        disabled={saving}
+                                        aria-label={`Delete restock ${r.item_name}`}
+                                        className="p-1.5 rounded-xl border border-slate-200 text-slate-400 hover:text-[#D92B2B]"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    </div>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    </>
                   )}
                 </section>
               </div>
@@ -2098,6 +2356,16 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
+                      <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[40px] cursor-pointer">
+                        <Upload className="w-3.5 h-3.5" />
+                        Import CSV
+                        <input
+                          type="file"
+                          accept=".csv,text/csv"
+                          onChange={handleImportInventoryCsv}
+                          className="hidden"
+                        />
+                      </label>
                       <button
                         type="button"
                         onClick={handleExportInventoryCsv}
@@ -2126,26 +2394,60 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-3">
-                    <div className="relative flex-1 min-w-[200px]">
-                      <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                      <input
-                        type="text"
-                        value={skuFilter}
-                        onChange={(e) => setSkuFilter(e.target.value)}
-                        placeholder="Filter SKUs by name, code, barcode, brand, category..."
-                        className="w-full rounded-xl border border-slate-300 pl-9 pr-3 py-2 text-sm min-h-[40px]"
-                      />
+                  <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 flex-1 min-w-0">
+                      <div className="relative w-full min-w-0 sm:flex-1">
+                        <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          value={skuFilter}
+                          onChange={(e) => setSkuFilter(e.target.value)}
+                          placeholder="Filter SKUs by name, code, barcode, brand, category..."
+                          className="w-full rounded-xl border border-slate-300 pl-9 pr-3 py-2 text-sm min-h-[40px]"
+                        />
+                      </div>
+                      <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer shrink-0">
+                        <input
+                          type="checkbox"
+                          checked={lowStockOnly}
+                          onChange={(e) => setLowStockOnly(e.target.checked)}
+                          className="rounded border-slate-300 text-[#2EAB48]"
+                        />
+                        Low stock alerts only ({bizSummary.low_stock_count})
+                      </label>
                     </div>
-                    <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={lowStockOnly}
-                        onChange={(e) => setLowStockOnly(e.target.checked)}
-                        className="rounded border-slate-300 text-[#2EAB48]"
-                      />
-                      Low stock alerts only ({bizSummary.low_stock_count})
-                    </label>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                        Shelf Publish Stock:
+                      </span>
+                      <div className="inline-flex rounded-xl border border-slate-300 bg-slate-50 p-0.5">
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={() => handleToggleStockDisplayMode('exact')}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
+                            stockDisplayMode === 'exact'
+                              ? 'bg-[#2EAB48] text-white shadow-xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          Exact Units Left
+                        </button>
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={() => handleToggleStockDisplayMode('relative')}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
+                            stockDisplayMode === 'relative'
+                              ? 'bg-[#2EAB48] text-white shadow-xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          Relative Tiers
+                        </button>
+                      </div>
+                    </div>
                   </div>
 
                   {filteredSkus.length === 0 ? (
@@ -2153,71 +2455,43 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       No SKUs yet. Click &ldquo;Add SKU Row&rdquo; above or record a stock purchase to populate your inventory.
                     </div>
                   ) : (
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-xs">
-                        <thead>
-                          <tr className="border-b border-slate-200 text-left text-slate-500">
-                            <th className="py-2 pr-2">SKU / Barcode</th>
-                            <th className="py-2 pr-2">Product Name</th>
-                            <th className="py-2 pr-2">Category &amp; Unit</th>
-                            <th className="py-2 pr-2 text-right">Cost</th>
-                            <th className="py-2 pr-2 text-right">Sell Price</th>
-                            <th className="py-2 pr-2 text-right">Margin &amp; Benchmark</th>
-                            <th className="py-2 pr-2 text-right">Stock &amp; Velocity</th>
-                            <th className="py-2 pr-2 text-right">Alert</th>
-                            <th className="py-2 pr-1 text-center">Pub</th>
-                            <th className="py-2 text-right w-8"><span className="sr-only">Remove</span></th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100">
-                          {filteredSkus.map((row) => {
-                            const low =
-                              Number(row.units_remaining || 0) <= Number(row.reorder_level || 0);
-                            const intel = skuIntelligence[row.id];
-                            const liveCost = Number(row.cost_price || 0);
-                            const liveSell = Number(row.sell_price || 0);
-                            const liveMargin =
-                              liveSell > 0
-                                ? Math.round(((liveSell - liveCost) / liveSell) * 1000) / 10
-                                : 0;
-                            return (
-                              <tr key={row.id} className={low ? 'bg-amber-50/50' : ''}>
-                                <td className="py-1.5 pr-2 space-y-1">
-                                  <input
-                                    type="text"
-                                    value={row.sku_code}
-                                    onChange={(e) =>
-                                      setSkuDrafts((prev) =>
-                                        prev.map((d) =>
-                                          d.id === row.id ? { ...d, sku_code: e.target.value } : d
-                                        )
-                                      )
-                                    }
-                                    placeholder="SKU"
-                                    className="w-24 rounded border border-slate-300 px-1.5 py-1 bg-white font-mono"
-                                  />
-                                  <input
-                                    type="text"
-                                    value={row.barcode}
-                                    onChange={(e) =>
-                                      setSkuDrafts((prev) =>
-                                        prev.map((d) =>
-                                          d.id === row.id ? { ...d, barcode: e.target.value } : d
-                                        )
-                                      )
-                                    }
-                                    placeholder="Barcode"
-                                    className="w-24 rounded border border-slate-200 px-1.5 py-0.5 bg-white text-[10px] font-mono text-slate-600"
-                                  />
-                                </td>
-                                <td className="py-1.5 pr-2">
-                                  <div className="flex items-center gap-2">
-                                    <img
-                                      src={resolveProductVisual(row.name, row.category).image}
-                                      alt={row.name || 'SKU item'}
-                                      className="w-8 h-8 rounded-lg object-cover shrink-0 border border-slate-200/80 bg-slate-100"
-                                      referrerPolicy="no-referrer"
-                                    />
+                    <>
+                      {/* Mobile Stacked Inventory Cards (< 768px) */}
+                      <div className="md:hidden space-y-3">
+                        {filteredSkus.map((row) => {
+                          const liveUnits = Math.max(0, Number(row.units_remaining || 0));
+                          const low = liveUnits <= Number(row.reorder_level || 0);
+                          const intel = skuIntelligence[row.id];
+                          const liveCost = Number(row.cost_price || 0);
+                          const liveSell = Number(row.sell_price || 0);
+                          const liveMargin =
+                            liveSell > 0
+                              ? Math.round(((liveSell - liveCost) / liveSell) * 1000) / 10
+                              : 0;
+                          const badge = getStockAvailabilityBadge(
+                            liveUnits,
+                            row.initial_stock,
+                            stockDisplayMode
+                          );
+                          const badgeClass = badge.badgeClass;
+                          return (
+                            <div
+                              key={row.id}
+                              className={`rounded-2xl border p-3.5 space-y-3 shadow-xs ${
+                                low
+                                  ? 'border-amber-300 bg-amber-50/45'
+                                  : 'border-slate-200 bg-white'
+                              }`}
+                            >
+                              {/* Top Row: 44x44 Thumbnail + Unwrapped Name & SKU + Status Pill */}
+                              <div className="flex items-start gap-3">
+                                <ProductThumbnail
+                                  title={row.name || 'SKU item'}
+                                  department={row.category}
+                                  size="card"
+                                />
+                                <div className="min-w-0 flex-1 space-y-1">
+                                  <div className="flex items-start justify-between gap-2">
                                     <input
                                       type="text"
                                       value={row.name}
@@ -2229,10 +2503,304 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                           )
                                         )
                                       }
-                                      className="w-32 xl:w-36 rounded border border-slate-300 px-2 py-1.5 bg-white font-medium"
+                                      className="w-full min-w-0 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm font-bold text-slate-900"
                                     />
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        if (!row.isNew) {
+                                          setDeletedSkuIds((prev) => [...prev, row.id]);
+                                        }
+                                        setSkuDrafts((prev) => prev.filter((d) => d.id !== row.id));
+                                      }}
+                                      aria-label={`Delete ${row.name || row.sku_code}`}
+                                      className="p-2 text-slate-400 hover:text-[#D92B2B] shrink-0"
+                                    >
+                                      <Trash2 className="w-4 h-4" />
+                                    </button>
                                   </div>
-                                </td>
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="font-mono text-[11px] font-semibold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-md">
+                                      {row.sku_code || 'SKU'}
+                                    </span>
+                                    <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${badgeClass}`}>
+                                      {badge.label}
+                                    </span>
+                                    <span
+                                      className={`text-[11px] font-bold tabular-nums ${
+                                        liveMargin >= 15
+                                          ? 'text-[#2EAB48]'
+                                          : liveMargin > 0
+                                          ? 'text-slate-700'
+                                          : 'text-[#D92B2B]'
+                                      }`}
+                                    >
+                                      {liveMargin.toFixed(1)}% margin
+                                    </span>
+                                  </div>
+                                </div>
+                              </div>
+
+                              {/* Editable Fields Grid (No Horizontal Overflow) */}
+                              <div className="grid grid-cols-2 gap-2 text-xs">
+                                <div>
+                                  <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                                    Category
+                                  </label>
+                                  <select
+                                    value={row.category}
+                                    onChange={(e) =>
+                                      setSkuDrafts((prev) =>
+                                        prev.map((d) =>
+                                          d.id === row.id ? { ...d, category: e.target.value } : d
+                                        )
+                                      )
+                                    }
+                                    className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5"
+                                  >
+                                    {CATEGORIES.filter((c) => c !== 'All').map((c) => (
+                                      <option key={c} value={c}>
+                                        {c}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                                <div>
+                                  <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                                    Unit
+                                  </label>
+                                  <select
+                                    value={row.unit}
+                                    onChange={(e) =>
+                                      setSkuDrafts((prev) =>
+                                        prev.map((d) =>
+                                          d.id === row.id ? { ...d, unit: e.target.value } : d
+                                        )
+                                      )
+                                    }
+                                    className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5"
+                                  >
+                                    {UNITS.map((u) => (
+                                      <option key={u} value={u}>
+                                        {u}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                                <div>
+                                  <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                                    Cost (KES)
+                                  </label>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="any"
+                                    value={row.cost_price}
+                                    onChange={(e) =>
+                                      setSkuDrafts((prev) =>
+                                        prev.map((d) =>
+                                          d.id === row.id ? { ...d, cost_price: e.target.value } : d
+                                        )
+                                      )
+                                    }
+                                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 tabular-nums"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                                    Sell Price (KES)
+                                  </label>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="any"
+                                    value={row.sell_price}
+                                    onChange={(e) =>
+                                      setSkuDrafts((prev) =>
+                                        prev.map((d) =>
+                                          d.id === row.id ? { ...d, sell_price: e.target.value } : d
+                                        )
+                                      )
+                                    }
+                                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-semibold tabular-nums"
+                                  />
+                                </div>
+                              </div>
+
+                              {/* Bottom Row: Velocity Metric Left + Thumb-Friendly Stepper Right */}
+                              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                                <div className="space-y-1 min-w-0">
+                                  <p className="text-[11px] font-medium text-slate-600 tabular-nums">
+                                    {intel
+                                      ? `${formatQty(intel.sold30d)} sold/30d · ${
+                                          intel.daysOfCover !== null ? `${intel.daysOfCover}d cover` : '—'
+                                        }`
+                                      : '0 sold/30d · —'}
+                                  </p>
+                                  <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 cursor-pointer">
+                                    <input
+                                      type="checkbox"
+                                      checked={row.published}
+                                      onChange={(e) =>
+                                        setSkuDrafts((prev) =>
+                                          prev.map((d) =>
+                                            d.id === row.id ? { ...d, published: e.target.checked } : d
+                                          )
+                                        )
+                                      }
+                                      className="rounded border-slate-300 text-[#2EAB48]"
+                                    />
+                                    Publish on Market
+                                  </label>
+                                </div>
+
+                                <div className="inline-flex items-center rounded-xl border border-slate-300 bg-slate-50 overflow-hidden shrink-0">
+                                  <button
+                                    type="button"
+                                    aria-label={`Decrease stock for ${row.name || row.sku_code}`}
+                                    onClick={() =>
+                                      setSkuDrafts((prev) =>
+                                        prev.map((d) =>
+                                          d.id === row.id
+                                            ? {
+                                                ...d,
+                                                units_remaining: String(
+                                                  Math.max(0, Number(d.units_remaining || 0) - 1)
+                                                ),
+                                              }
+                                            : d
+                                        )
+                                      )
+                                    }
+                                    className="min-w-[40px] min-h-[40px] flex items-center justify-center text-base font-bold text-slate-700 hover:bg-slate-200/70"
+                                  >
+                                    −
+                                  </button>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="any"
+                                    aria-label={`Stock remaining for ${row.name || row.sku_code}`}
+                                    value={row.units_remaining}
+                                    onChange={(e) =>
+                                      setSkuDrafts((prev) =>
+                                        prev.map((d) =>
+                                          d.id === row.id
+                                            ? { ...d, units_remaining: e.target.value }
+                                            : d
+                                        )
+                                      )
+                                    }
+                                    className="w-16 min-h-[40px] border-x border-slate-300 bg-white px-1 text-center font-bold text-slate-900 tabular-nums"
+                                  />
+                                  <button
+                                    type="button"
+                                    aria-label={`Increase stock for ${row.name || row.sku_code}`}
+                                    onClick={() =>
+                                      setSkuDrafts((prev) =>
+                                        prev.map((d) =>
+                                          d.id === row.id
+                                            ? {
+                                                ...d,
+                                                units_remaining: String(
+                                                  Math.max(0, Number(d.units_remaining || 0) + 1)
+                                                ),
+                                              }
+                                            : d
+                                        )
+                                      )
+                                    }
+                                    className="min-w-[40px] min-h-[40px] flex items-center justify-center text-base font-bold text-[#248F3B] hover:bg-emerald-100/70"
+                                  >
+                                    +
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {/* Desktop Inventory Table (>= 768px) */}
+                      <div className="hidden md:block overflow-x-auto">
+                        <table className="w-full text-xs">
+                          <thead>
+                            <tr className="border-b border-slate-200 text-left text-slate-500">
+                              <th className="py-2 pr-2">SKU / Barcode</th>
+                              <th className="py-2 pr-2">Product Name</th>
+                              <th className="py-2 pr-2">Category &amp; Unit</th>
+                              <th className="py-2 pr-2 text-right">Cost</th>
+                              <th className="py-2 pr-2 text-right">Sell Price</th>
+                              <th className="py-2 pr-2 text-right">Margin &amp; Benchmark</th>
+                              <th className="py-2 pr-2 text-right">Stock &amp; Velocity</th>
+                              <th className="py-2 pr-2 text-right">Alert</th>
+                              <th className="py-2 pr-1 text-center">Pub</th>
+                              <th className="py-2 text-right w-8"><span className="sr-only">Remove</span></th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {filteredSkus.map((row) => {
+                              const low =
+                                Number(row.units_remaining || 0) <= Number(row.reorder_level || 0);
+                              const intel = skuIntelligence[row.id];
+                              const liveCost = Number(row.cost_price || 0);
+                              const liveSell = Number(row.sell_price || 0);
+                              const liveMargin =
+                                liveSell > 0
+                                  ? Math.round(((liveSell - liveCost) / liveSell) * 1000) / 10
+                                  : 0;
+                              return (
+                                <tr key={row.id} className={low ? 'bg-amber-50/50' : ''}>
+                                  <td className="py-1.5 pr-2 space-y-1">
+                                    <input
+                                      type="text"
+                                      value={row.sku_code}
+                                      onChange={(e) =>
+                                        setSkuDrafts((prev) =>
+                                          prev.map((d) =>
+                                            d.id === row.id ? { ...d, sku_code: e.target.value } : d
+                                          )
+                                        )
+                                      }
+                                      placeholder="SKU"
+                                      className="w-24 rounded border border-slate-300 px-1.5 py-1 bg-white font-mono"
+                                    />
+                                    <input
+                                      type="text"
+                                      value={row.barcode}
+                                      onChange={(e) =>
+                                        setSkuDrafts((prev) =>
+                                          prev.map((d) =>
+                                            d.id === row.id ? { ...d, barcode: e.target.value } : d
+                                          )
+                                        )
+                                      }
+                                      placeholder="Barcode"
+                                      className="w-24 rounded border border-slate-200 px-1.5 py-0.5 bg-white text-[10px] font-mono text-slate-600"
+                                    />
+                                  </td>
+                                  <td className="py-1.5 pr-2">
+                                    <div className="flex items-center gap-2">
+                                      <ProductThumbnail
+                                        title={row.name || 'SKU item'}
+                                        department={row.category}
+                                        size="sm"
+                                      />
+                                      <input
+                                        type="text"
+                                        value={row.name}
+                                        placeholder="Product name"
+                                        onChange={(e) =>
+                                          setSkuDrafts((prev) =>
+                                            prev.map((d) =>
+                                              d.id === row.id ? { ...d, name: e.target.value } : d
+                                            )
+                                          )
+                                        }
+                                        className="w-32 xl:w-36 rounded border border-slate-300 px-2 py-1.5 bg-white font-medium"
+                                      />
+                                    </div>
+                                  </td>
                                 <td className="py-1.5 pr-2 space-y-1">
                                   <select
                                     value={row.category}
@@ -2420,9 +2988,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                               </tr>
                             );
                           })}
-                        </tbody>
-                      </table>
-                    </div>
+                          </tbody>
+                        </table>
+                      </div>
+                    </>
                   )}
                 </section>
               </div>
@@ -2479,8 +3048,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   ) : (
                     <>
                       {/* Barcode / SKU Lookup Bar */}
-                      <form onSubmit={handleScanLookup} className="flex flex-wrap gap-2">
-                        <div className="relative flex-1 min-w-[200px]">
+                      <form onSubmit={handleScanLookup} className="flex flex-col sm:flex-row sm:flex-wrap gap-2">
+                        <div className="relative w-full min-w-0 sm:flex-1">
                           <Barcode className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                           <input
                             type="text"
@@ -2492,7 +3061,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         </div>
                         <button
                           type="submit"
-                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-semibold min-h-[42px]"
+                          className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-semibold min-h-[42px]"
                         >
                           <Plus className="w-4 h-4" />
                           Add to Cart
@@ -2507,7 +3076,6 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
                           {skus.slice(0, 15).map((sku) => {
                             const outOfStock = Number(sku.units_remaining || 0) <= 0;
-                            const visual = resolveProductVisual(sku.name, sku.category);
                             return (
                               <button
                                 key={sku.id}
@@ -2519,11 +3087,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     : 'border-slate-200 bg-white hover:border-[#2EAB48] hover:bg-[#ECF9F0]/60'
                                 }`}
                               >
-                                <img
-                                  src={visual.image}
-                                  alt={sku.name}
-                                  className="w-10 h-10 rounded-lg object-cover shrink-0 border border-slate-200/80 bg-slate-100"
-                                  referrerPolicy="no-referrer"
+                                <ProductThumbnail
+                                  title={sku.name}
+                                  department={sku.category}
+                                  size="sm"
                                 />
                                 <div className="min-w-0 flex-1">
                                   <p className="text-xs font-bold text-slate-900 truncate">
@@ -2754,7 +3321,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                 value={creditCustomer}
                                 onChange={(e) => setCreditCustomer(e.target.value)}
                                 placeholder="Customer name (required for credit book)"
-                                className="flex-1 min-w-[180px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                                className="w-full min-w-0 sm:flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
                               />
                               <label className="inline-flex items-center gap-2 font-semibold text-slate-700 cursor-pointer">
                                 <input
@@ -2804,117 +3371,200 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   {sales.length === 0 ? (
                     <p className="text-sm text-slate-500">No sales logged yet.</p>
                   ) : (
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-sm">
-                        <thead>
-                          <tr className="border-b border-slate-200 text-left text-xs text-slate-500">
-                            <th className="py-2 pr-3">Date</th>
-                            <th className="py-2 pr-3">Product</th>
-                            <th className="py-2 pr-3">Cashier &amp; Source</th>
-                            <th className="py-2 pr-3">Payment</th>
-                            <th className="py-2 pr-3 text-right">Qty</th>
-                            <th className="py-2 pr-3 text-right">Revenue</th>
-                            {!isCashierLocked && (
-                              <th className="py-2 pr-3 text-right">Gross Profit</th>
-                            )}
-                            <th className="py-2 text-right">Actions</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100">
-                          {sales.slice(0, 80).map((s) => {
-                            const payMethod =
-                              s.payment_method || (s.channel === 'pos' ? 'mpesa' : 'cash');
-                            const unpaidCredit = payMethod === 'credit' && s.paid === false;
-                            return (
-                              <tr key={s.id}>
-                                <td className="py-2 pr-3 text-slate-600">{formatDisplayDate(s.date)}</td>
-                                <td className="py-2 pr-3 font-medium text-slate-900">
-                                  {s.sku_name}
+                    <>
+                      <div className="md:hidden space-y-2.5">
+                        {sales.slice(0, 80).map((s) => {
+                          const payMethod =
+                            s.payment_method || (s.channel === 'pos' ? 'mpesa' : 'cash');
+                          const unpaidCredit = payMethod === 'credit' && s.paid === false;
+                          return (
+                            <div
+                              key={s.id}
+                              className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 space-y-2"
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <p className="text-sm font-bold text-slate-900 leading-snug">{s.sku_name}</p>
+                                  <p className="text-xs text-slate-500 mt-0.5">
+                                    {formatDisplayDate(s.date)} · {s.channel === 'pos' ? 'POS' : 'Counter'}
+                                    {s.cashier_name ? ` · ${s.cashier_name}` : ''}
+                                  </p>
                                   {s.customer_name && (
-                                    <span className="block text-[11px] text-slate-500">
-                                      Customer: {s.customer_name}
+                                    <p className="text-[11px] text-slate-500">Customer: {s.customer_name}</p>
+                                  )}
+                                </div>
+                                <span
+                                  className={`px-2 py-0.5 rounded-xl text-[10px] font-bold uppercase shrink-0 ${
+                                    unpaidCredit
+                                      ? 'bg-amber-50 text-[#D97706]'
+                                      : payMethod === 'mpesa'
+                                      ? 'bg-[#ECF9F0] text-[#248F3B]'
+                                      : 'bg-slate-200/80 text-slate-700'
+                                  }`}
+                                >
+                                  {payMethod === 'mpesa'
+                                    ? 'M-Pesa'
+                                    : unpaidCredit
+                                    ? 'Credit · Unpaid'
+                                    : payMethod}
+                                </span>
+                              </div>
+                              <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-200/70">
+                                <div className="text-xs tabular-nums">
+                                  <span className="text-slate-600">{formatQty(s.qty)} × </span>
+                                  <strong className="text-slate-900">{formatMoney(s.total)}</strong>
+                                  {!isCashierLocked && (
+                                    <span className="ml-2 font-semibold text-[#2EAB48]">
+                                      (+{formatMoney(s.profit)})
                                     </span>
                                   )}
-                                </td>
-                                <td className="py-2 pr-3 text-xs">
-                                  <span
-                                    className={`inline-block px-2 py-0.5 rounded-xl text-[10px] font-semibold ${
-                                      s.channel === 'pos'
-                                        ? 'bg-[#ECF9F0] text-[#248F3B]'
-                                        : 'bg-slate-100 text-slate-700'
-                                    }`}
+                                </div>
+                                <div className="inline-flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => openReceiptForSale(s)}
+                                    className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700"
                                   >
-                                    {s.channel === 'pos' ? 'POS' : 'Counter'}
-                                  </span>
-                                  {s.cashier_name && (
-                                    <span className="block text-[11px] text-slate-500 mt-0.5">
-                                      {s.cashier_name}
-                                    </span>
+                                    Receipt
+                                  </button>
+                                  {!isCashierLocked && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => setEditingSale(s)}
+                                        className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700"
+                                      >
+                                        Edit
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDeleteSale(s.id)}
+                                        disabled={saving}
+                                        aria-label={`Delete sale ${s.sku_name}`}
+                                        className="p-1.5 rounded-lg border border-slate-300 bg-white text-slate-400 hover:text-[#D92B2B]"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    </>
                                   )}
-                                </td>
-                                <td className="py-2 pr-3 text-xs">
-                                  <span
-                                    className={`inline-block px-2 py-0.5 rounded-xl text-[10px] font-bold uppercase ${
-                                      unpaidCredit
-                                        ? 'bg-amber-50 text-[#D97706]'
-                                        : payMethod === 'mpesa'
-                                        ? 'bg-[#ECF9F0] text-[#248F3B]'
-                                        : 'bg-slate-100 text-slate-700'
-                                    }`}
-                                  >
-                                    {payMethod === 'mpesa'
-                                      ? 'M-Pesa'
-                                      : unpaidCredit
-                                      ? 'Credit · Unpaid'
-                                      : payMethod}
-                                  </span>
-                                </td>
-                                <td className="py-2 pr-3 text-right tabular-nums">{formatQty(s.qty)}</td>
-                                <td className="py-2 pr-3 text-right font-semibold tabular-nums">
-                                  {formatMoney(s.total)}
-                                </td>
-                                {!isCashierLocked && (
-                                  <td className="py-2 pr-3 text-right font-semibold text-[#2EAB48] tabular-nums">
-                                    {formatMoney(s.profit)}
-                                  </td>
-                                )}
-                                <td className="py-2 text-right">
-                                  <div className="inline-flex items-center gap-1">
-                                    <button
-                                      type="button"
-                                      onClick={() => openReceiptForSale(s)}
-                                      className="px-2 py-1 rounded-xl border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                                    >
-                                      Receipt
-                                    </button>
-                                    {!isCashierLocked && (
-                                      <>
-                                        <button
-                                          type="button"
-                                          onClick={() => setEditingSale(s)}
-                                          className="px-2 py-1 rounded-xl border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                                        >
-                                          Edit
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={() => handleDeleteSale(s.id)}
-                                          disabled={saving}
-                                          aria-label={`Delete sale ${s.sku_name}`}
-                                          className="p-1.5 rounded-xl border border-slate-200 text-slate-400 hover:text-[#D92B2B]"
-                                        >
-                                          <Trash2 className="w-3.5 h-3.5" />
-                                        </button>
-                                      </>
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                      <div className="hidden md:block overflow-x-auto">
+                        <table className="w-full text-sm">
+                          <thead>
+                            <tr className="border-b border-slate-200 text-left text-xs text-slate-500">
+                              <th className="py-2 pr-3">Date</th>
+                              <th className="py-2 pr-3">Product</th>
+                              <th className="py-2 pr-3">Cashier &amp; Source</th>
+                              <th className="py-2 pr-3">Payment</th>
+                              <th className="py-2 pr-3 text-right">Qty</th>
+                              <th className="py-2 pr-3 text-right">Revenue</th>
+                              {!isCashierLocked && (
+                                <th className="py-2 pr-3 text-right">Gross Profit</th>
+                              )}
+                              <th className="py-2 text-right">Actions</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {sales.slice(0, 80).map((s) => {
+                              const payMethod =
+                                s.payment_method || (s.channel === 'pos' ? 'mpesa' : 'cash');
+                              const unpaidCredit = payMethod === 'credit' && s.paid === false;
+                              return (
+                                <tr key={s.id}>
+                                  <td className="py-2 pr-3 text-slate-600">{formatDisplayDate(s.date)}</td>
+                                  <td className="py-2 pr-3 font-medium text-slate-900">
+                                    {s.sku_name}
+                                    {s.customer_name && (
+                                      <span className="block text-[11px] text-slate-500">
+                                        Customer: {s.customer_name}
+                                      </span>
                                     )}
-                                  </div>
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
+                                  </td>
+                                  <td className="py-2 pr-3 text-xs">
+                                    <span
+                                      className={`inline-block px-2 py-0.5 rounded-xl text-[10px] font-semibold ${
+                                        s.channel === 'pos'
+                                          ? 'bg-[#ECF9F0] text-[#248F3B]'
+                                          : 'bg-slate-100 text-slate-700'
+                                      }`}
+                                    >
+                                      {s.channel === 'pos' ? 'POS' : 'Counter'}
+                                    </span>
+                                    {s.cashier_name && (
+                                      <span className="block text-[11px] text-slate-500 mt-0.5">
+                                        {s.cashier_name}
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="py-2 pr-3 text-xs">
+                                    <span
+                                      className={`inline-block px-2 py-0.5 rounded-xl text-[10px] font-bold uppercase ${
+                                        unpaidCredit
+                                          ? 'bg-amber-50 text-[#D97706]'
+                                          : payMethod === 'mpesa'
+                                          ? 'bg-[#ECF9F0] text-[#248F3B]'
+                                          : 'bg-slate-100 text-slate-700'
+                                      }`}
+                                    >
+                                      {payMethod === 'mpesa'
+                                        ? 'M-Pesa'
+                                        : unpaidCredit
+                                        ? 'Credit · Unpaid'
+                                        : payMethod}
+                                    </span>
+                                  </td>
+                                  <td className="py-2 pr-3 text-right tabular-nums">{formatQty(s.qty)}</td>
+                                  <td className="py-2 pr-3 text-right font-semibold tabular-nums">
+                                    {formatMoney(s.total)}
+                                  </td>
+                                  {!isCashierLocked && (
+                                    <td className="py-2 pr-3 text-right font-semibold text-[#2EAB48] tabular-nums">
+                                      {formatMoney(s.profit)}
+                                    </td>
+                                  )}
+                                  <td className="py-2 text-right">
+                                    <div className="inline-flex items-center gap-1">
+                                      <button
+                                        type="button"
+                                        onClick={() => openReceiptForSale(s)}
+                                        className="px-2 py-1 rounded-xl border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                                      >
+                                        Receipt
+                                      </button>
+                                      {!isCashierLocked && (
+                                        <>
+                                          <button
+                                            type="button"
+                                            onClick={() => setEditingSale(s)}
+                                            className="px-2 py-1 rounded-xl border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                                          >
+                                            Edit
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => handleDeleteSale(s.id)}
+                                            disabled={saving}
+                                            aria-label={`Delete sale ${s.sku_name}`}
+                                            className="p-1.5 rounded-xl border border-slate-200 text-slate-400 hover:text-[#D92B2B]"
+                                          >
+                                            <Trash2 className="w-3.5 h-3.5" />
+                                          </button>
+                                        </>
+                                      )}
+                                    </div>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    </>
                   )}
                 </section>
               </div>
@@ -2977,18 +3627,22 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     ) : (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         {filteredListings.map((item) => {
-                          const visual = resolveProductVisual(item.product, item.category);
+                          const stockBadge = getStockAvailabilityBadge(
+                            item.units_remaining,
+                            item.initial_stock,
+                            item.stock_display_mode || 'exact'
+                          );
+                          const pillClass = stockBadge.badgeClass;
                           return (
                           <div
                             key={item.id}
                             className="rounded-2xl border border-slate-200/90 p-4 space-y-2 bg-gradient-to-br from-white to-[#F4FAF6] shadow-xs hover:border-[#2EAB48]/60 transition-colors"
                           >
                             <div className="flex items-start gap-3">
-                              <img
-                                src={visual.image}
-                                alt={item.product}
-                                className="w-12 h-12 rounded-xl object-cover shrink-0 border border-slate-200/80 bg-slate-100"
-                                referrerPolicy="no-referrer"
+                              <ProductThumbnail
+                                title={item.product}
+                                department={item.category}
+                                size="md"
                               />
                               <div className="flex-1 min-w-0 flex items-start justify-between gap-2">
                                 <div className="min-w-0">
@@ -3021,7 +3675,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                               </span>
                             </p>
                             <div className="flex items-center justify-between text-[11px] text-slate-500 pt-1">
-                              <span>Stock left: {formatQty(item.units_remaining)}</span>
+                              <span
+                                className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold tabular-nums ${pillClass}`}
+                              >
+                                {stockBadge.label}
+                              </span>
                               {item.allow_message && item.vendor_uid !== session.uid && (
                                 <button
                                   type="button"
@@ -3682,7 +4340,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       {!isCashierLocked && (
         <nav
           aria-label="Business mobile navigation"
-          className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/92 backdrop-blur-md border-t border-slate-200/80 px-2 py-1.5 grid grid-cols-5 gap-1 shadow-lg shadow-slate-900/5"
+          className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/92 backdrop-blur-md border-t border-slate-200/80 px-2 pt-1.5 safe-bottom grid grid-cols-5 gap-1 shadow-lg shadow-slate-900/5"
         >
           {MOBILE_NAV_ITEMS.map((item) => {
             const active = tab === item.id;

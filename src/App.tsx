@@ -695,9 +695,9 @@ export default function App() {
           onNotify={notify}
         />
       ) : (
-        <div className="min-h-screen bg-gradient-to-br from-[#D7E6FB] via-[#EAF1FB] to-[#E3ECFA] text-[#0F172A] flex flex-col pb-24 lg:pb-8">
+        <div className="min-h-screen bg-gradient-to-br from-[#D7E6FB] via-[#EAF1FB] to-[#E3ECFA] text-[#0F172A] flex flex-col pb-[calc(5.75rem+env(safe-area-inset-bottom,0px))] lg:pb-8">
           {/* Top Bar with Translucent Glass Navigation Dock */}
-          <header className="sticky top-0 z-30 bg-white/55 backdrop-blur-xl border-b border-white/50 shadow-[0_4px_24px_rgba(15,23,42,0.05)]">
+          <header className="sticky top-0 z-30 safe-top bg-white/55 backdrop-blur-xl border-b border-white/50 shadow-[0_4px_24px_rgba(15,23,42,0.05)]">
             <div className="max-w-7xl mx-auto px-4 sm:px-6 h-[70px] flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 shrink-0">
                 <img
@@ -1184,7 +1184,7 @@ export default function App() {
           {/* Mobile Bottom Navigation */}
           <nav
             aria-label="Mobile navigation"
-            className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/92 backdrop-blur-md border-t border-slate-200/80 px-2 py-1.5 grid grid-cols-5 gap-1 shadow-lg shadow-slate-900/5"
+            className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/92 backdrop-blur-md border-t border-slate-200/80 px-2 pt-1.5 safe-bottom grid grid-cols-5 gap-1 shadow-lg shadow-slate-900/5"
           >
             {MOBILE_NAV_ITEMS.map((item) => {
               const active = activeTab === item.id;

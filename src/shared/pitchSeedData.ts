@@ -217,6 +217,7 @@ export function buildBusinessPitchData() {
     town: 'Kileleshwa',
     exact_location: 'Kasuku Centre, Migori Rd, Shop B4',
     contact_info: '+254 712 345 678',
+    stock_display_mode: 'relative',
   };
 
   const skus: VendorSku[] = VENDOR_CATALOG_ITEMS.map((it, idx) => ({
@@ -230,6 +231,7 @@ export function buildBusinessPitchData() {
     cost_price: it.cost_price,
     sell_price: it.sell_price,
     units_remaining: it.units_remaining,
+    initial_stock: Math.max(it.units_remaining, it.reorder_level * 4),
     reorder_level: it.reorder_level,
     published: true,
     contact_info: vendorProfile.contact_info,

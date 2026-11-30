@@ -10,6 +10,7 @@ import type {
   SponsoredAd,
   StatementResult,
   StatementRow,
+  StockDisplayMode,
   SubscriptionFrequency,
   SubscriptionRecord,
   VendorListing,
@@ -626,3 +627,62 @@ export function summarizeShiftPayments(sales: VendorSale[]): ShiftPaymentSummary
     unpaidCreditCount,
   };
 }
+
+export interface StockAvailabilityBadge {
+  tier: 'healthy' | 'moderate' | 'critical' | 'out' | 'exact';
+  label: string;
+  badgeClass: string;
+}
+
+export function getStockAvailabilityBadge(
+  unitsRemaining: number,
+  initialStock?: number | null,
+  mode: StockDisplayMode = 'exact'
+): StockAvailabilityBadge {
+  const available = Number.isFinite(unitsRemaining) ? Math.max(0, unitsRemaining) : 0;
+
+  if (available <= 0) {
+    return {
+      tier: 'out',
+      label: 'Out of Stock',
+      badgeClass: 'bg-slate-100 text-slate-600 border border-slate-200',
+    };
+  }
+
+  if (mode !== 'relative') {
+    return {
+      tier: 'exact',
+      label: `Stock left: ${formatQty(available)}`,
+      badgeClass: 'bg-[#ECF9F0] text-[#248F3B] border border-[#BCE6C6]',
+    };
+  }
+
+  // Hybrid Relative Tier Rules (evaluated strictly top-to-bottom):
+  // 1. Tier 3 — Critical (available_stock < 10 and > 0): priority over percentages
+  if (available < 10) {
+    return {
+      tier: 'critical',
+      label: `Only ${formatQty(available)} left`,
+      badgeClass: 'bg-gradient-to-r from-red-50 to-orange-50 text-red-700 border border-red-200',
+    };
+  }
+
+  // 2. Tier 2 — Moderate (available_stock >= 10 AND available_stock / initial_stock <= 0.25)
+  const rawInit = Number(initialStock ?? 0);
+  const base = Number.isFinite(rawInit) && rawInit > 0 ? Math.max(rawInit, available) : available;
+  if (available / base <= 0.25) {
+    return {
+      tier: 'moderate',
+      label: 'Low Stock',
+      badgeClass: 'bg-amber-50 text-amber-800 border border-amber-200',
+    };
+  }
+
+  // 3. Tier 1 — Healthy (available_stock >= 10 AND available_stock / initial_stock > 0.25)
+  return {
+    tier: 'healthy',
+    label: 'In Stock',
+    badgeClass: 'bg-[#ECF9F0] text-[#248F3B] border border-[#BCE6C6]',
+  };
+}
+

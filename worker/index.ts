@@ -511,6 +511,12 @@ function normalizeVendorProfile(raw: unknown, requireFields = false): VendorProf
   const exact_location = String(rec.exact_location ?? '').trim().slice(0, 160);
   const contact_info = String(rec.contact_info ?? '').trim().slice(0, 80);
   const icon = sanitizeStoreIcon(rec.icon);
+  const stock_display_mode =
+    rec.stock_display_mode === 'relative'
+      ? 'relative'
+      : rec.stock_display_mode === 'exact'
+      ? 'exact'
+      : undefined;
   if (requireFields) {
     if (!county || !isValidKenyanCounty(county)) {
       throw new EdgeApiError(400, 'Select a valid Kenyan county (1-47)');
@@ -518,7 +524,7 @@ function normalizeVendorProfile(raw: unknown, requireFields = false): VendorProf
     if (!town) throw new EdgeApiError(400, 'Select or enter your town');
     if (!exact_location) throw new EdgeApiError(400, 'Enter your exact shop/stall street or building location');
   }
-  if (!county && !town && !exact_location && !shop_name && !contact_info && !icon) return null;
+  if (!county && !town && !exact_location && !shop_name && !contact_info && !icon && !stock_display_mode) return null;
   return {
     shop_name,
     county,
@@ -526,6 +532,7 @@ function normalizeVendorProfile(raw: unknown, requireFields = false): VendorProf
     exact_location,
     ...(contact_info ? { contact_info } : {}),
     ...(icon ? { icon } : {}),
+    ...(stock_display_mode ? { stock_display_mode } : {}),
   };
 }
 
@@ -2048,37 +2055,66 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         if (clientRev !== null && clientRev === rev && rev > 0) {
           return json({ changed: false, rev });
         }
-        const [rows, vendorUsers] = await Promise.all([
+        const [rows, vendorUsers, vendorStateRows] = await Promise.all([
           env.DB.prepare('SELECT * FROM vendor_listings ORDER BY updated DESC LIMIT 1500').all<VendorListingRow>(),
           env.DB.prepare('SELECT uid, vendor_profile FROM users WHERE pending = 0 AND vendor_profile IS NOT NULL').all<{
             uid: string;
             vendor_profile: string | null;
           }>(),
+          env.DB.prepare('SELECT uid, payload FROM vendor_states').all<{
+            uid: string;
+            payload: string;
+          }>(),
         ]);
         const iconByUid = new Map<string, string>();
+        const modeByUid = new Map<string, 'exact' | 'relative'>();
         for (const vu of vendorUsers.results) {
           const prof = parseVendorProfile(vu.vendor_profile);
           if (prof?.icon) iconByUid.set(vu.uid, prof.icon);
+          if (prof?.stock_display_mode === 'relative' || prof?.stock_display_mode === 'exact') {
+            modeByUid.set(vu.uid, prof.stock_display_mode);
+          }
         }
-        const listings: VendorListing[] = rows.results.map((r) => ({
-          id: r.id,
-          vendor_uid: r.vendor_uid,
-          vendor_username: r.vendor_username,
-          ...(iconByUid.get(r.vendor_uid) ? { vendor_icon: iconByUid.get(r.vendor_uid) } : {}),
-          shop_name: r.shop_name,
-          county: r.county,
-          town: r.town,
-          exact_location: r.exact_location,
-          contact_info: r.contact_info || undefined,
-          allow_message: Boolean(r.allow_message),
-          product: r.product,
-          brand: r.brand || undefined,
-          category: r.category,
-          unit: r.unit,
-          price: r.price,
-          units_remaining: r.units_remaining,
-          updated: r.updated,
-        }));
+        const initialStockByListingId = new Map<string, number>();
+        for (const vs of vendorStateRows.results) {
+          try {
+            const parsed = JSON.parse(vs.payload) as { skus?: Array<{ id?: string; initial_stock?: number }> };
+            if (Array.isArray(parsed?.skus)) {
+              for (const s of parsed.skus) {
+                if (s?.id && typeof s.initial_stock === 'number' && Number.isFinite(s.initial_stock)) {
+                  initialStockByListingId.set(`${vs.uid}:${s.id}`, s.initial_stock);
+                }
+              }
+            }
+          } catch {
+            // ignore malformed vendor state
+          }
+        }
+        const listings: VendorListing[] = rows.results.map((r) => {
+          const initialStock = initialStockByListingId.get(r.id);
+          const mode = modeByUid.get(r.vendor_uid);
+          return {
+            id: r.id,
+            vendor_uid: r.vendor_uid,
+            vendor_username: r.vendor_username,
+            ...(iconByUid.get(r.vendor_uid) ? { vendor_icon: iconByUid.get(r.vendor_uid) } : {}),
+            shop_name: r.shop_name,
+            county: r.county,
+            town: r.town,
+            exact_location: r.exact_location,
+            contact_info: r.contact_info || undefined,
+            allow_message: Boolean(r.allow_message),
+            product: r.product,
+            brand: r.brand || undefined,
+            category: r.category,
+            unit: r.unit,
+            price: r.price,
+            units_remaining: r.units_remaining,
+            ...(initialStock !== undefined ? { initial_stock: initialStock } : {}),
+            ...(mode ? { stock_display_mode: mode } : {}),
+            updated: r.updated,
+          };
+        });
         if (compressed) {
           return json({ changed: true, rev, vendors_z: encodeZ({ listings }) });
         }
@@ -2139,6 +2175,23 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           if (!Number.isFinite(units) || units < 0) {
             return json({ error: `Units remaining cannot be negative for "${name}"` }, 400);
           }
+          const existingIdx = state.skus.findIndex((s) => s.id === id);
+          const existingSku = existingIdx >= 0 ? state.skus[existingIdx] : undefined;
+          const roundedUnits = Math.round(units * 1000) / 1000;
+          const explicitInit =
+            r.initial_stock !== undefined &&
+            Number.isFinite(Number(r.initial_stock)) &&
+            Number(r.initial_stock) >= 0
+              ? Math.round(Number(r.initial_stock) * 1000) / 1000
+              : undefined;
+          const initialStock =
+            explicitInit !== undefined
+              ? explicitInit
+              : !existingSku
+              ? roundedUnits
+              : roundedUnits > (existingSku.initial_stock ?? 0)
+              ? roundedUnits
+              : existingSku.initial_stock ?? Math.max(roundedUnits, existingSku.units_remaining ?? 0);
           const sku: VendorSku = {
             id,
             sku_code: skuCode,
@@ -2149,14 +2202,14 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             unit: String(r.unit || 'unit(s)').trim().slice(0, 20),
             cost_price: cost,
             sell_price: sell,
-            units_remaining: Math.round(units * 1000) / 1000,
+            units_remaining: roundedUnits,
+            initial_stock: initialStock,
             reorder_level: Math.max(0, Math.round(reorder)),
             published: r.published === undefined ? true : Boolean(r.published),
             contact_info: String(r.contact_info || '').trim().slice(0, 80) || undefined,
             updated: stamp,
           };
-          const idx = state.skus.findIndex((s) => s.id === sku.id);
-          if (idx >= 0) state.skus[idx] = sku;
+          if (existingIdx >= 0) state.skus[existingIdx] = sku;
           else state.skus.unshift(sku);
         }
         await saveVendorState(env.DB, user.uid, state);
@@ -2194,6 +2247,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
           if (sku) {
             sku.units_remaining = Math.round((sku.units_remaining + qty) * 1000) / 1000;
+            if (sku.units_remaining > (sku.initial_stock ?? 0)) {
+              sku.initial_stock = sku.units_remaining;
+            }
             sku.cost_price = unitCost;
             if (r.sell_price !== undefined && Number(r.sell_price) >= 0) {
               sku.sell_price = Number(r.sell_price);
@@ -2213,6 +2269,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                   ? Number(r.sell_price)
                   : Math.round(unitCost * 1.2),
               units_remaining: qty,
+              initial_stock: qty,
               reorder_level: 5,
               published: true,
               updated: stamp,
@@ -2955,6 +3012,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             const unitCost =
               r.unit_cost !== undefined && Number(r.unit_cost) >= 0 ? Number(r.unit_cost) : sku.cost_price;
             sku.units_remaining = Math.round((sku.units_remaining + addQty) * 1000) / 1000;
+            if (sku.units_remaining > (sku.initial_stock ?? 0)) {
+              sku.initial_stock = sku.units_remaining;
+            }
             sku.cost_price = unitCost;
             sku.updated = stamp;
             state.restocks.unshift({

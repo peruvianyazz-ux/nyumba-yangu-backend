@@ -24,7 +24,7 @@ import {
 import { SUBSCRIPTION_FREQUENCIES, UNITS } from '../shared/syncCore.ts';
 import type { HouseholdData, Purchase, SubscriptionRecord } from '../shared/types.ts';
 import { ProductSearchPicker } from './ProductSearchPicker.tsx';
-import { resolveProductVisual } from '../lib/visualAssets.ts';
+import { ProductThumbnail } from './ProductThumbnail.tsx';
 
 export interface PurchasePrefill {
   product: string;
@@ -681,7 +681,6 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
             const life = lifespanDays(data.products, p);
             const canDeplete = tracksDepletion(data.products, p.product);
             const matchedCat = data.products.find((pr) => pr.name === p.product)?.category;
-            const visual = resolveProductVisual(p.product, matchedCat);
 
             return (
               <div
@@ -689,11 +688,11 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                 className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-blue-50/40 px-2 rounded-xl transition-colors"
               >
                 <div className="min-w-0 flex-1 flex items-start gap-3">
-                  <img
-                    src={visual.image}
-                    alt={p.product}
-                    className="w-10 h-10 rounded-xl object-cover shrink-0 border border-slate-200/80 bg-slate-100 mt-0.5"
-                    referrerPolicy="no-referrer"
+                  <ProductThumbnail
+                    title={p.product}
+                    department={matchedCat}
+                    size="sm"
+                    className="mt-0.5"
                   />
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-baseline gap-x-2">

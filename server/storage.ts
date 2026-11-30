@@ -523,6 +523,12 @@ function normalizeVendorProfile(raw: unknown, requireFields = false): VendorProf
   const exact_location = String(rec.exact_location ?? '').trim().slice(0, 160);
   const contact_info = String(rec.contact_info ?? '').trim().slice(0, 80);
   const icon = sanitizeStoreIcon(rec.icon);
+  const stock_display_mode =
+    rec.stock_display_mode === 'relative'
+      ? 'relative'
+      : rec.stock_display_mode === 'exact'
+      ? 'exact'
+      : undefined;
   if (requireFields) {
     if (!county || !isValidKenyanCounty(county)) {
       throw new ApiError(400, 'Select a valid Kenyan county (1-47)');
@@ -534,7 +540,7 @@ function normalizeVendorProfile(raw: unknown, requireFields = false): VendorProf
       throw new ApiError(400, 'Enter your exact shop/stall street or building location');
     }
   }
-  if (!county && !town && !exact_location && !shop_name && !contact_info && !icon) return null;
+  if (!county && !town && !exact_location && !shop_name && !contact_info && !icon && !stock_display_mode) return null;
   return {
     shop_name,
     county,
@@ -542,6 +548,7 @@ function normalizeVendorProfile(raw: unknown, requireFields = false): VendorProf
     exact_location,
     ...(contact_info ? { contact_info } : {}),
     ...(icon ? { icon } : {}),
+    ...(stock_display_mode ? { stock_display_mode } : {}),
   };
 }
 
@@ -2034,6 +2041,8 @@ export class HouseholdStore {
               unit: sku.unit,
               price: sku.sell_price,
               units_remaining: Math.max(0, sku.units_remaining),
+              ...(sku.initial_stock !== undefined ? { initial_stock: sku.initial_stock } : {}),
+              ...(profile?.stock_display_mode ? { stock_display_mode: profile.stock_display_mode } : {}),
               updated: sku.updated || nowUtcIso(),
             }))
         : [];
@@ -2067,12 +2076,24 @@ export class HouseholdStore {
     const rawListings = Array.isArray(doc.listings) ? doc.listings : [];
     const { doc: authDoc } = await this.loadAuth();
     const iconByUid = new Map<string, string>();
+    const modeByUid = new Map<string, 'exact' | 'relative'>();
     for (const u of authDoc.users) {
       if (u.vendor_profile?.icon) iconByUid.set(u.uid, u.vendor_profile.icon);
+      if (
+        u.vendor_profile?.stock_display_mode === 'relative' ||
+        u.vendor_profile?.stock_display_mode === 'exact'
+      ) {
+        modeByUid.set(u.uid, u.vendor_profile.stock_display_mode);
+      }
     }
     const listings = rawListings.map((l) => {
       const latestIcon = iconByUid.get(l.vendor_uid) || l.vendor_icon;
-      return latestIcon ? { ...l, vendor_icon: latestIcon } : l;
+      const latestMode = modeByUid.get(l.vendor_uid) || l.stock_display_mode;
+      return {
+        ...l,
+        ...(latestIcon ? { vendor_icon: latestIcon } : {}),
+        ...(latestMode ? { stock_display_mode: latestMode } : {}),
+      };
     });
     return {
       changed: true as const,
@@ -2136,6 +2157,23 @@ export class HouseholdStore {
         if (!Number.isFinite(units) || units < 0) {
           throw new ApiError(400, `Units remaining cannot be negative for "${name}"`);
         }
+        const existingIdx = doc.skus.findIndex((s) => s.id === id);
+        const existingSku = existingIdx >= 0 ? doc.skus[existingIdx] : undefined;
+        const roundedUnits = Math.round(units * 1000) / 1000;
+        const explicitInit =
+          r.initial_stock !== undefined &&
+          Number.isFinite(Number(r.initial_stock)) &&
+          Number(r.initial_stock) >= 0
+            ? Math.round(Number(r.initial_stock) * 1000) / 1000
+            : undefined;
+        const initialStock =
+          explicitInit !== undefined
+            ? explicitInit
+            : !existingSku
+            ? roundedUnits
+            : roundedUnits > (existingSku.initial_stock ?? 0)
+            ? roundedUnits
+            : existingSku.initial_stock ?? Math.max(roundedUnits, existingSku.units_remaining ?? 0);
         const sku: VendorSku = {
           id,
           sku_code: skuCode,
@@ -2146,15 +2184,15 @@ export class HouseholdStore {
           unit: String(r.unit || 'unit(s)').trim().slice(0, 20),
           cost_price: cost,
           sell_price: sell,
-          units_remaining: Math.round(units * 1000) / 1000,
+          units_remaining: roundedUnits,
+          initial_stock: initialStock,
           reorder_level: Math.max(0, Math.round(reorder)),
           published: r.published === undefined ? true : Boolean(r.published),
           contact_info: String(r.contact_info || '').trim().slice(0, 80) || undefined,
           updated: stamp,
         };
-        const idx = doc.skus.findIndex((s) => s.id === sku.id);
-        if (idx >= 0) {
-          doc.skus[idx] = sku;
+        if (existingIdx >= 0) {
+          doc.skus[existingIdx] = sku;
         } else {
           doc.skus.unshift(sku);
         }
@@ -2194,6 +2232,9 @@ export class HouseholdStore {
 
         if (sku) {
           sku.units_remaining = Math.round((sku.units_remaining + qty) * 1000) / 1000;
+          if (sku.units_remaining > (sku.initial_stock ?? 0)) {
+            sku.initial_stock = sku.units_remaining;
+          }
           sku.cost_price = unitCost;
           if (r.sell_price !== undefined && Number(r.sell_price) >= 0) {
             sku.sell_price = Number(r.sell_price);
@@ -2213,6 +2254,7 @@ export class HouseholdStore {
                 ? Number(r.sell_price)
                 : Math.round(unitCost * 1.2),
             units_remaining: qty,
+            initial_stock: qty,
             reorder_level: 5,
             published: true,
             updated: stamp,
@@ -2955,6 +2997,9 @@ export class HouseholdStore {
               ? Number(r.unit_cost)
               : sku.cost_price;
           sku.units_remaining = Math.round((sku.units_remaining + addQty) * 1000) / 1000;
+          if (sku.units_remaining > (sku.initial_stock ?? 0)) {
+            sku.initial_stock = sku.units_remaining;
+          }
           sku.cost_price = unitCost;
           sku.updated = stamp;
           doc.restocks.unshift({

@@ -151,6 +151,8 @@ export interface MarketPriceEntry {
   entry_type?: 'purchase' | 'subscription';
 }
 
+export type StockDisplayMode = 'exact' | 'relative';
+
 export interface VendorProfile {
   shop_name: string;
   county: string;
@@ -158,6 +160,7 @@ export interface VendorProfile {
   exact_location: string;
   contact_info?: string;
   icon?: string;
+  stock_display_mode?: StockDisplayMode;
 }
 
 export interface VendorSku {
@@ -171,6 +174,7 @@ export interface VendorSku {
   cost_price: number;
   sell_price: number;
   units_remaining: number;
+  initial_stock?: number;
   reorder_level: number;
   published: boolean;
   contact_info?: string;
@@ -261,6 +265,8 @@ export interface VendorListing {
   unit: string;
   price: number;
   units_remaining: number;
+  initial_stock?: number;
+  stock_display_mode?: StockDisplayMode;
   updated: string;
 }
 

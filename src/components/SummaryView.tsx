@@ -22,7 +22,7 @@ import {
 } from '../shared/summaryCore.ts';
 import type { HouseholdData, SponsoredAd } from '../shared/types.ts';
 import { SponsoredAdBanner } from './SponsoredAdBanner.tsx';
-import { resolveProductVisual } from '../lib/visualAssets.ts';
+import { ProductThumbnail } from './ProductThumbnail.tsx';
 
 interface SummaryViewProps {
   data: HouseholdData;
@@ -318,14 +318,12 @@ export const SummaryView: React.FC<SummaryViewProps> = ({
               {summary.top_products.map((item) => {
                 const pct = Math.max(4, Math.round((item.spent / topMax) * 100));
                 const matchedCat = data.products.find((pr) => pr.name === item.product)?.category;
-                const visual = resolveProductVisual(item.product, matchedCat);
                 return (
                   <div key={item.product} className="flex items-center gap-3">
-                    <img
-                      src={visual.image}
-                      alt={item.product}
-                      className="w-9 h-9 rounded-lg object-cover shrink-0 border border-slate-200/80 bg-slate-100"
-                      referrerPolicy="no-referrer"
+                    <ProductThumbnail
+                      title={item.product}
+                      department={matchedCat}
+                      size="sm"
                     />
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center justify-between text-sm">

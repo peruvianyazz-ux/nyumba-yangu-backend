@@ -30,7 +30,7 @@ import type {
   SubscriptionRecord,
 } from '../shared/types.ts';
 import { ProductSearchPicker } from './ProductSearchPicker.tsx';
-import { resolveProductVisual } from '../lib/visualAssets.ts';
+import { ProductThumbnail } from './ProductThumbnail.tsx';
 
 type PlannerTab = 'all' | 'items' | 'trips' | 'suggestions' | 'plans';
 type ShareChoice = 'private' | 'username' | 'anonymous';
@@ -706,18 +706,16 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                       .filter((s) => !(s.kind === 'subscription' && s.overdue))
                       .map((s) => {
                         const matchedCat = data.products.find((pr) => pr.name === s.product)?.category;
-                        const visual = resolveProductVisual(s.product, matchedCat);
                         return (
                           <div
                             key={s.product}
                             className="py-2.5 flex items-center justify-between gap-2.5"
                           >
                             <div className="min-w-0 flex items-center gap-2.5">
-                              <img
-                                src={visual.image}
-                                alt={s.product}
-                                className="w-9 h-9 rounded-lg object-cover shrink-0 border border-slate-200/80 bg-slate-100"
-                                referrerPolicy="no-referrer"
+                              <ProductThumbnail
+                                title={s.product}
+                                department={matchedCat}
+                                size="sm"
                               />
                               <div className="min-w-0">
                                 <p className="text-sm font-medium text-slate-900 truncate">
@@ -845,7 +843,6 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                     ? data.trips.find((t) => t.id === item.trip_id)?.title
                     : null;
                   const matchedCat = data.products.find((pr) => pr.name === item.product)?.category;
-                  const visual = resolveProductVisual(item.product, matchedCat);
                   return (
                     <div key={item.id} className="py-3 flex items-center justify-between gap-3">
                       <button
@@ -863,11 +860,10 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                         >
                           {item.picked && <Check className="w-3.5 h-3.5" />}
                         </span>
-                        <img
-                          src={visual.image}
-                          alt={item.product}
-                          className="w-10 h-10 rounded-xl object-cover shrink-0 border border-slate-200/80 bg-slate-100"
-                          referrerPolicy="no-referrer"
+                        <ProductThumbnail
+                          title={item.product}
+                          department={matchedCat}
+                          size="sm"
                         />
                         <div className="min-w-0">
                           <p

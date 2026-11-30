@@ -31,10 +31,10 @@ import type {
   SubscriptionRecord,
 } from '../shared/types.ts';
 import { ProductSearchPicker } from './ProductSearchPicker.tsx';
+import { ProductThumbnail } from './ProductThumbnail.tsx';
 import {
   SHOWCASE_CATEGORY_TILES,
   VISUAL_BANNERS,
-  resolveProductVisual,
 } from '../lib/visualAssets.ts';
 
 type CalendarPanelTab = 'calendar' | 'products' | 'habits';
@@ -886,11 +886,10 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               <div className="mt-3 p-3.5 rounded-xl bg-gradient-to-br from-[#F5F8FE] to-white border border-blue-200/80 shadow-xs">
                 <div className="flex items-start justify-between gap-2.5">
                   <div className="flex items-center gap-3 min-w-0">
-                    <img
-                      src={resolveProductVisual(activeProduct.name, activeProduct.category).image}
-                      alt={activeProduct.name}
-                      className="w-11 h-11 rounded-xl object-cover shrink-0 border border-slate-200 shadow-xs"
-                      referrerPolicy="no-referrer"
+                    <ProductThumbnail
+                      title={activeProduct.name}
+                      department={activeProduct.category}
+                      size="card"
                     />
                     <div className="min-w-0">
                       <p className="text-sm font-bold text-slate-900 truncate">{activeProduct.name}</p>
@@ -961,7 +960,6 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               ) : (
                 filteredProducts.map((p) => {
                   const isSelected = p.name === selectedProduct;
-                  const visual = resolveProductVisual(p.name, p.category);
                   return (
                     <button
                       key={p.name}
@@ -971,11 +969,10 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                         isSelected ? 'bg-blue-50/80 ring-1 ring-blue-200' : 'hover:bg-slate-50'
                       }`}
                     >
-                      <img
-                        src={visual.image}
-                        alt={p.name}
-                        className="w-10 h-10 rounded-xl object-cover shrink-0 border border-slate-200/80 bg-slate-100"
-                        referrerPolicy="no-referrer"
+                      <ProductThumbnail
+                        title={p.name}
+                        department={p.category}
+                        size="sm"
                       />
                       <div className="min-w-0 flex-1">
                         <p className="text-sm font-medium text-slate-900 truncate">
