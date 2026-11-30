@@ -1768,12 +1768,16 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         await env.DB.prepare('DELETE FROM household_ledgers WHERE uid = ?').bind(user.uid).run();
         await env.DB.prepare('DELETE FROM vendor_states WHERE uid = ?').bind(user.uid).run();
         await env.DB.prepare('DELETE FROM vendor_listings WHERE vendor_uid = ?').bind(user.uid).run();
+        await env.DB.prepare('DELETE FROM shop_staff WHERE shop_uid = ?').bind(user.uid).run();
+        await env.DB.prepare('DELETE FROM ads WHERE owner_uid = ?').bind(user.uid).run();
+        await env.DB.prepare('DELETE FROM mpesa_payments WHERE owner_uid = ?').bind(user.uid).run();
         await env.DB.prepare('DELETE FROM pos_keys WHERE uid = ?').bind(user.uid).run();
         await env.DB.prepare('DELETE FROM pos_sync_events WHERE uid = ?').bind(user.uid).run();
         await env.DB.prepare('DELETE FROM chat_threads WHERE thread_id = ?').bind(user.uid).run();
         await env.DB.prepare('DELETE FROM kv_store WHERE k = ?').bind(`msgmark:${user.uid}`).run();
         await env.DB.prepare('DELETE FROM users WHERE uid = ?').bind(user.uid).run();
         await kvBump(env.DB, 'vendor:rev');
+        await kvBump(env.DB, 'market:rev');
         return json({ ok: true }, 200, { 'Set-Cookie': clearCookieHeader(request) });
       }
 
@@ -1951,7 +1955,12 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           const clientRev = typeof body.rev === 'number' && Number.isInteger(body.rev) ? body.rev : null;
           return json(await buildMarketFeed(user, clientRev, Boolean(body.compressed)));
         }
-        const entry = normalizeMarketEntry(body, user.username, randomHex(5), todayIso(env), user.uid);
+        let entry: MarketPriceEntry;
+        try {
+          entry = normalizeMarketEntry(body, user.username, randomHex(5), todayIso(env), user.uid);
+        } catch (err) {
+          return json({ error: err instanceof Error ? err.message : 'Invalid price entry' }, 400);
+        }
         await env.DB.prepare(
           'INSERT INTO market_prices (id, owner_uid, product, brand, qty, unit, store, price, display_name, date, anonymous, entry_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         )
@@ -2479,26 +2488,83 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         }
         const profile = parseVendorProfile(user.vendor_profile);
         const adId = randomHex(5);
-        const ad = normalizeAd(
-          {
-            ...body,
-            sponsor: body.sponsor || profile?.shop_name || user.username,
-            shop_name: body.shop_name || profile?.shop_name || user.username,
-            county: body.county || profile?.county,
-            town: body.town || profile?.town,
-            exact_location: body.exact_location || profile?.exact_location,
-            contact_info: body.contact_info || profile?.contact_info,
-            owner_uid: user.uid,
-            owner_username: user.username,
-            active: Boolean(user.admin && body.active !== false),
-            status: user.admin ? 'published' : 'unpaid',
-          },
-          adId,
-          nowUtcIso().slice(0, 19)
-        );
+        let ad: SponsoredAd;
+        try {
+          ad = normalizeAd(
+            {
+              ...body,
+              sponsor: body.sponsor || profile?.shop_name || user.username,
+              shop_name: body.shop_name || profile?.shop_name || user.username,
+              county: body.county || profile?.county,
+              town: body.town || profile?.town,
+              exact_location: body.exact_location || profile?.exact_location,
+              contact_info: body.contact_info || profile?.contact_info,
+              owner_uid: user.uid,
+              owner_username: user.username,
+              active: Boolean(user.admin && body.active !== false),
+              status: user.admin ? 'published' : 'unpaid',
+            },
+            adId,
+            nowUtcIso().slice(0, 19)
+          );
+        } catch (err) {
+          return json({ error: err instanceof Error ? err.message : 'Invalid ad details' }, 400);
+        }
         await upsertExtendedAdEdge(env.DB, ad);
         const rev = await kvBump(env.DB, 'market:rev');
         return json({ ad, rev });
+      }
+
+      if (pathname === '/api/business/ads/manage' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        if (user.role !== 'vendor' && !user.admin) {
+          return json({ error: 'Vendor account required' }, 403);
+        }
+        const adId = String(body.id || '').trim();
+        if (!adId) return json({ error: 'Missing promotion id' }, 400);
+        const existingList = await listAllAdsEdge(env.DB);
+        const existing = existingList.find((a) => a.id === adId);
+        if (!existing) return json({ error: 'Promotion not found' }, 404);
+        if (existing.owner_uid !== user.uid && !user.admin) {
+          return json({ error: 'Not allowed to modify another store promotion' }, 403);
+        }
+        const action = body.action === 'delete' ? 'delete' : 'update';
+        if (action === 'delete') {
+          await env.DB.prepare('DELETE FROM ads WHERE id = ?').bind(adId).run();
+          await env.DB.prepare('DELETE FROM mpesa_payments WHERE ad_id = ?').bind(adId).run();
+          const rev = await kvBump(env.DB, 'market:rev');
+          return json({ ok: true, deleted: adId, rev });
+        }
+        const profile = parseVendorProfile(user.vendor_profile);
+        let updated: SponsoredAd;
+        try {
+          updated = normalizeAd(
+            {
+              ...existing,
+              ...body,
+              id: existing.id,
+              sponsor: body.sponsor || existing.sponsor || profile?.shop_name || user.username,
+              shop_name: body.shop_name || existing.shop_name || profile?.shop_name || user.username,
+              county: existing.county || profile?.county,
+              town: existing.town || profile?.town,
+              exact_location: existing.exact_location || profile?.exact_location,
+              contact_info: existing.contact_info || profile?.contact_info,
+              owner_uid: existing.owner_uid,
+              owner_username: existing.owner_username,
+              active: existing.active,
+              status: existing.status,
+              mpesa_receipt: existing.mpesa_receipt,
+              amount_kes: existing.amount_kes,
+            },
+            existing.id,
+            nowUtcIso().slice(0, 19)
+          );
+        } catch (err) {
+          return json({ error: err instanceof Error ? err.message : 'Invalid promotion details' }, 400);
+        }
+        await upsertExtendedAdEdge(env.DB, updated);
+        const rev = await kvBump(env.DB, 'market:rev');
+        return json({ ad: updated, rev });
       }
 
       if (pathname === '/api/business/ads/publish-request' && request.method === 'POST') {
@@ -2511,25 +2577,30 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const feeKes = Math.max(1, Number.parseInt(env.MPESA_AD_FEE_KES || '100', 10) || 100);
         const profile = parseVendorProfile(user.vendor_profile);
 
-        const ad = normalizeAd(
-          {
-            ...body,
-            id: adId,
-            sponsor: body.sponsor || body.shop_name || profile?.shop_name || user.username,
-            shop_name: body.shop_name || profile?.shop_name || user.username,
-            county: body.county || profile?.county,
-            town: body.town || profile?.town,
-            exact_location: body.exact_location || profile?.exact_location,
-            contact_info: body.contact_info || profile?.contact_info,
-            owner_uid: user.uid,
-            owner_username: user.username,
-            amount_kes: feeKes,
-            active: false,
-            status: 'unpaid',
-          },
-          adId,
-          nowUtcIso().slice(0, 19)
-        );
+        let ad: SponsoredAd;
+        try {
+          ad = normalizeAd(
+            {
+              ...body,
+              id: adId,
+              sponsor: body.sponsor || body.shop_name || profile?.shop_name || user.username,
+              shop_name: body.shop_name || profile?.shop_name || user.username,
+              county: body.county || profile?.county,
+              town: body.town || profile?.town,
+              exact_location: body.exact_location || profile?.exact_location,
+              contact_info: body.contact_info || profile?.contact_info,
+              owner_uid: user.uid,
+              owner_username: user.username,
+              amount_kes: feeKes,
+              active: false,
+              status: 'unpaid',
+            },
+            adId,
+            nowUtcIso().slice(0, 19)
+          );
+        } catch (err) {
+          return json({ error: err instanceof Error ? err.message : 'Invalid ad details' }, 400);
+        }
         await upsertExtendedAdEdge(env.DB, ad);
 
         const consumerKey = (env.MPESA_CONSUMER_KEY || '').trim();
@@ -3571,7 +3642,12 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           body.policies && typeof body.policies === 'object' && !Array.isArray(body.policies)
             ? (body.policies as Record<string, unknown>)
             : body;
-        const nextPolicies = normalizePolicies(payload, nowUtcIso().slice(0, 19));
+        let nextPolicies: Policies;
+        try {
+          nextPolicies = normalizePolicies(payload, nowUtcIso().slice(0, 19));
+        } catch (err) {
+          return json({ error: err instanceof Error ? err.message : 'Invalid policies' }, 400);
+        }
         await kvSet(env.DB, 'policies', encodeZ(nextPolicies), null);
         return json({ policies: nextPolicies });
       }

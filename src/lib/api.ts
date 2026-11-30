@@ -635,6 +635,26 @@ export const api = {
   ) =>
     requestJson<{ ad: SponsoredAd; rev: number }>('POST', '/api/business/ads', payload, token),
 
+  manageVendorAd: (
+    token: string | null,
+    payload: {
+      action: 'update' | 'delete';
+      id: string;
+      title?: string;
+      description?: string;
+      offer_policy?: string;
+      payment_method?: string;
+      link_url?: string;
+      image_url?: string;
+    }
+  ) =>
+    requestJson<{ ok?: boolean; deleted?: string; ad?: SponsoredAd; rev: number }>(
+      'POST',
+      '/api/business/ads/manage',
+      payload,
+      token
+    ),
+
   requestAdPublish: (
     token: string | null,
     payload: {

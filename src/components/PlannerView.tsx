@@ -30,6 +30,7 @@ import type {
   SubscriptionRecord,
 } from '../shared/types.ts';
 import { ProductSearchPicker } from './ProductSearchPicker.tsx';
+import { resolveProductVisual } from '../lib/visualAssets.ts';
 
 type PlannerTab = 'all' | 'items' | 'trips' | 'suggestions' | 'plans';
 type ShareChoice = 'private' | 'username' | 'anonymous';
@@ -369,7 +370,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
   return (
     <div className="space-y-4">
       {/* Straight-edged rectangular Apple-bubble filter tabs */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2">
+      <div className="bg-white/95 border border-slate-200/90 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2 shadow-sm shadow-slate-900/[0.04]">
         <div className="flex flex-wrap items-center gap-1.5">
           {(
             [
@@ -384,7 +385,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
               key={btn.id}
               type="button"
               onClick={() => setTab(btn.id)}
-              className={`px-3 py-2 rounded-[3px] border text-xs font-semibold min-h-[38px] transition-colors ${
+              className={`px-3 py-2 rounded-xl border text-xs font-semibold min-h-[38px] transition-colors ${
                 tab === btn.id
                   ? 'bg-[#1F5FCF] border-[#1F5FCF] text-white'
                   : 'bg-[#F5F7FA] border-slate-200 text-slate-700 hover:bg-slate-100'
@@ -392,7 +393,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
             >
               {btn.label}
               {btn.id === 'suggestions' && overdueSubs.length > 0 && (
-                <span className="ml-1.5 px-1.5 py-0.5 rounded-[2px] bg-amber-300 text-amber-950 text-[10px] font-bold">
+                <span className="ml-1.5 px-1.5 py-0.5 rounded-md bg-amber-300 text-amber-950 text-[10px] font-bold">
                   {overdueSubs.length}
                 </span>
               )}
@@ -407,7 +408,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
               onClick={() =>
                 setPlanForm({ open: true, title: '', date: todayIsoDate(), notes: '' })
               }
-              className="inline-flex items-center gap-1 px-3 py-2 rounded-[3px] border border-slate-300 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50 min-h-[38px]"
+              className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-slate-300 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50 min-h-[38px]"
             >
               <CalendarCheck2 className="w-3.5 h-3.5 text-[#1F5FCF]" />
               New Plan / Note
@@ -417,7 +418,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
               onClick={() =>
                 setTripForm({ open: true, title: '', date: todayIsoDate(), notes: '' })
               }
-              className="inline-flex items-center gap-1 px-3 py-2 rounded-[3px] border border-slate-300 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50 min-h-[38px]"
+              className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-slate-300 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50 min-h-[38px]"
             >
               <Plus className="w-3.5 h-3.5" />
               New Trip
@@ -435,7 +436,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
             } space-y-6`}
           >
             {showTrips && (
-              <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
+              <section className="bg-white/95 border border-slate-200/90 rounded-2xl p-4 sm:p-5 shadow-sm shadow-slate-900/[0.04]">
                 <div className="flex items-center justify-between gap-3">
                   <div>
                     <h2 className="text-base font-bold text-slate-900">Shopping Trips</h2>
@@ -449,7 +450,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                       onClick={() =>
                         setTripForm({ open: true, title: '', date: todayIsoDate(), notes: '' })
                       }
-                      className="inline-flex items-center gap-1 px-3 py-2 rounded-[3px] bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] min-h-[38px] whitespace-nowrap shrink-0"
+                      className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] min-h-[38px] whitespace-nowrap shrink-0"
                     >
                       <Plus className="w-4 h-4" />
                       New Trip
@@ -461,7 +462,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setSelectedTripId('all')}
-                    className={`px-3 py-1.5 rounded-[3px] text-xs font-medium whitespace-nowrap shrink-0 ${
+                    className={`px-3 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap shrink-0 ${
                       selectedTripId === 'all'
                         ? 'bg-slate-900 text-white'
                         : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
@@ -474,7 +475,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                       key={t.id}
                       type="button"
                       onClick={() => setSelectedTripId(t.id)}
-                      className={`px-3 py-1.5 rounded-[3px] text-xs font-medium whitespace-nowrap shrink-0 ${
+                      className={`px-3 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap shrink-0 ${
                         selectedTripId === t.id
                           ? 'bg-slate-900 text-white'
                           : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
@@ -542,7 +543,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
 
             {/* Personal Plans / Events / Going-to / Errands with Notes & Dismissible Missed Orange Badge */}
             {showPlans && (
-              <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
+              <section className="bg-white/95 border border-slate-200/90 rounded-2xl p-4 sm:p-5 shadow-sm shadow-slate-900/[0.04]">
                 <div className="flex items-center justify-between gap-3">
                   <div>
                     <h2 className="text-base font-bold text-slate-900">
@@ -558,7 +559,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                       onClick={() =>
                         setPlanForm({ open: true, title: '', date: todayIsoDate(), notes: '' })
                       }
-                      className="inline-flex items-center gap-1 px-3 py-2 rounded-[3px] bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] min-h-[38px]"
+                      className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] min-h-[38px]"
                     >
                       <Plus className="w-4 h-4" />
                       Add Plan
@@ -605,7 +606,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                                   {pl.title}
                                 </span>
                                 {pl.done && (
-                                  <span className="px-1.5 py-0.5 rounded-[3px] bg-emerald-100 text-emerald-800 text-[10px] font-semibold">
+                                  <span className="px-1.5 py-0.5 rounded-xl bg-emerald-100 text-emerald-800 text-[10px] font-semibold">
                                     Done
                                   </span>
                                 )}
@@ -622,7 +623,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                                 type="button"
                                 onClick={() => dismissMissedPlan(pl.id)}
                                 title="Click to dismiss missed reminder"
-                                className="px-2 py-1 rounded-[3px] bg-orange-100 border border-orange-300 text-orange-800 text-[11px] font-semibold hover:bg-orange-200"
+                                className="px-2 py-1 rounded-xl bg-orange-100 border border-orange-300 text-orange-800 text-[11px] font-semibold hover:bg-orange-200"
                               >
                                 Missed ×
                               </button>
@@ -648,7 +649,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
 
             {/* Suggested Restocks & Overdue Subscriptions Pinned on Top */}
             {showSuggestions && (
-              <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
+              <section className="bg-white/95 border border-slate-200/90 rounded-2xl p-4 sm:p-5 shadow-sm shadow-slate-900/[0.04]">
                 <div>
                   <h2 className="text-base font-bold text-slate-900">
                     Suggestions &amp; Due Renewals
@@ -674,7 +675,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                               <p className="text-sm font-semibold text-slate-900 truncate">
                                 {sub.name} ({sub.frequency})
                               </p>
-                              <span className="px-1.5 py-0.5 rounded-[3px] bg-amber-100 border border-amber-300 text-amber-800 text-[10px] font-bold shrink-0">
+                              <span className="px-1.5 py-0.5 rounded-xl bg-amber-100 border border-amber-300 text-amber-800 text-[10px] font-bold shrink-0">
                                 Overdue
                               </span>
                             </div>
@@ -686,7 +687,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                             <button
                               type="button"
                               onClick={() => handlePayOverdueSubscription(sub)}
-                              className="px-2.5 py-1.5 rounded-[3px] bg-amber-500 text-white text-xs font-semibold hover:bg-amber-600 whitespace-nowrap shrink-0"
+                              className="px-2.5 py-1.5 rounded-xl bg-amber-500 text-white text-xs font-semibold hover:bg-amber-600 whitespace-nowrap shrink-0"
                             >
                               Mark Paid
                             </button>
@@ -703,36 +704,48 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                   ) : (
                     suggestions
                       .filter((s) => !(s.kind === 'subscription' && s.overdue))
-                      .map((s) => (
-                      <div
-                        key={s.product}
-                        className="py-2.5 flex items-center justify-between gap-2"
-                      >
-                        <div className="min-w-0">
-                          <p className="text-sm font-medium text-slate-900 truncate">
-                            {s.product}
-                            {s.brand ? <span className="text-slate-500"> · {s.brand}</span> : null}
-                          </p>
-                          <p
-                            className={`text-xs mt-0.5 ${
-                              s.overdue ? 'text-[#D92B2B] font-medium' : 'text-amber-700'
-                            }`}
+                      .map((s) => {
+                        const matchedCat = data.products.find((pr) => pr.name === s.product)?.category;
+                        const visual = resolveProductVisual(s.product, matchedCat);
+                        return (
+                          <div
+                            key={s.product}
+                            className="py-2.5 flex items-center justify-between gap-2.5"
                           >
-                            {s.overdue ? 'Overdue' : `Due ${formatDisplayDate(s.dueDate)}`} ·{' '}
-                            {s.reason}
-                          </p>
-                        </div>
-                        {!readOnly && (
-                          <button
-                            type="button"
-                            onClick={() => addRestockToList(s.product, s.brand)}
-                            className="px-2.5 py-1.5 rounded-[3px] border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-                          >
-                            + Add
-                          </button>
-                        )}
-                      </div>
-                    ))
+                            <div className="min-w-0 flex items-center gap-2.5">
+                              <img
+                                src={visual.image}
+                                alt={s.product}
+                                className="w-9 h-9 rounded-lg object-cover shrink-0 border border-slate-200/80 bg-slate-100"
+                                referrerPolicy="no-referrer"
+                              />
+                              <div className="min-w-0">
+                                <p className="text-sm font-medium text-slate-900 truncate">
+                                  {s.product}
+                                  {s.brand ? <span className="text-slate-500"> · {s.brand}</span> : null}
+                                </p>
+                                <p
+                                  className={`text-xs mt-0.5 ${
+                                    s.overdue ? 'text-[#D92B2B] font-medium' : 'text-amber-700'
+                                  }`}
+                                >
+                                  {s.overdue ? 'Overdue' : `Due ${formatDisplayDate(s.dueDate)}`} ·{' '}
+                                  {s.reason}
+                                </p>
+                              </div>
+                            </div>
+                            {!readOnly && (
+                              <button
+                                type="button"
+                                onClick={() => addRestockToList(s.product, s.brand)}
+                                className="px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                              >
+                                + Add
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })
                   )}
                 </div>
               </section>
@@ -745,7 +758,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
           <section
             className={`${
               showTrips || showSuggestions || showPlans ? 'lg:col-span-7' : 'lg:col-span-12'
-            } bg-white border border-slate-200 rounded-2xl p-4 sm:p-6`}
+            } bg-white/95 border border-slate-200/90 rounded-2xl p-4 sm:p-6 shadow-sm shadow-slate-900/[0.04]`}
           >
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -760,7 +773,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                     <button
                       type="button"
                       onClick={toggleSelectAll}
-                      className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-[3px] border text-xs font-semibold min-h-[40px] ${
+                      className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold min-h-[40px] ${
                         allVisiblePicked
                           ? 'bg-slate-900 border-slate-900 text-white'
                           : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
@@ -783,7 +796,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                             saving: false,
                           })
                         }
-                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[3px] bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 min-h-[40px] whitespace-nowrap shrink-0"
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 min-h-[40px] whitespace-nowrap shrink-0"
                       >
                         <CheckSquare className="w-4 h-4" />
                         Buy {pickedCount} Picked
@@ -791,7 +804,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                       <button
                         type="button"
                         onClick={deleteSelectedItems}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[3px] border border-red-200 bg-red-50 text-[#D92B2B] text-xs font-semibold hover:bg-red-100 min-h-[40px]"
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-red-200 bg-red-50 text-[#D92B2B] text-xs font-semibold hover:bg-red-100 min-h-[40px]"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                         Delete {pickedCount}
@@ -811,7 +824,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                         tripId: selectedTripId !== 'all' ? selectedTripId : '',
                       })
                     }
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[3px] bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] min-h-[40px] whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] min-h-[40px] whitespace-nowrap shrink-0"
                   >
                     <Plus className="w-4 h-4" />
                     Add Item
@@ -831,6 +844,8 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                   const tripTitle = item.trip_id
                     ? data.trips.find((t) => t.id === item.trip_id)?.title
                     : null;
+                  const matchedCat = data.products.find((pr) => pr.name === item.product)?.category;
+                  const visual = resolveProductVisual(item.product, matchedCat);
                   return (
                     <div key={item.id} className="py-3 flex items-center justify-between gap-3">
                       <button
@@ -848,6 +863,12 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                         >
                           {item.picked && <Check className="w-3.5 h-3.5" />}
                         </span>
+                        <img
+                          src={visual.image}
+                          alt={item.product}
+                          className="w-10 h-10 rounded-xl object-cover shrink-0 border border-slate-200/80 bg-slate-100"
+                          referrerPolicy="no-referrer"
+                        />
                         <div className="min-w-0">
                           <p
                             className={`text-sm font-medium truncate ${
@@ -938,13 +959,13 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
               <button
                 type="button"
                 onClick={() => setTripForm((s) => ({ ...s, open: false }))}
-                className="px-4 py-2 rounded-[3px] border border-slate-300 text-xs font-semibold text-slate-700"
+                className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-[3px] bg-[#1F5FCF] text-white text-xs font-semibold"
+                className="px-4 py-2 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold"
               >
                 Save Trip
               </button>
@@ -1006,13 +1027,13 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
               <button
                 type="button"
                 onClick={() => setPlanForm((s) => ({ ...s, open: false }))}
-                className="px-4 py-2 rounded-[3px] border border-slate-300 text-xs font-semibold text-slate-700"
+                className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-[3px] bg-[#1F5FCF] text-white text-xs font-semibold"
+                className="px-4 py-2 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold"
               >
                 Save Plan
               </button>
@@ -1125,13 +1146,13 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
               <button
                 type="button"
                 onClick={() => setItemForm((s) => ({ ...s, open: false }))}
-                className="px-4 py-2 rounded-[3px] border border-slate-300 text-xs font-semibold text-slate-700"
+                className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-[3px] bg-[#1F5FCF] text-white text-xs font-semibold"
+                className="px-4 py-2 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold"
               >
                 Add to List
               </button>
@@ -1202,7 +1223,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                       key={opt.id}
                       type="button"
                       onClick={() => setConvertModal((s) => ({ ...s, shareChoice: opt.id }))}
-                      className={`px-2 py-2 rounded-[3px] border text-xs font-semibold truncate ${
+                      className={`px-2 py-2 rounded-xl border text-xs font-semibold truncate ${
                         convertModal.shareChoice === opt.id
                           ? 'bg-[#1F5FCF] border-[#1F5FCF] text-white'
                           : 'bg-white border-slate-200 text-slate-700'
@@ -1219,14 +1240,14 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
               <button
                 type="button"
                 onClick={() => setConvertModal((s) => ({ ...s, open: false }))}
-                className="px-4 py-2 rounded-[3px] border border-slate-300 text-xs font-semibold text-slate-700"
+                className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={convertModal.saving}
-                className="px-4 py-2 rounded-[3px] bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700"
+                className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700"
               >
                 {convertModal.saving ? 'Saving...' : 'Log Purchases'}
               </button>

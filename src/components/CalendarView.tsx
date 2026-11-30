@@ -31,6 +31,11 @@ import type {
   SubscriptionRecord,
 } from '../shared/types.ts';
 import { ProductSearchPicker } from './ProductSearchPicker.tsx';
+import {
+  SHOWCASE_CATEGORY_TILES,
+  VISUAL_BANNERS,
+  resolveProductVisual,
+} from '../lib/visualAssets.ts';
 
 type CalendarPanelTab = 'calendar' | 'products' | 'habits';
 type ShareChoice = 'private' | 'username' | 'anonymous';
@@ -621,77 +626,102 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* Apple-bubble bar with straight rectangular action buttons */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {(
-            [
-              { id: 'calendar' as const, label: 'Calendar', icon: <CalendarDays className="w-3.5 h-3.5" /> },
-              { id: 'products' as const, label: 'Product', icon: <Package className="w-3.5 h-3.5" /> },
-              { id: 'habits' as const, label: 'Habits', icon: <Check className="w-3.5 h-3.5" /> },
-            ] as const
-          ).map((btn) => (
-            <button
-              key={btn.id}
-              type="button"
-              onClick={() => setPanelTab(btn.id)}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-[3px] border text-xs font-semibold min-h-[38px] transition-colors ${
-                panelTab === btn.id
-                  ? 'bg-[#1F5FCF] border-[#1F5FCF] text-white'
-                  : 'bg-[#F5F7FA] border-slate-200 text-slate-700 hover:bg-slate-100'
-              }`}
-            >
-              {btn.icon}
-              {btn.label}
-            </button>
-          ))}
-        </div>
+      {/* Editorial Pantry Showcase Hero & Quick Controls */}
+      <div className="relative overflow-hidden rounded-3xl border border-[#194EB0]/25 bg-[#0F172A] shadow-md shadow-[#1F5FCF]/10">
+        <img
+          src={VISUAL_BANNERS.homePantry}
+          alt="Organized East African home pantry with fresh produce and kitchen staples"
+          className="absolute inset-0 h-full w-full object-cover object-center opacity-80"
+          referrerPolicy="no-referrer"
+        />
+        <div className="absolute inset-0 bg-gradient-to-r from-[#0F172A]/94 via-[#152B56]/84 to-[#152B56]/35" />
 
-        {!readOnly && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => openPurchaseModal()}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[3px] bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] min-h-[38px]"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              Record Purchase
-            </button>
-            <button
-              type="button"
-              onClick={openSubscriptionModal}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[3px] border border-[#1F5FCF]/30 bg-blue-50 text-[#1F5FCF] text-xs font-semibold hover:bg-blue-100 min-h-[38px]"
-            >
-              <CreditCard className="w-3.5 h-3.5" />
-              Record Subscription
-            </button>
-            <button
-              type="button"
-              onClick={openDepleteModal}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[3px] border border-red-200 bg-red-50 text-[#D92B2B] text-xs font-semibold hover:bg-red-100 min-h-[38px]"
-            >
-              Mark Depleted
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                setProductModal({
-                  open: true,
-                  editingName: null,
-                  name: '',
-                  brand: '',
-                  category: allCategories.find((c) => c !== 'All') || 'Pantry & Kitchen',
-                  cadence: allCadences[0] || 'Monthly',
-                  error: '',
-                })
-              }
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[3px] border border-slate-300 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50 min-h-[38px]"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              New Product
-            </button>
+        <div className="relative z-10 p-4 sm:p-5 flex flex-col gap-4">
+          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-blue-200">
+                Home Pantry &amp; Spend Studio
+              </p>
+              <h2 className="mt-1 text-lg sm:text-xl font-extrabold text-white tracking-tight">
+                {MONTH_NAMES[viewMonth]} {viewYear} Household Pulse
+              </h2>
+              <p className="mt-0.5 text-xs text-blue-100/90 tabular-nums">
+                {data.products.length} tracked items · {data.purchases.length} purchases logged ·{' '}
+                {(data.subscriptions || []).length} recurring bills · {dailyHabitsDone}/{dailyHabitsTotal} habits today
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: 'calendar' as const, label: 'Calendar', icon: <CalendarDays className="w-3.5 h-3.5" /> },
+                  { id: 'products' as const, label: 'Product', icon: <Package className="w-3.5 h-3.5" /> },
+                  { id: 'habits' as const, label: 'Habits', icon: <Check className="w-3.5 h-3.5" /> },
+                ] as const
+              ).map((btn) => (
+                <button
+                  key={btn.id}
+                  type="button"
+                  onClick={() => setPanelTab(btn.id)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold min-h-[38px] transition-colors ${
+                    panelTab === btn.id
+                      ? 'bg-[#1F5FCF] border-blue-300/60 text-white shadow-sm'
+                      : 'bg-white/12 border-white/25 text-white hover:bg-white/20 backdrop-blur-sm'
+                  }`}
+                >
+                  {btn.icon}
+                  {btn.label}
+                </button>
+              ))}
+            </div>
           </div>
-        )}
+
+          {!readOnly && (
+            <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/15">
+              <button
+                type="button"
+                onClick={() => openPurchaseModal()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] shadow-sm min-h-[38px]"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Record Purchase
+              </button>
+              <button
+                type="button"
+                onClick={openSubscriptionModal}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-white/30 bg-white/95 text-[#1F5FCF] text-xs font-semibold hover:bg-white min-h-[38px]"
+              >
+                <CreditCard className="w-3.5 h-3.5" />
+                Record Subscription
+              </button>
+              <button
+                type="button"
+                onClick={openDepleteModal}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-red-200/80 bg-white/95 text-[#D92B2B] text-xs font-semibold hover:bg-red-50 min-h-[38px]"
+              >
+                Mark Depleted
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setProductModal({
+                    open: true,
+                    editingName: null,
+                    name: '',
+                    brand: '',
+                    category: allCategories.find((c) => c !== 'All') || 'Pantry & Kitchen',
+                    cadence: allCadences[0] || 'Monthly',
+                    error: '',
+                  })
+                }
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-white/30 bg-white/15 text-white text-xs font-semibold hover:bg-white/25 backdrop-blur-sm min-h-[38px]"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                New Product
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -700,7 +730,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           <section
             className={`${
               panelTab === 'products' ? 'lg:col-span-12' : 'lg:col-span-5'
-            } bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 flex flex-col`}
+            } bg-white/95 border border-slate-200/90 rounded-2xl p-4 sm:p-5 flex flex-col shadow-sm shadow-slate-900/[0.04]`}
           >
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -719,7 +749,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     aria-label="Product action date"
                     value={selectedIso}
                     onChange={(e) => setDateFromIso(e.target.value)}
-                    className="ml-1.5 min-h-[36px] rounded-[3px] border border-slate-300 px-2 py-1 text-xs font-mono text-slate-800"
+                    className="ml-1.5 min-h-[36px] rounded-xl border border-slate-300 px-2 py-1 text-xs font-mono text-slate-800"
                   />
                 </label>
                 {!readOnly && (
@@ -736,7 +766,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                         error: '',
                       })
                     }
-                    className="inline-flex items-center gap-1 px-3 py-2 rounded-[3px] bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] whitespace-nowrap shrink-0 min-h-[36px]"
+                    className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] whitespace-nowrap shrink-0 min-h-[36px]"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     New Product
@@ -745,7 +775,48 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               </div>
             </div>
 
-            <div className="mt-4 relative">
+            <div className="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {SHOWCASE_CATEGORY_TILES.map((tile) => {
+                const isTileActive =
+                  category === tile.categoryFilter &&
+                  search.trim().toLowerCase() === tile.searchQuery.toLowerCase();
+                return (
+                  <button
+                    key={tile.id}
+                    type="button"
+                    onClick={() => {
+                      if (isTileActive) {
+                        setCategory('All');
+                        setSearch('');
+                      } else {
+                        setCategory(tile.categoryFilter);
+                        setSearch(tile.searchQuery);
+                      }
+                    }}
+                    className={`group text-left rounded-xl border p-2 transition-all flex items-center gap-2 ${
+                      isTileActive
+                        ? 'ring-2 ring-[#1F5FCF] border-[#1F5FCF] bg-blue-50/70 shadow-xs'
+                        : tile.cardBg
+                    }`}
+                  >
+                    <img
+                      src={tile.image}
+                      alt={tile.title}
+                      className="w-9 h-9 rounded-lg object-cover shrink-0 border border-white/80 shadow-xs"
+                      referrerPolicy="no-referrer"
+                    />
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-bold text-slate-900 truncate leading-tight">
+                        {tile.title}
+                      </p>
+                      <p className="text-[10px] text-slate-600 truncate mt-0.5">{tile.subtitle}</p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="mt-3 relative">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
@@ -772,7 +843,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   key={cat}
                   type="button"
                   onClick={() => setCategory(cat)}
-                  className={`px-2.5 py-1.5 rounded-[3px] text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                  className={`px-2.5 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
                     category === cat
                       ? 'bg-slate-900 text-white'
                       : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
@@ -785,7 +856,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowNewCategoryInput((v) => !v)}
-                  className="px-2.5 py-1.5 rounded-[3px] border border-dashed border-slate-300 text-xs font-semibold text-[#1F5FCF] hover:bg-blue-50"
+                  className="px-2.5 py-1.5 rounded-xl border border-dashed border-slate-300 text-xs font-semibold text-[#1F5FCF] hover:bg-blue-50"
                 >
                   + New Category
                 </button>
@@ -804,7 +875,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 <button
                   type="button"
                   onClick={handleAddCustomCategory}
-                  className="px-3 py-1.5 rounded-[3px] bg-[#1F5FCF] text-white text-xs font-semibold"
+                  className="px-3 py-1.5 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold"
                 >
                   Save
                 </button>
@@ -812,14 +883,22 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             )}
 
             {activeProduct && activeStats && (
-              <div className="mt-3 p-3.5 rounded-xl bg-[#F5F7FA] border border-slate-200">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="text-sm font-bold text-slate-900 truncate">{activeProduct.name}</p>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      {activeProduct.brand ? `${activeProduct.brand} · ` : ''}
-                      {activeProduct.category} · {activeProduct.cadence}
-                    </p>
+              <div className="mt-3 p-3.5 rounded-xl bg-gradient-to-br from-[#F5F8FE] to-white border border-blue-200/80 shadow-xs">
+                <div className="flex items-start justify-between gap-2.5">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <img
+                      src={resolveProductVisual(activeProduct.name, activeProduct.category).image}
+                      alt={activeProduct.name}
+                      className="w-11 h-11 rounded-xl object-cover shrink-0 border border-slate-200 shadow-xs"
+                      referrerPolicy="no-referrer"
+                    />
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-slate-900 truncate">{activeProduct.name}</p>
+                      <p className="text-xs text-slate-500 mt-0.5 truncate">
+                        {activeProduct.brand ? `${activeProduct.brand} · ` : ''}
+                        {activeProduct.category} · {activeProduct.cadence}
+                      </p>
+                    </div>
                   </div>
                   {!readOnly && (
                     <button
@@ -857,14 +936,14 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     <button
                       type="button"
                       onClick={() => openPurchaseModal(activeProduct.name, activeProduct.brand)}
-                      className="px-3 py-1.5 rounded-[3px] bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0]"
+                      className="px-3 py-1.5 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0]"
                     >
                       Record Purchase ({formatDisplayDate(selectedIso)})
                     </button>
                     <button
                       type="button"
                       onClick={() => onQuickAddShopping(activeProduct.name, activeProduct.brand)}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[3px] border border-slate-300 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50"
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50"
                     >
                       <ShoppingBag className="w-3.5 h-3.5" />
                       Add to Shop
@@ -882,16 +961,23 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               ) : (
                 filteredProducts.map((p) => {
                   const isSelected = p.name === selectedProduct;
+                  const visual = resolveProductVisual(p.name, p.category);
                   return (
                     <button
                       key={p.name}
                       type="button"
                       onClick={() => setSelectedProduct(isSelected ? null : p.name)}
-                      className={`w-full text-left py-2.5 px-2.5 flex items-center justify-between gap-2 transition-colors rounded-lg ${
-                        isSelected ? 'bg-blue-50/70' : 'hover:bg-slate-50'
+                      className={`w-full text-left py-2.5 px-2.5 flex items-center gap-3 transition-colors rounded-xl ${
+                        isSelected ? 'bg-blue-50/80 ring-1 ring-blue-200' : 'hover:bg-slate-50'
                       }`}
                     >
-                      <div className="min-w-0">
+                      <img
+                        src={visual.image}
+                        alt={p.name}
+                        className="w-10 h-10 rounded-xl object-cover shrink-0 border border-slate-200/80 bg-slate-100"
+                        referrerPolicy="no-referrer"
+                      />
+                      <div className="min-w-0 flex-1">
                         <p className="text-sm font-medium text-slate-900 truncate">
                           {p.name}
                           {p.brand ? (
@@ -918,7 +1004,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             } space-y-6`}
           >
             {showCalendarSection && (
-              <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
+              <section className="bg-white/95 border border-slate-200/90 rounded-2xl p-4 sm:p-5 shadow-sm shadow-slate-900/[0.04]">
                 <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                   <div>
                     <h2 className="text-base font-bold text-slate-900">
@@ -933,7 +1019,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       type="button"
                       onClick={() => shiftMonth(-1)}
                       aria-label="Previous month"
-                      className="p-2 rounded-[3px] border border-slate-200 hover:bg-slate-50 min-h-[38px] min-w-[38px] flex items-center justify-center"
+                      className="p-2 rounded-xl border border-slate-200 hover:bg-slate-50 min-h-[38px] min-w-[38px] flex items-center justify-center"
                     >
                       <ChevronLeft className="w-4 h-4 text-slate-700" />
                     </button>
@@ -948,7 +1034,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                         const maxD = new Date(viewYear, m + 1, 0).getDate();
                         setSelectedDay((d) => Math.min(d, maxD));
                       }}
-                      className="min-h-[38px] rounded-[3px] border border-slate-200 bg-white px-2 text-xs font-semibold text-slate-900"
+                      className="min-h-[38px] rounded-xl border border-slate-200 bg-white px-2 text-xs font-semibold text-slate-900"
                     >
                       {MONTH_NAMES.map((name, idx) => (
                         <option key={name} value={idx}>
@@ -965,7 +1051,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                         const maxD = new Date(y, viewMonth + 1, 0).getDate();
                         setSelectedDay((d) => Math.min(d, maxD));
                       }}
-                      className="min-h-[38px] rounded-[3px] border border-slate-200 bg-white px-2 text-xs font-semibold text-slate-900 tabular-nums"
+                      className="min-h-[38px] rounded-xl border border-slate-200 bg-white px-2 text-xs font-semibold text-slate-900 tabular-nums"
                     >
                       {yearOptions.map((y) => (
                         <option key={y} value={y}>
@@ -978,7 +1064,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       type="button"
                       onClick={() => shiftMonth(1)}
                       aria-label="Next month"
-                      className="p-2 rounded-[3px] border border-slate-200 hover:bg-slate-50 min-h-[38px] min-w-[38px] flex items-center justify-center"
+                      className="p-2 rounded-xl border border-slate-200 hover:bg-slate-50 min-h-[38px] min-w-[38px] flex items-center justify-center"
                     >
                       <ChevronRight className="w-4 h-4 text-slate-700" />
                     </button>
@@ -990,7 +1076,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                         setViewMonth(now.getMonth());
                         setSelectedDay(now.getDate());
                       }}
-                      className="ml-1 px-2.5 py-1.5 rounded-[3px] border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 min-h-[38px]"
+                      className="ml-1 px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 min-h-[38px]"
                     >
                       Today
                     </button>
@@ -1172,7 +1258,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       aria-label="Habit check-in date"
                       value={selectedIso}
                       onChange={(e) => setDateFromIso(e.target.value)}
-                      className="ml-1.5 min-h-[36px] rounded-[3px] border border-slate-300 px-2 py-1 text-xs font-mono text-slate-800"
+                      className="ml-1.5 min-h-[36px] rounded-xl border border-slate-300 px-2 py-1 text-xs font-mono text-slate-800"
                     />
                   </label>
                 </div>
@@ -1287,7 +1373,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     />
                     <button
                       type="submit"
-                      className="px-4 py-2 rounded-[3px] border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                      className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
                     >
                       Add Habit
                     </button>
@@ -1388,7 +1474,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     <button
                       type="button"
                       onClick={handleAddCustomCategory}
-                      className="px-2.5 rounded-[3px] bg-[#1F5FCF] text-white text-xs font-semibold"
+                      className="px-2.5 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold"
                     >
                       Add
                     </button>
@@ -1432,7 +1518,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     <button
                       type="button"
                       onClick={handleAddCustomCadence}
-                      className="px-2.5 rounded-[3px] bg-[#1F5FCF] text-white text-xs font-semibold"
+                      className="px-2.5 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold"
                     >
                       Add
                     </button>
@@ -1445,13 +1531,13 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               <button
                 type="button"
                 onClick={() => setProductModal((s) => ({ ...s, open: false }))}
-                className="px-4 py-2 rounded-[3px] border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-[3px] bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0]"
+                className="px-4 py-2 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0]"
               >
                 Save Product
               </button>
@@ -1603,7 +1689,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       key={opt.id}
                       type="button"
                       onClick={() => setPurchaseModal((s) => ({ ...s, shareChoice: opt.id }))}
-                      className={`px-2 py-2 rounded-[3px] border text-xs font-semibold truncate ${
+                      className={`px-2 py-2 rounded-xl border text-xs font-semibold truncate ${
                         purchaseModal.shareChoice === opt.id
                           ? 'bg-[#1F5FCF] border-[#1F5FCF] text-white'
                           : 'bg-white border-slate-200 text-slate-700'
@@ -1619,14 +1705,14 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               <button
                 type="button"
                 onClick={() => setPurchaseModal((s) => ({ ...s, open: false }))}
-                className="px-4 py-2 rounded-[3px] border border-slate-300 text-xs font-semibold text-slate-700"
+                className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={purchaseModal.saving}
-                className="px-4 py-2 rounded-[3px] bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] disabled:opacity-60"
+                className="px-4 py-2 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] disabled:opacity-60"
               >
                 {purchaseModal.saving ? 'Saving...' : 'Save Purchase'}
               </button>
@@ -1772,7 +1858,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     key={opt.id}
                     type="button"
                     onClick={() => setSubModal((s) => ({ ...s, shareChoice: opt.id }))}
-                    className={`px-2 py-2 rounded-[3px] border text-xs font-semibold truncate ${
+                    className={`px-2 py-2 rounded-xl border text-xs font-semibold truncate ${
                       subModal.shareChoice === opt.id
                         ? 'bg-[#1F5FCF] border-[#1F5FCF] text-white'
                         : 'bg-white border-slate-200 text-slate-700'
@@ -1788,14 +1874,14 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               <button
                 type="button"
                 onClick={() => setSubModal((s) => ({ ...s, open: false }))}
-                className="px-4 py-2 rounded-[3px] border border-slate-300 text-xs font-semibold text-slate-700"
+                className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={subModal.saving}
-                className="px-4 py-2 rounded-[3px] bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] disabled:opacity-60"
+                className="px-4 py-2 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] disabled:opacity-60"
               >
                 {subModal.saving ? 'Saving...' : 'Save Subscription'}
               </button>
@@ -1868,14 +1954,14 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               <button
                 type="button"
                 onClick={() => setDepleteModal((s) => ({ ...s, open: false }))}
-                className="px-4 py-2 rounded-[3px] border border-slate-300 text-xs font-semibold text-slate-700"
+                className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700"
               >
                 Cancel
               </button>
               {openPurchasesForDeplete.length > 0 && (
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-[3px] bg-[#D92B2B] text-white text-xs font-semibold hover:bg-red-700"
+                  className="px-4 py-2 rounded-xl bg-[#D92B2B] text-white text-xs font-semibold hover:bg-red-700"
                 >
                   Mark Depleted
                 </button>

@@ -11,6 +11,7 @@ import {
   Smartphone,
 } from 'lucide-react';
 import { api, type ReleasesInfo } from '../lib/api.ts';
+import { VISUAL_BANNERS } from '../lib/visualAssets.ts';
 import { usePWAInstall } from '../hooks/usePWAInstall.ts';
 import {
   APP_VERSION,
@@ -102,13 +103,13 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
   const mirrorPortalUrl = releases?.portalUrl || DEFAULT_DOWNLOAD_URL;
 
   return (
-    <div className="min-h-screen bg-[#F5F7FA] text-[#0F172A] px-4 py-6 sm:py-10">
+    <div className="min-h-screen bg-gradient-to-br from-[#D7E6FB] via-[#EAF1FB] to-[#E3ECFA] text-[#0F172A] px-4 py-6 sm:py-10">
       <div className="max-w-3xl mx-auto space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <button
             type="button"
             onClick={onBack}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-[3px] bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[40px]"
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white/95 border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-white shadow-xs min-h-[40px]"
           >
             <ArrowLeft className="w-4 h-4" />
             {isSignedIn ? 'Back to Workspace' : 'Back to Sign In'}
@@ -118,30 +119,70 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
             href="/Maze_User_Benefits_and_Features_Guide.pdf"
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[3px] bg-white border border-slate-200 text-xs font-semibold text-[#1F5FCF] hover:bg-blue-50 min-h-[40px]"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/95 border border-slate-200 text-xs font-semibold text-[#1F5FCF] hover:bg-blue-50 shadow-xs min-h-[40px]"
           >
             <FileText className="w-4 h-4" />
             Features &amp; Benefits PDF
           </a>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 text-center">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-[3px] bg-blue-50 text-[#1F5FCF] text-xs font-semibold mb-3">
-            <img
-              src="/icon.png"
-              alt="Maze®"
-              className="w-4 h-4 rounded object-cover"
-              referrerPolicy="no-referrer"
-            />
-            Official Release Portal · {releases?.latestTag || `v${policies.latest_android_version}`}
+        <div className="bg-white/95 border border-slate-200/90 rounded-3xl p-6 sm:p-8 text-center shadow-sm shadow-slate-900/5 space-y-5">
+          <div>
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-xl bg-blue-50 text-[#1F5FCF] text-xs font-semibold mb-3">
+              <img
+                src="/icon.png"
+                alt="Maze®"
+                className="w-4 h-4 rounded object-cover"
+                referrerPolicy="no-referrer"
+              />
+              Official Release Portal · {releases?.latestTag || `v${policies.latest_android_version}`}
+            </div>
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+              Download Maze® &amp; Maze® Business
+            </h1>
+            <p className="text-sm text-slate-600 mt-2 max-w-xl mx-auto">
+              Compact TypeScript builds (~8–12 MB Android APK and Windows desktop app) with household
+              inventory, subscriptions, vendor store sync, and community market prices.
+            </p>
           </div>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
-            Download Maze® &amp; Maze® Business
-          </h1>
-          <p className="text-sm text-slate-600 mt-2 max-w-xl mx-auto">
-            Compact TypeScript builds (~8–12 MB Android APK and Windows desktop app) with household
-            inventory, subscriptions, vendor store sync, and community market prices.
-          </p>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-left">
+            <div className="relative rounded-2xl overflow-hidden min-h-[124px] flex items-end border border-[#C9DCF8]">
+              <img
+                src={VISUAL_BANNERS.homePantry}
+                alt="Maze Household Pantry & Budget workspace"
+                className="absolute inset-0 w-full h-full object-cover"
+                referrerPolicy="no-referrer"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-[#0F172A]/90 via-[#0F172A]/45 to-transparent" />
+              <div className="relative z-10 p-4 text-white">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-blue-200">
+                  Maze® Household
+                </p>
+                <p className="text-sm font-bold leading-snug">
+                  Track groceries, bills &amp; Kenyan market prices
+                </p>
+              </div>
+            </div>
+
+            <div className="relative rounded-2xl overflow-hidden min-h-[124px] flex items-end border border-[#BCE6C6]">
+              <img
+                src={VISUAL_BANNERS.posCounter}
+                alt="Maze Business POS and Inventory workspace"
+                className="absolute inset-0 w-full h-full object-cover"
+                referrerPolicy="no-referrer"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-[#0B2315]/90 via-[#0B2315]/45 to-transparent" />
+              <div className="relative z-10 p-4 text-white">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-200">
+                  Maze® Business
+                </p>
+                <p className="text-sm font-bold leading-snug">
+                  Quick POS till, cashier PINs &amp; stock velocity
+                </p>
+              </div>
+            </div>
+          </div>
 
           <div className="mt-6 grid grid-cols-3 gap-2.5 sm:gap-3" role="tablist">
             {(
@@ -193,7 +234,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
           <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-lg font-bold text-slate-900">Android App (.apk)</h2>
-              <span className="px-2.5 py-1 rounded-[3px] bg-emerald-50 text-emerald-700 text-xs font-semibold">
+              <span className="px-2.5 py-1 rounded-xl bg-emerald-50 text-emerald-700 text-xs font-semibold">
                 {loading
                   ? 'Checking latest...'
                   : `Latest: ${androidAsset?.tag || `v${policies.latest_android_version}`}`}
@@ -208,7 +249,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
                 href={androidAsset?.url || githubAllUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 px-5 py-3 rounded-[3px] bg-[#1F5FCF] text-white text-sm font-semibold hover:bg-[#194EB0] min-h-[44px]"
+                className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-[#1F5FCF] text-white text-sm font-semibold hover:bg-[#194EB0] min-h-[44px]"
               >
                 <Download className="w-4 h-4" />
                 Download {androidAsset?.name || 'maze.apk'}
@@ -217,7 +258,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
                 href={githubAllUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-4 py-3 rounded-[3px] border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[44px]"
+                className="inline-flex items-center gap-1.5 px-4 py-3 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[44px]"
               >
                 All Versions on GitHub
                 <ExternalLink className="w-3.5 h-3.5" />
@@ -249,7 +290,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
           <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-lg font-bold text-slate-900">Windows 10 / 11 Desktop</h2>
-              <span className="px-2.5 py-1 rounded-[3px] bg-emerald-50 text-emerald-700 text-xs font-semibold">
+              <span className="px-2.5 py-1 rounded-xl bg-emerald-50 text-emerald-700 text-xs font-semibold">
                 {loading ? 'Checking latest...' : `Latest: ${winExe?.tag || `v${APP_VERSION}`}`}
               </span>
             </div>
@@ -262,7 +303,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
                 href={winExe?.url || githubAllUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 px-5 py-3 rounded-[3px] bg-[#1F5FCF] text-white text-sm font-semibold hover:bg-[#194EB0] min-h-[44px]"
+                className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-[#1F5FCF] text-white text-sm font-semibold hover:bg-[#194EB0] min-h-[44px]"
               >
                 <Download className="w-4 h-4" />
                 Download {winExe?.name || 'Maze-Setup.exe'}
@@ -272,7 +313,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
                   href={winZip.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 px-4 py-3 rounded-[3px] border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[44px]"
+                  className="inline-flex items-center gap-2 px-4 py-3 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[44px]"
                 >
                   Portable ZIP ({winZip.name})
                 </a>
@@ -281,7 +322,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
                 href={githubAllUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-4 py-3 rounded-[3px] border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[44px]"
+                className="inline-flex items-center gap-1.5 px-4 py-3 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[44px]"
               >
                 All Versions on GitHub
                 <ExternalLink className="w-3.5 h-3.5" />
@@ -300,7 +341,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
           <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-lg font-bold text-slate-900">Web App &amp; iPhone (iOS PWA)</h2>
-              <span className="px-2.5 py-1 rounded-[3px] bg-blue-50 text-[#1F5FCF] text-xs font-semibold">
+              <span className="px-2.5 py-1 rounded-xl bg-blue-50 text-[#1F5FCF] text-xs font-semibold">
                 Always Up to Date
               </span>
             </div>
@@ -313,13 +354,13 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
                 <button
                   type="button"
                   onClick={install}
-                  className="inline-flex items-center gap-2 px-5 py-3 rounded-[3px] bg-[#1F5FCF] text-white text-sm font-semibold hover:bg-[#194EB0] min-h-[44px]"
+                  className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-[#1F5FCF] text-white text-sm font-semibold hover:bg-[#194EB0] min-h-[44px]"
                 >
                   <Download className="w-4 h-4" />
                   Install Web App
                 </button>
               ) : isInstalled ? (
-                <span className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-[3px] bg-emerald-50 text-emerald-700 text-xs font-semibold">
+                <span className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-50 text-emerald-700 text-xs font-semibold">
                   <CheckCircle2 className="w-4 h-4" />
                   Maze® App is Installed
                 </span>
@@ -328,7 +369,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
               <button
                 type="button"
                 onClick={onBack}
-                className="inline-flex items-center gap-2 px-4 py-3 rounded-[3px] border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[44px]"
+                className="inline-flex items-center gap-2 px-4 py-3 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[44px]"
               >
                 {isSignedIn ? 'Open Workspace' : 'Open Maze® Sign In'}
               </button>

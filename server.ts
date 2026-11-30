@@ -845,6 +845,14 @@ app.post(
 );
 
 app.post(
+  '/api/business/ads/manage',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json(await store.manageVendorAd(user, body));
+  })
+);
+
+app.post(
   '/api/business/ads/publish-request',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);

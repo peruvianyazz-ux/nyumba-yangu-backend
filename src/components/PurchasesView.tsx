@@ -24,6 +24,7 @@ import {
 import { SUBSCRIPTION_FREQUENCIES, UNITS } from '../shared/syncCore.ts';
 import type { HouseholdData, Purchase, SubscriptionRecord } from '../shared/types.ts';
 import { ProductSearchPicker } from './ProductSearchPicker.tsx';
+import { resolveProductVisual } from '../lib/visualAssets.ts';
 
 export interface PurchasePrefill {
   product: string;
@@ -442,7 +443,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
   const showDepletedInput = tracksDepletion(data.products, modal.product);
 
   return (
-    <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6">
+    <div className="bg-white/95 border border-slate-200/90 rounded-2xl p-4 sm:p-6 shadow-sm shadow-slate-900/[0.04]">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="text-lg font-bold text-slate-900">Purchases &amp; Subscriptions</h2>
@@ -456,7 +457,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
             <button
               type="button"
               onClick={() => setRecordMenuOpen((v) => !v)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[3px] bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] min-h-[42px] whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] min-h-[42px] whitespace-nowrap shrink-0"
             >
               <Plus className="w-4 h-4" />
               Record
@@ -486,6 +487,32 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
         )}
       </div>
 
+      {/* 3-Tile Multi-Tonal Summary Strip */}
+      <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="rounded-xl bg-gradient-to-br from-[#0F172A] via-[#152B56] to-[#1B428A] text-white p-3.5 shadow-sm">
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-blue-200">
+            Filtered Spend
+          </p>
+          <p className="mt-1 text-lg font-bold font-mono tabular-nums">{formatMoney(totalShown)}</p>
+        </div>
+        <div className="rounded-xl bg-[#EEF4FC] border border-[#C9DCF8] p-3.5">
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-[#1F5FCF]">
+            Purchases Logged
+          </p>
+          <p className="mt-1 text-lg font-bold text-slate-900 font-mono tabular-nums">
+            {filteredPurchases.length}
+          </p>
+        </div>
+        <div className="rounded-xl bg-[#ECF9F0] border border-[#BCE6C6] p-3.5">
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-[#248F3B]">
+            Recurring Subscriptions
+          </p>
+          <p className="mt-1 text-lg font-bold text-slate-900 font-mono tabular-nums">
+            {filteredSubscriptions.length}
+          </p>
+        </div>
+      </div>
+
       {/* Filters */}
       <div className="mt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-1.5">
@@ -500,7 +527,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
               key={f.id}
               type="button"
               onClick={() => setEntryFilter(f.id)}
-              className={`px-3 py-1.5 rounded-[3px] text-xs font-semibold ${
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold ${
                 entryFilter === f.id
                   ? 'bg-[#1F5FCF] text-white'
                   : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
@@ -515,7 +542,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
               key={p}
               type="button"
               onClick={() => setPeriod(p)}
-              className={`px-2.5 py-1.5 rounded-[3px] text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+              className={`px-2.5 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
                 period === p
                   ? 'bg-slate-900 text-white'
                   : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
@@ -562,7 +589,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-sm font-semibold text-slate-900">{s.name}</span>
-                    <span className="px-2 py-0.5 rounded-[3px] bg-emerald-100 text-emerald-800 text-[11px] font-semibold">
+                    <span className="px-2 py-0.5 rounded-xl bg-emerald-100 text-emerald-800 text-[11px] font-semibold">
                       {s.frequency}
                     </span>
                     {s.provider && <span className="text-xs text-slate-500">· {s.provider}</span>}
@@ -634,14 +661,14 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                 <button
                   type="button"
                   onClick={openNewPurchaseModal}
-                  className="px-4 py-2 rounded-[3px] border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                 >
                   Record Purchase
                 </button>
                 <button
                   type="button"
                   onClick={openNewSubModal}
-                  className="px-4 py-2 rounded-[3px] border border-emerald-300 text-xs font-semibold text-emerald-700 hover:bg-emerald-50"
+                  className="px-4 py-2 rounded-xl border border-emerald-300 text-xs font-semibold text-emerald-700 hover:bg-emerald-50"
                 >
                   Record Subscription
                 </button>
@@ -653,40 +680,50 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
             const total = purchaseAmount(p);
             const life = lifespanDays(data.products, p);
             const canDeplete = tracksDepletion(data.products, p.product);
+            const matchedCat = data.products.find((pr) => pr.name === p.product)?.category;
+            const visual = resolveProductVisual(p.product, matchedCat);
 
             return (
               <div
                 key={p.id}
-                className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70 px-2 rounded-xl"
+                className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-blue-50/40 px-2 rounded-xl transition-colors"
               >
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-baseline gap-x-2">
-                    <span className="text-sm font-semibold text-slate-900">{p.product}</span>
-                    {p.brand && <span className="text-xs font-medium text-slate-500">· {p.brand}</span>}
+                <div className="min-w-0 flex-1 flex items-start gap-3">
+                  <img
+                    src={visual.image}
+                    alt={p.product}
+                    className="w-10 h-10 rounded-xl object-cover shrink-0 border border-slate-200/80 bg-slate-100 mt-0.5"
+                    referrerPolicy="no-referrer"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-baseline gap-x-2">
+                      <span className="text-sm font-semibold text-slate-900">{p.product}</span>
+                      {p.brand && <span className="text-xs font-medium text-slate-500">· {p.brand}</span>}
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 tabular-nums">
+                      <span>Bought {formatDisplayDate(p.bought)}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>
+                        {formatQty(p.qty)} {p.unit || 'unit(s)'} × {formatMoney(p.unit_price)}
+                      </span>
+                      {p.store && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>{p.store}</span>
+                        </>
+                      )}
+                      {canDeplete && p.depleted && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="text-[#D92B2B] font-medium">
+                            Depleted {formatDisplayDate(p.depleted)}
+                            {life !== null ? ` (${life}d)` : ''}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                    {p.note && <p className="mt-1 text-xs text-slate-500">{p.note}</p>}
                   </div>
-                  <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 tabular-nums">
-                    <span>Bought {formatDisplayDate(p.bought)}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>
-                      {formatQty(p.qty)} {p.unit || 'unit(s)'} × {formatMoney(p.unit_price)}
-                    </span>
-                    {p.store && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span>{p.store}</span>
-                      </>
-                    )}
-                    {canDeplete && p.depleted && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span className="text-[#D92B2B] font-medium">
-                          Depleted {formatDisplayDate(p.depleted)}
-                          {life !== null ? ` (${life}d)` : ''}
-                        </span>
-                      </>
-                    )}
-                  </div>
-                  {p.note && <p className="mt-1 text-xs text-slate-500">{p.note}</p>}
                 </div>
 
                 <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
@@ -724,7 +761,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                           type="button"
                           onClick={() => markDepletedToday(p)}
                           title="Mark depleted today"
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[3px] border border-red-200 bg-red-50 text-xs font-medium text-[#D92B2B] hover:bg-red-100 min-h-[36px]"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-red-200 bg-red-50 text-xs font-medium text-[#D92B2B] hover:bg-red-100 min-h-[36px]"
                         >
                           <CheckCircle2 className="w-3.5 h-3.5" />
                           Depleted
@@ -934,7 +971,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                         key={opt.id}
                         type="button"
                         onClick={() => setModal((s) => ({ ...s, shareChoice: opt.id }))}
-                        className={`px-2 py-2 rounded-[3px] border text-xs font-semibold truncate ${
+                        className={`px-2 py-2 rounded-xl border text-xs font-semibold truncate ${
                           modal.shareChoice === opt.id
                             ? 'bg-[#1F5FCF] border-[#1F5FCF] text-white'
                             : 'bg-white border-slate-200 text-slate-700'
@@ -952,14 +989,14 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
               <button
                 type="button"
                 onClick={() => setModal((s) => ({ ...s, open: false }))}
-                className="px-4 py-2 rounded-[3px] border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={modal.saving}
-                className="px-4 py-2 rounded-[3px] bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] disabled:opacity-60"
+                className="px-4 py-2 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] disabled:opacity-60"
               >
                 {modal.saving ? 'Saving...' : 'Save Purchase'}
               </button>
@@ -1108,7 +1145,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                       key={opt.id}
                       type="button"
                       onClick={() => setSubModal((s) => ({ ...s, shareChoice: opt.id }))}
-                      className={`px-2 py-2 rounded-[3px] border text-xs font-semibold truncate ${
+                      className={`px-2 py-2 rounded-xl border text-xs font-semibold truncate ${
                         subModal.shareChoice === opt.id
                           ? 'bg-[#1F5FCF] border-[#1F5FCF] text-white'
                           : 'bg-white border-slate-200 text-slate-700'
@@ -1125,14 +1162,14 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
               <button
                 type="button"
                 onClick={() => setSubModal((s) => ({ ...s, open: false }))}
-                className="px-4 py-2 rounded-[3px] border border-slate-300 text-xs font-semibold text-slate-700"
+                className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={subModal.saving}
-                className="px-4 py-2 rounded-[3px] bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] disabled:opacity-60"
+                className="px-4 py-2 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] disabled:opacity-60"
               >
                 {subModal.saving ? 'Saving...' : 'Save Subscription'}
               </button>
@@ -1154,7 +1191,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
               <button
                 type="button"
                 onClick={() => setQuickShareModal((s) => (s ? { ...s, anonymous: false } : s))}
-                className={`py-2 px-3 rounded-[3px] border text-xs font-semibold ${
+                className={`py-2 px-3 rounded-xl border text-xs font-semibold ${
                   !quickShareModal.anonymous
                     ? 'bg-[#1F5FCF] border-[#1F5FCF] text-white'
                     : 'bg-white border-slate-200 text-slate-700'
@@ -1165,7 +1202,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
               <button
                 type="button"
                 onClick={() => setQuickShareModal((s) => (s ? { ...s, anonymous: true } : s))}
-                className={`py-2 px-3 rounded-[3px] border text-xs font-semibold ${
+                className={`py-2 px-3 rounded-xl border text-xs font-semibold ${
                   quickShareModal.anonymous
                     ? 'bg-[#1F5FCF] border-[#1F5FCF] text-white'
                     : 'bg-white border-slate-200 text-slate-700'
@@ -1178,7 +1215,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
               <button
                 type="button"
                 onClick={() => setQuickShareModal(null)}
-                className="px-4 py-2 rounded-[3px] border border-slate-300 text-xs font-semibold text-slate-700"
+                className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700"
               >
                 Cancel
               </button>
@@ -1200,7 +1237,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                   }).catch(() => undefined);
                   setQuickShareModal(null);
                 }}
-                className="px-4 py-2 rounded-[3px] bg-[#1F5FCF] text-white text-xs font-semibold"
+                className="px-4 py-2 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold"
               >
                 {quickShareModal.saving ? 'Sharing...' : 'Share Price'}
               </button>

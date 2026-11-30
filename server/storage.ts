@@ -1170,6 +1170,24 @@ export class HouseholdStore {
 
     const uid = user.uid;
     await this.removeVendorListingsForUid(uid).catch(() => undefined);
+    // Remove ads & M-Pesa payments owned by the deleted account
+    try {
+      const adsRaw = await this.kv.get(MARKET_ADS_KEY);
+      const adsDoc = decodePayload<{ ads?: SponsoredAd[] }>(adsRaw) || {};
+      const nextAds = (adsDoc.ads || []).filter((a) => a.owner_uid !== uid);
+      if (nextAds.length !== (adsDoc.ads || []).length) {
+        await this.kv.saveIfUnchanged(MARKET_ADS_KEY, fingerprint(adsRaw), encodePayload({ ads: nextAds }, true));
+        await this.kv.bump(MARKET_REV_KEY);
+      }
+      const payRaw = await this.kv.get(MPESA_PAYMENTS_KEY);
+      const payList = decodePayload<MpesaPaymentRecord[]>(payRaw) || [];
+      const nextPays = payList.filter((p) => p.owner_uid !== uid);
+      if (nextPays.length !== payList.length) {
+        await this.kv.saveIfUnchanged(MPESA_PAYMENTS_KEY, fingerprint(payRaw), encodePayload(nextPays, true));
+      }
+    } catch {
+      // ignore non-critical cleanup failure
+    }
     const keys = [
       DATA_KEY_PREFIX + uid,
       REV_KEY_PREFIX + uid,
@@ -1757,6 +1775,66 @@ export class HouseholdStore {
   async vendorListOwnAds(user: StoredUserRecord): Promise<SponsoredAd[]> {
     const doc = decodePayload<{ ads?: SponsoredAd[] }>(await this.kv.get(MARKET_ADS_KEY)) || {};
     return (doc.ads || []).filter((a) => a.owner_uid === user.uid);
+  }
+
+  async manageVendorAd(user: StoredUserRecord, payload: Record<string, unknown>) {
+    if (user.role !== 'vendor' && !user.admin) {
+      throw new ApiError(403, 'Vendor account required');
+    }
+    const id = String(payload.id || '').trim();
+    if (!id) throw new ApiError(400, 'Missing promotion id');
+    const action = payload.action === 'delete' ? 'delete' : 'update';
+    const profile = user.vendor_profile;
+
+    let savedAd: SponsoredAd | null = null;
+    const res = await this.mutateAds(
+      user,
+      (ads) => {
+        const idx = ads.findIndex((a) => a.id === id);
+        if (idx < 0) throw new ApiError(404, 'Promotion not found');
+        const existing = ads[idx];
+        if (existing.owner_uid !== user.uid && !user.admin) {
+          throw new ApiError(403, 'Not allowed to modify another store promotion');
+        }
+        if (action === 'delete') {
+          return ads.filter((a) => a.id !== id);
+        }
+        try {
+          savedAd = normalizeAd(
+            {
+              ...existing,
+              ...payload,
+              id: existing.id,
+              sponsor: payload.sponsor || existing.sponsor || profile?.shop_name || user.username,
+              shop_name: payload.shop_name || existing.shop_name || profile?.shop_name || user.username,
+              county: existing.county || profile?.county,
+              town: existing.town || profile?.town,
+              exact_location: existing.exact_location || profile?.exact_location,
+              contact_info: existing.contact_info || profile?.contact_info,
+              owner_uid: existing.owner_uid,
+              owner_username: existing.owner_username,
+              active: existing.active,
+              status: existing.status,
+              mpesa_receipt: existing.mpesa_receipt,
+              amount_kes: existing.amount_kes,
+            },
+            existing.id,
+            nowUtcIso().slice(0, 19)
+          );
+        } catch (err) {
+          throw new ApiError(400, err instanceof Error ? err.message : 'Invalid promotion details');
+        }
+        const next = [...ads];
+        next[idx] = savedAd;
+        return next;
+      },
+      true
+    );
+
+    if (action === 'delete') {
+      return { ok: true, deleted: id, rev: res.rev };
+    }
+    return { ad: savedAd, rev: res.rev };
   }
 
   async adminToggleAd(user: StoredUserRecord, adId: string) {

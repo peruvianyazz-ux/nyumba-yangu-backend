@@ -168,7 +168,7 @@ export const PosReceiptModal: React.FC<{
               navigator.clipboard?.writeText(buildPlainText());
               onNotify('Receipt text copied');
             }}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[3px] border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[38px]"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[38px]"
           >
             <Copy className="w-3.5 h-3.5" />
             Copy Text
@@ -176,7 +176,7 @@ export const PosReceiptModal: React.FC<{
           <button
             type="button"
             onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[3px] border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[38px]"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[38px]"
           >
             <Printer className="w-3.5 h-3.5" />
             Print
@@ -184,7 +184,7 @@ export const PosReceiptModal: React.FC<{
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 rounded-[3px] bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-semibold min-h-[38px]"
+            className="px-4 py-2 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-semibold min-h-[38px]"
           >
             Done
           </button>
@@ -316,7 +316,7 @@ export const StaffManagerModal: React.FC<{
                         <button
                           type="button"
                           onClick={() => onLockToCashier(m)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[3px] bg-[#ECF9F0] border border-[#BCE6C6] text-[#248F3B] font-semibold hover:bg-[#DDF5E4]"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#ECF9F0] border border-[#BCE6C6] text-[#248F3B] font-semibold hover:bg-[#DDF5E4]"
                         >
                           <Lock className="w-3 h-3" />
                           Switch Counter
@@ -330,7 +330,7 @@ export const StaffManagerModal: React.FC<{
                           setRole(m.role);
                           setPin('');
                         }}
-                        className="px-2.5 py-1.5 rounded-[3px] border border-slate-200 text-slate-700 hover:bg-slate-50 font-medium"
+                        className="px-2.5 py-1.5 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 font-medium"
                       >
                         Edit
                       </button>
@@ -339,7 +339,7 @@ export const StaffManagerModal: React.FC<{
                         disabled={saving}
                         onClick={() => onSaveStaff({ action: 'delete', id: m.id })}
                         aria-label={`Remove ${m.name}`}
-                        className="p-1.5 rounded-[3px] border border-slate-200 text-slate-400 hover:text-[#D92B2B]"
+                        className="p-1.5 rounded-xl border border-slate-200 text-slate-400 hover:text-[#D92B2B]"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -407,7 +407,7 @@ export const StaffManagerModal: React.FC<{
                 <button
                   type="button"
                   onClick={resetForm}
-                  className="px-3 py-2 rounded-[3px] border border-slate-300 bg-white text-xs font-semibold text-slate-700"
+                  className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700"
                 >
                   Cancel Edit
                 </button>
@@ -415,7 +415,7 @@ export const StaffManagerModal: React.FC<{
               <button
                 type="submit"
                 disabled={saving}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[3px] bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-semibold min-h-[38px]"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-semibold min-h-[38px]"
               >
                 <Plus className="w-3.5 h-3.5" />
                 {saving ? 'Saving...' : editId ? 'Update Staff' : 'Save Staff PIN'}
@@ -511,7 +511,7 @@ export const PinSwitchModal: React.FC<{
               setMode('pin');
               setError('');
             }}
-            className={`py-2 px-3 rounded-[3px] border text-xs font-semibold ${
+            className={`py-2 px-3 rounded-xl border text-xs font-semibold ${
               mode === 'pin'
                 ? 'bg-[#2EAB48] border-[#2EAB48] text-white'
                 : 'bg-white border-slate-200 text-slate-700'
@@ -525,7 +525,7 @@ export const PinSwitchModal: React.FC<{
               setMode('password');
               setError('');
             }}
-            className={`py-2 px-3 rounded-[3px] border text-xs font-semibold ${
+            className={`py-2 px-3 rounded-xl border text-xs font-semibold ${
               mode === 'password'
                 ? 'bg-[#2EAB48] border-[#2EAB48] text-white'
                 : 'bg-white border-slate-200 text-slate-700'
@@ -577,14 +577,14 @@ export const PinSwitchModal: React.FC<{
           <button
             type="button"
             onClick={onClose}
-            className="px-3.5 py-2 rounded-[3px] border border-slate-300 text-xs font-semibold text-slate-700"
+            className="px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700"
           >
             Cancel
           </button>
           <button
             type="submit"
             disabled={busy}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[3px] bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-semibold"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-semibold"
           >
             <ShieldCheck className="w-3.5 h-3.5" />
             {busy ? 'Checking...' : isLocked ? 'Verify & Switch' : 'Lock Counter'}
@@ -766,14 +766,14 @@ export const EditSaleModal: React.FC<{
             <button
               type="button"
               onClick={onClose}
-              className="px-3.5 py-2 rounded-[3px] border border-slate-300 text-xs font-semibold text-slate-700"
+              className="px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={saving}
-              className="inline-flex items-center gap-1 px-4 py-2 rounded-[3px] bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-semibold"
+              className="inline-flex items-center gap-1 px-4 py-2 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-semibold"
             >
               <Check className="w-3.5 h-3.5" />
               Save Changes
@@ -928,14 +928,14 @@ export const EditRestockModal: React.FC<{
           <button
             type="button"
             onClick={onClose}
-            className="px-3.5 py-2 rounded-[3px] border border-slate-300 text-xs font-semibold text-slate-700"
+            className="px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700"
           >
             Cancel
           </button>
           <button
             type="submit"
             disabled={saving}
-            className="inline-flex items-center gap-1 px-4 py-2 rounded-[3px] bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-semibold"
+            className="inline-flex items-center gap-1 px-4 py-2 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-semibold"
           >
             <Check className="w-3.5 h-3.5" />
             Save Changes

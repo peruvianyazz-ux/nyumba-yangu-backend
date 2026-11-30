@@ -22,6 +22,7 @@ import {
 } from '../shared/summaryCore.ts';
 import type { HouseholdData, SponsoredAd } from '../shared/types.ts';
 import { SponsoredAdBanner } from './SponsoredAdBanner.tsx';
+import { resolveProductVisual } from '../lib/visualAssets.ts';
 
 interface SummaryViewProps {
   data: HouseholdData;
@@ -70,33 +71,33 @@ export const SummaryView: React.FC<SummaryViewProps> = ({
     <div className="space-y-6">
       {/* KPI Cards (including Subscriptions Paid) */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
-        <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+        <div className="bg-gradient-to-br from-[#0F172A] via-[#152B56] to-[#1B428A] text-white rounded-2xl p-4 sm:p-5 shadow-md shadow-[#1F5FCF]/15">
+          <div className="flex items-center justify-between text-xs font-medium text-blue-200">
             <span>Spent This Month</span>
-            <Wallet className="w-4 h-4 text-[#1F5FCF]" />
+            <Wallet className="w-4 h-4 text-blue-300" />
           </div>
-          <p className="mt-2 text-xl sm:text-2xl font-bold text-slate-900 font-mono tabular-nums">
+          <p className="mt-2 text-xl sm:text-2xl font-bold text-white font-mono tabular-nums">
             {formatMoney(summary.month_spent)}
           </p>
-          <p className="mt-1 text-xs text-slate-500 font-mono">{summary.month}</p>
+          <p className="mt-1 text-xs text-blue-200/90 font-mono">{summary.month}</p>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+        <div className="bg-[#EEF4FC]/90 border border-[#C9DCF8] rounded-2xl p-4 sm:p-5 shadow-sm shadow-slate-900/[0.03]">
+          <div className="flex items-center justify-between text-xs font-medium text-[#194EB0]">
             <span>All-Time Spend</span>
-            <TrendingUp className="w-4 h-4 text-[#16A34A]" />
+            <TrendingUp className="w-4 h-4 text-[#1F5FCF]" />
           </div>
           <p className="mt-2 text-xl sm:text-2xl font-bold text-slate-900 font-mono tabular-nums">
             {formatMoney(summary.total_spent)}
           </p>
-          <p className="mt-1 text-xs text-slate-500">
+          <p className="mt-1 text-xs text-slate-600">
             {summary.first_purchase
               ? `Since ${formatDisplayDate(summary.first_purchase)}`
               : 'No dated purchases yet'}
           </p>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
+        <div className="bg-white/95 border border-slate-200/90 rounded-2xl p-4 sm:p-5 shadow-sm shadow-slate-900/[0.04]">
           <div className="flex items-center justify-between text-xs font-medium text-slate-500">
             <span>Purchases Logged</span>
             <Receipt className="w-4 h-4 text-[#1F5FCF]" />
@@ -111,35 +112,35 @@ export const SummaryView: React.FC<SummaryViewProps> = ({
           </p>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+        <div className="bg-[#ECF9F0]/90 border border-[#BCE6C6] rounded-2xl p-4 sm:p-5 shadow-sm shadow-slate-900/[0.03]">
+          <div className="flex items-center justify-between text-xs font-medium text-[#248F3B]">
             <span>Subscriptions Paid</span>
-            <CreditCard className="w-4 h-4 text-[#16A34A]" />
+            <CreditCard className="w-4 h-4 text-[#2EAB48]" />
           </div>
           <p className="mt-2 text-xl sm:text-2xl font-bold text-slate-900 font-mono tabular-nums">
             {formatMoney(summary.subscriptions_spent)}
           </p>
-          <p className="mt-1 text-xs text-slate-500 tabular-nums">
+          <p className="mt-1 text-xs text-slate-600 tabular-nums">
             {summary.subscriptions_paid_count} paid renewals
           </p>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 col-span-2 lg:col-span-1">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+        <div className="bg-[#FEF8EC]/90 border border-amber-200/80 rounded-2xl p-4 sm:p-5 col-span-2 lg:col-span-1 shadow-sm shadow-slate-900/[0.03]">
+          <div className="flex items-center justify-between text-xs font-medium text-amber-800">
             <span>Shopping Trips</span>
             <ShoppingBag className="w-4 h-4 text-[#D97706]" />
           </div>
           <p className="mt-2 text-xl sm:text-2xl font-bold text-slate-900 font-mono tabular-nums">
             {summary.trips}
           </p>
-          <p className="mt-1 text-xs text-slate-500 tabular-nums">
+          <p className="mt-1 text-xs text-slate-600 tabular-nums">
             {summary.shopping_items} active list · {summary.plans_done_count} plans done
           </p>
         </div>
       </div>
 
       {/* Daily Activity with Inline Date Picker */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6">
+      <div className="bg-white/95 border border-slate-200/90 rounded-2xl p-5 sm:p-6 shadow-sm shadow-slate-900/[0.04]">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
           <div>
             <h2 className="text-base sm:text-lg font-bold text-slate-900">Daily Activity</h2>
@@ -155,7 +156,7 @@ export const SummaryView: React.FC<SummaryViewProps> = ({
               aria-label="Daily activity date"
               value={activityDate}
               onChange={(e) => setActivityDate(e.target.value)}
-              className="ml-2 min-h-[38px] rounded-[3px] border border-slate-300 px-2.5 py-1 text-xs font-mono text-slate-800"
+              className="ml-2 min-h-[38px] rounded-xl border border-slate-300 px-2.5 py-1 text-xs font-mono text-slate-800"
             />
           </label>
         </div>
@@ -263,7 +264,7 @@ export const SummaryView: React.FC<SummaryViewProps> = ({
                   setStartIso('');
                   setEndIso('');
                 }}
-                className="min-h-[42px] px-3 rounded-[3px] border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                className="min-h-[42px] px-3 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50"
               >
                 All Dates
               </button>
@@ -271,7 +272,7 @@ export const SummaryView: React.FC<SummaryViewProps> = ({
             <button
               type="button"
               onClick={handleExportPdf}
-              className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 rounded-[3px] bg-[#1F5FCF] text-white text-xs sm:text-sm font-semibold hover:bg-[#194EB0] whitespace-nowrap shrink-0"
+              className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#1F5FCF] text-white text-xs sm:text-sm font-semibold hover:bg-[#194EB0] whitespace-nowrap shrink-0"
             >
               <FileDown className="w-4 h-4" />
               Download A4 PDF
@@ -279,7 +280,7 @@ export const SummaryView: React.FC<SummaryViewProps> = ({
             <button
               type="button"
               onClick={handlePrintPdf}
-              className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 rounded-[3px] border border-slate-300 bg-white text-slate-800 text-xs sm:text-sm font-semibold hover:bg-slate-50 whitespace-nowrap shrink-0"
+              className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-slate-300 bg-white text-slate-800 text-xs sm:text-sm font-semibold hover:bg-slate-50 whitespace-nowrap shrink-0"
             >
               <Printer className="w-4 h-4" />
               Print / Android PDF
@@ -304,7 +305,7 @@ export const SummaryView: React.FC<SummaryViewProps> = ({
 
       {/* Top Products + Monthly Ledger */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6">
+        <div className="bg-white/95 border border-slate-200/90 rounded-2xl p-5 sm:p-6 shadow-sm shadow-slate-900/[0.04]">
           <h3 className="text-base font-bold text-slate-900">Top 5 Household Products</h3>
           <p className="text-xs text-slate-500 mt-0.5">Highest cumulative expenditure</p>
 
@@ -316,21 +317,31 @@ export const SummaryView: React.FC<SummaryViewProps> = ({
             <div className="mt-5 space-y-4">
               {summary.top_products.map((item) => {
                 const pct = Math.max(4, Math.round((item.spent / topMax) * 100));
+                const matchedCat = data.products.find((pr) => pr.name === item.product)?.category;
+                const visual = resolveProductVisual(item.product, matchedCat);
                 return (
-                  <div key={item.product}>
-                    <div className="flex items-center justify-between text-sm">
-                      <span className="font-semibold text-slate-800 truncate pr-3">
-                        {item.product}
-                      </span>
-                      <span className="font-mono font-bold text-slate-900 tabular-nums shrink-0">
-                        {formatMoney(item.spent)}
-                      </span>
-                    </div>
-                    <div className="mt-1.5 h-2 rounded-full bg-slate-100 overflow-hidden">
-                      <div
-                        className="h-full rounded-full bg-[#1F5FCF]"
-                        style={{ width: `${pct}%` }}
-                      />
+                  <div key={item.product} className="flex items-center gap-3">
+                    <img
+                      src={visual.image}
+                      alt={item.product}
+                      className="w-9 h-9 rounded-lg object-cover shrink-0 border border-slate-200/80 bg-slate-100"
+                      referrerPolicy="no-referrer"
+                    />
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between text-sm">
+                        <span className="font-semibold text-slate-800 truncate pr-3">
+                          {item.product}
+                        </span>
+                        <span className="font-mono font-bold text-slate-900 tabular-nums shrink-0">
+                          {formatMoney(item.spent)}
+                        </span>
+                      </div>
+                      <div className="mt-1.5 h-2 rounded-full bg-slate-100 overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-[#1F5FCF]"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
                     </div>
                   </div>
                 );
@@ -339,7 +350,7 @@ export const SummaryView: React.FC<SummaryViewProps> = ({
           )}
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6">
+        <div className="bg-white/95 border border-slate-200/90 rounded-2xl p-5 sm:p-6 shadow-sm shadow-slate-900/[0.04]">
           <h3 className="text-base font-bold text-slate-900">Monthly Spend Totals</h3>
           <p className="text-xs text-slate-500 mt-0.5">Chronological ledger summary</p>
 

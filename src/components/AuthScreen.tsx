@@ -25,6 +25,8 @@ import {
 } from '../shared/syncCore.ts';
 import type { Policies, SessionInfo, VendorProfile } from '../shared/types.ts';
 import { usePWAInstall } from '../hooks/usePWAInstall.ts';
+import authBgBusiness from '../assets/images/auth_bg_business_1796047338870.jpg';
+import authBgConsumer from '../assets/images/auth_bg_consumer_1796047340102.jpg';
 
 type AuthMode = 'login' | 'signup' | 'verify' | 'set_email' | 'forgot_start' | 'forgot_confirm';
 
@@ -308,17 +310,33 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-[#F5F7FA] flex flex-col justify-between px-4 py-6 sm:px-8">
-      <div className="max-w-5xl w-full mx-auto my-auto grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
+    <div className="relative min-h-screen flex flex-col justify-between px-4 py-6 sm:px-8 overflow-x-hidden">
+      <div className="fixed inset-0 z-0 pointer-events-none select-none overflow-hidden">
+        <img
+          src={isBusiness ? authBgBusiness : authBgConsumer}
+          alt=""
+          aria-hidden="true"
+          className="w-full h-full object-cover scale-[1.02]"
+        />
+        <div
+          className={`absolute inset-0 ${
+            isBusiness
+              ? 'bg-gradient-to-br from-[#082412]/78 via-[#103B20]/58 to-[#071A0E]/82'
+              : 'bg-gradient-to-br from-[#0B1730]/74 via-[#122B5B]/55 to-[#091224]/82'
+          }`}
+        />
+      </div>
+
+      <div className="relative z-10 max-w-5xl w-full mx-auto my-auto grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
         {/* Left column: Domain Overview */}
-        <div className="lg:col-span-6 bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 flex flex-col justify-between">
+        <div className="lg:col-span-6 bg-white/92 backdrop-blur-xl border border-white/70 rounded-3xl p-6 sm:p-8 flex flex-col justify-between shadow-2xl shadow-slate-950/20">
           <div>
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-3.5">
                 <img
                   src={isBusiness ? '/business-icon.png' : '/icon.png'}
                   alt={isBusiness ? 'Maze® Business icon' : 'Maze® icon'}
-                  className="w-12 h-12 rounded-xl border border-slate-200 object-cover bg-slate-50"
+                  className="w-12 h-12 rounded-2xl border border-slate-200/80 object-cover bg-white shadow-sm"
                   referrerPolicy="no-referrer"
                 />
                 <div>
@@ -336,7 +354,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 <button
                   type="button"
                   onClick={() => onSwitchPortal(isBusiness ? 'consumer' : 'vendor')}
-                  className={`px-3 py-1.5 rounded-[3px] border text-xs font-semibold min-h-[36px] ${
+                  className={`px-3.5 py-2 rounded-xl border text-xs font-semibold min-h-[40px] transition-colors ${
                     isBusiness
                       ? 'border-blue-200 bg-blue-50 text-[#1F5FCF] hover:bg-blue-100'
                       : 'border-[#BCE6C6] bg-[#ECF9F0] text-[#2EAB48] hover:bg-[#DDF5E4]'
@@ -469,7 +487,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         </div>
 
         {/* Right column: Auth Form Card */}
-        <div className="lg:col-span-6 bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 flex flex-col justify-center">
+        <div className="lg:col-span-6 bg-white/94 backdrop-blur-xl border border-white/70 rounded-3xl p-6 sm:p-8 flex flex-col justify-center shadow-2xl shadow-slate-950/20">
           <div className="mb-6">
             <h2 className="text-xl font-bold text-slate-900">
               {mode === 'login' && `Sign in to ${isBusiness ? 'Maze® Business' : 'your account'}`}
@@ -578,7 +596,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               <button
                 type="submit"
                 disabled={loading}
-                className={`w-full min-h-[44px] rounded-[3px] text-white text-sm font-semibold disabled:opacity-60 transition-colors ${accentBg}`}
+                className={`w-full min-h-[44px] rounded-xl text-white text-sm font-semibold disabled:opacity-60 transition-colors shadow-sm ${accentBg}`}
               >
                 {loading ? 'Signing in...' : 'Sign in'}
               </button>
@@ -607,7 +625,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 <button
                   type="button"
                   onClick={() => setAccountRole('consumer')}
-                  className={`min-h-[40px] rounded-[3px] border text-xs font-semibold ${
+                  className={`min-h-[42px] rounded-xl border text-xs font-semibold transition-colors ${
                     accountRole === 'consumer'
                       ? 'border-[#1F5FCF] bg-blue-50 text-[#1F5FCF]'
                       : 'border-slate-200 text-slate-600 hover:bg-slate-50'
@@ -618,7 +636,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 <button
                   type="button"
                   onClick={() => setAccountRole('vendor')}
-                  className={`min-h-[40px] rounded-[3px] border text-xs font-semibold ${
+                  className={`min-h-[42px] rounded-xl border text-xs font-semibold transition-colors ${
                     accountRole === 'vendor'
                       ? 'border-[#2EAB48] bg-[#ECF9F0] text-[#2EAB48]'
                       : 'border-slate-200 text-slate-600 hover:bg-slate-50'
@@ -805,7 +823,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               <button
                 type="submit"
                 disabled={loading}
-                className={`w-full min-h-[44px] rounded-[3px] text-white text-sm font-semibold disabled:opacity-60 transition-colors ${accentBg}`}
+                className={`w-full min-h-[44px] rounded-xl text-white text-sm font-semibold disabled:opacity-60 transition-colors shadow-sm ${accentBg}`}
               >
                 {loading ? 'Sending code...' : 'Create account & send code'}
               </button>
@@ -843,7 +861,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               <button
                 type="submit"
                 disabled={loading}
-                className={`w-full min-h-[44px] rounded-[3px] text-white text-sm font-semibold disabled:opacity-60 transition-colors ${accentBg}`}
+                className={`w-full min-h-[44px] rounded-xl text-white text-sm font-semibold disabled:opacity-60 transition-colors shadow-sm ${accentBg}`}
               >
                 {loading ? 'Sending code...' : 'Send 6-digit code'}
               </button>
@@ -881,7 +899,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               <button
                 type="submit"
                 disabled={loading}
-                className={`w-full min-h-[44px] rounded-[3px] text-white text-sm font-semibold disabled:opacity-60 transition-colors ${accentBg}`}
+                className={`w-full min-h-[44px] rounded-xl text-white text-sm font-semibold disabled:opacity-60 transition-colors shadow-sm ${accentBg}`}
               >
                 {loading ? 'Verifying...' : 'Verify & sign in'}
               </button>
@@ -928,7 +946,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               <button
                 type="submit"
                 disabled={loading}
-                className={`w-full min-h-[44px] rounded-[3px] text-white text-sm font-semibold disabled:opacity-60 transition-colors ${accentBg}`}
+                className={`w-full min-h-[44px] rounded-xl text-white text-sm font-semibold disabled:opacity-60 transition-colors shadow-sm ${accentBg}`}
               >
                 {loading ? 'Sending reset code...' : 'Send 6-digit reset code'}
               </button>
@@ -990,7 +1008,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               <button
                 type="submit"
                 disabled={loading}
-                className={`w-full min-h-[44px] rounded-[3px] text-white text-sm font-semibold disabled:opacity-60 transition-colors ${accentBg}`}
+                className={`w-full min-h-[44px] rounded-xl text-white text-sm font-semibold disabled:opacity-60 transition-colors shadow-sm ${accentBg}`}
               >
                 {loading ? 'Resetting password...' : 'Reset password'}
               </button>
@@ -1019,7 +1037,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         </div>
       </div>
 
-      <footer className="max-w-5xl w-full mx-auto mt-8 pt-4 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+      <footer className="relative z-10 max-w-5xl w-full mx-auto mt-8 pt-4 border-t border-white/20 flex flex-wrap items-center justify-between gap-2 text-xs text-white/85">
         <span>{COPYRIGHT_NOTICE}</span>
         <span>
           {COMPANY_NAME} · {COMPANY_ADDRESS} · Support: {SUPPORT_EMAIL} / {SUPPORT_PHONE}
@@ -1028,7 +1046,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
       {legalTab && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4">
-          <div className="w-full max-w-2xl bg-white rounded-2xl border border-slate-200 flex flex-col max-h-[85vh]">
+          <div className="w-full max-w-2xl bg-white rounded-3xl border border-slate-200 flex flex-col max-h-[85vh] shadow-2xl">
             <div className="p-5 border-b border-slate-200 flex items-center justify-between gap-4">
               <div className="flex items-center gap-2 overflow-x-auto">
                 {(['setup', 'privacy', 'terms'] as const).map((tab) => (
@@ -1036,7 +1054,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     key={tab}
                     type="button"
                     onClick={() => setLegalTab(tab)}
-                    className={`px-3 py-1.5 rounded-[3px] text-xs font-semibold whitespace-nowrap shrink-0 ${
+                    className={`px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
                       legalTab === tab ? `${accentBg} text-white` : 'text-slate-600 hover:bg-slate-100'
                     }`}
                   >
@@ -1123,14 +1141,14 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     );
                   }
                 }}
-                className="px-3.5 py-2 rounded-[3px] border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50"
               >
                 Download PDF
               </button>
               <button
                 type="button"
                 onClick={() => setLegalTab(null)}
-                className={`px-4 py-2 rounded-[3px] text-white text-xs font-semibold ${accentBg}`}
+                className={`px-4 py-2 rounded-xl text-white text-xs font-semibold ${accentBg}`}
               >
                 Done
               </button>
@@ -1141,7 +1159,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
       {showIOSGuide && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4">
-          <div className="w-full max-w-sm rounded-2xl bg-white p-6 border border-slate-200">
+          <div className="w-full max-w-sm rounded-3xl bg-white p-6 border border-slate-200 shadow-2xl">
             <h3 className="text-lg font-bold text-slate-900">Install Maze® on iPhone / iPad</h3>
             <p className="mt-2 text-sm text-slate-600 leading-relaxed">
               1. Tap the <strong>Share</strong> icon in Safari.
@@ -1151,7 +1169,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             <button
               type="button"
               onClick={() => setShowIOSGuide(false)}
-              className="mt-4 w-full min-h-[44px] rounded-[3px] bg-slate-900 text-white text-sm font-semibold"
+              className="mt-4 w-full min-h-[44px] rounded-xl bg-slate-900 text-white text-sm font-semibold"
             >
               Close
             </button>

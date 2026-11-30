@@ -130,7 +130,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-3 sm:p-4">
-      <div className="w-full max-w-2xl bg-white rounded-2xl border border-slate-200 flex flex-col h-[86vh] max-h-[700px]">
+      <div className="w-full max-w-2xl bg-white rounded-3xl border border-slate-200 shadow-2xl flex flex-col h-[86vh] max-h-[700px]">
         {/* Header */}
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -153,7 +153,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
             <button
               type="button"
               onClick={() => setInboxMode((m) => (m === 'search' ? 'threads' : 'search'))}
-              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[3px] border text-xs font-semibold min-h-[36px] ${
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-xs font-semibold min-h-[36px] ${
                 inboxMode === 'search'
                   ? 'bg-[#1F5FCF] border-[#1F5FCF] text-white'
                   : 'border-slate-200 text-slate-700 hover:bg-slate-50'
@@ -221,7 +221,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                       <p className="text-xs font-bold text-slate-900 truncate flex items-center gap-1.5">
                         {u.username}
                         {u.role === 'vendor' && (
-                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-[2px] bg-emerald-100 text-[#15803D] text-[10px]">
+                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-emerald-100 text-[#15803D] text-[10px]">
                             <Store className="w-2.5 h-2.5" />
                             Vendor
                           </span>
@@ -261,7 +261,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                     onSelectThread(id);
                     setInboxMode('threads');
                   }}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[3px] text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
                     selected
                       ? 'bg-[#1F5FCF] text-white'
                       : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
@@ -392,7 +392,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
           <button
             type="submit"
             disabled={sending || !draft.trim() || (isAdmin && !activeThreadId)}
-            className="min-h-[44px] px-4 rounded-[3px] bg-[#1F5FCF] text-white text-xs sm:text-sm font-semibold hover:bg-[#194EB0] disabled:opacity-50 inline-flex items-center gap-1.5 shrink-0"
+            className="min-h-[44px] px-4 rounded-xl bg-[#1F5FCF] text-white text-xs sm:text-sm font-semibold hover:bg-[#194EB0] disabled:opacity-50 inline-flex items-center gap-1.5 shrink-0"
           >
             <Send className="w-4 h-4" />
             Send
