@@ -1,26 +1,38 @@
+import { deflate, inflate } from 'pako';
+import { isValidKenyanCounty } from '../src/shared/kenyaLocations.ts';
 import {
   applyChanges,
   defaultPolicies,
   emptyHouseholdData,
   LISTS,
   MARKET_MAX_ENTRIES,
+  MAX_ADS,
   normalizeAd,
   normalizeMarketEntry,
   normalizePolicies,
+  resolveLiveDownloadUrl,
   SEP,
   stripStaticProducts,
   withStaticProducts,
 } from '../src/shared/syncCore.ts';
 import type {
+  ActiveSessionInfo,
   AdminAccountSummary,
   ChatMessage,
+  ChatThreadSummary,
   HouseholdData,
   MarketPriceEntry,
   Policies,
+  PosConnectorStatus,
+  PosSyncEvent,
+  SearchableUser,
   SponsoredAd,
   SyncChange,
   VendorListing,
   VendorProfile,
+  VendorRestockPurchase,
+  VendorSale,
+  VendorSku,
 } from '../src/shared/types.ts';
 
 interface D1PreparedStatement {
@@ -47,9 +59,32 @@ export interface Env {
   APP_TIMEZONE?: string;
 }
 
+const PBKDF2_ITERATIONS = 200_000;
+const MIN_PASSWORD_LEN = 8;
+const MAX_PASSWORD_LEN = 200;
+const MAX_USERNAME_LEN = 64;
+const MAX_CHANGES = 5000;
 const TOKEN_DAYS = 30;
+const PENDING_SECONDS = 86_400;
+const CODE_TTL = 900;
+const MAX_OTP_ATTEMPTS = 5;
 const RESEND_COOLDOWN = 30;
+const SENDS_PER_HOUR = 8;
+const WINDOW_SECONDS = 300;
+const USER_LOGIN_LIMIT = 5;
+const IP_LOGIN_LIMIT = 30;
+const SIGNUP_IP_LIMIT = 10;
+const MAX_MSG_BODY = 2000;
+const MAX_MSG_BATCH = 50;
+const MAX_MSG_THREAD = 500;
+const MAX_VENDOR_SKUS = 1000;
+const MAX_VENDOR_LOGS = 2000;
+const MAX_POS_EVENTS = 200;
 const SESSION_COOKIE = 'maze_session';
+
+const USERNAME_RE = /^[A-Za-z0-9 _.\-]{2,30}$/;
+const EMAIL_RE = /^[^@\s]{1,64}@[^@\s]{1,190}\.[^@\s.]{2,}$/;
+const MSG_ID_RE = /^[A-Za-z0-9_-]{8,40}$/;
 
 const VALID_KINDS = new Set([
   'products',
@@ -65,13 +100,140 @@ const VALID_KINDS = new Set([
   'month_field',
 ]);
 
+class EdgeApiError extends Error {
+  status: number;
+  code?: string;
+  retry_after?: number;
+
+  constructor(status: number, message: string, code?: string, retryAfter?: number) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    this.retry_after = retryAfter;
+  }
+}
+
+interface DbUserRow {
+  uid: string;
+  username: string;
+  salt: string;
+  iterations: number;
+  hash: string;
+  admin: number;
+  role: 'consumer' | 'vendor' | 'admin';
+  msg_visible: number;
+  vendor_profile: string | null;
+  approved: number;
+  email: string | null;
+  email_verified: number;
+  pending: number;
+  pending_email: string | null;
+  created: string;
+  created_ts: number;
+  previous_usernames: string | null;
+}
+
+interface VendorStateDoc {
+  skus: VendorSku[];
+  restocks: VendorRestockPurchase[];
+  sales: VendorSale[];
+  pos_key_hash?: string | null;
+  pos_key_prefix?: string | null;
+  pos_last_sync?: string | null;
+  pos_events: PosSyncEvent[];
+}
+
+interface MarketPriceRow {
+  id: string;
+  owner_uid: string | null;
+  product: string;
+  brand: string | null;
+  qty: number;
+  unit: string;
+  store: string;
+  price: number;
+  display_name: string;
+  date: string;
+  anonymous: number;
+  entry_type: string | null;
+}
+
+interface SponsoredAdRow {
+  id: string;
+  owner_uid: string | null;
+  title: string;
+  description: string;
+  sponsor: string;
+  link_url: string | null;
+  image_url: string | null;
+  active: number;
+  status: string | null;
+  updated: string;
+}
+
+interface VendorListingRow {
+  id: string;
+  vendor_uid: string;
+  vendor_username: string;
+  shop_name: string;
+  county: string;
+  town: string;
+  exact_location: string;
+  contact_info: string | null;
+  allow_message: number;
+  product: string;
+  brand: string | null;
+  category: string;
+  unit: string;
+  price: number;
+  units_remaining: number;
+  updated: string;
+}
+
+// ---------- Compression Helpers (compatible with Z: zlib base64 in src/lib/compress.ts) ----------
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+function base64ToBytes(b64: string): Uint8Array {
+  const binary = atob(b64);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+function encodeZ(value: unknown): string {
+  const jsonText = JSON.stringify(value);
+  const utf8 = new TextEncoder().encode(jsonText);
+  const deflated = deflate(utf8, { level: 6 });
+  return `Z:${bytesToBase64(deflated)}`;
+}
+
+function decodeZ<T>(raw: string): T {
+  if (!raw.startsWith('Z:')) {
+    return JSON.parse(raw) as T;
+  }
+  const bytes = base64ToBytes(raw.slice(2));
+  const inflated = inflate(bytes);
+  const text = new TextDecoder().decode(inflated);
+  return JSON.parse(text) as T;
+}
+
+// ---------- Crypto, Time & HTTP Helpers ----------
 async function sha256Hex(text: string): Promise<string> {
   const bytes = new TextEncoder().encode(text);
   const digest = await crypto.subtle.digest('SHA-256', bytes);
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-async function hashPasswordWeb(password: string, saltHex: string, iterations = 100_000): Promise<string> {
+async function hashPasswordWeb(password: string, saltHex: string, iterations = PBKDF2_ITERATIONS): Promise<string> {
   const key = await crypto.subtle.importKey(
     'raw',
     new TextEncoder().encode(password),
@@ -88,10 +250,56 @@ async function hashPasswordWeb(password: string, saltHex: string, iterations = 1
   return [...new Uint8Array(bits)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-function randomHex(bytes: number): string {
-  const arr = new Uint8Array(bytes);
+function constantTimeEqualHex(a: string, b: string): boolean {
+  if (!a || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+function randomHex(byteCount: number): string {
+  const arr = new Uint8Array(byteCount);
   crypto.getRandomValues(arr);
   return [...arr].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function randomCode6(): string {
+  const buf = new Uint32Array(1);
+  crypto.getRandomValues(buf);
+  return String(buf[0] % 1_000_000).padStart(6, '0');
+}
+
+function nowUtcIso(): string {
+  return new Date().toISOString();
+}
+
+function todayIso(env: Env): string {
+  const tz = env.APP_TIMEZONE || 'Africa/Nairobi';
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: tz,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
+}
+
+function maskEmail(email: string): string {
+  const [name, domain = ''] = email.split('@');
+  return `${name.slice(0, 1)}${'*'.repeat(Math.max(1, name.length - 1))}@${domain}`;
+}
+
+function normalizeEmail(raw: unknown): string {
+  const email = String(raw ?? '').trim().toLowerCase();
+  if (email.length > 254 || !EMAIL_RE.test(email)) {
+    throw new EdgeApiError(400, 'Enter a valid email address');
+  }
+  return email;
 }
 
 function json(data: unknown, status = 200, headers: Record<string, string> = {}): Response {
@@ -111,17 +319,136 @@ function parseCookies(req: Request): Record<string, string> {
   for (const part of raw.split(';')) {
     const idx = part.indexOf('=');
     if (idx <= 0) continue;
-    out[part.slice(0, idx).trim()] = decodeURIComponent(part.slice(idx + 1).trim());
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    try {
+      out[k] = decodeURIComponent(v);
+    } catch {
+      out[k] = v;
+    }
   }
   return out;
 }
 
-function extractToken(req: Request): string | null {
+function isHttpsRequest(req: Request): boolean {
+  const url = new URL(req.url);
+  return url.protocol === 'https:' || req.headers.get('x-forwarded-proto') === 'https';
+}
+
+function sessionCookieHeader(req: Request, token: string, persistent: boolean): string {
+  const attrs = [`${SESSION_COOKIE}=${encodeURIComponent(token)}`, 'Path=/', 'HttpOnly'];
+  if (persistent) attrs.push('Max-Age=2592000');
+  if (isHttpsRequest(req)) {
+    attrs.push('SameSite=Lax', 'Secure');
+  } else {
+    attrs.push('SameSite=Lax');
+  }
+  return attrs.join('; ');
+}
+
+function clearCookieHeader(req: Request): string {
+  const attrs = [`${SESSION_COOKIE}=`, 'Path=/', 'HttpOnly', 'Max-Age=0', 'SameSite=Lax'];
+  if (isHttpsRequest(req)) attrs.push('Secure');
+  return attrs.join('; ');
+}
+
+function extractToken(req: Request): { token: string | null; viaCookie: boolean } {
   const auth = req.headers.get('authorization') || '';
   if (auth.toLowerCase().startsWith('bearer ')) {
-    return auth.slice(7).trim() || null;
+    const val = auth.slice(7).trim();
+    if (val) return { token: val, viaCookie: false };
   }
-  return parseCookies(req)[SESSION_COOKIE] || null;
+  const cookieToken = parseCookies(req)[SESSION_COOKIE];
+  if (cookieToken) return { token: cookieToken, viaCookie: true };
+  return { token: null, viaCookie: false };
+}
+
+function assertCsrfIfCookie(req: Request, viaCookie: boolean): void {
+  if (!viaCookie || req.method === 'GET' || req.method === 'HEAD') return;
+  if (req.headers.get('x-requested-with')) return;
+  const origin = req.headers.get('origin');
+  const host = req.headers.get('x-forwarded-host') || req.headers.get('host');
+  if (origin && host) {
+    try {
+      if (new URL(origin).host === host) return;
+    } catch {
+      // fall through
+    }
+  }
+  throw new EdgeApiError(403, 'Cross-site request blocked');
+}
+
+function clientIp(req: Request): string {
+  return (
+    req.headers.get('cf-connecting-ip') ||
+    req.headers.get('x-real-ip') ||
+    (req.headers.get('x-forwarded-for') || '').split(',')[0].trim() ||
+    'unknown'
+  );
+}
+
+function deviceLabelFromReq(req: Request): string {
+  const ua = (req.headers.get('user-agent') || '').toLowerCase();
+  if (ua.includes('android')) return 'Android App / Mobile';
+  if (ua.includes('windows')) return 'Windows Desktop / Browser';
+  if (ua.includes('iphone') || ua.includes('ipad')) return 'iPhone / iPad Safari';
+  if (ua.includes('macintosh')) return 'Mac Browser';
+  if (ua.includes('linux')) return 'Linux Browser';
+  return 'Web / Edge Device';
+}
+
+function parseVendorProfile(raw: string | null): VendorProfile | null {
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as VendorProfile;
+  } catch {
+    return null;
+  }
+}
+
+function formatSessionReply(u: DbUserRow, token: string) {
+  return {
+    token,
+    username: u.username,
+    uid: u.uid,
+    admin: Boolean(u.admin),
+    role: u.role || (u.admin ? 'admin' : 'consumer'),
+    email: u.email,
+    msg_visible: Boolean(u.msg_visible),
+    vendor_profile: parseVendorProfile(u.vendor_profile),
+  };
+}
+
+function normalizeVendorProfile(raw: unknown, requireFields = false): VendorProfile | null {
+  if (!raw || typeof raw !== 'object') {
+    if (requireFields) throw new EdgeApiError(400, 'County, town, and exact location are required');
+    return null;
+  }
+  const rec = raw as Record<string, unknown>;
+  const shop_name = String(rec.shop_name ?? '').trim().slice(0, 80);
+  const county = String(rec.county ?? '').trim().slice(0, 50);
+  const town = String(rec.town ?? '').trim().slice(0, 60);
+  const exact_location = String(rec.exact_location ?? '').trim().slice(0, 160);
+  const contact_info = String(rec.contact_info ?? '').trim().slice(0, 80);
+  if (requireFields) {
+    if (!county || !isValidKenyanCounty(county)) {
+      throw new EdgeApiError(400, 'Select a valid Kenyan county (1-47)');
+    }
+    if (!town) throw new EdgeApiError(400, 'Select or enter your town');
+    if (!exact_location) throw new EdgeApiError(400, 'Enter your exact shop/stall street or building location');
+  }
+  if (!county && !town && !exact_location && !shop_name && !contact_info) return null;
+  return {
+    shop_name,
+    county,
+    town,
+    exact_location,
+    ...(contact_info ? { contact_info } : {}),
+  };
+}
+
+function mailerConfigured(env: Env): boolean {
+  return Boolean(env.BREVO_API_KEY || env.RESEND_API_KEY);
 }
 
 async function sendEmailEdge(env: Env, toEmail: string, subject: string, textBody: string): Promise<void> {
@@ -137,7 +464,7 @@ async function sendEmailEdge(env: Env, toEmail: string, subject: string, textBod
         textContent: textBody,
       }),
     });
-    if (!resp.ok) throw new Error('Could not deliver verification email via Brevo');
+    if (!resp.ok) throw new EdgeApiError(503, 'Could not deliver email via Brevo. Check BREVO_API_KEY & sender.', 'mail_failed');
     return;
   }
   if (env.RESEND_API_KEY) {
@@ -147,65 +474,602 @@ async function sendEmailEdge(env: Env, toEmail: string, subject: string, textBod
       headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ from: fromEmail, to: [toEmail], subject, text: textBody }),
     });
-    if (!resp.ok) throw new Error('Could not deliver verification email via Resend');
+    if (!resp.ok) throw new EdgeApiError(503, 'Could not deliver email via Resend.', 'mail_failed');
     return;
   }
-  console.log(`[maze-worker-mail] To=${toEmail} | ${subject}: ${textBody}`);
+  throw new EdgeApiError(
+    503,
+    'Email sending is not set up on this server yet. Set BREVO_API_KEY in Cloudflare secrets.',
+    'mail_off'
+  );
 }
 
-interface DbUserRow {
-  uid: string;
-  username: string;
-  salt: string;
-  iterations: number;
-  hash: string;
-  admin: number;
-  role: 'consumer' | 'vendor' | 'admin';
-  msg_visible: number;
-  vendor_profile: string | null;
-  approved: number;
-  email: string | null;
-  email_verified: number;
-  pending: number;
-  pending_email: string | null;
-  created: string;
+// ---------- KV Store Helpers in D1 (revisions, rate limits, OTPs, policies) ----------
+async function kvGet(db: D1Database, key: string): Promise<string | null> {
+  const row = await db
+    .prepare('SELECT v, expires_at FROM kv_store WHERE k = ?')
+    .bind(key)
+    .first<{ v: string; expires_at: number | null }>();
+  if (!row) return null;
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (row.expires_at !== null && row.expires_at <= nowSec) {
+    await db.prepare('DELETE FROM kv_store WHERE k = ?').bind(key).run();
+    return null;
+  }
+  return row.v;
 }
 
-async function sessionUser(req: Request, env: Env): Promise<{ user: DbUserRow; token: string } | null> {
-  const token = extractToken(req);
-  if (!token) return null;
+async function kvSet(db: D1Database, key: string, value: string, ttlSeconds: number | null = null): Promise<void> {
+  const expiresAt = ttlSeconds !== null ? Math.floor(Date.now() / 1000) + Math.max(1, Math.floor(ttlSeconds)) : null;
+  await db
+    .prepare('INSERT OR REPLACE INTO kv_store (k, v, expires_at) VALUES (?, ?, ?)')
+    .bind(key, value, expiresAt)
+    .run();
+}
+
+async function kvBump(db: D1Database, key: string): Promise<number> {
+  const cur = await kvGet(db, key);
+  const next = (cur ? Number.parseInt(cur, 10) || 0 : 0) + 1;
+  await kvSet(db, key, String(next), null);
+  return next;
+}
+
+async function kvCountFailure(db: D1Database, key: string, windowSeconds: number): Promise<number> {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const row = await db
+    .prepare('SELECT v, expires_at FROM kv_store WHERE k = ?')
+    .bind(key)
+    .first<{ v: string; expires_at: number | null }>();
+  if (!row || (row.expires_at !== null && row.expires_at <= nowSec)) {
+    await kvSet(db, key, '1', windowSeconds);
+    return 1;
+  }
+  const next = (Number.parseInt(row.v, 10) || 0) + 1;
+  await db
+    .prepare('INSERT OR REPLACE INTO kv_store (k, v, expires_at) VALUES (?, ?, ?)')
+    .bind(key, String(next), row.expires_at ?? nowSec + windowSeconds)
+    .run();
+  return next;
+}
+
+async function checkRateLimit(db: D1Database, checks: Array<[string, number]>): Promise<number> {
+  const nowSec = Math.floor(Date.now() / 1000);
+  for (const [k, limit] of checks) {
+    const row = await db
+      .prepare('SELECT v, expires_at FROM kv_store WHERE k = ?')
+      .bind(`rl:${k}`)
+      .first<{ v: string; expires_at: number | null }>();
+    if (!row) continue;
+    if (row.expires_at !== null && row.expires_at <= nowSec) {
+      await db.prepare('DELETE FROM kv_store WHERE k = ?').bind(`rl:${k}`).run();
+      continue;
+    }
+    const count = Number.parseInt(row.v, 10) || 0;
+    if (count >= limit) {
+      return row.expires_at ? Math.max(1, row.expires_at - nowSec) : WINDOW_SECONDS;
+    }
+  }
+  return 0;
+}
+
+async function gateLoginLimit(req: Request, db: D1Database, identifier: string) {
+  const userKey = `u:${(await sha256Hex(identifier.trim().toLowerCase())).slice(0, 32)}`;
+  const ipKey = `i:${(await sha256Hex(clientIp(req))).slice(0, 32)}`;
+  const wait = await checkRateLimit(db, [
+    [userKey, USER_LOGIN_LIMIT],
+    [ipKey, IP_LOGIN_LIMIT],
+  ]);
+  if (wait > 0) {
+    throw new EdgeApiError(
+      429,
+      `Too many wrong attempts. Try again in about ${Math.floor(wait / 60) + 1} min.`,
+      undefined,
+      wait
+    );
+  }
+  return { userKey, ipKey };
+}
+
+// ---------- Auth, Session & OTP Helpers ----------
+async function createSession(req: Request, db: D1Database, uid: string): Promise<string> {
+  const token = randomHex(24);
   const digest = await sha256Hex(token);
   const nowSec = Math.floor(Date.now() / 1000);
-  const row = await env.DB.prepare(
-    'SELECT u.* FROM sessions s JOIN users u ON s.uid = u.uid WHERE s.digest = ? AND s.expires > ? AND u.pending = 0'
+  const stamp = nowUtcIso();
+  await db.prepare('DELETE FROM sessions WHERE expires <= ?').bind(nowSec).run();
+  await db
+    .prepare(
+      'INSERT INTO sessions (digest, id, uid, expires, device_label, created, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    )
+    .bind(
+      digest,
+      digest.slice(0, 12),
+      uid,
+      nowSec + TOKEN_DAYS * 86_400,
+      deviceLabelFromReq(req),
+      stamp,
+      stamp
+    )
+    .run();
+  return token;
+}
+
+async function requireSession(
+  req: Request,
+  env: Env,
+  parsedBody?: Record<string, unknown>
+): Promise<{ user: DbUserRow; token: string; body: Record<string, unknown> }> {
+  const { token, viaCookie } = extractToken(req);
+  if (!token) throw new EdgeApiError(401, 'Please sign in again');
+  assertCsrfIfCookie(req, viaCookie);
+  const digest = await sha256Hex(token);
+  const nowSec = Math.floor(Date.now() / 1000);
+  const user = await env.DB.prepare(
+    'SELECT u.* FROM sessions s JOIN users u ON s.uid = u.uid WHERE s.digest = ? AND s.expires > ? AND u.pending = 0 AND u.approved = 1'
   )
     .bind(digest, nowSec)
     .first<DbUserRow>();
-  if (!row) return null;
-  return { user: row, token };
+  if (!user) throw new EdgeApiError(401, 'Please sign in again');
+  return { user, token, body: parsedBody || {} };
 }
 
-function formatSessionReply(u: DbUserRow, token: string) {
-  let profile: VendorProfile | null = null;
-  if (u.vendor_profile) {
+async function verifyCredentials(
+  db: D1Database,
+  username: string,
+  password: string,
+  allowPending = false
+): Promise<DbUserRow | null> {
+  const user = await db
+    .prepare('SELECT * FROM users WHERE username = ?')
+    .bind(username.trim())
+    .first<DbUserRow>();
+  if (!user) {
+    await hashPasswordWeb(password || '', '00'.repeat(16), PBKDF2_ITERATIONS);
+    return null;
+  }
+  if (user.approved === 0) {
+    throw new EdgeApiError(401, 'Your account is awaiting admin approval.');
+  }
+  const candidate = await hashPasswordWeb(password || '', user.salt, user.iterations || PBKDF2_ITERATIONS);
+  if (!constantTimeEqualHex(candidate, user.hash)) {
+    return null;
+  }
+  if (user.pending && !allowPending) {
+    throw new EdgeApiError(403, 'Verify your email to finish creating your account.', 'unverified');
+  }
+  return user;
+}
+
+async function issueOtpCode(
+  env: Env,
+  uid: string,
+  username: string,
+  email: string,
+  purpose: 'verify' | 'reset'
+): Promise<void> {
+  if (!mailerConfigured(env)) {
+    throw new EdgeApiError(
+      503,
+      'Email sending is not set up on this server yet. Set BREVO_API_KEY in Cloudflare secrets.',
+      'mail_off'
+    );
+  }
+  const prefix = purpose === 'verify' ? 'otp' : 'reset';
+  const codeKey = `${prefix}:${uid}:code`;
+  const coolKey = `${prefix}:${uid}:cool`;
+  const triesKey = `${prefix}:${uid}:tries`;
+  const sendsKey = `${prefix}:${uid}:sends`;
+
+  const coolRow = await env.DB.prepare('SELECT expires_at FROM kv_store WHERE k = ?')
+    .bind(coolKey)
+    .first<{ expires_at: number | null }>();
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (coolRow && coolRow.expires_at && coolRow.expires_at > nowSec) {
+    const wait = Math.max(1, coolRow.expires_at - nowSec);
+    throw new EdgeApiError(429, `Please wait ${wait} seconds before asking for another code.`, 'cooldown', wait);
+  }
+  if ((await kvCountFailure(env.DB, sendsKey, 3600)) > SENDS_PER_HOUR) {
+    throw new EdgeApiError(429, 'Too many codes requested. Try again in an hour.', 'too_many', 3600);
+  }
+
+  const code = randomCode6();
+  const base = purpose === 'verify' ? `${uid}:${email}:${code}` : `reset:${uid}:${email}:${code}`;
+  await kvSet(env.DB, codeKey, await sha256Hex(base), CODE_TTL);
+  await kvSet(env.DB, coolKey, '1', RESEND_COOLDOWN);
+  await env.DB.prepare('DELETE FROM kv_store WHERE k = ?').bind(triesKey).run();
+
+  const subject = purpose === 'verify' ? 'Maze Verification Code' : 'Maze Password Reset Code';
+  const body =
+    purpose === 'verify'
+      ? `Hello ${username},\n\nYour Maze 6-digit verification code is: ${code}\nIt expires in 15 minutes.`
+      : `Hello ${username},\n\nYour Maze 6-digit password reset code is: ${code}\nIt expires in 15 minutes.`;
+
+  try {
+    await sendEmailEdge(env, email, subject, body);
+  } catch (err) {
+    await env.DB.prepare('DELETE FROM kv_store WHERE k IN (?, ?)').bind(codeKey, coolKey).run();
+    throw err;
+  }
+}
+
+async function verifyOtpCode(
+  db: D1Database,
+  uid: string,
+  email: string,
+  codeRaw: string,
+  purpose: 'verify' | 'reset'
+): Promise<void> {
+  const code = String(codeRaw || '').replace(/\D+/g, '');
+  const prefix = purpose === 'verify' ? 'otp' : 'reset';
+  const codeKey = `${prefix}:${uid}:code`;
+  const triesKey = `${prefix}:${uid}:tries`;
+
+  const storedHash = await kvGet(db, codeKey);
+  if (!storedHash) {
+    throw new EdgeApiError(400, 'That code has expired. Request a new one.', 'code_expired');
+  }
+  const triesRaw = await kvGet(db, triesKey);
+  if (triesRaw && Number.parseInt(triesRaw, 10) >= MAX_OTP_ATTEMPTS) {
+    throw new EdgeApiError(429, 'Too many wrong codes. Request a new one.', 'too_many');
+  }
+
+  const base = purpose === 'verify' ? `${uid}:${email}:${code}` : `reset:${uid}:${email}:${code}`;
+  const candidateHash = await sha256Hex(base);
+  const valid = code.length === 6 && constantTimeEqualHex(storedHash, candidateHash);
+  if (!valid) {
+    const used = await kvCountFailure(db, triesKey, CODE_TTL);
+    if (used >= MAX_OTP_ATTEMPTS) {
+      await db.prepare('DELETE FROM kv_store WHERE k = ?').bind(codeKey).run();
+      throw new EdgeApiError(429, 'Too many wrong codes. Request a new one.', 'too_many');
+    }
+    throw new EdgeApiError(400, `Wrong code. ${MAX_OTP_ATTEMPTS - used} attempt(s) left.`, 'wrong_code');
+  }
+
+  await db.prepare('DELETE FROM kv_store WHERE k IN (?, ?)').bind(codeKey, triesKey).run();
+}
+
+// ---------- Policies & Releases ----------
+async function getPolicies(db: D1Database): Promise<Policies> {
+  const raw = await kvGet(db, 'policies');
+  const base = defaultPolicies();
+  if (raw) {
     try {
-      profile = JSON.parse(u.vendor_profile) as VendorProfile;
+      const parsed = decodeZ<Partial<Policies>>(raw);
+      for (const [k, v] of Object.entries(parsed || {})) {
+        if (v !== undefined && v !== null) {
+          (base as unknown as Record<string, unknown>)[k] = v;
+        }
+      }
     } catch {
-      profile = null;
+      // fallback to default
     }
   }
+  base.android_download_url = resolveLiveDownloadUrl(base.android_download_url);
+  return base;
+}
+
+async function fetchLiveReleases(db: D1Database) {
+  const fallback = {
+    latestTag: 'V2.0.0',
+    portalUrl: 'https://peruvianyazz-ux.github.io/maze-releases/',
+    githubReleasesUrl: 'https://github.com/peruvianyazz-ux/maze-releases/releases',
+    android: {
+      tag: 'V2.0.0',
+      name: 'maze.apk',
+      size: 11_800_000,
+      url: 'https://github.com/peruvianyazz-ux/maze-releases/releases/latest/download/maze.apk',
+      published_at: '2026-11-29T12:11:40Z',
+    },
+    windowsExe: {
+      tag: 'V2.0.0',
+      name: 'Maze-Setup.exe',
+      size: 0,
+      url: 'https://github.com/peruvianyazz-ux/maze-releases/releases/latest/download/Maze-Setup.exe',
+      published_at: '2026-11-29T12:11:40Z',
+    },
+    windowsZip: null as null | { tag: string; name: string; size: number; url: string; published_at: string },
+  };
+  const cached = await kvGet(db, 'releases_cache');
+  if (cached) {
+    try {
+      return JSON.parse(cached);
+    } catch {
+      // ignore
+    }
+  }
+  try {
+    const resp = await fetch('https://api.github.com/repos/peruvianyazz-ux/maze-releases/releases?per_page=10', {
+      headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Maze-Edge-Worker' },
+    });
+    if (!resp.ok) return fallback;
+    const list = (await resp.json()) as Array<{
+      tag_name?: string;
+      draft?: boolean;
+      prerelease?: boolean;
+      published_at?: string;
+      assets?: Array<{ name?: string; size?: number; browser_download_url?: string }>;
+    }>;
+    if (!Array.isArray(list) || list.length === 0) return fallback;
+    const published = list.filter((r) => !r.draft && !r.prerelease);
+    const source = published.length > 0 ? published : list;
+    let android = null as typeof fallback.android | null;
+    let windowsExe = null as typeof fallback.windowsExe | null;
+    let windowsZip = null as typeof fallback.windowsZip;
+    for (const rel of source) {
+      const tag = String(rel.tag_name || 'Latest');
+      const publishedAt = String(rel.published_at || '');
+      for (const asset of rel.assets || []) {
+        const name = String(asset.name || '');
+        const lower = name.toLowerCase();
+        const url = String(asset.browser_download_url || '');
+        const size = Number(asset.size || 0);
+        if (!url) continue;
+        if (!android && lower.endsWith('.apk')) android = { tag, name, size, url, published_at: publishedAt };
+        if (!windowsExe && lower.endsWith('.exe')) windowsExe = { tag, name, size, url, published_at: publishedAt };
+        if (!windowsZip && lower.endsWith('.zip') && lower.includes('win')) {
+          windowsZip = { tag, name, size, url, published_at: publishedAt };
+        }
+      }
+    }
+    const data = {
+      latestTag: String(source[0]?.tag_name || fallback.latestTag),
+      portalUrl: fallback.portalUrl,
+      githubReleasesUrl: fallback.githubReleasesUrl,
+      android: android || fallback.android,
+      windowsExe: windowsExe || fallback.windowsExe,
+      windowsZip,
+    };
+    await kvSet(db, 'releases_cache', JSON.stringify(data), 300);
+    return data;
+  } catch {
+    return fallback;
+  }
+}
+
+// ---------- Business & Vendor Listing Helpers ----------
+async function loadVendorState(db: D1Database, uid: string): Promise<VendorStateDoc> {
+  const row = await db.prepare('SELECT payload FROM vendor_states WHERE uid = ?').bind(uid).first<{ payload: string }>();
+  if (!row) {
+    return { skus: [], restocks: [], sales: [], pos_key_hash: null, pos_key_prefix: null, pos_last_sync: null, pos_events: [] };
+  }
+  try {
+    const doc = decodeZ<Partial<VendorStateDoc>>(row.payload) || {};
+    return {
+      skus: Array.isArray(doc.skus) ? doc.skus : [],
+      restocks: Array.isArray(doc.restocks) ? doc.restocks : [],
+      sales: Array.isArray(doc.sales) ? doc.sales : [],
+      pos_key_hash: doc.pos_key_hash || null,
+      pos_key_prefix: doc.pos_key_prefix || null,
+      pos_last_sync: doc.pos_last_sync || null,
+      pos_events: Array.isArray(doc.pos_events) ? doc.pos_events : [],
+    };
+  } catch {
+    return { skus: [], restocks: [], sales: [], pos_key_hash: null, pos_key_prefix: null, pos_last_sync: null, pos_events: [] };
+  }
+}
+
+async function saveVendorState(db: D1Database, uid: string, doc: VendorStateDoc): Promise<void> {
+  const trimmed: VendorStateDoc = {
+    ...doc,
+    skus: doc.skus.slice(0, MAX_VENDOR_SKUS),
+    restocks: doc.restocks.slice(0, MAX_VENDOR_LOGS),
+    sales: doc.sales.slice(0, MAX_VENDOR_LOGS),
+    pos_events: doc.pos_events.slice(0, MAX_POS_EVENTS),
+  };
+  await db
+    .prepare('INSERT OR REPLACE INTO vendor_states (uid, payload, updated) VALUES (?, ?, ?)')
+    .bind(uid, JSON.stringify(trimmed), nowUtcIso())
+    .run();
+}
+
+async function rebuildVendorListings(db: D1Database, user: DbUserRow, skus: VendorSku[]): Promise<number> {
+  await db.prepare('DELETE FROM vendor_listings WHERE vendor_uid = ?').bind(user.uid).run();
+  const profile = parseVendorProfile(user.vendor_profile);
+  const hasLocation = Boolean(profile && profile.county && profile.town && profile.exact_location);
+  if (hasLocation) {
+    const published = skus.filter((s) => s.published !== false);
+    for (const sku of published) {
+      await db
+        .prepare(
+          'INSERT OR REPLACE INTO vendor_listings (id, vendor_uid, vendor_username, shop_name, county, town, exact_location, contact_info, allow_message, product, brand, category, unit, price, units_remaining, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        )
+        .bind(
+          `${user.uid}:${sku.id}`,
+          user.uid,
+          user.username,
+          profile!.shop_name || user.username,
+          profile!.county,
+          profile!.town,
+          profile!.exact_location,
+          sku.contact_info || profile!.contact_info || null,
+          user.msg_visible ? 1 : 0,
+          sku.name,
+          sku.brand || null,
+          sku.category,
+          sku.unit,
+          sku.sell_price,
+          Math.max(0, sku.units_remaining),
+          sku.updated || nowUtcIso()
+        )
+        .run();
+    }
+  }
+  return kvBump(db, 'vendor:rev');
+}
+
+function mapAdRow(row: SponsoredAdRow): SponsoredAd {
   return {
-    token,
-    username: u.username,
-    uid: u.uid,
-    admin: Boolean(u.admin),
-    role: u.role || (u.admin ? 'admin' : 'consumer'),
-    email: u.email,
-    msg_visible: Boolean(u.msg_visible),
-    vendor_profile: profile,
+    id: row.id,
+    title: row.title,
+    description: row.description,
+    sponsor: row.sponsor,
+    link_url: row.link_url || '',
+    image_url: row.image_url || '',
+    active: Boolean(row.active),
+    owner_uid: row.owner_uid || undefined,
+    status:
+      row.status === 'pending' || row.status === 'active' || row.status === 'paused'
+        ? row.status
+        : row.active
+          ? 'active'
+          : 'paused',
+    updated: row.updated,
   };
 }
 
+// ---------- Messaging Helpers ----------
+function makePeerThreadId(uidA: string, uidB: string): string {
+  return uidA < uidB ? `peer:${uidA}:${uidB}` : `peer:${uidB}:${uidA}`;
+}
+
+function isIncomingMsg(kind: 'support' | 'peer', side: string, m: ChatMessage): boolean {
+  if (kind === 'peer') return m.from !== side && m.from !== 'system';
+  return side === 'admin' ? m.from === 'user' || m.from === 'system' : m.from === 'admin';
+}
+
+async function resolveTargetThread(
+  db: D1Database,
+  user: DbUserRow,
+  threadArg?: string | null
+): Promise<{
+  kind: 'support' | 'peer';
+  threadId: string;
+  peerName: string;
+  otherUid: string | null;
+  side: string;
+}> {
+  const cleanArg = String(threadArg || '').trim();
+  if (cleanArg.startsWith('peer:')) {
+    const parts = cleanArg.split(':');
+    if (parts.length !== 3) throw new EdgeApiError(400, 'Invalid peer conversation');
+    const [, u1, u2] = parts;
+    if (user.uid !== u1 && user.uid !== u2) throw new EdgeApiError(403, 'Not allowed');
+    const otherUid = user.uid === u1 ? u2 : u1;
+    const other = await db
+      .prepare('SELECT uid, username, msg_visible, pending FROM users WHERE uid = ? AND pending = 0')
+      .bind(otherUid)
+      .first<{ uid: string; username: string; msg_visible: number }>();
+    if (!other) throw new EdgeApiError(404, 'User not found');
+    const canonicalId = makePeerThreadId(u1, u2);
+    if (!other.msg_visible) {
+      const existing = await db
+        .prepare('SELECT thread_id FROM chat_threads WHERE thread_id = ?')
+        .bind(canonicalId)
+        .first();
+      if (!existing) {
+        throw new EdgeApiError(403, 'This user is not accepting direct message requests');
+      }
+    }
+    return {
+      kind: 'peer',
+      threadId: canonicalId,
+      peerName: other.username,
+      otherUid,
+      side: user.uid,
+    };
+  }
+
+  if (user.admin) {
+    if (!cleanArg) throw new EdgeApiError(404, 'Conversation not found');
+    const target = await db
+      .prepare('SELECT uid, username FROM users WHERE uid = ? AND admin = 0 AND pending = 0')
+      .bind(cleanArg)
+      .first<{ uid: string; username: string }>();
+    if (!target) throw new EdgeApiError(404, 'Conversation not found');
+    return {
+      kind: 'support',
+      threadId: target.uid,
+      peerName: target.username,
+      otherUid: target.uid,
+      side: 'admin',
+    };
+  }
+
+  if (cleanArg && cleanArg !== user.uid) throw new EdgeApiError(403, 'Not allowed');
+  return {
+    kind: 'support',
+    threadId: user.uid,
+    peerName: 'Maze Support',
+    otherUid: null,
+    side: 'user',
+  };
+}
+
+async function addSystemMessageEdge(db: D1Database, uid: string, body: string): Promise<void> {
+  const row = await db
+    .prepare('SELECT messages, participants FROM chat_threads WHERE thread_id = ?')
+    .bind(uid)
+    .first<{ messages: string; participants: string }>();
+  const messages: ChatMessage[] = row ? JSON.parse(row.messages) : [];
+  const stamp = nowUtcIso();
+  messages.push({
+    id: `sys${Date.now().toString(36)}${messages.length}`,
+    thread_id: uid,
+    from: 'system',
+    body: body.slice(0, MAX_MSG_BODY),
+    created: stamp,
+    received: stamp,
+    delivered: null,
+    read: null,
+  });
+  const trimmed = messages.slice(-MAX_MSG_THREAD);
+  await db
+    .prepare('INSERT OR REPLACE INTO chat_threads (thread_id, kind, participants, messages, updated) VALUES (?, ?, ?, ?, ?)')
+    .bind(uid, 'support', row?.participants || JSON.stringify([uid]), JSON.stringify(trimmed), stamp)
+    .run();
+  await kvBump(db, `msgmark:${uid}`);
+  await kvBump(db, 'msgmark:global');
+}
+
+// ---------- Sync Change Validation ----------
+function validateSyncChange(change: unknown): SyncChange {
+  if (!change || typeof change !== 'object' || Array.isArray(change)) {
+    throw new EdgeApiError(400, 'Invalid change');
+  }
+  const rec = change as Record<string, unknown>;
+  const keys = Object.keys(rec);
+  if (keys.length !== 4 || !('kind' in rec && 'key' in rec && 'base' in rec && 'new' in rec)) {
+    throw new EdgeApiError(400, 'Invalid change');
+  }
+  const kind = rec.kind;
+  const key = rec.key;
+  const nextVal = rec.new;
+  if (typeof kind !== 'string' || !VALID_KINDS.has(kind) || typeof key !== 'string') {
+    throw new EdgeApiError(400, 'Invalid change');
+  }
+  if (nextVal !== null && nextVal !== undefined) {
+    if (kind in LISTS) {
+      const idField = LISTS[kind as keyof typeof LISTS];
+      if (!nextVal || typeof nextVal !== 'object' || Array.isArray(nextVal)) {
+        throw new EdgeApiError(400, 'Invalid change');
+      }
+      const val = (nextVal as Record<string, unknown>)[idField];
+      if (typeof val !== 'string' || (kind === 'products' ? val.toLowerCase() : val) !== key) {
+        throw new EdgeApiError(400, 'Invalid change');
+      }
+    } else if (kind === 'habits' || kind === 'custom_categories' || kind === 'custom_cadences') {
+      if (nextVal !== key) throw new EdgeApiError(400, 'Invalid change');
+    } else if (kind === 'habit_day') {
+      const parts = key.split(SEP);
+      if (nextVal !== true || parts.length !== 3 || !/^\d+$/.test(parts[2])) {
+        throw new EdgeApiError(400, 'Invalid change');
+      }
+    } else {
+      const parts = key.split(SEP);
+      if (parts.length !== 2 || parts[1] === 'habit_days') {
+        throw new EdgeApiError(400, 'Invalid change');
+      }
+    }
+  }
+  return {
+    kind: kind as SyncChange['kind'],
+    key,
+    base: rec.base,
+    new: rec.new,
+  };
+}
+
+// ---------- Main Edge Router ----------
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -217,22 +1081,33 @@ export default {
     }
 
     try {
+      // ---------- Health & Public Info ----------
       if (pathname === '/api/ping' && request.method === 'GET') {
         return json({ ok: true, edge: 'cloudflare-d1' });
       }
 
       if (pathname === '/api/policies' && request.method === 'GET') {
-        const row = await env.DB.prepare('SELECT v FROM kv_store WHERE k = ?')
-          .bind('policies')
-          .first<{ v: string }>();
-        const policies: Policies = row ? { ...defaultPolicies(), ...JSON.parse(row.v) } : defaultPolicies();
-        return json({ policies });
+        return json({ policies: await getPolicies(env.DB) });
+      }
+
+      if (pathname === '/api/releases' && request.method === 'GET') {
+        return json(await fetchLiveReleases(env.DB));
       }
 
       if (pathname === '/api/session' && request.method === 'GET') {
-        const auth = await sessionUser(request, env);
-        if (!auth) return json({ error: 'Not signed in' }, 401);
-        return json(formatSessionReply(auth.user, auth.token));
+        const { token } = extractToken(request);
+        if (!token) return json({ error: 'Not signed in' }, 401);
+        const digest = await sha256Hex(token);
+        const nowSec = Math.floor(Date.now() / 1000);
+        const user = await env.DB.prepare(
+          'SELECT u.* FROM sessions s JOIN users u ON s.uid = u.uid WHERE s.digest = ? AND s.expires > ? AND u.pending = 0 AND u.approved = 1'
+        )
+          .bind(digest, nowSec)
+          .first<DbUserRow>();
+        if (!user) {
+          return json({ error: 'Please sign in again' }, 401, { 'Set-Cookie': clearCookieHeader(request) });
+        }
+        return json(formatSessionReply(user, token));
       }
 
       const body =
@@ -240,194 +1115,1514 @@ export default {
           ? ((await request.json().catch(() => ({}))) as Record<string, unknown>)
           : {};
 
+      // ---------- Auth, Recovery & Account Security ----------
       if (pathname === '/api/sign-in' && request.method === 'POST') {
         const username = String(body.username || '').trim();
         const password = String(body.password || '');
-        const user = await env.DB.prepare('SELECT * FROM users WHERE username = ?')
-          .bind(username)
-          .first<DbUserRow>();
-        if (!user) return json({ error: 'Wrong username or password.' }, 401);
-        const h = await hashPasswordWeb(password, user.salt, user.iterations || 100_000);
-        if (h !== user.hash) return json({ error: 'Wrong username or password.' }, 401);
-        if (user.pending) return json({ error: 'Verify your email to finish creating your account.', code: 'unverified' }, 403);
-
-        const token = randomHex(24);
-        const digest = await sha256Hex(token);
-        const nowSec = Math.floor(Date.now() / 1000);
-        const stamp = new Date().toISOString();
-        await env.DB.prepare(
-          'INSERT INTO sessions (digest, id, uid, expires, device_label, created, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?)'
-        )
-          .bind(digest, digest.slice(0, 12), user.uid, nowSec + TOKEN_DAYS * 86_400, 'Web / Edge Device', stamp, stamp)
-          .run();
-
-        return json(formatSessionReply(user, token), 200, {
-          'Set-Cookie': `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000`,
-        });
+        if (!username || username.length > MAX_USERNAME_LEN || !password || password.length > MAX_PASSWORD_LEN) {
+          return json({ error: 'Enter a username and password' }, 400);
+        }
+        const { userKey, ipKey } = await gateLoginLimit(request, env.DB, username);
+        const user = await verifyCredentials(env.DB, username, password, false);
+        if (!user) {
+          await kvCountFailure(env.DB, `rl:${userKey}`, WINDOW_SECONDS);
+          await kvCountFailure(env.DB, `rl:${ipKey}`, WINDOW_SECONDS);
+          return json({ error: 'Wrong username or password.' }, 401);
+        }
+        await env.DB.prepare('DELETE FROM kv_store WHERE k = ?').bind(`rl:${userKey}`).run();
+        if (mailerConfigured(env) && !user.email_verified) {
+          throw new EdgeApiError(403, 'Add and verify your email to continue.', 'email_required');
+        }
+        const token = await createSession(request, env.DB, user.uid);
+        const headers: Record<string, string> = {};
+        if (body.web_cookie !== false) {
+          headers['Set-Cookie'] = sessionCookieHeader(request, token, body.remember !== false);
+        }
+        return json(formatSessionReply(user, token), 200, headers);
       }
 
       if (pathname === '/api/signup' && request.method === 'POST') {
+        if (body.accepted_terms === false) {
+          return json({ error: 'Please accept the Terms of Service and Privacy Policy' }, 400);
+        }
+        const ipKey = `s:${(await sha256Hex(clientIp(request))).slice(0, 32)}`;
+        const wait = await checkRateLimit(env.DB, [[ipKey, SIGNUP_IP_LIMIT]]);
+        if (wait > 0) {
+          throw new EdgeApiError(
+            429,
+            `Too many sign-up attempts. Try again in about ${Math.floor(wait / 60) + 1} min.`,
+            undefined,
+            wait
+          );
+        }
+        await kvCountFailure(env.DB, `rl:${ipKey}`, WINDOW_SECONDS);
+
         const username = String(body.username || '').trim();
-        const email = String(body.email || '').trim().toLowerCase();
+        const email = normalizeEmail(body.email);
         const password = String(body.password || '');
         const role = body.role === 'vendor' ? 'vendor' : 'consumer';
-        if (username.length < 2 || password.length < 8 || !email.includes('@')) {
-          return json({ error: 'Enter valid username, email, and password (min 8 chars)' }, 400);
+        if (!USERNAME_RE.test(username)) {
+          return json({ error: 'Username: 2-30 letters, numbers, spaces, _ . -' }, 400);
         }
-        const existing = await env.DB.prepare('SELECT uid FROM users WHERE username = ? OR email = ?')
-          .bind(username, email)
+        if (password.length < MIN_PASSWORD_LEN || password.length > MAX_PASSWORD_LEN) {
+          return json({ error: `Password must be at least ${MIN_PASSWORD_LEN} characters` }, 400);
+        }
+        const vendorProfile = body.vendor_profile
+          ? normalizeVendorProfile(body.vendor_profile, role === 'vendor')
+          : null;
+        if (role === 'vendor' && !vendorProfile) {
+          return json({ error: 'County, town, and exact location are required for vendor accounts' }, 400);
+        }
+
+        const nowSec = Math.floor(Date.now() / 1000);
+        await env.DB.prepare('DELETE FROM users WHERE pending = 1 AND created_ts < ?')
+          .bind(nowSec - PENDING_SECONDS)
+          .run();
+
+        const existingUser = await env.DB.prepare('SELECT uid FROM users WHERE username = ?')
+          .bind(username)
           .first();
-        if (existing) return json({ error: 'Username or email already exists' }, 400);
+        if (existingUser) return json({ error: 'That username is already taken' }, 400);
+        const existingEmail = await env.DB.prepare(
+          'SELECT uid FROM users WHERE email = ? AND email_verified = 1'
+        )
+          .bind(email)
+          .first();
+        if (existingEmail) return json({ error: 'That email is already registered' }, 400);
 
         const countRow = await env.DB.prepare('SELECT COUNT(*) AS cnt FROM users').first<{ cnt: number }>();
         const isFirst = !countRow || countRow.cnt === 0;
         const uid = randomHex(10);
         const salt = randomHex(16);
-        const hash = await hashPasswordWeb(password, salt, 100_000);
-        const now = new Date().toISOString();
-        const nowSec = Math.floor(Date.now() / 1000);
-        const vProfile = body.vendor_profile ? JSON.stringify(body.vendor_profile) : null;
+        const hash = await hashPasswordWeb(password, salt, PBKDF2_ITERATIONS);
 
         await env.DB.prepare(
-          'INSERT INTO users (uid, username, salt, iterations, hash, admin, role, msg_visible, vendor_profile, approved, email, email_verified, pending, pending_email, created, created_ts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NULL, 0, 1, ?, ?, ?)'
+          'INSERT INTO users (uid, username, salt, iterations, hash, admin, role, msg_visible, vendor_profile, approved, email, email_verified, pending, pending_email, created, created_ts, previous_usernames) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NULL, 0, 1, ?, ?, ?, ?)'
         )
-          .bind(uid, username, salt, 100_000, hash, isFirst ? 1 : 0, isFirst ? 'admin' : role, role === 'vendor' ? 1 : 0, vProfile, email, now.slice(0, 10), nowSec)
+          .bind(
+            uid,
+            username,
+            salt,
+            PBKDF2_ITERATIONS,
+            hash,
+            isFirst ? 1 : 0,
+            isFirst ? 'admin' : role,
+            role === 'vendor' ? 1 : 0,
+            vendorProfile ? JSON.stringify(vendorProfile) : null,
+            email,
+            todayIso(env),
+            nowSec,
+            '[]'
+          )
           .run();
 
-        const code = String(Math.floor(100_000 + Math.random() * 900_000));
-        await env.DB.prepare('INSERT OR REPLACE INTO kv_store (k, v, expires_at) VALUES (?, ?, ?)')
-          .bind(`otp:${uid}`, await sha256Hex(`${uid}:${email}:${code}`), nowSec + 900)
-          .run();
-        await sendEmailEdge(env, email, 'Maze Verification Code', `Your Maze 6-digit verification code is: ${code}`);
-        return json({ pending: true, email, cooldown: RESEND_COOLDOWN });
+        await issueOtpCode(env, uid, username, email, 'verify');
+        return json({ pending: true, email: maskEmail(email), cooldown: RESEND_COOLDOWN });
+      }
+
+      if (pathname === '/api/set-email' && request.method === 'POST') {
+        const username = String(body.username || '').trim();
+        const password = String(body.password || '');
+        const { userKey, ipKey } = await gateLoginLimit(request, env.DB, username);
+        const user = await verifyCredentials(env.DB, username, password, true);
+        if (!user) {
+          await kvCountFailure(env.DB, `rl:${userKey}`, WINDOW_SECONDS);
+          await kvCountFailure(env.DB, `rl:${ipKey}`, WINDOW_SECONDS);
+          return json({ error: 'Wrong username or password.' }, 401);
+        }
+        await env.DB.prepare('DELETE FROM kv_store WHERE k = ?').bind(`rl:${userKey}`).run();
+        const email = normalizeEmail(body.email);
+        const taken = await env.DB.prepare(
+          'SELECT uid FROM users WHERE email = ? AND email_verified = 1 AND uid != ?'
+        )
+          .bind(email, user.uid)
+          .first();
+        if (taken) return json({ error: 'That email is already registered' }, 400);
+        await env.DB.prepare('UPDATE users SET pending_email = ? WHERE uid = ?').bind(email, user.uid).run();
+        await issueOtpCode(env, user.uid, user.username, email, 'verify');
+        return json({ pending: true, email: maskEmail(email), cooldown: RESEND_COOLDOWN });
+      }
+
+      if (pathname === '/api/resend-code' && request.method === 'POST') {
+        const username = String(body.username || '').trim();
+        const password = String(body.password || '');
+        const { userKey, ipKey } = await gateLoginLimit(request, env.DB, username);
+        const user = await verifyCredentials(env.DB, username, password, true);
+        if (!user) {
+          await kvCountFailure(env.DB, `rl:${userKey}`, WINDOW_SECONDS);
+          await kvCountFailure(env.DB, `rl:${ipKey}`, WINDOW_SECONDS);
+          return json({ error: 'Wrong username or password.' }, 401);
+        }
+        await env.DB.prepare('DELETE FROM kv_store WHERE k = ?').bind(`rl:${userKey}`).run();
+        if (!user.pending_email) return json({ error: 'There is no email waiting to be verified' }, 400);
+        await issueOtpCode(env, user.uid, user.username, user.pending_email, 'verify');
+        return json({ pending: true, email: maskEmail(user.pending_email), cooldown: RESEND_COOLDOWN });
       }
 
       if (pathname === '/api/verify-email' && request.method === 'POST') {
         const username = String(body.username || '').trim();
-        const code = String(body.code || '').replace(/\D+/g, '');
-        const user = await env.DB.prepare('SELECT * FROM users WHERE username = ?')
-          .bind(username)
-          .first<DbUserRow>();
-        if (!user || !user.pending_email) return json({ error: 'No pending verification' }, 400);
-        const otpRow = await env.DB.prepare('SELECT v FROM kv_store WHERE k = ?')
-          .bind(`otp:${user.uid}`)
-          .first<{ v: string }>();
-        if (!otpRow || otpRow.v !== (await sha256Hex(`${user.uid}:${user.pending_email}:${code}`))) {
-          return json({ error: 'Invalid or expired code' }, 400);
+        const password = String(body.password || '');
+        const code = String(body.code || '');
+        const { userKey, ipKey } = await gateLoginLimit(request, env.DB, username);
+        const user = await verifyCredentials(env.DB, username, password, true);
+        if (!user) {
+          await kvCountFailure(env.DB, `rl:${userKey}`, WINDOW_SECONDS);
+          await kvCountFailure(env.DB, `rl:${ipKey}`, WINDOW_SECONDS);
+          return json({ error: 'Wrong username or password.' }, 401);
         }
-        await env.DB.prepare('UPDATE users SET email = ?, email_verified = 1, pending = 0, pending_email = NULL WHERE uid = ?')
+        await env.DB.prepare('DELETE FROM kv_store WHERE k = ?').bind(`rl:${userKey}`).run();
+        if (!user.pending_email) return json({ error: 'There is no email waiting to be verified' }, 400);
+        await verifyOtpCode(env.DB, user.uid, user.pending_email, code, 'verify');
+
+        const taken = await env.DB.prepare(
+          'SELECT uid FROM users WHERE email = ? AND email_verified = 1 AND uid != ?'
+        )
+          .bind(user.pending_email, user.uid)
+          .first();
+        if (taken) return json({ error: 'That email is already registered' }, 400);
+
+        await env.DB.prepare(
+          'UPDATE users SET email = ?, email_verified = 1, pending = 0, pending_email = NULL WHERE uid = ?'
+        )
           .bind(user.pending_email, user.uid)
           .run();
-        await env.DB.prepare('DELETE FROM kv_store WHERE k = ?').bind(`otp:${user.uid}`).run();
 
-        const token = randomHex(24);
-        const digest = await sha256Hex(token);
-        const nowSec = Math.floor(Date.now() / 1000);
-        const stamp = new Date().toISOString();
-        await env.DB.prepare(
-          'INSERT INTO sessions (digest, id, uid, expires, device_label, created, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?)'
-        )
-          .bind(digest, digest.slice(0, 12), user.uid, nowSec + TOKEN_DAYS * 86_400, 'Web / Edge Device', stamp, stamp)
-          .run();
-        const refreshed = await env.DB.prepare('SELECT * FROM users WHERE uid = ?').bind(user.uid).first<DbUserRow>();
-        return json(formatSessionReply(refreshed || user, token));
+        const token = await createSession(request, env.DB, user.uid);
+        const refreshed = await env.DB.prepare('SELECT * FROM users WHERE uid = ?')
+          .bind(user.uid)
+          .first<DbUserRow>();
+        const headers: Record<string, string> = {};
+        if (body.web_cookie !== false) {
+          headers['Set-Cookie'] = sessionCookieHeader(request, token, body.remember !== false);
+        }
+        return json(formatSessionReply(refreshed || user, token), 200, headers);
       }
 
-      if (pathname === '/api/sync' && request.method === 'POST') {
-        const auth = await sessionUser(request, env);
-        if (!auth) return json({ error: 'Please sign in again' }, 401);
-        const changes = Array.isArray(body.changes) ? (body.changes as SyncChange[]) : [];
-        for (const ch of changes) {
-          if (!VALID_KINDS.has(ch.kind)) return json({ error: 'Invalid change kind' }, 400);
-          if (ch.kind in LISTS && ch.new && typeof ch.new === 'object') {
-            const idField = LISTS[ch.kind as keyof typeof LISTS];
-            const val = (ch.new as Record<string, unknown>)[idField];
-            if (typeof val !== 'string') return json({ error: 'Invalid record key' }, 400);
-          }
-          if (ch.kind === 'habit_day' && ch.new === true && ch.key.split(SEP).length !== 3) {
-            return json({ error: 'Invalid habit_day key' }, 400);
+      if (pathname === '/api/forgot-password/start' && request.method === 'POST') {
+        const ipKey = `rp:${(await sha256Hex(clientIp(request))).slice(0, 32)}`;
+        const wait = await checkRateLimit(env.DB, [[ipKey, SIGNUP_IP_LIMIT]]);
+        if (wait > 0) {
+          throw new EdgeApiError(
+            429,
+            `Too many reset attempts. Try again in about ${Math.floor(wait / 60) + 1} min.`,
+            undefined,
+            wait
+          );
+        }
+        await kvCountFailure(env.DB, `rl:${ipKey}`, WINDOW_SECONDS);
+        const identifier = String(body.identifier || '').trim();
+        if (!identifier) return json({ error: 'Enter your username or verified email address' }, 400);
+
+        const user = await env.DB.prepare(
+          'SELECT * FROM users WHERE (username = ? OR (email = ? AND email_verified = 1)) AND pending = 0'
+        )
+          .bind(identifier, identifier.toLowerCase())
+          .first<DbUserRow>();
+        if (!user || !user.email_verified || !user.email) {
+          return json(
+            { error: 'No verified email is linked to that account. Contact support if you need help.' },
+            400
+          );
+        }
+        await issueOtpCode(env, user.uid, user.username, user.email, 'reset');
+        return json({ sent: true, username: user.username, email: maskEmail(user.email), cooldown: RESEND_COOLDOWN });
+      }
+
+      if (pathname === '/api/forgot-password/confirm' && request.method === 'POST') {
+        const identifier = String(body.identifier || '').trim();
+        const code = String(body.code || '');
+        const newPassword = String(body.new_password || '');
+        if (newPassword.length < MIN_PASSWORD_LEN || newPassword.length > MAX_PASSWORD_LEN) {
+          return json({ error: `Password must be at least ${MIN_PASSWORD_LEN} characters` }, 400);
+        }
+        const user = await env.DB.prepare(
+          'SELECT * FROM users WHERE (username = ? OR (email = ? AND email_verified = 1)) AND pending = 0'
+        )
+          .bind(identifier, identifier.toLowerCase())
+          .first<DbUserRow>();
+        if (!user || !user.email_verified || !user.email) {
+          return json({ error: 'Account or verified email not found' }, 400);
+        }
+        await verifyOtpCode(env.DB, user.uid, user.email, code, 'reset');
+        const salt = randomHex(16);
+        const hash = await hashPasswordWeb(newPassword, salt, PBKDF2_ITERATIONS);
+        await env.DB.prepare('UPDATE users SET salt = ?, iterations = ?, hash = ? WHERE uid = ?')
+          .bind(salt, PBKDF2_ITERATIONS, hash, user.uid)
+          .run();
+        await env.DB.prepare('DELETE FROM sessions WHERE uid = ?').bind(user.uid).run();
+        return json({ ok: true, username: user.username });
+      }
+
+      if (pathname === '/api/change-password' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        const currentPassword = String(body.current_password || '');
+        const newPassword = String(body.new_password || '');
+        const verified = await verifyCredentials(env.DB, user.username, currentPassword, true);
+        if (!verified) return json({ error: 'Current password is incorrect' }, 401);
+        if (newPassword.length < MIN_PASSWORD_LEN || newPassword.length > MAX_PASSWORD_LEN) {
+          return json({ error: `Password must be at least ${MIN_PASSWORD_LEN} characters` }, 400);
+        }
+        const salt = randomHex(16);
+        const hash = await hashPasswordWeb(newPassword, salt, PBKDF2_ITERATIONS);
+        await env.DB.prepare('UPDATE users SET salt = ?, iterations = ?, hash = ? WHERE uid = ?')
+          .bind(salt, PBKDF2_ITERATIONS, hash, user.uid)
+          .run();
+        await env.DB.prepare('DELETE FROM sessions WHERE uid = ?').bind(user.uid).run();
+        const newToken = await createSession(request, env.DB, user.uid);
+        const headers: Record<string, string> = {};
+        if (parseCookies(request)[SESSION_COOKIE] || body.web_cookie) {
+          headers['Set-Cookie'] = sessionCookieHeader(request, newToken, true);
+        }
+        return json({ ok: true, token: newToken }, 200, headers);
+      }
+
+      if (pathname === '/api/username' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        const nextName = String(body.new_username || '').trim();
+        if (!USERNAME_RE.test(nextName)) {
+          return json({ error: 'Username: 2-30 letters, numbers, spaces, _ . -' }, 400);
+        }
+        if (nextName === user.username) {
+          return json({ error: 'That is already your username' }, 400);
+        }
+        const conflict = await env.DB.prepare('SELECT uid FROM users WHERE username = ? AND uid != ?')
+          .bind(nextName, user.uid)
+          .first();
+        if (conflict) return json({ error: 'That username is already taken' }, 400);
+
+        let prevList: string[] = [];
+        try {
+          prevList = JSON.parse(user.previous_usernames || '[]');
+        } catch {
+          prevList = [];
+        }
+        prevList = [...prevList, user.username].slice(-10);
+        await env.DB.prepare('UPDATE users SET username = ?, previous_usernames = ? WHERE uid = ?')
+          .bind(nextName, JSON.stringify(prevList), user.uid)
+          .run();
+        await env.DB.prepare('UPDATE vendor_listings SET vendor_username = ? WHERE vendor_uid = ?')
+          .bind(nextName, user.uid)
+          .run();
+        return json({ username: nextName });
+      }
+
+      if (pathname === '/api/profile/settings' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        let nextVisible = Boolean(user.msg_visible);
+        let nextRole = user.role || (user.admin ? 'admin' : 'consumer');
+        let nextProfile = parseVendorProfile(user.vendor_profile);
+
+        if (typeof body.msg_visible === 'boolean') nextVisible = body.msg_visible;
+        if (body.enable_vendor && nextRole === 'consumer' && !user.admin) {
+          nextRole = 'vendor';
+          if (body.msg_visible === undefined) nextVisible = true;
+        }
+        if ('vendor_profile' in body) {
+          nextProfile = normalizeVendorProfile(
+            body.vendor_profile,
+            Boolean(body.enable_vendor || nextRole === 'vendor')
+          );
+        }
+
+        await env.DB.prepare(
+          'UPDATE users SET msg_visible = ?, role = ?, vendor_profile = ? WHERE uid = ?'
+        )
+          .bind(
+            nextVisible ? 1 : 0,
+            nextRole,
+            nextProfile ? JSON.stringify(nextProfile) : null,
+            user.uid
+          )
+          .run();
+
+        const refreshed = await env.DB.prepare('SELECT * FROM users WHERE uid = ?')
+          .bind(user.uid)
+          .first<DbUserRow>();
+        if (refreshed && refreshed.vendor_profile) {
+          const vState = await loadVendorState(env.DB, refreshed.uid);
+          await rebuildVendorListings(env.DB, refreshed, vState.skus);
+        }
+
+        return json({
+          msg_visible: nextVisible,
+          role: nextRole,
+          vendor_profile: nextProfile,
+        });
+      }
+
+      if (pathname === '/api/sessions' && request.method === 'GET') {
+        const { user, token } = await requireSession(request, env);
+        const currentDigest = await sha256Hex(token);
+        const nowSec = Math.floor(Date.now() / 1000);
+        const rows = await env.DB.prepare(
+          'SELECT digest, id, device_label, created, last_seen FROM sessions WHERE uid = ? AND expires > ? ORDER BY created DESC'
+        )
+          .bind(user.uid, nowSec)
+          .all<{ digest: string; id: string; device_label: string; created: string; last_seen: string }>();
+
+        const sessions: ActiveSessionInfo[] = rows.results.map((r) => ({
+          id: r.id || r.digest.slice(0, 12),
+          device_label: r.device_label || 'Maze Device',
+          created: r.created || '',
+          last_seen: r.last_seen || r.created || '',
+          current: r.digest === currentDigest,
+        }));
+        sessions.sort((a, b) => (a.current === b.current ? b.created.localeCompare(a.created) : a.current ? -1 : 1));
+        return json({ sessions });
+      }
+
+      if (pathname === '/api/sessions/revoke' && request.method === 'POST') {
+        const { user, token } = await requireSession(request, env, body);
+        const cleanId = String(body.id || '').trim();
+        if (!cleanId) return json({ error: 'Missing session id' }, 400);
+        const currentDigest = await sha256Hex(token);
+        const target = await env.DB.prepare('SELECT digest FROM sessions WHERE uid = ? AND id = ?')
+          .bind(user.uid, cleanId)
+          .first<{ digest: string }>();
+        if (!target) return json({ error: 'Session not found' }, 404);
+        if (target.digest === currentDigest) {
+          return json({ error: 'Use Sign Out to end your current session' }, 400);
+        }
+        await env.DB.prepare('DELETE FROM sessions WHERE digest = ? AND uid = ?').bind(target.digest, user.uid).run();
+        const nowSec = Math.floor(Date.now() / 1000);
+        const rows = await env.DB.prepare(
+          'SELECT digest, id, device_label, created, last_seen FROM sessions WHERE uid = ? AND expires > ? ORDER BY created DESC'
+        )
+          .bind(user.uid, nowSec)
+          .all<{ digest: string; id: string; device_label: string; created: string; last_seen: string }>();
+        const sessions: ActiveSessionInfo[] = rows.results.map((r) => ({
+          id: r.id || r.digest.slice(0, 12),
+          device_label: r.device_label || 'Maze Device',
+          created: r.created || '',
+          last_seen: r.last_seen || r.created || '',
+          current: r.digest === currentDigest,
+        }));
+        return json({ ok: true, sessions });
+      }
+
+      if (pathname === '/api/account/delete' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        const password = String(body.password || '');
+        if (!password) {
+          return json({ error: 'Enter your current password to confirm account deletion' }, 400);
+        }
+        const verified = await verifyCredentials(env.DB, user.username, password, true);
+        if (!verified) return json({ error: 'Wrong username or password.' }, 401);
+        if (user.admin) {
+          const others = await env.DB.prepare('SELECT uid FROM users WHERE uid != ? AND pending = 0 LIMIT 1')
+            .bind(user.uid)
+            .first();
+          if (others) {
+            return json({ error: 'Remove other accounts before deleting the admin account' }, 400);
           }
         }
+        await env.DB.prepare('DELETE FROM sessions WHERE uid = ?').bind(user.uid).run();
+        await env.DB.prepare('DELETE FROM household_ledgers WHERE uid = ?').bind(user.uid).run();
+        await env.DB.prepare('DELETE FROM vendor_states WHERE uid = ?').bind(user.uid).run();
+        await env.DB.prepare('DELETE FROM vendor_listings WHERE vendor_uid = ?').bind(user.uid).run();
+        await env.DB.prepare('DELETE FROM pos_keys WHERE uid = ?').bind(user.uid).run();
+        await env.DB.prepare('DELETE FROM pos_sync_events WHERE uid = ?').bind(user.uid).run();
+        await env.DB.prepare('DELETE FROM chat_threads WHERE thread_id = ?').bind(user.uid).run();
+        await env.DB.prepare('DELETE FROM kv_store WHERE k = ?').bind(`msgmark:${user.uid}`).run();
+        await env.DB.prepare('DELETE FROM users WHERE uid = ?').bind(user.uid).run();
+        await kvBump(env.DB, 'vendor:rev');
+        return json({ ok: true }, 200, { 'Set-Cookie': clearCookieHeader(request) });
+      }
+
+      if (pathname === '/api/sign-out' && request.method === 'POST') {
+        const { token, viaCookie } = extractToken(request);
+        assertCsrfIfCookie(request, viaCookie);
+        if (token) {
+          const digest = await sha256Hex(token);
+          await env.DB.prepare('DELETE FROM sessions WHERE digest = ?').bind(digest).run();
+        }
+        return json({ ok: true }, 200, { 'Set-Cookie': clearCookieHeader(request) });
+      }
+
+      // ---------- Offline-First Household Sync ----------
+      if (pathname === '/api/sync' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        let rawChanges: unknown;
+        if (typeof body.changes_z === 'string') {
+          rawChanges = decodeZ(body.changes_z);
+        } else if ('changes' in body) {
+          rawChanges = body.changes;
+        } else {
+          return json({ error: 'Missing list of changes' }, 400);
+        }
+        if (!Array.isArray(rawChanges) || rawChanges.length > MAX_CHANGES) {
+          return json({ error: 'Invalid list of changes' }, 400);
+        }
+
         const row = await env.DB.prepare('SELECT payload, rev FROM household_ledgers WHERE uid = ?')
-          .bind(auth.user.uid)
+          .bind(user.uid)
           .first<{ payload: string; rev: number }>();
+        const currentRev = row?.rev ?? 0;
+        const policies = await getPolicies(env.DB);
+        const compressed = Boolean(body.compressed);
+
+        const clientRev = body.rev;
+        const clientPolTs = body.policies_updated;
+        if (rawChanges.length === 0 && typeof clientRev === 'number' && Number.isInteger(clientRev) && clientRev === currentRev) {
+          const reply: Record<string, unknown> = { changed: false, rev: currentRev };
+          if (clientPolTs !== undefined && clientPolTs !== null && policies.updated !== clientPolTs) {
+            if (compressed) reply.policies_z = encodeZ(policies);
+            else reply.policies = policies;
+          }
+          return json(reply);
+        }
+
+        const validated = rawChanges.map(validateSyncChange);
         const hydrated: HouseholdData = row
-          ? withStaticProducts(JSON.parse(row.payload))
+          ? withStaticProducts(decodeZ<Partial<HouseholdData>>(row.payload))
           : emptyHouseholdData();
-        const { data: merged, conflicts } = applyChanges(hydrated, changes);
-        const nextRev = (row?.rev || 0) + 1;
+
+        const { data: merged, conflicts } = applyChanges(hydrated, validated);
+        const compact = stripStaticProducts(merged);
+        const nextRev = currentRev + 1;
         await env.DB.prepare(
           'INSERT OR REPLACE INTO household_ledgers (uid, payload, rev, updated) VALUES (?, ?, ?, ?)'
         )
-          .bind(auth.user.uid, JSON.stringify(stripStaticProducts(merged)), nextRev, new Date().toISOString())
+          .bind(user.uid, encodeZ(compact), nextRev, nowUtcIso())
           .run();
-        return json({ changed: true, rev: nextRev, data: merged, policies: defaultPolicies(), conflicts });
+
+        if (compressed) {
+          return json({
+            changed: true,
+            rev: nextRev,
+            data_z: encodeZ(compact),
+            policies_z: encodeZ(policies),
+            conflicts,
+          });
+        }
+        return json({ changed: true, rev: nextRev, data: merged, policies, conflicts });
       }
 
-      if (pathname === '/api/admin/accounts' && request.method === 'POST') {
-        const auth = await sessionUser(request, env);
-        if (!auth || !auth.user.admin) return json({ error: 'Not allowed' }, 403);
-        // Strictly select ONLY non-sensitive identity fields (usernames & emails)
+      // ---------- Community Market Prices & Vendor Marketplace ----------
+      async function buildMarketFeed(user: DbUserRow, clientRev: number | null, compressed: boolean) {
+        const revRaw = await kvGet(env.DB, 'market:rev');
+        const rev = revRaw ? Number.parseInt(revRaw, 10) || 1 : 1;
+        if (clientRev !== null && clientRev === rev && rev > 0) {
+          return { changed: false as const, rev };
+        }
+        const priceRows = await env.DB.prepare('SELECT * FROM market_prices ORDER BY date DESC, rowid DESC LIMIT ?')
+          .bind(MARKET_MAX_ENTRIES)
+          .all<MarketPriceRow>();
+        const visRows = await env.DB.prepare('SELECT uid, msg_visible FROM users WHERE pending = 0')
+          .all<{ uid: string; msg_visible: number }>();
+        const visibleByUid = new Map(visRows.results.map((r) => [r.uid, Boolean(r.msg_visible)]));
+
+        const prices: MarketPriceEntry[] = priceRows.results.map((r) => {
+          const isAnon = Boolean(r.anonymous || r.display_name === 'Anonymous');
+          const isMine = r.owner_uid
+            ? r.owner_uid === user.uid
+            : !isAnon && r.display_name.toLowerCase() === user.username.toLowerCase();
+          const allowMsg = !isAnon && !isMine && r.owner_uid ? Boolean(visibleByUid.get(r.owner_uid)) : false;
+          return {
+            id: r.id,
+            product: r.product,
+            brand: r.brand || '',
+            qty: r.qty,
+            unit: r.unit,
+            store: r.store,
+            price: r.price,
+            display_name: r.display_name,
+            date: r.date,
+            anonymous: isAnon,
+            is_mine: isMine,
+            owner_uid: !isAnon ? r.owner_uid || undefined : undefined,
+            allow_message: allowMsg,
+            entry_type: r.entry_type === 'subscription' ? 'subscription' : 'purchase',
+          };
+        });
+
+        const adRows = await env.DB.prepare('SELECT * FROM sponsored_ads WHERE active = 1 ORDER BY updated DESC LIMIT ?')
+          .bind(MAX_ADS)
+          .all<SponsoredAdRow>();
+        const ads = adRows.results.map(mapAdRow);
+
+        if (compressed) {
+          return {
+            changed: true,
+            rev,
+            prices_z: encodeZ({ entries: prices }),
+            ads_z: encodeZ({ ads }),
+          };
+        }
+        return { changed: true, rev, prices, ads };
+      }
+
+      if (pathname === '/api/market/prices' && request.method === 'GET') {
+        const { user } = await requireSession(request, env);
+        const revQ = url.searchParams.get('rev');
+        const clientRev = revQ && /^\d+$/.test(revQ) ? Number.parseInt(revQ, 10) : null;
+        const compressed = url.searchParams.get('compressed') === '1' || url.searchParams.get('compressed') === 'true';
+        return json(await buildMarketFeed(user, clientRev, compressed));
+      }
+
+      async function handleDeleteMarketPrice(user: DbUserRow, targetId: string, reason?: string) {
+        const cleanId = String(targetId || '').trim();
+        if (!cleanId) return json({ error: 'Missing price id' }, 400);
+        const found = await env.DB.prepare('SELECT * FROM market_prices WHERE id = ?')
+          .bind(cleanId)
+          .first<MarketPriceRow>();
+        if (!found) return json({ error: 'Market price entry not found' }, 404);
+        const canDelete =
+          Boolean(user.admin) ||
+          (found.owner_uid ? found.owner_uid === user.uid : !found.anonymous && found.display_name.toLowerCase() === user.username.toLowerCase());
+        if (!canDelete) {
+          return json({ error: 'You can only remove market prices you shared.' }, 403);
+        }
+        await env.DB.prepare('DELETE FROM market_prices WHERE id = ?').bind(cleanId).run();
+        const rev = await kvBump(env.DB, 'market:rev');
+        if (user.admin) {
+          let targetUid = found.owner_uid || '';
+          if (!targetUid && !found.anonymous && found.display_name) {
+            const owner = await env.DB.prepare('SELECT uid FROM users WHERE username = ?')
+              .bind(found.display_name)
+              .first<{ uid: string }>();
+            if (owner) targetUid = owner.uid;
+          }
+          if (targetUid && targetUid !== user.uid) {
+            const cleanReason = String(reason || '').trim().slice(0, 300) || 'Violated community price guidelines';
+            const brandTxt = found.brand ? ` (${found.brand})` : '';
+            await addSystemMessageEdge(
+              env.DB,
+              targetUid,
+              `Moderation notice: Your shared market price for "${found.product}${brandTxt}" at ${found.store} was removed by Admin. Reason: ${cleanReason}.`
+            );
+          }
+        }
+        return json({ ok: true, deleted: cleanId, rev });
+      }
+
+      if (pathname === '/api/market/prices' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        if (body.action === 'delete') {
+          return handleDeleteMarketPrice(user, String(body.id || ''), typeof body.reason === 'string' ? body.reason : undefined);
+        }
+        if (body.action === 'fetch' || (!('product' in body) && 'rev' in body)) {
+          const clientRev = typeof body.rev === 'number' && Number.isInteger(body.rev) ? body.rev : null;
+          return json(await buildMarketFeed(user, clientRev, Boolean(body.compressed)));
+        }
+        const entry = normalizeMarketEntry(body, user.username, randomHex(5), todayIso(env), user.uid);
+        await env.DB.prepare(
+          'INSERT INTO market_prices (id, owner_uid, product, brand, qty, unit, store, price, display_name, date, anonymous, entry_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        )
+          .bind(
+            entry.id,
+            user.uid,
+            entry.product,
+            entry.brand || '',
+            entry.qty,
+            entry.unit,
+            entry.store,
+            entry.price,
+            entry.display_name,
+            entry.date,
+            entry.anonymous ? 1 : 0,
+            entry.entry_type || 'purchase'
+          )
+          .run();
+        const rev = await kvBump(env.DB, 'market:rev');
+        return json({
+          ok: true,
+          entry: {
+            ...entry,
+            is_mine: true,
+            owner_uid: entry.anonymous ? undefined : user.uid,
+            allow_message: false,
+          },
+          rev,
+        });
+      }
+
+      if (pathname === '/api/market/prices/delete' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        return handleDeleteMarketPrice(user, String(body.id || ''), typeof body.reason === 'string' ? body.reason : undefined);
+      }
+
+      if (pathname.startsWith('/api/market/prices/') && request.method === 'DELETE') {
+        const { user } = await requireSession(request, env, body);
+        const priceId = decodeURIComponent(pathname.slice('/api/market/prices/'.length));
+        return handleDeleteMarketPrice(user, priceId, typeof body.reason === 'string' ? body.reason : undefined);
+      }
+
+      if (pathname === '/api/market/vendors' && request.method === 'GET') {
+        await requireSession(request, env);
+        const revQ = url.searchParams.get('rev');
+        const clientRev = revQ && /^\d+$/.test(revQ) ? Number.parseInt(revQ, 10) : null;
+        const compressed = url.searchParams.get('compressed') === '1' || url.searchParams.get('compressed') === 'true';
+        const revRaw = await kvGet(env.DB, 'vendor:rev');
+        const rev = revRaw ? Number.parseInt(revRaw, 10) || 1 : 1;
+        if (clientRev !== null && clientRev === rev && rev > 0) {
+          return json({ changed: false, rev });
+        }
+        const rows = await env.DB.prepare('SELECT * FROM vendor_listings ORDER BY updated DESC LIMIT 1500')
+          .all<VendorListingRow>();
+        const listings: VendorListing[] = rows.results.map((r) => ({
+          id: r.id,
+          vendor_uid: r.vendor_uid,
+          vendor_username: r.vendor_username,
+          shop_name: r.shop_name,
+          county: r.county,
+          town: r.town,
+          exact_location: r.exact_location,
+          contact_info: r.contact_info || undefined,
+          allow_message: Boolean(r.allow_message),
+          product: r.product,
+          brand: r.brand || undefined,
+          category: r.category,
+          unit: r.unit,
+          price: r.price,
+          units_remaining: r.units_remaining,
+          updated: r.updated,
+        }));
+        if (compressed) {
+          return json({ changed: true, rev, vendors_z: encodeZ({ listings }) });
+        }
+        return json({ changed: true, rev, listings });
+      }
+
+      // ---------- Maze Business & POS Endpoints ----------
+      if (pathname === '/api/business/state' && request.method === 'GET') {
+        const { user } = await requireSession(request, env);
+        const state = await loadVendorState(env.DB, user.uid);
+        const adRows = await env.DB.prepare('SELECT * FROM sponsored_ads WHERE owner_uid = ? ORDER BY updated DESC')
+          .bind(user.uid)
+          .all<SponsoredAdRow>();
+        const pos: PosConnectorStatus = {
+          configured: Boolean(state.pos_key_hash),
+          key_prefix: state.pos_key_prefix || null,
+          last_sync: state.pos_last_sync || null,
+          events: state.pos_events,
+        };
+        return json({
+          profile: parseVendorProfile(user.vendor_profile),
+          msg_visible: Boolean(user.msg_visible),
+          skus: state.skus,
+          restocks: state.restocks,
+          sales: state.sales,
+          ads: adRows.results.map(mapAdRow),
+          pos,
+        });
+      }
+
+      if (pathname === '/api/business/skus/bulk' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        const state = await loadVendorState(env.DB, user.uid);
+        const deleteIds = new Set<string>(
+          Array.isArray(body.delete_ids) ? body.delete_ids.map((id) => String(id || '').trim()).filter(Boolean) : []
+        );
+        if (deleteIds.size > 0) {
+          state.skus = state.skus.filter((s) => !deleteIds.has(s.id));
+        }
+        const rows = Array.isArray(body.upserts) ? body.upserts : [];
+        const stamp = nowUtcIso();
+        for (const raw of rows) {
+          if (!raw || typeof raw !== 'object') continue;
+          const r = raw as Record<string, unknown>;
+          const name = String(r.name ?? '').trim().slice(0, 100);
+          if (!name) continue;
+          const id = String(r.id || '').trim() || randomHex(5);
+          const skuCode =
+            String(r.sku_code || '').trim().slice(0, 40) ||
+            name.replace(/[^A-Za-z0-9]+/g, '-').toUpperCase().slice(0, 16);
+          const cost = Number(r.cost_price ?? 0);
+          const sell = Number(r.sell_price ?? 0);
+          const units = Number(r.units_remaining ?? 0);
+          const reorder = Number(r.reorder_level ?? 5);
+          if (!Number.isFinite(cost) || cost < 0 || !Number.isFinite(sell) || sell < 0) {
+            return json({ error: `Invalid price for "${name}"` }, 400);
+          }
+          if (!Number.isFinite(units) || units < 0) {
+            return json({ error: `Units remaining cannot be negative for "${name}"` }, 400);
+          }
+          const sku: VendorSku = {
+            id,
+            sku_code: skuCode,
+            barcode: String(r.barcode || '').trim().slice(0, 40) || undefined,
+            name,
+            brand: String(r.brand || '').trim().slice(0, 60) || undefined,
+            category: String(r.category || 'General').trim().slice(0, 50),
+            unit: String(r.unit || 'unit(s)').trim().slice(0, 20),
+            cost_price: cost,
+            sell_price: sell,
+            units_remaining: Math.round(units * 1000) / 1000,
+            reorder_level: Math.max(0, Math.round(reorder)),
+            published: r.published === undefined ? true : Boolean(r.published),
+            contact_info: String(r.contact_info || '').trim().slice(0, 80) || undefined,
+            updated: stamp,
+          };
+          const idx = state.skus.findIndex((s) => s.id === sku.id);
+          if (idx >= 0) state.skus[idx] = sku;
+          else state.skus.unshift(sku);
+        }
+        await saveVendorState(env.DB, user.uid, state);
+        const vendor_rev = await rebuildVendorListings(env.DB, user, state.skus);
+        return json({ skus: state.skus, vendor_rev });
+      }
+
+      if (pathname === '/api/business/restocks' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        const itemsRaw = body.items;
+        if (!Array.isArray(itemsRaw) || itemsRaw.length === 0) {
+          return json({ error: 'Add at least one restock item' }, 400);
+        }
+        const cleanDate = String(body.date || todayIso(env)).slice(0, 10) || todayIso(env);
+        const stamp = nowUtcIso();
+        const state = await loadVendorState(env.DB, user.uid);
+        const added: VendorRestockPurchase[] = [];
+
+        for (const raw of itemsRaw) {
+          if (!raw || typeof raw !== 'object') continue;
+          const r = raw as Record<string, unknown>;
+          const itemName = String(r.item_name ?? r.name ?? '').trim().slice(0, 100);
+          if (!itemName) return json({ error: 'Item name is required for restock purchases' }, 400);
+          const qty = Number(r.qty ?? 0);
+          const unitCost = Number(r.unit_cost ?? 0);
+          if (!Number.isFinite(qty) || qty <= 0 || !Number.isFinite(unitCost) || unitCost < 0) {
+            return json({ error: `Enter valid quantity & unit cost for "${itemName}"` }, 400);
+          }
+          const supplier = String(r.supplier || 'Wholesale').trim().slice(0, 80);
+          const category = String(r.category || 'Inventory').trim().slice(0, 50);
+          const skuId = String(r.sku_id || '').trim();
+          let sku = skuId
+            ? state.skus.find((s) => s.id === skuId)
+            : state.skus.find((s) => s.name.toLowerCase() === itemName.toLowerCase());
+
+          if (sku) {
+            sku.units_remaining = Math.round((sku.units_remaining + qty) * 1000) / 1000;
+            sku.cost_price = unitCost;
+            if (r.sell_price !== undefined && Number(r.sell_price) >= 0) {
+              sku.sell_price = Number(r.sell_price);
+            }
+            sku.updated = stamp;
+          } else if (r.add_to_skus !== false) {
+            const newSku: VendorSku = {
+              id: randomHex(5),
+              sku_code: itemName.replace(/[^A-Za-z0-9]+/g, '-').toUpperCase().slice(0, 16),
+              name: itemName,
+              brand: String(r.brand || '').trim().slice(0, 60) || undefined,
+              category,
+              unit: String(r.unit || 'unit(s)').trim().slice(0, 20),
+              cost_price: unitCost,
+              sell_price:
+                r.sell_price !== undefined && Number(r.sell_price) >= 0
+                  ? Number(r.sell_price)
+                  : Math.round(unitCost * 1.2),
+              units_remaining: qty,
+              reorder_level: 5,
+              published: true,
+              updated: stamp,
+            };
+            state.skus.unshift(newSku);
+            sku = newSku;
+          }
+          added.push({
+            id: randomHex(5),
+            sku_id: sku?.id,
+            item_name: itemName,
+            supplier,
+            category,
+            qty,
+            unit_cost: unitCost,
+            total_cost: Math.round(qty * unitCost * 100) / 100,
+            date: String(r.date || cleanDate).slice(0, 10),
+            note: String(r.note || '').trim().slice(0, 160) || undefined,
+          });
+        }
+        state.restocks = [...added, ...state.restocks];
+        await saveVendorState(env.DB, user.uid, state);
+        await rebuildVendorListings(env.DB, user, state.skus);
+        return json({ skus: state.skus, restocks: state.restocks });
+      }
+
+      if (pathname === '/api/business/sales' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        const itemsRaw = body.items;
+        if (!Array.isArray(itemsRaw) || itemsRaw.length === 0) {
+          return json({ error: 'Select at least one SKU sale' }, 400);
+        }
+        const cleanDate = String(body.date || todayIso(env)).slice(0, 10) || todayIso(env);
+        const stamp = nowUtcIso();
+        const state = await loadVendorState(env.DB, user.uid);
+        const added: VendorSale[] = [];
+
+        for (const raw of itemsRaw) {
+          if (!raw || typeof raw !== 'object') continue;
+          const r = raw as Record<string, unknown>;
+          const skuId = String(r.sku_id || '').trim();
+          const sku = state.skus.find((s) => s.id === skuId);
+          if (!sku) return json({ error: 'Selected SKU not found' }, 404);
+          const qty = Number(r.qty ?? 0);
+          if (!Number.isFinite(qty) || qty <= 0) {
+            return json({ error: `Quantity must be above 0 for "${sku.name}"` }, 400);
+          }
+          const unitPrice =
+            r.unit_price !== undefined && Number(r.unit_price) >= 0 ? Number(r.unit_price) : sku.sell_price;
+          sku.units_remaining = Math.max(0, Math.round((sku.units_remaining - qty) * 1000) / 1000);
+          sku.updated = stamp;
+          const total = Math.round(qty * unitPrice * 100) / 100;
+          const cogs = Math.round(qty * sku.cost_price * 100) / 100;
+          added.push({
+            id: randomHex(5),
+            sku_id: sku.id,
+            sku_name: sku.name,
+            qty,
+            unit_price: unitPrice,
+            cost_price: sku.cost_price,
+            total,
+            profit: Math.round((total - cogs) * 100) / 100,
+            channel: 'manual',
+            date: String(r.date || cleanDate).slice(0, 10),
+            note: String(r.note || '').trim().slice(0, 160) || undefined,
+          });
+        }
+        state.sales = [...added, ...state.sales];
+        await saveVendorState(env.DB, user.uid, state);
+        await rebuildVendorListings(env.DB, user, state.skus);
+        return json({ skus: state.skus, sales: state.sales });
+      }
+
+      if (pathname === '/api/business/ads' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        if (user.role !== 'vendor' && !user.admin) {
+          return json({ error: 'Vendor account required' }, 403);
+        }
+        const profile = parseVendorProfile(user.vendor_profile);
+        const adId = randomHex(5);
+        const ad = normalizeAd(
+          {
+            ...body,
+            sponsor: body.sponsor || profile?.shop_name || user.username,
+            owner_uid: user.uid,
+            active: Boolean(user.admin && body.active !== false),
+            status: user.admin ? 'active' : 'pending',
+          },
+          adId,
+          nowUtcIso().slice(0, 19)
+        );
+        await env.DB.prepare(
+          'INSERT OR REPLACE INTO sponsored_ads (id, owner_uid, title, description, sponsor, link_url, image_url, active, status, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        )
+          .bind(
+            ad.id,
+            user.uid,
+            ad.title,
+            ad.description,
+            ad.sponsor,
+            ad.link_url,
+            ad.image_url,
+            ad.active ? 1 : 0,
+            ad.status || 'pending',
+            ad.updated
+          )
+          .run();
+        const rev = await kvBump(env.DB, 'market:rev');
+        return json({ ad, rev });
+      }
+
+      if (pathname === '/api/business/pos/status' && request.method === 'GET') {
+        const { user } = await requireSession(request, env);
+        const state = await loadVendorState(env.DB, user.uid);
+        return json({
+          pos: {
+            configured: Boolean(state.pos_key_hash),
+            key_prefix: state.pos_key_prefix || null,
+            last_sync: state.pos_last_sync || null,
+            events: state.pos_events,
+          },
+        });
+      }
+
+      if (pathname === '/api/business/pos/key' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        const rawKey = `maze_pos_${randomHex(18)}`;
+        const keyHash = await sha256Hex(rawKey);
+        const prefix = rawKey.slice(0, 14);
+        const stamp = nowUtcIso();
+
+        await env.DB.prepare('DELETE FROM pos_keys WHERE uid = ?').bind(user.uid).run();
+        await env.DB.prepare('INSERT INTO pos_keys (key_hash, uid, key_prefix, created) VALUES (?, ?, ?, ?)')
+          .bind(keyHash, user.uid, prefix, stamp)
+          .run();
+
+        const state = await loadVendorState(env.DB, user.uid);
+        state.pos_key_hash = keyHash;
+        state.pos_key_prefix = prefix;
+        await saveVendorState(env.DB, user.uid, state);
+
+        return json({
+          api_key: rawKey,
+          pos: {
+            configured: true,
+            key_prefix: prefix,
+            last_sync: state.pos_last_sync || null,
+            events: state.pos_events,
+          },
+        });
+      }
+
+      if (pathname === '/api/business/pos/sync' && request.method === 'POST') {
+        const headerKey = request.headers.get('x-store-key') || '';
+        const authHeader = request.headers.get('authorization') || '';
+        const bearerKey = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
+        const cleanKey = String(headerKey || bearerKey || '').trim();
+        if (!cleanKey.startsWith('maze_pos_')) {
+          return json({ error: 'Invalid POS Store Sync API Key' }, 401);
+        }
+        const keyHash = await sha256Hex(cleanKey);
+        const posRow = await env.DB.prepare('SELECT uid FROM pos_keys WHERE key_hash = ?')
+          .bind(keyHash)
+          .first<{ uid: string }>();
+        if (!posRow) {
+          return json({ error: 'Invalid or revoked POS Store Sync API Key' }, 401);
+        }
+        const vendor = await env.DB.prepare('SELECT * FROM users WHERE uid = ? AND pending = 0')
+          .bind(posRow.uid)
+          .first<DbUserRow>();
+        if (!vendor) return json({ error: 'Vendor account not found' }, 404);
+
+        const eventsRaw = body.events;
+        if (!Array.isArray(eventsRaw) || eventsRaw.length === 0 || eventsRaw.length > 250) {
+          return json({ error: 'Send between 1 and 250 POS sync events per batch' }, 400);
+        }
+
+        const state = await loadVendorState(env.DB, vendor.uid);
+        const stamp = nowUtcIso();
+        const today = todayIso(env);
+        const existingDbEvents = await env.DB.prepare(
+          'SELECT event_id FROM pos_sync_events WHERE uid = ? ORDER BY created DESC LIMIT 1000'
+        )
+          .bind(vendor.uid)
+          .all<{ event_id: string }>();
+        const seenIds = new Set([
+          ...state.pos_events.map((e) => e.event_id),
+          ...existingDbEvents.results.map((e) => e.event_id),
+        ]);
+
+        let applied = 0;
+        let duplicate = 0;
+        let unmatched = 0;
+        const newEvents: PosSyncEvent[] = [];
+
+        for (const rawEv of eventsRaw) {
+          if (!rawEv || typeof rawEv !== 'object') continue;
+          const r = rawEv as Record<string, unknown>;
+          const eventId = String(r.event_id || '').trim().slice(0, 64) || randomHex(6);
+          const type = r.type === 'restock' || r.type === 'price_update' ? r.type : 'sale';
+          const skuRef = String(r.sku_code || r.barcode || r.sku_name || '').trim().slice(0, 80);
+          const qty = Number(r.qty ?? 1);
+
+          if (seenIds.has(eventId)) {
+            duplicate += 1;
+            newEvents.push({
+              id: randomHex(4),
+              event_id: eventId,
+              type,
+              sku_ref: skuRef,
+              qty,
+              status: 'duplicate',
+              message: 'Skipped duplicate POS event',
+              created: stamp,
+            });
+            continue;
+          }
+          seenIds.add(eventId);
+
+          const needle = skuRef.toLowerCase();
+          const sku = state.skus.find(
+            (s) =>
+              (needle && s.sku_code.toLowerCase() === needle) ||
+              (needle && (s.barcode || '').toLowerCase() === needle) ||
+              (needle && s.name.toLowerCase() === needle)
+          );
+
+          let evRow: PosSyncEvent;
+          if (!sku) {
+            unmatched += 1;
+            evRow = {
+              id: randomHex(4),
+              event_id: eventId,
+              type,
+              sku_ref: skuRef || 'unknown',
+              qty,
+              status: 'unmatched',
+              message: `No SKU matched "${skuRef}"`,
+              created: stamp,
+            };
+          } else if (type === 'sale') {
+            const saleQty = Number.isFinite(qty) && qty > 0 ? qty : 1;
+            const unitPrice =
+              r.unit_price !== undefined && Number(r.unit_price) >= 0 ? Number(r.unit_price) : sku.sell_price;
+            sku.units_remaining = Math.max(0, Math.round((sku.units_remaining - saleQty) * 1000) / 1000);
+            sku.updated = stamp;
+            const total = Math.round(saleQty * unitPrice * 100) / 100;
+            const cogs = Math.round(saleQty * sku.cost_price * 100) / 100;
+            state.sales.unshift({
+              id: randomHex(5),
+              sku_id: sku.id,
+              sku_name: sku.name,
+              qty: saleQty,
+              unit_price: unitPrice,
+              cost_price: sku.cost_price,
+              total,
+              profit: Math.round((total - cogs) * 100) / 100,
+              channel: 'pos',
+              date: String(r.date || today).slice(0, 10),
+              note: `POS sync ${eventId}`,
+            });
+            applied += 1;
+            evRow = {
+              id: randomHex(4),
+              event_id: eventId,
+              type,
+              sku_ref: sku.sku_code,
+              qty: saleQty,
+              status: 'applied',
+              message: `Deducted ${saleQty} -> ${sku.units_remaining} left`,
+              created: stamp,
+            };
+          } else if (type === 'restock') {
+            const addQty = Number.isFinite(qty) && qty > 0 ? qty : 1;
+            const unitCost =
+              r.unit_cost !== undefined && Number(r.unit_cost) >= 0 ? Number(r.unit_cost) : sku.cost_price;
+            sku.units_remaining = Math.round((sku.units_remaining + addQty) * 1000) / 1000;
+            sku.cost_price = unitCost;
+            sku.updated = stamp;
+            state.restocks.unshift({
+              id: randomHex(5),
+              sku_id: sku.id,
+              item_name: sku.name,
+              supplier: String(r.supplier || 'POS Sync').slice(0, 80),
+              category: sku.category,
+              qty: addQty,
+              unit_cost: unitCost,
+              total_cost: Math.round(addQty * unitCost * 100) / 100,
+              date: String(r.date || today).slice(0, 10),
+              note: `POS restock ${eventId}`,
+            });
+            applied += 1;
+            evRow = {
+              id: randomHex(4),
+              event_id: eventId,
+              type,
+              sku_ref: sku.sku_code,
+              qty: addQty,
+              status: 'applied',
+              message: `Added ${addQty} -> ${sku.units_remaining} units`,
+              created: stamp,
+            };
+          } else {
+            const nextPrice = Number(r.sell_price ?? r.price ?? -1);
+            if (Number.isFinite(nextPrice) && nextPrice >= 0) {
+              sku.sell_price = nextPrice;
+              sku.updated = stamp;
+              applied += 1;
+              evRow = {
+                id: randomHex(4),
+                event_id: eventId,
+                type,
+                sku_ref: sku.sku_code,
+                qty: 0,
+                status: 'applied',
+                message: `Price updated to Ksh ${nextPrice}`,
+                created: stamp,
+              };
+            } else {
+              unmatched += 1;
+              evRow = {
+                id: randomHex(4),
+                event_id: eventId,
+                type,
+                sku_ref: sku.sku_code,
+                qty: 0,
+                status: 'unmatched',
+                message: 'Invalid price_update amount',
+                created: stamp,
+              };
+            }
+          }
+
+          newEvents.push(evRow);
+          if (evRow.status !== 'duplicate') {
+            await env.DB.prepare(
+              'INSERT OR IGNORE INTO pos_sync_events (id, uid, event_id, type, sku_ref, qty, status, message, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+            )
+              .bind(evRow.id, vendor.uid, evRow.event_id, evRow.type, evRow.sku_ref, evRow.qty, evRow.status, evRow.message, evRow.created)
+              .run();
+          }
+        }
+
+        state.pos_last_sync = stamp;
+        state.pos_events = [...newEvents, ...state.pos_events].slice(0, MAX_POS_EVENTS);
+        await saveVendorState(env.DB, vendor.uid, state);
+        if (applied > 0) await rebuildVendorListings(env.DB, vendor, state.skus);
+
+        return json({ ok: true, applied, duplicate, unmatched, last_sync: stamp, events: state.pos_events });
+      }
+
+      // ---------- Messaging (Support + Peer Search & Direct Messages) ----------
+      if (pathname === '/api/messages/search' && request.method === 'GET') {
+        const { user } = await requireSession(request, env);
+        const q = String(url.searchParams.get('q') || '').trim().toLowerCase();
         const rows = await env.DB.prepare(
-          'SELECT uid, username, email, email_verified, admin, role, created FROM users WHERE pending = 0 ORDER BY username ASC'
+          'SELECT uid, username, role, admin, vendor_profile FROM users WHERE pending = 0 AND approved = 1 AND msg_visible = 1 AND uid != ? ORDER BY username ASC LIMIT 100'
+        )
+          .bind(user.uid)
+          .all<{ uid: string; username: string; role: string; admin: number; vendor_profile: string | null }>();
+
+        const users: SearchableUser[] = rows.results
+          .filter((r) => {
+            if (!q) return true;
+            const prof = parseVendorProfile(r.vendor_profile);
+            return (
+              r.username.toLowerCase().includes(q) ||
+              (prof?.shop_name || '').toLowerCase().includes(q) ||
+              (prof?.town || '').toLowerCase().includes(q)
+            );
+          })
+          .slice(0, 30)
+          .map((r) => {
+            const prof = parseVendorProfile(r.vendor_profile);
+            return {
+              uid: r.uid,
+              username: r.username,
+              role: (r.role || (r.admin ? 'admin' : 'consumer')) as 'consumer' | 'vendor' | 'admin',
+              shop_name: prof?.shop_name || undefined,
+              county: prof?.county || undefined,
+              town: prof?.town || undefined,
+            };
+          });
+        return json({ users });
+      }
+
+      if (pathname === '/api/messages/send' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        const target = await resolveTargetThread(env.DB, user, typeof body.thread === 'string' ? body.thread : null);
+        const items = body.messages;
+        if (!Array.isArray(items) || items.length === 0 || items.length > MAX_MSG_BATCH) {
+          return json({ error: `Send between 1 and ${MAX_MSG_BATCH} messages at a time` }, 400);
+        }
+        const clean: Array<Omit<ChatMessage, 'received' | 'delivered' | 'read'>> = [];
+        for (const item of items) {
+          if (!item || typeof item !== 'object') return json({ error: 'Invalid message' }, 400);
+          const rec = item as Record<string, unknown>;
+          if (typeof rec.id !== 'string' || !MSG_ID_RE.test(rec.id)) {
+            return json({ error: 'Invalid message' }, 400);
+          }
+          if (typeof rec.body !== 'string' || rec.body.trim().length < 1 || rec.body.trim().length > MAX_MSG_BODY) {
+            return json({ error: `A message must be 1 to ${MAX_MSG_BODY} characters` }, 400);
+          }
+          clean.push({
+            id: rec.id,
+            thread_id: target.threadId,
+            from: target.side,
+            sender_name: user.username,
+            body: rec.body.trim(),
+            created: typeof rec.created === 'string' ? rec.created.slice(0, 40) : '',
+          });
+        }
+
+        const existing = await env.DB.prepare('SELECT messages FROM chat_threads WHERE thread_id = ?')
+          .bind(target.threadId)
+          .first<{ messages: string }>();
+        const messages: ChatMessage[] = existing ? JSON.parse(existing.messages) : [];
+        const have = new Set(messages.map((m) => m.id));
+        const stamp = nowUtcIso();
+        let addedAny = false;
+        for (const m of clean) {
+          if (have.has(m.id)) continue;
+          messages.push({ ...m, received: stamp, delivered: null, read: null });
+          addedAny = true;
+        }
+        if (addedAny) {
+          const participants =
+            target.kind === 'peer' && target.otherUid
+              ? [user.uid, target.otherUid].sort()
+              : [target.threadId];
+          await env.DB.prepare(
+            'INSERT OR REPLACE INTO chat_threads (thread_id, kind, participants, messages, updated) VALUES (?, ?, ?, ?, ?)'
+          )
+            .bind(
+              target.threadId,
+              target.kind,
+              JSON.stringify(participants),
+              JSON.stringify(messages.slice(-MAX_MSG_THREAD)),
+              stamp
+            )
+            .run();
+          if (target.kind === 'peer' && target.otherUid) {
+            await kvBump(env.DB, `msgmark:${user.uid}`);
+            await kvBump(env.DB, `msgmark:${target.otherUid}`);
+          } else {
+            await kvBump(env.DB, `msgmark:${target.threadId}`);
+            await kvBump(env.DB, 'msgmark:global');
+          }
+        }
+        return json({ stored: clean.map((m) => m.id), thread_id: target.threadId });
+      }
+
+      if (pathname === '/api/messages/thread' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        const target = await resolveTargetThread(env.DB, user, typeof body.thread === 'string' ? body.thread : null);
+        const row = await env.DB.prepare('SELECT messages, participants FROM chat_threads WHERE thread_id = ?')
+          .bind(target.threadId)
+          .first<{ messages: string; participants: string }>();
+        const messages: ChatMessage[] = row ? JSON.parse(row.messages) : [];
+        const stamp = nowUtcIso();
+        let changed = false;
+        for (const m of messages) {
+          if (isIncomingMsg(target.kind, target.side, m) && !m.delivered) {
+            m.delivered = stamp;
+            changed = true;
+          }
+        }
+        if (changed) {
+          const participants =
+            row?.participants ||
+            JSON.stringify(
+              target.kind === 'peer' && target.otherUid ? [user.uid, target.otherUid].sort() : [target.threadId]
+            );
+          await env.DB.prepare(
+            'INSERT OR REPLACE INTO chat_threads (thread_id, kind, participants, messages, updated) VALUES (?, ?, ?, ?, ?)'
+          )
+            .bind(target.threadId, target.kind, participants, JSON.stringify(messages), stamp)
+            .run();
+          await kvBump(env.DB, `msgmark:${user.uid}`);
+        }
+        return json({
+          uid: target.threadId,
+          thread_id: target.threadId,
+          username: target.peerName,
+          kind: target.kind,
+          messages,
+        });
+      }
+
+      if (pathname === '/api/messages/read' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        const target = await resolveTargetThread(env.DB, user, typeof body.thread === 'string' ? body.thread : null);
+        const row = await env.DB.prepare('SELECT messages, participants FROM chat_threads WHERE thread_id = ?')
+          .bind(target.threadId)
+          .first<{ messages: string; participants: string }>();
+        const messages: ChatMessage[] = row ? JSON.parse(row.messages) : [];
+        const stamp = nowUtcIso();
+        let count = 0;
+        for (const m of messages) {
+          if (isIncomingMsg(target.kind, target.side, m) && !m.read) {
+            m.delivered = m.delivered || stamp;
+            m.read = stamp;
+            count += 1;
+          }
+        }
+        if (count > 0 && row) {
+          await env.DB.prepare(
+            'INSERT OR REPLACE INTO chat_threads (thread_id, kind, participants, messages, updated) VALUES (?, ?, ?, ?, ?)'
+          )
+            .bind(target.threadId, target.kind, row.participants, JSON.stringify(messages), stamp)
+            .run();
+          await kvBump(env.DB, `msgmark:${user.uid}`);
+          if (target.kind === 'support') await kvBump(env.DB, 'msgmark:global');
+        }
+        return json({ read: count });
+      }
+
+      if (pathname === '/api/messages/threads' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        const usersRows = await env.DB.prepare('SELECT uid, username, admin FROM users WHERE pending = 0')
+          .all<{ uid: string; username: string; admin: number }>();
+        const usersByUid = new Map(usersRows.results.map((u) => [u.uid, u]));
+        const threadRows = await env.DB.prepare('SELECT * FROM chat_threads').all<{
+          thread_id: string;
+          kind: 'support' | 'peer';
+          participants: string;
+          messages: string;
+        }>();
+        const threadsById = new Map(threadRows.results.map((t) => [t.thread_id, t]));
+        const threads: ChatThreadSummary[] = [];
+
+        if (user.admin) {
+          for (const u of usersRows.results) {
+            if (u.admin) continue;
+            const tRow = threadsById.get(u.uid);
+            const msgs: ChatMessage[] = tRow ? JSON.parse(tRow.messages) : [];
+            const last = msgs.length ? msgs[msgs.length - 1] : null;
+            const unread = msgs.filter((m) => isIncomingMsg('support', 'admin', m) && !m.read).length;
+            threads.push({
+              uid: u.uid,
+              thread_id: u.uid,
+              username: u.username,
+              kind: 'support',
+              unread,
+              last: last
+                ? { id: last.id, from: last.from, body: last.body, created: last.created, received: last.received }
+                : null,
+            });
+          }
+        } else {
+          const supRow = threadsById.get(user.uid);
+          const supMsgs: ChatMessage[] = supRow ? JSON.parse(supRow.messages) : [];
+          const supLast = supMsgs.length ? supMsgs[supMsgs.length - 1] : null;
+          threads.push({
+            uid: user.uid,
+            thread_id: user.uid,
+            username: 'Maze Support',
+            kind: 'support',
+            unread: supMsgs.filter((m) => isIncomingMsg('support', 'user', m) && !m.read).length,
+            last: supLast
+              ? { id: supLast.id, from: supLast.from, body: supLast.body, created: supLast.created, received: supLast.received }
+              : null,
+          });
+        }
+
+        for (const tRow of threadRows.results) {
+          if (tRow.kind !== 'peer') continue;
+          const parts = tRow.thread_id.split(':');
+          if (parts.length !== 3 || (parts[1] !== user.uid && parts[2] !== user.uid)) continue;
+          const otherUid = parts[1] === user.uid ? parts[2] : parts[1];
+          const other = usersByUid.get(otherUid);
+          const msgs: ChatMessage[] = JSON.parse(tRow.messages);
+          const last = msgs.length ? msgs[msgs.length - 1] : null;
+          const unread = msgs.filter((m) => isIncomingMsg('peer', user.uid, m) && !m.read).length;
+          threads.push({
+            uid: tRow.thread_id,
+            thread_id: tRow.thread_id,
+            username: other?.username || 'Deleted Member',
+            kind: 'peer',
+            unread,
+            last: last
+              ? { id: last.id, from: last.from, body: last.body, created: last.created, received: last.received }
+              : null,
+          });
+        }
+
+        threads.sort((a, b) => {
+          if (a.last && b.last) return (b.last.received || '').localeCompare(a.last.received || '');
+          if (a.last && !b.last) return -1;
+          if (!a.last && b.last) return 1;
+          return a.username.toLowerCase().localeCompare(b.username.toLowerCase());
+        });
+        return json({ threads });
+      }
+
+      if (pathname === '/api/messages/mark' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        const uMark = (await kvGet(env.DB, `msgmark:${user.uid}`)) || '0';
+        if (user.admin) {
+          const gMark = (await kvGet(env.DB, 'msgmark:global')) || '0';
+          return json({ mark: `${gMark}:${uMark}` });
+        }
+        return json({ mark: uMark });
+      }
+
+      // ---------- Strict Admin Directory & Moderation ----------
+      if (pathname === '/api/admin/accounts' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        if (!user.admin) return json({ error: 'Not allowed' }, 403);
+        const rows = await env.DB.prepare(
+          'SELECT uid, username, email, email_verified, admin, role, created FROM users WHERE pending = 0 ORDER BY admin DESC, username ASC'
         ).all<AdminAccountSummary>();
         return json({ accounts: rows.results });
       }
 
-      if (pathname === '/api/market/prices' && request.method === 'POST') {
-        const auth = await sessionUser(request, env);
-        if (!auth) return json({ error: 'Please sign in again' }, 401);
-        if (body.action === 'fetch') {
-          const prices = await env.DB.prepare('SELECT * FROM market_prices ORDER BY date DESC LIMIT ?')
-            .bind(MARKET_MAX_ENTRIES)
-            .all<MarketPriceEntry>();
-          const ads = await env.DB.prepare('SELECT * FROM sponsored_ads WHERE active = 1 ORDER BY updated DESC')
-            .all<SponsoredAd>();
-          return json({ changed: true, rev: 1, prices: prices.results, ads: ads.results });
+      if (pathname === '/api/admin/ads' && (request.method === 'GET' || request.method === 'POST')) {
+        const { user } = await requireSession(request, env, body);
+        if (!user.admin) return json({ error: 'Not allowed' }, 403);
+        const action = request.method === 'GET' ? 'list' : body.action || ('title' in body || 'ad' in body ? 'save' : 'list');
+
+        if (action === 'list') {
+          const rows = await env.DB.prepare('SELECT * FROM sponsored_ads ORDER BY updated DESC LIMIT ?')
+            .bind(MAX_ADS)
+            .all<SponsoredAdRow>();
+          return json({ ads: rows.results.map(mapAdRow) });
         }
-        const entry = normalizeMarketEntry(body, auth.user.username, randomHex(5), new Date().toISOString().slice(0, 10), auth.user.uid);
-        await env.DB.prepare(
-          'INSERT INTO market_prices (id, owner_uid, product, brand, qty, unit, store, price, display_name, date, anonymous, entry_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-        )
-          .bind(entry.id, auth.user.uid, entry.product, entry.brand || '', entry.qty, entry.unit, entry.store, entry.price, entry.display_name, entry.date, entry.anonymous ? 1 : 0, entry.entry_type || 'purchase')
-          .run();
-        return json({ ok: true, entry, rev: Date.now() });
+        if (action === 'save') {
+          const payload =
+            body.ad && typeof body.ad === 'object' && !Array.isArray(body.ad)
+              ? (body.ad as Record<string, unknown>)
+              : body;
+          const adId = String(payload.id || '').trim() || randomHex(5);
+          const existing = await env.DB.prepare('SELECT owner_uid FROM sponsored_ads WHERE id = ?')
+            .bind(adId)
+            .first<{ owner_uid: string | null }>();
+          const ad = normalizeAd(payload, adId, nowUtcIso().slice(0, 19));
+          await env.DB.prepare(
+            'INSERT OR REPLACE INTO sponsored_ads (id, owner_uid, title, description, sponsor, link_url, image_url, active, status, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+          )
+            .bind(
+              ad.id,
+              existing?.owner_uid || ad.owner_uid || user.uid,
+              ad.title,
+              ad.description,
+              ad.sponsor,
+              ad.link_url,
+              ad.image_url,
+              ad.active ? 1 : 0,
+              ad.status || (ad.active ? 'active' : 'paused'),
+              ad.updated
+            )
+            .run();
+          const rev = await kvBump(env.DB, 'market:rev');
+          const rows = await env.DB.prepare('SELECT * FROM sponsored_ads ORDER BY updated DESC LIMIT ?')
+            .bind(MAX_ADS)
+            .all<SponsoredAdRow>();
+          return json({ ads: rows.results.map(mapAdRow), rev });
+        }
+        if (action === 'toggle') {
+          const id = String(body.id || '').trim();
+          const existing = await env.DB.prepare('SELECT active FROM sponsored_ads WHERE id = ?')
+            .bind(id)
+            .first<{ active: number }>();
+          if (!existing) return json({ error: 'Ad not found' }, 404);
+          const nextActive = existing.active ? 0 : 1;
+          await env.DB.prepare('UPDATE sponsored_ads SET active = ?, status = ?, updated = ? WHERE id = ?')
+            .bind(nextActive, nextActive ? 'active' : 'paused', nowUtcIso().slice(0, 19), id)
+            .run();
+          const rev = await kvBump(env.DB, 'market:rev');
+          const rows = await env.DB.prepare('SELECT * FROM sponsored_ads ORDER BY updated DESC LIMIT ?')
+            .bind(MAX_ADS)
+            .all<SponsoredAdRow>();
+          return json({ ads: rows.results.map(mapAdRow), rev });
+        }
+        if (action === 'delete') {
+          const id = String(body.id || '').trim();
+          await env.DB.prepare('DELETE FROM sponsored_ads WHERE id = ?').bind(id).run();
+          const rev = await kvBump(env.DB, 'market:rev');
+          const rows = await env.DB.prepare('SELECT * FROM sponsored_ads ORDER BY updated DESC LIMIT ?')
+            .bind(MAX_ADS)
+            .all<SponsoredAdRow>();
+          return json({ ads: rows.results.map(mapAdRow), rev });
+        }
+        return json({ error: 'Unknown ads action' }, 400);
       }
 
-      if (pathname === '/api/market/vendors' && request.method === 'GET') {
-        const auth = await sessionUser(request, env);
-        if (!auth) return json({ error: 'Please sign in again' }, 401);
-        const rows = await env.DB.prepare('SELECT * FROM vendor_listings ORDER BY updated DESC LIMIT 500')
-          .all<VendorListing>();
-        return json({ changed: true, rev: Date.now(), listings: rows.results });
-      }
-
-      if (pathname === '/api/admin/ads' && request.method === 'POST') {
-        const auth = await sessionUser(request, env);
-        if (!auth || !auth.user.admin) return json({ error: 'Not allowed' }, 403);
-        const ad = normalizeAd(body, String(body.id || randomHex(5)), new Date().toISOString());
-        await env.DB.prepare(
-          'INSERT OR REPLACE INTO sponsored_ads (id, owner_uid, title, description, sponsor, link_url, image_url, active, status, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-        )
-          .bind(ad.id, ad.owner_uid || auth.user.uid, ad.title, ad.description, ad.sponsor, ad.link_url, ad.image_url, ad.active ? 1 : 0, ad.status || 'active', ad.updated)
-          .run();
-        const ads = await env.DB.prepare('SELECT * FROM sponsored_ads ORDER BY updated DESC').all<SponsoredAd>();
-        return json({ ads: ads.results, rev: Date.now() });
-      }
-
-      if (pathname === '/api/messages/thread' && request.method === 'POST') {
-        const auth = await sessionUser(request, env);
-        if (!auth) return json({ error: 'Please sign in again' }, 401);
-        const tid = String(body.thread || auth.user.uid);
-        const row = await env.DB.prepare('SELECT messages FROM chat_threads WHERE thread_id = ?')
-          .bind(tid)
-          .first<{ messages: string }>();
-        const messages: ChatMessage[] = row ? JSON.parse(row.messages) : [];
-        return json({ uid: tid, thread_id: tid, username: auth.user.username, messages });
+      if (pathname === '/api/admin/policies' && (request.method === 'GET' || request.method === 'POST')) {
+        const { user } = await requireSession(request, env, body);
+        if (!user.admin) return json({ error: 'Not allowed' }, 403);
+        if (request.method === 'GET' || body.action === 'get' || (!body.action && Object.keys(body).length === 0)) {
+          return json({ policies: await getPolicies(env.DB) });
+        }
+        const payload =
+          body.policies && typeof body.policies === 'object' && !Array.isArray(body.policies)
+            ? (body.policies as Record<string, unknown>)
+            : body;
+        const nextPolicies = normalizePolicies(payload, nowUtcIso().slice(0, 19));
+        await kvSet(env.DB, 'policies', encodeZ(nextPolicies), null);
+        return json({ policies: nextPolicies });
       }
 
       return json({ error: 'Not found' }, 404);
     } catch (err) {
+      if (err instanceof EdgeApiError) {
+        const headers: Record<string, string> = {};
+        if (err.retry_after) headers['Retry-After'] = String(err.retry_after);
+        const payload: Record<string, unknown> = { error: err.message };
+        if (err.code) payload.code = err.code;
+        if (err.retry_after) payload.retry_after = err.retry_after;
+        return json(payload, err.status, headers);
+      }
       return json({ error: err instanceof Error ? err.message : 'Server error' }, 500);
     }
   },
