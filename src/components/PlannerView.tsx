@@ -623,7 +623,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
 
             {/* Personal Plans / Events / Going-to / Errands with Notes & Dismissible Missed Orange Badge */}
             {showPlans && (
-              <section className="bg-white/95 border border-slate-200/90 rounded-2xl p-4 sm:p-5 shadow-sm shadow-slate-900/[0.04]">
+              <section className="bento-glass p-4 sm:p-5">
                 <div className="flex items-center justify-between gap-3">
                   <div>
                     <h2 className="text-base font-bold text-slate-900">
@@ -729,7 +729,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
 
             {/* Suggested Restocks & Overdue Subscriptions Pinned on Top */}
             {showSuggestions && (
-              <section className="bg-white/95 border border-slate-200/90 rounded-2xl p-4 sm:p-5 shadow-sm shadow-slate-900/[0.04]">
+              <section className="bento-glass p-4 sm:p-5">
                 <div>
                   <h2 className="text-base font-bold text-slate-900">
                     Suggestions &amp; Due Renewals

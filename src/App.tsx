@@ -1081,7 +1081,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => navigatePortal('vendor')}
-                      className="text-left bg-white border border-[#BCE6C6] hover:border-[#2EAB48] rounded-2xl p-4 sm:p-5 flex items-center justify-between gap-3 shadow-xs hover:shadow-md transition-all"
+                      className="text-left bento-glass border-[#BCE6C6] hover:border-[#2EAB48] p-4 sm:p-5 flex items-center justify-between gap-3 hover:shadow-md transition-all"
                     >
                       <div className="flex items-center gap-3.5 min-w-0">
                         <div className="w-11 h-11 rounded-xl bg-[#ECF9F0] border border-[#BCE6C6] flex items-center justify-center shrink-0">
@@ -1107,7 +1107,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setActiveTab('summary')}
-                      className="text-left bg-white border border-slate-200 hover:border-[#1F5FCF] rounded-2xl p-4 sm:p-5 flex items-center justify-between gap-3 shadow-xs hover:shadow-md transition-all"
+                      className="text-left bento-glass hover:border-[#1F5FCF] p-4 sm:p-5 flex items-center justify-between gap-3 hover:shadow-md transition-all"
                     >
                       <div className="flex items-center gap-3.5 min-w-0">
                         <div className="w-11 h-11 rounded-xl bg-blue-50 border border-blue-200 text-[#1F5FCF] flex items-center justify-center shrink-0">
@@ -1137,7 +1137,7 @@ export default function App() {
                         syncNow(false);
                         refreshMarket(true);
                       }}
-                      className="bg-white border border-slate-200 hover:border-slate-300 rounded-2xl p-4 flex flex-col items-start gap-2.5 text-left min-h-[108px] shadow-xs hover:shadow-md transition-all"
+                      className="bento-glass hover:border-blue-300 p-4 flex flex-col items-start gap-2.5 text-left min-h-[108px] hover:shadow-md transition-all"
                     >
                       <div className="w-9 h-9 rounded-xl bg-blue-50 text-[#1F5FCF] flex items-center justify-center">
                         <RefreshCw className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`} />
@@ -1155,7 +1155,7 @@ export default function App() {
                         setChatOpen(true);
                         refreshChat();
                       }}
-                      className="relative bg-white border border-slate-200 hover:border-slate-300 rounded-2xl p-4 flex flex-col items-start gap-2.5 text-left min-h-[108px] shadow-xs hover:shadow-md transition-all"
+                      className="relative bento-glass hover:border-blue-300 p-4 flex flex-col items-start gap-2.5 text-left min-h-[108px] hover:shadow-md transition-all"
                     >
                       <div className="w-9 h-9 rounded-xl bg-blue-50 text-[#1F5FCF] flex items-center justify-center">
                         <MessageSquare className="w-4 h-4" />
@@ -1171,7 +1171,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setAccountModal({ open: true, tab: 'account' })}
-                      className="bg-white border border-slate-200 hover:border-slate-300 rounded-2xl p-4 flex flex-col items-start gap-2.5 text-left min-h-[108px] shadow-xs hover:shadow-md transition-all"
+                      className="bento-glass hover:border-slate-300 p-4 flex flex-col items-start gap-2.5 text-left min-h-[108px] hover:shadow-md transition-all"
                     >
                       <div className="w-9 h-9 rounded-xl bg-slate-100 text-slate-800 flex items-center justify-center">
                         <User className="w-4 h-4" />
@@ -1185,7 +1185,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={openDownloads}
-                      className="bg-white border border-slate-200 hover:border-slate-300 rounded-2xl p-4 flex flex-col items-start gap-2.5 text-left min-h-[108px] shadow-xs hover:shadow-md transition-all"
+                      className="bento-glass hover:border-[#2EAB48]/60 p-4 flex flex-col items-start gap-2.5 text-left min-h-[108px] hover:shadow-md transition-all"
                     >
                       <div className="w-9 h-9 rounded-xl bg-[#ECF9F0] text-[#2EAB48] flex items-center justify-center">
                         <Download className="w-4 h-4" />
@@ -1199,7 +1199,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setAccountModal({ open: true, tab: 'help' })}
-                      className="bg-white border border-slate-200 hover:border-slate-300 rounded-2xl p-4 flex flex-col items-start gap-2.5 text-left min-h-[108px] shadow-xs hover:shadow-md transition-all"
+                      className="bento-glass hover:border-amber-300 p-4 flex flex-col items-start gap-2.5 text-left min-h-[108px] hover:shadow-md transition-all"
                     >
                       <div className="w-9 h-9 rounded-xl bg-amber-50 text-[#D97706] flex items-center justify-center">
                         <HelpCircle className="w-4 h-4" />
@@ -1214,7 +1214,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => setAccountModal({ open: true, tab: 'admin' })}
-                        className="bg-white border border-[#BCE6C6] hover:border-[#2EAB48] rounded-2xl p-4 flex flex-col items-start gap-2.5 text-left min-h-[108px] shadow-xs hover:shadow-md transition-all"
+                        className="bento-glass border-[#BCE6C6] hover:border-[#2EAB48] p-4 flex flex-col items-start gap-2.5 text-left min-h-[108px] hover:shadow-md transition-all"
                       >
                         <div className="w-9 h-9 rounded-xl bg-[#ECF9F0] text-[#2EAB48] flex items-center justify-center">
                           <Shield className="w-4 h-4" />

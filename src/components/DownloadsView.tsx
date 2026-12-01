@@ -103,13 +103,13 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
   const mirrorPortalUrl = releases?.portalUrl || DEFAULT_DOWNLOAD_URL;
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-[#D7E6FB] via-[#EAF1FB] to-[#E3ECFA] text-[#0F172A] px-4 py-6 sm:py-10">
-      <div className="max-w-3xl mx-auto space-y-6">
+    <div className="min-h-screen warm-bento-canvas text-[#0F172A] px-4 py-6 sm:py-10">
+      <div className="max-w-4xl mx-auto space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <button
             type="button"
             onClick={onBack}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white/95 border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-white shadow-xs min-h-[40px]"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/80 backdrop-blur-md border border-white/90 text-xs font-semibold text-slate-700 hover:bg-white shadow-xs min-h-[40px]"
           >
             <ArrowLeft className="w-4 h-4" />
             {isSignedIn ? 'Back to Workspace' : 'Back to Sign In'}
@@ -119,14 +119,14 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
             href="/Maze_User_Benefits_and_Features_Guide.pdf"
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/95 border border-slate-200 text-xs font-semibold text-[#1F5FCF] hover:bg-blue-50 shadow-xs min-h-[40px]"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white/80 backdrop-blur-md border border-white/90 text-xs font-semibold text-[#1F5FCF] hover:bg-white shadow-xs min-h-[40px]"
           >
             <FileText className="w-4 h-4" />
             Features &amp; Benefits PDF
           </a>
         </div>
 
-        <div className="bg-white/95 border border-slate-200/90 rounded-3xl p-6 sm:p-8 text-center shadow-sm shadow-slate-900/5 space-y-5">
+        <div className="bento-glass p-6 sm:p-8 text-center space-y-5">
           <div>
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-xl bg-blue-50 text-[#1F5FCF] text-xs font-semibold mb-3">
               <img

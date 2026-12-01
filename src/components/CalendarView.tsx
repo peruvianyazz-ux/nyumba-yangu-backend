@@ -1030,7 +1030,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             } space-y-6`}
           >
             {showCalendarSection && (
-              <section className="bg-white/95 border border-slate-200/90 rounded-2xl p-4 sm:p-5 shadow-sm shadow-slate-900/[0.04]">
+              <section className="bento-glass p-4 sm:p-5">
                 <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                   <div>
                     <h2 className="text-base font-bold text-slate-900">
@@ -1218,25 +1218,31 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     </p>
                   ) : (
                     <div className="space-y-2 text-xs">
-                      {selectedDayInfo.purchases.map((p) => (
-                        <div
-                          key={`b-${p.id}`}
-                          className="flex items-center justify-between gap-2 py-1.5 px-3 rounded-lg bg-[#F5F7FA]"
-                        >
-                          <span className="font-medium text-slate-800 truncate">
-                            Bought: {p.product}
-                            {p.brand ? ` (${p.brand})` : ''}
-                            {p.store ? ` · ${p.store}` : ''}
-                          </span>
-                          <span className="font-mono tabular-nums text-slate-900 shrink-0">
-                            {formatMoney((p.qty || 0) * (p.unit_price || 0))}
-                          </span>
-                        </div>
-                      ))}
+                      {selectedDayInfo.purchases.map((p) => {
+                        const matchedCat = data.products.find((pr) => pr.name === p.product)?.category;
+                        return (
+                          <div
+                            key={`b-${p.id}`}
+                            className="flex items-center justify-between gap-2 py-1.5 px-3 rounded-xl bg-white/75 border border-white/80"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <ProductThumbnail title={p.product} department={matchedCat} size="sm" />
+                              <span className="font-medium text-slate-800 truncate">
+                                Bought: {p.product}
+                                {p.brand ? ` (${p.brand})` : ''}
+                                {p.store ? ` · ${p.store}` : ''}
+                              </span>
+                            </div>
+                            <span className="font-mono tabular-nums text-slate-900 shrink-0">
+                              {formatMoney((p.qty || 0) * (p.unit_price || 0))}
+                            </span>
+                          </div>
+                        );
+                      })}
                       {selectedDayInfo.subscriptions.map((s) => (
                         <div
                           key={`s-${s.id}`}
-                          className="flex items-center justify-between gap-2 py-1.5 px-3 rounded-lg bg-emerald-50 text-emerald-900"
+                          className="flex items-center justify-between gap-2 py-1.5 px-3 rounded-xl bg-emerald-50/90 text-emerald-900"
                         >
                           <span className="font-medium truncate">
                             Subscription Paid: {s.name} ({s.frequency})
@@ -1246,22 +1252,28 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                           </span>
                         </div>
                       ))}
-                      {selectedDayInfo.depletions.map((p) => (
-                        <div
-                          key={`d-${p.id}`}
-                          className="flex items-center justify-between gap-2 py-1.5 px-3 rounded-lg bg-red-50/70 text-[#D92B2B]"
-                        >
-                          <span className="font-medium truncate">
-                            Depleted: {p.product}
-                            {p.brand ? ` (${p.brand})` : ''}
-                          </span>
-                          <span className="shrink-0 font-medium">Restock</span>
-                        </div>
-                      ))}
+                      {selectedDayInfo.depletions.map((p) => {
+                        const matchedCat = data.products.find((pr) => pr.name === p.product)?.category;
+                        return (
+                          <div
+                            key={`d-${p.id}`}
+                            className="flex items-center justify-between gap-2 py-1.5 px-3 rounded-xl bg-red-50/75 text-[#D92B2B]"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <ProductThumbnail title={p.product} department={matchedCat} size="sm" />
+                              <span className="font-medium truncate">
+                                Depleted: {p.product}
+                                {p.brand ? ` (${p.brand})` : ''}
+                              </span>
+                            </div>
+                            <span className="shrink-0 font-medium">Restock</span>
+                          </div>
+                        );
+                      })}
                       {selectedDayInfo.trips.map((t) => (
                         <div
                           key={`t-${t.id}`}
-                          className="flex items-center justify-between gap-2 py-1.5 px-3 rounded-lg bg-amber-50/80 text-amber-800"
+                          className="flex items-center justify-between gap-2 py-1.5 px-3 rounded-xl bg-amber-50/85 text-amber-800"
                         >
                           <span className="font-medium truncate">Trip: {t.title}</span>
                           <span className="shrink-0">{t.done ? 'Completed' : 'Planned'}</span>
@@ -1275,7 +1287,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
             {/* Shopping Habits Tracker */}
             {showHabitsSection && (
-              <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
+              <section className="bento-glass p-4 sm:p-5">
                 <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
                   <div>
                     <h2 className="text-base font-bold text-slate-900">Shopping Habits</h2>

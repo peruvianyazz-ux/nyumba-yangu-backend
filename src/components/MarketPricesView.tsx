@@ -650,23 +650,16 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
         </div>
       </div>
 
-      {/* Translucent Frosted-Glass Community Marketplace layered over soft warm Kenyan market ambient backdrop */}
+      {/* Translucent Frosted-Glass Community Marketplace layered over warm ambient gradient */}
       <div className="relative rounded-3xl overflow-hidden shadow-[0_14px_42px_rgba(15,23,42,0.08)]">
-        <div aria-hidden="true" className="absolute inset-0 pointer-events-none select-none overflow-hidden">
-          <img
-            src={heroFreshMarket}
-            alt=""
-            className="w-full h-full object-cover scale-110 blur-2xl opacity-30 saturate-125"
-            referrerPolicy="no-referrer"
-          />
-          <div
-            className="absolute inset-0"
-            style={{
-              background:
-                'radial-gradient(circle at 12% 14%, rgba(251, 191, 36, 0.22), transparent 50%), radial-gradient(circle at 88% 82%, rgba(16, 185, 129, 0.22), transparent 50%), linear-gradient(135deg, rgba(255, 247, 237, 0.85) 0%, rgba(240, 249, 255, 0.85) 100%)',
-            }}
-          />
-        </div>
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 pointer-events-none select-none"
+          style={{
+            background:
+              'radial-gradient(circle at 12% 14%, rgba(251, 191, 36, 0.24), transparent 52%), radial-gradient(circle at 88% 82%, rgba(16, 185, 129, 0.2), transparent 52%), linear-gradient(135deg, rgba(255, 247, 237, 0.78) 0%, rgba(240, 249, 255, 0.78) 100%)',
+          }}
+        />
 
         <div
           className="relative z-10 rounded-3xl p-4 sm:p-6"
@@ -1173,7 +1166,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
             </div>
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             {/* Left 6 cols: Select from Planner Done or Logged Purchases */}
-            <div className="lg:col-span-6 p-4 rounded-2xl border border-slate-200 bg-[#F5F7FA] space-y-3">
+            <div className="lg:col-span-6 p-4 rounded-2xl border border-white/80 bg-white/75 backdrop-blur-md shadow-xs space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-bold text-slate-900">
@@ -1221,15 +1214,20 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                     return (
                       <div
                         key={c.key}
-                        className="p-3 rounded-xl bg-white border border-slate-200 space-y-2"
+                        className="p-3 rounded-xl bg-white/85 border border-white/90 shadow-xs space-y-2"
                       >
                         <label className="flex items-start justify-between gap-2 cursor-pointer">
-                          <div className="flex items-start gap-2.5 min-w-0">
+                          <div className="flex items-center gap-2.5 min-w-0">
                             <input
                               type="checkbox"
                               checked={checked}
                               onChange={() => toggleCandidate(c.key)}
-                              className="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#1F5FCF]"
+                              className="h-4 w-4 rounded border-slate-300 text-[#1F5FCF] shrink-0"
+                            />
+                            <ProductThumbnail
+                              title={c.product}
+                              department={productCatMap.get(c.product.toLowerCase())}
+                              size="sm"
                             />
                             <div className="min-w-0">
                               <p className="text-xs font-bold text-slate-900 truncate">
@@ -1302,7 +1300,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
             {/* Right 6 cols: Manual Price Entry */}
             <form
               onSubmit={handleManualShareSubmit}
-              className="lg:col-span-6 p-4 sm:p-5 rounded-2xl border border-slate-200 bg-white space-y-3.5"
+              className="lg:col-span-6 p-4 sm:p-5 rounded-2xl border border-white/80 bg-white/82 backdrop-blur-md shadow-xs space-y-3.5"
             >
               <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
                 <Share2 className="w-4 h-4 text-[#1F5FCF]" />

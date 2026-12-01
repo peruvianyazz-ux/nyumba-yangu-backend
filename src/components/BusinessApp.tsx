@@ -42,6 +42,10 @@ import {
 import { ApiHttpError, api } from '../lib/api.ts';
 import { getAppPlatform } from '../lib/appPlatform.ts';
 import { useExtraKenyanCatalog } from '../lib/extraCatalog.ts';
+import {
+  playPosScanBeep,
+  useHardwareBarcodeScanner,
+} from '../hooks/useHardwareBarcodeScanner.ts';
 import { downloadBusinessSummaryPdf, printBusinessSheet } from '../lib/pdfGenerator.ts';
 import { StoreAvatar, StoreIconPicker } from './StoreIconPicker.tsx';
 import { KENYA_COUNTIES, searchKenyaTowns, townsForCounty } from '../shared/kenyaLocations.ts';
@@ -876,9 +880,14 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
   const handleScanLookup = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    const q = scanInput.trim().toLowerCase();
+    const raw = scanInput.trim();
+    const q = raw.toLowerCase();
     if (!q) return;
+    const cleanBarcode = normalizeBarcode(raw);
     const exactMatch =
+      (cleanBarcode
+        ? skus.find((s) => normalizeBarcode(s.barcode) === cleanBarcode)
+        : undefined) ||
       skus.find((s) => (s.barcode || '').toLowerCase() === q) ||
       skus.find((s) => s.sku_code.toLowerCase() === q) ||
       skus.find((s) => s.name.toLowerCase() === q) ||
@@ -889,12 +898,22 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           (s.barcode || '').toLowerCase().includes(q)
       );
     if (!exactMatch) {
-      onNotify(`No SKU matching "${scanInput.trim()}"`, 'err');
+      onNotify(`No SKU matching "${raw}"`, 'err');
+      return;
+    }
+    playPosScanBeep();
+    if (instantDeductOnScan && (cleanBarcode || (exactMatch.barcode || '').toLowerCase() === q)) {
+      setScanInput('');
+      void deductOneUnitFromBarcodeSale(exactMatch, cleanBarcode || raw);
       return;
     }
     addSkuToSaleCart(exactMatch);
     setScanInput('');
-    onNotify(`Added ${exactMatch.name} to POS cart`);
+    onNotify(
+      cleanBarcode && normalizeBarcode(exactMatch.barcode) === cleanBarcode
+        ? `Scanned EAN: ${cleanBarcode} — Added ${exactMatch.name}`
+        : `Added ${exactMatch.name} to POS cart`
+    );
   };
 
   const resolveCanonicalProductForBarcode = useCallback(
@@ -935,6 +954,98 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     [extraCatalog, marketPrices, vendorListings]
   );
 
+  const deductOneUnitFromBarcodeSale = useCallback(
+    async (match: VendorSku, cleanBarcode: string) => {
+      setSaving(true);
+      try {
+        const cashierName = activeCashier ? activeCashier.name : session.username;
+        const res = await api.recordVendorSales(
+          session.token,
+          [
+            {
+              sku_id: match.id,
+              qty: 1,
+              unit_price: Math.max(0, Number(match.sell_price || 0)),
+              note: `Barcode Scan (${cleanBarcode})`,
+              payment_method: 'cash',
+              cashier_id: activeCashier?.id,
+              cashier_name: cashierName,
+            },
+          ],
+          saleDate
+        );
+        const updatedSkus = res.skus || [];
+        setSkus(updatedSkus);
+        setSkuDrafts(updatedSkus.map(toSkuDraft));
+        setSales(res.sales || []);
+        await onRefreshVendorMarket();
+        const updatedSku = updatedSkus.find((s) => s.id === match.id);
+        const badge = updatedSku
+          ? getStockAvailabilityBadge(
+              updatedSku.units_remaining,
+              updatedSku.initial_stock,
+              stockDisplayMode
+            )
+          : null;
+        onNotify(
+          `Scanned EAN: ${cleanBarcode} — Deducted 1 × ${match.name}${
+            badge ? ` (${badge.label})` : ''
+          }`
+        );
+      } catch (err) {
+        onNotify(
+          err instanceof Error ? err.message : 'Failed to deduct scanned item',
+          'err'
+        );
+      } finally {
+        setSaving(false);
+      }
+    },
+    [
+      activeCashier,
+      onNotify,
+      onRefreshVendorMarket,
+      saleDate,
+      session.token,
+      session.username,
+      stockDisplayMode,
+    ]
+  );
+
+  const linkBarcodeToInventoryRow = useCallback(
+    (clean: string, rowId: string) => {
+      const canonical = resolveCanonicalProductForBarcode(clean);
+      setSkuDrafts((prev) =>
+        prev.map((d) => {
+          if (d.id !== rowId) return d;
+          const shouldFillName = !d.name.trim() && canonical.hasKnownName;
+          return {
+            ...d,
+            barcode: clean,
+            ...(shouldFillName
+              ? {
+                  name: canonical.name,
+                  brand: d.brand || canonical.brand,
+                  category: canonical.category,
+                  unit: canonical.unit,
+                  sell_price:
+                    Number(d.sell_price || 0) <= 0 && canonical.suggestedPrice
+                      ? String(canonical.suggestedPrice)
+                      : d.sell_price,
+                }
+              : {}),
+          };
+        })
+      );
+      onNotify(
+        canonical.hasKnownName
+          ? `Scanned EAN: ${clean} — Linked (${canonical.name})`
+          : `Scanned EAN: ${clean} — Linked to SKU row`
+      );
+    },
+    [onNotify, resolveCanonicalProductForBarcode]
+  );
+
   const handleDetectedBarcode = useCallback(
     async (rawCode: string) => {
       const clean = normalizeBarcode(rawCode) || rawCode.trim();
@@ -942,6 +1053,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       const rowId = barcodeScannerState.rowId;
       setBarcodeScannerState((prev) => ({ ...prev, open: false }));
       if (!clean) return;
+
+      playPosScanBeep();
 
       if (target === 'pos') {
         const match =
@@ -955,88 +1068,28 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         }
 
         if (instantDeductOnScan) {
-          setSaving(true);
-          try {
-            const cashierName = activeCashier ? activeCashier.name : session.username;
-            const res = await api.recordVendorSales(
-              session.token,
-              [
-                {
-                  sku_id: match.id,
-                  qty: 1,
-                  unit_price: Math.max(0, Number(match.sell_price || 0)),
-                  note: `Quick Barcode Scan (${clean})`,
-                  payment_method: 'cash',
-                  cashier_id: activeCashier?.id,
-                  cashier_name: cashierName,
-                },
-              ],
-              saleDate
-            );
-            const updatedSkus = res.skus || [];
-            setSkus(updatedSkus);
-            setSkuDrafts(updatedSkus.map(toSkuDraft));
-            setSales(res.sales || []);
-            await onRefreshVendorMarket();
-            onNotify(
-              `Scanned & deducted 1 × ${match.name} (${formatMoney(match.sell_price)})`
-            );
-          } catch (err) {
-            onNotify(
-              err instanceof Error ? err.message : 'Failed to deduct scanned item',
-              'err'
-            );
-          } finally {
-            setSaving(false);
-          }
+          await deductOneUnitFromBarcodeSale(match, clean);
           return;
         }
 
         addSkuToSaleCart(match);
-        onNotify(`Scanned ${match.name} — added to POS cart`);
+        onNotify(`Scanned EAN: ${clean} — Added ${match.name}`);
         return;
       }
 
-      const canonical = resolveCanonicalProductForBarcode(clean);
-
       if (target === 'inventory_row' && rowId) {
-        setSkuDrafts((prev) =>
-          prev.map((d) => {
-            if (d.id !== rowId) return d;
-            const shouldFillName = !d.name.trim() && canonical.hasKnownName;
-            return {
-              ...d,
-              barcode: clean,
-              ...(shouldFillName
-                ? {
-                    name: canonical.name,
-                    brand: d.brand || canonical.brand,
-                    category: canonical.category,
-                    unit: canonical.unit,
-                    sell_price:
-                      Number(d.sell_price || 0) <= 0 && canonical.suggestedPrice
-                        ? String(canonical.suggestedPrice)
-                        : d.sell_price,
-                  }
-                : {}),
-            };
-          })
-        );
-        onNotify(
-          canonical.hasKnownName
-            ? `Linked barcode ${clean} (${canonical.name})`
-            : `Linked barcode ${clean} to SKU row`
-        );
+        linkBarcodeToInventoryRow(clean, rowId);
         return;
       }
 
       if (target === 'inventory_new') {
+        const canonical = resolveCanonicalProductForBarcode(clean);
         const existing = skuDrafts.find(
           (d) => normalizeBarcode(d.barcode) === clean || d.barcode === clean
         );
         if (existing) {
           setSkuFilter(clean);
-          onNotify(`Barcode ${clean} is already linked to ${existing.name || existing.sku_code}`);
+          onNotify(`Scanned EAN: ${clean} — Already linked to ${existing.name || existing.sku_code}`);
           return;
         }
         setSkuDrafts((prev) => [
@@ -1061,28 +1114,128 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         ]);
         onNotify(
           canonical.hasKnownName
-            ? `Added new SKU for ${canonical.name} (${clean}) — click Save All Changes`
-            : `Added new SKU row with barcode ${clean} — enter product name & Save`
+            ? `Scanned EAN: ${clean} — Added ${canonical.name} (click Save All Changes)`
+            : `Scanned EAN: ${clean} — Added SKU row (enter name & Save)`
         );
       }
     },
     [
-      activeCashier,
       addSkuToSaleCart,
       barcodeScannerState.rowId,
       barcodeScannerState.target,
+      deductOneUnitFromBarcodeSale,
       instantDeductOnScan,
+      linkBarcodeToInventoryRow,
       onNotify,
-      onRefreshVendorMarket,
       profile.contact_info,
       resolveCanonicalProductForBarcode,
-      saleDate,
-      session.token,
-      session.username,
       skuDrafts,
       skus,
     ]
   );
+
+  // Global USB / Bluetooth HID Hardware Barcode Scanner Listener (Windows POS & Android tablets)
+  const hardwareScannerEnabled =
+    (tab === 'sales' || tab === 'inventory') &&
+    !barcodeScannerState.open &&
+    !pinModalOpen &&
+    !staffModalOpen &&
+    !posModalOpen &&
+    !editingSale &&
+    !editingRestock;
+
+  const handleHardwareBarcodeScan = useCallback(
+    (
+      rawCode: string,
+      meta: { source: 'hid_wedge' | 'focused_input'; targetRowId?: string }
+    ) => {
+      const clean = normalizeBarcode(rawCode) || rawCode.trim();
+      if (!clean) return;
+
+      if (tab === 'sales' || isCashierLocked) {
+        const match =
+          skus.find((s) => normalizeBarcode(s.barcode) === clean) ||
+          skus.find((s) => (s.barcode || '').toLowerCase() === clean.toLowerCase()) ||
+          skus.find((s) => s.sku_code.toLowerCase() === clean.toLowerCase());
+
+        if (!match) {
+          onNotify(`Scanned EAN: ${clean} — No matching SKU found in store inventory`, 'err');
+          return;
+        }
+
+        if (instantDeductOnScan) {
+          void deductOneUnitFromBarcodeSale(match, clean);
+          return;
+        }
+
+        addSkuToSaleCart(match);
+        setScanInput('');
+        onNotify(`Scanned EAN: ${clean} — Added ${match.name}`);
+        return;
+      }
+
+      if (tab === 'inventory') {
+        if (meta.targetRowId) {
+          linkBarcodeToInventoryRow(clean, meta.targetRowId);
+          return;
+        }
+        const canonical = resolveCanonicalProductForBarcode(clean);
+        const existing = skuDrafts.find(
+          (d) => normalizeBarcode(d.barcode) === clean || d.barcode === clean
+        );
+        if (existing) {
+          setSkuFilter(clean);
+          onNotify(`Scanned EAN: ${clean} — Found ${existing.name || existing.sku_code}`);
+          return;
+        }
+        setSkuDrafts((prev) => [
+          {
+            id: `new_${makeLocalId()}`,
+            isNew: true,
+            sku_code: `SKU-${String(prev.length + 1).padStart(3, '0')}`,
+            barcode: clean,
+            name: canonical.name,
+            brand: canonical.brand,
+            category: canonical.category,
+            unit: canonical.unit,
+            cost_price: '0',
+            sell_price: canonical.suggestedPrice ? String(canonical.suggestedPrice) : '0',
+            units_remaining: '1',
+            initial_stock: 1,
+            reorder_level: '5',
+            published: true,
+            contact_info: profile.contact_info || '',
+          },
+          ...prev,
+        ]);
+        onNotify(
+          canonical.hasKnownName
+            ? `Scanned EAN: ${clean} — Added ${canonical.name} (click Save All Changes)`
+            : `Scanned EAN: ${clean} — Added SKU row`
+        );
+      }
+    },
+    [
+      addSkuToSaleCart,
+      deductOneUnitFromBarcodeSale,
+      instantDeductOnScan,
+      isCashierLocked,
+      linkBarcodeToInventoryRow,
+      onNotify,
+      profile.contact_info,
+      resolveCanonicalProductForBarcode,
+      skuDrafts,
+      skus,
+      tab,
+    ]
+  );
+
+  useHardwareBarcodeScanner({
+    enabled: hardwareScannerEnabled,
+    onScan: handleHardwareBarcodeScan,
+    maxCharIntervalMs: 45,
+    minLength: 6,
+  });
 
   // Multi-item Sale handler
   const saleDraftTotal = useMemo(
@@ -1721,9 +1874,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
   return (
     <div className="min-h-screen warm-bento-canvas text-[#0F172A] flex flex-col pb-[calc(5.75rem+env(safe-area-inset-bottom,0px))] lg:pb-8">
-      {/* Top Bar */}
-      <header className="sticky top-0 z-30 safe-top bg-white/85 backdrop-blur-md border-b border-white/90 shadow-xs">
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-3">
+      {/* Top Bar with Translucent Frosted Glass Navigation Dock */}
+      <header className="sticky top-0 z-30 safe-top bg-white/55 backdrop-blur-xl border-b border-white/50 shadow-[0_4px_24px_rgba(15,23,42,0.05)]">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-[70px] flex items-center justify-between gap-2 sm:gap-3">
           <div className="flex items-center gap-2.5 shrink-0 min-w-0">
             {profile.icon ? (
               <StoreAvatar
@@ -1737,7 +1890,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
               <img
                 src="/business-icon.png"
                 alt="Maze® Business"
-                className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl border border-slate-200 object-cover shrink-0 shadow-xs"
+                className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl border border-white/70 object-cover shrink-0 shadow-xs"
                 referrerPolicy="no-referrer"
               />
             )}
@@ -1752,7 +1905,16 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           </div>
 
           {!isCashierLocked && (
-            <nav className="hidden lg:flex items-center gap-0.5 xl:gap-1" aria-label="Business navigation">
+            <nav
+              className="hidden lg:flex items-center gap-1 rounded-[18px] p-[5px] shadow-[0_6px_24px_rgba(15,23,42,0.06)]"
+              aria-label="Business navigation"
+              style={{
+                background: 'rgba(255, 255, 255, 0.68)',
+                backdropFilter: 'blur(18px)',
+                WebkitBackdropFilter: 'blur(18px)',
+                border: '1px solid rgba(255, 255, 255, 0.45)',
+              }}
+            >
               {DESKTOP_NAV_ITEMS.map((item) => {
                 const active = tab === item.id;
                 return (
@@ -1760,10 +1922,15 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     key={item.id}
                     type="button"
                     onClick={() => setTab(item.id)}
-                    className={`inline-flex items-center gap-1.5 px-3 xl:px-3.5 py-2 rounded-xl text-[13px] font-semibold whitespace-nowrap shrink-0 transition-colors min-h-[40px] ${
+                    style={
                       active
-                        ? 'bg-[#2EAB48] text-white shadow-xs'
-                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                        ? { background: 'linear-gradient(135deg, #16a34a 0%, #10b981 100%)' }
+                        : undefined
+                    }
+                    className={`inline-flex items-center gap-1.5 px-3 xl:px-3.5 py-2 rounded-[13px] text-[13px] font-semibold whitespace-nowrap shrink-0 transition-all duration-150 min-h-[38px] ${
+                      active
+                        ? 'text-white shadow-[0_4px_14px_rgba(16,185,129,0.34)]'
+                        : 'text-[#334155] hover:bg-white/90 hover:-translate-y-px hover:text-slate-950 hover:shadow-xs'
                     }`}
                   >
                     {item.icon}
@@ -1776,7 +1943,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
           <div className="flex items-center gap-1.5 shrink-0">
             {!isOnline && (
-              <span className="inline-flex items-center gap-1 text-xs font-medium text-[#D97706] px-1.5 py-1">
+              <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#D97706] bg-amber-50/85 border border-amber-200/70 rounded-full px-2.5 py-1 backdrop-blur-md">
                 <WifiOff className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">Offline</span>
               </span>
@@ -1786,7 +1953,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
               <button
                 type="button"
                 onClick={() => setPinModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#ECF9F0] border border-[#BCE6C6] text-[#248F3B] hover:bg-[#DDF5E4] text-xs font-bold min-h-[40px] whitespace-nowrap transition-colors"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-emerald-50/85 backdrop-blur-md border border-[#BCE6C6] text-[#248F3B] hover:bg-emerald-100/90 text-xs font-bold min-h-[38px] whitespace-nowrap transition-all shadow-xs"
               >
                 <Lock className="w-3.5 h-3.5" />
                 <span>Till: {activeCashier?.name} · Unlock / Switch</span>
@@ -1798,7 +1965,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   onClick={() => setPinModalOpen(true)}
                   aria-label="Lock Counter to Cashier PIN"
                   title="Lock Counter to Cashier PIN"
-                  className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl border border-[#BCE6C6] bg-[#ECF9F0] text-xs font-semibold text-[#248F3B] hover:bg-[#DDF5E4] min-h-[40px] whitespace-nowrap transition-colors"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full border border-emerald-300/70 bg-emerald-50/75 backdrop-blur-md text-xs font-semibold text-[#248F3B] hover:bg-emerald-100/85 hover:-translate-y-px min-h-[38px] whitespace-nowrap transition-all shadow-xs"
                 >
                   <KeyRound className="w-3.5 h-3.5" />
                   <span className="hidden xl:inline">Till Lock</span>
@@ -1809,7 +1976,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   onClick={() => setPosModalOpen(true)}
                   aria-label="POS Sync"
                   title="POS Webhook & CSV Sync"
-                  className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[40px] whitespace-nowrap transition-colors"
+                  className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 rounded-full border border-white/75 bg-white/72 backdrop-blur-md text-xs font-semibold text-slate-700 hover:bg-white/95 hover:-translate-y-px min-h-[38px] whitespace-nowrap transition-all shadow-xs"
                 >
                   <Database className="w-3.5 h-3.5 text-[#2EAB48]" />
                   <span className="hidden 2xl:inline">POS Sync</span>
@@ -1820,7 +1987,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   onClick={() => onOpenChat()}
                   aria-label="Messages"
                   title="Customer & Support Messages"
-                  className="relative inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[40px] transition-colors"
+                  className="relative inline-flex items-center gap-1.5 px-3 py-2 rounded-full border border-white/75 bg-white/72 backdrop-blur-md text-xs font-semibold text-slate-700 hover:bg-white/95 hover:-translate-y-px min-h-[38px] transition-all shadow-xs"
                 >
                   <MessageSquare className="w-4 h-4 text-[#2EAB48]" />
                   <span className="hidden 2xl:inline">Messages</span>
@@ -1831,7 +1998,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   type="button"
                   onClick={onSwitchToHousehold}
                   title="Switch to Maze® Household"
-                  className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[40px] whitespace-nowrap transition-colors"
+                  className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 rounded-full border border-blue-200/80 bg-blue-50/75 backdrop-blur-md text-xs font-semibold text-[#1F5FCF] hover:bg-blue-100/85 hover:-translate-y-px min-h-[38px] whitespace-nowrap transition-all shadow-xs"
                 >
                   <Home className="w-3.5 h-3.5 text-[#1F5FCF]" />
                   <span className="hidden xl:inline">Household</span>
@@ -1840,7 +2007,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                 <button
                   type="button"
                   onClick={() => onOpenAccount('account')}
-                  className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 min-h-[40px] whitespace-nowrap transition-colors"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 hover:-translate-y-px min-h-[38px] whitespace-nowrap transition-all shadow-xs"
                 >
                   <User className="w-3.5 h-3.5 shrink-0" />
                   <span className="max-w-[70px] sm:max-w-[96px] truncate">{session.username}</span>
@@ -1893,7 +2060,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 pt-5 flex-1 space-y-5">
         {/* Mandatory Shop Location Card (Hidden in Cashier Lock Mode) */}
         {!isCashierLocked && (!locationComplete || editingLocation) && (
-          <section className="bg-white rounded-2xl border border-[#BCE6C6] p-5 space-y-4">
+          <section className="bento-glass border-[#BCE6C6] p-5 space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h2 className="text-lg font-bold text-slate-900">
@@ -2377,7 +2544,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   </form>
                 </section>
 
-                <section className="bg-white rounded-2xl border border-slate-200 p-5">
+                <section className="bento-glass p-5">
                   <h3 className="text-base font-bold text-slate-900 mb-3">
                     Incoming Stock Purchase History ({restocks.length})
                   </h3>
@@ -2523,7 +2690,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
               <div className="space-y-4">
                 {/* Competitive Intelligence Summary Strip */}
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-                  <div className="bg-white/95 rounded-2xl border border-slate-200/90 p-4 shadow-sm shadow-slate-900/[0.04]">
+                  <div className="bento-glass p-4">
                     <p className="text-xs font-semibold text-slate-500">Tracked SKUs</p>
                     <p className="text-xl font-bold text-slate-900 mt-0.5 tabular-nums">
                       {bizSummary.sku_count}
@@ -2532,7 +2699,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       {formatQty(bizSummary.total_units)} total units on hand
                     </p>
                   </div>
-                  <div className="bg-[#FEF8EC]/95 rounded-2xl border border-amber-200/80 p-4 shadow-sm shadow-slate-900/[0.03]">
+                  <div className="bento-glass bg-amber-50/75 border-amber-200/80 p-4">
                     <p className="text-xs font-semibold text-amber-800">Low Stock Alerts</p>
                     <p className="text-xl font-bold text-[#D97706] mt-0.5 tabular-nums">
                       {bizSummary.low_stock_count}
@@ -2541,7 +2708,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       At or below reorder threshold
                     </p>
                   </div>
-                  <div className="bg-[#EEF4FC]/90 rounded-2xl border border-[#C9DCF8] p-4 shadow-sm shadow-slate-900/[0.03]">
+                  <div className="bento-glass bg-sky-50/75 border-sky-200/80 p-4">
                     <p className="text-xs font-semibold text-[#194EB0]">Reorder Capital Needed</p>
                     <p className="text-xl font-bold text-slate-900 mt-0.5 tabular-nums">
                       {formatMoney(totalReorderCapital)}
@@ -2550,7 +2717,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       Cost to restore 2× safety stock
                     </p>
                   </div>
-                  <div className="bg-gradient-to-br from-[#0B2315] via-[#123822] to-[#195331] text-white rounded-2xl p-4 shadow-md shadow-[#2EAB48]/15">
+                  <div className="bg-gradient-to-br from-[#0B2315] via-[#123822] to-[#195331] text-white rounded-[22px] p-4 shadow-md shadow-[#2EAB48]/15">
                     <p className="text-xs font-semibold text-emerald-200">Retail Valuation</p>
                     <p className="text-xl font-bold text-white mt-0.5 tabular-nums">
                       {formatMoney(bizSummary.stock_valuation_retail)}
@@ -2564,10 +2731,16 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                 <section className="bento-glass p-5 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
-                      <h2 className="text-lg font-bold text-slate-900">
-                        Fast Bulk SKU Editor &amp; Margin Intelligence
-                      </h2>
-                      <p className="text-xs text-slate-500">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="text-lg font-bold text-slate-900">
+                          Fast Bulk SKU Editor &amp; Margin Intelligence
+                        </h2>
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border border-[#BCE6C6] bg-[#ECF9F0]/90 text-[11px] font-semibold text-[#248F3B]">
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#2EAB48]" />
+                          USB / Bluetooth Scanner Ready
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-500 mt-0.5">
                         Live margin %, 30-day sales velocity, cover days, and benchmark comparison against community Vendor Prices.
                       </p>
                     </div>
@@ -3008,6 +3181,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     <div className="flex items-center gap-1">
                                       <input
                                         type="text"
+                                        data-barcode-scan-input="sku"
+                                        data-barcode-row-id={row.id}
                                         value={row.barcode}
                                         onChange={(e) =>
                                           setSkuDrafts((prev) =>
@@ -3280,11 +3455,17 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                 <section className="bento-glass p-5 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
-                      <h2 className="text-lg font-bold text-slate-900">
-                        Quick POS Counter &amp; Receipt Checkout
-                      </h2>
-                      <p className="text-xs text-slate-500">
-                        Scan a barcode or tap SKU tiles to ring up Cash, M-Pesa, Split, or Credit sales from any phone or desktop.
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="text-lg font-bold text-slate-900">
+                          Quick POS Counter &amp; Receipt Checkout
+                        </h2>
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border border-[#BCE6C6] bg-[#ECF9F0]/90 text-[11px] font-semibold text-[#248F3B]">
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#2EAB48]" />
+                          USB / Bluetooth Scanner Ready
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        Scan with a USB/Bluetooth handheld scanner, phone camera, or tap SKU tiles to ring up Cash, M-Pesa, Split, or Credit sales.
                       </p>
                     </div>
                     <div className="flex items-center gap-2">
@@ -3293,7 +3474,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         type="date"
                         value={saleDate}
                         onChange={(e) => setSaleDate(e.target.value)}
-                        className="rounded-xl border border-slate-300 px-3 py-1.5 text-sm min-h-[40px]"
+                        className="rounded-xl border border-slate-300 bg-white/90 px-3 py-1.5 text-sm min-h-[40px]"
                       />
                     </div>
                   </div>
@@ -3311,10 +3492,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                             <Barcode className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                             <input
                               type="text"
+                              data-barcode-scan-input="pos"
                               value={scanInput}
                               onChange={(e) => setScanInput(e.target.value)}
-                              placeholder="Scan barcode, type SKU-001 or item name and press Enter..."
-                              className="w-full rounded-xl border border-slate-300 bg-white pl-9 pr-3 py-2 text-sm min-h-[42px]"
+                              placeholder="Scan with USB/Bluetooth scanner, type SKU-001 or item name & press Enter..."
+                              className="w-full rounded-xl border border-slate-300 bg-white/90 pl-9 pr-3 py-2 text-sm min-h-[42px]"
                             />
                           </div>
                           <button
@@ -3323,7 +3505,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                             className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl border border-[#BCE6C6] bg-[#ECF9F0] hover:bg-[#DDF5E4] text-[#248F3B] text-xs font-bold min-h-[42px]"
                           >
                             <ScanBarcode className="w-4 h-4" />
-                            Scan Barcode
+                            Camera Scan
                           </button>
                           <button
                             type="submit"
@@ -3340,7 +3522,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                             onChange={(e) => setInstantDeductOnScan(e.target.checked)}
                             className="rounded border-slate-300 text-[#2EAB48]"
                           />
-                          Instant 1-unit Cash sale &amp; stock deduction when camera scans a barcode
+                          Instant 1-unit Cash sale &amp; stock deduction when scanning a barcode (USB/Bluetooth or camera)
                         </label>
                       </div>
 
@@ -3357,10 +3539,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                 key={sku.id}
                                 type="button"
                                 onClick={() => addSkuToSaleCart(sku)}
-                                className={`text-left rounded-xl border p-2.5 transition-all min-h-[68px] flex items-center gap-2.5 shadow-xs ${
+                                className={`text-left rounded-2xl border p-2.5 transition-all min-h-[68px] flex items-center gap-2.5 shadow-xs ${
                                   outOfStock
-                                    ? 'border-slate-200 bg-slate-50 text-slate-400'
-                                    : 'border-slate-200 bg-white hover:border-[#2EAB48] hover:bg-[#ECF9F0]/60'
+                                    ? 'border-slate-200/80 bg-white/50 text-slate-400'
+                                    : 'border-white/85 bg-white/82 backdrop-blur-sm hover:border-[#2EAB48] hover:bg-white'
                                 }`}
                               >
                                 <ProductThumbnail
@@ -3640,7 +3822,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   )}
                 </section>
 
-                <section className="bg-white rounded-2xl border border-slate-200 p-5">
+                <section className="bento-glass p-5">
                   <h3 className="text-base font-bold text-slate-900 mb-3">
                     Recent Sales Ledger ({sales.length})
                   </h3>
@@ -3653,14 +3835,15 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           const payMethod =
                             s.payment_method || (s.channel === 'pos' ? 'mpesa' : 'cash');
                           const unpaidCredit = payMethod === 'credit' && s.paid === false;
+                          const saleDept = skus.find((sku) => sku.id === s.sku_id)?.category;
                           return (
                             <div
                               key={s.id}
-                              className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 space-y-2"
+                              className="rounded-2xl border border-white/85 bg-white/75 backdrop-blur-sm p-3 space-y-2"
                             >
                               <div className="flex items-start justify-between gap-2">
                                 <div className="flex items-center gap-2.5 min-w-0">
-                                  <ProductThumbnail title={s.sku_name} size="sm" />
+                                  <ProductThumbnail title={s.sku_name} department={saleDept} size="sm" />
                                   <div className="min-w-0">
                                     <p className="text-sm font-bold text-slate-900 leading-snug truncate">{s.sku_name}</p>
                                     <p className="text-xs text-slate-500 mt-0.5 truncate">
@@ -3753,12 +3936,13 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                               const payMethod =
                                 s.payment_method || (s.channel === 'pos' ? 'mpesa' : 'cash');
                               const unpaidCredit = payMethod === 'credit' && s.paid === false;
+                              const saleDept = skus.find((sku) => sku.id === s.sku_id)?.category;
                               return (
                                 <tr key={s.id}>
                                   <td className="py-2 pr-3 text-slate-600">{formatDisplayDate(s.date)}</td>
                                   <td className="py-2 pr-3 font-medium text-slate-900">
                                     <div className="flex items-center gap-2">
-                                      <ProductThumbnail title={s.sku_name} size="sm" />
+                                      <ProductThumbnail title={s.sku_name} department={saleDept} size="sm" />
                                       <div>
                                         <span>{s.sku_name}</span>
                                         {s.customer_name && (
@@ -3924,7 +4108,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           return (
                           <div
                             key={item.id}
-                            className="rounded-2xl border border-slate-200/90 p-4 space-y-2 bg-gradient-to-br from-white to-[#F4FAF6] shadow-xs hover:border-[#2EAB48]/60 transition-colors"
+                            className="rounded-2xl border border-white/85 bg-white/78 backdrop-blur-md p-4 space-y-2 shadow-xs hover:bg-white/95 hover:border-[#2EAB48]/60 transition-all"
                           >
                             <div className="flex items-start gap-3">
                               <ProductThumbnail
@@ -4227,7 +4411,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
             {/* SUMMARY (DUAL: BUSINESS P&L + SHIFT PAYMENTS vs HOUSEHOLD SUMMARY) */}
             {tab === 'summary' && !isCashierLocked && (
               <div className="space-y-5">
-                <div className="flex flex-wrap items-center justify-between gap-3 bg-white rounded-2xl border border-slate-200 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 bento-glass p-4">
                   <div className="inline-flex border border-slate-300 overflow-hidden rounded-xl">
                     <button
                       type="button"
@@ -4312,7 +4496,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                 {summaryMode === 'business' ? (
                   <div className="space-y-5">
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                      <div className="bg-white rounded-2xl border border-slate-200 p-4">
+                      <div className="bento-glass p-4">
                         <p className="text-xs font-semibold text-slate-500">Total Revenue</p>
                         <p className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">
                           {formatMoney(bizSummary.revenue_total)}
@@ -4322,7 +4506,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           {formatMoney(bizSummary.revenue_month)}
                         </p>
                       </div>
-                      <div className="bg-white rounded-2xl border border-slate-200 p-4">
+                      <div className="bento-glass p-4">
                         <p className="text-xs font-semibold text-slate-500">Restock Spend</p>
                         <p className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">
                           {formatMoney(bizSummary.total_spent)}
@@ -4331,7 +4515,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           COGS sold: {formatMoney(bizSummary.cogs_total)}
                         </p>
                       </div>
-                      <div className="bg-white rounded-2xl border border-slate-200 p-4">
+                      <div className="bento-glass p-4">
                         <p className="text-xs font-semibold text-slate-500">Gross Profit</p>
                         <p className="text-2xl font-bold text-[#2EAB48] mt-1 tabular-nums">
                           {formatMoney(bizSummary.gross_profit)}
@@ -4340,7 +4524,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           Margin: {bizSummary.margin_pct.toFixed(1)}%
                         </p>
                       </div>
-                      <div className="bg-white rounded-2xl border border-slate-200 p-4">
+                      <div className="bento-glass p-4">
                         <p className="text-xs font-semibold text-slate-500">Stock Valuation (Retail)</p>
                         <p className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">
                           {formatMoney(bizSummary.stock_valuation_retail)}
@@ -4353,7 +4537,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     </div>
 
                     {/* Shift Payment Breakdown */}
-                    <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
+                    <div className="bento-glass p-5 space-y-3">
                       <h3 className="text-base font-bold text-slate-900">
                         Shift Cash vs M-Pesa &amp; Credit Breakdown
                       </h3>
@@ -4387,7 +4571,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       </div>
                     </div>
 
-                    <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
+                    <div className="bento-glass p-5 space-y-3">
                       <div className="flex items-center gap-2">
                         <TrendingUp className="w-4 h-4 text-[#2EAB48]" />
                         <h3 className="text-base font-bold text-slate-900">
@@ -4512,7 +4696,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     <button
                       type="button"
                       onClick={() => setPinModalOpen(true)}
-                      className="bg-white rounded-2xl border border-[#BCE6C6] hover:border-[#2EAB48] p-4 flex items-center gap-3 text-left shadow-xs hover:shadow-md transition-all"
+                      className="bento-glass border-[#BCE6C6] hover:border-[#2EAB48] p-4 flex items-center gap-3 text-left hover:shadow-md transition-all"
                     >
                       <div className="w-10 h-10 rounded-xl bg-[#ECF9F0] border border-[#BCE6C6] flex items-center justify-center shrink-0">
                         <Lock className="w-5 h-5 text-[#2EAB48]" />
@@ -4530,9 +4714,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     <button
                       type="button"
                       onClick={onSwitchToHousehold}
-                      className="bg-white rounded-2xl border border-slate-200 hover:border-[#1F5FCF] p-4 flex items-center gap-3 text-left shadow-xs hover:shadow-md transition-all"
+                      className="bento-glass hover:border-[#1F5FCF] p-4 flex items-center gap-3 text-left hover:shadow-md transition-all"
                     >
-                      <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-center shrink-0">
+                      <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-200 text-[#1F5FCF] flex items-center justify-center shrink-0">
                         <Home className="w-5 h-5 text-[#1F5FCF]" />
                       </div>
                       <div className="min-w-0">
@@ -4556,7 +4740,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     <button
                       type="button"
                       onClick={() => setTab('summary')}
-                      className="bg-white rounded-2xl border border-slate-200 hover:border-slate-300 p-4 flex flex-col items-start gap-2.5 text-left shadow-xs hover:shadow-md transition-all"
+                      className="bento-glass hover:border-[#2EAB48]/60 p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
                     >
                       <div className="w-9 h-9 rounded-xl bg-[#ECF9F0] border border-[#BCE6C6] flex items-center justify-center">
                         <BarChart3 className="w-4 h-4 text-[#2EAB48]" />
@@ -4569,7 +4753,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     <button
                       type="button"
                       onClick={() => setStaffModalOpen(true)}
-                      className="bg-white rounded-2xl border border-slate-200 hover:border-slate-300 p-4 flex flex-col items-start gap-2.5 text-left shadow-xs hover:shadow-md transition-all"
+                      className="bento-glass hover:border-[#2EAB48]/60 p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
                     >
                       <div className="w-9 h-9 rounded-xl bg-[#ECF9F0] border border-[#BCE6C6] flex items-center justify-center">
                         <Users className="w-4 h-4 text-[#2EAB48]" />
@@ -4582,7 +4766,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     <button
                       type="button"
                       onClick={() => setPosModalOpen(true)}
-                      className="bg-white rounded-2xl border border-slate-200 hover:border-slate-300 p-4 flex flex-col items-start gap-2.5 text-left shadow-xs hover:shadow-md transition-all"
+                      className="bento-glass hover:border-[#2EAB48]/60 p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
                     >
                       <div className="w-9 h-9 rounded-xl bg-[#ECF9F0] border border-[#BCE6C6] flex items-center justify-center">
                         <Database className="w-4 h-4 text-[#2EAB48]" />
@@ -4595,7 +4779,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     <button
                       type="button"
                       onClick={() => onOpenChat()}
-                      className="relative bg-white rounded-2xl border border-slate-200 hover:border-slate-300 p-4 flex flex-col items-start gap-2.5 text-left shadow-xs hover:shadow-md transition-all"
+                      className="relative bento-glass hover:border-[#2EAB48]/60 p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
                     >
                       <div className="w-9 h-9 rounded-xl bg-[#ECF9F0] border border-[#BCE6C6] flex items-center justify-center">
                         <MessageSquare className="w-4 h-4 text-[#2EAB48]" />
@@ -4611,7 +4795,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     <button
                       type="button"
                       onClick={() => onOpenAccount('account')}
-                      className="bg-white rounded-2xl border border-slate-200 hover:border-slate-300 p-4 flex flex-col items-start gap-2.5 text-left shadow-xs hover:shadow-md transition-all"
+                      className="bento-glass hover:border-[#2EAB48]/60 p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
                     >
                       <div className="w-9 h-9 rounded-xl bg-[#ECF9F0] border border-[#BCE6C6] flex items-center justify-center">
                         <Settings className="w-4 h-4 text-[#2EAB48]" />
@@ -4624,7 +4808,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     <button
                       type="button"
                       onClick={() => onOpenAccount(session.admin ? 'admin' : 'help')}
-                      className="bg-white rounded-2xl border border-slate-200 hover:border-slate-300 p-4 flex flex-col items-start gap-2.5 text-left shadow-xs hover:shadow-md transition-all"
+                      className="bento-glass hover:border-[#2EAB48]/60 p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
                     >
                       <div className="w-9 h-9 rounded-xl bg-[#ECF9F0] border border-[#BCE6C6] flex items-center justify-center">
                         <ShieldCheck className="w-4 h-4 text-[#2EAB48]" />

@@ -19,7 +19,8 @@
     overflow-x: hidden;
     -webkit-overflow-scrolling: touch;
     font-family: var(--font-sans);
-    background-color: #F5F7FA;
+    background: linear-gradient(135deg, #fef3c7 0%, #f8fafc 45%, #e0f2fe 100%);
+    background-attachment: fixed;
     color: #0F172A;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
