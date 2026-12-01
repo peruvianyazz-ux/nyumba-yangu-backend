@@ -443,7 +443,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
   const showDepletedInput = tracksDepletion(data.products, modal.product);
 
   return (
-    <div className="bg-white/95 border border-slate-200/90 rounded-2xl p-4 sm:p-6 shadow-sm shadow-slate-900/[0.04]">
+    <div className="bento-glass p-4 sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="text-lg font-bold text-slate-900">Purchases &amp; Subscriptions</h2>

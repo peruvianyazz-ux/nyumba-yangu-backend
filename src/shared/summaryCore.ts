@@ -78,6 +78,8 @@ export function formatMoney(value: number): string {
   return `Ksh ${num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
+export const formatKes = formatMoney;
+
 export function formatQty(value: number): string {
   if (!Number.isFinite(value)) return '0';
   return String(Number(value.toFixed(4)));

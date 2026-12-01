@@ -751,6 +751,50 @@ app.get(
   })
 );
 
+// ---------- Local Community Events Endpoints ----------
+app.get(
+  '/api/events',
+  wrap(async (req, res) => {
+    const store = getStore();
+    const county = typeof req.query.county === 'string' ? req.query.county : undefined;
+    res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=120');
+    res.json({ events: await store.listEvents(county) });
+  })
+);
+
+app.post(
+  '/api/events',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    const event = await store.saveEvent(user, body);
+    res.json({ ok: true, event });
+  })
+);
+
+app.delete(
+  '/api/events/:id',
+  wrap(async (req, res) => {
+    const { store, user } = await requireSession(req);
+    res.json(await store.deleteEvent(user, String(req.params.id || '')));
+  })
+);
+
+app.post(
+  '/api/events/feature-request',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json(await store.requestEventFeature(user, body));
+  })
+);
+
+app.get(
+  '/api/events/:id/status',
+  wrap(async (req, res) => {
+    const { store, user } = await requireSession(req);
+    res.json(await store.getEventStatus(user, String(req.params.id || '')));
+  })
+);
+
 // ---------- Maze Business & POS Endpoints ----------
 app.get(
   '/api/business/state',

@@ -4,6 +4,7 @@ import type {
   ChatMessage,
   ChatThreadSummary,
   HouseholdData,
+  LocalEvent,
   MarketPriceEntry,
   MpesaPaymentRecord,
   Policies,
@@ -477,6 +478,68 @@ export const api = {
 
   getChatMark: (token: string | null) =>
     requestJson<{ mark: string }>('POST', '/api/messages/mark', {}, token),
+
+  fetchEvents: (county?: string) => {
+    const qs = county && county !== 'All' ? `?county=${encodeURIComponent(county)}` : '';
+    return requestJson<{ events: LocalEvent[] }>('GET', `/api/events${qs}`);
+  },
+
+  saveEvent: (
+    token: string | null,
+    payload: {
+      id?: string;
+      title: string;
+      category: string;
+      county: string;
+      venue: string;
+      event_date: string;
+      event_time: string;
+      entry_fee_kes: number;
+      description: string;
+      organizer_name: string;
+    }
+  ) => requestJson<{ ok: boolean; event: LocalEvent }>('POST', '/api/events', payload, token),
+
+  deleteEvent: (token: string | null, id: string) =>
+    requestJson<{ ok: boolean; deleted: string }>(
+      'DELETE',
+      `/api/events/${encodeURIComponent(id)}`,
+      undefined,
+      token
+    ),
+
+  requestEventFeature: (
+    token: string | null,
+    payload: {
+      id?: string;
+      title: string;
+      category: string;
+      county: string;
+      venue: string;
+      event_date: string;
+      event_time: string;
+      entry_fee_kes: number;
+      description: string;
+      organizer_name: string;
+      phone: string;
+    }
+  ) =>
+    requestJson<{
+      ok: boolean;
+      event: LocalEvent;
+      checkout_request_id: string;
+      merchant_request_id: string;
+      amount_kes: number;
+      customer_message: string;
+    }>('POST', '/api/events/feature-request', payload, token),
+
+  getEventStatus: (token: string | null, id: string) =>
+    requestJson<{ event: LocalEvent | null; payment: MpesaPaymentRecord | null }>(
+      'GET',
+      `/api/events/${encodeURIComponent(id)}/status`,
+      undefined,
+      token
+    ),
 
   // Business / Vendor APIs
   getBusinessState: (token: string | null) =>

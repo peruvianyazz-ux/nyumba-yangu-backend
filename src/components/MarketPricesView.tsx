@@ -9,6 +9,7 @@ import {
   MessageCircle,
   PauseCircle,
   PlayCircle,
+  ScanBarcode,
   Search,
   Share2,
   ShieldAlert,
@@ -27,10 +28,12 @@ import {
 } from '../shared/summaryCore.ts';
 import { UNITS } from '../shared/syncCore.ts';
 import type {
+  LocalEvent,
   MarketPriceEntry,
   Product,
   Purchase,
   ShoppingItem,
+  ShoppingTrip,
   SponsoredAd,
   SponsoredAdStatus,
   VendorListing,
@@ -42,6 +45,9 @@ import {
   type MarketplaceDepartment,
 } from '../lib/extraCatalog.ts';
 import { getProductVisual } from '../lib/productVisuals.ts';
+import { BarcodeComparisonSheet } from './BarcodeComparisonSheet.tsx';
+import { BarcodeScannerModal } from './BarcodeScannerModal.tsx';
+import { EventsSection } from './EventsSection.tsx';
 import { ProductSearchPicker } from './ProductSearchPicker.tsx';
 import { ProductThumbnail } from './ProductThumbnail.tsx';
 import { SponsoredAdBanner } from './SponsoredAdBanner.tsx';
@@ -55,11 +61,20 @@ interface MarketPricesViewProps {
   prices: MarketPriceEntry[];
   vendorListings: VendorListing[];
   ads: SponsoredAd[];
+  events?: LocalEvent[];
+  token?: string | null;
+  userUid?: string;
+  trips?: ShoppingTrip[];
   products: Product[];
   purchases: Purchase[];
   plannerItems: ShoppingItem[];
   username: string;
   isAdmin: boolean;
+  onEventsUpdated?: (next: LocalEvent[]) => void;
+  onAddToTrip?: (
+    tripId: string,
+    item: { product: string; brand?: string; unit: string; est_price: number; qty: number }
+  ) => void;
   onSharePrice: (payload: {
     product: string;
     brand?: string;
@@ -98,11 +113,17 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
   prices,
   vendorListings,
   ads,
+  events = [],
+  token = null,
+  userUid,
+  trips = [],
   products,
   purchases,
   plannerItems,
   username,
   isAdmin,
+  onEventsUpdated,
+  onAddToTrip,
   onSharePrice,
   onDeletePrice,
   onReportPrice,
@@ -119,6 +140,14 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
   const [page, setPage] = useState(1);
   const [vendorSearch, setVendorSearch] = useState('');
   const [countyFilter, setCountyFilter] = useState('All');
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [radarState, setRadarState] = useState<{
+    open: boolean;
+    barcode?: string;
+    queryName?: string;
+    brand?: string;
+    unit?: string;
+  }>({ open: false });
   const { items: extraCatalog, loading: extraCatalogLoading } = useExtraKenyanCatalog();
 
   // Share tab state: selectable planner picked items + recent logged purchases + manual entry
@@ -749,7 +778,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
           {subTab === 'market' && (
             <>
               <div className="mt-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="relative flex-1 max-w-md">
+                <div className="relative flex-1 max-w-lg">
                   <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
@@ -758,22 +787,33 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                       setSearch(e.target.value);
                       setPage(1);
                     }}
-                    placeholder="Search cement, unga, sneakers, pilau, stores..."
-                    className="w-full min-h-[42px] rounded-full border border-white/80 bg-white/85 backdrop-blur-md pl-10 pr-9 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0284c7] focus:outline-none shadow-xs"
+                    placeholder="Search product, brand, or scan barcode..."
+                    className="w-full min-h-[42px] rounded-full border border-white/80 bg-white/90 backdrop-blur-md pl-10 pr-28 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0284c7] focus:outline-none shadow-xs"
                   />
-                  {search && (
+                  <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
+                    {search && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSearch('');
+                          setPage(1);
+                        }}
+                        aria-label="Clear search"
+                        className="p-1 text-slate-400 hover:text-slate-600"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    )}
                     <button
                       type="button"
-                      onClick={() => {
-                        setSearch('');
-                        setPage(1);
-                      }}
-                      aria-label="Clear search"
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                      onClick={() => setScannerOpen(true)}
+                      title="Scan Barcode to compare store prices"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[#1F5FCF] hover:bg-[#194EB0] text-white text-[11px] font-bold shadow-xs transition-colors"
                     >
-                      <X className="w-4 h-4" />
+                      <ScanBarcode className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Scan</span>
                     </button>
-                  )}
+                  </div>
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
@@ -1042,26 +1082,42 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                   Reference SKU
                                 </span>
                               )}
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setShareForm((s) => ({
-                                    ...s,
-                                    product: item.name,
-                                    brand: item.brand || '',
-                                    unit: item.unit || 'unit(s)',
-                                    store: item.store_hint || '',
-                                    price: item.ref_price !== null ? String(item.ref_price) : '',
-                                    error: '',
-                                    success: '',
-                                  }));
-                                  setSubTab('share');
-                                }}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/90 border border-slate-200/80 text-[11px] font-semibold text-[#0284c7] hover:bg-blue-50 transition-colors"
-                              >
-                                <Tag className="w-3 h-3" />
-                                Log Price
-                              </button>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setRadarState({
+                                      open: true,
+                                      queryName: item.name,
+                                      brand: item.brand || undefined,
+                                      unit: item.unit || undefined,
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200/80 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 transition-colors"
+                                >
+                                  Compare Stores
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setShareForm((s) => ({
+                                      ...s,
+                                      product: item.name,
+                                      brand: item.brand || '',
+                                      unit: item.unit || 'unit(s)',
+                                      store: item.store_hint || '',
+                                      price: item.ref_price !== null ? String(item.ref_price) : '',
+                                      error: '',
+                                      success: '',
+                                    }));
+                                    setSubTab('share');
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/90 border border-slate-200/80 text-[11px] font-semibold text-[#0284c7] hover:bg-blue-50 transition-colors"
+                                >
+                                  <Tag className="w-3 h-3" />
+                                  Log Price
+                                </button>
+                              </div>
                             </div>
                           </div>
                         );
@@ -1545,6 +1601,49 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
           onMessageUser={onMessageUser}
         />
       )}
+
+      {/* Upcoming Local Events Strip */}
+      <EventsSection
+        events={events}
+        token={token}
+        userUid={userUid}
+        username={username}
+        userAdmin={isAdmin}
+        isAuthenticated={Boolean(username)}
+        compact
+        accent="blue"
+        onEventsUpdated={(next) => onEventsUpdated?.(next)}
+      />
+
+      <BarcodeScannerModal
+        open={scannerOpen}
+        accent="blue"
+        onClose={() => setScannerOpen(false)}
+        onDetected={(barcode) => {
+          setScannerOpen(false);
+          setRadarState({ open: true, barcode });
+        }}
+      />
+
+      <BarcodeComparisonSheet
+        open={radarState.open}
+        barcode={radarState.barcode}
+        queryName={radarState.queryName}
+        brand={radarState.brand}
+        unit={radarState.unit}
+        vendorListings={vendorListings}
+        marketPrices={prices}
+        extraCatalog={extraCatalog}
+        householdProducts={products}
+        trips={trips}
+        onClose={() => setRadarState({ open: false })}
+        onAddToTrip={onAddToTrip}
+        onMessageUser={onMessageUser}
+        onScanAnother={() => {
+          setRadarState({ open: false });
+          setScannerOpen(true);
+        }}
+      />
 
       {/* Admin Moderation Modal */}
       {modModal.entry && (

@@ -138,6 +138,7 @@ export interface MarketPriceEntry {
   id: string;
   product: string;
   brand?: string;
+  barcode?: string;
   qty: number;
   unit: Unit | string;
   store: string;
@@ -261,6 +262,7 @@ export interface VendorListing {
   allow_message: boolean;
   product: string;
   brand?: string;
+  barcode?: string;
   category: string;
   unit: string;
   price: number;
@@ -394,6 +396,7 @@ export interface SearchableUser {
 export interface ExtraCatalogItem {
   id: string;
   name: string;
+  barcode?: string;
   department:
     | 'Hardware & Construction'
     | 'Clothes & Fashion'
@@ -461,3 +464,35 @@ export interface StatementResult {
   end: string | null;
   undated: number;
 }
+
+export type EventCategory =
+  | 'Market & Pop-Up'
+  | 'Community & Charity'
+  | 'Sports & Fitness'
+  | 'Music & Culture'
+  | 'Tech & Business'
+  | 'Family & Church'
+  | string;
+
+export interface LocalEvent {
+  id: string;
+  owner_uid: string;
+  owner_username: string;
+  title: string;
+  category: EventCategory;
+  county: string;
+  venue: string;
+  event_date: string;
+  event_time: string;
+  entry_fee_kes: number;
+  description: string;
+  organizer_name: string;
+  is_featured: boolean;
+  mpesa_receipt?: string;
+  created: string;
+  updated: string;
+  expires_at?: string;
+}
+
+export type AppPlatform = 'web' | 'windows' | 'android_twa';
+

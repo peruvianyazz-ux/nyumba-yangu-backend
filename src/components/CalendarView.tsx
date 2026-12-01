@@ -25,11 +25,13 @@ import {
 import { CADENCES, CATEGORIES, SUBSCRIPTION_FREQUENCIES, UNITS } from '../shared/syncCore.ts';
 import type {
   HouseholdData,
+  LocalEvent,
   Product,
   Purchase,
   ShoppingTrip,
   SubscriptionRecord,
 } from '../shared/types.ts';
+import { EventsSection } from './EventsSection.tsx';
 import { ProductSearchPicker } from './ProductSearchPicker.tsx';
 import { ProductThumbnail } from './ProductThumbnail.tsx';
 import {
@@ -37,13 +39,18 @@ import {
   VISUAL_BANNERS,
 } from '../lib/visualAssets.ts';
 
-type CalendarPanelTab = 'calendar' | 'products' | 'habits';
+type CalendarPanelTab = 'calendar' | 'products' | 'habits' | 'events';
 type ShareChoice = 'private' | 'username' | 'anonymous';
 
 interface CalendarViewProps {
   data: HouseholdData;
   username: string;
   readOnly?: boolean;
+  events?: LocalEvent[];
+  token?: string | null;
+  userUid?: string;
+  userAdmin?: boolean;
+  onEventsUpdated?: (next: LocalEvent[]) => void;
   onUpdateData: (updater: (prev: HouseholdData) => HouseholdData) => void;
   onQuickAddShopping: (productName: string, brand?: string) => void;
   onShareMarketPrice: (payload: {
@@ -79,6 +86,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   data,
   username,
   readOnly = false,
+  events = [],
+  token = null,
+  userUid,
+  userAdmin = false,
+  onEventsUpdated,
   onUpdateData,
   onQuickAddShopping,
   onShareMarketPrice,
@@ -657,6 +669,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   { id: 'calendar' as const, label: 'Calendar', icon: <CalendarDays className="w-3.5 h-3.5" /> },
                   { id: 'products' as const, label: 'Product', icon: <Package className="w-3.5 h-3.5" /> },
                   { id: 'habits' as const, label: 'Habits', icon: <Check className="w-3.5 h-3.5" /> },
+                  { id: 'events' as const, label: 'Events', icon: <CalendarDays className="w-3.5 h-3.5 text-amber-300" /> },
                 ] as const
               ).map((btn) => (
                 <button
@@ -671,6 +684,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 >
                   {btn.icon}
                   {btn.label}
+                  {btn.id === 'events' && events.length > 0 && (
+                    <span className="ml-0.5 px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[10px] font-bold">
+                      {events.length}
+                    </span>
+                  )}
                 </button>
               ))}
             </div>
@@ -724,13 +742,25 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
         </div>
       </div>
 
+      {panelTab === 'events' ? (
+        <EventsSection
+          events={events}
+          token={token}
+          userUid={userUid}
+          username={username}
+          userAdmin={userAdmin}
+          isAuthenticated={Boolean(username)}
+          accent="blue"
+          onEventsUpdated={(next) => onEventsUpdated?.(next)}
+        />
+      ) : (
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Product Catalog */}
         {showProductsSection && (
           <section
             className={`${
               panelTab === 'products' ? 'lg:col-span-12' : 'lg:col-span-5'
-            } bg-white/95 border border-slate-200/90 rounded-2xl p-4 sm:p-5 flex flex-col shadow-sm shadow-slate-900/[0.04]`}
+            } bento-glass p-4 sm:p-5 flex flex-col`}
           >
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -1093,6 +1123,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   ))}
                   {Array.from({ length: daysInMonth }, (_, idx) => idx + 1).map((day) => {
                     const ev = dayEvents.get(day);
+                    const cellIso = `${viewYear}-${String(viewMonth + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+                    const hasCommunityEvent = events.some((le) => le.event_date === cellIso);
                     const isSelected = day === selectedDay;
                     const isToday =
                       viewYear === today.getFullYear() &&
@@ -1136,6 +1168,12 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                             <span
                               className="w-1.5 h-1.5 rounded-full bg-amber-600"
                               title={`${ev.trips.length} trip(s)`}
+                            />
+                          ) : null}
+                          {hasCommunityEvent ? (
+                            <span
+                              className="w-1.5 h-1.5 rounded-full bg-fuchsia-600"
+                              title="Community event scheduled"
                             />
                           ) : null}
                         </div>
@@ -1380,6 +1418,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           </div>
         )}
       </div>
+      )}
 
       {/* Add / Edit Product Modal (supports Custom Categories & Custom Restock Cadences) */}
       {productModal.open && (

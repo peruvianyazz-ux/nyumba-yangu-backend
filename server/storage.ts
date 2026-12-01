@@ -30,6 +30,7 @@ import type {
   ChatMessage,
   ChatThreadSummary,
   HouseholdData,
+  LocalEvent,
   MarketPriceEntry,
   MpesaPaymentRecord,
   Policies,
@@ -63,6 +64,7 @@ export const MARKET_PRICES_KEY = `${KEY_PREFIX}market:prices`;
 export const MARKET_REV_KEY = `${KEY_PREFIX}market:rev`;
 export const MARKET_ADS_KEY = `${KEY_PREFIX}market:ads`;
 export const MPESA_PAYMENTS_KEY = `${KEY_PREFIX}mpesa:payments`;
+export const EVENTS_KEY = `${KEY_PREFIX}maze:events`;
 export const VENDOR_STATE_PREFIX = `${KEY_PREFIX}vendor:state:`;
 export const VENDOR_LISTINGS_KEY = `${KEY_PREFIX}vendor:listings`;
 export const VENDOR_REV_KEY = `${KEY_PREFIX}vendor:rev`;
@@ -1748,28 +1750,283 @@ export class HouseholdStore {
     }
 
     if (resultCode === 0 && matchedAdId) {
-      for (let attempt = 0; attempt < 4; attempt += 1) {
-        const raw = await this.kv.get(MARKET_ADS_KEY);
-        const doc = decodePayload<{ ads?: SponsoredAd[] }>(raw) || {};
-        const ads = doc.ads || [];
-        const ad = ads.find((a) => a.id === matchedAdId);
-        if (!ad) break;
-        ad.status = 'published';
-        ad.active = true;
-        if (mpesaReceipt) ad.mpesa_receipt = mpesaReceipt;
-        ad.updated = stamp.slice(0, 19);
-        try {
-          await this.kv.saveIfUnchanged(MARKET_ADS_KEY, fingerprint(raw), encodePayload({ ads }, true));
-          await this.kv.bump(MARKET_REV_KEY);
-          break;
-        } catch (err) {
-          if (err instanceof ConflictError && attempt < 3) continue;
-          throw err;
+      if (matchedAdId.startsWith('event:')) {
+        const evtId = matchedAdId.slice('event:'.length);
+        for (let attempt = 0; attempt < 4; attempt += 1) {
+          const raw = await this.kv.get(EVENTS_KEY);
+          const list = decodePayload<LocalEvent[]>(raw) || [];
+          const evt = list.find((e) => e.id === evtId);
+          if (!evt) break;
+          evt.is_featured = true;
+          if (mpesaReceipt) evt.mpesa_receipt = mpesaReceipt;
+          evt.updated = stamp;
+          try {
+            await this.kv.saveIfUnchanged(EVENTS_KEY, fingerprint(raw), encodePayload(list, true));
+            break;
+          } catch (err) {
+            if (err instanceof ConflictError && attempt < 3) continue;
+            throw err;
+          }
+        }
+      } else {
+        for (let attempt = 0; attempt < 4; attempt += 1) {
+          const raw = await this.kv.get(MARKET_ADS_KEY);
+          const doc = decodePayload<{ ads?: SponsoredAd[] }>(raw) || {};
+          const ads = doc.ads || [];
+          const ad = ads.find((a) => a.id === matchedAdId);
+          if (!ad) break;
+          ad.status = 'published';
+          ad.active = true;
+          if (mpesaReceipt) ad.mpesa_receipt = mpesaReceipt;
+          ad.updated = stamp.slice(0, 19);
+          try {
+            await this.kv.saveIfUnchanged(MARKET_ADS_KEY, fingerprint(raw), encodePayload({ ads }, true));
+            await this.kv.bump(MARKET_REV_KEY);
+            break;
+          } catch (err) {
+            if (err instanceof ConflictError && attempt < 3) continue;
+            throw err;
+          }
         }
       }
     }
 
     return { ResultCode: 0, ResultDesc: 'Accepted' };
+  }
+
+  private todayNairobiIso(): string {
+    try {
+      return new Intl.DateTimeFormat('en-CA', {
+        timeZone: process.env.APP_TIMEZONE || 'Africa/Nairobi',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(new Date());
+    } catch {
+      return new Date().toISOString().slice(0, 10);
+    }
+  }
+
+  async listEvents(countyFilter?: string): Promise<LocalEvent[]> {
+    const raw = await this.kv.get(EVENTS_KEY);
+    const all = decodePayload<LocalEvent[]>(raw) || [];
+    const today = this.todayNairobiIso();
+    const countyClean = (countyFilter || '').trim().toLowerCase();
+    return all
+      .filter((e) => e.event_date >= today && (!countyClean || e.county.toLowerCase() === countyClean))
+      .sort((a, b) => {
+        if (a.is_featured !== b.is_featured) return a.is_featured ? -1 : 1;
+        if (a.event_date !== b.event_date) return a.event_date.localeCompare(b.event_date);
+        return b.created.localeCompare(a.created);
+      })
+      .slice(0, 100);
+  }
+
+  async saveEvent(user: StoredUserRecord, payload: Record<string, unknown>): Promise<LocalEvent> {
+    const title = String(payload.title ?? '').trim().slice(0, 100);
+    const category =
+      String(payload.category ?? 'Community & Charity').trim().slice(0, 40) || 'Community & Charity';
+    const county = String(payload.county ?? '').trim().slice(0, 40);
+    const venue = String(payload.venue ?? '').trim().slice(0, 120);
+    const eventDate = String(payload.event_date ?? '').trim().slice(0, 10);
+    const eventTime = String(payload.event_time ?? '10:00').trim().slice(0, 20) || '10:00';
+    const organizerName = String(payload.organizer_name ?? user.username).trim().slice(0, 80);
+    const description = String(payload.description ?? '').trim().slice(0, 600);
+    const entryFee = Math.max(
+      0,
+      Math.min(1_000_000, Math.round(Number(payload.entry_fee_kes ?? 0) || 0))
+    );
+
+    if (title.length < 2) throw new ApiError(400, 'Event title must be at least 2 characters');
+    if (!isValidKenyanCounty(county)) throw new ApiError(400, 'Select a valid Kenyan county');
+    if (venue.length < 2) throw new ApiError(400, 'Enter a valid venue or estate');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(eventDate)) {
+      throw new ApiError(400, 'Enter a valid event date (YYYY-MM-DD)');
+    }
+    if (eventDate < this.todayNairobiIso()) {
+      throw new ApiError(400, 'Event date cannot be in the past');
+    }
+    if (organizerName.length < 2) throw new ApiError(400, 'Enter organizer name');
+
+    const requestedId = String(payload.id || '').trim();
+    const stamp = nowUtcIso();
+    const expiresAt = `${eventDate}T23:59:59Z`;
+
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const raw = await this.kv.get(EVENTS_KEY);
+      const list = decodePayload<LocalEvent[]>(raw) || [];
+      const existing = requestedId ? list.find((e) => e.id === requestedId) : undefined;
+      if (existing && existing.owner_uid !== user.uid && !user.admin) {
+        throw new ApiError(403, 'You cannot edit another organizer event');
+      }
+      const event: LocalEvent = {
+        id: existing ? existing.id : requestedId || `evt_${crypto.randomBytes(5).toString('hex')}`,
+        owner_uid: existing ? existing.owner_uid : user.uid,
+        owner_username: existing ? existing.owner_username : user.username,
+        title,
+        category,
+        county,
+        venue,
+        event_date: eventDate,
+        event_time: eventTime,
+        entry_fee_kes: entryFee,
+        description,
+        organizer_name: organizerName,
+        is_featured: existing ? Boolean(existing.is_featured) : false,
+        mpesa_receipt: existing?.mpesa_receipt,
+        created: existing ? existing.created : stamp,
+        updated: stamp,
+        expires_at: expiresAt,
+      };
+      const next = existing
+        ? list.map((e) => (e.id === event.id ? event : e))
+        : [event, ...list].slice(0, 200);
+      try {
+        await this.kv.saveIfUnchanged(EVENTS_KEY, fingerprint(raw), encodePayload(next, true));
+        return event;
+      } catch (err) {
+        if (err instanceof ConflictError && attempt < 3) continue;
+        throw err;
+      }
+    }
+    throw new ApiError(409, 'Events store busy, please try again');
+  }
+
+  async deleteEvent(user: StoredUserRecord, eventId: string) {
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const raw = await this.kv.get(EVENTS_KEY);
+      const list = decodePayload<LocalEvent[]>(raw) || [];
+      const target = list.find((e) => e.id === eventId);
+      if (!target) throw new ApiError(404, 'Event not found');
+      if (target.owner_uid !== user.uid && !user.admin) throw new ApiError(403, 'Not allowed');
+      const next = list.filter((e) => e.id !== eventId);
+      try {
+        await this.kv.saveIfUnchanged(EVENTS_KEY, fingerprint(raw), encodePayload(next, true));
+        return { ok: true, deleted: eventId };
+      } catch (err) {
+        if (err instanceof ConflictError && attempt < 3) continue;
+        throw err;
+      }
+    }
+    throw new ApiError(409, 'Events store busy, please try again');
+  }
+
+  async requestEventFeature(user: StoredUserRecord, payload: Record<string, unknown>) {
+    const phone = normalizeKenyaMsisdn(payload.phone);
+    const event = await this.saveEvent(user, payload);
+    const feeKes = Math.max(1, Number.parseInt(process.env.MPESA_AD_FEE_KES || '100', 10) || 100);
+
+    const consumerKey = (process.env.MPESA_CONSUMER_KEY || '').trim();
+    const consumerSecret = (process.env.MPESA_CONSUMER_SECRET || '').trim();
+    const shortcode = (process.env.MPESA_SHORTCODE || '').trim();
+    const passkey = (process.env.MPESA_PASSKEY || '').trim();
+    const callbackUrl = (process.env.MPESA_CALLBACK_URL || '').trim();
+
+    if (!consumerKey || !consumerSecret || !shortcode || !passkey || !callbackUrl) {
+      throw new ApiError(
+        503,
+        'M-Pesa Express payment gateway is not configured on this server yet. Your event was posted cleanly as a free community listing.',
+        'mpesa_not_configured'
+      );
+    }
+
+    const darajaBase =
+      (process.env.MPESA_ENV || 'sandbox').toLowerCase() === 'production'
+        ? 'https://api.safaricom.co.ke'
+        : 'https://sandbox.safaricom.co.ke';
+
+    const authToken = Buffer.from(`${consumerKey}:${consumerSecret}`).toString('base64');
+    const oauthResp = await fetch(`${darajaBase}/oauth/v1/generate?grant_type=client_credentials`, {
+      method: 'GET',
+      headers: { Authorization: `Basic ${authToken}` },
+      signal: AbortSignal.timeout(12_000),
+    });
+    const oauthJson = (await oauthResp.json().catch(() => ({}))) as {
+      access_token?: string;
+      errorMessage?: string;
+    };
+    if (!oauthResp.ok || !oauthJson.access_token) {
+      throw new ApiError(502, oauthJson.errorMessage || 'Could not authenticate with Safaricom Daraja');
+    }
+
+    const timestamp = darajaTimestamp();
+    const stkPassword = Buffer.from(`${shortcode}${passkey}${timestamp}`).toString('base64');
+    const stkResp = await fetch(`${darajaBase}/mpesa/stkpush/v1/processrequest`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${oauthJson.access_token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        BusinessShortCode: shortcode,
+        Password: stkPassword,
+        Timestamp: timestamp,
+        TransactionType: 'CustomerPayBillOnline',
+        Amount: feeKes,
+        PartyA: phone,
+        PartyB: shortcode,
+        PhoneNumber: phone,
+        CallBackURL: callbackUrl,
+        AccountReference: 'MAZE-EVENT',
+        TransactionDesc: `Maze Event ${event.id}`.slice(0, 20),
+      }),
+      signal: AbortSignal.timeout(15_000),
+    });
+
+    const stkJson = (await stkResp.json().catch(() => ({}))) as {
+      CheckoutRequestID?: string;
+      MerchantRequestID?: string;
+      CustomerMessage?: string;
+      errorMessage?: string;
+    };
+    if (!stkResp.ok || !stkJson.CheckoutRequestID) {
+      throw new ApiError(502, stkJson.errorMessage || 'Safaricom M-Pesa Express STK push failed');
+    }
+
+    const stamp = nowUtcIso();
+    const payment: MpesaPaymentRecord = {
+      checkout_request_id: stkJson.CheckoutRequestID,
+      merchant_request_id: stkJson.MerchantRequestID,
+      ad_id: `event:${event.id}`,
+      owner_uid: user.uid,
+      phone,
+      amount: feeKes,
+      status: 'pending',
+      created: stamp,
+      updated: stamp,
+    };
+
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const raw = await this.kv.get(MPESA_PAYMENTS_KEY);
+      const list = decodePayload<MpesaPaymentRecord[]>(raw) || [];
+      list.unshift(payment);
+      try {
+        await this.kv.saveIfUnchanged(MPESA_PAYMENTS_KEY, fingerprint(raw), encodePayload(list.slice(0, 500), true));
+        break;
+      } catch (err) {
+        if (err instanceof ConflictError && attempt < 2) continue;
+        throw err;
+      }
+    }
+
+    return {
+      ok: true,
+      event,
+      checkout_request_id: payment.checkout_request_id,
+      merchant_request_id: payment.merchant_request_id,
+      amount_kes: feeKes,
+      customer_message: stkJson.CustomerMessage || 'Check your phone to enter your M-Pesa PIN.',
+    };
+  }
+
+  async getEventStatus(user: StoredUserRecord, eventId: string) {
+    const list = decodePayload<LocalEvent[]>(await this.kv.get(EVENTS_KEY)) || [];
+    const event = list.find((e) => e.id === eventId) || null;
+    if (!event) throw new ApiError(404, 'Event not found');
+    if (event.owner_uid !== user.uid && !user.admin) throw new ApiError(403, 'Not allowed');
+    const payments = decodePayload<MpesaPaymentRecord[]>(await this.kv.get(MPESA_PAYMENTS_KEY)) || [];
+    const payment = payments.find((p) => p.ad_id === `event:${eventId}`) || null;
+    return { event, payment };
   }
 
   async getVendorAdStatus(user: StoredUserRecord, adId: string) {
@@ -2037,6 +2294,7 @@ export class HouseholdStore {
               allow_message: Boolean(user.msg_visible),
               product: sku.name,
               brand: sku.brand || undefined,
+              ...(sku.barcode ? { barcode: sku.barcode } : {}),
               category: sku.category,
               unit: sku.unit,
               price: sku.sell_price,

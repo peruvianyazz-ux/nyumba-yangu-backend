@@ -140,7 +140,7 @@ export const SummaryView: React.FC<SummaryViewProps> = ({
       </div>
 
       {/* Daily Activity with Inline Date Picker */}
-      <div className="bg-white/95 border border-slate-200/90 rounded-2xl p-5 sm:p-6 shadow-sm shadow-slate-900/[0.04]">
+      <div className="bento-glass p-5 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
           <div>
             <h2 className="text-base sm:text-lg font-bold text-slate-900">Daily Activity</h2>
@@ -225,7 +225,7 @@ export const SummaryView: React.FC<SummaryViewProps> = ({
       </div>
 
       {/* A4 PDF Statement Card (Download + Native Android/Web Print) */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6">
+      <div className="bento-glass p-5 sm:p-6">
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
           <div>
             <h2 className="text-base sm:text-lg font-bold text-slate-900 flex items-center gap-2">
@@ -305,7 +305,7 @@ export const SummaryView: React.FC<SummaryViewProps> = ({
 
       {/* Top Products + Monthly Ledger */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="bg-white/95 border border-slate-200/90 rounded-2xl p-5 sm:p-6 shadow-sm shadow-slate-900/[0.04]">
+        <div className="bento-glass p-5 sm:p-6">
           <h3 className="text-base font-bold text-slate-900">Top 5 Household Products</h3>
           <p className="text-xs text-slate-500 mt-0.5">Highest cumulative expenditure</p>
 
@@ -348,7 +348,7 @@ export const SummaryView: React.FC<SummaryViewProps> = ({
           )}
         </div>
 
-        <div className="bg-white/95 border border-slate-200/90 rounded-2xl p-5 sm:p-6 shadow-sm shadow-slate-900/[0.04]">
+        <div className="bento-glass p-5 sm:p-6">
           <h3 className="text-base font-bold text-slate-900">Monthly Spend Totals</h3>
           <p className="text-xs text-slate-500 mt-0.5">Chronological ledger summary</p>
 

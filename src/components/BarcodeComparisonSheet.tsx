@@ -1,0 +1,398 @@
+import React, { useMemo, useState } from 'react';
+import {
+  CheckCircle2,
+  MapPin,
+  MessageCircle,
+  Plus,
+  ScanBarcode,
+  ShoppingBag,
+  Users,
+  X,
+} from 'lucide-react';
+import { formatKes } from '../shared/summaryCore.ts';
+import { compareCatalogAndVendorPrices } from '../shared/canonicalProduct.ts';
+import type {
+  ExtraCatalogItem,
+  MarketPriceEntry,
+  Product,
+  ShoppingTrip,
+  VendorListing,
+} from '../shared/types.ts';
+import { ProductThumbnail } from './ProductThumbnail.tsx';
+import { StoreAvatar } from './StoreIconPicker.tsx';
+
+interface BarcodeComparisonSheetProps {
+  open: boolean;
+  barcode?: string;
+  queryName?: string;
+  brand?: string;
+  unit?: string;
+  vendorListings: VendorListing[];
+  marketPrices: MarketPriceEntry[];
+  extraCatalog?: ExtraCatalogItem[];
+  householdProducts?: Product[];
+  trips: ShoppingTrip[];
+  onClose: () => void;
+  onAddToTrip?: (
+    tripId: string,
+    item: { product: string; brand?: string; unit: string; est_price: number; qty: number }
+  ) => void;
+  onMessageUser?: (targetUid: string, targetUsername: string, topic?: string) => void;
+  onScanAnother?: () => void;
+}
+
+export const BarcodeComparisonSheet: React.FC<BarcodeComparisonSheetProps> = ({
+  open,
+  barcode,
+  queryName,
+  brand,
+  unit,
+  vendorListings,
+  marketPrices,
+  extraCatalog = [],
+  householdProducts = [],
+  trips,
+  onClose,
+  onAddToTrip,
+  onMessageUser,
+  onScanAnother,
+}) => {
+  const activeTrips = useMemo(() => trips.filter((t) => !t.done), [trips]);
+  const [selectedTripId, setSelectedTripId] = useState<string>(activeTrips[0]?.id || trips[0]?.id || '');
+  const [addedFeedback, setAddedFeedback] = useState<string | null>(null);
+
+  const comparison = useMemo(() => {
+    if (!open) return null;
+    return compareCatalogAndVendorPrices({
+      barcode,
+      queryName,
+      brand,
+      unit,
+      vendorListings,
+      marketPrices,
+      extraCatalog,
+      householdProducts,
+    });
+  }, [open, barcode, queryName, brand, unit, vendorListings, marketPrices, extraCatalog, householdProducts]);
+
+  if (!open || !comparison) return null;
+
+  const { canonicalHeader, storeOffers, crowdOffers, catalogMatches } = comparison;
+  const effectiveTripId =
+    selectedTripId && trips.some((t) => t.id === selectedTripId)
+      ? selectedTripId
+      : activeTrips[0]?.id || trips[0]?.id || '';
+
+  const triggerAddToTrip = (priceOverride?: number) => {
+    if (!onAddToTrip) return;
+    const estPrice =
+      typeof priceOverride === 'number' && priceOverride > 0
+        ? priceOverride
+        : canonicalHeader.lowestVendorPrice ||
+          catalogMatches[0]?.ref_price ||
+          crowdOffers[0]?.entry.price ||
+          0;
+    onAddToTrip(effectiveTripId, {
+      product: canonicalHeader.title,
+      brand: canonicalHeader.brand || undefined,
+      unit: canonicalHeader.unit || 'unit(s)',
+      est_price: estPrice,
+      qty: 1,
+    });
+    setAddedFeedback('Added to shopping trip in Planner');
+    setTimeout(() => setAddedFeedback(null), 2600);
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-3 sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Price and stock comparison for ${canonicalHeader.title}`}
+    >
+      <div className="bento-glass w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl border border-white/90">
+        {/* Canonical Product Header */}
+        <div className="px-5 py-4 border-b border-slate-200/80 flex items-start justify-between gap-3 bg-white/80 shrink-0">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <ProductThumbnail
+              title={canonicalHeader.title}
+              department={canonicalHeader.department}
+              size="lg"
+            />
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold">
+                <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 border border-amber-200/80">
+                  Live Store Radar
+                </span>
+                {canonicalHeader.barcode && (
+                  <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-mono border border-slate-200">
+                    EAN: {canonicalHeader.barcode}
+                  </span>
+                )}
+              </div>
+              <h3 className="mt-1 text-base sm:text-lg font-bold text-slate-900 truncate">
+                {canonicalHeader.title}
+              </h3>
+              <p className="text-xs text-slate-600 truncate">
+                {[canonicalHeader.brand, canonicalHeader.unit, canonicalHeader.department]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onScanAnother && (
+              <button
+                type="button"
+                onClick={onScanAnother}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <ScanBarcode className="w-3.5 h-3.5 text-[#1F5FCF]" />
+                Scan
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close price comparison"
+              className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Summary Strip + Add to Shopping Trip Bar */}
+        <div className="px-5 py-3 bg-gradient-to-r from-amber-50/90 via-white/80 to-sky-50/90 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+          <div className="text-xs text-slate-700">
+            {canonicalHeader.lowestVendorPrice !== null ? (
+              <span>
+                Cheapest nearby:{' '}
+                <strong className="text-sm text-emerald-700 tabular-nums">
+                  {formatKes(canonicalHeader.lowestVendorPrice)}
+                </strong>{' '}
+                · {canonicalHeader.inStockStoreCount} store
+                {canonicalHeader.inStockStoreCount === 1 ? '' : 's'} in stock
+              </span>
+            ) : (
+              <span>
+                {crowdOffers.length > 0
+                  ? `${crowdOffers.length} community price report${crowdOffers.length === 1 ? '' : 's'} found`
+                  : 'No live local shop stock match for this item yet'}
+              </span>
+            )}
+          </div>
+
+          {onAddToTrip && (
+            <div className="flex items-center gap-2 flex-wrap">
+              {trips.length > 0 && (
+                <select
+                  value={effectiveTripId}
+                  onChange={(e) => setSelectedTripId(e.target.value)}
+                  aria-label="Select shopping trip"
+                  className="px-2.5 py-1.5 rounded-xl border border-slate-300 bg-white text-xs text-slate-800 max-w-[180px]"
+                >
+                  {trips.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.title} ({t.date})
+                    </option>
+                  ))}
+                </select>
+              )}
+              <button
+                type="button"
+                onClick={() => triggerAddToTrip()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#1F5FCF] hover:bg-[#194EB0] text-white text-xs font-bold shadow-xs transition-colors"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Add to Shopping Trip
+              </button>
+            </div>
+          )}
+        </div>
+
+        {addedFeedback && (
+          <div className="mx-5 mt-3 px-3.5 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-800 flex items-center gap-2 shrink-0">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>{addedFeedback}</span>
+          </div>
+        )}
+
+        {/* Store-by-Store Live Price & Stock Table + Community Reports */}
+        <div className="p-5 overflow-y-auto space-y-5">
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between">
+              <h4 className="text-xs font-bold uppercase tracking-wide text-slate-600 flex items-center gap-1.5">
+                <ShoppingBag className="w-3.5 h-3.5 text-[#2EAB48]" />
+                Nearby Business Stock ({storeOffers.length})
+              </h4>
+              <span className="text-[11px] text-slate-500">Sorted cheapest first</span>
+            </div>
+
+            {storeOffers.length === 0 ? (
+              <div className="rounded-2xl bg-slate-50/90 border border-slate-200/90 p-4 text-xs text-slate-600">
+                No registered Maze® Business shop currently lists this barcode or product name in live inventory.
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {storeOffers.map((offer, idx) => {
+                  const { listing } = offer;
+                  const toneClasses =
+                    offer.stockTone === 'ok'
+                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                      : offer.stockTone === 'warn'
+                        ? 'bg-amber-50 text-amber-900 border-amber-200'
+                        : 'bg-red-50 text-red-800 border-red-200';
+
+                  return (
+                    <div
+                      key={listing.id}
+                      className={`rounded-2xl border p-3.5 bg-white/95 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                        idx === 0 && offer.inStock
+                          ? 'border-emerald-300 ring-1 ring-emerald-200/70'
+                          : 'border-slate-200/90'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <StoreAvatar
+                          icon={listing.vendor_icon}
+                          name={listing.shop_name}
+                          role="vendor"
+                          size="sm"
+                          verified
+                        />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <p className="text-sm font-bold text-slate-900 truncate">
+                              {listing.shop_name}
+                            </p>
+                            {idx === 0 && offer.inStock && (
+                              <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-bold">
+                                BEST PRICE
+                              </span>
+                            )}
+                            {offer.matchType === 'exact_barcode' && (
+                              <span className="px-1.5 py-0.5 rounded bg-sky-100 text-sky-900 text-[10px] font-semibold">
+                                Exact Barcode
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-slate-600 flex items-center gap-1 truncate mt-0.5">
+                            <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
+                            <span>
+                              {[listing.exact_location, listing.town, listing.county]
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </span>
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+                        <div className="text-left sm:text-right">
+                          <p className="text-sm font-extrabold text-slate-900 tabular-nums">
+                            {formatKes(listing.price)}{' '}
+                            <span className="text-[11px] font-normal text-slate-500">
+                              / {listing.unit}
+                            </span>
+                          </p>
+                          <span
+                            className={`inline-block mt-0.5 px-2 py-0.5 rounded-md border text-[11px] font-semibold ${toneClasses}`}
+                          >
+                            {offer.stockLabel}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          {onAddToTrip && (
+                            <button
+                              type="button"
+                              onClick={() => triggerAddToTrip(listing.price)}
+                              title="Add to Shopping Trip"
+                              className="p-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-blue-50 text-[#1F5FCF]"
+                            >
+                              <Plus className="w-4 h-4" />
+                            </button>
+                          )}
+                          {onMessageUser && listing.allow_message && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onClose();
+                                onMessageUser(
+                                  listing.vendor_uid,
+                                  listing.vendor_username,
+                                  `Stock inquiry: ${canonicalHeader.title} (${formatKes(listing.price)})`
+                                );
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-semibold"
+                            >
+                              <MessageCircle className="w-3.5 h-3.5" />
+                              Message
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {crowdOffers.length > 0 && (
+            <div className="space-y-2">
+              <h4 className="text-xs font-bold uppercase tracking-wide text-slate-600 flex items-center gap-1.5">
+                <Users className="w-3.5 h-3.5 text-amber-600" />
+                Community Crowd Reports ({crowdOffers.length})
+              </h4>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {crowdOffers.slice(0, 6).map(({ entry }) => (
+                  <div
+                    key={entry.id}
+                    className="rounded-xl border border-slate-200/90 bg-white/85 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-semibold text-slate-900 truncate">{entry.store}</p>
+                      <p className="text-[11px] text-slate-500 truncate">
+                        {entry.product} · {entry.date}
+                      </p>
+                    </div>
+                    <span className="font-bold text-slate-900 tabular-nums shrink-0">
+                      {formatKes(entry.price)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {catalogMatches.length > 0 && storeOffers.length === 0 && (
+            <div className="space-y-2">
+              <h4 className="text-xs font-bold uppercase tracking-wide text-slate-600">
+                Kenyan Retail Reference Guide
+              </h4>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {catalogMatches.slice(0, 4).map((item) => (
+                  <div
+                    key={item.id}
+                    className="rounded-xl border border-slate-200 bg-white/85 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-semibold text-slate-900 truncate">{item.name}</p>
+                      <p className="text-[11px] text-slate-500 truncate">{item.store_hint}</p>
+                    </div>
+                    <span className="font-bold text-slate-900 tabular-nums shrink-0">
+                      ~{formatKes(item.ref_price)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

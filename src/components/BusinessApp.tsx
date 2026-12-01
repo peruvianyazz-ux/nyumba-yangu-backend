@@ -23,6 +23,7 @@ import {
   Receipt,
   RefreshCw,
   Save,
+  ScanBarcode,
   Search,
   Settings,
   ShieldCheck,
@@ -39,9 +40,13 @@ import {
   X,
 } from 'lucide-react';
 import { ApiHttpError, api } from '../lib/api.ts';
+import { getAppPlatform } from '../lib/appPlatform.ts';
+import { useExtraKenyanCatalog } from '../lib/extraCatalog.ts';
 import { downloadBusinessSummaryPdf, printBusinessSheet } from '../lib/pdfGenerator.ts';
 import { StoreAvatar, StoreIconPicker } from './StoreIconPicker.tsx';
 import { KENYA_COUNTIES, searchKenyaTowns, townsForCounty } from '../shared/kenyaLocations.ts';
+import { compareCatalogAndVendorPrices, normalizeBarcode } from '../shared/canonicalProduct.ts';
+import { DEFAULT_PRODUCTS } from '../shared/catalog.ts';
 import {
   analyzeSkuIntelligence,
   formatDisplayDate,
@@ -68,6 +73,7 @@ import type {
   VendorSku,
   VendorStaffMember,
 } from '../shared/types.ts';
+import { BarcodeScannerModal } from './BarcodeScannerModal.tsx';
 import {
   EditRestockModal,
   EditSaleModal,
@@ -276,6 +282,14 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const [saleDate, setSaleDate] = useState(todayIsoDate());
   const [saleRows, setSaleRows] = useState<SaleDraftRow[]>([]);
   const [scanInput, setScanInput] = useState('');
+  const [instantDeductOnScan, setInstantDeductOnScan] = useState(false);
+  const [barcodeScannerState, setBarcodeScannerState] = useState<{
+    open: boolean;
+    target: 'pos' | 'inventory_new' | 'inventory_row';
+    rowId?: string;
+  }>({ open: false, target: 'pos' });
+  const appPlatform = useMemo(() => getAppPlatform(), []);
+  const { items: extraCatalog } = useExtraKenyanCatalog();
   const [salePaymentMethod, setSalePaymentMethod] = useState<SalePaymentMethod>('cash');
   const [tenderedCash, setTenderedCash] = useState('');
   const [splitCash, setSplitCash] = useState('');
@@ -883,6 +897,193 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     onNotify(`Added ${exactMatch.name} to POS cart`);
   };
 
+  const resolveCanonicalProductForBarcode = useCallback(
+    (barcode: string) => {
+      const clean = normalizeBarcode(barcode) || barcode.trim();
+      const matched = compareCatalogAndVendorPrices({
+        barcode: clean,
+        vendorListings,
+        marketPrices,
+        extraCatalog,
+      });
+      const header = matched.canonicalHeader;
+      const hasKnownName =
+        Boolean(header.title) && !header.title.startsWith('Barcode ');
+      const catalogItem = matched.catalogMatches[0];
+      const defaultProduct = hasKnownName
+        ? DEFAULT_PRODUCTS.find(
+            ([pName]) => pName.toLowerCase() === header.title.toLowerCase()
+          )
+        : undefined;
+      const rawCat = catalogItem?.department || defaultProduct?.[1] || header.department;
+      const resolvedCategory =
+        CATEGORIES.find((c) => c !== 'All' && c.toLowerCase() === (rawCat || '').toLowerCase()) ||
+        'Pantry & Kitchen';
+      const resolvedUnit =
+        UNITS.find((u) => u.toLowerCase() === (header.unit || '').toLowerCase()) ||
+        'unit(s)';
+      return {
+        clean,
+        hasKnownName,
+        name: hasKnownName ? header.title : '',
+        brand: header.brand || '',
+        category: resolvedCategory,
+        unit: resolvedUnit,
+        suggestedPrice: header.lowestVendorPrice,
+      };
+    },
+    [extraCatalog, marketPrices, vendorListings]
+  );
+
+  const handleDetectedBarcode = useCallback(
+    async (rawCode: string) => {
+      const clean = normalizeBarcode(rawCode) || rawCode.trim();
+      const target = barcodeScannerState.target;
+      const rowId = barcodeScannerState.rowId;
+      setBarcodeScannerState((prev) => ({ ...prev, open: false }));
+      if (!clean) return;
+
+      if (target === 'pos') {
+        const match =
+          skus.find((s) => normalizeBarcode(s.barcode) === clean) ||
+          skus.find((s) => (s.barcode || '').toLowerCase() === clean.toLowerCase()) ||
+          skus.find((s) => s.sku_code.toLowerCase() === clean.toLowerCase());
+
+        if (!match) {
+          onNotify(`No SKU linked to barcode ${clean}. Link it in Inventory first.`, 'err');
+          return;
+        }
+
+        if (instantDeductOnScan) {
+          setSaving(true);
+          try {
+            const cashierName = activeCashier ? activeCashier.name : session.username;
+            const res = await api.recordVendorSales(
+              session.token,
+              [
+                {
+                  sku_id: match.id,
+                  qty: 1,
+                  unit_price: Math.max(0, Number(match.sell_price || 0)),
+                  note: `Quick Barcode Scan (${clean})`,
+                  payment_method: 'cash',
+                  cashier_id: activeCashier?.id,
+                  cashier_name: cashierName,
+                },
+              ],
+              saleDate
+            );
+            const updatedSkus = res.skus || [];
+            setSkus(updatedSkus);
+            setSkuDrafts(updatedSkus.map(toSkuDraft));
+            setSales(res.sales || []);
+            await onRefreshVendorMarket();
+            onNotify(
+              `Scanned & deducted 1 × ${match.name} (${formatMoney(match.sell_price)})`
+            );
+          } catch (err) {
+            onNotify(
+              err instanceof Error ? err.message : 'Failed to deduct scanned item',
+              'err'
+            );
+          } finally {
+            setSaving(false);
+          }
+          return;
+        }
+
+        addSkuToSaleCart(match);
+        onNotify(`Scanned ${match.name} — added to POS cart`);
+        return;
+      }
+
+      const canonical = resolveCanonicalProductForBarcode(clean);
+
+      if (target === 'inventory_row' && rowId) {
+        setSkuDrafts((prev) =>
+          prev.map((d) => {
+            if (d.id !== rowId) return d;
+            const shouldFillName = !d.name.trim() && canonical.hasKnownName;
+            return {
+              ...d,
+              barcode: clean,
+              ...(shouldFillName
+                ? {
+                    name: canonical.name,
+                    brand: d.brand || canonical.brand,
+                    category: canonical.category,
+                    unit: canonical.unit,
+                    sell_price:
+                      Number(d.sell_price || 0) <= 0 && canonical.suggestedPrice
+                        ? String(canonical.suggestedPrice)
+                        : d.sell_price,
+                  }
+                : {}),
+            };
+          })
+        );
+        onNotify(
+          canonical.hasKnownName
+            ? `Linked barcode ${clean} (${canonical.name})`
+            : `Linked barcode ${clean} to SKU row`
+        );
+        return;
+      }
+
+      if (target === 'inventory_new') {
+        const existing = skuDrafts.find(
+          (d) => normalizeBarcode(d.barcode) === clean || d.barcode === clean
+        );
+        if (existing) {
+          setSkuFilter(clean);
+          onNotify(`Barcode ${clean} is already linked to ${existing.name || existing.sku_code}`);
+          return;
+        }
+        setSkuDrafts((prev) => [
+          {
+            id: `new_${makeLocalId()}`,
+            isNew: true,
+            sku_code: `SKU-${String(prev.length + 1).padStart(3, '0')}`,
+            barcode: clean,
+            name: canonical.name,
+            brand: canonical.brand,
+            category: canonical.category,
+            unit: canonical.unit,
+            cost_price: '0',
+            sell_price: canonical.suggestedPrice ? String(canonical.suggestedPrice) : '0',
+            units_remaining: '1',
+            initial_stock: 1,
+            reorder_level: '5',
+            published: true,
+            contact_info: profile.contact_info || '',
+          },
+          ...prev,
+        ]);
+        onNotify(
+          canonical.hasKnownName
+            ? `Added new SKU for ${canonical.name} (${clean}) — click Save All Changes`
+            : `Added new SKU row with barcode ${clean} — enter product name & Save`
+        );
+      }
+    },
+    [
+      activeCashier,
+      addSkuToSaleCart,
+      barcodeScannerState.rowId,
+      barcodeScannerState.target,
+      instantDeductOnScan,
+      onNotify,
+      onRefreshVendorMarket,
+      profile.contact_info,
+      resolveCanonicalProductForBarcode,
+      saleDate,
+      session.token,
+      session.username,
+      skuDrafts,
+      skus,
+    ]
+  );
+
   // Multi-item Sale handler
   const saleDraftTotal = useMemo(
     () =>
@@ -1268,6 +1469,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       return;
     }
 
+    if (!editingAdId && appPlatform === 'android_twa') {
+      onNotify('Manage ad boosts & billing on your Maze® Web Dashboard', 'err');
+      return;
+    }
+
     const cleanPhone = mpesaPhone.trim();
     if (!cleanPhone) {
       onNotify('Enter an M-Pesa phone number (e.g. 254712345678).', 'err');
@@ -1514,9 +1720,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       : 0;
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-[#D5F2DF] via-[#E8F7EE] to-[#E1F3E8] text-[#0F172A] flex flex-col pb-[calc(5.75rem+env(safe-area-inset-bottom,0px))] lg:pb-8">
+    <div className="min-h-screen warm-bento-canvas text-[#0F172A] flex flex-col pb-[calc(5.75rem+env(safe-area-inset-bottom,0px))] lg:pb-8">
       {/* Top Bar */}
-      <header className="sticky top-0 z-30 safe-top bg-white/88 backdrop-blur-md border-b border-slate-200/80 shadow-xs">
+      <header className="sticky top-0 z-30 safe-top bg-white/85 backdrop-blur-md border-b border-white/90 shadow-xs">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-3">
           <div className="flex items-center gap-2.5 shrink-0 min-w-0">
             {profile.icon ? (
@@ -1916,7 +2122,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
             {/* PURCHASES / BULK RESTOCK */}
             {tab === 'purchases' && !isCashierLocked && (
               <div className="space-y-5">
-                <section className="bg-white/95 rounded-2xl border border-slate-200/90 p-5 space-y-4 shadow-sm shadow-slate-900/[0.04]">
+                <section className="bento-glass p-5 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <h2 className="text-lg font-bold text-slate-900">
@@ -2355,7 +2561,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   </div>
                 </div>
 
-                <section className="bg-white/95 rounded-2xl border border-slate-200/90 p-5 space-y-4 shadow-sm shadow-slate-900/[0.04]">
+                <section className="bento-glass p-5 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <h2 className="text-lg font-bold text-slate-900">
@@ -2383,6 +2589,16 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       >
                         <Download className="w-3.5 h-3.5" />
                         Export CSV
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setBarcodeScannerState({ open: true, target: 'inventory_new' })
+                        }
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#BCE6C6] bg-[#ECF9F0] text-xs font-semibold text-[#248F3B] hover:bg-[#DDF5E4] min-h-[40px]"
+                      >
+                        <ScanBarcode className="w-4 h-4" />
+                        Scan SKU Barcode
                       </button>
                       <button
                         type="button"
@@ -2547,6 +2763,20 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     >
                                       {liveMargin.toFixed(1)}% margin
                                     </span>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setBarcodeScannerState({
+                                          open: true,
+                                          target: 'inventory_row',
+                                          rowId: row.id,
+                                        })
+                                      }
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[#BCE6C6] bg-[#ECF9F0] text-[10px] font-semibold text-[#248F3B]"
+                                    >
+                                      <ScanBarcode className="w-3 h-3" />
+                                      {row.barcode ? row.barcode : 'Scan Barcode'}
+                                    </button>
                                   </div>
                                 </div>
                               </div>
@@ -2775,19 +3005,36 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                       placeholder="SKU"
                                       className="w-24 rounded border border-slate-300 px-1.5 py-1 bg-white font-mono"
                                     />
-                                    <input
-                                      type="text"
-                                      value={row.barcode}
-                                      onChange={(e) =>
-                                        setSkuDrafts((prev) =>
-                                          prev.map((d) =>
-                                            d.id === row.id ? { ...d, barcode: e.target.value } : d
+                                    <div className="flex items-center gap-1">
+                                      <input
+                                        type="text"
+                                        value={row.barcode}
+                                        onChange={(e) =>
+                                          setSkuDrafts((prev) =>
+                                            prev.map((d) =>
+                                              d.id === row.id ? { ...d, barcode: e.target.value } : d
+                                            )
                                           )
-                                        )
-                                      }
-                                      placeholder="Barcode"
-                                      className="w-24 rounded border border-slate-200 px-1.5 py-0.5 bg-white text-[10px] font-mono text-slate-600"
-                                    />
+                                        }
+                                        placeholder="Barcode"
+                                        className="w-24 rounded border border-slate-200 px-1.5 py-0.5 bg-white text-[10px] font-mono text-slate-600"
+                                      />
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setBarcodeScannerState({
+                                            open: true,
+                                            target: 'inventory_row',
+                                            rowId: row.id,
+                                          })
+                                        }
+                                        title="Scan SKU Barcode"
+                                        aria-label={`Scan barcode for ${row.name || row.sku_code}`}
+                                        className="p-1 rounded border border-[#BCE6C6] bg-[#ECF9F0] text-[#248F3B] hover:bg-[#DDF5E4]"
+                                      >
+                                        <ScanBarcode className="w-3.5 h-3.5" />
+                                      </button>
+                                    </div>
                                   </td>
                                   <td className="py-1.5 pr-2">
                                     <div className="flex items-center gap-2">
@@ -3030,7 +3277,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   </div>
                 )}
 
-                <section className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+                <section className="bento-glass p-5 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <h2 className="text-lg font-bold text-slate-900">
@@ -3058,25 +3305,44 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   ) : (
                     <>
                       {/* Barcode / SKU Lookup Bar */}
-                      <form onSubmit={handleScanLookup} className="flex flex-col sm:flex-row sm:flex-wrap gap-2">
-                        <div className="relative w-full min-w-0 sm:flex-1">
-                          <Barcode className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <div className="space-y-2">
+                        <form onSubmit={handleScanLookup} className="flex flex-col sm:flex-row sm:flex-wrap gap-2">
+                          <div className="relative w-full min-w-0 sm:flex-1">
+                            <Barcode className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                            <input
+                              type="text"
+                              value={scanInput}
+                              onChange={(e) => setScanInput(e.target.value)}
+                              placeholder="Scan barcode, type SKU-001 or item name and press Enter..."
+                              className="w-full rounded-xl border border-slate-300 bg-white pl-9 pr-3 py-2 text-sm min-h-[42px]"
+                            />
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setBarcodeScannerState({ open: true, target: 'pos' })}
+                            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl border border-[#BCE6C6] bg-[#ECF9F0] hover:bg-[#DDF5E4] text-[#248F3B] text-xs font-bold min-h-[42px]"
+                          >
+                            <ScanBarcode className="w-4 h-4" />
+                            Scan Barcode
+                          </button>
+                          <button
+                            type="submit"
+                            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-semibold min-h-[42px]"
+                          >
+                            <Plus className="w-4 h-4" />
+                            Add to Cart
+                          </button>
+                        </form>
+                        <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
                           <input
-                            type="text"
-                            value={scanInput}
-                            onChange={(e) => setScanInput(e.target.value)}
-                            placeholder="Scan barcode, type SKU-001 or item name and press Enter..."
-                            className="w-full rounded-xl border border-slate-300 pl-9 pr-3 py-2 text-sm min-h-[42px]"
+                            type="checkbox"
+                            checked={instantDeductOnScan}
+                            onChange={(e) => setInstantDeductOnScan(e.target.checked)}
+                            className="rounded border-slate-300 text-[#2EAB48]"
                           />
-                        </div>
-                        <button
-                          type="submit"
-                          className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-semibold min-h-[42px]"
-                        >
-                          <Plus className="w-4 h-4" />
-                          Add to Cart
-                        </button>
-                      </form>
+                          Instant 1-unit Cash sale &amp; stock deduction when camera scans a barcode
+                        </label>
+                      </div>
 
                       {/* Tap-to-Add Quick SKU Tiles (No cost_price or profit ever exposed here) */}
                       <div>
@@ -3601,7 +3867,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                 />
 
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-                  <section className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+                  <section className="lg:col-span-2 bento-glass p-5 space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <h2 className="text-lg font-bold text-slate-900">
@@ -3727,12 +3993,16 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   </section>
 
                   {/* Paid Store Ad Card (Daraja M-Pesa Express) */}
-                  <section className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4 h-fit shadow-xs">
+                  <section className="bento-glass p-5 space-y-4 h-fit">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <Megaphone className="w-4 h-4 text-[#2EAB48]" />
                         <h3 className="text-base font-bold text-slate-900">
-                          {editingAdId ? 'Edit Store Promotion' : 'Promote Shop via M-Pesa Express'}
+                          {editingAdId
+                            ? 'Edit Store Promotion'
+                            : appPlatform === 'android_twa'
+                            ? 'Store Promotions & Offers'
+                            : 'Promote Shop via M-Pesa Express'}
                         </h3>
                       </div>
                       {editingAdId && (
@@ -3748,6 +4018,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     <p className="text-xs text-slate-500">
                       {editingAdId
                         ? 'Update headline, policy, accepted payment, or poster image for your existing promotion.'
+                        : appPlatform === 'android_twa'
+                        ? 'View and edit your store promotions here. Publishing new ad boosts is managed on the web dashboard.'
                         : 'Pay KES 100 via Safaricom M-Pesa STK Push to publish your store offer directly in Household Summary and Vendor Prices.'}
                     </p>
 
@@ -3765,103 +4037,114 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       </div>
                     )}
 
-                    <form onSubmit={(e) => handlePayPublishAd(e)} className="space-y-2.5">
-                      <input
-                        type="text"
-                        placeholder="Offer Headline (e.g. Weekend Sugar & Flour Offer)"
-                        value={adTitle}
-                        onChange={(e) => setAdTitle(e.target.value)}
-                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs min-h-[40px]"
-                        required
-                      />
-                      <textarea
-                        rows={3}
-                        placeholder="Offer description, prices & availability"
-                        value={adDesc}
-                        onChange={(e) => setAdDesc(e.target.value)}
-                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
-                        required
-                      />
-                      <input
-                        type="text"
-                        placeholder="Offer policy (e.g. Same-day delivery within town)"
-                        value={adPolicy}
-                        onChange={(e) => setAdPolicy(e.target.value)}
-                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs min-h-[38px]"
-                      />
-                      <input
-                        type="text"
-                        placeholder="Accepted payment (e.g. Cash, M-Pesa Till 123456)"
-                        value={adPayMethod}
-                        onChange={(e) => setAdPayMethod(e.target.value)}
-                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs min-h-[38px]"
-                      />
-                      <input
-                        type="url"
-                        placeholder="Optional website / WhatsApp link"
-                        value={adLink}
-                        onChange={(e) => setAdLink(e.target.value)}
-                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs min-h-[38px]"
-                      />
-                      <div className="space-y-1.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <label className="text-[11px] font-semibold text-slate-600">
-                            Banner Image (URL or Photo Upload)
-                          </label>
-                          <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-slate-50 text-[11px] font-semibold cursor-pointer hover:bg-slate-100">
-                            <Upload className="w-3 h-3" />
-                            Upload Photo
-                            <input
-                              type="file"
-                              accept="image/*"
-                              onChange={handleAdImageUpload}
-                              className="hidden"
-                            />
-                          </label>
-                        </div>
+                    {appPlatform === 'android_twa' && !editingAdId ? (
+                      <div className="rounded-xl border border-slate-200 bg-slate-50/90 px-4 py-3.5 text-xs text-slate-700 space-y-1">
+                        <p className="font-bold text-slate-900">
+                          Manage ad boosts &amp; billing on your Maze® Web Dashboard
+                        </p>
+                        <p className="text-[11px] text-slate-600">
+                          Google Play Store builds keep billing on your companion web dashboard. You can still edit or pause active promotions below.
+                        </p>
+                      </div>
+                    ) : (
+                      <form onSubmit={(e) => handlePayPublishAd(e)} className="space-y-2.5">
                         <input
                           type="text"
-                          placeholder="https://... or compressed uploaded banner"
-                          value={adImage}
-                          onChange={(e) => setAdImage(e.target.value)}
+                          placeholder="Offer Headline (e.g. Weekend Sugar & Flour Offer)"
+                          value={adTitle}
+                          onChange={(e) => setAdTitle(e.target.value)}
+                          className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs min-h-[40px]"
+                          required
+                        />
+                        <textarea
+                          rows={3}
+                          placeholder="Offer description, prices & availability"
+                          value={adDesc}
+                          onChange={(e) => setAdDesc(e.target.value)}
+                          className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                          required
+                        />
+                        <input
+                          type="text"
+                          placeholder="Offer policy (e.g. Same-day delivery within town)"
+                          value={adPolicy}
+                          onChange={(e) => setAdPolicy(e.target.value)}
                           className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs min-h-[38px]"
                         />
-                      </div>
-
-                      {!editingAdId && (
-                        <div>
-                          <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                            M-Pesa Phone Number (for STK Prompt)
-                          </label>
+                        <input
+                          type="text"
+                          placeholder="Accepted payment (e.g. Cash, M-Pesa Till 123456)"
+                          value={adPayMethod}
+                          onChange={(e) => setAdPayMethod(e.target.value)}
+                          className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs min-h-[38px]"
+                        />
+                        <input
+                          type="url"
+                          placeholder="Optional website / WhatsApp link"
+                          value={adLink}
+                          onChange={(e) => setAdLink(e.target.value)}
+                          className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs min-h-[38px]"
+                        />
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <label className="text-[11px] font-semibold text-slate-600">
+                              Banner Image (URL or Photo Upload)
+                            </label>
+                            <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-slate-50 text-[11px] font-semibold cursor-pointer hover:bg-slate-100">
+                              <Upload className="w-3 h-3" />
+                              Upload Photo
+                              <input
+                                type="file"
+                                accept="image/*"
+                                onChange={handleAdImageUpload}
+                                className="hidden"
+                              />
+                            </label>
+                          </div>
                           <input
-                            type="tel"
-                            placeholder="e.g. 254712345678 or 0712345678"
-                            value={mpesaPhone}
-                            onChange={(e) => setMpesaPhone(e.target.value)}
-                            className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono min-h-[40px]"
-                            required
+                            type="text"
+                            placeholder="https://... or compressed uploaded banner"
+                            value={adImage}
+                            onChange={(e) => setAdImage(e.target.value)}
+                            className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs min-h-[38px]"
                           />
                         </div>
-                      )}
 
-                      <button
-                        type="submit"
-                        disabled={saving}
-                        className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-bold min-h-[44px] shadow-xs transition-colors"
-                      >
-                        {editingAdId ? (
-                          <>
-                            <Save className="w-4 h-4" />
-                            {saving ? 'Saving...' : 'Save Promotion Changes'}
-                          </>
-                        ) : (
-                          <>
-                            <Smartphone className="w-4 h-4" />
-                            {saving ? 'Sending STK Push...' : 'Pay Ksh 100 & Publish via M-Pesa Express'}
-                          </>
+                        {!editingAdId && (
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                              M-Pesa Phone Number (for STK Prompt)
+                            </label>
+                            <input
+                              type="tel"
+                              placeholder="e.g. 254712345678 or 0712345678"
+                              value={mpesaPhone}
+                              onChange={(e) => setMpesaPhone(e.target.value)}
+                              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono min-h-[40px]"
+                              required
+                            />
+                          </div>
                         )}
-                      </button>
-                    </form>
+
+                        <button
+                          type="submit"
+                          disabled={saving}
+                          className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-bold min-h-[44px] shadow-xs transition-colors"
+                        >
+                          {editingAdId ? (
+                            <>
+                              <Save className="w-4 h-4" />
+                              {saving ? 'Saving...' : 'Save Promotion Changes'}
+                            </>
+                          ) : (
+                            <>
+                              <Smartphone className="w-4 h-4" />
+                              {saving ? 'Sending STK Push...' : 'Pay Ksh 100 & Publish via M-Pesa Express'}
+                            </>
+                          )}
+                        </button>
+                      </form>
+                    )}
 
                     {vendorAds.length > 0 && (
                       <div className="pt-3 border-t border-slate-200 space-y-2.5">
@@ -3913,7 +4196,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   Check Status
                                 </button>
                               )}
-                              {ad.status === 'unpaid' && mpesaPhone.trim() && (
+                              {ad.status === 'unpaid' && mpesaPhone.trim() && appPlatform !== 'android_twa' && (
                                 <button
                                   type="button"
                                   disabled={saving}
@@ -4214,7 +4497,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         onClick={() => setTab('market')}
                         className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white/95 hover:bg-slate-50 text-slate-800 text-xs font-semibold transition-colors"
                       >
-                        Promote via M-Pesa
+                        {appPlatform === 'android_twa' ? 'Store Offers' : 'Promote via M-Pesa'}
                       </button>
                     </div>
                   </div>
@@ -4604,6 +4887,25 @@ Body:
           </div>
         </div>
       )}
+
+      <BarcodeScannerModal
+        open={barcodeScannerState.open}
+        accent="green"
+        title={
+          barcodeScannerState.target === 'pos'
+            ? instantDeductOnScan
+              ? 'Scan Barcode (Instant 1-Unit Sale)'
+              : 'Scan Barcode for POS Cart'
+            : 'Scan SKU Barcode'
+        }
+        subtitle={
+          barcodeScannerState.target === 'pos'
+            ? 'Scan a product barcode to match your store SKU and add or deduct stock.'
+            : 'Scan an EAN-13, UPC, or Code-128 barcode to link your SKU and auto-suggest product details.'
+        }
+        onClose={() => setBarcodeScannerState((prev) => ({ ...prev, open: false }))}
+        onDetected={handleDetectedBarcode}
+      />
     </div>
   );
 };

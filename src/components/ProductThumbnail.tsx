@@ -684,6 +684,44 @@ function renderInlineProductSvg(iconKey: ProductIconKey, px: number): React.Reac
         </svg>
       );
 
+    case 'jembe':
+      return (
+        <svg {...common}>
+          <path d="M16 52l26-34" stroke="#B45309" strokeWidth="6" strokeLinecap="round" />
+          <path d="M30 14h22l-4 14H33z" fill="#64748B" stroke="#1E293B" strokeWidth="2.3" strokeLinejoin="round" />
+          <circle cx="38" cy="20" r="3" fill="#CBD5E1" stroke="#1E293B" strokeWidth="1.5" />
+        </svg>
+      );
+
+    case 'phone':
+      return (
+        <svg {...common}>
+          <rect x="19" y="8" width="26" height="48" rx="6" fill="#0F172A" stroke="#334155" strokeWidth="2.4" />
+          <rect x="22" y="14" width="20" height="34" rx="2.5" fill="#38BDF8" />
+          <path d="M26 24l12-6v18l-12 6z" fill="#BAE6FD" opacity="0.65" />
+          <circle cx="32" cy="51.5" r="2" fill="#94A3B8" />
+        </svg>
+      );
+
+    case 'tv_screen':
+      return (
+        <svg {...common}>
+          <rect x="9" y="13" width="46" height="31" rx="5" fill="#0F172A" stroke="#334155" strokeWidth="2.4" />
+          <rect x="13" y="17" width="38" height="23" rx="2.5" fill="#0EA5E9" />
+          <path d="M26 44l-4 8M38 44l4 8M20 52h24" stroke="#475569" strokeWidth="3" strokeLinecap="round" />
+        </svg>
+      );
+
+    case 'kettle':
+      return (
+        <svg {...common}>
+          <path d="M22 18h20l6 29a5 5 0 01-5 5H21a5 5 0 01-5-5l6-29z" fill="#E2E8F0" stroke="#334155" strokeWidth="2.4" strokeLinejoin="round" />
+          <path d="M44 22h7a5 5 0 015 5v9a5 5 0 01-5 5h-4" fill="none" stroke="#1E293B" strokeWidth="4" strokeLinecap="round" />
+          <path d="M19 18l-6-4v8z" fill="#94A3B8" stroke="#334155" strokeWidth="1.8" />
+          <rect x="18" y="48" width="28" height="6" rx="2.5" fill="#334155" />
+        </svg>
+      );
+
     case 'basket':
     default:
       return (

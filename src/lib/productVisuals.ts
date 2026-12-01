@@ -67,6 +67,10 @@ export type ProductIconKey =
   | 'chapati'
   | 'pastry'
   | 'drink'
+  | 'jembe'
+  | 'phone'
+  | 'tv_screen'
+  | 'kettle'
   | 'basket';
 
 export interface ProductVisualSpec {
@@ -349,6 +353,11 @@ const RAW_PHRASE_RULES: PhraseVisualEntry[] = [
   { phrase: 'led bulb', iconKey: 'electric', label: 'LED Lighting', department: 'Hardware' },
   { phrase: 'timber', iconKey: 'timber', label: 'Timber Planks', department: 'Hardware' },
   { phrase: 'ladder', iconKey: 'ladder', label: 'Site Ladder', department: 'Hardware' },
+  { phrase: 'jembe', iconKey: 'jembe', label: 'Jembe & Farm Tool', department: 'Hardware' },
+  { phrase: 'panga', iconKey: 'jembe', label: 'Panga & Farm Tool', department: 'Hardware' },
+  { phrase: 'smartphone', iconKey: 'phone', label: 'Smartphone', department: 'Hardware' },
+  { phrase: 'smart tv', iconKey: 'tv_screen', label: 'Smart TV', department: 'Hardware' },
+  { phrase: 'electric kettle', iconKey: 'kettle', label: 'Electric Kettle', department: 'Hardware' },
 
   // --- Shoes & Apparel ---
   { phrase: 'running sneakers', iconKey: 'sneaker', label: 'Sneakers', department: 'Shoes' },
@@ -604,6 +613,30 @@ const KEYWORD_RULES: KeywordVisualRule[] = [
     pattern: /\b(ladder|wheelbarrow|fencing post)\b/i,
     iconKey: 'ladder',
     label: 'Site Gear',
+    department: 'Hardware',
+  },
+  {
+    pattern: /\b(jembe|hoe|panga|slasher|rake|fork jembe)\b/i,
+    iconKey: 'jembe',
+    label: 'Farm Tools',
+    department: 'Hardware',
+  },
+  {
+    pattern: /\b(smartphone|phone|tecno|infinix|samsung|iphone|redmi|tablet)\b/i,
+    iconKey: 'phone',
+    label: 'Phones & Devices',
+    department: 'Hardware',
+  },
+  {
+    pattern: /\b(tv|television|monitor|screen|laptop|fridge|freezer|woofer|speaker)\b/i,
+    iconKey: 'tv_screen',
+    label: 'TV & Electronics',
+    department: 'Hardware',
+  },
+  {
+    pattern: /\b(kettle|iron box|blender|microwave|cooker|toaster|dispenser|appliance)\b/i,
+    iconKey: 'kettle',
+    label: 'Home Appliances',
     department: 'Hardware',
   },
 

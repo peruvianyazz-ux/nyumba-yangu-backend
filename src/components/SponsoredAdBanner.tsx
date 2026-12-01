@@ -8,9 +8,9 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
-import { resolveAdBannerImage } from '../lib/visualAssets.ts';
 import { isAdLive } from '../shared/summaryCore.ts';
 import type { SponsoredAd } from '../shared/types.ts';
+import { isCustomVendorUploadUrl, ProductThumbnail } from './ProductThumbnail.tsx';
 
 interface SponsoredAdBannerProps {
   ads: SponsoredAd[];
@@ -42,9 +42,8 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
     ? 'bg-[#2EAB48] hover:bg-[#248F3B] text-white'
     : 'bg-[#1F5FCF] hover:bg-[#194EB0] text-white';
   const accentTextClass = isGreen ? 'text-[#2EAB48]' : 'text-[#1F5FCF]';
-  const selectedImg = selectedAd
-    ? resolveAdBannerImage(selectedAd.title, selectedAd.description, selectedAd.image_url)
-    : null;
+  const selectedImg =
+    selectedAd && isCustomVendorUploadUrl(selectedAd.image_url) ? selectedAd.image_url.trim() : null;
   const selectedLink = selectedAd ? safeExternalUrl(selectedAd.link_url) : null;
 
   return (
@@ -62,7 +61,6 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
         }`}
       >
         {liveAds.map((ad) => {
-          const thumb = resolveAdBannerImage(ad.title, ad.description, ad.image_url);
           const locationText = [ad.town, ad.county ? `${ad.county} County` : '']
             .filter(Boolean)
             .join(', ');
@@ -72,14 +70,13 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
               key={ad.id}
               type="button"
               onClick={() => setSelectedAd(ad)}
-              className="w-full text-left bg-white/95 border border-slate-200/90 hover:border-slate-300 rounded-2xl p-3.5 sm:p-4 flex items-center justify-between gap-3.5 shadow-sm shadow-slate-900/[0.04] hover:shadow-md transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2EAB48]"
+              className="bento-glass w-full text-left p-3.5 sm:p-4 flex items-center justify-between gap-3.5 hover:shadow-md transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2EAB48]"
             >
               <div className="flex items-center gap-3.5 min-w-0 flex-1">
-                <img
-                  src={thumb}
-                  alt={ad.title}
-                  className="w-16 h-16 rounded-xl object-cover border border-slate-200/80 shrink-0 bg-slate-100 shadow-xs"
-                  referrerPolicy="no-referrer"
+                <ProductThumbnail
+                  title={`${ad.title} ${ad.description}`}
+                  imageUrl={ad.image_url}
+                  size="lg"
                 />
 
                 <div className="min-w-0 flex-1">
@@ -126,19 +123,26 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
         >
           <div className="w-full max-w-lg bg-white rounded-2xl border border-slate-200 flex flex-col max-h-[90vh] overflow-hidden shadow-xl">
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3 shrink-0">
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
-                  <span className="font-bold uppercase tracking-wide text-[#D97706]">
-                    Sponsored Offer
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-semibold text-slate-700 truncate">
-                    {selectedAd.shop_name || selectedAd.sponsor}
-                  </span>
+              <div className="flex items-center gap-3 min-w-0">
+                <ProductThumbnail
+                  title={`${selectedAd.title} ${selectedAd.description}`}
+                  imageUrl={selectedAd.image_url}
+                  size="md"
+                />
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
+                    <span className="font-bold uppercase tracking-wide text-[#D97706]">
+                      Sponsored Offer
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-semibold text-slate-700 truncate">
+                      {selectedAd.shop_name || selectedAd.sponsor}
+                    </span>
+                  </div>
+                  <h3 className="text-base font-bold text-slate-900 truncate mt-0.5">
+                    {selectedAd.title}
+                  </h3>
                 </div>
-                <h3 className="text-base font-bold text-slate-900 truncate mt-0.5">
-                  {selectedAd.title}
-                </h3>
               </div>
               <button
                 type="button"

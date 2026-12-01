@@ -50,6 +50,7 @@ import {
 import type {
   ChatMessage,
   HouseholdData,
+  LocalEvent,
   Policies,
   SessionInfo,
   SyncConflict,
@@ -108,6 +109,7 @@ export default function App() {
     tab: 'account' | 'help' | 'admin';
   }>({ open: false, tab: 'account' });
   const [purchasePrefill, setPurchasePrefill] = useState<PurchasePrefill | null>(null);
+  const [events, setEvents] = useState<LocalEvent[]>([]);
   const [toast, setToast] = useState<{ text: string; tone: 'ok' | 'err' } | null>(null);
 
   const isOnline = useOnlineStatus();
@@ -284,10 +286,14 @@ export default function App() {
       if (!s || !navigator.onLine) return;
       try {
         const curRev = force ? null : cacheRef.current.marketRev;
-        const [mktRes, venRes] = await Promise.all([
+        const [mktRes, venRes, evtRes] = await Promise.all([
           api.fetchMarket(s.token, curRev),
           api.fetchVendorMarket(s.token, force ? null : cacheRef.current.vendorRev),
+          api.fetchEvents().catch(() => null),
         ]);
+        if (evtRes?.events) {
+          setEvents(evtRes.events);
+        }
         if (mktRes.changed || venRes.changed) {
           updateCache((cur) => ({
             ...cur,
@@ -409,9 +415,15 @@ export default function App() {
     let active = true;
     (async () => {
       try {
-        const polRes = await api.getPolicies().catch(() => null);
+        const [polRes, evtRes] = await Promise.all([
+          api.getPolicies().catch(() => null),
+          api.fetchEvents().catch(() => null),
+        ]);
         if (active && polRes?.policies) {
           setPolicies(polRes.policies);
+        }
+        if (active && evtRes?.events) {
+          setEvents(evtRes.events);
         }
         const sess = await api.restoreSession().catch(() => null);
         if (active && sess?.uid) {
@@ -695,7 +707,7 @@ export default function App() {
           onNotify={notify}
         />
       ) : (
-        <div className="min-h-screen bg-gradient-to-br from-[#D7E6FB] via-[#EAF1FB] to-[#E3ECFA] text-[#0F172A] flex flex-col pb-[calc(5.75rem+env(safe-area-inset-bottom,0px))] lg:pb-8">
+        <div className="warm-bento-canvas min-h-screen text-[#0F172A] flex flex-col pb-[calc(5.75rem+env(safe-area-inset-bottom,0px))] lg:pb-8">
           {/* Top Bar with Translucent Glass Navigation Dock */}
           <header className="sticky top-0 z-30 safe-top bg-white/55 backdrop-blur-xl border-b border-white/50 shadow-[0_4px_24px_rgba(15,23,42,0.05)]">
             <div className="max-w-7xl mx-auto px-4 sm:px-6 h-[70px] flex items-center justify-between gap-3">
@@ -875,6 +887,11 @@ export default function App() {
                 data={cache.local}
                 username={session.username}
                 readOnly={false}
+                events={events}
+                token={session.token}
+                userUid={session.uid}
+                userAdmin={session.admin}
+                onEventsUpdated={setEvents}
                 onUpdateData={handleUpdateData}
                 onQuickAddShopping={(productName, brand) => {
                   handleUpdateData((prev) => ({
@@ -917,6 +934,14 @@ export default function App() {
                 data={cache.local}
                 username={session.username}
                 readOnly={false}
+                vendorListings={cache.vendorListings}
+                marketPrices={cache.marketPrices}
+                events={events}
+                token={session.token}
+                userUid={session.uid}
+                userAdmin={session.admin}
+                onEventsUpdated={setEvents}
+                onMessageUser={handleOpenDirectChat}
                 onUpdateData={handleUpdateData}
                 onShareMarketPrice={handleShareMarketPrice}
               />
@@ -937,11 +962,36 @@ export default function App() {
                 prices={cache.marketPrices}
                 vendorListings={cache.vendorListings}
                 ads={cache.marketAds}
+                events={events}
+                token={session.token}
+                userUid={session.uid}
+                trips={cache.local.trips}
                 products={cache.local.products}
                 purchases={cache.local.purchases}
                 plannerItems={cache.local.shopping_items}
                 username={session.username}
                 isAdmin={session.admin}
+                onEventsUpdated={setEvents}
+                onAddToTrip={(tripId, item) => {
+                  handleUpdateData((prev) => ({
+                    ...prev,
+                    shopping_items: [
+                      ...prev.shopping_items,
+                      {
+                        id: makeId(),
+                        product: item.product,
+                        ...(item.brand ? { brand: item.brand } : {}),
+                        qty: Math.max(1, item.qty || 1),
+                        unit: item.unit || 'unit(s)',
+                        est_price: Math.max(0, item.est_price || 0),
+                        trip_id: tripId || null,
+                        picked: false,
+                        by: session.username,
+                      },
+                    ],
+                  }));
+                  notify(`Added "${item.product}" to Planner`);
+                }}
                 onSharePrice={handleShareMarketPrice}
                 onDeletePrice={handleDeleteMarketPrice}
                 onReportPrice={handleReportMarketPrice}

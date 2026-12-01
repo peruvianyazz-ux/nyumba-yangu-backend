@@ -27,6 +27,7 @@ import type {
   ChatMessage,
   ChatThreadSummary,
   HouseholdData,
+  LocalEvent,
   MarketPriceEntry,
   MpesaPaymentRecord,
   Policies,
@@ -248,11 +249,32 @@ interface VendorListingRow {
   allow_message: number;
   product: string;
   brand: string | null;
+  barcode?: string | null;
   category: string;
   unit: string;
   price: number;
   units_remaining: number;
   updated: string;
+}
+
+interface EventRow {
+  id: string;
+  owner_uid: string;
+  owner_username: string;
+  title: string;
+  category: string;
+  county: string;
+  venue: string;
+  event_date: string;
+  event_time: string;
+  entry_fee_kes: number;
+  description: string;
+  organizer_name: string;
+  is_featured: number;
+  mpesa_receipt: string | null;
+  created: string;
+  updated: string;
+  expires_at: string | null;
 }
 
 // ---------- Compression Helpers (compatible with Z: zlib base64 in src/lib/compress.ts) ----------
@@ -952,6 +974,7 @@ async function saveVendorState(db: D1Database, uid: string, doc: VendorStateDoc)
 }
 
 async function rebuildVendorListings(db: D1Database, user: DbUserRow, skus: VendorSku[]): Promise<number> {
+  await ensureExtendedTables(db);
   await db.prepare('DELETE FROM vendor_listings WHERE vendor_uid = ?').bind(user.uid).run();
   const profile = parseVendorProfile(user.vendor_profile);
   const hasLocation = Boolean(profile && profile.county && profile.town && profile.exact_location);
@@ -960,7 +983,7 @@ async function rebuildVendorListings(db: D1Database, user: DbUserRow, skus: Vend
     for (const sku of published) {
       await db
         .prepare(
-          'INSERT OR REPLACE INTO vendor_listings (id, vendor_uid, vendor_username, shop_name, county, town, exact_location, contact_info, allow_message, product, brand, category, unit, price, units_remaining, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+          'INSERT OR REPLACE INTO vendor_listings (id, vendor_uid, vendor_username, shop_name, county, town, exact_location, contact_info, allow_message, product, brand, barcode, category, unit, price, units_remaining, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         )
         .bind(
           `${user.uid}:${sku.id}`,
@@ -974,6 +997,7 @@ async function rebuildVendorListings(db: D1Database, user: DbUserRow, skus: Vend
           user.msg_visible ? 1 : 0,
           sku.name,
           sku.brand || null,
+          sku.barcode ? String(sku.barcode).trim().slice(0, 40) : null,
           sku.category,
           sku.unit,
           sku.sell_price,
@@ -1027,6 +1051,16 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
       'CREATE TABLE IF NOT EXISTS mpesa_payments (checkout_request_id TEXT PRIMARY KEY, merchant_request_id TEXT, ad_id TEXT NOT NULL, owner_uid TEXT NOT NULL, phone TEXT NOT NULL, amount INTEGER NOT NULL, status TEXT NOT NULL DEFAULT \'pending\', mpesa_receipt TEXT, result_code INTEGER, result_desc TEXT, created TEXT NOT NULL, updated TEXT NOT NULL)'
     )
     .run();
+  await db
+    .prepare(
+      'CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, owner_uid TEXT NOT NULL, owner_username TEXT NOT NULL, title TEXT NOT NULL, category TEXT NOT NULL, county TEXT NOT NULL, venue TEXT NOT NULL, event_date TEXT NOT NULL, event_time TEXT NOT NULL DEFAULT \'10:00\', entry_fee_kes INTEGER NOT NULL DEFAULT 0, description TEXT NOT NULL DEFAULT \'\', organizer_name TEXT NOT NULL, is_featured INTEGER NOT NULL DEFAULT 0, mpesa_receipt TEXT, created TEXT NOT NULL, updated TEXT NOT NULL, expires_at TEXT)'
+    )
+    .run();
+  try {
+    await db.prepare('ALTER TABLE vendor_listings ADD COLUMN barcode TEXT').run();
+  } catch {
+    // column already exists
+  }
   extendedTablesEnsured = true;
 }
 
@@ -2076,13 +2110,19 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           }
         }
         const initialStockByListingId = new Map<string, number>();
+        const barcodeByListingId = new Map<string, string>();
         for (const vs of vendorStateRows.results) {
           try {
-            const parsed = JSON.parse(vs.payload) as { skus?: Array<{ id?: string; initial_stock?: number }> };
+            const parsed = JSON.parse(vs.payload) as {
+              skus?: Array<{ id?: string; initial_stock?: number; barcode?: string }>;
+            };
             if (Array.isArray(parsed?.skus)) {
               for (const s of parsed.skus) {
                 if (s?.id && typeof s.initial_stock === 'number' && Number.isFinite(s.initial_stock)) {
                   initialStockByListingId.set(`${vs.uid}:${s.id}`, s.initial_stock);
+                }
+                if (s?.id && typeof s.barcode === 'string' && s.barcode.trim()) {
+                  barcodeByListingId.set(`${vs.uid}:${s.id}`, s.barcode.trim());
                 }
               }
             }
@@ -2092,6 +2132,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         }
         const listings: VendorListing[] = rows.results.map((r) => {
           const initialStock = initialStockByListingId.get(r.id);
+          const resolvedBarcode = (r.barcode || barcodeByListingId.get(r.id) || '').trim();
           const mode = modeByUid.get(r.vendor_uid) || 'exact';
           return {
             id: r.id,
@@ -2106,6 +2147,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             allow_message: Boolean(r.allow_message),
             product: r.product,
             brand: r.brand || undefined,
+            ...(resolvedBarcode ? { barcode: resolvedBarcode } : {}),
             category: r.category,
             unit: r.unit,
             price: r.price,
@@ -2119,6 +2161,363 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           return json({ changed: true, rev, vendors_z: encodeZ({ listings }) });
         }
         return json({ changed: true, rev, listings });
+      }
+
+      // ---------- Local Community Events Endpoints ----------
+      if (pathname === '/api/events' && request.method === 'GET') {
+        await ensureExtendedTables(env.DB);
+        const countyFilter = (url.searchParams.get('county') || '').trim();
+        const today = todayIso(env);
+        const rows = countyFilter
+          ? await env.DB.prepare(
+              'SELECT * FROM events WHERE event_date >= ? AND LOWER(county) = LOWER(?) ORDER BY is_featured DESC, event_date ASC, created DESC LIMIT 100'
+            )
+              .bind(today, countyFilter)
+              .all<EventRow>()
+          : await env.DB.prepare(
+              'SELECT * FROM events WHERE event_date >= ? ORDER BY is_featured DESC, event_date ASC, created DESC LIMIT 100'
+            )
+              .bind(today)
+              .all<EventRow>();
+
+        const events: LocalEvent[] = rows.results.map((r) => ({
+          id: r.id,
+          owner_uid: r.owner_uid,
+          owner_username: r.owner_username,
+          title: r.title,
+          category: r.category,
+          county: r.county,
+          venue: r.venue,
+          event_date: r.event_date,
+          event_time: r.event_time,
+          entry_fee_kes: Number(r.entry_fee_kes) || 0,
+          description: r.description,
+          organizer_name: r.organizer_name,
+          is_featured: Boolean(r.is_featured),
+          mpesa_receipt: r.mpesa_receipt || undefined,
+          created: r.created,
+          updated: r.updated,
+          expires_at: r.expires_at || undefined,
+        }));
+        return json({ events }, 200, {
+          'Cache-Control': 'public, max-age=60, s-maxage=120',
+        });
+      }
+
+      if (pathname === '/api/events' && request.method === 'POST') {
+        await ensureExtendedTables(env.DB);
+        const { user } = await requireSession(request, env, body);
+        const title = String(body.title ?? '').trim().slice(0, 100);
+        const category = String(body.category ?? 'Community & Charity').trim().slice(0, 40) || 'Community & Charity';
+        const county = String(body.county ?? '').trim().slice(0, 40);
+        const venue = String(body.venue ?? '').trim().slice(0, 120);
+        const eventDate = String(body.event_date ?? '').trim().slice(0, 10);
+        const eventTime = String(body.event_time ?? '10:00').trim().slice(0, 20) || '10:00';
+        const organizerName = String(body.organizer_name ?? user.username).trim().slice(0, 80);
+        const description = String(body.description ?? '').trim().slice(0, 600);
+        const entryFee = Math.max(0, Math.min(1_000_000, Math.round(Number(body.entry_fee_kes ?? 0) || 0)));
+
+        if (title.length < 2) return json({ error: 'Event title must be at least 2 characters' }, 400);
+        if (!isValidKenyanCounty(county)) return json({ error: 'Select a valid Kenyan county' }, 400);
+        if (venue.length < 2) return json({ error: 'Enter a valid venue or estate' }, 400);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(eventDate)) return json({ error: 'Enter a valid event date (YYYY-MM-DD)' }, 400);
+        if (eventDate < todayIso(env)) return json({ error: 'Event date cannot be in the past' }, 400);
+        if (organizerName.length < 2) return json({ error: 'Enter organizer name' }, 400);
+
+        const existingId = String(body.id || '').trim();
+        let existingRow: EventRow | null = null;
+        if (existingId) {
+          existingRow = await env.DB.prepare('SELECT * FROM events WHERE id = ?')
+            .bind(existingId)
+            .first<EventRow>();
+          if (existingRow && existingRow.owner_uid !== user.uid && !user.admin) {
+            return json({ error: 'You cannot edit another organizer event' }, 403);
+          }
+        }
+
+        const stamp = nowUtcIso();
+        const eventId = existingRow ? existingRow.id : existingId || `evt_${randomHex(5)}`;
+        const isFeatured = existingRow ? Boolean(existingRow.is_featured) : false;
+        const expiresAt = `${eventDate}T23:59:59Z`;
+
+        await env.DB.prepare(
+          'INSERT OR REPLACE INTO events (id, owner_uid, owner_username, title, category, county, venue, event_date, event_time, entry_fee_kes, description, organizer_name, is_featured, mpesa_receipt, created, updated, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        )
+          .bind(
+            eventId,
+            existingRow ? existingRow.owner_uid : user.uid,
+            existingRow ? existingRow.owner_username : user.username,
+            title,
+            category,
+            county,
+            venue,
+            eventDate,
+            eventTime,
+            entryFee,
+            description,
+            organizerName,
+            isFeatured ? 1 : 0,
+            existingRow?.mpesa_receipt || null,
+            existingRow?.created || stamp,
+            stamp,
+            expiresAt
+          )
+          .run();
+
+        const event: LocalEvent = {
+          id: eventId,
+          owner_uid: existingRow ? existingRow.owner_uid : user.uid,
+          owner_username: existingRow ? existingRow.owner_username : user.username,
+          title,
+          category,
+          county,
+          venue,
+          event_date: eventDate,
+          event_time: eventTime,
+          entry_fee_kes: entryFee,
+          description,
+          organizer_name: organizerName,
+          is_featured: isFeatured,
+          mpesa_receipt: existingRow?.mpesa_receipt || undefined,
+          created: existingRow?.created || stamp,
+          updated: stamp,
+          expires_at: expiresAt,
+        };
+        return json({ ok: true, event });
+      }
+
+      if (pathname.startsWith('/api/events/') && !pathname.endsWith('/status') && request.method === 'DELETE') {
+        await ensureExtendedTables(env.DB);
+        const { user } = await requireSession(request, env);
+        const eventId = decodeURIComponent(pathname.slice('/api/events/'.length));
+        const row = await env.DB.prepare('SELECT owner_uid FROM events WHERE id = ?')
+          .bind(eventId)
+          .first<{ owner_uid: string }>();
+        if (!row) return json({ error: 'Event not found' }, 404);
+        if (row.owner_uid !== user.uid && !user.admin) return json({ error: 'Not allowed' }, 403);
+        await env.DB.prepare('DELETE FROM events WHERE id = ?').bind(eventId).run();
+        return json({ ok: true, deleted: eventId });
+      }
+
+      if (pathname === '/api/events/feature-request' && request.method === 'POST') {
+        await ensureExtendedTables(env.DB);
+        const { user } = await requireSession(request, env, body);
+        const phone = normalizeKenyaMsisdn(body.phone);
+        const title = String(body.title ?? '').trim().slice(0, 100);
+        const category = String(body.category ?? 'Community & Charity').trim().slice(0, 40) || 'Community & Charity';
+        const county = String(body.county ?? '').trim().slice(0, 40);
+        const venue = String(body.venue ?? '').trim().slice(0, 120);
+        const eventDate = String(body.event_date ?? '').trim().slice(0, 10);
+        const eventTime = String(body.event_time ?? '10:00').trim().slice(0, 20) || '10:00';
+        const organizerName = String(body.organizer_name ?? user.username).trim().slice(0, 80);
+        const description = String(body.description ?? '').trim().slice(0, 600);
+        const entryFee = Math.max(0, Math.min(1_000_000, Math.round(Number(body.entry_fee_kes ?? 0) || 0)));
+
+        if (title.length < 2) return json({ error: 'Event title must be at least 2 characters' }, 400);
+        if (!isValidKenyanCounty(county)) return json({ error: 'Select a valid Kenyan county' }, 400);
+        if (venue.length < 2) return json({ error: 'Enter a valid venue or estate' }, 400);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(eventDate)) return json({ error: 'Enter a valid event date (YYYY-MM-DD)' }, 400);
+        if (eventDate < todayIso(env)) return json({ error: 'Event date cannot be in the past' }, 400);
+        if (organizerName.length < 2) return json({ error: 'Enter organizer name' }, 400);
+
+        const eventId = String(body.id || '').trim() || `evt_${randomHex(5)}`;
+        const existingRow = await env.DB.prepare('SELECT * FROM events WHERE id = ?')
+          .bind(eventId)
+          .first<EventRow>();
+        if (existingRow && existingRow.owner_uid !== user.uid && !user.admin) {
+          return json({ error: 'Not allowed' }, 403);
+        }
+
+        const stamp = nowUtcIso();
+        const expiresAt = `${eventDate}T23:59:59Z`;
+        await env.DB.prepare(
+          'INSERT OR REPLACE INTO events (id, owner_uid, owner_username, title, category, county, venue, event_date, event_time, entry_fee_kes, description, organizer_name, is_featured, mpesa_receipt, created, updated, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        )
+          .bind(
+            eventId,
+            existingRow ? existingRow.owner_uid : user.uid,
+            existingRow ? existingRow.owner_username : user.username,
+            title,
+            category,
+            county,
+            venue,
+            eventDate,
+            eventTime,
+            entryFee,
+            description,
+            organizerName,
+            existingRow?.is_featured ? 1 : 0,
+            existingRow?.mpesa_receipt || null,
+            existingRow?.created || stamp,
+            stamp,
+            expiresAt
+          )
+          .run();
+
+        const event: LocalEvent = {
+          id: eventId,
+          owner_uid: existingRow ? existingRow.owner_uid : user.uid,
+          owner_username: existingRow ? existingRow.owner_username : user.username,
+          title,
+          category,
+          county,
+          venue,
+          event_date: eventDate,
+          event_time: eventTime,
+          entry_fee_kes: entryFee,
+          description,
+          organizer_name: organizerName,
+          is_featured: Boolean(existingRow?.is_featured),
+          mpesa_receipt: existingRow?.mpesa_receipt || undefined,
+          created: existingRow?.created || stamp,
+          updated: stamp,
+          expires_at: expiresAt,
+        };
+
+        const feeKes = Math.max(1, Number.parseInt(env.MPESA_AD_FEE_KES || '100', 10) || 100);
+        const consumerKey = (env.MPESA_CONSUMER_KEY || '').trim();
+        const consumerSecret = (env.MPESA_CONSUMER_SECRET || '').trim();
+        const shortcode = (env.MPESA_SHORTCODE || '').trim();
+        const passkey = (env.MPESA_PASSKEY || '').trim();
+        const callbackUrl = (env.MPESA_CALLBACK_URL || '').trim();
+        if (!consumerKey || !consumerSecret || !shortcode || !passkey || !callbackUrl) {
+          return json(
+            {
+              error:
+                'M-Pesa Express payment gateway is not configured on this server yet. Your event has been posted cleanly as a free community listing.',
+              code: 'mpesa_not_configured',
+              event,
+            },
+            503
+          );
+        }
+
+        const darajaBase =
+          (env.MPESA_ENV || 'sandbox').toLowerCase() === 'production'
+            ? 'https://api.safaricom.co.ke'
+            : 'https://sandbox.safaricom.co.ke';
+
+        const authToken = btoa(`${consumerKey}:${consumerSecret}`);
+        const oauthResp = await fetch(`${darajaBase}/oauth/v1/generate?grant_type=client_credentials`, {
+          method: 'GET',
+          headers: { Authorization: `Basic ${authToken}` },
+        });
+        const oauthJson = (await oauthResp.json().catch(() => ({}))) as {
+          access_token?: string;
+          errorMessage?: string;
+        };
+        if (!oauthResp.ok || !oauthJson.access_token) {
+          return json({ error: oauthJson.errorMessage || 'Could not authenticate with Safaricom Daraja' }, 502);
+        }
+
+        const timestamp = darajaTimestamp();
+        const stkPassword = btoa(`${shortcode}${passkey}${timestamp}`);
+        const stkResp = await fetch(`${darajaBase}/mpesa/stkpush/v1/processrequest`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${oauthJson.access_token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            BusinessShortCode: shortcode,
+            Password: stkPassword,
+            Timestamp: timestamp,
+            TransactionType: 'CustomerPayBillOnline',
+            Amount: feeKes,
+            PartyA: phone,
+            PartyB: shortcode,
+            PhoneNumber: phone,
+            CallBackURL: callbackUrl,
+            AccountReference: 'MAZE-EVENT',
+            TransactionDesc: `Maze Event ${eventId}`.slice(0, 20),
+          }),
+        });
+        const stkJson = (await stkResp.json().catch(() => ({}))) as {
+          CheckoutRequestID?: string;
+          MerchantRequestID?: string;
+          CustomerMessage?: string;
+          errorMessage?: string;
+        };
+        if (!stkResp.ok || !stkJson.CheckoutRequestID) {
+          return json({ error: stkJson.errorMessage || 'Safaricom M-Pesa Express STK push failed' }, 502);
+        }
+
+        await env.DB.prepare(
+          'INSERT OR REPLACE INTO mpesa_payments (checkout_request_id, merchant_request_id, ad_id, owner_uid, phone, amount, status, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        )
+          .bind(
+            stkJson.CheckoutRequestID,
+            stkJson.MerchantRequestID || null,
+            `event:${eventId}`,
+            user.uid,
+            phone,
+            feeKes,
+            'pending',
+            stamp,
+            stamp
+          )
+          .run();
+
+        return json({
+          ok: true,
+          event,
+          checkout_request_id: stkJson.CheckoutRequestID,
+          merchant_request_id: stkJson.MerchantRequestID,
+          amount_kes: feeKes,
+          customer_message: stkJson.CustomerMessage || 'Check your phone to enter your M-Pesa PIN.',
+        });
+      }
+
+      if (pathname.startsWith('/api/events/') && pathname.endsWith('/status') && request.method === 'GET') {
+        await ensureExtendedTables(env.DB);
+        const { user } = await requireSession(request, env);
+        const eventId = decodeURIComponent(pathname.slice('/api/events/'.length, -'/status'.length));
+        const r = await env.DB.prepare('SELECT * FROM events WHERE id = ?')
+          .bind(eventId)
+          .first<EventRow>();
+        if (!r) return json({ error: 'Event not found' }, 404);
+        if (r.owner_uid !== user.uid && !user.admin) return json({ error: 'Not allowed' }, 403);
+        const pRow = await env.DB.prepare(
+          'SELECT * FROM mpesa_payments WHERE ad_id = ? ORDER BY created DESC LIMIT 1'
+        )
+          .bind(`event:${eventId}`)
+          .first<MpesaPaymentRow>();
+        const event: LocalEvent = {
+          id: r.id,
+          owner_uid: r.owner_uid,
+          owner_username: r.owner_username,
+          title: r.title,
+          category: r.category,
+          county: r.county,
+          venue: r.venue,
+          event_date: r.event_date,
+          event_time: r.event_time,
+          entry_fee_kes: Number(r.entry_fee_kes) || 0,
+          description: r.description,
+          organizer_name: r.organizer_name,
+          is_featured: Boolean(r.is_featured),
+          mpesa_receipt: r.mpesa_receipt || undefined,
+          created: r.created,
+          updated: r.updated,
+          expires_at: r.expires_at || undefined,
+        };
+        const payment: MpesaPaymentRecord | null = pRow
+          ? {
+              checkout_request_id: pRow.checkout_request_id,
+              merchant_request_id: pRow.merchant_request_id || undefined,
+              ad_id: pRow.ad_id,
+              owner_uid: pRow.owner_uid,
+              phone: pRow.phone,
+              amount: pRow.amount,
+              status: pRow.status === 'completed' || pRow.status === 'failed' ? pRow.status : 'pending',
+              mpesa_receipt: pRow.mpesa_receipt || undefined,
+              result_code: pRow.result_code ?? undefined,
+              result_desc: pRow.result_desc || undefined,
+              created: pRow.created,
+              updated: pRow.updated,
+            }
+          : null;
+        return json({ event, payment });
       }
 
       // ---------- Maze Business & POS Endpoints ----------
@@ -2832,15 +3231,24 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             .bind(resultCode === 0 ? 'completed' : 'failed', resultCode, resultDesc, mpesaReceipt, stamp, checkoutId)
             .run();
           if (resultCode === 0 && payRow?.ad_id) {
-            await env.DB.prepare(
-              'UPDATE ads SET status = ?, active = 1, mpesa_receipt = COALESCE(?, mpesa_receipt), updated = ? WHERE id = ?'
-            )
-              .bind('published', mpesaReceipt, stamp.slice(0, 19), payRow.ad_id)
-              .run();
-            await env.DB.prepare('UPDATE sponsored_ads SET active = 1, status = ?, updated = ? WHERE id = ?')
-              .bind('published', stamp.slice(0, 19), payRow.ad_id)
-              .run();
-            await kvBump(env.DB, 'market:rev');
+            if (payRow.ad_id.startsWith('event:')) {
+              const evtId = payRow.ad_id.slice('event:'.length);
+              await env.DB.prepare(
+                'UPDATE events SET is_featured = 1, mpesa_receipt = COALESCE(?, mpesa_receipt), updated = ? WHERE id = ?'
+              )
+                .bind(mpesaReceipt, stamp, evtId)
+                .run();
+            } else {
+              await env.DB.prepare(
+                'UPDATE ads SET status = ?, active = 1, mpesa_receipt = COALESCE(?, mpesa_receipt), updated = ? WHERE id = ?'
+              )
+                .bind('published', mpesaReceipt, stamp.slice(0, 19), payRow.ad_id)
+                .run();
+              await env.DB.prepare('UPDATE sponsored_ads SET active = 1, status = ?, updated = ? WHERE id = ?')
+                .bind('published', stamp.slice(0, 19), payRow.ad_id)
+                .run();
+              await kvBump(env.DB, 'market:rev');
+            }
           }
         }
         return json({ ResultCode: 0, ResultDesc: 'Accepted' });
