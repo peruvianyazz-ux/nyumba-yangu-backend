@@ -196,6 +196,9 @@ export interface VendorSku {
   unit: string;
   canonical_key?: string;
   specs?: string;
+  item_mode?: string;
+  custom_fields?: Record<string, string>;
+  image_url?: string;
   cost_price: number;
   sell_price: number;
   units_remaining: number;
@@ -240,6 +243,13 @@ export interface VendorSale {
   cashier_name?: string;
 }
 
+export type VendorExpenseMode =
+  | 'resale_stock'
+  | 'ingredient_supply'
+  | 'fleet_expense'
+  | 'service_consumable'
+  | 'event_expense';
+
 export interface VendorRestockPurchase {
   id: string;
   sku_id?: string;
@@ -253,6 +263,28 @@ export interface VendorRestockPurchase {
   note?: string;
   payment_status?: 'paid' | 'credit';
   paid?: boolean;
+  expense_mode?: VendorExpenseMode;
+  custom_fields?: Record<string, string>;
+}
+
+export interface TransportDispatchRecord {
+  id: string;
+  date: string;
+  departure_time: string;
+  eta: string;
+  vehicle_plate: string;
+  driver_name: string;
+  route: string;
+  seats_total: number;
+  seats_booked: number;
+  fare_kes: number;
+  fuel_cost_kes: number;
+  driver_commission_kes: number;
+  maintenance_cost_kes: number;
+  stage_fee_kes: number;
+  status: 'boarding' | 'en_route' | 'arrived';
+  note?: string;
+  updated?: string;
 }
 
 export interface PosSyncEvent {
@@ -278,6 +310,7 @@ export interface VendorListing {
   vendor_uid: string;
   vendor_username: string;
   vendor_icon?: string;
+  business_type?: string;
   shop_name: string;
   county: string;
   town: string;
@@ -291,6 +324,9 @@ export interface VendorListing {
   unit: string;
   canonical_key?: string;
   specs?: string;
+  item_mode?: string;
+  custom_fields?: Record<string, string>;
+  image_url?: string;
   price: number;
   units_remaining: number;
   initial_stock?: number;

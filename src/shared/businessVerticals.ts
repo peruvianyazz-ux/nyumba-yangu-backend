@@ -22,6 +22,22 @@ export interface BusinessVerticalTheme {
   heroTaglineColorHex: string;
 }
 
+export type VerticalPurchaseMode =
+  | 'resale'
+  | 'ingredients'
+  | 'supplies'
+  | 'fleet'
+  | 'events_ops';
+
+export interface VerticalCustomField {
+  key: string;
+  label: string;
+  placeholder?: string;
+  type: 'text' | 'select' | 'number' | 'time';
+  options?: readonly string[];
+  modeFilter?: string;
+}
+
 export interface BusinessVerticalFieldSchema {
   codeLabel: string;
   codePlaceholder: string;
@@ -45,6 +61,9 @@ export interface BusinessVerticalFieldSchema {
   posSubheading: string;
   restockHeading: string;
   restockSubheading: string;
+  purchaseSupplierLabel?: string;
+  purchaseItemLabel?: string;
+  purchaseDefaultAddToSkus?: boolean;
   defaultUnit: string;
   unitOptions: readonly string[];
 }
@@ -62,6 +81,10 @@ export interface BusinessVerticalConfig {
   heroImage: string;
   heroAlt: string;
   galleryImages: readonly string[];
+  purchaseMode: VerticalPurchaseMode;
+  allowPhotoUpload: boolean;
+  itemModes?: readonly string[];
+  customFields: readonly VerticalCustomField[];
   theme: BusinessVerticalTheme;
   fields: BusinessVerticalFieldSchema;
 }
@@ -83,6 +106,14 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
     heroAlt: 'Kenyan supermarket packaged goods, spreads and retail shelves',
     galleryImages: [
       '/assets/aistudio/WhatsApp_Image_2026-12-01_at_16.50.41__1__a4325ae3.jpeg',
+    ],
+    purchaseMode: 'resale',
+    allowPhotoUpload: true,
+    customFields: [
+      { key: 'pack_weight', label: 'Pack Size / Weight', type: 'text', placeholder: 'e.g. 2kg, 500ml, 10-Pack' },
+      { key: 'variant', label: 'Variant / Flavour', type: 'text', placeholder: 'e.g. Classic, Low-Fat, Lemon' },
+      { key: 'packaging', label: 'Seal / Grade', type: 'select', options: ['Sealed Factory Pack', 'Refill Pouch', 'Wholesale Carton', 'Single Unit'] },
+      { key: 'shelf_aisle', label: 'Aisle / Shelf', type: 'text', placeholder: 'e.g. Aisle 2 · Dry Goods' },
     ],
     theme: {
       primaryHex: '#2EAB48',
@@ -123,6 +154,9 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
       restockHeading: 'Multi-Item Stock Purchase & Auto-Price Logger',
       restockSubheading:
         'Log incoming stock for multiple goods at once, track supplier credit vs paid, and auto-update selling prices.',
+      purchaseSupplierLabel: 'Distributor / Wholesaler',
+      purchaseItemLabel: 'Restocked SKU Item',
+      purchaseDefaultAddToSkus: true,
       defaultUnit: 'unit(s)',
       unitOptions: ['unit(s)', 'kg', 'L', 'ml', 'pack', 'carton', 'bale'],
     },
@@ -141,6 +175,14 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
     heroAlt: 'Modern beauty salon, haircare and cosmetics display',
     galleryImages: [
       '/assets/aistudio/WhatsApp_Image_2026-12-01_at_16.50.48_821e92a5.jpeg',
+    ],
+    purchaseMode: 'supplies',
+    allowPhotoUpload: true,
+    customFields: [
+      { key: 'duration', label: 'Session Duration', type: 'select', options: ['20 min', '30 min', '45 min', '60 min', '90 min', '2-3 hrs', '4+ hrs'] },
+      { key: 'specialist_tier', label: 'Service Type', type: 'select', options: ['Salon & Braiding', 'Barber & Grooming', 'Nails & Pedicure', 'Massage & Spa', 'Tech / Appliance Repair', 'Laundry & Dry Clean'] },
+      { key: 'booking_mode', label: 'Booking Style', type: 'select', options: ['Walk-In & Booking', 'Appointment Only', 'Home Call Available'] },
+      { key: 'inclusions', label: 'What Is Included', type: 'text', placeholder: 'e.g. Wash, blow-dry, hot towel, braids included' },
     ],
     theme: {
       primaryHex: '#9333EA',
@@ -179,9 +221,12 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
       posHeading: 'Chair Checkout & Client Receipt Desk',
       posSubheading:
         'Tap services rendered at the chair to log M-Pesa, Cash, Split, or client tab receipts with daily slot tracking.',
-      restockHeading: 'Salon Supplies & Consumables Purchase Log',
+      restockHeading: 'Salon Supplies & Consumables Expense Log',
       restockSubheading:
-        'Record braids, oils, shampoos, blades, or supplier bills and update your service rates in one place.',
+        'Log braids, oils, shampoos, clipper blades, or cleaning supplies cleanly without adding retail products to your service menu.',
+      purchaseSupplierLabel: 'Beauty Supply / Vendor',
+      purchaseItemLabel: 'Consumable / Supply Bought',
+      purchaseDefaultAddToSkus: false,
       defaultUnit: 'session',
       unitOptions: ['session', 'service', 'hour', 'booking', 'visit', 'unit(s)'],
     },
@@ -201,6 +246,15 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
     galleryImages: [
       '/assets/aistudio/WhatsApp_Image_2026-12-01_at_16.50.55__2__f86b23d2.jpeg',
       '/assets/aistudio/WhatsApp_Image_2026-12-01_at_16.50.55__1__a6cc4a3b.jpeg',
+    ],
+    purchaseMode: 'fleet',
+    allowPhotoUpload: false,
+    customFields: [
+      { key: 'route_corridor', label: 'Route Corridor', type: 'text', placeholder: 'e.g. Nairobi CBD -> Nakuru / Stage 24' },
+      { key: 'seats_total', label: 'Vehicle Seats', type: 'select', options: ['7 Seats (Shuttle)', '11 Seats (Shuttle)', '14 Seats (Matatu)', '33 Seats (Minibus)', '45+ Seats (Coach)', 'SGR / Train', 'On-Demand'] },
+      { key: 'departure_time', label: 'Departure Time', type: 'text', placeholder: 'e.g. 07:30 AM / Every 20m' },
+      { key: 'eta', label: 'Estimated ETA', type: 'text', placeholder: 'e.g. 10:45 AM (3h 15m)' },
+      { key: 'boarding_stage', label: 'Boarding Stage', type: 'text', placeholder: 'e.g. Tea Room / Afya Centre / Koja' },
     ],
     theme: {
       primaryHex: '#0284C7',
@@ -226,24 +280,27 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
       specsPlaceholder: 'e.g. Tea Room Stage · 14-Seater VIP Shuttle · Every 30 min',
       specSuggestions: ['Boarding Stage', 'Vehicle Class', 'Departure Window'],
       costLabel: 'Trip Cost (KES)',
-      priceLabel: 'Fare (KES)',
-      stockLabel: 'Seats / Trips',
+      priceLabel: 'Fare / Seat (KES)',
+      stockLabel: 'Seats Open',
       alertLabel: 'Seat Alert',
       publishLabel: 'Publish Route Fare',
       addButtonLabel: 'Add Route',
       emptyStateCopy:
-        'No routes listed yet. Click "Add Route" above to publish your SACCO stage, vehicle class, and live commuter fare.',
-      inventoryHeading: 'Routes, Fares & Seat Capacity Ledger',
+        'No routes listed yet. Click "Add Route" above to publish your SACCO stage, vehicle class, departure/ETA, and live commuter fare.',
+      inventoryHeading: 'Routes, Fares, Departure Schedules & Seat Capacity',
       inventorySubheading:
-        'Publish exact stage-to-stage fares, vehicle comfort details, fuel/trip costs, and seats open.',
+        'Publish exact stage-to-stage fares, total seats, departure & ETA times, and open commuter seats.',
       posHeading: 'Ticket Issue & Stage Collection Desk',
       posSubheading:
         'Tap routes to issue passenger or parcel tickets via M-Pesa, Cash, or Split and track daily seat revenue.',
-      restockHeading: 'Fuel, Stage Levy & Fleet Expense Logger',
+      restockHeading: 'SACCO Fleet Dispatch, Fuel & Stage Expense Tracker',
       restockSubheading:
-        'Track diesel/petrol refills, stage fees, and fleet maintenance per route.',
-      defaultUnit: 'trip',
-      unitOptions: ['trip', 'seat', 'parcel', 'day', 'km', 'unit(s)'],
+        'Track which vehicle plate departed when, driver commission, diesel/fuel, maintenance repairs, and stage/stop subscriptions.',
+      purchaseSupplierLabel: 'Fuel Station / Mechanic / Stage',
+      purchaseItemLabel: 'Fleet Expense Item',
+      purchaseDefaultAddToSkus: false,
+      defaultUnit: 'seat',
+      unitOptions: ['seat', 'trip', 'parcel', 'day', 'km', 'unit(s)'],
     },
   },
   {
@@ -264,6 +321,15 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
       '/assets/aistudio/WhatsApp_Image_2026-12-01_at_16.50.54_6efa098f.jpeg',
       '/assets/aistudio/WhatsApp_Image_2026-12-01_at_16.50.51__1__22d9fd77.jpeg',
     ],
+    purchaseMode: 'ingredients',
+    allowPhotoUpload: true,
+    customFields: [
+      { key: 'serves_pax', label: 'Serves (Pax)', type: 'select', options: ['1 Person', '2 People', '3–4 People', 'Family Platter (5–6)', 'Group (8+)'] },
+      { key: 'flavour_spice', label: 'Flavour / Spice Level', type: 'select', options: ['Original / Savoury', 'Mild Herbs', 'Medium Spicy', 'Hot / Pilipili', 'Smoky BBQ', 'Sweet / Dessert'] },
+      { key: 'allergens', label: 'Allergens', type: 'select', options: ['None / Allergen-Free', 'Dairy / Milk', 'Gluten / Wheat', 'Peanuts / Nuts', 'Eggs', 'Sesame / Soy', 'Fish / Shellfish'] },
+      { key: 'prep_time', label: 'Prep Time', type: 'select', options: ['Ready Now', '5–10 min', '12–18 min', '20–30 min', 'Pre-Order 1hr'] },
+      { key: 'dietary', label: 'Dietary Tag', type: 'select', options: ['Halal', 'Standard Grill', 'Vegetarian', 'Vegan', 'Fresh Pressed Juice'] },
+    ],
     theme: {
       primaryHex: '#EA580C',
       primaryHoverHex: '#C2410C',
@@ -282,30 +348,33 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
       codePlaceholder: 'MNU-001',
       showBarcode: false,
       barcodeToggleLabel: 'Combo Barcode',
-      nameLabel: 'Dish / Meal / Drink Name',
+      nameLabel: 'Menu Dish / Meal / Drink',
       namePlaceholder: 'e.g. Double Beef Burger Combo / Pilau & Kachumbari',
-      specsLabel: 'Portion Size, Sides & Prep Time',
-      specsPlaceholder: 'e.g. Full plate + fries & 350ml drink · Ready in 12 min',
-      specSuggestions: ['Portion Size', 'Includes Drink', 'Prep Time'],
+      specsLabel: 'Sides, Portion Notes & Kitchen Details',
+      specsPlaceholder: 'e.g. Full plate + fries & 350ml drink · Charcoal grilled',
+      specSuggestions: ['Side Included', 'Combo Drink', 'House Sauce'],
       costLabel: 'Prep Cost (KES)',
       priceLabel: 'Menu Price (KES)',
-      stockLabel: 'Servings Left',
+      stockLabel: 'Servings Ready',
       alertLabel: 'Prep Alert',
       publishLabel: 'Publish on Menu',
-      addButtonLabel: 'Add Menu Item',
+      addButtonLabel: 'Add Menu Dish',
       emptyStateCopy:
-        'No dishes listed yet. Click "Add Menu Item" above to publish ready meals, grills, or drinks with live portions.',
-      inventoryHeading: 'Menu Board, Food Cost & Portions Available',
+        'No dishes listed yet. Click "Add Menu Dish" above to publish ready meals, allergens, portion pax, flavours, and drinks.',
+      inventoryHeading: 'Menu Board, Allergens, Portion Pax & Kitchen Margins',
       inventorySubheading:
-        'Track ingredient cost per plate, menu price margins, and daily servings ready before walk-in rush.',
+        'Publish food name, units, allergens, how many people each dish serves, flavour profile, and live daily portions.',
       posHeading: 'Order Counter & Takeaway Receipt Desk',
       posSubheading:
         'Ring up dine-in or takeaway plates and drinks in one tap via Cash, M-Pesa, or Split.',
-      restockHeading: 'Kitchen Ingredients & Beverage Restock',
+      restockHeading: 'Kitchen Ingredients, Gas & Supplies Purchase Log',
       restockSubheading:
-        'Log meat, flour, oil, and beverage supplier deliveries and keep menu pricing profitable.',
+        'Log raw meat, cooking oil, charcoal/LPG, vegetables, and takeaway boxes separately from your finished customer menu.',
+      purchaseSupplierLabel: 'Butchery / Produce Supplier',
+      purchaseItemLabel: 'Kitchen Ingredient / Supply',
+      purchaseDefaultAddToSkus: false,
       defaultUnit: 'plate',
-      unitOptions: ['plate', 'meal', 'combo', 'cup', '500ml', 'kg', 'unit(s)'],
+      unitOptions: ['plate', 'bowl', 'combo', 'platter', 'cup', '500ml', 'kg', 'unit(s)'],
     },
   },
   {
@@ -325,6 +394,13 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
       '/assets/aistudio/WhatsApp_Image_2026-12-01_at_16.50.54__3__b37cf3d7.jpeg',
       '/assets/aistudio/WhatsApp_Image_2026-12-01_at_16.50.54__2__289d07a3.jpeg',
       '/assets/aistudio/WhatsApp_Image_2026-12-01_at_16.50.41_b7c4a17b.jpeg',
+    ],
+    purchaseMode: 'ingredients',
+    allowPhotoUpload: true,
+    customFields: [
+      { key: 'farm_origin', label: 'Farm Origin', type: 'select', options: ['Kiambu', 'Nyandarua', 'Murang’a', 'Loitokitok', 'Mwea', 'Naivasha', 'Kitale / Eldoret', 'Meru / Ukambani'] },
+      { key: 'grade_freshness', label: 'Grade / Harvest', type: 'select', options: ['Harvested Today', 'Grade 1 Farm Fresh', 'Kienyeji / Organic', 'Sun-Dried Clean Cereal'] },
+      { key: 'pack_format', label: 'Tray / Bag Pack', type: 'text', placeholder: 'e.g. 30-Egg Tray, 2kg Gorogoro, 1kg Net' },
     ],
     theme: {
       primaryHex: '#16A34A',
@@ -363,9 +439,12 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
       posHeading: 'Stall Scale & Quick Produce Checkout',
       posSubheading:
         'Tap fast-moving produce trays, bunches, or kg bags to ring up M-Pesa & Cash customers.',
-      restockHeading: 'Market Crate & Sack Arrival Log',
+      restockHeading: 'Market Crate, Sack & Farm Arrival Log',
       restockSubheading:
-        'Record Marikiti/Wakulima crate arrivals, farm deliveries, and daily selling adjustments.',
+        'Record Marikiti/Wakulima crate arrivals, farm deliveries, and daily stall adjustments.',
+      purchaseSupplierLabel: 'Farm / Wholesale Market',
+      purchaseItemLabel: 'Produce Crate / Cereal Sack',
+      purchaseDefaultAddToSkus: true,
       defaultUnit: 'kg',
       unitOptions: ['kg', 'tray', 'bunch', 'debe', 'sack', 'unit(s)'],
     },
@@ -385,6 +464,14 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
     galleryImages: [
       '/assets/aistudio/WhatsApp_Image_2026-12-01_at_16.50.51_04ec8c99.jpeg',
     ],
+    purchaseMode: 'resale',
+    allowPhotoUpload: true,
+    customFields: [
+      { key: 'material', label: 'Material Type', type: 'select', options: ['Cement / Mortar', 'Granite / Quartz Slab', 'Porcelain / Ceramic Tile', 'Galvanized Steel', 'Treated Timber / Marine Ply', 'uPVC / PPR Pipe', 'Waterproof Paint / Resin'] },
+      { key: 'grade_gauge', label: 'Grade / Gauge', type: 'text', placeholder: 'e.g. 32.5R, 42.5N, Gauge 28, Y12' },
+      { key: 'dimensions', label: 'Dimensions / Size', type: 'text', placeholder: 'e.g. 60x60cm, 8x4ft x 18mm, 3m Sheet' },
+      { key: 'finish_use', label: 'Application / Finish', type: 'text', placeholder: 'e.g. Exterior Matte, Anti-Slip, Heavy Structural' },
+    ],
     theme: {
       primaryHex: '#D97706',
       primaryHoverHex: '#B45309',
@@ -403,9 +490,9 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
       codePlaceholder: 'BLD-001',
       showBarcode: true,
       barcodeToggleLabel: 'Scan Hardware Code',
-      nameLabel: 'Material / Hardware Name',
-      namePlaceholder: 'e.g. Bamburi Nguvu Cement / Gauge 30 Box Profile Sheet',
-      specsLabel: 'Gauge, Dimensions & Strength Grade',
+      nameLabel: 'Material / Slab / Hardware',
+      namePlaceholder: 'e.g. Bamburi Nguvu Cement / Granite Counter Slab / Box Sheet',
+      specsLabel: 'Specifications, Gauge & Dimensions',
       specsPlaceholder: 'e.g. 32.5R 50kg Bag / 3m Length · Heavy Gauge 30',
       specSuggestions: ['Gauge / Thickness', 'Dimensions / Length', 'Brand Grade'],
       costLabel: 'Yard Cost',
@@ -415,18 +502,21 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
       publishLabel: 'Publish Yard Price',
       addButtonLabel: 'Add Material',
       emptyStateCopy:
-        'No building materials added yet. Add cement, timber, sheets, or plumbing pipes with exact gauge & length.',
-      inventoryHeading: 'Hardware Yard Stock & Margin Intelligence',
+        'No building materials added yet. Add cement, slabs, tiles, timber, sheets, or pipes with exact material & specification.',
+      inventoryHeading: 'Hardware Yard Stock, Material & Spec Ledger',
       inventorySubheading:
-        'Compare cement, steel, timber, and pipe margins against regional hardware market rates.',
+        'Specify material grade, slab thickness, gauge, and dimensions against regional hardware yard benchmarks.',
       posHeading: 'Hardware Counter & Contractor Dispatch POS',
       posSubheading:
         'Issue Cash, M-Pesa, or Split receipts for pickup loads and site deliveries.',
       restockHeading: 'Manufacturer & Depot Restock Dispatch',
       restockSubheading:
         'Record lorry deliveries from cement or steel depots and auto-adjust yard selling rates.',
+      purchaseSupplierLabel: 'Depot / Quarry / Steel Mill',
+      purchaseItemLabel: 'Hardware / Material Delivered',
+      purchaseDefaultAddToSkus: true,
       defaultUnit: 'piece',
-      unitOptions: ['piece', 'bag', 'sheet', 'length', 'kg', 'unit(s)'],
+      unitOptions: ['piece', 'bag', 'slab', 'sheet', 'length', 'box', 'kg', 'unit(s)'],
     },
   },
   {
@@ -443,6 +533,14 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
     heroAlt: 'Glass counter displaying smartphones and tablet computers',
     galleryImages: [
       '/assets/aistudio/WhatsApp_Image_2026-12-01_at_16.50.42__2__552c9cd8.jpeg',
+    ],
+    purchaseMode: 'resale',
+    allowPhotoUpload: true,
+    customFields: [
+      { key: 'condition', label: 'Device Condition', type: 'select', options: ['Brand New (Sealed)', 'Refurbished Grade A', 'Ex-UK / Ex-US Clean', 'Open Box Mint'] },
+      { key: 'device_specs', label: 'RAM / Storage / CPU', type: 'text', placeholder: 'e.g. 8GB RAM · 256GB SSD · Core i5 11th Gen' },
+      { key: 'warranty', label: 'Warranty Cover', type: 'select', options: ['12-Month Warranty', '24-Month Manufacturer', '6-Month Shop Warranty', '3-Month Check Warranty', 'No Warranty'] },
+      { key: 'connectivity', label: 'Display / Connectivity', type: 'text', placeholder: 'e.g. 6.6" AMOLED · Dual SIM 5G · Type-C' },
     ],
     theme: {
       primaryHex: '#2563EB',
@@ -474,16 +572,19 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
       publishLabel: 'Publish Tech Stock',
       addButtonLabel: 'Add Device SKU',
       emptyStateCopy:
-        'No electronics listed yet. Add phones, laptops, TVs, or accessories with RAM, storage, and warranty specs.',
-      inventoryHeading: 'Device Inventory, Box Barcodes & Margin Intel',
+        'No electronics listed yet. Add phones, laptops, TVs, or accessories with RAM, storage, refurbished/new status, and warranty.',
+      inventoryHeading: 'Device Inventory, Specs, New/Refurb & Margin Intel',
       inventorySubheading:
-        'Track exact gadget models, RAM/storage specs, box barcodes, and local competitor prices.',
+        'Log condition (Brand New vs Refurbished), RAM/storage specs, warranty cover, and competitor prices.',
       posHeading: 'Tech Showroom POS & Warranty Receipt',
       posSubheading:
         'Scan box IMEI/UPC or tap device tiles to generate customer receipts cleanly.',
       restockHeading: 'Distributor Tech Stock Intake',
       restockSubheading:
-        'Log supplier shipments for phones, accessories, and smart TVs.',
+        'Log supplier shipments for phones, laptops, accessories, and smart TVs.',
+      purchaseSupplierLabel: 'Tech Importer / Distributor',
+      purchaseItemLabel: 'Device / Gadget Batch',
+      purchaseDefaultAddToSkus: true,
       defaultUnit: 'unit(s)',
       unitOptions: ['unit(s)', 'box', 'pair', 'set'],
     },
@@ -504,6 +605,14 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
       '/assets/aistudio/WhatsApp_Image_2026-12-01_at_16.50.42__1__55a8344b.jpeg',
       '/assets/aistudio/WhatsApp_Image_2026-12-01_at_16.50.49_3a79c53c.jpeg',
       '/assets/aistudio/WhatsApp_Image_2026-12-01_at_16.50.48__1__c972ff2b.jpeg',
+    ],
+    purchaseMode: 'resale',
+    allowPhotoUpload: true,
+    customFields: [
+      { key: 'sub_category', label: 'Apparel Sub-Category', type: 'select', options: ['Sneakers', 'Official & Leather Shoes', 'Heels & Sandals', 'Menswear', 'Ladies Dresses & Tops', 'Kids Wear', 'Sportswear'] },
+      { key: 'sizes_in_stock', label: 'Sizes Available', type: 'text', placeholder: 'e.g. EU 39–44 / S, M, L, XL' },
+      { key: 'material', label: 'Fabric / Upper Material', type: 'text', placeholder: 'e.g. Genuine Leather, 100% Cotton, Breathable Mesh' },
+      { key: 'colourway', label: 'Colourway', type: 'text', placeholder: 'e.g. Triple White / Navy Blue' },
     ],
     theme: {
       primaryHex: '#DB2777',
@@ -545,6 +654,9 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
       restockHeading: 'Boutique Shipment & Bale Intake',
       restockSubheading:
         'Record incoming footwear boxes and clothing racks with automatic shelf pricing.',
+      purchaseSupplierLabel: 'Boutique Supplier / Bale Yard',
+      purchaseItemLabel: 'Shoes / Apparel Batch',
+      purchaseDefaultAddToSkus: true,
       defaultUnit: 'pair',
       unitOptions: ['pair', 'piece', 'set', 'pack', 'unit(s)'],
     },
@@ -564,6 +676,14 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
     galleryImages: [
       '/assets/aistudio/WhatsApp_Image_2026-12-01_at_16.50.42_3412d9e6.jpeg',
       '/assets/aistudio/WhatsApp_Image_2026-12-01_at_16.50.41__2__8e68cbd0.jpeg',
+    ],
+    purchaseMode: 'resale',
+    allowPhotoUpload: true,
+    customFields: [
+      { key: 'sub_category', label: 'Sub-Category', type: 'select', options: ['Jewellery', 'Fragrance', 'Make Up', 'Watches', 'Handbags & Clutches', 'Sunglasses', 'Belts & Wallets'] },
+      { key: 'material_finish', label: 'Material / Shade / Notes', type: 'text', placeholder: 'e.g. 18K Gold Plated, Oud & Vanilla EDP, Matte Velvet' },
+      { key: 'size_volume', label: 'Volume / Dimensions', type: 'text', placeholder: 'e.g. 100ml Bottle, 42mm Dial, Medium Tote' },
+      { key: 'packaging', label: 'Packaging & Seal', type: 'select', options: ['Gift Boxed & Sealed', 'Display Pouch', 'Authenticity Card Included', 'Standard Tag'] },
     ],
     theme: {
       primaryHex: '#7C3AED',
@@ -585,7 +705,7 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
       barcodeToggleLabel: 'Scan Box Tag',
       nameLabel: 'Accessory / Fragrance Name',
       namePlaceholder: 'e.g. Eau de Parfum 100ml / Structured Leather Tote',
-      specsLabel: 'Volume / Finish, Authenticity & Packaging',
+      specsLabel: 'Sub-Category, Volume / Finish & Packaging',
       specsPlaceholder: 'e.g. 100ml EDP Sealed Box · Gold-plated clasp, gift bag',
       specSuggestions: ['ml / Size', 'Material / Finish', 'Gift Boxed'],
       costLabel: 'Cost (KES)',
@@ -595,14 +715,17 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
       publishLabel: 'Publish Accessory',
       addButtonLabel: 'Add Accessory',
       emptyStateCopy:
-        'No fashion accessories listed yet. Add fragrances, handbags, watches, or jewellery pieces.',
-      inventoryHeading: 'Accessories, Perfumes & Jewellery Vault',
+        'No fashion accessories listed yet. Select a sub-category (Jewellery, Fragrance, Make Up, Bags) and publish items.',
+      inventoryHeading: 'Jewellery, Fragrance, Make Up & Accessories Vault',
       inventorySubheading:
-        'Highlight bottle sizes, finishes, and authenticity notes to attract ready buyers.',
+        'Tag sub-category, bottle volumes, make-up shades, and gift packaging clearly for shoppers.',
       posHeading: 'Accessory Counter & Gift Checkout',
       posSubheading: 'Complete boutique sales smoothly with M-Pesa, Cash, or Split receipts.',
       restockHeading: 'Fashion & Fragrance Stock Intake',
       restockSubheading: 'Log designer stock arrivals and manage profit margins easily.',
+      purchaseSupplierLabel: 'Cosmetics / Fashion Distributor',
+      purchaseItemLabel: 'Accessory / Fragrance Batch',
+      purchaseDefaultAddToSkus: true,
       defaultUnit: 'piece',
       unitOptions: ['piece', 'ml', 'set', 'pair', 'unit(s)'],
     },
@@ -622,6 +745,14 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
     galleryImages: [
       '/assets/aistudio/WhatsApp_Image_2026-12-01_at_16.50.49__1__79887e57.jpeg',
       '/assets/aistudio/WhatsApp_Image_2026-12-01_at_16.50.49__2__eea0ede3.jpeg',
+    ],
+    purchaseMode: 'resale',
+    allowPhotoUpload: true,
+    customFields: [
+      { key: 'timber_frame', label: 'Timber / Frame', type: 'select', options: ['Solid Mahogany', 'Mvule Hardwood', 'Treated Cypress', 'Kiln-Dried Pine', 'Powder-Coated Steel', 'MDF High-Gloss'] },
+      { key: 'upholstery', label: 'Upholstery / Finish', type: 'text', placeholder: 'e.g. Stain-Guard Velvet, Genuine Leather, Natural Oak' },
+      { key: 'dimensions', label: 'Dimensions', type: 'text', placeholder: 'e.g. 240cm x 160cm / 6x6 King' },
+      { key: 'delivery_note', label: 'Availability / Custom Lead', type: 'select', options: ['Ready on Showroom Floor', '3–5 Days Custom Order', 'Flat-Pack Ready'] },
     ],
     theme: {
       primaryHex: '#0D9488',
@@ -662,6 +793,9 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
         'Record full M-Pesa/Cash showroom purchases or credit deposit instalments cleanly.',
       restockHeading: 'Timber, Foam & Fabric Workshop Restock',
       restockSubheading: 'Log carpentry materials or finished workshop units into stock.',
+      purchaseSupplierLabel: 'Timber Yard / Foam Supplier',
+      purchaseItemLabel: 'Workshop Material / Piece',
+      purchaseDefaultAddToSkus: false,
       defaultUnit: 'piece',
       unitOptions: ['piece', 'set', 'unit(s)'],
     },
@@ -681,6 +815,14 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
     galleryImages: [
       '/assets/aistudio/WhatsApp_Image_2026-12-01_at_16.50.50_b58ac225.jpeg',
       '/assets/aistudio/WhatsApp_Image_2026-12-01_at_16.50.49__3__7197fbea.jpeg',
+    ],
+    purchaseMode: 'resale',
+    allowPhotoUpload: true,
+    customFields: [
+      { key: 'material', label: 'Material / Fabric', type: 'select', options: ['100% Cotton', 'Egyptian Cotton', 'Soft Microfiber', 'Silk Blend', 'Blackout Velvet', 'Natural Linen', 'Bevelled Glass & Wood'] },
+      { key: 'origin', label: 'Origin / Source', type: 'select', options: ['Turkey', 'Eastleigh Wholesale', 'Egypt', 'China', 'Kenya Made'] },
+      { key: 'size_dimensions', label: 'Bed / Curtain / Mirror Size', type: 'text', placeholder: 'e.g. 6x6 King / 2.5m Drop x 3m / 180x60cm' },
+      { key: 'pieces_in_set', label: 'Pieces in Set', type: 'text', placeholder: 'e.g. 7-Pc (1 Duvet + 2 Sheets + 4 Pillowcases)' },
     ],
     theme: {
       primaryHex: '#E11D48',
@@ -702,8 +844,8 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
       barcodeToggleLabel: 'Scan Pack Barcode',
       nameLabel: 'Bedding / Home Item',
       namePlaceholder: 'e.g. 6x6 Luxury Duvet Set / Blackout Eyelet Curtain Pair',
-      specsLabel: 'Bed Size / Width, Fabric & Included Pieces',
-      specsPlaceholder: 'e.g. 6x6 King · 100% Cotton, 1 Duvet + 2 Sheets + 4 Pillowcases',
+      specsLabel: 'Material, Origin, Size & Included Pieces',
+      specsPlaceholder: 'e.g. 6x6 King · 100% Cotton Turkey, 1 Duvet + 2 Sheets + 4 Pillowcases',
       specSuggestions: ['Bed / Curtain Size', 'Fabric Material', 'Pieces in Set'],
       costLabel: 'Cost (KES)',
       priceLabel: 'Sell Price (KES)',
@@ -712,13 +854,16 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
       publishLabel: 'Publish Home Item',
       addButtonLabel: 'Add Home Item',
       emptyStateCopy:
-        'No home accessories listed yet. Add duvets, curtains, carpets, or mirrors with exact sizes.',
+        'No home accessories listed yet. Add duvets, curtains, carpets, or mirrors with material, origin & exact size.',
       inventoryHeading: 'Bedding, Curtains & Home Decor Inventory',
-      inventorySubheading: 'Keep bed sizes, curtain widths, and cotton grades clear for shoppers.',
+      inventorySubheading: 'Keep fabric material, origin (Turkey/Egypt/Kenya), bed sizes, and curtain drops clear for shoppers.',
       posHeading: 'Home Linen Counter & Gift Checkout',
       posSubheading: 'Ring up duvets, sheets, and decor sets with instant receipts.',
       restockHeading: 'Bale & Bedding Set Restock Logger',
       restockSubheading: 'Log new bales, curtain rolls, or packaged duvet sets into your shop.',
+      purchaseSupplierLabel: 'Importer / Bale Supplier',
+      purchaseItemLabel: 'Bedding / Decor Stock',
+      purchaseDefaultAddToSkus: true,
       defaultUnit: 'set',
       unitOptions: ['set', 'pair', 'piece', 'metre', 'unit(s)'],
     },
@@ -740,6 +885,14 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
       '/assets/aistudio/WhatsApp_Image_2026-12-01_at_16.50.56_3a5d6497.jpeg',
       '/assets/aistudio/WhatsApp_Image_2026-12-01_at_16.50.56__2__4865905f.jpeg',
     ],
+    purchaseMode: 'resale',
+    allowPhotoUpload: true,
+    customFields: [
+      { key: 'sub_category', label: 'Kitchen Category', type: 'select', options: ['Cookware & Sufurias', 'Cutlery & Knives', 'Crockery & Dinnerware', 'Serveware & Chafing', 'Glass Jars & Flasks'] },
+      { key: 'material', label: 'Material / Coating', type: 'select', options: ['Die-Cast Granite Non-Stick', 'Stainless Steel 304', 'Heavy Cast Aluminium', 'Porcelain / Ceramic', 'Unbreakable Melamine', 'Borosilicate Glass'] },
+      { key: 'pieces_count', label: 'Pieces / Sizes', type: 'text', placeholder: 'e.g. 10-Pc (20–32cm Pots) / 24-Pc Box' },
+      { key: 'heat_safe', label: 'Heat / Appliance Compatibility', type: 'select', options: ['Gas & Induction Safe', 'Gas, Jiko & Electric', 'Oven & Microwave Safe', 'Dishwasher Safe', 'Tableware / Cold Only'] },
+    ],
     theme: {
       primaryHex: '#B45309',
       primaryHoverHex: '#92400E',
@@ -758,7 +911,7 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
       codePlaceholder: 'KIT-001',
       showBarcode: true,
       barcodeToggleLabel: 'Scan Box Barcode',
-      nameLabel: 'Cookware / Crockery Name',
+      nameLabel: 'Cookware / Cutlery / Crockery',
       namePlaceholder: 'e.g. 10-Piece Die-Cast Granite Sufuria Set / 24-Pc Cutlery',
       specsLabel: 'Piece Count, Coating & Material Specs',
       specsPlaceholder: 'e.g. Sizes 20–32cm · Non-stick granite, gas & induction safe',
@@ -770,13 +923,16 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
       publishLabel: 'Publish Cookware',
       addButtonLabel: 'Add Kitchen Item',
       emptyStateCopy:
-        'No kitchenware listed yet. Add cookware sets, glass canisters, cutlery, or plates.',
+        'No kitchenware listed yet. Add cookware sets, glass canisters, cutlery, or crockery with exact material specs.',
       inventoryHeading: 'Cookware, Cutlery & Crockery Inventory',
-      inventorySubheading: 'Keep set counts, litres/cm sizes, and coating specs crystal clear.',
+      inventorySubheading: 'Keep set counts, litres/cm sizes, and cookware/crockery material specs crystal clear.',
       posHeading: 'Kitchenware Counter & Box Checkout',
       posSubheading: 'Scan box barcodes or tap sets for fast M-Pesa or Cash checkout.',
       restockHeading: 'Wholesale Cookware Carton Intake',
       restockSubheading: 'Record carton arrivals and update per-set retail prices.',
+      purchaseSupplierLabel: 'Kamukunji / Cookware Importer',
+      purchaseItemLabel: 'Cookware / Crockery Carton',
+      purchaseDefaultAddToSkus: true,
       defaultUnit: 'set',
       unitOptions: ['set', 'piece', 'dozen', 'pack', 'unit(s)'],
     },
@@ -796,6 +952,14 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
     galleryImages: [
       '/assets/aistudio/WhatsApp_Image_2026-12-01_at_16.50.50__1__7037de68.jpeg',
       '/assets/aistudio/WhatsApp_Image_2026-12-01_at_16.50.50__2__e5cd745a.jpeg',
+    ],
+    purchaseMode: 'resale',
+    allowPhotoUpload: true,
+    customFields: [
+      { key: 'sub_category', label: 'School Category', type: 'select', options: ['CBC Textbooks', 'Set Books & Revision', 'Exercise Books', 'Calculators & Geometry', 'Backpacks & Lunchboxes'] },
+      { key: 'grade_level', label: 'CBC Grade / Form', type: 'select', options: ['PP1 – Grade 3', 'Grade 4 – Grade 6', 'Junior School (Gr 7–9)', 'Senior / KCSE', 'All Grades'] },
+      { key: 'publisher_brand', label: 'Publisher / Brand', type: 'text', placeholder: 'e.g. KLB, Oxford EA, Longhorn, Casio, Kasuku' },
+      { key: 'edition_pages', label: 'Edition / Ruling', type: 'text', placeholder: 'e.g. Revised 2026 CBC · A4 200-Pg Squared' },
     ],
     theme: {
       primaryHex: '#1D4ED8',
@@ -834,6 +998,9 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
       posSubheading: 'Scan ISBNs rapidly during back-to-school rush and print itemized receipts.',
       restockHeading: 'Publisher & Stationery Carton Intake',
       restockSubheading: 'Log publisher deliveries and bulk carton stationery restocks.',
+      purchaseSupplierLabel: 'Publisher / Stationery Depot',
+      purchaseItemLabel: 'Books / Stationery Carton',
+      purchaseDefaultAddToSkus: true,
       defaultUnit: 'piece',
       unitOptions: ['piece', 'pack', 'dozen', 'set', 'unit(s)'],
     },
@@ -853,6 +1020,17 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
     galleryImages: [
       '/assets/aistudio/WhatsApp_Image_2026-12-01_at_16.50.51__2__0e3bfb63.jpeg',
     ],
+    purchaseMode: 'events_ops',
+    allowPhotoUpload: true,
+    itemModes: ['Event Equipment Hire', 'Event Tickets'],
+    customFields: [
+      { key: 'event_type', label: 'Event Type', type: 'select', options: ['Wedding & Ruracio', 'Concert / Live Show', 'Corporate & Conference', 'Brunch / Festival', 'Private Party & Kids', 'Church & Community'] },
+      { key: 'ticket_tier', label: 'Ticket Tier', type: 'select', options: ['Early Bird', 'Regular', 'VIP', 'VVVIP', 'Group / Corporate Table'], modeFilter: 'Event Tickets' },
+      { key: 'age_requirement', label: 'Age Requirement', type: 'select', options: ['All Ages Welcome', '18+ Only (ID Required)', '21+ Only', 'Kids & Family'] },
+      { key: 'event_datetime', label: 'Event Date & Time', type: 'text', placeholder: 'e.g. Sat 19 Dec · 2:00 PM – 11:00 PM' },
+      { key: 'dress_code', label: 'Dress Code', type: 'select', options: ['Smart Casual', 'All White', 'Black Tie / Formal', 'African Print / Kitenge', 'Casual / Outdoor', 'No Dress Code'] },
+      { key: 'capacity_or_gear', label: 'Guest Capacity / Gear Specs', type: 'text', placeholder: 'e.g. 100 Seats · Dome Tent + PA System + Lighting', modeFilter: 'Event Equipment Hire' },
+    ],
     theme: {
       primaryHex: '#A21CAF',
       primaryHoverHex: '#86198F',
@@ -867,32 +1045,35 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
       heroTaglineColorHex: '#F5D0FE',
     },
     fields: {
-      codeLabel: 'Package Code',
+      codeLabel: 'Package / Ticket Code',
       codePlaceholder: 'EVT-001',
       showBarcode: false,
-      barcodeToggleLabel: 'Attach Code',
-      nameLabel: 'Event Package / Hire Item',
-      namePlaceholder: 'e.g. 100-Guest Dome Tent + Decor / PA Sound & DJ Crew',
-      specsLabel: 'Guest Capacity, Setup Included & Hire Window',
-      specsPlaceholder: 'e.g. Seats 100 guests · White draping, 10 tables & transport included',
-      specSuggestions: ['Guest Capacity', 'Setup Included', 'Hire Duration'],
-      costLabel: 'Setup Cost',
-      priceLabel: 'Package Fee (KES)',
-      stockLabel: 'Open Dates',
+      barcodeToggleLabel: 'Attach Ticket QR',
+      nameLabel: 'Event Equipment / Ticket Title',
+      namePlaceholder: 'e.g. 100-Guest Dome Tent + Decor OR Nairobi Sunset Live (VIP)',
+      specsLabel: 'Venue, Inclusions & Event Timing',
+      specsPlaceholder: 'e.g. Seats 100 guests · White draping & transport OR Carnivore Grounds 6PM',
+      specSuggestions: ['Guest Capacity', 'Setup Included', 'Venue & Gate'],
+      costLabel: 'Setup / Production Cost',
+      priceLabel: 'Hire Fee / Ticket (KES)',
+      stockLabel: 'Open Dates / Tickets',
       alertLabel: 'Slot Alert',
-      publishLabel: 'Publish Event Package',
-      addButtonLabel: 'Add Event Package',
+      publishLabel: 'Publish Package / Ticket',
+      addButtonLabel: 'Add Event Listing',
       emptyStateCopy:
-        'No event packages listed yet. Add tents, chairs, catering trays, sound gear, or venue slots.',
-      inventoryHeading: 'Event Packages, Gear Hire & Weekend Slots',
+        'No event equipment or tickets listed yet. Switch between Event Equipment Hire and Event Tickets to list tents, sound, or tiered passes.',
+      inventoryHeading: 'Event Equipment Hire & Ticket Tiers Desk',
       inventorySubheading:
-        'Detail guest limits, setup crew inclusions, and weekend booking availability.',
-      posHeading: 'Booking Deposit & Event Invoice Desk',
-      posSubheading: 'Record booking deposits, full M-Pesa settlements, and itemized receipts.',
+        'Register event gear packages OR publish ticket tiers (VIP/Regular/Early Bird), event type, age rules, event time, and dress code.',
+      posHeading: 'Ticket Gate & Booking Deposit Desk',
+      posSubheading: 'Record ticket sales, booking deposits, full M-Pesa settlements, and itemized receipts.',
       restockHeading: 'Event Gear, Decor & Crew Cost Log',
-      restockSubheading: 'Track linen purchases, tent repairs, or subcontracted event expenses.',
+      restockSubheading: 'Log crew wages, fuel transport, sound repairs, or linen cleaning expenses without treating them as retail goods.',
+      purchaseSupplierLabel: 'Crew / Sound / Venue Vendor',
+      purchaseItemLabel: 'Event Production Expense',
+      purchaseDefaultAddToSkus: false,
       defaultUnit: 'booking',
-      unitOptions: ['booking', 'day', 'event', 'plate', 'set', 'unit(s)'],
+      unitOptions: ['ticket', 'booking', 'day', 'event', 'plate', 'set', 'unit(s)'],
     },
   },
   {
@@ -909,6 +1090,14 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
     heroAlt: 'High-visibility reflective safety workwear and utility equipment',
     galleryImages: [
       '/assets/aistudio/WhatsApp_Image_2026-12-01_at_16.50.50__3__2ba58854.jpeg',
+    ],
+    purchaseMode: 'resale',
+    allowPhotoUpload: true,
+    customFields: [
+      { key: 'sub_category', label: 'Tool / Utility Type', type: 'select', options: ['Power Tools', 'Hand Tools', 'Safety & PPE', 'Solar & Backup', 'LPG & Cooking Fuel', 'Plumbing & Electrical'] },
+      { key: 'power_rating', label: 'Wattage / Rating', type: 'text', placeholder: 'e.g. 850W · 240V · EN471 Class 2' },
+      { key: 'size_compatibility', label: 'Size / Fittings', type: 'text', placeholder: 'e.g. 115mm Disc / Size XL / Universal Regulator' },
+      { key: 'warranty_spec', label: 'Warranty / Standard', type: 'text', placeholder: 'e.g. 6-Month Tool Warranty · KEBS Certified' },
     ],
     theme: {
       primaryHex: '#C2410C',
@@ -948,6 +1137,9 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
       posSubheading: 'Scan part numbers or tap tool tiles for instant counter checkout.',
       restockHeading: 'Tool & Industrial Supplier Intake',
       restockSubheading: 'Log distributor batches for power tools, PPE, and utility spares.',
+      purchaseSupplierLabel: 'Industrial / Tool Wholesaler',
+      purchaseItemLabel: 'Tool / Utility Stock',
+      purchaseDefaultAddToSkus: true,
       defaultUnit: 'unit(s)',
       unitOptions: ['unit(s)', 'pair', 'set', 'kg', 'L'],
     },
@@ -965,10 +1157,24 @@ export function normalizeBusinessVerticalId(raw?: unknown): BusinessVerticalId {
   }
   const lower = cleaned.toLowerCase();
   for (const v of BUSINESS_VERTICALS) {
-    if (v.id.toLowerCase() === lower || v.shortLabel.toLowerCase() === lower) {
+    if (v.id.toLowerCase() === lower || v.shortLabel.toLowerCase() === lower || v.gridLabel.toLowerCase() === lower) {
       return v.id;
     }
   }
+  if (lower.includes('hardware') || lower.includes('construct')) return 'Building & Construction';
+  if (lower.includes('cloth') || lower.includes('shoe') || lower.includes('apparel')) return 'Clothes & Shoes';
+  if (lower.includes('fast food') || lower.includes('restaurant') || lower.includes('cafe')) return 'Food';
+  if (lower.includes('grocer') || lower.includes('produce') || lower.includes('farm')) return 'Groceries';
+  if (lower.includes('transport') || lower.includes('travel') || lower.includes('sacco')) return 'Travelling & Transport';
+  if (lower.includes('salon') || lower.includes('barber') || lower.includes('service')) return 'Services';
+  if (lower.includes('event') || lower.includes('ticket')) return 'Events & Planners';
+  if (lower.includes('electr') || lower.includes('tech')) return 'Electronics';
+  if (lower.includes('jewel') || lower.includes('fashion') || lower.includes('fragrance')) return 'Fashion';
+  if (lower.includes('cookware') || lower.includes('cutlery') || lower.includes('kitchen')) return 'Kitchen';
+  if (lower.includes('home') || lower.includes('linen') || lower.includes('bed')) return 'Home Accessories';
+  if (lower.includes('furn')) return 'Furniture';
+  if (lower.includes('school') || lower.includes('book')) return 'School';
+  if (lower.includes('tool') || lower.includes('util')) return 'Utilities & Tools';
   return DEFAULT_BUSINESS_VERTICAL;
 }
 
@@ -1001,3 +1207,54 @@ export function buildVerticalUnitOptions(
   }
   return Array.from(set);
 }
+
+export function getVerticalCustomFieldsForItem(
+  vertical: BusinessVerticalConfig,
+  itemMode?: string
+): VerticalCustomField[] {
+  return vertical.customFields.filter(
+    (f) => !f.modeFilter || !itemMode || f.modeFilter === itemMode
+  );
+}
+
+export function buildSpecsFromCustomFields(
+  customFields?: Record<string, string>,
+  fallbackSpecs?: string
+): string {
+  const entries = Object.entries(customFields || {}).filter(([, val]) => Boolean(val && val.trim()));
+  if (entries.length === 0) {
+    return (fallbackSpecs || '').trim();
+  }
+  const summary = entries
+    .map(([, val]) => val.trim())
+    .slice(0, 4)
+    .join(' · ');
+  const extra = (fallbackSpecs || '').trim();
+  if (!extra) return summary;
+  return extra.toLowerCase().includes(entries[0][1].trim().toLowerCase())
+    ? extra
+    : `${summary} · ${extra}`;
+}
+
+export function formatCustomFieldBadges(
+  customFields?: Record<string, string>,
+  verticalId?: string,
+  limit = 4
+): Array<{ key: string; label: string; value: string }> {
+  if (!customFields) return [];
+  const vertical = verticalId ? getBusinessVertical(verticalId) : null;
+  const labelMap = new Map(vertical?.customFields.map((f) => [f.key, f.label]) || []);
+  const badges: Array<{ key: string; label: string; value: string }> = [];
+  for (const [key, rawVal] of Object.entries(customFields)) {
+    const value = String(rawVal || '').trim();
+    if (!value) continue;
+    badges.push({
+      key,
+      label: labelMap.get(key) || key.replace(/_/g, ' '),
+      value,
+    });
+    if (badges.length >= limit) break;
+  }
+  return badges;
+}
+

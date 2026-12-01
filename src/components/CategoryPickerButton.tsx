@@ -19,8 +19,26 @@ export const CategoryPickerButton: React.FC<CategoryPickerButtonProps> = ({
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
+  const [alignRight, setAlignRight] = useState(false);
+  const [shiftX, setShiftX] = useState(0);
+
   useEffect(() => {
     if (!open) return;
+    const recalc = () => {
+      if (!containerRef.current) return;
+      const rect = containerRef.current.getBoundingClientRect();
+      const vw = window.innerWidth;
+      const panelWidth = Math.min(vw < 640 ? 340 : 440, vw - 24);
+      const willOverflowRight = rect.left + panelWidth > vw - 12;
+      const shouldAlignRight = willOverflowRight && rect.right - panelWidth >= 12;
+      setAlignRight(shouldAlignRight);
+      if (!shouldAlignRight && rect.left + panelWidth > vw - 12) {
+        setShiftX(vw - 12 - (rect.left + panelWidth));
+      } else {
+        setShiftX(0);
+      }
+    };
+    recalc();
     const onPointerDown = (e: MouseEvent) => {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
         setOpen(false);
@@ -29,9 +47,11 @@ export const CategoryPickerButton: React.FC<CategoryPickerButtonProps> = ({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setOpen(false);
     };
+    window.addEventListener('resize', recalc);
     document.addEventListener('mousedown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
     return () => {
+      window.removeEventListener('resize', recalc);
       document.removeEventListener('mousedown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown);
     };
@@ -67,11 +87,12 @@ export const CategoryPickerButton: React.FC<CategoryPickerButtonProps> = ({
         <div
           role="listbox"
           aria-label="All 15 marketplace categories"
-          className="absolute right-0 sm:left-0 sm:right-auto mt-2 w-[310px] sm:w-[440px] max-w-[calc(100vw-2rem)] z-40 rounded-3xl p-3 shadow-[0_18px_48px_rgba(15,23,42,0.16)] border border-white/80"
+          className={`absolute ${alignRight ? 'right-0 left-auto' : 'left-0 right-auto'} mt-2 w-[340px] sm:w-[440px] max-w-[calc(100vw-1.5rem)] z-40 rounded-3xl p-3 shadow-[0_18px_48px_rgba(15,23,42,0.16)] border border-white/80`}
           style={{
             background: 'rgba(255, 255, 255, 0.94)',
             backdropFilter: 'blur(22px)',
             WebkitBackdropFilter: 'blur(22px)',
+            transform: shiftX ? `translateX(${shiftX}px)` : undefined,
           }}
         >
           <div className="flex items-center justify-between px-1 pb-2 border-b border-slate-200/70 mb-2">

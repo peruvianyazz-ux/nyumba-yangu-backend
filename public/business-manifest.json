@@ -9,7 +9,7 @@
   "description": "Manage Kenyan shop inventory, bulk purchases, live stock-deducting sales, POS sync, and Maze Vendor Prices.",
   "icons": [
     {
-      "src": "/business-icon.png",
+      "src": "/icons/business-icon-192.png",
       "sizes": "192x192",
       "type": "image/png"
     },
