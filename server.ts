@@ -12,6 +12,7 @@ import {
   encodePayload,
   HouseholdStore,
   IP_LOGIN_LIMIT,
+  MAX_ENCRYPTED_BLOB_WIRE_BYTES,
   rateDigest,
   SIGNUP_IP_LIMIT,
   StorageError,
@@ -309,7 +310,7 @@ async function requireSession(
 
 const app = express();
 app.set('trust proxy', 1);
-app.use(express.json({ limit: '4mb' }));
+app.use(express.json({ limit: '10mb' }));
 
 const NATIVE_ALLOWED_ORIGINS = new Set([
   'https://localhost',
@@ -325,10 +326,10 @@ app.use((req, res, next) => {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Credentials', 'true');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
     res.setHeader(
       'Access-Control-Allow-Headers',
-      'Content-Type, Authorization, X-Requested-With, X-Store-Key'
+      'Content-Type, Authorization, X-Requested-With, X-Store-Key, X-File-Mime'
     );
   }
   if (req.method === 'OPTIONS') {
@@ -370,6 +371,7 @@ app.get(
       email: user.email,
       msg_visible: Boolean(user.msg_visible),
       vendor_profile: user.vendor_profile || null,
+      vault_envelope: await store.vaultEnvelopeForUid(user.uid),
     });
   })
 );
@@ -421,7 +423,16 @@ app.post(
       );
     }
     await store.recordFailures([ipKey]);
-    res.json(await store.startSignup(username, email, password, role, body.vendor_profile));
+    res.json(
+      await store.startSignup(
+        username,
+        email,
+        password,
+        role,
+        body.vendor_profile,
+        body.vault_envelope
+      )
+    );
   })
 );
 
@@ -483,14 +494,43 @@ app.post(
 );
 
 app.post(
-  '/api/forgot-password/confirm',
+  '/api/forgot-password/envelope',
   wrap(async (req, res) => {
     const body = (req.body || {}) as Record<string, unknown>;
     const identifier = requireText(body, 'identifier', 254);
     const code = requireText(body, 'code', 20);
-    const newPassword = requireText(body, 'new_password', MAX_PASSWORD_LEN);
     const store = getStore();
-    res.json(await store.confirmPasswordReset(identifier, code, newPassword));
+    const ipKey = `rp:${rateDigest(clientIp(req))}`;
+    const wait = await store.checkRateLimit([[ipKey, SIGNUP_IP_LIMIT]]);
+    if (wait > 0) {
+      throw new ApiError(
+        429,
+        `Too many reset attempts. Try again in about ${Math.floor(wait / 60) + 1} min.`,
+        undefined,
+        wait
+      );
+    }
+    await store.recordFailures([ipKey]);
+    res.json(await store.issuePasswordResetEnvelope(identifier, code));
+  })
+);
+
+app.post(
+  '/api/forgot-password/confirm',
+  wrap(async (req, res) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const identifier = requireText(body, 'identifier', 254);
+    const resetToken = typeof body.reset_token === 'string' ? body.reset_token.trim() : '';
+    const code = resetToken ? '' : requireText(body, 'code', 20);
+    const newPassword = requireText(body, 'new_password', MAX_PASSWORD_LEN);
+    const wrappedDekPw = typeof body.wrapped_dek_pw === 'string' ? body.wrapped_dek_pw : undefined;
+    const store = getStore();
+    res.json(
+      await store.confirmPasswordReset(identifier, code, newPassword, {
+        resetToken: resetToken || undefined,
+        wrappedDekPw,
+      })
+    );
   })
 );
 
@@ -500,11 +540,13 @@ app.post(
     const { store, user, body } = await requireSession(req);
     const currentPassword = requireText(body, 'current_password', MAX_PASSWORD_LEN);
     const newPassword = requireText(body, 'new_password', MAX_PASSWORD_LEN);
+    const wrappedDekPw = typeof body.wrapped_dek_pw === 'string' ? body.wrapped_dek_pw : undefined;
     const newToken = await store.changePassword(
       user,
       currentPassword,
       newPassword,
-      deviceLabelFromReq(req)
+      deviceLabelFromReq(req),
+      wrappedDekPw
     );
     if (parseCookies(req)[SESSION_COOKIE] || body.web_cookie) {
       setSessionCookie(req, res, newToken, true);
@@ -640,6 +682,93 @@ app.post(
       policies,
       conflicts: merged.conflicts,
     });
+  })
+);
+
+// ---------- Zero-Knowledge E2EE Vault & R2 Binary Attachments ----------
+app.post(
+  '/api/vault/envelope',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json(await store.initializeVaultEnvelope(user.uid, body));
+  })
+);
+
+app.post(
+  '/api/vault/pull',
+  wrap(async (req, res) => {
+    const { store, user } = await requireSession(req);
+    res.json(await store.pullEncryptedVault(user.uid));
+  })
+);
+
+app.post(
+  '/api/vault/push',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    const vaultCiphertext = requireText(body, 'vault_ciphertext', 8_000_000);
+    const expectedVersion =
+      typeof body.expected_version === 'number' && Number.isInteger(body.expected_version)
+        ? body.expected_version
+        : 0;
+    const result = await store.pushEncryptedVault(user.uid, vaultCiphertext, expectedVersion);
+    if (result.conflict) {
+      res.status(409).json({
+        error: 'Vault updated on another device',
+        code: 'vault_conflict',
+        vault_ciphertext: result.vault_ciphertext,
+        version: result.version,
+        updated_at: result.updated_at,
+      });
+      return;
+    }
+    res.json({ ok: true, version: result.version, updated_at: result.updated_at });
+  })
+);
+
+app.get(
+  '/api/vault/files',
+  wrap(async (req, res) => {
+    const { store, user } = await requireSession(req);
+    res.json({ files: await store.listEncryptedFiles(user.uid) });
+  })
+);
+
+app.put(
+  '/api/vault/files/:fileId',
+  express.raw({
+    type: ['application/octet-stream', '*/*'],
+    limit: MAX_ENCRYPTED_BLOB_WIRE_BYTES,
+  }),
+  wrap(async (req, res) => {
+    const { store, user } = await requireSession(req);
+    const fileId = String(req.params.fileId || '');
+    const mimeType = String(req.header('x-file-mime') || 'image/webp');
+    const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    const meta = await store.putEncryptedFile(user.uid, fileId, mimeType, buf);
+    res.json({ ok: true, file: meta });
+  })
+);
+
+app.get(
+  '/api/vault/files/:fileId',
+  wrap(async (req, res) => {
+    const { store, user } = await requireSession(req);
+    const fileId = String(req.params.fileId || '');
+    const buf = await store.getEncryptedFile(user.uid, fileId);
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
+    res.send(buf);
+  })
+);
+
+app.delete(
+  '/api/vault/files/:fileId',
+  wrap(async (req, res) => {
+    const { store, user } = await requireSession(req);
+    const fileId = String(req.params.fileId || '');
+    await store.deleteEncryptedFile(user.uid, fileId);
+    res.json({ ok: true });
   })
 );
 

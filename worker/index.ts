@@ -53,7 +53,7 @@ interface D1PreparedStatement {
   bind(...values: unknown[]): D1PreparedStatement;
   first<T = Record<string, unknown>>(colName?: string): Promise<T | null>;
   all<T = Record<string, unknown>>(): Promise<{ results: T[] }>;
-  run(): Promise<{ success: boolean }>;
+  run(): Promise<{ success: boolean; meta?: { changes?: number } }>;
 }
 
 interface D1Database {
@@ -67,8 +67,25 @@ interface AssetsBinding {
   fetch(request: Request): Promise<Response>;
 }
 
+interface R2ObjectBodyLike {
+  body: ReadableStream<Uint8Array>;
+  size: number;
+  httpMetadata?: { contentType?: string };
+}
+
+interface R2BucketLike {
+  put(
+    key: string,
+    value: ReadableStream<Uint8Array> | ArrayBuffer | Uint8Array | null,
+    options?: { httpMetadata?: { contentType?: string } }
+  ): Promise<{ size?: number } | null | unknown>;
+  get(key: string): Promise<R2ObjectBodyLike | null>;
+  delete(key: string): Promise<void>;
+}
+
 export interface Env {
   DB: D1Database;
+  VAULT_R2?: R2BucketLike;
   ASSETS?: AssetsBinding;
   BREVO_API_KEY?: string;
   RESEND_API_KEY?: string;
@@ -82,6 +99,9 @@ export interface Env {
   MPESA_ENV?: string;
   MPESA_AD_FEE_KES?: string;
 }
+
+const MAX_ENCRYPTED_BLOB_WIRE_BYTES = 2 * 1024 * 1024 + 4096;
+const FILE_ID_RE = /^[A-Za-z0-9_-]{12,64}$/;
 
 const PBKDF2_ITERATIONS = 200_000;
 const MIN_PASSWORD_LEN = 8;
@@ -519,7 +539,62 @@ function parseVendorProfile(raw: string | null): VendorProfile | null {
   }
 }
 
-function formatSessionReply(u: DbUserRow, token: string) {
+async function fetchVaultEnvelope(db: D1Database, uid: string) {
+  const row = await db
+    .prepare(
+      'SELECT vault_salt, wrapped_dek_pw, wrapped_dek_recovery, version, updated_at FROM encrypted_vaults WHERE user_id = ?'
+    )
+    .bind(uid)
+    .first<{
+      vault_salt: string;
+      wrapped_dek_pw: string;
+      wrapped_dek_recovery: string;
+      version: number;
+      updated_at: number;
+    }>();
+  if (!row) return null;
+  return {
+    vault_salt: row.vault_salt,
+    wrapped_dek_pw: row.wrapped_dek_pw,
+    has_recovery: Boolean(row.wrapped_dek_recovery),
+    version: row.version || 1,
+    updated_at: row.updated_at || 0,
+  };
+}
+
+function sanitizeVaultInit(raw: unknown): {
+  vault_salt: string;
+  wrapped_dek_pw: string;
+  wrapped_dek_recovery: string;
+  vault_ciphertext: string;
+} | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const rec = raw as Record<string, unknown>;
+  const vault_salt = typeof rec.vault_salt === 'string' ? rec.vault_salt.trim() : '';
+  const wrapped_dek_pw = typeof rec.wrapped_dek_pw === 'string' ? rec.wrapped_dek_pw.trim() : '';
+  const wrapped_dek_recovery =
+    typeof rec.wrapped_dek_recovery === 'string' ? rec.wrapped_dek_recovery.trim() : '';
+  const vault_ciphertext =
+    typeof rec.vault_ciphertext === 'string' ? rec.vault_ciphertext.trim() : '';
+  if (
+    vault_salt.length < 16 ||
+    vault_salt.length > 128 ||
+    wrapped_dek_pw.length < 32 ||
+    wrapped_dek_pw.length > 512 ||
+    wrapped_dek_recovery.length < 32 ||
+    wrapped_dek_recovery.length > 512 ||
+    vault_ciphertext.length > 8_000_000
+  ) {
+    throw new EdgeApiError(400, 'Invalid encrypted vault envelope');
+  }
+  return { vault_salt, wrapped_dek_pw, wrapped_dek_recovery, vault_ciphertext };
+}
+
+function formatSessionReply(
+  u: DbUserRow,
+  token: string,
+  vaultEnvelope: Awaited<ReturnType<typeof fetchVaultEnvelope>> = null
+) {
   return {
     token,
     username: u.username,
@@ -529,6 +604,7 @@ function formatSessionReply(u: DbUserRow, token: string) {
     email: u.email,
     msg_visible: Boolean(u.msg_visible),
     vendor_profile: parseVendorProfile(u.vendor_profile),
+    vault_envelope: vaultEnvelope,
   };
 }
 
@@ -1075,10 +1151,10 @@ function withCors(req: Request, res: Response): Response {
   headers.set('Access-Control-Allow-Origin', origin);
   headers.set('Vary', 'Origin');
   headers.set('Access-Control-Allow-Credentials', 'true');
-  headers.set('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+  headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
   headers.set(
     'Access-Control-Allow-Headers',
-    'Content-Type, Authorization, X-Requested-With, X-Store-Key'
+    'Content-Type, Authorization, X-Requested-With, X-Store-Key, X-File-Mime'
   );
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 }
@@ -1086,6 +1162,16 @@ function withCors(req: Request, res: Response): Response {
 let extendedTablesEnsured = false;
 async function ensureExtendedTables(db: D1Database): Promise<void> {
   if (extendedTablesEnsured) return;
+  await db
+    .prepare(
+      'CREATE TABLE IF NOT EXISTS encrypted_vaults (user_id TEXT PRIMARY KEY, vault_salt TEXT NOT NULL, wrapped_dek_pw TEXT NOT NULL, wrapped_dek_recovery TEXT NOT NULL, vault_ciphertext TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1, updated_at INTEGER NOT NULL)'
+    )
+    .run();
+  await db
+    .prepare(
+      'CREATE TABLE IF NOT EXISTS encrypted_files (file_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, r2_key TEXT NOT NULL, size_bytes INTEGER NOT NULL, mime_type TEXT NOT NULL, created_at INTEGER NOT NULL)'
+    )
+    .run();
   await db
     .prepare(
       'CREATE TABLE IF NOT EXISTS shop_staff (id TEXT PRIMARY KEY, shop_uid TEXT NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL DEFAULT \'cashier\', pin_salt TEXT NOT NULL, pin_hash TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, created TEXT NOT NULL)'
@@ -1132,6 +1218,7 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
     }
   }
   const indexDdls = [
+    'CREATE INDEX IF NOT EXISTS idx_encrypted_files_user ON encrypted_files (user_id, created_at DESC)',
     'CREATE INDEX IF NOT EXISTS idx_vendor_listings_canonical_price ON vendor_listings (canonical_key, price ASC)',
     'CREATE INDEX IF NOT EXISTS idx_vendor_listings_cat_loc_price ON vendor_listings (category, county, town, price ASC)',
     'CREATE INDEX IF NOT EXISTS idx_vendor_listings_vendor ON vendor_listings (vendor_uid)',
@@ -1500,7 +1587,95 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         if (!user) {
           return json({ error: 'Please sign in again' }, 401, { 'Set-Cookie': clearCookieHeader(request) });
         }
-        return json(formatSessionReply(user, token));
+        const vaultEnv = await fetchVaultEnvelope(env.DB, user.uid);
+        return json(formatSessionReply(user, token, vaultEnv));
+      }
+
+      // Stream binary R2 encrypted attachments BEFORE JSON body parsing
+      if (pathname === '/api/vault/files' && request.method === 'GET') {
+        const { user } = await requireSession(request, env);
+        const rows = await env.DB.prepare(
+          'SELECT file_id, size_bytes, mime_type, created_at FROM encrypted_files WHERE user_id = ? ORDER BY created_at DESC LIMIT 200'
+        )
+          .bind(user.uid)
+          .all<{ file_id: string; size_bytes: number; mime_type: string; created_at: number }>();
+        return json({ files: rows.results });
+      }
+
+      if (pathname.startsWith('/api/vault/files/')) {
+        const fileId = pathname.slice('/api/vault/files/'.length).trim();
+        if (!FILE_ID_RE.test(fileId)) {
+          return json({ error: 'Invalid encrypted file ID' }, 400);
+        }
+        const { user } = await requireSession(request, env);
+        const r2Key = `${user.uid}/${fileId}.enc`;
+        if (request.method === 'PUT') {
+          if (!env.VAULT_R2) {
+            return json({ error: 'R2 storage binding (VAULT_R2) is not configured on this Worker' }, 503);
+          }
+          const contentLenHeader = request.headers.get('content-length');
+          const contentLen = contentLenHeader ? Number.parseInt(contentLenHeader, 10) : null;
+          if (contentLen !== null && (!Number.isFinite(contentLen) || contentLen > MAX_ENCRYPTED_BLOB_WIRE_BYTES)) {
+            return json({ error: 'Encrypted attachment exceeds 2 MB cap' }, 413);
+          }
+          if (contentLen !== null && contentLen < 40) {
+            return json({ error: 'Encrypted attachment is too small' }, 400);
+          }
+          if (!request.body) {
+            return json({ error: 'Missing binary body' }, 400);
+          }
+          const mimeType = String(request.headers.get('x-file-mime') || 'image/webp').slice(0, 80);
+          const putObj = (await env.VAULT_R2.put(r2Key, request.body, {
+            httpMetadata: { contentType: 'application/octet-stream' },
+          })) as { size?: number } | null;
+          const storedSize = typeof putObj?.size === 'number' ? putObj.size : (contentLen ?? 0);
+          if (storedSize > MAX_ENCRYPTED_BLOB_WIRE_BYTES || storedSize < 40) {
+            await env.VAULT_R2.delete(r2Key).catch(() => undefined);
+            return json(
+              { error: storedSize > MAX_ENCRYPTED_BLOB_WIRE_BYTES ? 'Encrypted attachment exceeds 2 MB cap' : 'Encrypted attachment is invalid' },
+              storedSize > MAX_ENCRYPTED_BLOB_WIRE_BYTES ? 413 : 400
+            );
+          }
+          const createdAt = Math.floor(Date.now() / 1000);
+          await env.DB.prepare(
+            'INSERT OR REPLACE INTO encrypted_files (file_id, user_id, r2_key, size_bytes, mime_type, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+          )
+            .bind(fileId, user.uid, r2Key, storedSize, mimeType, createdAt)
+            .run();
+          return json({
+            ok: true,
+            file: { file_id: fileId, size_bytes: storedSize, mime_type: mimeType, created_at: createdAt },
+          });
+        }
+        if (request.method === 'GET') {
+          if (!env.VAULT_R2) {
+            return json({ error: 'R2 storage binding (VAULT_R2) is not configured on this Worker' }, 503);
+          }
+          const meta = await env.DB.prepare(
+            'SELECT r2_key FROM encrypted_files WHERE file_id = ? AND user_id = ?'
+          )
+            .bind(fileId, user.uid)
+            .first<{ r2_key: string }>();
+          if (!meta) return json({ error: 'Encrypted attachment not found' }, 404);
+          const obj = await env.VAULT_R2.get(meta.r2_key);
+          if (!obj) return json({ error: 'Encrypted attachment not found' }, 404);
+          return new Response(obj.body, {
+            status: 200,
+            headers: {
+              'Content-Type': 'application/octet-stream',
+              'Cache-Control': 'private, max-age=31536000, immutable',
+            },
+          });
+        }
+        if (request.method === 'DELETE') {
+          if (env.VAULT_R2) {
+            await env.VAULT_R2.delete(r2Key).catch(() => undefined);
+          }
+          await env.DB.prepare('DELETE FROM encrypted_files WHERE file_id = ? AND user_id = ?')
+            .bind(fileId, user.uid)
+            .run();
+          return json({ ok: true });
+        }
       }
 
       const body =
@@ -1531,7 +1706,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         if (body.web_cookie !== false) {
           headers['Set-Cookie'] = sessionCookieHeader(request, token, body.remember !== false);
         }
-        return json(formatSessionReply(user, token), 200, headers);
+        const vaultEnv = await fetchVaultEnvelope(env.DB, user.uid);
+        return json(formatSessionReply(user, token, vaultEnv), 200, headers);
       }
 
       if (pathname === '/api/signup' && request.method === 'POST') {
@@ -1568,6 +1744,12 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         }
 
         const nowSec = Math.floor(Date.now() / 1000);
+        const vaultInit = body.vault_envelope ? sanitizeVaultInit(body.vault_envelope) : null;
+        await env.DB.prepare(
+          'DELETE FROM encrypted_vaults WHERE user_id IN (SELECT uid FROM users WHERE pending = 1 AND created_ts < ?)'
+        )
+          .bind(nowSec - PENDING_SECONDS)
+          .run();
         await env.DB.prepare('DELETE FROM users WHERE pending = 1 AND created_ts < ?')
           .bind(nowSec - PENDING_SECONDS)
           .run();
@@ -1608,6 +1790,21 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             '[]'
           )
           .run();
+
+        if (vaultInit) {
+          await env.DB.prepare(
+            'INSERT OR REPLACE INTO encrypted_vaults (user_id, vault_salt, wrapped_dek_pw, wrapped_dek_recovery, vault_ciphertext, version, updated_at) VALUES (?, ?, ?, ?, ?, 1, ?)'
+          )
+            .bind(
+              uid,
+              vaultInit.vault_salt,
+              vaultInit.wrapped_dek_pw,
+              vaultInit.wrapped_dek_recovery,
+              vaultInit.vault_ciphertext,
+              nowSec
+            )
+            .run();
+        }
 
         await issueOtpCode(env, uid, username, email, 'verify');
         return json({ pending: true, email: maskEmail(email), cooldown: RESEND_COOLDOWN });
@@ -1688,7 +1885,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         if (body.web_cookie !== false) {
           headers['Set-Cookie'] = sessionCookieHeader(request, token, body.remember !== false);
         }
-        return json(formatSessionReply(refreshed || user, token), 200, headers);
+        const vaultEnv = await fetchVaultEnvelope(env.DB, user.uid);
+        return json(formatSessionReply(refreshed || user, token, vaultEnv), 200, headers);
       }
 
       if (pathname === '/api/forgot-password/start' && request.method === 'POST') {
@@ -1721,10 +1919,53 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         return json({ sent: true, username: user.username, email: maskEmail(user.email), cooldown: RESEND_COOLDOWN });
       }
 
-      if (pathname === '/api/forgot-password/confirm' && request.method === 'POST') {
+      if (pathname === '/api/forgot-password/envelope' && request.method === 'POST') {
+        const ipKey = `rp:${(await sha256Hex(clientIp(request))).slice(0, 32)}`;
+        const wait = await checkRateLimit(env.DB, [[ipKey, SIGNUP_IP_LIMIT]]);
+        if (wait > 0) {
+          throw new EdgeApiError(
+            429,
+            `Too many reset attempts. Try again in about ${Math.floor(wait / 60) + 1} min.`,
+            undefined,
+            wait
+          );
+        }
+        await kvCountFailure(env.DB, `rl:${ipKey}`, WINDOW_SECONDS);
         const identifier = String(body.identifier || '').trim();
         const code = String(body.code || '');
+        const user = await env.DB.prepare(
+          'SELECT * FROM users WHERE (username = ? OR (email = ? AND email_verified = 1)) AND pending = 0'
+        )
+          .bind(identifier, identifier.toLowerCase())
+          .first<DbUserRow>();
+        if (!user || !user.email_verified || !user.email) {
+          return json({ error: 'Account or verified email not found' }, 400);
+        }
+        await verifyOtpCode(env.DB, user.uid, user.email, code, 'reset');
+        const resetToken = randomHex(24);
+        const tokenHash = await sha256Hex(resetToken);
+        await kvSet(env.DB, `resetproof:${user.uid}`, tokenHash, 600);
+        const vault = await env.DB.prepare(
+          'SELECT vault_salt, wrapped_dek_recovery FROM encrypted_vaults WHERE user_id = ?'
+        )
+          .bind(user.uid)
+          .first<{ vault_salt: string; wrapped_dek_recovery: string }>();
+        return json({
+          ok: true,
+          reset_token: resetToken,
+          username: user.username,
+          vault_salt: vault?.vault_salt || null,
+          wrapped_dek_recovery: vault?.wrapped_dek_recovery || null,
+        });
+      }
+
+      if (pathname === '/api/forgot-password/confirm' && request.method === 'POST') {
+        const identifier = String(body.identifier || '').trim();
+        const resetToken = typeof body.reset_token === 'string' ? body.reset_token.trim() : '';
+        const code = String(body.code || '');
         const newPassword = String(body.new_password || '');
+        const nextWrappedPw =
+          typeof body.wrapped_dek_pw === 'string' ? body.wrapped_dek_pw.trim() : '';
         if (newPassword.length < MIN_PASSWORD_LEN || newPassword.length > MAX_PASSWORD_LEN) {
           return json({ error: `Password must be at least ${MIN_PASSWORD_LEN} characters` }, 400);
         }
@@ -1736,7 +1977,26 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         if (!user || !user.email_verified || !user.email) {
           return json({ error: 'Account or verified email not found' }, 400);
         }
-        await verifyOtpCode(env.DB, user.uid, user.email, code, 'reset');
+        if (resetToken) {
+          const expectedHash = await kvGet(env.DB, `resetproof:${user.uid}`);
+          const actualHash = await sha256Hex(resetToken);
+          if (!expectedHash || !constantTimeEqualHex(expectedHash, actualHash)) {
+            return json({ error: 'Reset session expired. Request a new 6-digit reset code.' }, 400);
+          }
+          await env.DB.prepare('DELETE FROM kv_store WHERE k = ?').bind(`resetproof:${user.uid}`).run();
+        } else {
+          await verifyOtpCode(env.DB, user.uid, user.email, code, 'reset');
+        }
+        if (nextWrappedPw) {
+          if (nextWrappedPw.length < 32 || nextWrappedPw.length > 512) {
+            return json({ error: 'Invalid wrapped vault key' }, 400);
+          }
+          await env.DB.prepare(
+            'UPDATE encrypted_vaults SET wrapped_dek_pw = ?, updated_at = ? WHERE user_id = ?'
+          )
+            .bind(nextWrappedPw, Math.floor(Date.now() / 1000), user.uid)
+            .run();
+        }
         const salt = randomHex(16);
         const hash = await hashPasswordWeb(newPassword, salt, PBKDF2_ITERATIONS);
         await env.DB.prepare('UPDATE users SET salt = ?, iterations = ?, hash = ? WHERE uid = ?')
@@ -1750,10 +2010,22 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const { user } = await requireSession(request, env, body);
         const currentPassword = String(body.current_password || '');
         const newPassword = String(body.new_password || '');
+        const nextWrappedPw =
+          typeof body.wrapped_dek_pw === 'string' ? body.wrapped_dek_pw.trim() : '';
         const verified = await verifyCredentials(env.DB, user.username, currentPassword, true);
         if (!verified) return json({ error: 'Current password is incorrect' }, 401);
         if (newPassword.length < MIN_PASSWORD_LEN || newPassword.length > MAX_PASSWORD_LEN) {
           return json({ error: `Password must be at least ${MIN_PASSWORD_LEN} characters` }, 400);
+        }
+        if (nextWrappedPw) {
+          if (nextWrappedPw.length < 32 || nextWrappedPw.length > 512) {
+            return json({ error: 'Invalid wrapped vault key' }, 400);
+          }
+          await env.DB.prepare(
+            'UPDATE encrypted_vaults SET wrapped_dek_pw = ?, updated_at = ? WHERE user_id = ?'
+          )
+            .bind(nextWrappedPw, Math.floor(Date.now() / 1000), user.uid)
+            .run();
         }
         const salt = randomHex(16);
         const hash = await hashPasswordWeb(newPassword, salt, PBKDF2_ITERATIONS);
@@ -1911,6 +2183,16 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         }
         await env.DB.prepare('DELETE FROM sessions WHERE uid = ?').bind(user.uid).run();
         await env.DB.prepare('DELETE FROM household_ledgers WHERE uid = ?').bind(user.uid).run();
+        if (env.VAULT_R2) {
+          const fRows = await env.DB.prepare('SELECT r2_key FROM encrypted_files WHERE user_id = ?')
+            .bind(user.uid)
+            .all<{ r2_key: string }>();
+          for (const fr of fRows.results) {
+            await env.VAULT_R2.delete(fr.r2_key).catch(() => undefined);
+          }
+        }
+        await env.DB.prepare('DELETE FROM encrypted_files WHERE user_id = ?').bind(user.uid).run();
+        await env.DB.prepare('DELETE FROM encrypted_vaults WHERE user_id = ?').bind(user.uid).run();
         await env.DB.prepare('DELETE FROM vendor_states WHERE uid = ?').bind(user.uid).run();
         await env.DB.prepare('DELETE FROM vendor_listings WHERE vendor_uid = ?').bind(user.uid).run();
         await env.DB.prepare('DELETE FROM shop_staff WHERE shop_uid = ?').bind(user.uid).run();
@@ -1993,6 +2275,133 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           });
         }
         return json({ changed: true, rev: nextRev, data: merged, policies, conflicts });
+      }
+
+      // ---------- Zero-Knowledge E2EE Single-Row D1 Vault Routes (Zero Server Crypto) ----------
+      if (pathname === '/api/vault/envelope' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        const init = sanitizeVaultInit(body);
+        if (!init) return json({ error: 'Missing encrypted vault envelope' }, 400);
+        const existing = await env.DB.prepare(
+          'SELECT user_id FROM encrypted_vaults WHERE user_id = ?'
+        )
+          .bind(user.uid)
+          .first();
+        if (existing) return json({ error: 'Encrypted vault already initialized' }, 409);
+        const nowSec = Math.floor(Date.now() / 1000);
+        await env.DB.prepare(
+          'INSERT INTO encrypted_vaults (user_id, vault_salt, wrapped_dek_pw, wrapped_dek_recovery, vault_ciphertext, version, updated_at) VALUES (?, ?, ?, ?, ?, 1, ?)'
+        )
+          .bind(
+            user.uid,
+            init.vault_salt,
+            init.wrapped_dek_pw,
+            init.wrapped_dek_recovery,
+            init.vault_ciphertext,
+            nowSec
+          )
+          .run();
+        return json({
+          ok: true,
+          vault_envelope: {
+            vault_salt: init.vault_salt,
+            wrapped_dek_pw: init.wrapped_dek_pw,
+            has_recovery: true,
+            version: 1,
+            updated_at: nowSec,
+          },
+        });
+      }
+
+      if (pathname === '/api/vault/pull' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        const row = await env.DB.prepare(
+          'SELECT vault_salt, wrapped_dek_pw, vault_ciphertext, version, updated_at FROM encrypted_vaults WHERE user_id = ?'
+        )
+          .bind(user.uid)
+          .first<{
+            vault_salt: string;
+            wrapped_dek_pw: string;
+            vault_ciphertext: string;
+            version: number;
+            updated_at: number;
+          }>();
+        if (!row) {
+          return json({
+            exists: false,
+            vault_salt: null,
+            wrapped_dek_pw: null,
+            vault_ciphertext: '',
+            version: 0,
+            updated_at: 0,
+          });
+        }
+        return json({
+          exists: true,
+          vault_salt: row.vault_salt,
+          wrapped_dek_pw: row.wrapped_dek_pw,
+          vault_ciphertext: row.vault_ciphertext,
+          version: row.version,
+          updated_at: row.updated_at,
+        });
+      }
+
+      if (pathname === '/api/vault/push' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        const vaultCiphertext = String(body.vault_ciphertext || '').trim();
+        if (!vaultCiphertext || vaultCiphertext.length > 8_000_000) {
+          return json({ error: 'Invalid encrypted vault ciphertext' }, 400);
+        }
+        const expectedVersion =
+          typeof body.expected_version === 'number' && Number.isInteger(body.expected_version)
+            ? body.expected_version
+            : 0;
+        const row = await env.DB.prepare(
+          'SELECT vault_ciphertext, version, updated_at FROM encrypted_vaults WHERE user_id = ?'
+        )
+          .bind(user.uid)
+          .first<{ vault_ciphertext: string; version: number; updated_at: number }>();
+        if (!row) {
+          return json({ error: 'Encrypted vault envelope not initialized' }, 404);
+        }
+        const isInitialEmptyPush = !row.vault_ciphertext && (expectedVersion === 0 || expectedVersion === 1);
+        if (!isInitialEmptyPush && row.version !== expectedVersion) {
+          return json(
+            {
+              error: 'Vault updated on another device',
+              code: 'vault_conflict',
+              vault_ciphertext: row.vault_ciphertext,
+              version: row.version,
+              updated_at: row.updated_at,
+            },
+            409
+          );
+        }
+        const nextVersion = isInitialEmptyPush ? 1 : row.version + 1;
+        const nowSec = Math.floor(Date.now() / 1000);
+        const updRes = await env.DB.prepare(
+          'UPDATE encrypted_vaults SET vault_ciphertext = ?, version = ?, updated_at = ? WHERE user_id = ? AND version = ?'
+        )
+          .bind(vaultCiphertext, nextVersion, nowSec, user.uid, row.version)
+          .run();
+        if (updRes.meta && updRes.meta.changes === 0) {
+          const latest = await env.DB.prepare(
+            'SELECT vault_ciphertext, version, updated_at FROM encrypted_vaults WHERE user_id = ?'
+          )
+            .bind(user.uid)
+            .first<{ vault_ciphertext: string; version: number; updated_at: number }>();
+          return json(
+            {
+              error: 'Vault updated on another device',
+              code: 'vault_conflict',
+              vault_ciphertext: latest?.vault_ciphertext || row.vault_ciphertext,
+              version: latest?.version || row.version,
+              updated_at: latest?.updated_at || row.updated_at,
+            },
+            409
+          );
+        }
+        return json({ ok: true, version: nextVersion, updated_at: nowSec });
       }
 
       // ---------- Community Market Prices & Vendor Marketplace ----------

@@ -5,14 +5,26 @@ import {
   FileText,
   KeyRound,
   Laptop,
+  Lock,
   LogOut,
+  Paperclip,
   RefreshCw,
   Shield,
   Trash2,
+  Upload,
   User,
   X,
 } from 'lucide-react';
 import { api } from '../lib/api.ts';
+import {
+  compressImageToWebpMax2Mb,
+  decryptBinaryFile,
+  deleteCachedDecryptedFile,
+  encryptBinaryFile,
+  generateFileId,
+  getCachedDecryptedFile,
+  putCachedDecryptedFile,
+} from '../lib/crypto.ts';
 import { downloadTextPdf } from '../lib/pdfGenerator.ts';
 import {
   APP_VERSION,
@@ -27,6 +39,7 @@ import {
 import type {
   ActiveSessionInfo,
   AdminAccountSummary,
+  EncryptedFileMeta,
   Policies,
   SessionInfo,
   SyncConflict,
@@ -52,6 +65,9 @@ interface AccountAndHelpModalProps {
   onSavePolicies: (next: Partial<Policies>) => Promise<void>;
   onOpenDownloads?: () => void;
   onDataMutated?: () => void;
+  vaultDek?: Uint8Array | null;
+  vaultVersion?: number;
+  onRequestUnlockVault?: () => void;
 }
 
 export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
@@ -74,6 +90,9 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
   onSavePolicies,
   onOpenDownloads,
   onDataMutated,
+  vaultDek = null,
+  vaultVersion = 1,
+  onRequestUnlockVault,
 }) => {
   const [tab, setTab] = useState<'account' | 'help' | 'admin'>(initialTab);
   const [newUsername, setNewUsername] = useState(session.username);
@@ -109,6 +128,15 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
   const [legacyToken, setLegacyToken] = useState('');
   const [legacyBusy, setLegacyBusy] = useState(false);
 
+  const [encryptedFiles, setEncryptedFiles] = useState<EncryptedFileMeta[]>([]);
+  const [fileBusy, setFileBusy] = useState(false);
+  const [previewAttachment, setPreviewAttachment] = useState<{
+    fileId: string;
+    url: string;
+    mimeType: string;
+    fromCache: boolean;
+  } | null>(null);
+
   useEffect(() => {
     if (open) {
       setTab(initialTab);
@@ -128,6 +156,10 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
         .then((res) => setActiveSessions(res.sessions || []))
         .catch(() => setActiveSessions([]))
         .finally(() => setLoadingSessions(false));
+      api
+        .listEncryptedFiles(session.token)
+        .then((res) => setEncryptedFiles(res.files || []))
+        .catch(() => setEncryptedFiles([]));
     }
   }, [open, tab, session.token]);
 
@@ -208,6 +240,112 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
     }
   };
 
+  const handleUploadEncryptedAttachment = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!vaultDek) {
+      onRequestUnlockVault?.();
+      setFeedback({ type: 'err', text: 'Unlock your encrypted vault before uploading private files.' });
+      return;
+    }
+    setFeedback(null);
+    setFileBusy(true);
+    try {
+      let plainBytes: Uint8Array;
+      let mimeType: string;
+      if (file.type.startsWith('image/')) {
+        const webp = await compressImageToWebpMax2Mb(file);
+        plainBytes = webp.bytes;
+        mimeType = webp.mimeType;
+      } else {
+        if (file.size > 2 * 1024 * 1024) {
+          throw new Error('Private attachments must be 2 MB or smaller.');
+        }
+        plainBytes = new Uint8Array(await file.arrayBuffer());
+        mimeType = file.type || 'application/octet-stream';
+      }
+      const fileId = generateFileId();
+      const sealed = encryptBinaryFile(session.uid, fileId, vaultDek, plainBytes);
+      const res = await api.uploadEncryptedFile(session.token, fileId, mimeType, sealed);
+      await putCachedDecryptedFile(session.uid, fileId, mimeType, plainBytes);
+      setEncryptedFiles((prev) => [res.file, ...prev]);
+      setFeedback({
+        type: 'ok',
+        text: `Encrypted & stored attachment (${Math.max(1, Math.round(plainBytes.byteLength / 1024))} KB WebP/Binary)`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Could not encrypt and upload attachment',
+      });
+    } finally {
+      setFileBusy(false);
+    }
+  };
+
+  const handleOpenEncryptedAttachment = async (meta: EncryptedFileMeta) => {
+    if (!vaultDek) {
+      onRequestUnlockVault?.();
+      setFeedback({ type: 'err', text: 'Unlock your encrypted vault to decrypt attachments.' });
+      return;
+    }
+    setFeedback(null);
+    setFileBusy(true);
+    try {
+      if (previewAttachment?.url) {
+        URL.revokeObjectURL(previewAttachment.url);
+      }
+      const cached = await getCachedDecryptedFile(session.uid, meta.file_id);
+      let plainBytes: Uint8Array;
+      let mimeType = meta.mime_type || 'application/octet-stream';
+      let fromCache = false;
+      if (cached) {
+        plainBytes = cached.bytes;
+        mimeType = cached.mimeType || mimeType;
+        fromCache = true;
+      } else {
+        const cipherBytes = await api.downloadEncryptedFile(session.token, meta.file_id);
+        plainBytes = decryptBinaryFile(session.uid, meta.file_id, vaultDek, cipherBytes);
+        await putCachedDecryptedFile(session.uid, meta.file_id, mimeType, plainBytes);
+      }
+      const copy = new Uint8Array(plainBytes.byteLength);
+      copy.set(plainBytes);
+      const blob = new Blob([copy], { type: mimeType });
+      const url = URL.createObjectURL(blob);
+      setPreviewAttachment({ fileId: meta.file_id, url, mimeType, fromCache });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Could not decrypt attachment',
+      });
+    } finally {
+      setFileBusy(false);
+    }
+  };
+
+  const handleDeleteEncryptedAttachment = async (fileId: string) => {
+    setFeedback(null);
+    setFileBusy(true);
+    try {
+      await api.deleteEncryptedFile(session.token, fileId);
+      await deleteCachedDecryptedFile(session.uid, fileId);
+      if (previewAttachment?.fileId === fileId) {
+        URL.revokeObjectURL(previewAttachment.url);
+        setPreviewAttachment(null);
+      }
+      setEncryptedFiles((prev) => prev.filter((f) => f.file_id !== fileId));
+      setFeedback({ type: 'ok', text: 'Encrypted attachment removed' });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Could not delete encrypted attachment',
+      });
+    } finally {
+      setFileBusy(false);
+    }
+  };
+
   const handlePasswordChange = async (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback(null);
@@ -225,7 +363,10 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
       setCurrPass('');
       setNewPass('');
       setNewPass2('');
-      setFeedback({ type: 'ok', text: 'Password updated successfully' });
+      setFeedback({
+        type: 'ok',
+        text: 'Password updated & encrypted vault key re-wrapped instantly',
+      });
     } catch (err) {
       setFeedback({
         type: 'err',
@@ -592,6 +733,129 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                         )}
                       </div>
                     ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Zero-Knowledge Encrypted Vault & Binary R2 Attachments */}
+              <div className="p-4 rounded-xl border border-slate-200 space-y-3 bg-slate-50/60">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                      <Lock className="w-4 h-4 text-[#1F5FCF]" />
+                      Zero-Knowledge Encrypted Vault (XChaCha20-Poly1305)
+                    </h4>
+                    <p className="text-xs text-slate-600 mt-0.5">
+                      {vaultDek
+                        ? `Unlocked in memory · Vault v${vaultVersion} · Client-side WebP compression + HKDF per-file keys`
+                        : session.vault_envelope
+                          ? 'Vault locked on this page reload — unlock with your password to decrypt & attach files.'
+                          : 'Legacy vault awaiting first unlock.'}
+                    </p>
+                  </div>
+                  {!vaultDek && onRequestUnlockVault && (
+                    <button
+                      type="button"
+                      onClick={onRequestUnlockVault}
+                      className="px-3.5 py-2 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] min-h-[38px]"
+                    >
+                      Unlock Vault
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200">
+                  <div className="text-xs text-slate-600 flex items-center gap-1.5">
+                    <Paperclip className="w-3.5 h-3.5 text-slate-500" />
+                    <span>
+                      Private Encrypted Attachments ({encryptedFiles.length}) · Max 2 MB WebP
+                    </span>
+                  </div>
+                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer min-h-[36px]">
+                    <Upload className="w-3.5 h-3.5 text-[#1F5FCF]" />
+                    <span>{fileBusy ? 'Encrypting...' : 'Encrypt & Upload File'}</span>
+                    <input
+                      type="file"
+                      accept="image/*,.pdf,.txt"
+                      disabled={fileBusy || !vaultDek}
+                      onChange={handleUploadEncryptedAttachment}
+                      className="sr-only"
+                    />
+                  </label>
+                </div>
+
+                {encryptedFiles.length > 0 && (
+                  <div className="space-y-1.5">
+                    {encryptedFiles.map((f) => (
+                      <div
+                        key={f.file_id}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-mono font-semibold text-slate-800 truncate">
+                            {f.file_id.slice(0, 12)}… · {f.mime_type}
+                          </p>
+                          <p className="text-[11px] text-slate-500 tabular-nums">
+                            {Math.max(1, Math.round(f.size_bytes / 1024))} KB encrypted
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={fileBusy || !vaultDek}
+                            onClick={() => handleOpenEncryptedAttachment(f)}
+                            className="px-2.5 py-1 rounded-lg border border-slate-200 text-slate-700 font-semibold hover:bg-slate-50 disabled:opacity-50"
+                          >
+                            Decrypt
+                          </button>
+                          <button
+                            type="button"
+                            disabled={fileBusy}
+                            onClick={() => handleDeleteEncryptedAttachment(f.file_id)}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-[#D92B2B] hover:bg-red-50"
+                            aria-label="Delete encrypted attachment"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {previewAttachment && (
+                  <div className="rounded-xl border border-blue-200 bg-white p-3 space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold text-slate-800">
+                        Decrypted locally {previewAttachment.fromCache ? '(IndexedDB cache)' : '(R2 stream)'}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <a
+                          href={previewAttachment.url}
+                          download={`maze-file-${previewAttachment.fileId.slice(0, 8)}`}
+                          className="text-[#1F5FCF] font-semibold hover:underline"
+                        >
+                          Save
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            URL.revokeObjectURL(previewAttachment.url);
+                            setPreviewAttachment(null);
+                          }}
+                          className="text-slate-400 hover:text-slate-700"
+                        >
+                          Close
+                        </button>
+                      </div>
+                    </div>
+                    {previewAttachment.mimeType.startsWith('image/') && (
+                      <img
+                        src={previewAttachment.url}
+                        alt="Decrypted encrypted attachment"
+                        className="max-h-56 rounded-lg object-contain border border-slate-200 bg-slate-50"
+                      />
+                    )}
                   </div>
                 )}
               </div>

@@ -11,6 +11,12 @@ import {
   Store,
 } from 'lucide-react';
 import { ApiHttpError, api } from '../lib/api.ts';
+import {
+  createClientVaultBundle,
+  unwrapDekWithPassword,
+  unwrapDekWithRecovery,
+  wrapDekWithPassword,
+} from '../lib/crypto.ts';
 import { downloadTextPdf } from '../lib/pdfGenerator.ts';
 import { KENYA_COUNTIES, searchKenyaTowns, townsForCounty } from '../shared/kenyaLocations.ts';
 import {
@@ -25,6 +31,7 @@ import {
 } from '../shared/syncCore.ts';
 import type { Policies, SessionInfo, VendorProfile } from '../shared/types.ts';
 import { usePWAInstall } from '../hooks/usePWAInstall.ts';
+import { RecoveryKeyModal } from './RecoveryKeyModal.tsx';
 import { StoreIconPicker } from './StoreIconPicker.tsx';
 import authBgBusiness from '../assets/images/auth_bg_business.webp';
 import authBgConsumer from '../assets/images/auth_bg_consumer.webp';
@@ -34,7 +41,7 @@ type AuthMode = 'login' | 'signup' | 'verify' | 'set_email' | 'forgot_start' | '
 interface AuthScreenProps {
   portal?: 'consumer' | 'vendor';
   onSwitchPortal?: (portal: 'consumer' | 'vendor') => void;
-  onAuthenticated: (session: SessionInfo, remember: boolean) => void;
+  onAuthenticated: (session: SessionInfo, remember: boolean, vaultDek?: Uint8Array | null) => void;
   initialPolicies?: Policies;
   onOpenDownloads?: () => void;
 }
@@ -80,6 +87,22 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [contactInfo, setContactInfo] = useState('');
   const [vendorIcon, setVendorIcon] = useState<string | undefined>('icon:mart-bag');
 
+  // Zero-Knowledge E2EE in-memory registration & recovery state (never persisted to storage)
+  const [pendingVaultDek, setPendingVaultDek] = useState<Uint8Array | null>(null);
+  const [pendingRecoveryKey, setPendingRecoveryKey] = useState('');
+  const [showRecoveryModal, setShowRecoveryModal] = useState(false);
+  const [pendingAuthAfterRecovery, setPendingAuthAfterRecovery] = useState<{
+    session: SessionInfo;
+    remember: boolean;
+    dek: Uint8Array;
+  } | null>(null);
+  const [recoveryKeyInput, setRecoveryKeyInput] = useState('');
+  const [resetEnvelope, setResetEnvelope] = useState<{
+    resetToken: string;
+    vaultSalt: string | null;
+    wrappedDekRecovery: string | null;
+  } | null>(null);
+
   useEffect(() => {
     setAccountRole(isBusiness ? 'vendor' : 'consumer');
   }, [isBusiness]);
@@ -116,7 +139,30 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     setLoading(true);
     try {
       const session = await api.signIn(username.trim(), password, remember);
-      onAuthenticated(session, remember);
+      if (session.vault_envelope?.wrapped_dek_pw && session.vault_envelope.vault_salt) {
+        const dek = await unwrapDekWithPassword(
+          session.vault_envelope.wrapped_dek_pw,
+          password,
+          session.vault_envelope.vault_salt
+        );
+        onAuthenticated(session, remember, dek);
+        return;
+      }
+      // Legacy pre-E2EE account upgrade: generate 256-bit vaultDEK + 128-bit Recovery Key once
+      const bundle = await createClientVaultBundle(password);
+      const initRes = await api.initVaultEnvelope(session.token, {
+        vault_salt: bundle.vaultSalt,
+        wrapped_dek_pw: bundle.wrappedDekPw,
+        wrapped_dek_recovery: bundle.wrappedDekRecovery,
+        vault_ciphertext: '',
+      });
+      const upgradedSession: SessionInfo = {
+        ...session,
+        vault_envelope: initRes.vault_envelope,
+      };
+      setPendingRecoveryKey(bundle.recoveryKey);
+      setPendingAuthAfterRecovery({ session: upgradedSession, remember, dek: bundle.vaultDek });
+      setShowRecoveryModal(true);
     } catch (err) {
       if (err instanceof ApiHttpError) {
         if (err.code === 'unverified') {
@@ -131,7 +177,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         }
         setError(err.message);
       } else {
-        setError('Could not sign in. Please try again.');
+        setError(err instanceof Error ? err.message : 'Could not sign in. Please try again.');
       }
     } finally {
       setLoading(false);
@@ -171,14 +217,25 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
     setLoading(true);
     try {
+      const bundle = await createClientVaultBundle(password);
       const res = await api.signup(
         username.trim(),
         email.trim(),
         password,
         true,
         accountRole,
-        vendorProfile
+        vendorProfile,
+        {
+          vault_salt: bundle.vaultSalt,
+          wrapped_dek_pw: bundle.wrappedDekPw,
+          wrapped_dek_recovery: bundle.wrappedDekRecovery,
+          vault_ciphertext: '',
+        }
       );
+      setPendingVaultDek(bundle.vaultDek);
+      setPendingRecoveryKey(bundle.recoveryKey);
+      setPendingAuthAfterRecovery(null);
+      setShowRecoveryModal(true);
       setMaskedEmail(res.email);
       setCode('');
       setMode('verify');
@@ -225,7 +282,29 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     setLoading(true);
     try {
       const session = await api.verifyEmail(username.trim(), password, code.trim(), remember);
-      onAuthenticated(session, remember);
+      let dek = pendingVaultDek;
+      if (!dek && session.vault_envelope?.wrapped_dek_pw && session.vault_envelope.vault_salt) {
+        dek = await unwrapDekWithPassword(
+          session.vault_envelope.wrapped_dek_pw,
+          password,
+          session.vault_envelope.vault_salt
+        );
+      } else if (!dek) {
+        const bundle = await createClientVaultBundle(password);
+        const initRes = await api.initVaultEnvelope(session.token, {
+          vault_salt: bundle.vaultSalt,
+          wrapped_dek_pw: bundle.wrappedDekPw,
+          wrapped_dek_recovery: bundle.wrappedDekRecovery,
+          vault_ciphertext: '',
+        });
+        session.vault_envelope = initRes.vault_envelope;
+        setPendingRecoveryKey(bundle.recoveryKey);
+        setPendingAuthAfterRecovery({ session, remember, dek: bundle.vaultDek });
+        setShowRecoveryModal(true);
+        return;
+      }
+      setPendingVaultDek(null);
+      onAuthenticated(session, remember, dek);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Verification failed');
     } finally {
@@ -268,6 +347,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       setCode('');
       setPassword('');
       setPassword2('');
+      setRecoveryKeyInput('');
+      setResetEnvelope(null);
       setMode('forgot_confirm');
       applyCooldown(res.cooldown);
       setInfo(`Reset code sent to ${res.email}. It expires in 15 minutes.`);
@@ -294,13 +375,62 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     }
     setLoading(true);
     try {
-      const res = await api.confirmPasswordReset(resetIdentifier.trim(), code.trim(), password);
+      let envData = resetEnvelope;
+      if (!envData) {
+        if (code.trim().length < 6) {
+          setError('Enter the 6-digit reset code from your email');
+          setLoading(false);
+          return;
+        }
+        const fetched = await api.fetchPasswordResetEnvelope(resetIdentifier.trim(), code.trim());
+        envData = {
+          resetToken: fetched.reset_token,
+          vaultSalt: fetched.vault_salt,
+          wrappedDekRecovery: fetched.wrapped_dek_recovery,
+        };
+        setResetEnvelope(envData);
+      }
+
+      let newWrappedDekPw: string | undefined;
+      if (envData.wrappedDekRecovery && envData.vaultSalt) {
+        if (!recoveryKeyInput.trim()) {
+          setError(
+            'Code verified. Enter your 26-character Recovery Key to re-wrap your encrypted vault key without losing data.'
+          );
+          setLoading(false);
+          return;
+        }
+        let dek: Uint8Array;
+        try {
+          dek = unwrapDekWithRecovery(
+            envData.wrappedDekRecovery,
+            recoveryKeyInput.trim(),
+            envData.vaultSalt
+          );
+        } catch {
+          setError('Recovery Key could not decrypt your vault key. Check every character group and try again.');
+          setLoading(false);
+          return;
+        }
+        try {
+          newWrappedDekPw = await wrapDekWithPassword(dek, password, envData.vaultSalt);
+        } finally {
+          dek.fill(0);
+        }
+      }
+
+      const res = await api.confirmPasswordReset(resetIdentifier.trim(), '', password, {
+        resetToken: envData.resetToken,
+        wrappedDekPw: newWrappedDekPw,
+      });
       setUsername(res.username);
       setPassword('');
       setPassword2('');
       setCode('');
+      setRecoveryKeyInput('');
+      setResetEnvelope(null);
       setMode('login');
-      setInfo('Password updated. Sign in with your new password.');
+      setInfo('Password updated & encrypted vault key re-wrapped. Sign in with your new password.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not reset password');
     } finally {
@@ -903,20 +1033,40 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
           {mode === 'forgot_confirm' && (
             <form onSubmit={handleForgotConfirm} className="space-y-4">
+              {!resetEnvelope ? (
+                <div>
+                  <label className="block text-xs font-semibold text-white/90 mb-1.5">
+                    6-digit reset code
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    value={code}
+                    onChange={(e) => setCode(e.target.value.replace(/\D+/g, '').slice(0, 6))}
+                    className={`${glassInput} text-center font-mono text-lg tracking-widest`}
+                    placeholder="000000"
+                  />
+                </div>
+              ) : (
+                <div className="rounded-xl border border-lime-300/35 bg-lime-300/10 px-3.5 py-2.5 text-xs text-lime-200 font-medium">
+                  Email code verified. Enter your Recovery Key below to re-wrap your encrypted vault key.
+                </div>
+              )}
+
               <div>
                 <label className="block text-xs font-semibold text-white/90 mb-1.5">
-                  6-digit reset code
+                  Recovery Key (required to keep encrypted vault data)
                 </label>
                 <input
                   type="text"
-                  inputMode="numeric"
-                  maxLength={6}
-                  value={code}
-                  onChange={(e) => setCode(e.target.value.replace(/\D+/g, '').slice(0, 6))}
-                  className={`${glassInput} text-center font-mono text-lg tracking-widest`}
-                  placeholder="000000"
+                  value={recoveryKeyInput}
+                  onChange={(e) => setRecoveryKeyInput(e.target.value.toUpperCase())}
+                  className={`${glassInput} font-mono text-xs tracking-wider`}
+                  placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XX"
                 />
               </div>
+
               <div>
                 <label className="block text-xs font-semibold text-white/90 mb-1.5">
                   New password (min 8 characters)
@@ -947,7 +1097,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 style={primaryGradient}
                 className={primaryBtn}
               >
-                {loading ? 'Resetting password...' : 'Reset password'}
+                {loading ? 'Re-wrapping & resetting password...' : 'Reset password & keep encrypted vault'}
               </button>
               <div className="flex items-center justify-between pt-1">
                 <button
@@ -1186,6 +1336,21 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           </div>
         </div>
       )}
+
+      <RecoveryKeyModal
+        open={showRecoveryModal}
+        username={username.trim() || pendingAuthAfterRecovery?.session.username || 'Account'}
+        recoveryKey={pendingRecoveryKey}
+        onConfirmSaved={() => {
+          setShowRecoveryModal(false);
+          setPendingRecoveryKey('');
+          if (pendingAuthAfterRecovery) {
+            const { session: nextSess, remember: nextRem, dek } = pendingAuthAfterRecovery;
+            setPendingAuthAfterRecovery(null);
+            onAuthenticated(nextSess, nextRem, dek);
+          }
+        }}
+      />
     </div>
   );
 };

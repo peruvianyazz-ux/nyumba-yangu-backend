@@ -28,8 +28,17 @@ import { PlannerView } from './components/PlannerView.tsx';
 import { PurchasesView, type PurchasePrefill } from './components/PurchasesView.tsx';
 import { SummaryView } from './components/SummaryView.tsx';
 import { SupportChatModal } from './components/SupportChatModal.tsx';
+import { VaultUnlockModal } from './components/VaultUnlockModal.tsx';
 import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall.ts';
 import { ApiHttpError, api } from './lib/api.ts';
+import {
+  clearDecryptedFileCacheForUser,
+  decryptVaultState,
+  encryptVaultState,
+  sha256PlaintextHex,
+  unwrapDekWithPassword,
+  wrapDekWithPassword,
+} from './lib/crypto.ts';
 import {
   clearAccountCache,
   emptyAccountCache,
@@ -39,6 +48,7 @@ import {
 } from './lib/localCache.ts';
 import {
   APP_VERSION,
+  applyChanges,
   defaultPolicies,
   diffChanges,
   finishSync,
@@ -46,6 +56,8 @@ import {
   isNewerVersion,
   resolveConflict,
   resolveLiveDownloadUrl,
+  stripStaticProducts,
+  withStaticProducts,
 } from './shared/syncCore.ts';
 import type {
   ChatMessage,
@@ -61,7 +73,7 @@ type PortalKind = 'consumer' | 'vendor';
 
 const POLL_INTERVAL_MS = 600_000; // 10-minute background data sync
 const CHAT_MARK_POLL_MS = 60_000; // 60-second lightweight unread check
-const EDIT_DEBOUNCE_MS = 3_000; // 3-second post-edit sync debounce
+const EDIT_DEBOUNCE_MS = 10_000; // 10-second write coalescing debounce for Cloudflare D1 free tier
 
 function makeId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -112,6 +124,11 @@ export default function App() {
   const [events, setEvents] = useState<LocalEvent[]>([]);
   const [toast, setToast] = useState<{ text: string; tone: 'ok' | 'err' } | null>(null);
 
+  // Strictly in-memory Vault Data Encryption Key (never persisted in localStorage)
+  const [vaultDek, setVaultDek] = useState<Uint8Array | null>(null);
+  const [vaultVersion, setVaultVersion] = useState<number>(1);
+  const [showVaultUnlock, setShowVaultUnlock] = useState(false);
+
   const isOnline = useOnlineStatus();
   const { isInstallable, isInstalled, install } = usePWAInstall();
 
@@ -119,8 +136,24 @@ export default function App() {
   cacheRef.current = cache;
   const sessionRef = useRef(session);
   sessionRef.current = session;
+  const vaultDekRef = useRef<Uint8Array | null>(vaultDek);
+  vaultDekRef.current = vaultDek;
+  const vaultVersionRef = useRef<number>(vaultVersion);
+  vaultVersionRef.current = vaultVersion;
+  const lastPushedVaultHashRef = useRef<string>('');
   const syncTimerRef = useRef<number | null>(null);
   const syncingRef = useRef(false);
+
+  const lockAndWipeDek = useCallback(() => {
+    if (vaultDekRef.current) {
+      vaultDekRef.current.fill(0);
+    }
+    vaultDekRef.current = null;
+    setVaultDek(null);
+    setVaultVersion(1);
+    lastPushedVaultHashRef.current = '';
+    setShowVaultUnlock(false);
+  }, []);
 
   const notify = useCallback((text: string, tone: 'ok' | 'err' = 'ok') => {
     setToast({ text, tone });
@@ -208,7 +241,7 @@ export default function App() {
     []
   );
 
-  // Sync household delta with backend
+  // Sync household data via Zero-Knowledge E2EE vault (with SHA-256 coalescing) or legacy delta fallback
   const syncNow = useCallback(
     async (silent = false) => {
       const s = sessionRef.current;
@@ -217,6 +250,105 @@ export default function App() {
       setSyncing(true);
       try {
         const snapshot = cacheRef.current;
+        const dek = vaultDekRef.current;
+
+        if (s.vault_envelope && dek) {
+          // 1. Pull latest encrypted vault metadata/ciphertext from D1/KV (zero server crypto)
+          const remote = await api.pullVault(s.token);
+          let workingLocal = snapshot.local;
+          let baseVersion = remote.exists ? remote.version : 1;
+
+          if (remote.exists && remote.vault_ciphertext) {
+            const shouldPullRemote =
+              !lastPushedVaultHashRef.current || remote.version > vaultVersionRef.current;
+            if (shouldPullRemote) {
+              const remoteCompact = await decryptVaultState<Partial<HouseholdData>>(
+                s.uid,
+                remote.version,
+                dek,
+                remote.vault_ciphertext
+              );
+              const remoteHydrated = withStaticProducts(remoteCompact);
+              const localDelta = diffChanges(snapshot.base, snapshot.local);
+              if (localDelta.length > 0 && lastPushedVaultHashRef.current) {
+                workingLocal = applyChanges(remoteHydrated, localDelta).data;
+              } else {
+                workingLocal = remoteHydrated;
+              }
+              const remoteHash = sha256PlaintextHex(stripStaticProducts(remoteHydrated));
+              lastPushedVaultHashRef.current = remoteHash;
+              vaultVersionRef.current = remote.version;
+              setVaultVersion(remote.version);
+              updateCache((cur) => ({
+                ...cur,
+                base: remoteHydrated,
+                local: workingLocal,
+                lastSynced: new Date().toISOString(),
+              }));
+            }
+          }
+
+          // 2. Client-side SHA-256 coalescing: skip D1 write if plaintext state is unchanged
+          const compactToPush = stripStaticProducts(workingLocal);
+          const nextHash = sha256PlaintextHex(compactToPush);
+          const hasRemoteCiphertext = Boolean(remote.exists && remote.vault_ciphertext);
+
+          if (!hasRemoteCiphertext || nextHash !== lastPushedVaultHashRef.current) {
+            const targetVersion = !hasRemoteCiphertext ? 1 : baseVersion + 1;
+            const ciphertext = await encryptVaultState(s.uid, targetVersion, dek, compactToPush);
+            let pushRes = await api.pushVault(s.token, ciphertext, baseVersion);
+
+            if (pushRes.conflict) {
+              const latestHydrated = pushRes.vault_ciphertext
+                ? withStaticProducts(
+                    await decryptVaultState<Partial<HouseholdData>>(
+                      s.uid,
+                      pushRes.version,
+                      dek,
+                      pushRes.vault_ciphertext
+                    )
+                  )
+                : workingLocal;
+              const localChanges = diffChanges(snapshot.base, workingLocal);
+              const mergedLocal = applyChanges(latestHydrated, localChanges).data;
+              const mergedCompact = stripStaticProducts(mergedLocal);
+              const retryVersion = pushRes.version + 1;
+              const retryCipher = await encryptVaultState(s.uid, retryVersion, dek, mergedCompact);
+              pushRes = await api.pushVault(s.token, retryCipher, pushRes.version);
+              if (!pushRes.conflict) {
+                workingLocal = mergedLocal;
+                lastPushedVaultHashRef.current = sha256PlaintextHex(mergedCompact);
+              }
+            } else {
+              lastPushedVaultHashRef.current = nextHash;
+            }
+
+            if (!pushRes.conflict) {
+              vaultVersionRef.current = pushRes.version;
+              setVaultVersion(pushRes.version);
+              updateCache((cur) => ({
+                ...cur,
+                base: workingLocal,
+                local: workingLocal,
+                lastSynced: new Date().toISOString(),
+              }));
+            }
+          }
+
+          // Lightweight policy check only (0 plaintext household records sent)
+          const polRes = await api.sync(s.token, [], snapshot.rev, snapshot.policies.updated || '');
+          if (polRes.policies) {
+            setPolicies(polRes.policies);
+            updateCache((cur) => ({ ...cur, policies: polRes.policies || cur.policies }));
+          }
+          return;
+        }
+
+        // Legacy fallback when vault isn't unlocked yet or account hasn't initialized an E2EE envelope
+        if (s.vault_envelope && !dek) {
+          return;
+        }
+
         const sentLocal = snapshot.local;
         const changes = diffChanges(snapshot.base, sentLocal);
         const res = await api.sync(
@@ -266,6 +398,7 @@ export default function App() {
         }
       } catch (err) {
         if (err instanceof ApiHttpError && err.status === 401) {
+          lockAndWipeDek();
           setSession(null);
           notify('Session expired. Please sign in again.', 'err');
         } else if (!silent) {
@@ -279,7 +412,7 @@ export default function App() {
         setSyncing(false);
       }
     },
-    [notify, updateCache]
+    [lockAndWipeDek, notify, updateCache]
   );
 
   // Refresh community market prices, ads & public vendor prices
@@ -434,6 +567,9 @@ export default function App() {
           setCache(loaded);
           setSession(sess);
           setActiveThreadId(sess.uid);
+          if (sess.vault_envelope) {
+            setShowVaultUnlock(true);
+          }
         }
       } finally {
         if (active) setBooting(false);
@@ -500,12 +636,21 @@ export default function App() {
     [syncNow, updateCache]
   );
 
-  const handleAuthenticated = useCallback((sess: SessionInfo) => {
+  const handleAuthenticated = useCallback((sess: SessionInfo, _remember?: boolean, dek?: Uint8Array | null) => {
     const loaded = loadAccountCache(sess.uid);
     setCache(loaded);
     setSession(sess);
     setActiveThreadId(sess.uid);
     setActiveTab('calendar');
+    lastPushedVaultHashRef.current = '';
+    if (dek) {
+      vaultDekRef.current = dek;
+      setVaultDek(dek);
+      setVaultVersion(sess.vault_envelope?.version || 1);
+      setShowVaultUnlock(false);
+    } else if (sess.vault_envelope) {
+      setShowVaultUnlock(true);
+    }
     if (sess.role === 'vendor' && isBusinessPath(window.location.pathname)) {
       setPortal('vendor');
     }
@@ -1369,18 +1514,49 @@ export default function App() {
           );
         }}
         onChangePassword={async (curr, next) => {
-          const res = await api.changePassword(session.token, curr, next);
-          setSession((cur) => (cur ? { ...cur, token: res.token } : cur));
+          let nextWrappedDekPw: string | undefined;
+          if (session.vault_envelope?.vault_salt && session.vault_envelope?.wrapped_dek_pw) {
+            const activeDek =
+              vaultDekRef.current ||
+              (await unwrapDekWithPassword(
+                session.vault_envelope.wrapped_dek_pw,
+                curr,
+                session.vault_envelope.vault_salt
+              ));
+            nextWrappedDekPw = await wrapDekWithPassword(
+              activeDek,
+              next,
+              session.vault_envelope.vault_salt
+            );
+          }
+          const res = await api.changePassword(session.token, curr, next, nextWrappedDekPw);
+          setSession((cur) =>
+            cur
+              ? {
+                  ...cur,
+                  token: res.token,
+                  vault_envelope:
+                    cur.vault_envelope && nextWrappedDekPw
+                      ? { ...cur.vault_envelope, wrapped_dek_pw: nextWrappedDekPw }
+                      : cur.vault_envelope,
+                }
+              : cur
+          );
         }}
         onDeleteAccount={async (password) => {
           await api.deleteAccount(session.token, password);
+          await clearDecryptedFileCacheForUser(session.uid).catch(() => undefined);
           clearAccountCache(session.uid);
+          lockAndWipeDek();
           setSession(null);
           setAccountModal({ open: false, tab: 'account' });
           notify('Account and cloud data permanently deleted');
         }}
         onSignOut={async () => {
+          const uid = session.uid;
           await api.signOut(session.token).catch(() => null);
+          await clearDecryptedFileCacheForUser(uid).catch(() => undefined);
+          lockAndWipeDek();
           setSession(null);
           setAccountModal({ open: false, tab: 'account' });
         }}
@@ -1396,7 +1572,34 @@ export default function App() {
             refreshMarket(true);
           }, 150);
         }}
+        vaultDek={vaultDek}
+        vaultVersion={vaultVersion}
+        onRequestUnlockVault={() => {
+          setAccountModal((s) => ({ ...s, open: false }));
+          setShowVaultUnlock(true);
+        }}
       />
+
+      {session.vault_envelope && (
+        <VaultUnlockModal
+          open={showVaultUnlock && !vaultDek}
+          username={session.username}
+          envelope={session.vault_envelope}
+          onUnlocked={(dek) => {
+            vaultDekRef.current = dek;
+            setVaultDek(dek);
+            setShowVaultUnlock(false);
+            window.setTimeout(() => syncNow(true), 50);
+          }}
+          onSignOut={async () => {
+            const uid = session.uid;
+            await api.signOut(session.token).catch(() => null);
+            await clearDecryptedFileCacheForUser(uid).catch(() => undefined);
+            lockAndWipeDek();
+            setSession(null);
+          }}
+        />
+      )}
 
       {/* Toast Notification */}
       {toast && (

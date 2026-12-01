@@ -4,6 +4,7 @@ import type {
   CatalogSearchResponse,
   ChatMessage,
   ChatThreadSummary,
+  EncryptedFileMeta,
   HouseholdData,
   LocalEvent,
   MarketPriceEntry,
@@ -26,6 +27,7 @@ import type {
   VendorSku,
   VendorStaffMember,
   VendorStaffRole,
+  VaultEnvelope,
 } from '../shared/types.ts';
 import { decodeZ, encodeZ } from './compress.ts';
 import { stripStaticProducts, withStaticProducts } from '../shared/syncCore.ts';
@@ -185,7 +187,13 @@ export const api = {
     password: string,
     acceptedTerms: boolean,
     role: 'consumer' | 'vendor' = 'consumer',
-    vendorProfile?: VendorProfile | null
+    vendorProfile?: VendorProfile | null,
+    vaultEnvelope?: {
+      vault_salt: string;
+      wrapped_dek_pw: string;
+      wrapped_dek_recovery: string;
+      vault_ciphertext?: string;
+    } | null
   ) =>
     requestJson<{ pending: boolean; email: string; cooldown?: number }>('POST', '/api/signup', {
       username,
@@ -194,6 +202,7 @@ export const api = {
       accepted_terms: acceptedTerms,
       role,
       vendor_profile: vendorProfile || undefined,
+      vault_envelope: vaultEnvelope || undefined,
     }),
 
   setEmail: (username: string, password: string, email: string) =>
@@ -228,20 +237,45 @@ export const api = {
       { identifier }
     ),
 
-  confirmPasswordReset: (identifier: string, code: string, newPassword: string) =>
+  fetchPasswordResetEnvelope: (identifier: string, code: string) =>
+    requestJson<{
+      ok: boolean;
+      reset_token: string;
+      username: string;
+      vault_salt: string | null;
+      wrapped_dek_recovery: string | null;
+    }>('POST', '/api/forgot-password/envelope', {
+      identifier,
+      code,
+    }),
+
+  confirmPasswordReset: (
+    identifier: string,
+    code: string,
+    newPassword: string,
+    opts?: { resetToken?: string; wrappedDekPw?: string }
+  ) =>
     requestJson<{ ok: boolean; username: string }>('POST', '/api/forgot-password/confirm', {
       identifier,
       code,
       new_password: newPassword,
+      ...(opts?.resetToken ? { reset_token: opts.resetToken } : {}),
+      ...(opts?.wrappedDekPw ? { wrapped_dek_pw: opts.wrappedDekPw } : {}),
     }),
 
-  changePassword: async (token: string | null, currentPassword: string, newPassword: string) => {
+  changePassword: async (
+    token: string | null,
+    currentPassword: string,
+    newPassword: string,
+    wrappedDekPw?: string
+  ) => {
     const res = await requestJson<{ ok: boolean; token: string }>(
       'POST',
       '/api/change-password',
       {
         current_password: currentPassword,
         new_password: newPassword,
+        ...(wrappedDekPw ? { wrapped_dek_pw: wrappedDekPw } : {}),
         web_cookie: !isNativeShell(),
       },
       token
@@ -249,6 +283,136 @@ export const api = {
     if (res.token) setStoredToken(res.token);
     return res;
   },
+
+  initVaultEnvelope: (
+    token: string | null,
+    payload: {
+      vault_salt: string;
+      wrapped_dek_pw: string;
+      wrapped_dek_recovery: string;
+      vault_ciphertext: string;
+    }
+  ) =>
+    requestJson<{ ok: boolean; vault_envelope: VaultEnvelope }>(
+      'POST',
+      '/api/vault/envelope',
+      payload,
+      token
+    ),
+
+  pullVault: (token: string | null) =>
+    requestJson<{
+      exists: boolean;
+      vault_salt: string | null;
+      wrapped_dek_pw: string | null;
+      vault_ciphertext: string;
+      version: number;
+      updated_at: number;
+    }>('POST', '/api/vault/pull', {}, token),
+
+  pushVault: async (
+    token: string | null,
+    vaultCiphertext: string,
+    expectedVersion: number
+  ): Promise<
+    | { conflict: false; version: number; updated_at: number }
+    | { conflict: true; vault_ciphertext: string; version: number; updated_at: number }
+  > => {
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'maze-web',
+    };
+    const effectiveToken = token || getStoredToken();
+    if (effectiveToken) headers.Authorization = `Bearer ${effectiveToken}`;
+    const response = await fetch(resolveApiUrl('/api/vault/push'), {
+      method: 'POST',
+      headers,
+      credentials: 'include',
+      body: JSON.stringify({
+        vault_ciphertext: vaultCiphertext,
+        expected_version: expectedVersion,
+      }),
+    });
+    const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+    if (response.status === 409 && data.code === 'vault_conflict') {
+      return {
+        conflict: true,
+        vault_ciphertext: String(data.vault_ciphertext || ''),
+        version: Number(data.version || 1),
+        updated_at: Number(data.updated_at || 0),
+      };
+    }
+    if (!response.ok) {
+      throw new ApiHttpError(
+        response.status,
+        String(data.error || 'Could not sync encrypted vault'),
+        typeof data.code === 'string' ? data.code : undefined
+      );
+    }
+    return {
+      conflict: false,
+      version: Number(data.version || expectedVersion + 1),
+      updated_at: Number(data.updated_at || 0),
+    };
+  },
+
+  listEncryptedFiles: (token: string | null) =>
+    requestJson<{ files: EncryptedFileMeta[] }>('GET', '/api/vault/files', undefined, token),
+
+  uploadEncryptedFile: async (
+    token: string | null,
+    fileId: string,
+    mimeType: string,
+    encryptedBytes: Uint8Array
+  ): Promise<{ ok: boolean; file: EncryptedFileMeta }> => {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/octet-stream',
+      'X-File-Mime': mimeType,
+      'X-Requested-With': 'maze-web',
+    };
+    const effectiveToken = token || getStoredToken();
+    if (effectiveToken) headers.Authorization = `Bearer ${effectiveToken}`;
+    const bodyCopy = new Uint8Array(encryptedBytes.byteLength);
+    bodyCopy.set(encryptedBytes);
+    const resp = await fetch(resolveApiUrl(`/api/vault/files/${encodeURIComponent(fileId)}`), {
+      method: 'PUT',
+      headers,
+      credentials: 'include',
+      body: bodyCopy,
+    });
+    const data = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!resp.ok) {
+      throw new ApiHttpError(resp.status, String(data.error || 'Upload failed'));
+    }
+    return data as { ok: boolean; file: EncryptedFileMeta };
+  },
+
+  downloadEncryptedFile: async (token: string | null, fileId: string): Promise<Uint8Array> => {
+    const headers: Record<string, string> = {
+      'X-Requested-With': 'maze-web',
+    };
+    const effectiveToken = token || getStoredToken();
+    if (effectiveToken) headers.Authorization = `Bearer ${effectiveToken}`;
+    const resp = await fetch(resolveApiUrl(`/api/vault/files/${encodeURIComponent(fileId)}`), {
+      method: 'GET',
+      headers,
+      credentials: 'include',
+    });
+    if (!resp.ok) {
+      const errData = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
+      throw new ApiHttpError(resp.status, String(errData.error || 'Could not download attachment'));
+    }
+    return new Uint8Array(await resp.arrayBuffer());
+  },
+
+  deleteEncryptedFile: (token: string | null, fileId: string) =>
+    requestJson<{ ok: boolean }>(
+      'DELETE',
+      `/api/vault/files/${encodeURIComponent(fileId)}`,
+      undefined,
+      token
+    ),
 
   renameUsername: (token: string | null, newUsername: string) =>
     requestJson<{ username: string }>('POST', '/api/username', { new_username: newUsername }, token),

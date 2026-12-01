@@ -54,6 +54,9 @@ import type {
   VendorSale,
   VendorSku,
   VendorStaffMember,
+  VaultEnvelope,
+  EncryptedVaultRecord,
+  EncryptedFileMeta,
 } from '../src/shared/types.ts';
 import { mailerMode, sendPasswordResetCode, sendVerificationCode } from './mailer.ts';
 
@@ -64,6 +67,10 @@ export const REV_KEY_PREFIX = `${KEY_PREFIX}hh:rev:`;
 export const RATE_KEY_PREFIX = `${KEY_PREFIX}hh:rl:`;
 export const CODE_KEY_PREFIX = `${KEY_PREFIX}hh:code:`;
 export const RESET_KEY_PREFIX = `${KEY_PREFIX}hh:reset:`;
+export const RESET_PROOF_PREFIX = `${KEY_PREFIX}hh:resetproof:`;
+export const VAULT_KEY_PREFIX = `${KEY_PREFIX}hh:vault:`;
+export const VAULT_FILE_META_PREFIX = `${KEY_PREFIX}hh:vaultfiles:`;
+export const VAULT_BLOB_PREFIX = `${KEY_PREFIX}hh:vaultblob:`;
 export const MSG_KEY_PREFIX = `${KEY_PREFIX}hh:msg:`;
 export const PEER_THREADS_PREFIX = `${KEY_PREFIX}hh:peerlist:`;
 export const MARK_KEY = `${KEY_PREFIX}hh:msgmark`;
@@ -78,6 +85,8 @@ export const VENDOR_LISTINGS_KEY = `${KEY_PREFIX}vendor:listings`;
 export const VENDOR_REV_KEY = `${KEY_PREFIX}vendor:rev`;
 export const POS_KEY_HASH_PREFIX = `${KEY_PREFIX}vendor:poskey:`;
 export const POLICIES_KEY = `${KEY_PREFIX}app:policies`;
+export const MAX_ENCRYPTED_BLOB_WIRE_BYTES = 2 * 1024 * 1024 + 4096;
+const FILE_ID_RE = /^[A-Za-z0-9_-]{12,64}$/;
 
 export const PBKDF2_ITERATIONS = 200_000;
 export const MIN_PASSWORD_LEN = 8;
@@ -572,9 +581,12 @@ export function makePeerThreadId(uidA: string, uidB: string): string {
 
 export class HouseholdStore {
   kv: KvClient;
+  vaultFilesDir: string;
 
-  constructor(kv: KvClient) {
+  constructor(kv: KvClient, vaultFilesDir?: string) {
     this.kv = kv;
+    const baseDir = process.env.HOUSEHOLD_DATA_DIR || path.join(process.cwd(), '.maze-local-kv');
+    this.vaultFilesDir = path.resolve(vaultFilesDir || path.join(baseDir, 'vault_files'));
   }
 
   static create(): HouseholdStore {
@@ -583,7 +595,7 @@ export class HouseholdStore {
       throw new StorageError('Storage is not connected. Add Upstash Redis to this project, then redeploy.');
     }
     const baseDir = process.env.HOUSEHOLD_DATA_DIR || path.join(process.cwd(), '.maze-local-kv');
-    return new HouseholdStore(remote || new LocalKvClient(baseDir));
+    return new HouseholdStore(remote || new LocalKvClient(baseDir), path.join(baseDir, 'vault_files'));
   }
 
   private withAuthDefaults(rawDoc: Partial<AuthDocument> | null): AuthDocument {
@@ -821,7 +833,34 @@ export class HouseholdStore {
     });
   }
 
-  private sessionReply(user: StoredUserRecord, token: string) {
+  private async readRawVault(uid: string): Promise<{ raw: string | null; doc: EncryptedVaultRecord | null }> {
+    const raw = await this.kv.get(VAULT_KEY_PREFIX + uid);
+    if (!raw) return { raw: null, doc: null };
+    try {
+      const parsed = JSON.parse(raw) as EncryptedVaultRecord;
+      if (!parsed || typeof parsed.vault_salt !== 'string' || typeof parsed.wrapped_dek_pw !== 'string') {
+        return { raw, doc: null };
+      }
+      return { raw, doc: parsed };
+    } catch {
+      return { raw, doc: null };
+    }
+  }
+
+  async vaultEnvelopeForUid(uid: string): Promise<VaultEnvelope | null> {
+    const { doc } = await this.readRawVault(uid);
+    if (!doc) return null;
+    return {
+      vault_salt: doc.vault_salt,
+      wrapped_dek_pw: doc.wrapped_dek_pw,
+      has_recovery: Boolean(doc.wrapped_dek_recovery),
+      version: doc.version || 1,
+      updated_at: doc.updated_at || 0,
+    };
+  }
+
+  async sessionReply(user: StoredUserRecord, token: string) {
+    const vault_envelope = await this.vaultEnvelopeForUid(user.uid);
     return {
       token,
       username: user.username,
@@ -831,6 +870,7 @@ export class HouseholdStore {
       email: user.email,
       msg_visible: Boolean(user.msg_visible),
       vendor_profile: user.vendor_profile || null,
+      vault_envelope,
     };
   }
 
@@ -928,12 +968,41 @@ export class HouseholdStore {
     await this.kv.delete(triesKey);
   }
 
+  private sanitizeVaultInit(raw: unknown): {
+    vault_salt: string;
+    wrapped_dek_pw: string;
+    wrapped_dek_recovery: string;
+    vault_ciphertext: string;
+  } | null {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const rec = raw as Record<string, unknown>;
+    const vault_salt = typeof rec.vault_salt === 'string' ? rec.vault_salt.trim() : '';
+    const wrapped_dek_pw = typeof rec.wrapped_dek_pw === 'string' ? rec.wrapped_dek_pw.trim() : '';
+    const wrapped_dek_recovery =
+      typeof rec.wrapped_dek_recovery === 'string' ? rec.wrapped_dek_recovery.trim() : '';
+    const vault_ciphertext =
+      typeof rec.vault_ciphertext === 'string' ? rec.vault_ciphertext.trim() : '';
+    if (
+      vault_salt.length < 16 ||
+      vault_salt.length > 128 ||
+      wrapped_dek_pw.length < 32 ||
+      wrapped_dek_pw.length > 512 ||
+      wrapped_dek_recovery.length < 32 ||
+      wrapped_dek_recovery.length > 512 ||
+      vault_ciphertext.length > 8_000_000
+    ) {
+      throw new ApiError(400, 'Invalid encrypted vault envelope');
+    }
+    return { vault_salt, wrapped_dek_pw, wrapped_dek_recovery, vault_ciphertext };
+  }
+
   async startSignup(
     usernameRaw: string,
     emailRaw: string,
     password: string,
     role: 'consumer' | 'vendor' = 'consumer',
-    vendorProfileRaw?: unknown
+    vendorProfileRaw?: unknown,
+    vaultEnvelopeRaw?: unknown
   ) {
     if (mailerMode() === 'off') {
       throw new ApiError(503, 'Email sending is not set up on this server yet.', 'mail_off');
@@ -945,6 +1014,7 @@ export class HouseholdStore {
     if ((password || '').length < MIN_PASSWORD_LEN) {
       throw new ApiError(400, `Password must be at least ${MIN_PASSWORD_LEN} characters`);
     }
+    const vaultInit = vaultEnvelopeRaw ? this.sanitizeVaultInit(vaultEnvelopeRaw) : null;
     const email = normalizeEmail(emailRaw);
     const chosenRole = role === 'vendor' ? 'vendor' : 'consumer';
     const vendorProfile = vendorProfileRaw
@@ -952,9 +1022,18 @@ export class HouseholdStore {
       : null;
     const nowSec = Math.floor(Date.now() / 1000);
 
+    const expiredUids: string[] = [];
     const createdUser = await this.mutateAuth((doc) => {
       const cutoff = nowSec - PENDING_SECONDS;
-      doc.users = doc.users.filter((u) => !(u.pending && (u.created_ts || 0) < cutoff));
+      const nextUsers: StoredUserRecord[] = [];
+      for (const u of doc.users) {
+        if (u.pending && (u.created_ts || 0) < cutoff) {
+          expiredUids.push(u.uid);
+        } else {
+          nextUsers.push(u);
+        }
+      }
+      doc.users = nextUsers;
 
       if (this.findUser(doc, username)) {
         throw new ApiError(400, 'That username is already taken');
@@ -985,6 +1064,26 @@ export class HouseholdStore {
       doc.users.push(newUser);
       return { changed: true, result: newUser };
     });
+
+    if (expiredUids.length > 0) {
+      await Promise.all(
+        expiredUids.map((oldUid) => this.kv.delete(VAULT_KEY_PREFIX + oldUid).catch(() => undefined))
+      );
+    }
+
+    if (vaultInit) {
+      const record: EncryptedVaultRecord = {
+        user_id: createdUser.uid,
+        vault_salt: vaultInit.vault_salt,
+        wrapped_dek_pw: vaultInit.wrapped_dek_pw,
+        wrapped_dek_recovery: vaultInit.wrapped_dek_recovery,
+        vault_ciphertext: vaultInit.vault_ciphertext,
+        version: 1,
+        updated_at: nowSec,
+      };
+      // Store opaque vault JSON directly — zero server compression/decompression
+      await this.kv.saveIfUnchanged(VAULT_KEY_PREFIX + createdUser.uid, '', JSON.stringify(record));
+    }
 
     await this.issueCode(createdUser.uid, createdUser.username, email, 'verify');
     return { pending: true, email: maskEmail(email), cooldown: RESEND_COOLDOWN };
@@ -1065,7 +1164,32 @@ export class HouseholdStore {
     return { sent: true, username: user.username, email: maskEmail(user.email), cooldown: RESEND_COOLDOWN };
   }
 
-  async confirmPasswordReset(identifierRaw: string, codeRaw: string, newPassword: string) {
+  async issuePasswordResetEnvelope(identifierRaw: string, codeRaw: string) {
+    const { doc } = await this.loadAuth();
+    const user = this.findUserByIdentifier(doc, String(identifierRaw || '').trim());
+    if (!user || user.pending || !user.email_verified || !user.email) {
+      throw new ApiError(400, 'Account or verified email not found');
+    }
+    await this.verifyOtp(user.uid, user.email, codeRaw, 'reset');
+    const resetToken = crypto.randomBytes(24).toString('base64url');
+    const tokenHash = crypto.createHash('sha256').update(resetToken, 'utf8').digest('hex');
+    await this.kv.setEx(RESET_PROOF_PREFIX + user.uid, tokenHash, 600);
+    const { doc: vault } = await this.readRawVault(user.uid);
+    return {
+      ok: true,
+      reset_token: resetToken,
+      username: user.username,
+      vault_salt: vault?.vault_salt || null,
+      wrapped_dek_recovery: vault?.wrapped_dek_recovery || null,
+    };
+  }
+
+  async confirmPasswordReset(
+    identifierRaw: string,
+    codeRaw: string,
+    newPassword: string,
+    opts?: { resetToken?: string; wrappedDekPw?: string }
+  ) {
     if ((newPassword || '').length < MIN_PASSWORD_LEN) {
       throw new ApiError(400, `Password must be at least ${MIN_PASSWORD_LEN} characters`);
     }
@@ -1074,7 +1198,40 @@ export class HouseholdStore {
     if (!user || user.pending || !user.email_verified || !user.email) {
       throw new ApiError(400, 'Account or verified email not found');
     }
-    await this.verifyOtp(user.uid, user.email, codeRaw, 'reset');
+
+    const resetToken = typeof opts?.resetToken === 'string' ? opts.resetToken.trim() : '';
+    if (resetToken) {
+      const expectedHash = await this.kv.get(RESET_PROOF_PREFIX + user.uid);
+      const actualHash = crypto.createHash('sha256').update(resetToken, 'utf8').digest('hex');
+      if (!expectedHash || !timingSafeHexEqual(expectedHash, actualHash)) {
+        throw new ApiError(400, 'Reset session expired. Request a new 6-digit reset code.');
+      }
+      await this.kv.delete(RESET_PROOF_PREFIX + user.uid);
+    } else {
+      await this.verifyOtp(user.uid, user.email, codeRaw, 'reset');
+    }
+
+    const nextWrappedPw =
+      typeof opts?.wrappedDekPw === 'string' ? opts.wrappedDekPw.trim() : '';
+    if (nextWrappedPw) {
+      if (nextWrappedPw.length < 32 || nextWrappedPw.length > 512) {
+        throw new ApiError(400, 'Invalid wrapped vault key');
+      }
+      const { raw: vaultRaw, doc: vault } = await this.readRawVault(user.uid);
+      if (vault) {
+        const updatedVault: EncryptedVaultRecord = {
+          ...vault,
+          wrapped_dek_pw: nextWrappedPw,
+          updated_at: Math.floor(Date.now() / 1000),
+        };
+        await this.kv.saveIfUnchanged(
+          VAULT_KEY_PREFIX + user.uid,
+          fingerprint(vaultRaw),
+          JSON.stringify(updatedVault)
+        );
+      }
+    }
+
     await this.mutateAuth((d) => {
       const target = this.findUser(d, user.username);
       if (!target) throw new ApiError(404, 'Account not found');
@@ -1092,7 +1249,8 @@ export class HouseholdStore {
     user: StoredUserRecord,
     currentPassword: string,
     newPassword: string,
-    deviceLabel = 'Web Browser'
+    deviceLabel = 'Web Browser',
+    nextWrappedDekPwRaw?: string
   ): Promise<string> {
     const { user: verified } = await this.verifyCredentials(user.username, currentPassword, true);
     if (!verified) {
@@ -1101,6 +1259,26 @@ export class HouseholdStore {
     if ((newPassword || '').length < MIN_PASSWORD_LEN) {
       throw new ApiError(400, `Password must be at least ${MIN_PASSWORD_LEN} characters`);
     }
+    const nextWrappedPw = typeof nextWrappedDekPwRaw === 'string' ? nextWrappedDekPwRaw.trim() : '';
+    if (nextWrappedPw) {
+      if (nextWrappedPw.length < 32 || nextWrappedPw.length > 512) {
+        throw new ApiError(400, 'Invalid wrapped vault key');
+      }
+      const { raw: vaultRaw, doc: vault } = await this.readRawVault(verified.uid);
+      if (vault) {
+        const updatedVault: EncryptedVaultRecord = {
+          ...vault,
+          wrapped_dek_pw: nextWrappedPw,
+          updated_at: Math.floor(Date.now() / 1000),
+        };
+        await this.kv.saveIfUnchanged(
+          VAULT_KEY_PREFIX + verified.uid,
+          fingerprint(vaultRaw),
+          JSON.stringify(updatedVault)
+        );
+      }
+    }
+
     await this.mutateAuth((doc) => {
       const target = this.findUser(doc, verified.username);
       if (!target) throw new ApiError(404, 'Account not found');
@@ -1226,9 +1404,16 @@ export class HouseholdStore {
     } catch {
       // ignore non-critical cleanup failure
     }
+    const files = await this.listEncryptedFiles(uid).catch(() => []);
+    for (const f of files) {
+      await this.deleteEncryptedFile(uid, f.file_id).catch(() => undefined);
+    }
     const keys = [
       DATA_KEY_PREFIX + uid,
       REV_KEY_PREFIX + uid,
+      VAULT_KEY_PREFIX + uid,
+      VAULT_FILE_META_PREFIX + uid,
+      RESET_PROOF_PREFIX + uid,
       MSG_KEY_PREFIX + uid,
       PEER_THREADS_PREFIX + uid,
       MARK_PREFIX + uid,
@@ -1243,6 +1428,211 @@ export class HouseholdStore {
       `${RESET_KEY_PREFIX}${uid}:sends`,
     ];
     await Promise.all(keys.map((k) => this.kv.delete(k).catch(() => undefined)));
+  }
+
+  // ---------- Zero-Knowledge E2EE Vaults & Encrypted Binary Blobs (Zero Server Crypto) ----------
+  async initializeVaultEnvelope(uid: string, rawPayload: unknown) {
+    const init = this.sanitizeVaultInit(rawPayload);
+    if (!init) throw new ApiError(400, 'Missing encrypted vault envelope');
+    const { raw, doc } = await this.readRawVault(uid);
+    if (doc && doc.wrapped_dek_pw) {
+      throw new ApiError(409, 'Encrypted vault already initialized');
+    }
+    const nowSec = Math.floor(Date.now() / 1000);
+    const record: EncryptedVaultRecord = {
+      user_id: uid,
+      vault_salt: init.vault_salt,
+      wrapped_dek_pw: init.wrapped_dek_pw,
+      wrapped_dek_recovery: init.wrapped_dek_recovery,
+      vault_ciphertext: init.vault_ciphertext,
+      version: 1,
+      updated_at: nowSec,
+    };
+    await this.kv.saveIfUnchanged(VAULT_KEY_PREFIX + uid, fingerprint(raw), JSON.stringify(record));
+    return {
+      ok: true,
+      vault_envelope: {
+        vault_salt: record.vault_salt,
+        wrapped_dek_pw: record.wrapped_dek_pw,
+        has_recovery: true,
+        version: record.version,
+        updated_at: record.updated_at,
+      } satisfies VaultEnvelope,
+    };
+  }
+
+  async pullEncryptedVault(uid: string) {
+    const { doc } = await this.readRawVault(uid);
+    if (!doc) {
+      return {
+        exists: false,
+        vault_salt: null,
+        wrapped_dek_pw: null,
+        vault_ciphertext: '',
+        version: 0,
+        updated_at: 0,
+      };
+    }
+    return {
+      exists: true,
+      vault_salt: doc.vault_salt,
+      wrapped_dek_pw: doc.wrapped_dek_pw,
+      vault_ciphertext: doc.vault_ciphertext,
+      version: doc.version,
+      updated_at: doc.updated_at,
+    };
+  }
+
+  async pushEncryptedVault(uid: string, vaultCiphertextRaw: string, expectedVersion: number) {
+    const vaultCiphertext = String(vaultCiphertextRaw || '').trim();
+    if (!vaultCiphertext || vaultCiphertext.length > 8_000_000) {
+      throw new ApiError(400, 'Invalid encrypted vault ciphertext');
+    }
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const { raw, doc } = await this.readRawVault(uid);
+      if (!doc) {
+        throw new ApiError(404, 'Encrypted vault envelope not initialized');
+      }
+      const isInitialEmptyPush = !doc.vault_ciphertext && (expectedVersion === 0 || expectedVersion === 1);
+      if (!isInitialEmptyPush && doc.version !== expectedVersion) {
+        return {
+          conflict: true as const,
+          vault_ciphertext: doc.vault_ciphertext,
+          version: doc.version,
+          updated_at: doc.updated_at,
+        };
+      }
+      const nextVersion = isInitialEmptyPush ? 1 : doc.version + 1;
+      const nowSec = Math.floor(Date.now() / 1000);
+      const nextDoc: EncryptedVaultRecord = {
+        ...doc,
+        vault_ciphertext: vaultCiphertext,
+        version: nextVersion,
+        updated_at: nowSec,
+      };
+      try {
+        await this.kv.saveIfUnchanged(
+          VAULT_KEY_PREFIX + uid,
+          fingerprint(raw),
+          JSON.stringify(nextDoc)
+        );
+        return {
+          conflict: false as const,
+          version: nextVersion,
+          updated_at: nowSec,
+        };
+      } catch (err) {
+        if (err instanceof ConflictError && attempt < 2) continue;
+        throw err;
+      }
+    }
+    throw new ApiError(409, 'Vault updated on another device');
+  }
+
+  private resolveSafeVaultFilePath(uid: string, fileId: string): string {
+    if (!FILE_ID_RE.test(uid) && !/^[a-f0-9]{10,32}$/i.test(uid)) {
+      throw new ApiError(400, 'Invalid account identifier');
+    }
+    if (!FILE_ID_RE.test(fileId)) {
+      throw new ApiError(400, 'Invalid file identifier');
+    }
+    const baseDir = path.resolve(this.vaultFilesDir, uid);
+    const targetPath = path.resolve(baseDir, `${fileId}.enc`);
+    if (!targetPath.startsWith(baseDir + path.sep)) {
+      throw new ApiError(400, 'Invalid file path');
+    }
+    return targetPath;
+  }
+
+  async listEncryptedFiles(uid: string): Promise<EncryptedFileMeta[]> {
+    const raw = await this.kv.get(VAULT_FILE_META_PREFIX + uid);
+    if (!raw) return [];
+    try {
+      const parsed = JSON.parse(raw) as EncryptedFileMeta[];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  async putEncryptedFile(uid: string, fileId: string, mimeType: string, bytes: Buffer): Promise<EncryptedFileMeta> {
+    if (!FILE_ID_RE.test(fileId)) {
+      throw new ApiError(400, 'Invalid encrypted file ID');
+    }
+    if (!Buffer.isBuffer(bytes) || bytes.byteLength < 40 || bytes.byteLength > MAX_ENCRYPTED_BLOB_WIRE_BYTES) {
+      throw new ApiError(413, 'Encrypted file must be between 40 bytes and 2 MB');
+    }
+    const cleanMime = String(mimeType || 'application/octet-stream').trim().slice(0, 80);
+    const meta: EncryptedFileMeta = {
+      file_id: fileId,
+      size_bytes: bytes.byteLength,
+      mime_type: cleanMime,
+      created_at: Math.floor(Date.now() / 1000),
+    };
+
+    if (this.kv.isRemote) {
+      await this.kv.saveIfUnchanged(
+        `${VAULT_BLOB_PREFIX}${uid}:${fileId}`,
+        fingerprint(await this.kv.get(`${VAULT_BLOB_PREFIX}${uid}:${fileId}`)),
+        bytes.toString('base64')
+      );
+    } else {
+      const target = this.resolveSafeVaultFilePath(uid, fileId);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      const tmp = `${target}.tmp`;
+      fs.writeFileSync(tmp, bytes);
+      fs.renameSync(tmp, target);
+    }
+
+    const rawList = await this.kv.get(VAULT_FILE_META_PREFIX + uid);
+    const list = await this.listEncryptedFiles(uid);
+    const nextList = [meta, ...list.filter((f) => f.file_id !== fileId)].slice(0, 200);
+    await this.kv.saveIfUnchanged(
+      VAULT_FILE_META_PREFIX + uid,
+      fingerprint(rawList),
+      JSON.stringify(nextList)
+    );
+    return meta;
+  }
+
+  async getEncryptedFile(uid: string, fileId: string): Promise<Buffer> {
+    if (!FILE_ID_RE.test(fileId)) {
+      throw new ApiError(400, 'Invalid encrypted file ID');
+    }
+    if (this.kv.isRemote) {
+      const b64 = await this.kv.get(`${VAULT_BLOB_PREFIX}${uid}:${fileId}`);
+      if (!b64) throw new ApiError(404, 'Encrypted attachment not found');
+      return Buffer.from(b64, 'base64');
+    }
+    const target = this.resolveSafeVaultFilePath(uid, fileId);
+    if (!fs.existsSync(target)) {
+      throw new ApiError(404, 'Encrypted attachment not found');
+    }
+    return fs.readFileSync(target);
+  }
+
+  async deleteEncryptedFile(uid: string, fileId: string): Promise<void> {
+    if (!FILE_ID_RE.test(fileId)) {
+      throw new ApiError(400, 'Invalid encrypted file ID');
+    }
+    if (this.kv.isRemote) {
+      await this.kv.delete(`${VAULT_BLOB_PREFIX}${uid}:${fileId}`).catch(() => undefined);
+    } else {
+      const target = this.resolveSafeVaultFilePath(uid, fileId);
+      try {
+        fs.unlinkSync(target);
+      } catch {
+        // ignore missing blob
+      }
+    }
+    const rawList = await this.kv.get(VAULT_FILE_META_PREFIX + uid);
+    if (rawList) {
+      const list = await this.listEncryptedFiles(uid);
+      const nextList = list.filter((f) => f.file_id !== fileId);
+      await this.kv
+        .saveIfUnchanged(VAULT_FILE_META_PREFIX + uid, fingerprint(rawList), JSON.stringify(nextList))
+        .catch(() => undefined);
+    }
   }
 
   // ---------- Household Data & Sync ----------

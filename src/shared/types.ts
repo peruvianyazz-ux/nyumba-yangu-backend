@@ -538,6 +538,32 @@ export interface AdminAccountSummary {
   created: string;
 }
 
+export interface VaultEnvelope {
+  vault_salt: string;
+  wrapped_dek_pw: string;
+  wrapped_dek_recovery?: string;
+  has_recovery?: boolean;
+  version: number;
+  updated_at: number;
+}
+
+export interface EncryptedVaultRecord {
+  user_id: string;
+  vault_salt: string;
+  wrapped_dek_pw: string;
+  wrapped_dek_recovery: string;
+  vault_ciphertext: string;
+  version: number;
+  updated_at: number;
+}
+
+export interface EncryptedFileMeta {
+  file_id: string;
+  size_bytes: number;
+  mime_type: string;
+  created_at: number;
+}
+
 export interface SessionInfo {
   token: string;
   username: string;
@@ -547,6 +573,7 @@ export interface SessionInfo {
   email?: string | null;
   msg_visible: boolean;
   vendor_profile?: VendorProfile | null;
+  vault_envelope?: VaultEnvelope | null;
 }
 
 export interface StatementRow {
