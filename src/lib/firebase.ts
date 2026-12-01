@@ -100,19 +100,77 @@ export interface FirebaseSignInResult {
   provider: 'google' | 'phone';
 }
 
+function extractFirebaseAuthCode(err: unknown): string {
+  if (err && typeof err === 'object' && 'code' in err && typeof (err as { code?: unknown }).code === 'string') {
+    return (err as { code: string }).code;
+  }
+  const msg = err instanceof Error ? err.message : String(err || '');
+  const match = msg.match(/\((auth\/[a-z0-9-]+)\)/i);
+  return match ? match[1].toLowerCase() : '';
+}
+
+function formatFirebaseAuthError(err: unknown, context: 'google' | 'phone'): Error {
+  const code = extractFirebaseAuthCode(err);
+  const host =
+    typeof window !== 'undefined' && window.location?.hostname
+      ? window.location.hostname
+      : 'this domain';
+
+  switch (code) {
+    case 'auth/unauthorized-domain':
+      return new Error(
+        `Domain "${host}" is not authorized yet. Add "${host}" in Firebase Console -> Authentication -> Settings -> Authorized domains.`
+      );
+    case 'auth/operation-not-allowed':
+      return new Error(
+        context === 'phone'
+          ? 'Phone SMS sign-in is disabled in Firebase Console. Open Authentication -> Sign-in method -> Add new provider -> Phone and enable it.'
+          : 'Google sign-in is disabled in Firebase Console. Open Authentication -> Sign-in method and enable Google.'
+      );
+    case 'auth/billing-not-enabled':
+      return new Error(
+        'Firebase Phone SMS requires upgrading the Firebase project to Blaze (free SMS tier included) or adding test phone numbers in Firebase Console -> Authentication -> Sign-in method -> Phone.'
+      );
+    case 'auth/popup-blocked':
+      return new Error('Sign-in popup was blocked by your browser. Allow popups for this site and try again.');
+    case 'auth/popup-closed-by-user':
+    case 'auth/cancelled-popup-request':
+      return new Error('Google sign-in was cancelled before completion.');
+    case 'auth/captcha-check-failed':
+    case 'auth/app-not-authorized':
+      return new Error(
+        `Phone reCAPTCHA verification failed for "${host}". Refresh the page and confirm "${host}" is listed in Firebase Authorized domains.`
+      );
+    case 'auth/invalid-verification-code':
+      return new Error('Incorrect 6-digit SMS verification code. Check the SMS and try again.');
+    case 'auth/code-expired':
+      return new Error('This SMS verification code expired. Request a new 6-digit code.');
+    case 'auth/too-many-requests':
+      return new Error('Too many attempts right now. Wait a few minutes before requesting another code.');
+    case 'auth/invalid-phone-number':
+      return new Error('Enter a valid phone number with country code (e.g. +254712345678 or 0712345678).');
+    default:
+      return err instanceof Error ? err : new Error('Authentication failed. Please try again.');
+  }
+}
+
 export async function signInWithGooglePopup(): Promise<FirebaseSignInResult> {
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
-  const cred = await signInWithPopup(auth, provider);
-  const idToken = await cred.user.getIdToken();
-  return {
-    idToken,
-    uid: cred.user.uid,
-    email: cred.user.email,
-    phoneNumber: cred.user.phoneNumber,
-    displayName: cred.user.displayName,
-    provider: 'google',
-  };
+  try {
+    const cred = await signInWithPopup(auth, provider);
+    const idToken = await cred.user.getIdToken();
+    return {
+      idToken,
+      uid: cred.user.uid,
+      email: cred.user.email,
+      phoneNumber: cred.user.phoneNumber,
+      displayName: cred.user.displayName,
+      provider: 'google',
+    };
+  } catch (err) {
+    throw formatFirebaseAuthError(err, 'google');
+  }
 }
 
 let activeRecaptchaVerifier: RecaptchaVerifier | null = null;
@@ -147,7 +205,12 @@ export async function startPhoneSignIn(
   activeRecaptchaVerifier = new RecaptchaVerifier(auth, containerId, {
     size: 'invisible',
   });
-  return signInWithPhoneNumber(auth, normalized, activeRecaptchaVerifier);
+  try {
+    return await signInWithPhoneNumber(auth, normalized, activeRecaptchaVerifier);
+  } catch (err) {
+    clearPhoneRecaptcha();
+    throw formatFirebaseAuthError(err, 'phone');
+  }
 }
 
 export async function confirmPhoneOtp(
@@ -158,17 +221,21 @@ export async function confirmPhoneOtp(
   if (!/^\d{6}$/.test(cleanCode)) {
     throw new Error('Enter the 6-digit SMS verification code');
   }
-  const cred = await confirmation.confirm(cleanCode);
-  const idToken = await cred.user.getIdToken();
-  clearPhoneRecaptcha();
-  return {
-    idToken,
-    uid: cred.user.uid,
-    email: cred.user.email,
-    phoneNumber: cred.user.phoneNumber,
-    displayName: cred.user.displayName,
-    provider: 'phone',
-  };
+  try {
+    const cred = await confirmation.confirm(cleanCode);
+    const idToken = await cred.user.getIdToken();
+    clearPhoneRecaptcha();
+    return {
+      idToken,
+      uid: cred.user.uid,
+      email: cred.user.email,
+      phoneNumber: cred.user.phoneNumber,
+      displayName: cred.user.displayName,
+      provider: 'phone',
+    };
+  } catch (err) {
+    throw formatFirebaseAuthError(err, 'phone');
+  }
 }
 
 export async function syncFirebaseUserDoc(params: {
