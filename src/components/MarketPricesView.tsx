@@ -58,9 +58,11 @@ import {
   useExtraKenyanCatalog,
   type MarketplaceDepartment,
 } from '../lib/extraCatalog.ts';
+import { getBusinessVertical } from '../shared/businessVerticals.ts';
 import { getProductVisual } from '../lib/productVisuals.ts';
 import { BarcodeComparisonSheet } from './BarcodeComparisonSheet.tsx';
 import { BarcodeScannerModal } from './BarcodeScannerModal.tsx';
+import { CategoryPickerButton } from './CategoryPickerButton.tsx';
 import { EventsSection } from './EventsSection.tsx';
 import { ProductSearchPicker } from './ProductSearchPicker.tsx';
 import { ProductThumbnail } from './ProductThumbnail.tsx';
@@ -699,48 +701,65 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Editorial Fresh Market Hero Banner */}
-      <div className="relative rounded-3xl overflow-hidden border border-slate-200 bg-white shadow-xs min-h-[164px] flex items-center">
-        <img
-          src={heroFreshMarket}
-          alt="Fresh Kenyan household groceries and produce basket"
-          className="absolute inset-0 w-full h-full object-cover object-right"
-        />
-        <div className="absolute inset-0 bg-gradient-to-r from-white via-white/95 sm:via-white/90 to-white/20" />
-        <div className="relative z-10 p-5 sm:p-7 max-w-xl space-y-2.5">
-          <p className="text-xs font-bold uppercase tracking-wider text-[#1F5FCF]">
-            Live Kenyan Market Intelligence
-          </p>
-          <h2 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight leading-snug">
-            Compare neighborhood store shelves &amp; crowd-verified prices.
-          </h2>
-          <p className="text-xs sm:text-sm text-slate-600 tabular-nums">
-            {prices.length} community price listings &amp; {vendorListings.length} verified vendor SKUs updated in real time.
-          </p>
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            <button
-              type="button"
-              onClick={() => setSubTab('vendors')}
-              className="px-4 py-2 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-semibold shadow-xs min-h-[40px] transition-colors"
-            >
-              Browse Vendor Shelves
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubTab('share')}
-              className="px-4 py-2 rounded-xl border border-slate-300 bg-white/95 hover:bg-slate-50 text-slate-800 text-xs font-semibold min-h-[40px] transition-colors"
-            >
-              Share a Price
-            </button>
+      {/* Editorial Fresh Market Hero Banner (adapts image cleanly when a department is focused) */}
+      {(() => {
+        const activeDeptCfg = department !== 'All' ? getBusinessVertical(department) : null;
+        return (
+          <div className="relative rounded-3xl overflow-hidden border border-slate-200 bg-white shadow-xs min-h-[164px] flex items-center">
+            <img
+              src={activeDeptCfg ? activeDeptCfg.heroImage : heroFreshMarket}
+              alt={
+                activeDeptCfg
+                  ? activeDeptCfg.heroAlt
+                  : 'Fresh Kenyan household groceries and produce basket'
+              }
+              className="absolute inset-0 w-full h-full object-cover object-right transition-opacity duration-300"
+              referrerPolicy="no-referrer"
+            />
+            <div className="absolute inset-0 bg-gradient-to-r from-white via-white/95 sm:via-white/90 to-white/25" />
+            <div className="relative z-10 p-5 sm:p-7 max-w-xl space-y-2.5">
+              <p
+                className="text-xs font-bold uppercase tracking-wider"
+                style={{ color: activeDeptCfg ? activeDeptCfg.theme.primaryHex : '#1F5FCF' }}
+              >
+                {activeDeptCfg
+                  ? `${activeDeptCfg.shortLabel} · Kenyan Market Directory`
+                  : 'Live Kenyan Market Intelligence'}
+              </p>
+              <h2 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight leading-snug">
+                {activeDeptCfg
+                  ? activeDeptCfg.heroHeadline
+                  : 'Compare neighborhood store shelves & crowd-verified prices.'}
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-600 tabular-nums">
+                {prices.length} community price listings &amp; {vendorListings.length} verified vendor SKUs updated in real time.
+              </p>
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setSubTab('vendors')}
+                  className="px-4 py-2 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-semibold shadow-xs min-h-[40px] transition-colors"
+                >
+                  Browse Vendor Shelves
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSubTab('share')}
+                  className="px-4 py-2 rounded-xl border border-slate-300 bg-white/95 hover:bg-slate-50 text-slate-800 text-xs font-semibold min-h-[40px] transition-colors"
+                >
+                  Share a Price
+                </button>
+              </div>
+            </div>
           </div>
-        </div>
-      </div>
+        );
+      })()}
 
       {/* Translucent Frosted-Glass Community Marketplace layered over warm ambient gradient */}
-      <div className="relative rounded-3xl overflow-hidden shadow-[0_14px_42px_rgba(15,23,42,0.08)]">
+      <div className="relative rounded-3xl shadow-[0_14px_42px_rgba(15,23,42,0.08)]">
         <div
           aria-hidden="true"
-          className="absolute inset-0 pointer-events-none select-none"
+          className="absolute inset-0 rounded-3xl overflow-hidden pointer-events-none select-none"
           style={{
             background:
               'radial-gradient(circle at 12% 14%, rgba(251, 191, 36, 0.24), transparent 52%), radial-gradient(circle at 88% 82%, rgba(16, 185, 129, 0.2), transparent 52%), linear-gradient(135deg, rgba(255, 247, 237, 0.78) 0%, rgba(240, 249, 255, 0.78) 100%)',
@@ -814,41 +833,52 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
             </div>
           </div>
 
-          {/* Horizontally Scrollable Glass Pill Department Filters (Market & Vendors) */}
+          {/* Compact Category Selector Button + Horizontally Scrollable Glass Pill Filters (Market & Vendors) */}
           {(subTab === 'market' || subTab === 'vendors') && (
-            <div className="mt-4 flex items-center gap-2 overflow-x-auto pb-1.5 no-scrollbar">
-              {MARKETPLACE_DEPARTMENTS.map((dept) => {
-                const active = department === dept.id;
-                const countLabel =
-                  dept.id === 'All'
-                    ? `${Math.max(1075, departmentCounts.All).toLocaleString()}+`
-                    : departmentCounts[dept.id].toLocaleString();
-                return (
-                  <button
-                    key={dept.id}
-                    type="button"
-                    onClick={() => {
-                      setDepartment(dept.id);
-                      setPage(1);
-                    }}
-                    style={
-                      active
-                        ? { background: 'linear-gradient(135deg, #0284c7 0%, #2563eb 100%)' }
-                        : undefined
-                    }
-                    className={`px-[18px] py-2 rounded-full border text-xs font-semibold whitespace-nowrap shrink-0 transition-all duration-150 ${
-                      active
-                        ? 'border-transparent text-white shadow-[0_4px_12px_rgba(37,99,235,0.28)]'
-                        : 'bg-white/78 backdrop-blur-md border-white/80 text-slate-700 hover:bg-white hover:-translate-y-px shadow-xs'
-                    }`}
-                  >
-                    {dept.label}{' '}
-                    <span className={active ? 'text-blue-100' : 'text-slate-500'}>
-                      ({countLabel})
-                    </span>
-                  </button>
-                );
-              })}
+            <div className="mt-4 flex items-center gap-2">
+              <CategoryPickerButton
+                department={department}
+                departmentCounts={departmentCounts}
+                accentTone={subTab === 'vendors' ? 'emerald' : 'blue'}
+                onSelect={(nextDept) => {
+                  setDepartment(nextDept);
+                  setPage(1);
+                }}
+              />
+              <div className="flex-1 min-w-0 flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+                {MARKETPLACE_DEPARTMENTS.map((dept) => {
+                  const active = department === dept.id;
+                  const countLabel =
+                    dept.id === 'All'
+                      ? `${Math.max(1075, departmentCounts.All).toLocaleString()}+`
+                      : departmentCounts[dept.id].toLocaleString();
+                  return (
+                    <button
+                      key={dept.id}
+                      type="button"
+                      onClick={() => {
+                        setDepartment(dept.id);
+                        setPage(1);
+                      }}
+                      style={
+                        active
+                          ? { background: 'linear-gradient(135deg, #0284c7 0%, #2563eb 100%)' }
+                          : undefined
+                      }
+                      className={`px-[18px] py-2 rounded-full border text-xs font-semibold whitespace-nowrap shrink-0 transition-all duration-150 ${
+                        active
+                          ? 'border-transparent text-white shadow-[0_4px_12px_rgba(37,99,235,0.28)]'
+                          : 'bg-white/78 backdrop-blur-md border-white/80 text-slate-700 hover:bg-white hover:-translate-y-px shadow-xs'
+                      }`}
+                    >
+                      {dept.label}{' '}
+                      <span className={active ? 'text-blue-100' : 'text-slate-500'}>
+                        ({countLabel})
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
 

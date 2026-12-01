@@ -82,7 +82,15 @@ import type {
   VendorSku,
   VendorStaffMember,
 } from '../shared/types.ts';
+import {
+  buildVerticalUnitOptions,
+  getBusinessVertical,
+  normalizeBusinessVerticalId,
+  type BusinessVerticalConfig,
+  type BusinessVerticalId,
+} from '../shared/businessVerticals.ts';
 import { BarcodeScannerModal } from './BarcodeScannerModal.tsx';
+import { BusinessTypeSelectorGrid } from './BusinessTypeSelectorGrid.tsx';
 import {
   EditRestockModal,
   EditSaleModal,
@@ -94,7 +102,6 @@ import {
 import { ProductThumbnail } from './ProductThumbnail.tsx';
 import { SponsoredAdBanner } from './SponsoredAdBanner.tsx';
 import { SummaryView } from './SummaryView.tsx';
-import heroBusinessStore from '../assets/images/hero_business_store_1796047340431.jpg';
 import { VISUAL_BANNERS } from '../lib/visualAssets.ts';
 
 type BizTab = 'purchases' | 'inventory' | 'sales' | 'market' | 'summary' | 'more';
@@ -181,15 +188,15 @@ function toSkuDraft(s: VendorSku): SkuDraftRow {
   };
 }
 
-function emptyRestockRow(): RestockDraftRow {
+function emptyRestockRow(vertical?: BusinessVerticalConfig): RestockDraftRow {
   return {
     localId: makeLocalId(),
     sku_id: '',
     item_name: '',
     brand: '',
     supplier: '',
-    category: 'Pantry & Kitchen',
-    unit: 'unit(s)',
+    category: vertical ? vertical.id : 'Pantry & Kitchen',
+    unit: vertical ? vertical.fields.defaultUnit : 'unit(s)',
     qty: '10',
     unit_cost: '',
     sell_price: '',
@@ -424,6 +431,17 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     };
   }, []);
 
+  const activeVerticalId = useMemo<BusinessVerticalId>(
+    () => normalizeBusinessVerticalId(profile.business_type),
+    [profile.business_type]
+  );
+  const vertical = useMemo(() => getBusinessVertical(activeVerticalId), [activeVerticalId]);
+  const [showRowBarcodes, setShowRowBarcodes] = useState(vertical.fields.showBarcode);
+
+  useEffect(() => {
+    setShowRowBarcodes(vertical.fields.showBarcode);
+  }, [vertical.fields.showBarcode]);
+
   const handleSaveLocation = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!profile.county.trim() || !profile.town.trim() || !profile.exact_location.trim()) {
@@ -440,6 +458,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         contact_info: (profile.contact_info || '').trim(),
         ...(profile.icon ? { icon: profile.icon } : {}),
         ...(profile.stock_display_mode ? { stock_display_mode: profile.stock_display_mode } : {}),
+        business_type: activeVerticalId,
       };
       const res = await api.updateProfileSettings(session.token, {
         enable_vendor: true,
@@ -462,10 +481,62 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
   const stockDisplayMode: StockDisplayMode = profile.stock_display_mode || 'exact';
 
+  const handleSelectBusinessType = async (nextType: BusinessVerticalId) => {
+    const nextVertical = getBusinessVertical(nextType);
+    const nextProfile: VendorProfile = {
+      ...profile,
+      business_type: nextType,
+    };
+    setProfile(nextProfile);
+    setRestockRows((prev) =>
+      prev.map((r) =>
+        !r.sku_id && !r.item_name.trim()
+          ? { ...r, category: nextVertical.id, unit: nextVertical.fields.defaultUnit }
+          : r
+      )
+    );
+    setSkuDrafts((prev) =>
+      prev.map((d) =>
+        d.isNew && !d.name.trim()
+          ? { ...d, category: nextVertical.id, unit: nextVertical.fields.defaultUnit }
+          : d
+      )
+    );
+    onUpdateSessionProfile({ vendor_profile: nextProfile });
+
+    if (!locationComplete) {
+      onNotify(`Switched workspace to ${nextVertical.appTitle}`);
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const res = await api.updateProfileSettings(session.token, {
+        enable_vendor: true,
+        vendor_profile: nextProfile,
+      });
+      const persisted = res.vendor_profile || nextProfile;
+      setProfile(persisted);
+      onUpdateSessionProfile({
+        role: res.role,
+        vendor_profile: persisted,
+      });
+      onNotify(`Workspace switched to ${nextVertical.appTitle}`);
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : `Switched workspace locally to ${nextVertical.appTitle}`,
+        'err'
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleToggleStockDisplayMode = async (nextMode: StockDisplayMode) => {
     const nextProfile: VendorProfile = {
       ...profile,
       stock_display_mode: nextMode,
+      business_type: activeVerticalId,
     };
     setProfile(nextProfile);
     if (!locationComplete) {
@@ -502,17 +573,18 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
   // Bulk SKU Editor handlers
   const handleAddSkuRow = () => {
+    const codePrefix = vertical.fields.codePlaceholder.split('-')[0] || 'SKU';
     setSkuDrafts((prev) => [
       {
         id: `new_${makeLocalId()}`,
         isNew: true,
-        sku_code: `SKU-${String(prev.length + 1).padStart(3, '0')}`,
+        sku_code: `${codePrefix}-${String(prev.length + 1).padStart(3, '0')}`,
         barcode: '',
         name: '',
         brand: '',
         specs: '',
-        category: 'Shopping',
-        unit: 'unit(s)',
+        category: vertical.id,
+        unit: vertical.fields.defaultUnit,
         cost_price: '0',
         sell_price: '0',
         units_remaining: '0',
@@ -809,7 +881,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       setSkus(res.skus || []);
       setSkuDrafts((res.skus || []).map(toSkuDraft));
       setRestocks(res.restocks || []);
-      setRestockRows([emptyRestockRow()]);
+      setRestockRows([emptyRestockRow(vertical)]);
       await onRefreshVendorMarket();
       onNotify(`Logged ${cleaned.length} restock item(s) and incremented stock`);
     } catch (err) {
@@ -1921,10 +1993,13 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
             )}
             <div className="min-w-0">
               <span className="text-sm sm:text-base font-bold tracking-tight text-slate-900 whitespace-nowrap block leading-tight">
-                Maze® Business
+                {vertical.appTitle}
               </span>
-              <span className="hidden xl:block text-[11px] text-slate-500 leading-none truncate max-w-[160px]">
-                {profile.shop_name || (locationComplete ? `${profile.town}, ${profile.county}` : 'Vendor Portal')}
+              <span className="hidden xl:block text-[11px] text-slate-500 leading-none truncate max-w-[175px]">
+                {profile.shop_name ||
+                  (locationComplete
+                    ? `${profile.town}, ${profile.county}`
+                    : vertical.businessSubtitle)}
               </span>
             </div>
           </div>
@@ -1951,12 +2026,15 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       onClick={() => setTab(item.id)}
                       style={
                         active
-                          ? { background: 'linear-gradient(135deg, #16a34a 0%, #10b981 100%)' }
+                          ? {
+                              background: vertical.theme.gradientCss,
+                              boxShadow: vertical.theme.activeShadowCss,
+                            }
                           : undefined
                       }
                       className={`maze-nav-pill inline-flex items-center rounded-[13px] font-semibold transition-all duration-150 min-h-[36px] ${
                         active
-                          ? 'text-white shadow-[0_4px_14px_rgba(16,185,129,0.34)]'
+                          ? 'text-white'
                           : 'text-[#334155] hover:bg-white/90 hover:-translate-y-px hover:text-slate-950 hover:shadow-xs'
                       }`}
                     >
@@ -1994,7 +2072,12 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   onClick={() => setPinModalOpen(true)}
                   aria-label="Lock Counter to Cashier PIN"
                   title="Lock Counter to Cashier PIN"
-                  className="maze-action-pill inline-flex items-center rounded-full border border-emerald-300/70 bg-emerald-50/75 backdrop-blur-md font-semibold text-[#248F3B] hover:bg-emerald-100/85 hover:-translate-y-px min-h-[36px] transition-all shadow-xs"
+                  style={{
+                    background: vertical.theme.tintBgCss,
+                    borderColor: vertical.theme.tintBorderCss,
+                    color: vertical.theme.tintTextHex,
+                  }}
+                  className="maze-action-pill inline-flex items-center rounded-full border backdrop-blur-md font-semibold hover:opacity-90 hover:-translate-y-px min-h-[36px] transition-all shadow-xs"
                 >
                   <KeyRound className="w-3.5 h-3.5 shrink-0" />
                   <span className="hidden xl:inline">Till Lock</span>
@@ -2007,7 +2090,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   title="POS Webhook & CSV Sync"
                   className="hidden sm:inline-flex maze-action-pill items-center rounded-full border border-white/75 bg-white/72 backdrop-blur-md font-semibold text-slate-700 hover:bg-white/95 hover:-translate-y-px min-h-[36px] transition-all shadow-xs"
                 >
-                  <Database className="w-3.5 h-3.5 text-[#2EAB48] shrink-0" />
+                  <Database className="w-3.5 h-3.5 shrink-0" style={{ color: vertical.theme.primaryHex }} />
                   <span className="hidden 2xl:inline">POS Sync</span>
                 </button>
 
@@ -2018,7 +2101,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   title="Customer & Support Messages"
                   className="relative maze-action-pill inline-flex items-center rounded-full border border-white/75 bg-white/72 backdrop-blur-md font-semibold text-slate-700 hover:bg-white/95 hover:-translate-y-px min-h-[36px] transition-all shadow-xs"
                 >
-                  <MessageSquare className="w-4 h-4 text-[#2EAB48] shrink-0" />
+                  <MessageSquare className="w-4 h-4 shrink-0" style={{ color: vertical.theme.primaryHex }} />
                   <span className="hidden 2xl:inline">Messages</span>
                   {unreadChat && <span className="w-2 h-2 rounded-full bg-[#D92B2B] shrink-0" />}
                 </button>
@@ -2052,11 +2135,26 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         </div>
       </header>
 
-      {/* Location Bar */}
-      <div className="bg-[#ECF9F0]/90 border-b border-[#BCE6C6] px-4 py-2 text-xs text-slate-700">
+      {/* Location & Active Business Type Bar */}
+      <div
+        className="border-b px-4 py-2 text-xs text-slate-700 transition-colors"
+        style={{
+          background: vertical.theme.tintBgCss,
+          borderColor: vertical.theme.tintBorderCss,
+        }}
+      >
         <div className="maze-container flex flex-wrap items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-1.5">
-            <MapPin className="w-3.5 h-3.5 text-[#2EAB48]" />
+          <span className="inline-flex items-center gap-1.5 flex-wrap">
+            <MapPin className="w-3.5 h-3.5 shrink-0" style={{ color: vertical.theme.primaryHex }} />
+            <span
+              className="px-2 py-0.5 rounded-full text-[10px] font-bold border bg-white/80"
+              style={{
+                borderColor: vertical.theme.tintBorderCss,
+                color: vertical.theme.tintTextHex,
+              }}
+            >
+              {vertical.gridLabel}
+            </span>
             {locationComplete ? (
               <span>
                 <strong>{profile.shop_name || session.username}</strong> — {profile.exact_location},{' '}
@@ -2080,8 +2178,20 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
               </button>
               <button
                 type="button"
+                onClick={() => setTab('more')}
+                className="px-2.5 py-1.5 rounded-lg border bg-white/85 hover:bg-white font-semibold text-[11px] transition-colors"
+                style={{
+                  borderColor: vertical.theme.tintBorderCss,
+                  color: vertical.theme.tintTextHex,
+                }}
+              >
+                Switch Type
+              </button>
+              <button
+                type="button"
                 onClick={() => setEditingLocation((v) => !v)}
-                className="px-3 py-1.5 rounded-lg bg-[#2EAB48] hover:bg-[#248F3B] text-white font-semibold text-[11px] transition-colors"
+                style={{ background: vertical.theme.primaryHex }}
+                className="px-3 py-1.5 rounded-lg hover:opacity-90 text-white font-semibold text-[11px] transition-opacity"
               >
                 {editingLocation ? 'Close' : locationComplete ? 'Edit Shop Info' : 'Set Location Now'}
               </button>
@@ -2248,16 +2358,26 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           </div>
         ) : (
           <>
-            {/* Storefront & POS Showcase Hero (hidden in Cashier Lock Mode for fast till focus) */}
+            {/* Storefront & Category Showcase Hero (hidden in Cashier Lock Mode for fast till focus) */}
             {!isCashierLocked && (tab === 'inventory' || tab === 'purchases' || tab === 'sales') && (
-              <div className="relative overflow-hidden rounded-3xl border border-[#248F3B]/25 bg-[#0B2315] shadow-md shadow-[#2EAB48]/12">
+              <div
+                className="relative overflow-hidden rounded-3xl border shadow-md transition-colors"
+                style={{
+                  backgroundColor: vertical.theme.heroDarkHex,
+                  borderColor: vertical.theme.tintBorderCss,
+                  boxShadow: vertical.theme.activeShadowCss,
+                }}
+              >
                 <img
-                  src={VISUAL_BANNERS.posCounter}
-                  alt="Kenyan neighborhood minimart POS checkout counter and stocked grocery shelves"
-                  className="absolute inset-0 h-full w-full object-cover object-center opacity-80"
+                  src={activeVerticalId === 'Shopping' ? VISUAL_BANNERS.posCounter : vertical.heroImage}
+                  alt={vertical.heroAlt}
+                  className="absolute inset-0 h-full w-full object-cover object-center opacity-82"
                   referrerPolicy="no-referrer"
                 />
-                <div className="absolute inset-0 bg-gradient-to-r from-[#0B2315]/94 via-[#123822]/84 to-[#123822]/30" />
+                <div
+                  className="absolute inset-0"
+                  style={{ background: vertical.theme.heroOverlayGradient }}
+                />
                 <div className="relative z-10 p-4 sm:p-6 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
                   <div className="max-w-2xl flex items-center gap-3.5">
                     <StoreAvatar
@@ -2268,15 +2388,19 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       role="vendor"
                     />
                     <div className="min-w-0">
-                      <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-emerald-300">
-                        Merchant POS &amp; Shelf Command
+                      <p
+                        className="text-[11px] font-bold uppercase tracking-[0.16em]"
+                        style={{ color: vertical.theme.heroTaglineColorHex }}
+                      >
+                        {vertical.heroEyebrow}
                       </p>
                       <h2 className="mt-0.5 text-lg sm:text-2xl font-extrabold text-white tracking-tight truncate">
                         {profile.shop_name || session.username}
                         {profile.town ? ` · ${profile.town}` : ''}
                       </h2>
-                      <p className="mt-1 text-xs sm:text-sm text-emerald-100/90 tabular-nums">
-                        {bizSummary.sku_count} active SKUs · {bizSummary.low_stock_count} low-stock alerts · Retail stock value{' '}
+                      <p className="mt-1 text-xs sm:text-sm text-white/90 tabular-nums">
+                        {bizSummary.sku_count} active {vertical.fields.stockLabel.toLowerCase()} entries ·{' '}
+                        {bizSummary.low_stock_count} alerts · Valuation{' '}
                         {formatMoney(bizSummary.stock_valuation_retail)}
                       </p>
                     </div>
@@ -2286,21 +2410,37 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     <button
                       type="button"
                       onClick={() => setTab('sales')}
+                      style={
+                        tab === 'sales'
+                          ? { background: vertical.theme.primaryHex }
+                          : undefined
+                      }
                       className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold min-h-[38px] transition-colors ${
                         tab === 'sales'
-                          ? 'bg-[#2EAB48] text-white shadow-sm'
-                          : 'bg-white text-[#0B2315] hover:bg-emerald-50'
+                          ? 'text-white shadow-sm'
+                          : 'bg-white text-slate-900 hover:bg-slate-50'
                       }`}
                     >
-                      <ShoppingBag className="w-3.5 h-3.5 text-[#248F3B]" />
+                      <ShoppingBag
+                        className="w-3.5 h-3.5"
+                        style={{ color: tab === 'sales' ? '#ffffff' : vertical.theme.primaryHex }}
+                      />
                       Quick POS
                     </button>
                     <button
                       type="button"
                       onClick={() => setTab('purchases')}
+                      style={
+                        tab === 'purchases'
+                          ? {
+                              background: vertical.theme.primaryHex,
+                              borderColor: vertical.theme.primaryHex,
+                            }
+                          : undefined
+                      }
                       className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold min-h-[38px] border transition-colors ${
                         tab === 'purchases'
-                          ? 'bg-[#2EAB48] border-[#2EAB48] text-white'
+                          ? 'text-white'
                           : 'bg-white/15 border-white/25 text-white hover:bg-white/25 backdrop-blur-sm'
                       }`}
                     >
@@ -2327,10 +2467,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <h2 className="text-lg font-bold text-slate-900">
-                        Multi-Item Stock Purchase &amp; Auto-Price Logger
+                        {vertical.fields.restockHeading}
                       </h2>
                       <p className="text-xs text-slate-500">
-                        Log incoming stock for multiple goods at once, track supplier credit vs paid, and auto-update selling prices.
+                        {vertical.fields.restockSubheading}
                       </p>
                     </div>
                     <div className="flex items-center gap-2">
@@ -2439,7 +2579,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                               }
                               className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs min-h-[38px] disabled:bg-slate-100"
                             >
-                              {CATEGORIES.filter((c) => c !== 'All').map((c) => (
+                              {ALL_VENDOR_CATEGORIES.map((c) => (
                                 <option key={c} value={c}>
                                   {c}
                                 </option>
@@ -2554,7 +2694,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                       <button
                         type="button"
-                        onClick={() => setRestockRows((prev) => [...prev, emptyRestockRow()])}
+                        onClick={() => setRestockRows((prev) => [...prev, emptyRestockRow(vertical)])}
                         className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[40px]"
                       >
                         <Plus className="w-4 h-4" />
@@ -2568,7 +2708,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         <button
                           type="submit"
                           disabled={saving}
-                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white text-sm font-semibold min-h-[42px]"
+                          style={{ background: vertical.theme.primaryHex }}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl hover:opacity-90 text-white text-sm font-semibold min-h-[42px]"
                         >
                           <Check className="w-4 h-4" />
                           {saving ? 'Logging...' : 'Save Restock Batch'}
@@ -2751,12 +2892,23 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       Cost to restore 2× safety stock
                     </p>
                   </div>
-                  <div className="bg-gradient-to-br from-[#0B2315] via-[#123822] to-[#195331] text-white rounded-[22px] p-4 shadow-md shadow-[#2EAB48]/15">
-                    <p className="text-xs font-semibold text-emerald-200">Retail Valuation</p>
+                  <div
+                    className="text-white rounded-[22px] p-4 shadow-md"
+                    style={{
+                      background: `linear-gradient(135deg, ${vertical.theme.heroDarkHex} 0%, ${vertical.theme.primaryHoverHex} 100%)`,
+                      boxShadow: vertical.theme.activeShadowCss,
+                    }}
+                  >
+                    <p
+                      className="text-xs font-semibold"
+                      style={{ color: vertical.theme.heroTaglineColorHex }}
+                    >
+                      {vertical.gridLabel} Valuation
+                    </p>
                     <p className="text-xl font-bold text-white mt-0.5 tabular-nums">
                       {formatMoney(bizSummary.stock_valuation_retail)}
                     </p>
-                    <p className="text-[11px] text-emerald-200/85 mt-0.5">
+                    <p className="text-[11px] text-white/80 mt-0.5">
                       Cost value: {formatMoney(bizSummary.stock_valuation_cost)}
                     </p>
                   </div>
@@ -2767,15 +2919,27 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
                         <h2 className="text-lg font-bold text-slate-900">
-                          Fast Bulk SKU Editor &amp; Margin Intelligence
+                          {vertical.fields.inventoryHeading}
                         </h2>
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border border-[#BCE6C6] bg-[#ECF9F0]/90 text-[11px] font-semibold text-[#248F3B]">
-                          <span className="w-1.5 h-1.5 rounded-full bg-[#2EAB48]" />
-                          USB / Bluetooth Scanner Ready
+                        <span
+                          className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-semibold"
+                          style={{
+                            background: vertical.theme.tintBgCss,
+                            borderColor: vertical.theme.tintBorderCss,
+                            color: vertical.theme.tintTextHex,
+                          }}
+                        >
+                          <span
+                            className="w-1.5 h-1.5 rounded-full"
+                            style={{ background: vertical.theme.primaryHex }}
+                          />
+                          {vertical.fields.showBarcode
+                            ? 'USB / Bluetooth Scanner Ready'
+                            : `${vertical.shortLabel} Mode`}
                         </span>
                       </div>
                       <p className="text-xs text-slate-500 mt-0.5">
-                        Live margin %, 30-day sales velocity, cover days, and benchmark comparison against community Vendor Prices.
+                        {vertical.fields.inventorySubheading}
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
@@ -2797,29 +2961,47 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         <Download className="w-3.5 h-3.5" />
                         Export CSV
                       </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setBarcodeScannerState({ open: true, target: 'inventory_new' })
-                        }
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#BCE6C6] bg-[#ECF9F0] text-xs font-semibold text-[#248F3B] hover:bg-[#DDF5E4] min-h-[40px]"
-                      >
-                        <ScanBarcode className="w-4 h-4" />
-                        Scan SKU Barcode
-                      </button>
+                      {!vertical.fields.showBarcode && (
+                        <button
+                          type="button"
+                          onClick={() => setShowRowBarcodes((v) => !v)}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-600 hover:bg-slate-50 min-h-[40px]"
+                        >
+                          <Barcode className="w-3.5 h-3.5" />
+                          {showRowBarcodes ? 'Hide Barcodes' : 'Optional Barcode'}
+                        </button>
+                      )}
+                      {(vertical.fields.showBarcode || showRowBarcodes) && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setBarcodeScannerState({ open: true, target: 'inventory_new' })
+                          }
+                          style={{
+                            background: vertical.theme.tintBgCss,
+                            borderColor: vertical.theme.tintBorderCss,
+                            color: vertical.theme.tintTextHex,
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-semibold hover:opacity-90 min-h-[40px]"
+                        >
+                          <ScanBarcode className="w-4 h-4" />
+                          {vertical.fields.barcodeToggleLabel}
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={handleAddSkuRow}
                         className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50 min-h-[40px]"
                       >
                         <Plus className="w-4 h-4" />
-                        Add SKU Row
+                        {vertical.fields.addButtonLabel}
                       </button>
                       <button
                         type="button"
                         onClick={handleSaveBulkSkus}
                         disabled={saving}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-semibold min-h-[40px]"
+                        style={{ background: vertical.theme.primaryHex }}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl hover:opacity-90 text-white text-xs font-semibold min-h-[40px]"
                       >
                         <Save className="w-4 h-4" />
                         {saving ? 'Saving...' : 'Save All Changes'}
@@ -2835,7 +3017,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           type="text"
                           value={skuFilter}
                           onChange={(e) => setSkuFilter(e.target.value)}
-                          placeholder="Filter SKUs by name, code, barcode, brand, category..."
+                          placeholder={`Filter ${vertical.fields.nameLabel.toLowerCase()} by name, code, details...`}
                           className="w-full rounded-xl border border-slate-300 pl-9 pr-3 py-2 text-sm min-h-[40px]"
                         />
                       </div>
@@ -2844,24 +3026,30 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           type="checkbox"
                           checked={lowStockOnly}
                           onChange={(e) => setLowStockOnly(e.target.checked)}
-                          className="rounded border-slate-300 text-[#2EAB48]"
+                          className="rounded border-slate-300"
+                          style={{ accentColor: vertical.theme.primaryHex }}
                         />
-                        Low stock alerts only ({bizSummary.low_stock_count})
+                        {vertical.fields.alertLabel}s only ({bizSummary.low_stock_count})
                       </label>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
-                        Shelf Publish Stock:
+                        Shelf Publish Mode:
                       </span>
                       <div className="inline-flex rounded-xl border border-slate-300 bg-slate-50 p-0.5">
                         <button
                           type="button"
                           disabled={saving}
                           onClick={() => handleToggleStockDisplayMode('exact')}
+                          style={
+                            stockDisplayMode === 'exact'
+                              ? { background: vertical.theme.primaryHex }
+                              : undefined
+                          }
                           className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
                             stockDisplayMode === 'exact'
-                              ? 'bg-[#2EAB48] text-white shadow-xs'
+                              ? 'text-white shadow-xs'
                               : 'text-slate-600 hover:text-slate-900'
                           }`}
                         >
@@ -2871,9 +3059,14 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           type="button"
                           disabled={saving}
                           onClick={() => handleToggleStockDisplayMode('relative')}
+                          style={
+                            stockDisplayMode === 'relative'
+                              ? { background: vertical.theme.primaryHex }
+                              : undefined
+                          }
                           className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
                             stockDisplayMode === 'relative'
-                              ? 'bg-[#2EAB48] text-white shadow-xs'
+                              ? 'text-white shadow-xs'
                               : 'text-slate-600 hover:text-slate-900'
                           }`}
                         >
@@ -2885,7 +3078,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
                   {filteredSkus.length === 0 ? (
                     <div className="rounded-xl border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500">
-                      No SKUs yet. Click &ldquo;Add SKU Row&rdquo; above or record a stock purchase to populate your inventory.
+                      {vertical.fields.emptyStateCopy}
                     </div>
                   ) : (
                     <>
@@ -2928,7 +3121,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     <input
                                       type="text"
                                       value={row.name}
-                                      placeholder="Product name"
+                                      placeholder={vertical.fields.namePlaceholder}
                                       onChange={(e) =>
                                         setSkuDrafts((prev) =>
                                           prev.map((d) =>
@@ -2954,7 +3147,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   </div>
                                   <div className="flex flex-wrap items-center gap-1.5">
                                     <span className="font-mono text-[11px] font-semibold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-md">
-                                      {row.sku_code || 'SKU'}
+                                      {row.sku_code || vertical.fields.codePlaceholder}
                                     </span>
                                     <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${badgeClass}`}>
                                       {badge.label}
@@ -2970,36 +3163,50 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     >
                                       {liveMargin.toFixed(1)}% margin
                                     </span>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setBarcodeScannerState({
-                                          open: true,
-                                          target: 'inventory_row',
-                                          rowId: row.id,
-                                        })
-                                      }
-                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[#BCE6C6] bg-[#ECF9F0] text-[10px] font-semibold text-[#248F3B]"
-                                    >
-                                      <ScanBarcode className="w-3 h-3" />
-                                      {row.barcode ? row.barcode : 'Scan Barcode'}
-                                    </button>
+                                    {(vertical.fields.showBarcode || showRowBarcodes) && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setBarcodeScannerState({
+                                            open: true,
+                                            target: 'inventory_row',
+                                            rowId: row.id,
+                                          })
+                                        }
+                                        style={{
+                                          background: vertical.theme.tintBgCss,
+                                          borderColor: vertical.theme.tintBorderCss,
+                                          color: vertical.theme.tintTextHex,
+                                        }}
+                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-semibold"
+                                      >
+                                        <ScanBarcode className="w-3 h-3" />
+                                        {row.barcode ? row.barcode : 'Scan Barcode'}
+                                      </button>
+                                    )}
                                   </div>
                                 </div>
                               </div>
 
                               {row.name.trim() && (
-                                <p className="text-[10px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200/80 rounded-lg px-2 py-1">
+                                <p
+                                  className="text-[10px] font-medium border rounded-lg px-2 py-1"
+                                  style={{
+                                    background: vertical.theme.tintBgCss,
+                                    borderColor: vertical.theme.tintBorderCss,
+                                    color: vertical.theme.tintTextHex,
+                                  }}
+                                >
                                   Canonical Group:{' '}
                                   <strong>{suggestCanonicalTitle(row.name, row.brand, row.unit).suggestedTitle}</strong>
                                 </p>
                               )}
 
-                              {/* Editable Fields Grid (No Horizontal Overflow) */}
+                              {/* Editable Fields Grid (Tailored per Business Mini-App, No Horizontal Overflow) */}
                               <div className="grid grid-cols-2 gap-2 text-xs">
                                 <div className="col-span-2">
                                   <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
-                                    Specs / Details (Shown to Buyers Before Trip)
+                                    {vertical.fields.specsLabel}
                                   </label>
                                   <input
                                     type="text"
@@ -3011,9 +3218,34 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                         )
                                       )
                                     }
-                                    placeholder="e.g. Grade A Mwea, 2kg sealed pack, warranty / size"
+                                    placeholder={vertical.fields.specsPlaceholder}
                                     className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
                                   />
+                                  <div className="flex flex-wrap gap-1 mt-1">
+                                    {vertical.fields.specSuggestions.map((tag) => (
+                                      <button
+                                        key={tag}
+                                        type="button"
+                                        onClick={() =>
+                                          setSkuDrafts((prev) =>
+                                            prev.map((d) =>
+                                              d.id === row.id
+                                                ? {
+                                                    ...d,
+                                                    specs: d.specs.trim()
+                                                      ? `${d.specs.trim()} · ${tag}: `
+                                                      : `${tag}: `,
+                                                  }
+                                                : d
+                                            )
+                                          )
+                                        }
+                                        className="px-2 py-0.5 rounded-full bg-slate-100 hover:bg-slate-200 text-[10px] font-medium text-slate-600"
+                                      >
+                                        + {tag}
+                                      </button>
+                                    ))}
+                                  </div>
                                 </div>
                                 <div>
                                   <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
@@ -3052,7 +3284,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     }
                                     className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5"
                                   >
-                                    {UNITS.map((u) => (
+                                    {buildVerticalUnitOptions(vertical, row.unit).map((u) => (
                                       <option key={u} value={u}>
                                         {u}
                                       </option>
@@ -3061,7 +3293,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                 </div>
                                 <div>
                                   <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
-                                    Cost (KES)
+                                    {vertical.fields.costLabel}
                                   </label>
                                   <input
                                     type="number"
@@ -3080,7 +3312,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                 </div>
                                 <div>
                                   <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
-                                    Sell Price (KES)
+                                    {vertical.fields.priceLabel}
                                   </label>
                                   <input
                                     type="number"
@@ -3120,9 +3352,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                           )
                                         )
                                       }
-                                      className="rounded border-slate-300 text-[#2EAB48]"
+                                      className="rounded border-slate-300"
+                                      style={{ accentColor: vertical.theme.primaryHex }}
                                     />
-                                    Publish on Market
+                                    {vertical.fields.publishLabel}
                                   </label>
                                 </div>
 
@@ -3152,7 +3385,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     type="number"
                                     min="0"
                                     step="any"
-                                    aria-label={`Stock remaining for ${row.name || row.sku_code}`}
+                                    aria-label={`${vertical.fields.stockLabel} for ${row.name || row.sku_code}`}
                                     value={row.units_remaining}
                                     onChange={(e) =>
                                       setSkuDrafts((prev) =>
@@ -3182,7 +3415,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                         )
                                       )
                                     }
-                                    className="min-w-[40px] min-h-[40px] flex items-center justify-center text-base font-bold text-[#248F3B] hover:bg-emerald-100/70"
+                                    style={{ color: vertical.theme.primaryHex }}
+                                    className="min-w-[40px] min-h-[40px] flex items-center justify-center text-base font-bold hover:bg-slate-100"
                                   >
                                     +
                                   </button>
@@ -3198,14 +3432,14 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         <table className="w-full text-xs">
                           <thead>
                             <tr className="border-b border-slate-200 text-left text-slate-500">
-                              <th className="py-2 pr-2">SKU / Barcode</th>
-                              <th className="py-2 pr-2">Product Name</th>
+                              <th className="py-2 pr-2">{vertical.fields.codeLabel}</th>
+                              <th className="py-2 pr-2">{vertical.fields.nameLabel}</th>
                               <th className="py-2 pr-2">Category &amp; Unit</th>
-                              <th className="py-2 pr-2 text-right">Cost</th>
-                              <th className="py-2 pr-2 text-right">Sell Price</th>
+                              <th className="py-2 pr-2 text-right">{vertical.fields.costLabel}</th>
+                              <th className="py-2 pr-2 text-right">{vertical.fields.priceLabel}</th>
                               <th className="py-2 pr-2 text-right">Margin &amp; Benchmark</th>
-                              <th className="py-2 pr-2 text-right">Stock &amp; Velocity</th>
-                              <th className="py-2 pr-2 text-right">Alert</th>
+                              <th className="py-2 pr-2 text-right">{vertical.fields.stockLabel} &amp; Velocity</th>
+                              <th className="py-2 pr-2 text-right">{vertical.fields.alertLabel}</th>
                               <th className="py-2 pr-1 text-center">Pub</th>
                               <th className="py-2 text-right w-8"><span className="sr-only">Remove</span></th>
                             </tr>
@@ -3234,41 +3468,48 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                           )
                                         )
                                       }
-                                      placeholder="SKU"
+                                      placeholder={vertical.fields.codePlaceholder}
                                       className="w-24 rounded border border-slate-300 px-1.5 py-1 bg-white font-mono"
                                     />
-                                    <div className="flex items-center gap-1">
-                                      <input
-                                        type="text"
-                                        data-barcode-scan-input="sku"
-                                        data-barcode-row-id={row.id}
-                                        value={row.barcode}
-                                        onChange={(e) =>
-                                          setSkuDrafts((prev) =>
-                                            prev.map((d) =>
-                                              d.id === row.id ? { ...d, barcode: e.target.value } : d
+                                    {(vertical.fields.showBarcode || showRowBarcodes) && (
+                                      <div className="flex items-center gap-1">
+                                        <input
+                                          type="text"
+                                          data-barcode-scan-input="sku"
+                                          data-barcode-row-id={row.id}
+                                          value={row.barcode}
+                                          onChange={(e) =>
+                                            setSkuDrafts((prev) =>
+                                              prev.map((d) =>
+                                                d.id === row.id ? { ...d, barcode: e.target.value } : d
+                                              )
                                             )
-                                          )
-                                        }
-                                        placeholder="Barcode"
-                                        className="w-24 rounded border border-slate-200 px-1.5 py-0.5 bg-white text-[10px] font-mono text-slate-600"
-                                      />
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          setBarcodeScannerState({
-                                            open: true,
-                                            target: 'inventory_row',
-                                            rowId: row.id,
-                                          })
-                                        }
-                                        title="Scan SKU Barcode"
-                                        aria-label={`Scan barcode for ${row.name || row.sku_code}`}
-                                        className="p-1 rounded border border-[#BCE6C6] bg-[#ECF9F0] text-[#248F3B] hover:bg-[#DDF5E4]"
-                                      >
-                                        <ScanBarcode className="w-3.5 h-3.5" />
-                                      </button>
-                                    </div>
+                                          }
+                                          placeholder="Barcode"
+                                          className="w-24 rounded border border-slate-200 px-1.5 py-0.5 bg-white text-[10px] font-mono text-slate-600"
+                                        />
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setBarcodeScannerState({
+                                              open: true,
+                                              target: 'inventory_row',
+                                              rowId: row.id,
+                                            })
+                                          }
+                                          title={vertical.fields.barcodeToggleLabel}
+                                          aria-label={`Scan barcode for ${row.name || row.sku_code}`}
+                                          style={{
+                                            background: vertical.theme.tintBgCss,
+                                            borderColor: vertical.theme.tintBorderCss,
+                                            color: vertical.theme.tintTextHex,
+                                          }}
+                                          className="p-1 rounded border hover:opacity-90"
+                                        >
+                                          <ScanBarcode className="w-3.5 h-3.5" />
+                                        </button>
+                                      </div>
+                                    )}
                                   </td>
                                   <td className="py-1.5 pr-2 space-y-1">
                                     <div className="flex items-center gap-2">
@@ -3280,7 +3521,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                       <input
                                         type="text"
                                         value={row.name}
-                                        placeholder="Product name"
+                                        placeholder={vertical.fields.namePlaceholder}
                                         onChange={(e) =>
                                           setSkuDrafts((prev) =>
                                             prev.map((d) =>
@@ -3294,7 +3535,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     <input
                                       type="text"
                                       value={row.specs}
-                                      placeholder="Specs: grade, colour, size, warranty..."
+                                      placeholder={vertical.fields.specsPlaceholder}
                                       onChange={(e) =>
                                         setSkuDrafts((prev) =>
                                           prev.map((d) =>
@@ -3305,7 +3546,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                       className="w-full min-w-[160px] rounded border border-slate-200 px-2 py-0.5 bg-white text-[10px] text-slate-600"
                                     />
                                     {row.name.trim() && (
-                                      <p className="text-[10px] text-emerald-700 font-medium truncate max-w-[200px]">
+                                      <p
+                                        className="text-[10px] font-medium truncate max-w-[200px]"
+                                        style={{ color: vertical.theme.tintTextHex }}
+                                      >
                                         Match: {suggestCanonicalTitle(row.name, row.brand, row.unit).suggestedTitle}
                                       </p>
                                     )}
@@ -3339,7 +3583,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     }
                                     className="w-32 rounded border border-slate-200 px-1.5 py-0.5 bg-white text-[11px] text-slate-600"
                                   >
-                                    {UNITS.map((u) => (
+                                    {buildVerticalUnitOptions(vertical, row.unit).map((u) => (
                                       <option key={u} value={u}>
                                         {u}
                                       </option>
@@ -3534,15 +3778,27 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
                         <h2 className="text-lg font-bold text-slate-900">
-                          Quick POS Counter &amp; Receipt Checkout
+                          {vertical.fields.posHeading}
                         </h2>
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border border-[#BCE6C6] bg-[#ECF9F0]/90 text-[11px] font-semibold text-[#248F3B]">
-                          <span className="w-1.5 h-1.5 rounded-full bg-[#2EAB48]" />
-                          USB / Bluetooth Scanner Ready
+                        <span
+                          className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-semibold"
+                          style={{
+                            background: vertical.theme.tintBgCss,
+                            borderColor: vertical.theme.tintBorderCss,
+                            color: vertical.theme.tintTextHex,
+                          }}
+                        >
+                          <span
+                            className="w-1.5 h-1.5 rounded-full"
+                            style={{ background: vertical.theme.primaryHex }}
+                          />
+                          {vertical.fields.showBarcode
+                            ? 'USB / Bluetooth Scanner Ready'
+                            : `${vertical.gridLabel} Checkout`}
                         </span>
                       </div>
                       <p className="text-xs text-slate-500 mt-0.5">
-                        Scan with a USB/Bluetooth handheld scanner, phone camera, or tap SKU tiles to ring up Cash, M-Pesa, Split, or Credit sales.
+                        {vertical.fields.posSubheading}
                       </p>
                     </div>
                     <div className="flex items-center gap-2">
@@ -3558,11 +3814,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
                   {skus.length === 0 ? (
                     <p className="text-sm text-slate-500">
-                      Add at least one SKU in Inventory or Purchases before ringing up sales.
+                      Add at least one item in Inventory or Purchases before ringing up sales.
                     </p>
                   ) : (
                     <>
-                      {/* Barcode / SKU Lookup Bar */}
+                      {/* Barcode / Quick Lookup Bar */}
                       <div className="space-y-2">
                         <form onSubmit={handleScanLookup} className="flex flex-col sm:flex-row sm:flex-wrap gap-2">
                           <div className="relative w-full min-w-0 sm:flex-1">
@@ -3572,21 +3828,31 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                               data-barcode-scan-input="pos"
                               value={scanInput}
                               onChange={(e) => setScanInput(e.target.value)}
-                              placeholder="Scan with USB/Bluetooth scanner, type SKU-001 or item name & press Enter..."
+                              placeholder={
+                                vertical.fields.showBarcode
+                                  ? 'Scan with USB/Bluetooth scanner, type SKU-001 or item name & press Enter...'
+                                  : `Search ${vertical.fields.nameLabel.toLowerCase()} or code & press Enter...`
+                              }
                               className="w-full rounded-xl border border-slate-300 bg-white/90 pl-9 pr-3 py-2 text-sm min-h-[42px]"
                             />
                           </div>
                           <button
                             type="button"
                             onClick={() => setBarcodeScannerState({ open: true, target: 'pos' })}
-                            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl border border-[#BCE6C6] bg-[#ECF9F0] hover:bg-[#DDF5E4] text-[#248F3B] text-xs font-bold min-h-[42px]"
+                            style={{
+                              background: vertical.theme.tintBgCss,
+                              borderColor: vertical.theme.tintBorderCss,
+                              color: vertical.theme.tintTextHex,
+                            }}
+                            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl border hover:opacity-90 text-xs font-bold min-h-[42px]"
                           >
                             <ScanBarcode className="w-4 h-4" />
                             Camera Scan
                           </button>
                           <button
                             type="submit"
-                            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-semibold min-h-[42px]"
+                            style={{ background: vertical.theme.primaryHex }}
+                            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl hover:opacity-90 text-white text-xs font-semibold min-h-[42px]"
                           >
                             <Plus className="w-4 h-4" />
                             Add to Cart
@@ -3775,9 +4041,17 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   key={method}
                                   type="button"
                                   onClick={() => setSalePaymentMethod(method)}
+                                  style={
+                                    salePaymentMethod === method
+                                      ? {
+                                          background: vertical.theme.primaryHex,
+                                          borderColor: vertical.theme.primaryHex,
+                                        }
+                                      : undefined
+                                  }
                                   className={`px-3 py-1.5 rounded-xl border text-xs font-semibold uppercase ${
                                     salePaymentMethod === method
-                                      ? 'bg-[#2EAB48] border-[#2EAB48] text-white'
+                                      ? 'text-white'
                                       : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
                                   }`}
                                 >
@@ -3804,7 +4078,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                 />
                               </div>
                               {cashChangeDue > 0 && (
-                                <span className="font-bold text-[#2EAB48] font-mono">
+                                <span
+                                  className="font-bold font-mono"
+                                  style={{ color: vertical.theme.primaryHex }}
+                                >
                                   Change Due: {formatMoney(cashChangeDue)}
                                 </span>
                               )}
@@ -3863,7 +4140,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   type="checkbox"
                                   checked={creditPaid}
                                   onChange={(e) => setCreditPaid(e.target.checked)}
-                                  className="rounded border-slate-300 text-[#2EAB48]"
+                                  className="rounded border-slate-300"
+                                  style={{ accentColor: vertical.theme.primaryHex }}
                                 />
                                 Already Paid / Settled
                               </label>
@@ -3887,7 +4165,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                             <button
                               type="submit"
                               disabled={saving}
-                              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white text-sm font-semibold min-h-[42px]"
+                              style={{ background: vertical.theme.primaryHex }}
+                              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl hover:opacity-90 text-white text-sm font-semibold min-h-[42px]"
                             >
                               <Receipt className="w-4 h-4" />
                               {saving ? 'Recording...' : 'Complete Sale & Receipt'}
@@ -4691,11 +4970,17 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
               </div>
             )}
 
-            {/* M-PESA INSPIRED "MORE" BENTO HUB */}
+            {/* APPLE-STYLE "MORE" BENTO HUB WITH BUSINESS TYPE MINI-APP GRID */}
             {tab === 'more' && !isCashierLocked && (
               <div className="max-w-5xl w-full mx-auto space-y-5">
-                {/* Dark Emerald Shop Profile Hero Card */}
-                <section className="bg-gradient-to-br from-[#0B2315] via-[#123822] to-[#195331] text-white rounded-3xl p-5 sm:p-6 shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                {/* Category-Themed Shop Profile Hero Card */}
+                <section
+                  style={{
+                    background: `linear-gradient(135deg, ${vertical.theme.heroDarkHex} 0%, ${vertical.theme.primaryHoverHex} 100%)`,
+                    boxShadow: vertical.theme.activeShadowCss,
+                  }}
+                  className="text-white rounded-3xl p-5 sm:p-6 shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-colors"
+                >
                   <div className="flex items-center gap-3.5 min-w-0">
                     <StoreAvatar
                       icon={profile.icon || 'icon:mart-bag'}
@@ -4705,17 +4990,22 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       role="vendor"
                     />
                     <div className="min-w-0">
-                      <h2 className="text-base sm:text-lg font-bold text-white truncate">
-                        {profile.shop_name || session.username}
-                      </h2>
-                      <p className="text-xs text-emerald-100/90 truncate">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="text-base sm:text-lg font-bold text-white truncate">
+                          {profile.shop_name || session.username}
+                        </h2>
+                        <span className="px-2 py-0.5 rounded-full bg-white/18 text-[10px] font-bold uppercase tracking-wider text-white/95">
+                          {vertical.shortLabel}
+                        </span>
+                      </div>
+                      <p className="text-xs text-white/85 truncate mt-0.5">
                         {locationComplete
                           ? `${profile.exact_location}, ${profile.town}, ${profile.county} County`
                           : 'Set shop location to list stock publicly'}
                       </p>
-                      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-emerald-200/90 tabular-nums">
+                      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-white/80 tabular-nums">
                         <span>
-                          SKUs: <strong className="text-white">{skus.length}</strong>
+                          Entries: <strong className="text-white">{skus.length}</strong>
                         </span>
                         <span>
                           Staff PINs: <strong className="text-white">{staff.length}</strong>
@@ -4729,34 +5019,56 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   <button
                     type="button"
                     onClick={() => setEditingLocation(true)}
-                    className="px-4 py-2.5 rounded-xl bg-white text-slate-900 text-xs font-semibold hover:bg-emerald-50 shrink-0 min-h-[44px] self-start sm:self-center shadow-xs transition-colors"
+                    className="px-4 py-2.5 rounded-xl bg-white text-slate-900 text-xs font-semibold hover:bg-slate-50 shrink-0 min-h-[44px] self-start sm:self-center shadow-xs transition-colors"
                   >
                     Edit Shop
                   </button>
                 </section>
 
-                {/* Storefront Editorial Showcase */}
-                <section className="relative rounded-3xl overflow-hidden border border-[#BCE6C6] bg-white shadow-xs min-h-[140px] flex items-center">
+                {/* 4-Column Apple-Bubble Business Type Mini-App Selector Grid */}
+                <BusinessTypeSelectorGrid
+                  activeType={activeVerticalId}
+                  saving={saving}
+                  onSelect={handleSelectBusinessType}
+                />
+
+                {/* Storefront Editorial Showcase using Category Real High-Res Photo */}
+                <section
+                  className="relative rounded-3xl overflow-hidden border bg-white shadow-xs min-h-[150px] flex items-center"
+                  style={{ borderColor: vertical.theme.tintBorderCss }}
+                >
                   <img
-                    src={heroBusinessStore}
-                    alt="Kenyan boutique retail shelves and counter"
+                    src={vertical.heroImage}
+                    alt={vertical.heroAlt}
                     className="absolute inset-0 w-full h-full object-cover object-right"
+                    referrerPolicy="no-referrer"
                   />
-                  <div className="absolute inset-0 bg-gradient-to-r from-white via-white/95 sm:via-white/88 to-white/25" />
+                  <div className="absolute inset-0 bg-gradient-to-r from-white via-white/95 sm:via-white/88 to-white/20" />
                   <div className="relative z-10 p-5 sm:p-6 max-w-md space-y-2.5">
-                    <p className="text-xs font-bold uppercase tracking-wider text-[#248F3B]">
-                      Real-Time POS &amp; Shelf Sync
+                    <p
+                      className="text-xs font-bold uppercase tracking-wider"
+                      style={{ color: vertical.theme.tintTextHex }}
+                    >
+                      {vertical.moreTagline}
                     </p>
                     <h3 className="text-base sm:text-lg font-bold text-slate-900 leading-snug">
-                      Keep counter tills, inventory, and customer prices aligned.
+                      {vertical.moreHeadline}
                     </h3>
                     <div className="flex flex-wrap items-center gap-2 pt-1">
                       <button
                         type="button"
                         onClick={() => setTab('sales')}
-                        className="px-3.5 py-2 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-semibold shadow-xs transition-colors"
+                        style={{ background: vertical.theme.primaryHex }}
+                        className="px-3.5 py-2 rounded-xl hover:opacity-90 text-white text-xs font-semibold shadow-xs transition-opacity"
                       >
                         Open Quick POS
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setTab('inventory')}
+                        className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white/95 hover:bg-slate-50 text-slate-800 text-xs font-semibold transition-colors"
+                      >
+                        Open {vertical.gridLabel} Inventory
                       </button>
                       <button
                         type="button"
@@ -4778,10 +5090,17 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     <button
                       type="button"
                       onClick={() => setPinModalOpen(true)}
-                      className="bento-glass border-[#BCE6C6] hover:border-[#2EAB48] p-4 flex items-center gap-3 text-left hover:shadow-md transition-all"
+                      style={{ borderColor: vertical.theme.tintBorderCss }}
+                      className="bento-glass p-4 flex items-center gap-3 text-left hover:shadow-md transition-all"
                     >
-                      <div className="w-10 h-10 rounded-xl bg-[#ECF9F0] border border-[#BCE6C6] flex items-center justify-center shrink-0">
-                        <Lock className="w-5 h-5 text-[#2EAB48]" />
+                      <div
+                        className="w-10 h-10 rounded-xl border flex items-center justify-center shrink-0"
+                        style={{
+                          background: vertical.theme.tintBgCss,
+                          borderColor: vertical.theme.tintBorderCss,
+                        }}
+                      >
+                        <Lock className="w-5 h-5" style={{ color: vertical.theme.primaryHex }} />
                       </div>
                       <div className="min-w-0">
                         <p className="text-sm font-bold text-slate-900">
@@ -4822,10 +5141,16 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     <button
                       type="button"
                       onClick={() => setTab('summary')}
-                      className="bento-glass hover:border-[#2EAB48]/60 p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
+                      className="bento-glass p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
                     >
-                      <div className="w-9 h-9 rounded-xl bg-[#ECF9F0] border border-[#BCE6C6] flex items-center justify-center">
-                        <BarChart3 className="w-4 h-4 text-[#2EAB48]" />
+                      <div
+                        className="w-9 h-9 rounded-xl border flex items-center justify-center"
+                        style={{
+                          background: vertical.theme.tintBgCss,
+                          borderColor: vertical.theme.tintBorderCss,
+                        }}
+                      >
+                        <BarChart3 className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
                       </div>
                       <span className="text-xs font-bold text-slate-900">
                         P&amp;L &amp; Shift Summary
@@ -4835,10 +5160,16 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     <button
                       type="button"
                       onClick={() => setStaffModalOpen(true)}
-                      className="bento-glass hover:border-[#2EAB48]/60 p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
+                      className="bento-glass p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
                     >
-                      <div className="w-9 h-9 rounded-xl bg-[#ECF9F0] border border-[#BCE6C6] flex items-center justify-center">
-                        <Users className="w-4 h-4 text-[#2EAB48]" />
+                      <div
+                        className="w-9 h-9 rounded-xl border flex items-center justify-center"
+                        style={{
+                          background: vertical.theme.tintBgCss,
+                          borderColor: vertical.theme.tintBorderCss,
+                        }}
+                      >
+                        <Users className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
                       </div>
                       <span className="text-xs font-bold text-slate-900">
                         Staff &amp; 4-Digit Till PINs
@@ -4848,10 +5179,16 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     <button
                       type="button"
                       onClick={() => setPosModalOpen(true)}
-                      className="bento-glass hover:border-[#2EAB48]/60 p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
+                      className="bento-glass p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
                     >
-                      <div className="w-9 h-9 rounded-xl bg-[#ECF9F0] border border-[#BCE6C6] flex items-center justify-center">
-                        <Database className="w-4 h-4 text-[#2EAB48]" />
+                      <div
+                        className="w-9 h-9 rounded-xl border flex items-center justify-center"
+                        style={{
+                          background: vertical.theme.tintBgCss,
+                          borderColor: vertical.theme.tintBorderCss,
+                        }}
+                      >
+                        <Database className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
                       </div>
                       <span className="text-xs font-bold text-slate-900">
                         POS Webhook &amp; CSV Sync
@@ -4861,10 +5198,16 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     <button
                       type="button"
                       onClick={() => onOpenChat()}
-                      className="relative bento-glass hover:border-[#2EAB48]/60 p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
+                      className="relative bento-glass p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
                     >
-                      <div className="w-9 h-9 rounded-xl bg-[#ECF9F0] border border-[#BCE6C6] flex items-center justify-center">
-                        <MessageSquare className="w-4 h-4 text-[#2EAB48]" />
+                      <div
+                        className="w-9 h-9 rounded-xl border flex items-center justify-center"
+                        style={{
+                          background: vertical.theme.tintBgCss,
+                          borderColor: vertical.theme.tintBorderCss,
+                        }}
+                      >
+                        <MessageSquare className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
                       </div>
                       <span className="text-xs font-bold text-slate-900">
                         Customer Messages
@@ -4877,10 +5220,16 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     <button
                       type="button"
                       onClick={() => onOpenAccount('account')}
-                      className="bento-glass hover:border-[#2EAB48]/60 p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
+                      className="bento-glass p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
                     >
-                      <div className="w-9 h-9 rounded-xl bg-[#ECF9F0] border border-[#BCE6C6] flex items-center justify-center">
-                        <Settings className="w-4 h-4 text-[#2EAB48]" />
+                      <div
+                        className="w-9 h-9 rounded-xl border flex items-center justify-center"
+                        style={{
+                          background: vertical.theme.tintBgCss,
+                          borderColor: vertical.theme.tintBorderCss,
+                        }}
+                      >
+                        <Settings className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
                       </div>
                       <span className="text-xs font-bold text-slate-900">
                         Account &amp; Sessions
@@ -4890,10 +5239,16 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     <button
                       type="button"
                       onClick={() => onOpenAccount(session.admin ? 'admin' : 'help')}
-                      className="bento-glass hover:border-[#2EAB48]/60 p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
+                      className="bento-glass p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
                     >
-                      <div className="w-9 h-9 rounded-xl bg-[#ECF9F0] border border-[#BCE6C6] flex items-center justify-center">
-                        <ShieldCheck className="w-4 h-4 text-[#2EAB48]" />
+                      <div
+                        className="w-9 h-9 rounded-xl border flex items-center justify-center"
+                        style={{
+                          background: vertical.theme.tintBgCss,
+                          borderColor: vertical.theme.tintBorderCss,
+                        }}
+                      >
+                        <ShieldCheck className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
                       </div>
                       <span className="text-xs font-bold text-slate-900">
                         {session.admin ? 'Admin Pitch Seed & Console' : 'Help & User Guide'}
@@ -4920,8 +5275,16 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => setTab(item.id)}
+                style={
+                  active
+                    ? {
+                        background: vertical.theme.tintBgCss,
+                        color: vertical.theme.primaryHex,
+                      }
+                    : undefined
+                }
                 className={`min-h-[48px] rounded-xl flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors ${
-                  active ? 'text-[#2EAB48] bg-[#ECF9F0]' : 'text-slate-500'
+                  active ? '' : 'text-slate-500'
                 }`}
               >
                 {item.icon}

@@ -526,6 +526,7 @@ function normalizeVendorProfile(raw: unknown, requireFields = false): VendorProf
   const exact_location = String(rec.exact_location ?? '').trim().slice(0, 160);
   const contact_info = String(rec.contact_info ?? '').trim().slice(0, 80);
   const icon = sanitizeStoreIcon(rec.icon);
+  const business_type = String(rec.business_type ?? '').trim().slice(0, 60);
   const stock_display_mode =
     rec.stock_display_mode === 'relative'
       ? 'relative'
@@ -543,7 +544,7 @@ function normalizeVendorProfile(raw: unknown, requireFields = false): VendorProf
       throw new ApiError(400, 'Enter your exact shop/stall street or building location');
     }
   }
-  if (!county && !town && !exact_location && !shop_name && !contact_info && !icon && !stock_display_mode) return null;
+  if (!county && !town && !exact_location && !shop_name && !contact_info && !icon && !stock_display_mode && !business_type) return null;
   return {
     shop_name,
     county,
@@ -552,6 +553,7 @@ function normalizeVendorProfile(raw: unknown, requireFields = false): VendorProf
     ...(contact_info ? { contact_info } : {}),
     ...(icon ? { icon } : {}),
     ...(stock_display_mode ? { stock_display_mode } : {}),
+    ...(business_type ? { business_type } : {}),
   };
 }
 

@@ -183,6 +183,7 @@ export interface VendorProfile {
   contact_info?: string;
   icon?: string;
   stock_display_mode?: StockDisplayMode;
+  business_type?: string;
 }
 
 export interface VendorSku {
