@@ -23,21 +23,62 @@ jobs:
         env:
           VITE_API_BASE_URL: https://nyumba-yangu-backend.peruvianyazz.workers.dev
         run: |
-          npm ci
+          if [ -f package-lock.json ]; then
+            npm ci --legacy-peer-deps --no-audit --no-fund
+          else
+            npm install --legacy-peer-deps --no-audit --no-fund
+          fi
           npm run build
+          rm -rf dist/src/assets
+          node -e "
+            const fs = require('fs');
+            const path = require('path');
+            function walk(d) {
+              if (!fs.existsSync(d)) return [];
+              let out = [];
+              for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+                const p = path.join(d, e.name);
+                if (e.isDirectory()) out = out.concat(walk(p));
+                else if (/\.(ts|tsx|css|html)$/.test(e.name)) out.push(p);
+              }
+              return out;
+            }
+            const refText = walk('src').concat(['index.html']).filter(p => fs.existsSync(p)).map(p => fs.readFileSync(p, 'utf8')).join('\n');
+            const dir = 'dist/assets/aistudio';
+            if (fs.existsSync(dir)) {
+              for (const f of fs.readdirSync(dir)) {
+                if (!refText.includes(f)) fs.rmSync(path.join(dir, f), { force: true });
+              }
+            }
+          "
       - name: Package Lightweight Capacitor Android APK (<15 MB)
         run: |
-          npm install --no-save @capacitor/core @capacitor/cli @capacitor/android
-          npx cap add android || true
+          npm install --no-save --legacy-peer-deps --no-audit --no-fund @capacitor/core @capacitor/cli @capacitor/android
+          if [ ! -d android ]; then
+            npx cap add android
+          fi
           npx cap sync android
           cd android && ./gradlew assembleRelease --no-daemon
-      - name: Verify APK Size < 15 MB
+      - name: Sign Release APK & Verify Size (< 15 MB)
         run: |
-          APK_PATH=$(find android/app/build/outputs/apk -name "*.apk" | head -n 1)
-          SIZE=$(stat -c%s "$APK_PATH")
-          echo "Built APK size: $SIZE bytes"
+          RAW_APK=$(find android/app/build/outputs/apk -name "*.apk" ! -name "*-unsigned.apk" | head -n 1 || true)
+          if [ -z "$RAW_APK" ]; then
+            UNSIGNED_APK=$(find android/app/build/outputs/apk -name "*-unsigned.apk" | head -n 1)
+            test -n "$UNSIGNED_APK"
+            BUILD_TOOLS_DIR=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+            keytool -genkeypair -v -keystore /tmp/maze-ci.keystore -alias maze \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass maze123456 -keypass maze123456 \
+              -dname "CN=Maze, OU=Mobile, O=Maze Technologies, L=Nairobi, S=Nairobi, C=KE"
+            "$BUILD_TOOLS_DIR/zipalign" -f -p 4 "$UNSIGNED_APK" /tmp/maze-aligned.apk
+            "$BUILD_TOOLS_DIR/apksigner" sign --ks /tmp/maze-ci.keystore --ks-key-alias maze \
+              --ks-pass pass:maze123456 --key-pass pass:maze123456 --out maze.apk /tmp/maze-aligned.apk
+          else
+            cp "$RAW_APK" maze.apk
+          fi
+          SIZE=$(stat -c%s "maze.apk")
+          echo "Built signed APK size: $SIZE bytes"
           test "$SIZE" -lt 15728640
-          cp "$APK_PATH" maze.apk
       - uses: actions/upload-artifact@v4
         with:
           name: maze-android-apk
@@ -51,14 +92,44 @@ jobs:
         with:
           node-version: '22'
       - name: Install & Build Web Assets
+        shell: bash
         env:
           VITE_API_BASE_URL: https://nyumba-yangu-backend.peruvianyazz.workers.dev
         run: |
-          npm ci
+          if [ -f package-lock.json ]; then
+            npm ci --legacy-peer-deps --no-audit --no-fund
+          else
+            npm install --legacy-peer-deps --no-audit --no-fund
+          fi
           npm run build
+          rm -rf dist/src/assets
+          node -e "
+            const fs = require('fs');
+            const path = require('path');
+            function walk(d) {
+              if (!fs.existsSync(d)) return [];
+              let out = [];
+              for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+                const p = path.join(d, e.name);
+                if (e.isDirectory()) out = out.concat(walk(p));
+                else if (/\.(ts|tsx|css|html)$/.test(e.name)) out.push(p);
+              }
+              return out;
+            }
+            const refText = walk('src').concat(['index.html']).filter(p => fs.existsSync(p)).map(p => fs.readFileSync(p, 'utf8')).join('\n');
+            const dir = 'dist/assets/aistudio';
+            if (fs.existsSync(dir)) {
+              for (const f of fs.readdirSync(dir)) {
+                if (!refText.includes(f)) fs.rmSync(path.join(dir, f), { force: true });
+              }
+            }
+          "
       - name: Build Windows Maze-Setup.exe
+        shell: bash
         run: |
-          npx --yes electron-builder --config desktop/electron-builder.json --win nsis
+          npm install --no-save --legacy-peer-deps --no-audit --no-fund electron electron-builder
+          npx electron-builder --config desktop/electron-builder.json --win nsis
+          ls -lh release-desktop/Maze-Setup.exe
       - uses: actions/upload-artifact@v4
         with:
           name: maze-windows-exe

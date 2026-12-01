@@ -1,6 +1,11 @@
 {
   "appId": "com.mazetechnologies.maze",
   "productName": "Maze",
+  "extraMetadata": {
+    "main": "desktop/electron-main.cjs",
+    "description": "Maze — Nyumba Yangu Offline-First Workspace & POS",
+    "author": "Maze Technologies"
+  },
   "directories": {
     "output": "release-desktop"
   },

@@ -1,7 +1,44 @@
-const { app, BrowserWindow, shell } = require('electron');
+const { app, BrowserWindow, shell, protocol, net } = require('electron');
 const path = require('node:path');
+const fs = require('node:fs');
+const { pathToFileURL } = require('node:url');
 
 const LIVE_URL = process.env.MAZE_APP_URL || '';
+const DIST_ROOT = path.resolve(__dirname, '..', 'dist');
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'maze',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      stream: true,
+    },
+  },
+]);
+
+function registerDistProtocol() {
+  protocol.handle('maze', (request) => {
+    const reqUrl = new URL(request.url);
+    let pathname = decodeURIComponent(reqUrl.pathname || '/');
+    if (pathname === '/' || pathname === '') {
+      pathname = '/index.html';
+    }
+
+    const candidate = path.resolve(DIST_ROOT, pathname.replace(/^\/+/, ''));
+    const insideDist =
+      candidate === DIST_ROOT || candidate.startsWith(DIST_ROOT + path.sep);
+
+    let targetFile = path.join(DIST_ROOT, 'index.html');
+    if (insideDist && fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+      targetFile = candidate;
+    }
+
+    return net.fetch(pathToFileURL(targetFile).toString());
+  });
+}
 
 function createWindow() {
   const win = new BrowserWindow({
@@ -24,7 +61,7 @@ function createWindow() {
   if (LIVE_URL) {
     win.loadURL(LIVE_URL);
   } else {
-    win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
+    win.loadURL('maze://app/');
   }
 
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -36,6 +73,9 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  if (!LIVE_URL) {
+    registerDistProtocol();
+  }
   createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
