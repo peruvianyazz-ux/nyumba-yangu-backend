@@ -49,7 +49,8 @@ import {
 import { downloadBusinessSummaryPdf, printBusinessSheet } from '../lib/pdfGenerator.ts';
 import { StoreAvatar, StoreIconPicker } from './StoreIconPicker.tsx';
 import { KENYA_COUNTIES, searchKenyaTowns, townsForCounty } from '../shared/kenyaLocations.ts';
-import { compareCatalogAndVendorPrices, normalizeBarcode } from '../shared/canonicalProduct.ts';
+import { compareCatalogAndVendorPrices, normalizeBarcode, suggestCanonicalTitle } from '../shared/canonicalProduct.ts';
+import { FIFTEEN_DEPARTMENTS } from '../shared/kenyaCatalog500k.ts';
 import { DEFAULT_PRODUCTS } from '../shared/catalog.ts';
 import {
   analyzeSkuIntelligence,
@@ -62,6 +63,10 @@ import {
   todayIsoDate,
 } from '../shared/summaryCore.ts';
 import { CATEGORIES, UNITS } from '../shared/syncCore.ts';
+
+const ALL_VENDOR_CATEGORIES = Array.from(
+  new Set([...CATEGORIES.filter((c) => c !== 'All'), ...FIFTEEN_DEPARTMENTS])
+);
 import type {
   HouseholdData,
   MarketPriceEntry,
@@ -140,6 +145,7 @@ interface SkuDraftRow {
   barcode: string;
   name: string;
   brand: string;
+  specs: string;
   category: string;
   unit: string;
   cost_price: string;
@@ -162,7 +168,8 @@ function toSkuDraft(s: VendorSku): SkuDraftRow {
     barcode: s.barcode || '',
     name: s.name || '',
     brand: s.brand || '',
-    category: s.category || 'Pantry & Kitchen',
+    specs: s.specs || '',
+    category: s.category || 'Shopping',
     unit: s.unit || 'unit(s)',
     cost_price: String(s.cost_price ?? 0),
     sell_price: String(s.sell_price ?? 0),
@@ -503,7 +510,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         barcode: '',
         name: '',
         brand: '',
-        category: 'Pantry & Kitchen',
+        specs: '',
+        category: 'Shopping',
         unit: 'unit(s)',
         cost_price: '0',
         sell_price: '0',
@@ -536,12 +544,17 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           d.isNew || nextUnits > (d.initial_stock ?? 0)
             ? nextUnits
             : d.initial_stock ?? nextUnits;
+        const cleanName = d.name.trim();
+        const cleanBrand = d.brand.trim();
+        const sug = suggestCanonicalTitle(cleanName, cleanBrand, d.unit);
         return {
           ...(d.isNew ? {} : { id: d.id }),
-          sku_code: d.sku_code.trim() || d.name.trim().slice(0, 8).toUpperCase(),
+          sku_code: d.sku_code.trim() || cleanName.slice(0, 8).toUpperCase(),
           barcode: d.barcode.trim(),
-          name: d.name.trim(),
-          brand: d.brand.trim(),
+          name: cleanName,
+          brand: cleanBrand,
+          ...(sug.canonicalKey ? { canonical_key: sug.canonicalKey } : {}),
+          ...(d.specs.trim() ? { specs: d.specs.trim() } : {}),
           category: d.category,
           unit: d.unit,
           cost_price: Math.max(0, Number(d.cost_price || 0)),
@@ -590,6 +603,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       'Barcode',
       'Product',
       'Brand',
+      'Specs',
       'Category',
       'Unit',
       'Cost (KES)',
@@ -609,6 +623,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         s.barcode || '',
         s.name,
         s.brand || '',
+        s.specs || '',
         s.category,
         s.unit,
         s.cost_price,
@@ -690,6 +705,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       const iBarcode = findCol(['barcode'], -1);
       const iName = findCol(['product', 'name', 'item'], 1);
       const iBrand = findCol(['brand'], -1);
+      const iSpecs = findCol(['spec', 'detail', 'size', 'note'], -1);
       const iCat = findCol(['category', 'dept'], 2);
       const iUnit = findCol(['unit'], 3);
       const iCost = findCol(['cost'], 4);
@@ -709,6 +725,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
             s.name.toLowerCase() === name.toLowerCase()
         );
         const uploadedStock = Math.max(0, Number((iStock >= 0 ? cols[iStock] : cols[6]) || 0) || 0);
+        const impBrand = (iBrand >= 0 ? cols[iBrand] : existing?.brand) || '';
+        const impUnit = (iUnit >= 0 ? cols[iUnit] : '') || existing?.unit || 'unit(s)';
+        const impSpecs = (iSpecs >= 0 ? cols[iSpecs] : existing?.specs) || '';
+        const impCanon = suggestCanonicalTitle(name, impBrand, impUnit).canonicalKey;
         imported.push({
           ...(existing ? { id: existing.id } : {}),
           sku_code:
@@ -717,9 +737,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
             name.replace(/[^A-Za-z0-9]+/g, '-').toUpperCase().slice(0, 16),
           barcode: (iBarcode >= 0 ? cols[iBarcode] : existing?.barcode) || '',
           name,
-          brand: (iBrand >= 0 ? cols[iBrand] : existing?.brand) || '',
-          category: (iCat >= 0 ? cols[iCat] : '') || existing?.category || 'Pantry & Kitchen',
-          unit: (iUnit >= 0 ? cols[iUnit] : '') || existing?.unit || 'unit(s)',
+          brand: impBrand,
+          ...(impCanon ? { canonical_key: impCanon } : {}),
+          ...(impSpecs ? { specs: impSpecs } : {}),
+          category: (iCat >= 0 ? cols[iCat] : '') || existing?.category || 'Shopping',
+          unit: impUnit,
           cost_price: Math.max(0, Number((iCost >= 0 ? cols[iCost] : cols[4]) || 0) || 0),
           sell_price: Math.max(0, Number((iSell >= 0 ? cols[iSell] : cols[5]) || 0) || 0),
           units_remaining: uploadedStock,
@@ -1102,6 +1124,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
             brand: canonical.brand,
             category: canonical.category,
             unit: canonical.unit,
+            specs: '',
             cost_price: '0',
             sell_price: canonical.suggestedPrice ? String(canonical.suggestedPrice) : '0',
             units_remaining: '1',
@@ -1198,6 +1221,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
             brand: canonical.brand,
             category: canonical.category,
             unit: canonical.unit,
+            specs: '',
             cost_price: '0',
             sell_price: canonical.suggestedPrice ? String(canonical.suggestedPrice) : '0',
             units_remaining: '1',
@@ -2964,8 +2988,33 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                 </div>
                               </div>
 
+                              {row.name.trim() && (
+                                <p className="text-[10px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200/80 rounded-lg px-2 py-1">
+                                  Canonical Group:{' '}
+                                  <strong>{suggestCanonicalTitle(row.name, row.brand, row.unit).suggestedTitle}</strong>
+                                </p>
+                              )}
+
                               {/* Editable Fields Grid (No Horizontal Overflow) */}
                               <div className="grid grid-cols-2 gap-2 text-xs">
+                                <div className="col-span-2">
+                                  <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                                    Specs / Details (Shown to Buyers Before Trip)
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={row.specs}
+                                    onChange={(e) =>
+                                      setSkuDrafts((prev) =>
+                                        prev.map((d) =>
+                                          d.id === row.id ? { ...d, specs: e.target.value } : d
+                                        )
+                                      )
+                                    }
+                                    placeholder="e.g. Grade A Mwea, 2kg sealed pack, warranty / size"
+                                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+                                  />
+                                </div>
                                 <div>
                                   <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
                                     Category
@@ -2981,7 +3030,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     }
                                     className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5"
                                   >
-                                    {CATEGORIES.filter((c) => c !== 'All').map((c) => (
+                                    {ALL_VENDOR_CATEGORIES.map((c) => (
                                       <option key={c} value={c}>
                                         {c}
                                       </option>
@@ -3221,7 +3270,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                       </button>
                                     </div>
                                   </td>
-                                  <td className="py-1.5 pr-2">
+                                  <td className="py-1.5 pr-2 space-y-1">
                                     <div className="flex items-center gap-2">
                                       <ProductThumbnail
                                         title={row.name || 'SKU item'}
@@ -3239,9 +3288,27 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                             )
                                           )
                                         }
-                                        className="w-32 xl:w-36 rounded border border-slate-300 px-2 py-1.5 bg-white font-medium"
+                                        className="w-36 xl:w-44 rounded border border-slate-300 px-2 py-1.5 bg-white font-medium"
                                       />
                                     </div>
+                                    <input
+                                      type="text"
+                                      value={row.specs}
+                                      placeholder="Specs: grade, colour, size, warranty..."
+                                      onChange={(e) =>
+                                        setSkuDrafts((prev) =>
+                                          prev.map((d) =>
+                                            d.id === row.id ? { ...d, specs: e.target.value } : d
+                                          )
+                                        )
+                                      }
+                                      className="w-full min-w-[160px] rounded border border-slate-200 px-2 py-0.5 bg-white text-[10px] text-slate-600"
+                                    />
+                                    {row.name.trim() && (
+                                      <p className="text-[10px] text-emerald-700 font-medium truncate max-w-[200px]">
+                                        Match: {suggestCanonicalTitle(row.name, row.brand, row.unit).suggestedTitle}
+                                      </p>
+                                    )}
                                   </td>
                                 <td className="py-1.5 pr-2 space-y-1">
                                   <select
@@ -3255,7 +3322,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     }
                                     className="w-32 rounded border border-slate-300 px-1.5 py-1 bg-white"
                                   >
-                                    {CATEGORIES.filter((c) => c !== 'All').map((c) => (
+                                    {ALL_VENDOR_CATEGORIES.map((c) => (
                                       <option key={c} value={c}>
                                         {c}
                                       </option>
@@ -4156,6 +4223,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                 {item.exact_location}, {item.town}, {item.county}
                               </span>
                             </p>
+                            {item.specs && (
+                              <p className="text-[11px] text-slate-500 truncate">
+                                Specs: {item.specs}
+                              </p>
+                            )}
                             <div className="flex items-center justify-between text-[11px] text-slate-500 pt-1">
                               <span
                                 className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold tabular-nums ${pillClass}`}

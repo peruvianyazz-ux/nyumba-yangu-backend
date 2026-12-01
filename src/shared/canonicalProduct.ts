@@ -4,6 +4,7 @@ import type {
   MarketPriceEntry,
   Product,
   ShoppingItem,
+  ShoppingTrip,
   StockDisplayMode,
   VendorListing,
 } from './types.ts';
@@ -27,6 +28,10 @@ const STOP_WORDS = new Set([
   'pcs',
   'piece',
   'pieces',
+  'unit',
+  'units',
+  'each',
+  'item',
   'bag',
   'bottle',
   'jar',
@@ -36,7 +41,105 @@ const STOP_WORDS = new Set([
   'carton',
   'fresh',
   'pure',
+  'grade',
+  'original',
+  'standard',
+  'local',
 ]);
+
+// Kenyan multilingual / retail synonym normalization at token level
+const TOKEN_ALIASES: Record<string, string> = {
+  // Swahili & Kenyan everyday equivalents
+  mchele: 'rice',
+  basmat: 'basmati',
+  maharagwe: 'bean',
+  beans: 'bean',
+  ndengu: 'ndengu',
+  dengu: 'ndengu',
+  sukari: 'sugar',
+  chumvi: 'salt',
+  maziwa: 'milk',
+  waru: 'potato',
+  potatoes: 'potato',
+  tomatoes: 'tomato',
+  onions: 'onion',
+  eggs: 'egg',
+  mayai: 'egg',
+  carrots: 'carrot',
+  bananas: 'banana',
+  avocados: 'avocado',
+  oranges: 'orange',
+  mangoes: 'mango',
+  lemons: 'lemon',
+  apples: 'apple',
+  hoho: 'capsicum',
+  dhania: 'coriander',
+  kales: 'sukuma',
+  kale: 'sukuma',
+  simsim: 'sesame',
+  // Retail plurals & variants
+  shoes: 'shoe',
+  sneakers: 'sneaker',
+  boots: 'boot',
+  sandals: 'sandal',
+  slippers: 'slipper',
+  shirts: 'shirt',
+  trousers: 'trouser',
+  shorts: 'short',
+  socks: 'sock',
+  dresses: 'dress',
+  plates: 'plate',
+  cups: 'cup',
+  mugs: 'mug',
+  spoons: 'spoon',
+  forks: 'fork',
+  knives: 'knife',
+  sufurias: 'sufuria',
+  Flasks: 'flask',
+  flasks: 'flask',
+  beds: 'bed',
+  mattresses: 'mattress',
+  chairs: 'chair',
+  tables: 'table',
+  sofas: 'sofa',
+  sheets: 'sheet',
+  bedsheets: 'sheet',
+  duvets: 'duvet',
+  blankets: 'blanket',
+  pillows: 'pillow',
+  curtains: 'curtain',
+  mirrors: 'mirror',
+  tiles: 'tile',
+  bricks: 'brick',
+  blocks: 'block',
+  pipes: 'pipe',
+  nails: 'nail',
+  screws: 'screw',
+  bulbs: 'bulb',
+  chargers: 'charger',
+  cables: 'cable',
+  books: 'book',
+  notebooks: 'notebook',
+  pens: 'pen',
+  pencils: 'pencil',
+  pencils_: 'pencil',
+  tents: 'tent',
+  fares: 'fare',
+};
+
+function applyPhraseNormalizations(rawText: string): string {
+  return rawText
+    // Unite common multi-word Kenyan variants before token splitting
+    .replace(/\b(?:maize\s+meal|sifted\s+maize\s+flour|unga\s+wa\s+ugali)\b/gi, 'maize flour')
+    .replace(/\b(?:wheat\s+baking\s+flour|all[\s-]+purpose\s+wheat\s+flour)\b/gi, 'wheat flour')
+    .replace(/\b(?:green\s+grams?)\b/gi, 'ndengu')
+    .replace(/\b(?:sukuma\s+wiki|collard\s+greens?)\b/gi, 'sukuma')
+    .replace(/\b(?:bed\s+sheets?)\b/gi, 'sheet')
+    .replace(/\b(?:cooking\s+gas|lpg\s+gas)\b/gi, 'lpg gas')
+    .replace(/\b(?:boda\s+boda)\b/gi, 'boda')
+    .replace(/\b(?:tuk\s+tuk)\b/gi, 'tuktuk')
+    .replace(/\b(?:maba?ti\s+iron\s+sheets?|iron\s+sheets?)\b/gi, 'mabati');
+}
 
 function normalizeToken(token: string): string {
   let clean = token.toLowerCase().replace(/[^a-z0-9.]/g, '');
@@ -61,6 +164,9 @@ function normalizeToken(token: string): string {
   const lMatch = clean.match(/^(\d+(?:\.\d+)?)(?:l|lt|ltr|ltrs|litre|litres|liter|liters)$/);
   if (lMatch) return `${Number(lMatch[1])}l`;
 
+  if (TOKEN_ALIASES[clean]) {
+    clean = TOKEN_ALIASES[clean];
+  }
   return clean;
 }
 
@@ -69,11 +175,10 @@ export function buildCanonicalProductTokens(
   brand?: string | null,
   unit?: string | null
 ): string[] {
-  const combined = [brand || '', name || '', unit || '']
-    .join(' ')
+  const combined = applyPhraseNormalizations([brand || '', name || '', unit || ''].join(' '))
     // Split stuck numbers+units like "2 kg" -> "2kg", "500 ml" -> "500ml"
     .replace(/(\d+(?:\.\d+)?)\s+(kg|kgs|kilo|kilos|g|gm|gms|grams?|ml|mls|l|lt|ltrs?|litres?|liters?)\b/gi, '$1$2')
-    .replace(/[-_/(),]+/g, ' ');
+    .replace(/[-_/(),.:·]+/g, ' ');
 
   const rawTokens = combined.split(/\s+/).filter(Boolean);
   const seen = new Set<string>();
@@ -96,6 +201,59 @@ export function buildCanonicalProductKey(
   unit?: string | null
 ): string {
   return buildCanonicalProductTokens(name, brand, unit).join('|');
+}
+
+const KNOWN_CANONICAL_TITLES: ReadonlyArray<{ tokens: string[]; title: string }> = [
+  { tokens: ['pishori', 'rice'], title: 'Pishori Rice' },
+  { tokens: ['mwea', 'pishori', 'rice'], title: 'Mwea Pishori Rice' },
+  { tokens: ['basmati', 'rice'], title: 'Basmati Rice' },
+  { tokens: ['flour', 'maize'], title: 'Maize Flour (Unga)' },
+  { tokens: ['flour', 'wheat'], title: 'Wheat Flour' },
+  { tokens: ['cooking', 'oil'], title: 'Cooking Oil' },
+  { tokens: ['brown', 'sugar'], title: 'Brown Cane Sugar' },
+  { tokens: ['sugar', 'white'], title: 'White Sugar' },
+  { tokens: ['bean', 'yellow'], title: 'Yellow Beans' },
+  { tokens: ['bean', 'rosecoco'], title: 'Rosecoco Beans' },
+  { tokens: ['ndengu'], title: 'Green Grams (Ndengu)' },
+  { tokens: ['fresh', 'milk'], title: 'Fresh Milk' },
+  { tokens: ['cement', '50kg'], title: 'Portland Cement 50kg' },
+];
+
+function toTitleCase(input: string): string {
+  return input
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((w) => (/^\d+(kg|g|ml|l|gb|tb|mm|cm|m)$/i.test(w) ? w.toLowerCase() : w[0].toUpperCase() + w.slice(1).toLowerCase()))
+    .join(' ');
+}
+
+export function suggestCanonicalTitle(
+  name: string,
+  brand?: string | null,
+  unit?: string | null
+): {
+  canonicalKey: string;
+  baseKey: string;
+  suggestedTitle: string;
+} {
+  const canonicalKey = buildCanonicalProductKey(name, brand, unit);
+  const nameOnlyTokens = buildCanonicalProductTokens(name, null, null);
+  const baseKey = nameOnlyTokens.join('|');
+  for (const preset of KNOWN_CANONICAL_TITLES) {
+    if (preset.tokens.every((t) => nameOnlyTokens.includes(t))) {
+      return {
+        canonicalKey,
+        baseKey,
+        suggestedTitle: preset.title,
+      };
+    }
+  }
+  return {
+    canonicalKey,
+    baseKey,
+    suggestedTitle: toTitleCase(name || ''),
+  };
 }
 
 export function canonicalTokenScore(aTokens: string[], bTokens: string[]): number {
@@ -136,6 +294,7 @@ export interface ProductComparisonResult {
     barcode: string;
     department: string;
     canonicalKey: string;
+    specs?: string;
     lowestVendorPrice: number | null;
     inStockStoreCount: number;
   };
@@ -180,6 +339,7 @@ export function compareCatalogAndVendorPrices(params: {
   queryName?: string | null;
   brand?: string | null;
   unit?: string | null;
+  canonicalKey?: string | null;
   vendorListings: VendorListing[];
   marketPrices: MarketPriceEntry[];
   extraCatalog?: ExtraCatalogItem[];
@@ -215,8 +375,11 @@ export function compareCatalogAndVendorPrices(params: {
     queryTokens.length > 0
       ? queryTokens
       : buildCanonicalProductTokens(seedTitle, seedBrand, seedUnit);
+  const targetCanonicalKey =
+    (params.canonicalKey || '').trim() ||
+    buildCanonicalProductKey(seedTitle, seedBrand, seedUnit);
 
-  // 2. Match vendor listings across exact barcode and canonical normalized names
+  // 2. Match vendor listings across exact barcode, canonical_key, and normalized tokens
   const matchedOffers: StoreOfferComparison[] = [];
   const seenVendorListingIds = new Set<string>();
 
@@ -226,16 +389,22 @@ export function compareCatalogAndVendorPrices(params: {
     const isExactBarcode = Boolean(cleanBarcode && listingBarcode && listingBarcode === cleanBarcode);
 
     let isCanonical = false;
-    if (!isExactBarcode && searchTokens.length > 0) {
-      const listingTokens = buildCanonicalProductTokens(listing.product, listing.brand, listing.unit);
-      const score = canonicalTokenScore(searchTokens, listingTokens);
-      if (score >= 0.62) {
+    if (!isExactBarcode) {
+      const listingKey =
+        listing.canonical_key || buildCanonicalProductKey(listing.product, listing.brand, listing.unit);
+      if (targetCanonicalKey && listingKey && listingKey === targetCanonicalKey) {
         isCanonical = true;
-      } else if (
-        listing.product.toLowerCase().includes(seedTitle.toLowerCase()) &&
-        seedTitle.length >= 4
-      ) {
-        isCanonical = true;
+      } else if (searchTokens.length > 0) {
+        const listingTokens = buildCanonicalProductTokens(listing.product, listing.brand, listing.unit);
+        const score = canonicalTokenScore(searchTokens, listingTokens);
+        if (score >= 0.62) {
+          isCanonical = true;
+        } else if (
+          listing.product.toLowerCase().includes(seedTitle.toLowerCase()) &&
+          seedTitle.length >= 4
+        ) {
+          isCanonical = true;
+        }
       }
     }
 
@@ -253,7 +422,7 @@ export function compareCatalogAndVendorPrices(params: {
     }
   }
 
-  // Sort strictly cheapest first (exact barcode tie-breaker, then in-stock first)
+  // Sort strictly cheapest first (in-stock tie-breaker when same price, then exact barcode)
   matchedOffers.sort((a, b) => {
     if (a.listing.price !== b.listing.price) return a.listing.price - b.listing.price;
     if (a.matchType !== b.matchType) return a.matchType === 'exact_barcode' ? -1 : 1;
@@ -286,6 +455,7 @@ export function compareCatalogAndVendorPrices(params: {
   const catalogMatches = (params.extraCatalog || []).filter((item) => {
     const itemBarcode = normalizeBarcode(item.barcode);
     if (cleanBarcode && itemBarcode && itemBarcode === cleanBarcode) return true;
+    if (targetCanonicalKey && item.canonical_key && item.canonical_key === targetCanonicalKey) return true;
     if (searchTokens.length === 0) return false;
     const itemTokens = buildCanonicalProductTokens(item.name, item.brand, item.unit);
     return canonicalTokenScore(searchTokens, itemTokens) >= 0.62;
@@ -304,6 +474,12 @@ export function compareCatalogAndVendorPrices(params: {
     return searchTokens.length > 0 && canonicalTokenScore(searchTokens, tokens) >= 0.65;
   });
 
+  const specSummary =
+    exactListing?.specs ||
+    matchedOffers.find((o) => o.listing.specs)?.listing.specs ||
+    exactCatalog?.specs ||
+    catalogMatches.find((c) => c.specs)?.specs;
+
   return {
     canonicalHeader: {
       title: seedTitle,
@@ -311,8 +487,9 @@ export function compareCatalogAndVendorPrices(params: {
       unit: seedUnit,
       barcode: cleanBarcode || exactListing?.barcode || exactCatalog?.barcode || '',
       department:
-        exactListing?.category || exactCatalog?.department || hhProduct?.category || 'Groceries',
-      canonicalKey: buildCanonicalProductKey(seedTitle, seedBrand, seedUnit),
+        exactListing?.category || exactCatalog?.department || hhProduct?.category || 'Shopping',
+      canonicalKey: targetCanonicalKey,
+      ...(specSummary ? { specs: specSummary } : {}),
       lowestVendorPrice,
       inStockStoreCount: inStockOffers.length,
     },
@@ -362,6 +539,7 @@ export function computeTripStockReadiness(
     const itemTokens = buildCanonicalProductTokens(item.product, item.brand, item.unit);
 
     const matchingVendors = vendorListings.filter((v) => {
+      if (item.vendor_listing_id && v.id === item.vendor_listing_id) return true;
       const vTokens = buildCanonicalProductTokens(v.product, v.brand, v.unit);
       if (canonicalTokenScore(itemTokens, vTokens) >= 0.58) return true;
       return (
@@ -448,5 +626,49 @@ export function computeTripStockReadiness(
     estTotalKes,
     label: `${matchedInStock}/${totalItems} Items In Stock Nearby`,
     tone: 'ok',
+  };
+}
+
+export interface TripBudgetBreakdown {
+  readiness: TripStockReadiness;
+  itemsEstKes: number;
+  oneWayFareKes: number;
+  effectiveFareKes: number;
+  roundTrip: boolean;
+  totalCashNeededKes: number;
+  routeSummary: string;
+}
+
+export function computeTripBudgetBreakdown(
+  trip: ShoppingTrip,
+  tripItems: ShoppingItem[],
+  vendorListings: VendorListing[]
+): TripBudgetBreakdown {
+  const readiness = computeTripStockReadiness(tripItems, vendorListings);
+  const itemsEstKes = Math.round(readiness.estTotalKes);
+  const oneWayFareKes = Math.max(0, Math.round(Number(trip.est_fare_kes || 0)));
+  const roundTrip = trip.round_trip !== false;
+  const effectiveFareKes = oneWayFareKes > 0 ? (roundTrip ? oneWayFareKes * 2 : oneWayFareKes) : 0;
+  const totalCashNeededKes = itemsEstKes + effectiveFareKes;
+
+  const fromLabel = [trip.origin_town, trip.origin_county].filter(Boolean).join(', ');
+  const toLabel = [trip.destination_town, trip.destination_county].filter(Boolean).join(', ');
+  const routeSummary =
+    fromLabel && toLabel
+      ? `${fromLabel} -> ${toLabel}`
+      : toLabel
+      ? `Destination: ${toLabel}`
+      : fromLabel
+      ? `From: ${fromLabel}`
+      : '';
+
+  return {
+    readiness,
+    itemsEstKes,
+    oneWayFareKes,
+    effectiveFareKes,
+    roundTrip,
+    totalCashNeededKes,
+    routeSummary,
   };
 }

@@ -2,8 +2,10 @@ import 'dotenv/config';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
+import { searchKenyaCatalog500k } from './src/shared/kenyaCatalog500k.ts';
+import { estimateKenyaCorridorFare, searchKenyaRoutes } from './src/shared/kenyaTransportRoutes.ts';
 import { LISTS, SEP, stripStaticProducts } from './src/shared/syncCore.ts';
-import type { SyncChange } from './src/shared/types.ts';
+import type { SyncChange, TransportMode } from './src/shared/types.ts';
 import {
   ApiError,
   decodePayload,
@@ -734,7 +736,17 @@ app.get(
     const revQ = req.query.rev;
     const clientRev = typeof revQ === 'string' && /^\d+$/.test(revQ) ? Number.parseInt(revQ, 10) : null;
     const compressed = req.query.compressed === '1' || req.query.compressed === 'true';
-    const feed = await store.getVendorFeed(clientRev);
+    const filter = {
+      q: typeof req.query.q === 'string' ? req.query.q.trim() : '',
+      canonicalKey: typeof req.query.canonical_key === 'string' ? req.query.canonical_key.trim() : '',
+      category: typeof req.query.category === 'string' ? req.query.category.trim() : '',
+      county: typeof req.query.county === 'string' ? req.query.county.trim() : '',
+      town: typeof req.query.town === 'string' ? req.query.town.trim() : '',
+      limit: typeof req.query.limit === 'string' ? Number.parseInt(req.query.limit, 10) : undefined,
+      offset: typeof req.query.offset === 'string' ? Number.parseInt(req.query.offset, 10) : undefined,
+    };
+    const feed = await store.getVendorFeed(clientRev, filter);
+    res.setHeader('Cache-Control', 'private, max-age=15');
     if (!feed.changed) {
       res.json(feed);
       return;
@@ -748,6 +760,50 @@ app.get(
       return;
     }
     res.json(feed);
+  })
+);
+
+app.get(
+  '/api/catalog/search',
+  wrap(async (req, res) => {
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    const department = typeof req.query.department === 'string' ? req.query.department.trim() : '';
+    const county = typeof req.query.county === 'string' ? req.query.county.trim() : '';
+    const canonicalKey =
+      typeof req.query.canonical_key === 'string' ? req.query.canonical_key.trim() : '';
+    const page = typeof req.query.page === 'string' ? Number.parseInt(req.query.page, 10) || 1 : 1;
+    const limit = typeof req.query.limit === 'string' ? Number.parseInt(req.query.limit, 10) || 40 : 40;
+    res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=600');
+    res.json(searchKenyaCatalog500k({ q, department, county, canonicalKey, page, limit }));
+  })
+);
+
+app.get(
+  '/api/routes',
+  wrap(async (req, res) => {
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    const originCounty =
+      typeof req.query.origin_county === 'string' ? req.query.origin_county.trim() : '';
+    const originTown = typeof req.query.origin_town === 'string' ? req.query.origin_town.trim() : '';
+    const destinationCounty =
+      typeof req.query.destination_county === 'string' ? req.query.destination_county.trim() : '';
+    const destinationTown =
+      typeof req.query.destination_town === 'string' ? req.query.destination_town.trim() : '';
+    const mode = typeof req.query.mode === 'string' ? req.query.mode.trim() : '';
+    const limit = typeof req.query.limit === 'string' ? Number.parseInt(req.query.limit, 10) || 30 : 30;
+    const routes = searchKenyaRoutes({ q, originCounty, destinationCounty, mode, limit });
+    const estimate =
+      originCounty || originTown || destinationCounty || destinationTown
+        ? estimateKenyaCorridorFare({
+            originCounty,
+            originTown,
+            destinationCounty,
+            destinationTown,
+            mode: (mode || undefined) as TransportMode | undefined,
+          })
+        : null;
+    res.setHeader('Cache-Control', 'public, max-age=600, s-maxage=900');
+    res.json({ routes, estimate });
   })
 );
 

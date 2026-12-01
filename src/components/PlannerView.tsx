@@ -1,11 +1,14 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Bus,
   Calendar,
   CalendarCheck2,
   CalendarDays,
   Check,
   CheckSquare,
   CreditCard,
+  MapPin,
+  Pencil,
   Plus,
   ScanBarcode,
   Share2,
@@ -13,7 +16,9 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { computeTripStockReadiness } from '../shared/canonicalProduct.ts';
+import { computeTripBudgetBreakdown } from '../shared/canonicalProduct.ts';
+import { KENYA_COUNTIES, townsForCounty } from '../shared/kenyaLocations.ts';
+import { estimateKenyaCorridorFare } from '../shared/kenyaTransportRoutes.ts';
 import {
   formatDisplayDate,
   formatKes,
@@ -34,6 +39,7 @@ import type {
   ShoppingItem,
   ShoppingTrip,
   SubscriptionRecord,
+  TransportMode,
   VendorListing,
 } from '../shared/types.ts';
 import { BarcodeComparisonSheet } from './BarcodeComparisonSheet.tsx';
@@ -91,12 +97,101 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
   const [scannerOpen, setScannerOpen] = useState(false);
   const [radarState, setRadarState] = useState<{ open: boolean; barcode?: string }>({ open: false });
 
-  const [tripForm, setTripForm] = useState({
+  const defaultOriginCounty = 'Nairobi';
+  const defaultOriginTown = townsForCounty('Nairobi')[0] || 'Nairobi CBD';
+  const [tripForm, setTripForm] = useState<{
+    open: boolean;
+    editId: string | null;
+    title: string;
+    date: string;
+    notes: string;
+    origin_county: string;
+    origin_town: string;
+    destination_county: string;
+    destination_town: string;
+    transport_mode: TransportMode;
+    est_fare_kes: string;
+    round_trip: boolean;
+    fareOverridden: boolean;
+  }>({
     open: false,
+    editId: null,
     title: '',
     date: todayIsoDate(),
     notes: '',
+    origin_county: defaultOriginCounty,
+    origin_town: defaultOriginTown,
+    destination_county: defaultOriginCounty,
+    destination_town: townsForCounty('Nairobi')[1] || 'Westlands',
+    transport_mode: 'matatu',
+    est_fare_kes: '50',
+    round_trip: true,
+    fareOverridden: false,
   });
+
+  const openTripModal = (existing?: ShoppingTrip) => {
+    const oC = existing?.origin_county || 'Nairobi';
+    const oT = existing?.origin_town || townsForCounty(oC)[0] || '';
+    const dC = existing?.destination_county || oC;
+    const dT = existing?.destination_town || townsForCounty(dC)[1] || townsForCounty(dC)[0] || '';
+    const mode: TransportMode = existing?.transport_mode || 'matatu';
+    const est = estimateKenyaCorridorFare({
+      originCounty: oC,
+      originTown: oT,
+      destinationCounty: dC,
+      destinationTown: dT,
+      mode,
+    });
+    setTripForm({
+      open: true,
+      editId: existing?.id || null,
+      title: existing?.title || '',
+      date: existing?.date || todayIsoDate(),
+      notes: existing?.notes || '',
+      origin_county: oC,
+      origin_town: oT,
+      destination_county: dC,
+      destination_town: dT,
+      transport_mode: mode,
+      est_fare_kes:
+        existing?.est_fare_kes !== undefined
+          ? String(existing.est_fare_kes)
+          : String(est.oneWayFareKes),
+      round_trip: existing ? existing.round_trip !== false : true,
+      fareOverridden: Boolean(existing),
+    });
+  };
+
+  const applyTripRoutePatch = (
+    patch: Partial<{
+      origin_county: string;
+      origin_town: string;
+      destination_county: string;
+      destination_town: string;
+      transport_mode: TransportMode;
+    }>
+  ) => {
+    setTripForm((cur) => {
+      const next = { ...cur, ...patch };
+      if (patch.origin_county !== undefined && patch.origin_town === undefined) {
+        next.origin_town = townsForCounty(patch.origin_county)[0] || '';
+      }
+      if (patch.destination_county !== undefined && patch.destination_town === undefined) {
+        next.destination_town = townsForCounty(patch.destination_county)[0] || '';
+      }
+      if (!cur.fareOverridden) {
+        const est = estimateKenyaCorridorFare({
+          originCounty: next.origin_county,
+          originTown: next.origin_town,
+          destinationCounty: next.destination_county,
+          destinationTown: next.destination_town,
+          mode: next.transport_mode,
+        });
+        next.est_fare_kes = String(est.oneWayFareKes);
+      }
+      return next;
+    });
+  };
 
   const [planForm, setPlanForm] = useState({
     open: false,
@@ -175,16 +270,47 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
   const handleAddTrip = (e: React.FormEvent) => {
     e.preventDefault();
     if (!tripForm.title.trim()) return;
-    const trip: ShoppingTrip = {
-      id: Math.random().toString(36).slice(2, 12),
-      title: tripForm.title.trim(),
-      date: tripForm.date || todayIsoDate(),
-      notes: tripForm.notes.trim(),
-      done: false,
-      by: username,
-    };
-    onUpdateData((prev) => ({ ...prev, trips: [trip, ...prev.trips] }));
-    setTripForm({ open: false, title: '', date: todayIsoDate(), notes: '' });
+    const fareNum = Math.max(0, Math.round(Number(tripForm.est_fare_kes || 0) || 0));
+    if (tripForm.editId) {
+      onUpdateData((prev) => ({
+        ...prev,
+        trips: prev.trips.map((t) =>
+          t.id === tripForm.editId
+            ? {
+                ...t,
+                title: tripForm.title.trim(),
+                date: tripForm.date || todayIsoDate(),
+                notes: tripForm.notes.trim(),
+                origin_county: tripForm.origin_county,
+                origin_town: tripForm.origin_town,
+                destination_county: tripForm.destination_county,
+                destination_town: tripForm.destination_town,
+                transport_mode: tripForm.transport_mode,
+                est_fare_kes: fareNum,
+                round_trip: tripForm.round_trip,
+              }
+            : t
+        ),
+      }));
+    } else {
+      const trip: ShoppingTrip = {
+        id: Math.random().toString(36).slice(2, 12),
+        title: tripForm.title.trim(),
+        date: tripForm.date || todayIsoDate(),
+        notes: tripForm.notes.trim(),
+        done: false,
+        by: username,
+        origin_county: tripForm.origin_county,
+        origin_town: tripForm.origin_town,
+        destination_county: tripForm.destination_county,
+        destination_town: tripForm.destination_town,
+        transport_mode: tripForm.transport_mode,
+        est_fare_kes: fareNum,
+        round_trip: tripForm.round_trip,
+      };
+      onUpdateData((prev) => ({ ...prev, trips: [trip, ...prev.trips] }));
+    }
+    setTripForm((s) => ({ ...s, open: false, editId: null }));
   };
 
   const toggleTripDone = (id: string) => {
@@ -459,9 +585,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
             </button>
             <button
               type="button"
-              onClick={() =>
-                setTripForm({ open: true, title: '', date: todayIsoDate(), notes: '' })
-              }
+              onClick={() => openTripModal()}
               className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-slate-300 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50 min-h-[38px]"
             >
               <Plus className="w-3.5 h-3.5" />
@@ -503,9 +627,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                   {!readOnly && (
                     <button
                       type="button"
-                      onClick={() =>
-                        setTripForm({ open: true, title: '', date: todayIsoDate(), notes: '' })
-                      }
+                      onClick={() => openTripModal()}
                       className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] min-h-[38px] whitespace-nowrap shrink-0"
                     >
                       <Plus className="w-4 h-4" />
@@ -550,7 +672,8 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                   ) : (
                     data.trips.map((t) => {
                       const tripItems = data.shopping_items.filter((i) => i.trip_id === t.id);
-                      const readiness = computeTripStockReadiness(tripItems, vendorListings);
+                      const budget = computeTripBudgetBreakdown(t, tripItems, vendorListings);
+                      const readiness = budget.readiness;
                       const badgeCls =
                         readiness.tone === 'ok'
                           ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
@@ -560,7 +683,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                               ? 'bg-red-50 text-red-800 border-red-200'
                               : 'bg-slate-50 text-slate-600 border-slate-200';
                       return (
-                        <div key={t.id} className="py-2.5 flex items-center justify-between gap-2">
+                        <div key={t.id} className="py-3 flex items-start justify-between gap-2">
                           <button
                             type="button"
                             disabled={readOnly}
@@ -576,7 +699,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                             >
                               {t.done && <Check className="w-3 h-3" />}
                             </span>
-                            <div className="min-w-0">
+                            <div className="min-w-0 flex-1">
                               <p
                                 className={`text-sm font-medium truncate ${
                                   t.done ? 'line-through text-slate-400' : 'text-slate-900'
@@ -589,29 +712,60 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                                 {formatDisplayDate(t.date)}
                                 {t.notes ? ` · ${t.notes}` : ''}
                               </p>
+                              {budget.routeSummary && (
+                                <p className="text-[11px] text-sky-800 font-medium flex items-center gap-1 mt-1 truncate">
+                                  <Bus className="w-3 h-3 shrink-0 text-sky-600" />
+                                  <span className="truncate">{budget.routeSummary}</span>
+                                  {t.transport_mode && (
+                                    <span className="uppercase text-[10px] px-1.5 py-0.2 rounded bg-sky-100 text-sky-800">
+                                      {t.transport_mode}
+                                    </span>
+                                  )}
+                                </p>
+                              )}
                               <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                                 <span
                                   className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[10px] font-semibold ${badgeCls}`}
                                 >
                                   {readiness.label}
                                 </span>
-                                {readiness.estTotalKes > 0 && (
-                                  <span className="text-[10px] font-bold text-slate-700 tabular-nums">
-                                    Est. {formatKes(readiness.estTotalKes)}
-                                  </span>
-                                )}
                               </div>
+                              {(budget.itemsEstKes > 0 || budget.effectiveFareKes > 0) && (
+                                <div className="mt-1.5 px-2.5 py-1.5 rounded-xl bg-slate-50/90 border border-slate-200/80 text-[11px] text-slate-700 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 tabular-nums">
+                                  <span>Items: {formatKes(budget.itemsEstKes)}</span>
+                                  {budget.effectiveFareKes > 0 && (
+                                    <span>
+                                      Fare ({budget.roundTrip ? 'Round-Trip' : 'One-Way'}):{' '}
+                                      {formatKes(budget.effectiveFareKes)}
+                                    </span>
+                                  )}
+                                  <strong className="text-[#1F5FCF]">
+                                    Total Cash: {formatKes(budget.totalCashNeededKes)}
+                                  </strong>
+                                </div>
+                              )}
                             </div>
                           </button>
                           {!readOnly && (
-                            <button
-                              type="button"
-                              onClick={() => deleteTrip(t.id)}
-                              className="p-1.5 text-slate-400 hover:text-[#D92B2B] rounded-lg"
-                              aria-label="Delete trip"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
+                            <div className="flex items-center gap-0.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => openTripModal(t)}
+                                className="p-1.5 text-slate-400 hover:text-[#1F5FCF] rounded-lg"
+                                aria-label="Edit trip & route fare"
+                                title="Edit trip & route fare"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => deleteTrip(t.id)}
+                                className="p-1.5 text-slate-400 hover:text-[#D92B2B] rounded-lg"
+                                aria-label="Delete trip"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
                           )}
                         </div>
                       );
@@ -959,8 +1113,14 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                           <p className="text-xs text-slate-500 tabular-nums">
                             {formatQty(item.qty)} {item.unit || 'unit(s)'}
                             {item.est_price ? ` · est. ${formatMoney(item.est_price)}` : ''}
+                            {item.preferred_shop ? ` · ${item.preferred_shop}` : ''}
                             {tripTitle ? ` · ${tripTitle}` : ''}
                           </p>
+                          {item.specs_note && (
+                            <p className="text-[11px] text-slate-500 truncate mt-0.5">
+                              Specs: {item.specs_note}
+                            </p>
+                          )}
                         </div>
                       </button>
                       {!readOnly && (
@@ -1018,6 +1178,9 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                 trip_id: tripId || null,
                 picked: false,
                 by: username,
+                ...(item.preferred_shop ? { preferred_shop: item.preferred_shop } : {}),
+                ...(item.vendor_listing_id ? { vendor_listing_id: item.vendor_listing_id } : {}),
+                ...(item.specs_note ? { specs_note: item.specs_note } : {}),
               },
             ],
           }));
@@ -1029,43 +1192,204 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
         }}
       />
 
-      {/* New Trip Modal */}
+      {/* New / Edit Trip Modal with Kenyan Origin -> Destination Fare Budgeting */}
       {tripForm.open && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4">
           <form
             onSubmit={handleAddTrip}
-            className="w-full max-w-md bg-white rounded-2xl border border-slate-200 p-5 space-y-4"
+            className="w-full max-w-lg bg-white rounded-2xl border border-slate-200 p-5 space-y-3.5 max-h-[92vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-slate-900">Schedule Shopping Trip</h3>
+              <h3 className="text-base font-bold text-slate-900">
+                {tripForm.editId ? 'Edit Trip & Route Cash Budget' : 'Plan Shopping Trip & Fare Budget'}
+              </h3>
               <button
                 type="button"
-                onClick={() => setTripForm((s) => ({ ...s, open: false }))}
+                onClick={() => setTripForm((s) => ({ ...s, open: false, editId: null }))}
                 className="text-slate-400 hover:text-slate-700"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Trip Title</label>
-              <input
-                type="text"
-                required
-                value={tripForm.title}
-                onChange={(e) => setTripForm((s) => ({ ...s, title: e.target.value }))}
-                placeholder="e.g. Weekend Supermarket Run"
-                className="w-full min-h-[42px] rounded-xl border border-slate-300 px-3 py-2 text-sm"
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Trip Title</label>
+                <input
+                  type="text"
+                  required
+                  value={tripForm.title}
+                  onChange={(e) => setTripForm((s) => ({ ...s, title: e.target.value }))}
+                  placeholder="e.g. Gikomba & CBD Hardware Run"
+                  className="w-full min-h-[40px] rounded-xl border border-slate-300 px-3 py-1.5 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Date</label>
+                <input
+                  type="date"
+                  value={tripForm.date}
+                  onChange={(e) => setTripForm((s) => ({ ...s, date: e.target.value }))}
+                  className="w-full min-h-[40px] rounded-xl border border-slate-300 px-2.5 py-1.5 text-sm font-mono"
+                />
+              </div>
             </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Date</label>
-              <input
-                type="date"
-                value={tripForm.date}
-                onChange={(e) => setTripForm((s) => ({ ...s, date: e.target.value }))}
-                className="w-full min-h-[42px] rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono"
-              />
+
+            <div className="rounded-xl bg-sky-50/70 border border-sky-200/80 p-3 space-y-2.5">
+              <p className="text-xs font-bold text-sky-900 flex items-center gap-1.5">
+                <MapPin className="w-3.5 h-3.5 text-[#1F5FCF]" />
+                Route &amp; Transport Fare Planner (Before Leaving Home)
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
+                    From County
+                  </label>
+                  <select
+                    value={tripForm.origin_county}
+                    onChange={(e) => applyTripRoutePatch({ origin_county: e.target.value })}
+                    className="w-full min-h-[36px] rounded-lg border border-slate-300 bg-white px-2 text-xs"
+                  >
+                    {KENYA_COUNTIES.map((c) => (
+                      <option key={c.code} value={c.name}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
+                    From Town / Stage
+                  </label>
+                  <select
+                    value={tripForm.origin_town}
+                    onChange={(e) => applyTripRoutePatch({ origin_town: e.target.value })}
+                    className="w-full min-h-[36px] rounded-lg border border-slate-300 bg-white px-2 text-xs"
+                  >
+                    {townsForCounty(tripForm.origin_county).map((tw) => (
+                      <option key={tw} value={tw}>
+                        {tw}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
+                    To County
+                  </label>
+                  <select
+                    value={tripForm.destination_county}
+                    onChange={(e) => applyTripRoutePatch({ destination_county: e.target.value })}
+                    className="w-full min-h-[36px] rounded-lg border border-slate-300 bg-white px-2 text-xs"
+                  >
+                    {KENYA_COUNTIES.map((c) => (
+                      <option key={c.code} value={c.name}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
+                    Destination Market / Town
+                  </label>
+                  <select
+                    value={tripForm.destination_town}
+                    onChange={(e) => applyTripRoutePatch({ destination_town: e.target.value })}
+                    className="w-full min-h-[36px] rounded-lg border border-slate-300 bg-white px-2 text-xs"
+                  >
+                    {townsForCounty(tripForm.destination_county).map((tw) => (
+                      <option key={tw} value={tw}>
+                        {tw}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-end">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
+                    Transport Mode
+                  </label>
+                  <select
+                    value={tripForm.transport_mode}
+                    onChange={(e) =>
+                      applyTripRoutePatch({ transport_mode: e.target.value as TransportMode })
+                    }
+                    className="w-full min-h-[36px] rounded-lg border border-slate-300 bg-white px-2 text-xs"
+                  >
+                    <option value="matatu">Matatu / Stage</option>
+                    <option value="bus">Highway Bus</option>
+                    <option value="shuttle">14-Seater Shuttle</option>
+                    <option value="sgr">Madaraka Express (SGR)</option>
+                    <option value="boda">Boda Boda</option>
+                    <option value="tuktuk">Tuk-Tuk</option>
+                    <option value="walk">Walking (KES 0)</option>
+                    <option value="personal_car">Personal Car Fuel</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
+                    One-Way Fare (KES)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="10"
+                    value={tripForm.est_fare_kes}
+                    onChange={(e) =>
+                      setTripForm((s) => ({
+                        ...s,
+                        est_fare_kes: e.target.value,
+                        fareOverridden: true,
+                      }))
+                    }
+                    className="w-full min-h-[36px] rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-mono font-bold tabular-nums"
+                  />
+                </div>
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 min-h-[36px] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={tripForm.round_trip}
+                    onChange={(e) => setTripForm((s) => ({ ...s, round_trip: e.target.checked }))}
+                    className="rounded border-slate-300 text-[#1F5FCF]"
+                  />
+                  Round-Trip (×2 Fare)
+                </label>
+              </div>
+              <p className="text-[11px] text-sky-900 font-medium tabular-nums">
+                Estimated Transport Cash:{' '}
+                <strong>
+                  {formatKes(
+                    Math.max(0, Math.round(Number(tripForm.est_fare_kes || 0) || 0)) *
+                      (tripForm.round_trip ? 2 : 1)
+                  )}
+                </strong>
+                {tripForm.fareOverridden && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const est = estimateKenyaCorridorFare({
+                        originCounty: tripForm.origin_county,
+                        originTown: tripForm.origin_town,
+                        destinationCounty: tripForm.destination_county,
+                        destinationTown: tripForm.destination_town,
+                        mode: tripForm.transport_mode,
+                      });
+                      setTripForm((s) => ({
+                        ...s,
+                        est_fare_kes: String(est.oneWayFareKes),
+                        fareOverridden: false,
+                      }));
+                    }}
+                    className="ml-2 underline text-[#1F5FCF]"
+                  >
+                    Reset to Kenya corridor estimate
+                  </button>
+                )}
+              </p>
             </div>
+
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
                 Notes (Optional)
@@ -1074,14 +1398,14 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                 type="text"
                 value={tripForm.notes}
                 onChange={(e) => setTripForm((s) => ({ ...s, notes: e.target.value }))}
-                placeholder="Store or budget notes"
-                className="w-full min-h-[42px] rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                placeholder="Shop names, luggage, or budget notes"
+                className="w-full min-h-[40px] rounded-xl border border-slate-300 px-3 py-1.5 text-sm"
               />
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
-                onClick={() => setTripForm((s) => ({ ...s, open: false }))}
+                onClick={() => setTripForm((s) => ({ ...s, open: false, editId: null }))}
                 className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700"
               >
                 Cancel
@@ -1090,7 +1414,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                 type="submit"
                 className="px-4 py-2 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold"
               >
-                Save Trip
+                {tripForm.editId ? 'Update Trip' : 'Save Trip'}
               </button>
             </div>
           </form>

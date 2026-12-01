@@ -722,6 +722,56 @@ function renderInlineProductSvg(iconKey: ProductIconKey, px: number): React.Reac
         </svg>
       );
 
+    case 'transport_bus':
+      return (
+        <svg {...common}>
+          <rect x="10" y="14" width="44" height="32" rx="7" fill="#0284C7" stroke="#075985" strokeWidth="2.4" />
+          <rect x="15" y="19" width="15" height="11" rx="2" fill="#E0F2FE" />
+          <rect x="33" y="19" width="16" height="11" rx="2" fill="#E0F2FE" />
+          <path d="M10 36h44" stroke="#FACC15" strokeWidth="3.5" />
+          <circle cx="20" cy="48" r="5" fill="#1E293B" stroke="#94A3B8" strokeWidth="2" />
+          <circle cx="44" cy="48" r="5" fill="#1E293B" stroke="#94A3B8" strokeWidth="2" />
+        </svg>
+      );
+
+    case 'furniture_sofa':
+      return (
+        <svg {...common}>
+          <rect x="14" y="16" width="36" height="18" rx="6" fill="#0D9488" stroke="#115E59" strokeWidth="2.3" />
+          <rect x="9" y="27" width="46" height="17" rx="5" fill="#14B8A6" stroke="#115E59" strokeWidth="2.3" />
+          <path d="M16 44v7M48 44v7" stroke="#78350F" strokeWidth="4" strokeLinecap="round" />
+        </svg>
+      );
+
+    case 'service_scissors':
+      return (
+        <svg {...common}>
+          <circle cx="19" cy="44" r="7" fill="none" stroke="#4F46E5" strokeWidth="3.5" />
+          <circle cx="45" cy="44" r="7" fill="none" stroke="#4F46E5" strokeWidth="3.5" />
+          <path d="M23 39l22-27M41 39L19 12" stroke="#475569" strokeWidth="3.5" strokeLinecap="round" />
+          <circle cx="32" cy="27" r="2.2" fill="#0F172A" />
+        </svg>
+      );
+
+    case 'school_book':
+      return (
+        <svg {...common}>
+          <rect x="13" y="10" width="38" height="44" rx="5" fill="#2563EB" stroke="#1E3A8A" strokeWidth="2.4" />
+          <path d="M21 10v44" stroke="#93C5FD" strokeWidth="2.6" />
+          <rect x="26" y="19" width="18" height="10" rx="2" fill="#EFF6FF" />
+          <path d="M26 37h17M26 43h12" stroke="#BFDBFE" strokeWidth="2.4" strokeLinecap="round" />
+        </svg>
+      );
+
+    case 'watch_jewel':
+      return (
+        <svg {...common}>
+          <rect x="24" y="8" width="16" height="48" rx="4" fill="#9333EA" stroke="#581C87" strokeWidth="2.2" />
+          <circle cx="32" cy="32" r="14" fill="#FAF5FF" stroke="#6B21A8" strokeWidth="2.6" />
+          <path d="M32 24v8l5 4" fill="none" stroke="#6B21A8" strokeWidth="2.6" strokeLinecap="round" />
+        </svg>
+      );
+
     case 'basket':
     default:
       return (

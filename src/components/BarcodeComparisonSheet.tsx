@@ -35,7 +35,16 @@ interface BarcodeComparisonSheetProps {
   onClose: () => void;
   onAddToTrip?: (
     tripId: string,
-    item: { product: string; brand?: string; unit: string; est_price: number; qty: number }
+    item: {
+      product: string;
+      brand?: string;
+      unit: string;
+      est_price: number;
+      qty: number;
+      preferred_shop?: string;
+      vendor_listing_id?: string;
+      specs_note?: string;
+    }
   ) => void;
   onMessageUser?: (targetUid: string, targetUsername: string, topic?: string) => void;
   onScanAnother?: () => void;
@@ -83,7 +92,7 @@ export const BarcodeComparisonSheet: React.FC<BarcodeComparisonSheetProps> = ({
       ? selectedTripId
       : activeTrips[0]?.id || trips[0]?.id || '';
 
-  const triggerAddToTrip = (priceOverride?: number) => {
+  const triggerAddToTrip = (priceOverride?: number, listingOverride?: VendorListing) => {
     if (!onAddToTrip) return;
     const estPrice =
       typeof priceOverride === 'number' && priceOverride > 0
@@ -92,14 +101,22 @@ export const BarcodeComparisonSheet: React.FC<BarcodeComparisonSheetProps> = ({
           catalogMatches[0]?.ref_price ||
           crowdOffers[0]?.entry.price ||
           0;
+    const specsNote = listingOverride?.specs || canonicalHeader.specs;
     onAddToTrip(effectiveTripId, {
       product: canonicalHeader.title,
       brand: canonicalHeader.brand || undefined,
       unit: canonicalHeader.unit || 'unit(s)',
       est_price: estPrice,
       qty: 1,
+      ...(listingOverride?.shop_name ? { preferred_shop: listingOverride.shop_name } : {}),
+      ...(listingOverride?.id ? { vendor_listing_id: listingOverride.id } : {}),
+      ...(specsNote ? { specs_note: specsNote } : {}),
     });
-    setAddedFeedback('Added to shopping trip in Planner');
+    setAddedFeedback(
+      listingOverride?.shop_name
+        ? `Added to Planner (${listingOverride.shop_name})`
+        : 'Added to shopping trip in Planner'
+    );
     setTimeout(() => setAddedFeedback(null), 2600);
   };
 
@@ -138,6 +155,11 @@ export const BarcodeComparisonSheet: React.FC<BarcodeComparisonSheetProps> = ({
                   .filter(Boolean)
                   .join(' · ')}
               </p>
+              {canonicalHeader.specs && (
+                <p className="mt-0.5 text-[11px] font-medium text-slate-700 truncate">
+                  Specs: {canonicalHeader.specs}
+                </p>
+              )}
             </div>
           </div>
 
@@ -286,6 +308,11 @@ export const BarcodeComparisonSheet: React.FC<BarcodeComparisonSheetProps> = ({
                                 .join(' · ')}
                             </span>
                           </p>
+                          {listing.specs && (
+                            <p className="text-[11px] text-slate-500 truncate mt-0.5">
+                              Specs: {listing.specs}
+                            </p>
+                          )}
                         </div>
                       </div>
 
@@ -308,8 +335,8 @@ export const BarcodeComparisonSheet: React.FC<BarcodeComparisonSheetProps> = ({
                           {onAddToTrip && (
                             <button
                               type="button"
-                              onClick={() => triggerAddToTrip(listing.price)}
-                              title="Add to Shopping Trip"
+                              onClick={() => triggerAddToTrip(listing.price, listing)}
+                              title={`Add from ${listing.shop_name} to Shopping Trip`}
                               className="p-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-blue-50 text-[#1F5FCF]"
                             >
                               <Plus className="w-4 h-4" />

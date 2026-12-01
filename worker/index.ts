@@ -1,5 +1,8 @@
 import { deflate, inflate } from 'pako';
+import { buildCanonicalProductKey } from '../src/shared/canonicalProduct.ts';
+import { getCatalogUniverseStats, searchKenyaCatalog500k } from '../src/shared/kenyaCatalog500k.ts';
 import { isValidKenyanCounty } from '../src/shared/kenyaLocations.ts';
+import { estimateKenyaCorridorFare, searchKenyaRoutes } from '../src/shared/kenyaTransportRoutes.ts';
 import {
   buildBusinessPitchData,
   buildPersonalPitchData,
@@ -55,6 +58,9 @@ interface D1PreparedStatement {
 
 interface D1Database {
   prepare(query: string): D1PreparedStatement;
+  batch?<T = Record<string, unknown>>(
+    statements: D1PreparedStatement[]
+  ): Promise<Array<{ success: boolean; results?: T[] }>>;
 }
 
 interface AssetsBinding {
@@ -241,6 +247,7 @@ interface VendorListingRow {
   id: string;
   vendor_uid: string;
   vendor_username: string;
+  vendor_icon?: string | null;
   shop_name: string;
   county: string;
   town: string;
@@ -250,11 +257,30 @@ interface VendorListingRow {
   product: string;
   brand: string | null;
   barcode?: string | null;
+  canonical_key?: string | null;
+  specs?: string | null;
   category: string;
   unit: string;
   price: number;
   units_remaining: number;
+  initial_stock?: number | null;
+  stock_display_mode?: string | null;
   updated: string;
+}
+
+interface CanonicalCatalogRow {
+  id: string;
+  canonical_key: string;
+  name: string;
+  barcode: string | null;
+  department: string;
+  category: string;
+  brand: string | null;
+  unit: string;
+  specs: string | null;
+  ref_price: number;
+  store_hint: string | null;
+  county: string | null;
 }
 
 interface EventRow {
@@ -975,36 +1001,58 @@ async function saveVendorState(db: D1Database, uid: string, doc: VendorStateDoc)
 
 async function rebuildVendorListings(db: D1Database, user: DbUserRow, skus: VendorSku[]): Promise<number> {
   await ensureExtendedTables(db);
-  await db.prepare('DELETE FROM vendor_listings WHERE vendor_uid = ?').bind(user.uid).run();
+  const stmts: D1PreparedStatement[] = [
+    db.prepare('DELETE FROM vendor_listings WHERE vendor_uid = ?').bind(user.uid),
+  ];
   const profile = parseVendorProfile(user.vendor_profile);
   const hasLocation = Boolean(profile && profile.county && profile.town && profile.exact_location);
   if (hasLocation) {
     const published = skus.filter((s) => s.published !== false);
+    const stamp = nowUtcIso();
+    const displayMode = profile!.stock_display_mode === 'relative' ? 'relative' : 'exact';
     for (const sku of published) {
-      await db
-        .prepare(
-          'INSERT OR REPLACE INTO vendor_listings (id, vendor_uid, vendor_username, shop_name, county, town, exact_location, contact_info, allow_message, product, brand, barcode, category, unit, price, units_remaining, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-        )
-        .bind(
-          `${user.uid}:${sku.id}`,
-          user.uid,
-          user.username,
-          profile!.shop_name || user.username,
-          profile!.county,
-          profile!.town,
-          profile!.exact_location,
-          sku.contact_info || profile!.contact_info || null,
-          user.msg_visible ? 1 : 0,
-          sku.name,
-          sku.brand || null,
-          sku.barcode ? String(sku.barcode).trim().slice(0, 40) : null,
-          sku.category,
-          sku.unit,
-          sku.sell_price,
-          Math.max(0, sku.units_remaining),
-          sku.updated || nowUtcIso()
-        )
-        .run();
+      const canonicalKey =
+        (sku.canonical_key || '').trim() || buildCanonicalProductKey(sku.name, sku.brand, sku.unit);
+      stmts.push(
+        db
+          .prepare(
+            'INSERT OR REPLACE INTO vendor_listings (id, vendor_uid, vendor_username, vendor_icon, shop_name, county, town, exact_location, contact_info, allow_message, product, brand, barcode, canonical_key, specs, category, unit, price, units_remaining, initial_stock, stock_display_mode, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+          )
+          .bind(
+            `${user.uid}:${sku.id}`,
+            user.uid,
+            user.username,
+            profile!.icon || null,
+            profile!.shop_name || user.username,
+            profile!.county,
+            profile!.town,
+            profile!.exact_location,
+            sku.contact_info || profile!.contact_info || null,
+            user.msg_visible ? 1 : 0,
+            sku.name,
+            sku.brand || null,
+            sku.barcode ? String(sku.barcode).trim().slice(0, 40) : null,
+            canonicalKey || null,
+            sku.specs ? String(sku.specs).trim().slice(0, 240) : null,
+            sku.category,
+            sku.unit,
+            sku.sell_price,
+            Math.max(0, sku.units_remaining),
+            sku.initial_stock ?? Math.max(0, sku.units_remaining),
+            displayMode,
+            sku.updated || stamp
+          )
+      );
+    }
+  }
+  const CHUNK_SIZE = 50;
+  if (typeof db.batch === 'function') {
+    for (let i = 0; i < stmts.length; i += CHUNK_SIZE) {
+      await db.batch(stmts.slice(i, i + CHUNK_SIZE));
+    }
+  } else {
+    for (const st of stmts) {
+      await st.run();
     }
   }
   return kvBump(db, 'vendor:rev');
@@ -1056,10 +1104,47 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
       'CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, owner_uid TEXT NOT NULL, owner_username TEXT NOT NULL, title TEXT NOT NULL, category TEXT NOT NULL, county TEXT NOT NULL, venue TEXT NOT NULL, event_date TEXT NOT NULL, event_time TEXT NOT NULL DEFAULT \'10:00\', entry_fee_kes INTEGER NOT NULL DEFAULT 0, description TEXT NOT NULL DEFAULT \'\', organizer_name TEXT NOT NULL, is_featured INTEGER NOT NULL DEFAULT 0, mpesa_receipt TEXT, created TEXT NOT NULL, updated TEXT NOT NULL, expires_at TEXT)'
     )
     .run();
-  try {
-    await db.prepare('ALTER TABLE vendor_listings ADD COLUMN barcode TEXT').run();
-  } catch {
-    // column already exists
+  await db
+    .prepare(
+      'CREATE TABLE IF NOT EXISTS canonical_catalog (id TEXT PRIMARY KEY, name TEXT NOT NULL, canonical_key TEXT NOT NULL, department TEXT NOT NULL, category TEXT NOT NULL, brand TEXT, unit TEXT NOT NULL DEFAULT \'unit(s)\', specs TEXT, ref_price REAL NOT NULL DEFAULT 0, barcode TEXT, store_hint TEXT, county TEXT, search_text TEXT DEFAULT \'\')'
+    )
+    .run();
+  await db
+    .prepare(
+      'CREATE TABLE IF NOT EXISTS transport_routes (id TEXT PRIMARY KEY, origin_county TEXT NOT NULL, origin_town TEXT NOT NULL, destination_county TEXT NOT NULL, destination_town TEXT NOT NULL, mode TEXT NOT NULL, operator_hint TEXT, distance_km REAL NOT NULL DEFAULT 0, est_duration_min INTEGER NOT NULL DEFAULT 0, fare_min_kes REAL NOT NULL DEFAULT 0, fare_max_kes REAL NOT NULL DEFAULT 0, fare_typical_kes REAL NOT NULL DEFAULT 0, notes TEXT)'
+    )
+    .run();
+  const alterColumns = [
+    'ALTER TABLE vendor_listings ADD COLUMN barcode TEXT',
+    'ALTER TABLE vendor_listings ADD COLUMN canonical_key TEXT',
+    'ALTER TABLE vendor_listings ADD COLUMN specs TEXT',
+    'ALTER TABLE vendor_listings ADD COLUMN vendor_icon TEXT',
+    'ALTER TABLE vendor_listings ADD COLUMN initial_stock REAL',
+    'ALTER TABLE vendor_listings ADD COLUMN stock_display_mode TEXT',
+  ];
+  for (const sql of alterColumns) {
+    try {
+      await db.prepare(sql).run();
+    } catch {
+      // column already exists
+    }
+  }
+  const indexDdls = [
+    'CREATE INDEX IF NOT EXISTS idx_vendor_listings_canonical_price ON vendor_listings (canonical_key, price ASC)',
+    'CREATE INDEX IF NOT EXISTS idx_vendor_listings_cat_loc_price ON vendor_listings (category, county, town, price ASC)',
+    'CREATE INDEX IF NOT EXISTS idx_vendor_listings_vendor ON vendor_listings (vendor_uid)',
+    'CREATE INDEX IF NOT EXISTS idx_canonical_catalog_key ON canonical_catalog (canonical_key)',
+    'CREATE INDEX IF NOT EXISTS idx_canonical_catalog_dept_price ON canonical_catalog (department, ref_price ASC)',
+    'CREATE INDEX IF NOT EXISTS idx_canonical_catalog_barcode ON canonical_catalog (barcode)',
+    'CREATE INDEX IF NOT EXISTS idx_transport_routes_corridor ON transport_routes (origin_county, origin_town, destination_county, destination_town)',
+    'CREATE INDEX IF NOT EXISTS idx_transport_routes_dest ON transport_routes (destination_county, destination_town, mode)',
+  ];
+  for (const sql of indexDdls) {
+    try {
+      await db.prepare(sql).run();
+    } catch {
+      // index already exists
+    }
   }
   extendedTablesEnsured = true;
 }
@@ -2081,86 +2166,210 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/market/vendors' && request.method === 'GET') {
         await requireSession(request, env);
+        await ensureExtendedTables(env.DB);
         const revQ = url.searchParams.get('rev');
         const clientRev = revQ && /^\d+$/.test(revQ) ? Number.parseInt(revQ, 10) : null;
         const compressed = url.searchParams.get('compressed') === '1' || url.searchParams.get('compressed') === 'true';
+        const q = (url.searchParams.get('q') || '').trim();
+        const canonicalKey = (url.searchParams.get('canonical_key') || '').trim();
+        const category = (url.searchParams.get('category') || '').trim();
+        const county = (url.searchParams.get('county') || '').trim();
+        const town = (url.searchParams.get('town') || '').trim();
+        const limit = Math.min(500, Math.max(1, Number.parseInt(url.searchParams.get('limit') || '300', 10) || 300));
+        const offset = Math.max(0, Number.parseInt(url.searchParams.get('offset') || '0', 10) || 0);
+        const hasFilter = Boolean(q || canonicalKey || category || county || town || offset > 0);
+
         const revRaw = await kvGet(env.DB, 'vendor:rev');
         const rev = revRaw ? Number.parseInt(revRaw, 10) || 1 : 1;
-        if (clientRev !== null && clientRev === rev && rev > 0) {
+        if (!hasFilter && clientRev !== null && clientRev === rev && rev > 0) {
           return json({ changed: false, rev });
         }
-        const [rows, vendorUsers, vendorStateRows] = await Promise.all([
-          env.DB.prepare('SELECT * FROM vendor_listings ORDER BY updated DESC LIMIT 1500').all<VendorListingRow>(),
-          env.DB.prepare('SELECT uid, vendor_profile FROM users WHERE pending = 0 AND vendor_profile IS NOT NULL').all<{
-            uid: string;
-            vendor_profile: string | null;
-          }>(),
-          env.DB.prepare('SELECT uid, payload FROM vendor_states').all<{
-            uid: string;
-            payload: string;
-          }>(),
-        ]);
-        const iconByUid = new Map<string, string>();
-        const modeByUid = new Map<string, 'exact' | 'relative'>();
-        for (const vu of vendorUsers.results) {
-          const prof = parseVendorProfile(vu.vendor_profile);
-          if (prof?.icon) iconByUid.set(vu.uid, prof.icon);
-          if (prof?.stock_display_mode === 'relative' || prof?.stock_display_mode === 'exact') {
-            modeByUid.set(vu.uid, prof.stock_display_mode);
+
+        const whereParts: string[] = [];
+        const binds: unknown[] = [];
+        if (canonicalKey) {
+          whereParts.push('canonical_key = ?');
+          binds.push(canonicalKey);
+        }
+        if (category) {
+          whereParts.push('LOWER(category) = LOWER(?)');
+          binds.push(category);
+        }
+        if (county) {
+          whereParts.push('LOWER(county) = LOWER(?)');
+          binds.push(county);
+        }
+        if (town) {
+          whereParts.push('LOWER(town) = LOWER(?)');
+          binds.push(town);
+        }
+        if (q) {
+          const likePattern = `%${q.toLowerCase()}%`;
+          const canonQuery = buildCanonicalProductKey(q);
+          if (canonQuery) {
+            whereParts.push(
+              '(LOWER(product) LIKE ? OR LOWER(COALESCE(brand, \'\')) LIKE ? OR LOWER(COALESCE(specs, \'\')) LIKE ? OR COALESCE(barcode, \'\') LIKE ? OR canonical_key = ?)'
+            );
+            binds.push(likePattern, likePattern, likePattern, likePattern, canonQuery);
+          } else {
+            whereParts.push(
+              '(LOWER(product) LIKE ? OR LOWER(COALESCE(brand, \'\')) LIKE ? OR LOWER(COALESCE(specs, \'\')) LIKE ? OR COALESCE(barcode, \'\') LIKE ?)'
+            );
+            binds.push(likePattern, likePattern, likePattern, likePattern);
           }
         }
-        const initialStockByListingId = new Map<string, number>();
-        const barcodeByListingId = new Map<string, string>();
-        for (const vs of vendorStateRows.results) {
-          try {
-            const parsed = JSON.parse(vs.payload) as {
-              skus?: Array<{ id?: string; initial_stock?: number; barcode?: string }>;
-            };
-            if (Array.isArray(parsed?.skus)) {
-              for (const s of parsed.skus) {
-                if (s?.id && typeof s.initial_stock === 'number' && Number.isFinite(s.initial_stock)) {
-                  initialStockByListingId.set(`${vs.uid}:${s.id}`, s.initial_stock);
-                }
-                if (s?.id && typeof s.barcode === 'string' && s.barcode.trim()) {
-                  barcodeByListingId.set(`${vs.uid}:${s.id}`, s.barcode.trim());
-                }
-              }
-            }
-          } catch {
-            // ignore malformed vendor state
-          }
-        }
-        const listings: VendorListing[] = rows.results.map((r) => {
-          const initialStock = initialStockByListingId.get(r.id);
-          const resolvedBarcode = (r.barcode || barcodeByListingId.get(r.id) || '').trim();
-          const mode = modeByUid.get(r.vendor_uid) || 'exact';
-          return {
-            id: r.id,
-            vendor_uid: r.vendor_uid,
-            vendor_username: r.vendor_username,
-            ...(iconByUid.get(r.vendor_uid) ? { vendor_icon: iconByUid.get(r.vendor_uid) } : {}),
-            shop_name: r.shop_name,
-            county: r.county,
-            town: r.town,
-            exact_location: r.exact_location,
-            contact_info: r.contact_info || undefined,
-            allow_message: Boolean(r.allow_message),
-            product: r.product,
-            brand: r.brand || undefined,
-            ...(resolvedBarcode ? { barcode: resolvedBarcode } : {}),
-            category: r.category,
-            unit: r.unit,
-            price: r.price,
-            units_remaining: r.units_remaining,
-            ...(initialStock !== undefined ? { initial_stock: initialStock } : {}),
-            stock_display_mode: mode,
-            updated: r.updated,
-          };
-        });
+
+        const whereSql = whereParts.length > 0 ? `WHERE ${whereParts.join(' AND ')}` : '';
+        const sql = `SELECT * FROM vendor_listings ${whereSql} ORDER BY price ASC, updated DESC LIMIT ? OFFSET ?`;
+        const rows = await env.DB.prepare(sql)
+          .bind(...binds, limit, offset)
+          .all<VendorListingRow>();
+
+        const listings: VendorListing[] = rows.results.map((r) => ({
+          id: r.id,
+          vendor_uid: r.vendor_uid,
+          vendor_username: r.vendor_username,
+          ...(r.vendor_icon ? { vendor_icon: r.vendor_icon } : {}),
+          shop_name: r.shop_name,
+          county: r.county,
+          town: r.town,
+          exact_location: r.exact_location,
+          contact_info: r.contact_info || undefined,
+          allow_message: Boolean(r.allow_message),
+          product: r.product,
+          brand: r.brand || undefined,
+          ...(r.barcode ? { barcode: r.barcode } : {}),
+          canonical_key:
+            (r.canonical_key || '').trim() || buildCanonicalProductKey(r.product, r.brand || undefined, r.unit),
+          ...(r.specs ? { specs: r.specs } : {}),
+          category: r.category,
+          unit: r.unit,
+          price: r.price,
+          units_remaining: r.units_remaining,
+          ...(r.initial_stock !== undefined && r.initial_stock !== null
+            ? { initial_stock: r.initial_stock }
+            : {}),
+          stock_display_mode: r.stock_display_mode === 'relative' ? 'relative' : 'exact',
+          updated: r.updated,
+        }));
+
         if (compressed) {
-          return json({ changed: true, rev, vendors_z: encodeZ({ listings }) });
+          return json(
+            { changed: true, rev, vendors_z: encodeZ({ listings }) },
+            200,
+            { 'Cache-Control': 'private, max-age=15' }
+          );
         }
-        return json({ changed: true, rev, listings });
+        return json({ changed: true, rev, listings }, 200, { 'Cache-Control': 'private, max-age=15' });
+      }
+
+      if (pathname === '/api/catalog/search' && request.method === 'GET') {
+        await ensureExtendedTables(env.DB);
+        const q = (url.searchParams.get('q') || '').trim();
+        const department = (url.searchParams.get('department') || '').trim();
+        const county = (url.searchParams.get('county') || '').trim();
+        const canonicalKey = (url.searchParams.get('canonical_key') || '').trim();
+        const page = Math.max(1, Number.parseInt(url.searchParams.get('page') || '1', 10) || 1);
+        const limit = Math.min(80, Math.max(1, Number.parseInt(url.searchParams.get('limit') || '40', 10) || 40));
+
+        const seededRow = await env.DB.prepare('SELECT id FROM canonical_catalog LIMIT 1').first<{ id: string }>();
+        if (seededRow && (q || canonicalKey)) {
+          const whereParts: string[] = [];
+          const binds: unknown[] = [];
+          if (department && department !== 'All') {
+            whereParts.push('department = ?');
+            binds.push(department);
+          }
+          if (county) {
+            whereParts.push('LOWER(COALESCE(county, \'\')) = LOWER(?)');
+            binds.push(county);
+          }
+          if (canonicalKey) {
+            whereParts.push('canonical_key = ?');
+            binds.push(canonicalKey);
+          }
+          if (q) {
+            const likeQ = `%${q.toLowerCase()}%`;
+            const cKey = buildCanonicalProductKey(q);
+            whereParts.push(
+              cKey
+                ? '(canonical_key LIKE ? OR LOWER(name) LIKE ? OR LOWER(COALESCE(brand, \'\')) LIKE ? OR LOWER(COALESCE(specs, \'\')) LIKE ? OR COALESCE(barcode, \'\') = ?)'
+                : '(LOWER(name) LIKE ? OR LOWER(COALESCE(brand, \'\')) LIKE ? OR LOWER(COALESCE(specs, \'\')) LIKE ? OR COALESCE(barcode, \'\') = ?)'
+            );
+            if (cKey) binds.push(`%${cKey}%`);
+            binds.push(likeQ, likeQ, likeQ, q);
+          }
+          const whereSql = whereParts.length > 0 ? `WHERE ${whereParts.join(' AND ')}` : '';
+          const offset = (page - 1) * limit;
+          const dbRows = await env.DB.prepare(
+            `SELECT * FROM canonical_catalog ${whereSql} ORDER BY ref_price ASC LIMIT ? OFFSET ?`
+          )
+            .bind(...binds, limit, offset)
+            .all<CanonicalCatalogRow>();
+
+          if (dbRows.results.length > 0) {
+            const stats = getCatalogUniverseStats();
+            const items = dbRows.results.map((r) => ({
+              id: r.id,
+              canonical_key: r.canonical_key,
+              name: r.name,
+              ...(r.barcode ? { barcode: r.barcode } : {}),
+              department: r.department as VendorListing['category'] & never,
+              category: r.category,
+              ...(r.brand ? { brand: r.brand } : {}),
+              unit: r.unit,
+              ...(r.specs ? { specs: r.specs } : {}),
+              ref_price: r.ref_price,
+              store_hint: r.store_hint || 'Kenyan Markets & Shops',
+              ...(r.county ? { county: r.county } : {}),
+            }));
+            return json(
+              {
+                items,
+                total: Math.max(items.length + offset, stats.total > 0 ? items.length : 0),
+                catalog_universe_total: stats.total,
+                department_counts: stats.departmentCounts,
+                page,
+                limit,
+                total_pages: Math.max(1, page + (items.length === limit ? 1 : 0)),
+              },
+              200,
+              { 'Cache-Control': 'public, max-age=300, s-maxage=600' }
+            );
+          }
+        }
+
+        const result = searchKenyaCatalog500k({ q, department, county, canonicalKey, page, limit });
+        return json(result, 200, { 'Cache-Control': 'public, max-age=300, s-maxage=600' });
+      }
+
+      if (pathname === '/api/routes' && request.method === 'GET') {
+        const q = (url.searchParams.get('q') || '').trim();
+        const originCounty = (url.searchParams.get('origin_county') || '').trim();
+        const originTown = (url.searchParams.get('origin_town') || '').trim();
+        const destinationCounty = (url.searchParams.get('destination_county') || '').trim();
+        const destinationTown = (url.searchParams.get('destination_town') || '').trim();
+        const mode = (url.searchParams.get('mode') || '').trim();
+        const limit = Math.min(80, Math.max(1, Number.parseInt(url.searchParams.get('limit') || '30', 10) || 30));
+
+        const routes = searchKenyaRoutes({
+          q,
+          originCounty,
+          destinationCounty,
+          mode,
+          limit,
+        });
+        const estimate =
+          originCounty || originTown || destinationCounty || destinationTown
+            ? estimateKenyaCorridorFare({
+                originCounty,
+                originTown,
+                destinationCounty,
+                destinationTown,
+                mode: (mode || undefined) as Parameters<typeof estimateKenyaCorridorFare>[0]['mode'],
+              })
+            : null;
+        return json({ routes, estimate }, 200, { 'Cache-Control': 'public, max-age=600, s-maxage=900' });
       }
 
       // ---------- Local Community Events Endpoints ----------
@@ -2591,14 +2800,21 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               : roundedUnits > (existingSku.initial_stock ?? 0)
               ? roundedUnits
               : existingSku.initial_stock ?? Math.max(roundedUnits, existingSku.units_remaining ?? 0);
+          const cleanBrand = String(r.brand || '').trim().slice(0, 60) || undefined;
+          const cleanUnit = String(r.unit || 'unit(s)').trim().slice(0, 20);
+          const cleanSpecs = String(r.specs || '').trim().slice(0, 240) || undefined;
+          const canonicalKey =
+            String(r.canonical_key || '').trim() || buildCanonicalProductKey(name, cleanBrand, cleanUnit);
           const sku: VendorSku = {
             id,
             sku_code: skuCode,
             barcode: String(r.barcode || '').trim().slice(0, 40) || undefined,
+            canonical_key: canonicalKey || undefined,
+            specs: cleanSpecs,
             name,
-            brand: String(r.brand || '').trim().slice(0, 60) || undefined,
+            brand: cleanBrand,
             category: String(r.category || 'General').trim().slice(0, 50),
-            unit: String(r.unit || 'unit(s)').trim().slice(0, 20),
+            unit: cleanUnit,
             cost_price: cost,
             sell_price: sell,
             units_remaining: roundedUnits,
@@ -2655,13 +2871,17 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             }
             sku.updated = stamp;
           } else if (r.add_to_skus !== false) {
+            const cleanBrand = String(r.brand || '').trim().slice(0, 60) || undefined;
+            const cleanUnit = String(r.unit || 'unit(s)').trim().slice(0, 20);
             const newSku: VendorSku = {
               id: randomHex(5),
               sku_code: itemName.replace(/[^A-Za-z0-9]+/g, '-').toUpperCase().slice(0, 16),
+              canonical_key: buildCanonicalProductKey(itemName, cleanBrand, cleanUnit) || undefined,
+              specs: String(r.specs || '').trim().slice(0, 240) || undefined,
               name: itemName,
-              brand: String(r.brand || '').trim().slice(0, 60) || undefined,
+              brand: cleanBrand,
               category,
-              unit: String(r.unit || 'unit(s)').trim().slice(0, 20),
+              unit: cleanUnit,
               cost_price: unitCost,
               sell_price:
                 r.sell_price !== undefined && Number(r.sell_price) >= 0

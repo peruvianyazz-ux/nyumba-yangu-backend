@@ -1003,6 +1003,9 @@ export default function App() {
                         trip_id: tripId || null,
                         picked: false,
                         by: session.username,
+                        ...(item.preferred_shop ? { preferred_shop: item.preferred_shop } : {}),
+                        ...(item.vendor_listing_id ? { vendor_listing_id: item.vendor_listing_id } : {}),
+                        ...(item.specs_note ? { specs_note: item.specs_note } : {}),
                       },
                     ],
                   }));

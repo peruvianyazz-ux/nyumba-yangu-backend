@@ -1,6 +1,7 @@
 import type {
   ActiveSessionInfo,
   AdminAccountSummary,
+  CatalogSearchResponse,
   ChatMessage,
   ChatThreadSummary,
   HouseholdData,
@@ -15,6 +16,7 @@ import type {
   SponsoredAd,
   SponsoredAdStatus,
   SyncConflict,
+  TransportRoute,
   VendorListing,
   VendorProfile,
   VendorRestockPurchase,
@@ -373,14 +375,31 @@ export const api = {
 
   fetchVendorMarket: async (
     token: string | null,
-    rev: number | null
+    rev: number | null,
+    filters?: {
+      q?: string;
+      canonicalKey?: string;
+      category?: string;
+      county?: string;
+      town?: string;
+      limit?: number;
+      offset?: number;
+    }
   ): Promise<{
     changed: boolean;
     rev: number;
     listings?: VendorListing[];
+    total?: number;
   }> => {
     const qs = new URLSearchParams({ compressed: '1' });
-    if (typeof rev === 'number') qs.set('rev', String(rev));
+    if (typeof rev === 'number' && !filters) qs.set('rev', String(rev));
+    if (filters?.q) qs.set('q', filters.q);
+    if (filters?.canonicalKey) qs.set('canonical_key', filters.canonicalKey);
+    if (filters?.category && filters.category !== 'All') qs.set('category', filters.category);
+    if (filters?.county && filters.county !== 'All') qs.set('county', filters.county);
+    if (filters?.town) qs.set('town', filters.town);
+    if (filters?.limit) qs.set('limit', String(filters.limit));
+    if (filters?.offset) qs.set('offset', String(filters.offset));
     const raw = await requestJson<Record<string, unknown>>(
       'GET',
       `/api/market/vendors?${qs.toString()}`,
@@ -398,7 +417,59 @@ export const api = {
       changed: true,
       rev: Number(raw.rev ?? 0),
       listings,
+      total: typeof raw.total === 'number' ? raw.total : listings.length,
     };
+  },
+
+  searchCatalog: async (params?: {
+    q?: string;
+    department?: string;
+    county?: string;
+    page?: number;
+    limit?: number;
+  }): Promise<CatalogSearchResponse> => {
+    const qs = new URLSearchParams();
+    if (params?.q) qs.set('q', params.q);
+    if (params?.department && params.department !== 'All') qs.set('department', params.department);
+    if (params?.county && params.county !== 'All') qs.set('county', params.county);
+    if (params?.page) qs.set('page', String(params.page));
+    if (params?.limit) qs.set('limit', String(params.limit));
+    return requestJson<CatalogSearchResponse>(
+      'GET',
+      `/api/catalog/search${qs.toString() ? `?${qs.toString()}` : ''}`
+    );
+  },
+
+  fetchRoutes: async (params?: {
+    q?: string;
+    originCounty?: string;
+    originTown?: string;
+    destinationCounty?: string;
+    destinationTown?: string;
+    mode?: string;
+    limit?: number;
+  }): Promise<{
+    routes: TransportRoute[];
+    estimate: {
+      route: TransportRoute | null;
+      distanceKm: number;
+      oneWayFareKes: number;
+      fareMinKes: number;
+      fareMaxKes: number;
+      mode: string;
+      operatorHint: string;
+      isExactCorridor: boolean;
+    } | null;
+  }> => {
+    const qs = new URLSearchParams();
+    if (params?.q) qs.set('q', params.q);
+    if (params?.originCounty) qs.set('origin_county', params.originCounty);
+    if (params?.originTown) qs.set('origin_town', params.originTown);
+    if (params?.destinationCounty) qs.set('destination_county', params.destinationCounty);
+    if (params?.destinationTown) qs.set('destination_town', params.destinationTown);
+    if (params?.mode) qs.set('mode', params.mode);
+    if (params?.limit) qs.set('limit', String(params.limit));
+    return requestJson('GET', `/api/routes${qs.toString() ? `?${qs.toString()}` : ''}`);
   },
 
   shareMarketPrice: (
@@ -571,6 +642,7 @@ export const api = {
       supplier: string;
       category: string;
       unit?: string;
+      specs?: string;
       qty: number;
       unit_cost: number;
       sell_price?: number;

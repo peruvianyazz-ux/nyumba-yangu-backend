@@ -1,5 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowRight,
+  Bus,
   ChevronLeft,
   ChevronRight,
   CheckSquare,
@@ -9,6 +11,7 @@ import {
   MessageCircle,
   PauseCircle,
   PlayCircle,
+  Plus,
   ScanBarcode,
   Search,
   Share2,
@@ -20,6 +23,7 @@ import {
 } from 'lucide-react';
 import {
   formatDisplayDate,
+  formatKes,
   formatMoney,
   formatQty,
   getStockAvailabilityBadge,
@@ -27,7 +31,16 @@ import {
   todayIsoDate,
 } from '../shared/summaryCore.ts';
 import { UNITS } from '../shared/syncCore.ts';
+import { api } from '../lib/api.ts';
+import {
+  FIFTEEN_DEPARTMENTS,
+  getCatalogUniverseStats,
+  searchKenyaCatalog500k,
+} from '../shared/kenyaCatalog500k.ts';
+import { KENYA_COUNTIES, townsForCounty } from '../shared/kenyaLocations.ts';
+import { estimateKenyaCorridorFare, searchKenyaRoutes } from '../shared/kenyaTransportRoutes.ts';
 import type {
+  CatalogSearchResponse,
   LocalEvent,
   MarketPriceEntry,
   Product,
@@ -36,6 +49,7 @@ import type {
   ShoppingTrip,
   SponsoredAd,
   SponsoredAdStatus,
+  TransportMode,
   VendorListing,
 } from '../shared/types.ts';
 import {
@@ -73,7 +87,16 @@ interface MarketPricesViewProps {
   onEventsUpdated?: (next: LocalEvent[]) => void;
   onAddToTrip?: (
     tripId: string,
-    item: { product: string; brand?: string; unit: string; est_price: number; qty: number }
+    item: {
+      product: string;
+      brand?: string;
+      unit: string;
+      est_price: number;
+      qty: number;
+      preferred_shop?: string;
+      vendor_listing_id?: string;
+      specs_note?: string;
+    }
   ) => void;
   onSharePrice: (payload: {
     product: string;
@@ -149,6 +172,60 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
     unit?: string;
   }>({ open: false });
   const { items: extraCatalog, loading: extraCatalogLoading } = useExtraKenyanCatalog();
+  const [routeOriginCounty, setRouteOriginCounty] = useState('Nairobi');
+  const [routeOriginTown, setRouteOriginTown] = useState('Nairobi CBD');
+  const [routeDestCounty, setRouteDestCounty] = useState('Mombasa');
+  const [routeDestTown, setRouteDestTown] = useState('Mombasa CBD');
+  const [routeMode, setRouteMode] = useState<TransportMode | ''>('');
+
+  const universeStats = useMemo(() => getCatalogUniverseStats(), []);
+  const [catalogSearchRes, setCatalogSearchRes] = useState<CatalogSearchResponse>(() =>
+    searchKenyaCatalog500k({ page: 1, limit: CATALOG_PAGE_SIZE })
+  );
+  const [catalogFetching, setCatalogFetching] = useState(false);
+
+  const defaultTripId = useMemo(
+    () => trips.find((t) => !t.done)?.id || trips[0]?.id || '',
+    [trips]
+  );
+
+  useEffect(() => {
+    if (crowdOnly || subTab !== 'market') return;
+    let cancelled = false;
+    const immediate = searchKenyaCatalog500k({
+      q: search,
+      department,
+      county: countyFilter === 'All' ? undefined : countyFilter,
+      page,
+      limit: CATALOG_PAGE_SIZE,
+    });
+    setCatalogSearchRes(immediate);
+
+    const timer = window.setTimeout(async () => {
+      setCatalogFetching(true);
+      try {
+        const res = await api.searchCatalog({
+          q: search.trim() || undefined,
+          department: department === 'All' ? undefined : department,
+          county: countyFilter === 'All' ? undefined : countyFilter,
+          page,
+          limit: CATALOG_PAGE_SIZE,
+        });
+        if (!cancelled && res && Array.isArray(res.items)) {
+          setCatalogSearchRes(res);
+        }
+      } catch {
+        // Offline / fallback already rendered via searchKenyaCatalog500k
+      } finally {
+        if (!cancelled) setCatalogFetching(false);
+      }
+    }, 180);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [search, department, countyFilter, page, crowdOnly, subTab]);
 
   // Share tab state: selectable planner picked items + recent logged purchases + manual entry
   const pickedPlannerCandidates = useMemo(
@@ -284,36 +361,57 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
     department: Exclude<MarketplaceDepartment, 'All'>;
     brand: string;
     unit: string;
+    specs?: string;
     ref_price: number | null;
     store_hint: string;
     is_new?: boolean;
   };
 
-  const unifiedCatalogRows = useMemo<DirectoryCatalogRow[]>(() => {
-    const seen = new Set<string>();
-    const list: DirectoryCatalogRow[] = [];
+  const departmentCounts = useMemo(() => {
+    const counts = { All: universeStats.total + prices.length } as Record<MarketplaceDepartment, number>;
+    for (const dept of FIFTEEN_DEPARTMENTS) {
+      const k = dept as MarketplaceDepartment;
+      counts[k] = (catalogSearchRes.department_counts?.[dept] ?? universeStats.departmentCounts[dept] ?? 0);
+    }
+    for (const p of prices) {
+      const dept = mapRawDepartment(productCatMap.get(p.product.toLowerCase()), p.product);
+      counts[dept] = (counts[dept] || 0) + 1;
+    }
+    return counts;
+  }, [prices, productCatMap, catalogSearchRes.department_counts, universeStats]);
 
-    // 1. Preserve 100% of existing household catalog products first
-    for (const p of products) {
-      const key = p.name.trim().toLowerCase();
-      if (!key || seen.has(key)) continue;
-      seen.add(key);
-      list.push({
-        id: `base:${p.name}`,
-        name: p.name,
-        department: mapRawDepartment(p.category, p.name),
-        brand: p.brand || '',
-        unit: 'unit(s)',
-        ref_price: null,
-        store_hint: p.category || 'Kenyan Retail',
-        is_new: false,
-      });
+  const paginatedCatalogRows = useMemo<DirectoryCatalogRow[]>(() => {
+    if (crowdOnly) return [];
+    const list: DirectoryCatalogRow[] = [];
+    const seen = new Set<string>();
+
+    // Show matching household products on page 1 when searching or browsing All
+    if (page === 1) {
+      const q = search.trim().toLowerCase();
+      for (const p of products) {
+        const dept = mapRawDepartment(p.category, p.name);
+        if (department !== 'All' && dept !== department) continue;
+        if (q && !`${p.name} ${p.brand || ''} ${p.category}`.toLowerCase().includes(q)) continue;
+        const key = p.name.trim().toLowerCase();
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        list.push({
+          id: `base:${p.name}`,
+          name: p.name,
+          department: dept,
+          brand: p.brand || '',
+          unit: 'unit(s)',
+          ref_price: null,
+          store_hint: p.category || 'Kenyan Retail',
+          is_new: false,
+        });
+        if (list.length >= 8) break;
+      }
     }
 
-    // 2. Append all 1,000 NEW Kenyan products across 5 departments
-    for (const item of extraCatalog) {
-      const key = item.name.trim().toLowerCase();
-      if (!key || seen.has(key)) continue;
+    for (const item of catalogSearchRes.items) {
+      const key = `${item.name.trim().toLowerCase()}|${(item.brand || '').toLowerCase()}|${item.unit}`;
+      if (seen.has(key)) continue;
       seen.add(key);
       list.push({
         id: item.id,
@@ -321,58 +419,45 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
         department: mapRawDepartment(item.department, item.name),
         brand: item.brand || '',
         unit: item.unit || 'unit(s)',
+        ...(item.specs ? { specs: item.specs } : {}),
         ref_price: typeof item.ref_price === 'number' ? item.ref_price : null,
         store_hint: item.store_hint || 'Kenyan Market',
         is_new: true,
       });
     }
-
     return list;
-  }, [products, extraCatalog]);
+  }, [crowdOnly, page, search, products, department, catalogSearchRes.items]);
 
-  const departmentCounts = useMemo(() => {
-    const counts: Record<MarketplaceDepartment, number> = {
-      All: prices.length + unifiedCatalogRows.length,
-      Groceries: 0,
-      Hardware: 0,
-      'Clothes & Fashion': 0,
-      Shoes: 0,
-      'Fast Food & Dining': 0,
-    };
-    for (const p of prices) {
-      const dept = mapRawDepartment(productCatMap.get(p.product.toLowerCase()), p.product);
-      counts[dept] += 1;
-    }
-    for (const row of unifiedCatalogRows) {
-      counts[row.department] += 1;
-    }
-    return counts;
-  }, [prices, unifiedCatalogRows, productCatMap]);
-
-  const filteredCatalogRows = useMemo(() => {
-    if (crowdOnly) return [];
-    const q = search.trim().toLowerCase();
-    return unifiedCatalogRows.filter((row) => {
-      if (department !== 'All' && row.department !== department) return false;
-      if (!q) return true;
-      return (
-        row.name.toLowerCase().includes(q) ||
-        row.brand.toLowerCase().includes(q) ||
-        row.store_hint.toLowerCase().includes(q) ||
-        row.department.toLowerCase().includes(q)
-      );
-    });
-  }, [unifiedCatalogRows, search, department, crowdOnly]);
-
-  const totalCatalogPages = Math.max(1, Math.ceil(filteredCatalogRows.length / CATALOG_PAGE_SIZE));
+  const totalCatalogMatches = catalogSearchRes.total || paginatedCatalogRows.length;
+  const totalCatalogPages = Math.max(1, catalogSearchRes.total_pages || Math.ceil(totalCatalogMatches / CATALOG_PAGE_SIZE));
   const safePage = Math.min(page, totalCatalogPages);
-  const paginatedCatalogRows = useMemo(() => {
-    const start = (safePage - 1) * CATALOG_PAGE_SIZE;
-    return filteredCatalogRows.slice(start, start + CATALOG_PAGE_SIZE);
-  }, [filteredCatalogRows, safePage]);
+
+  const routeFareEstimate = useMemo(
+    () =>
+      estimateKenyaCorridorFare({
+        originCounty: routeOriginCounty,
+        originTown: routeOriginTown,
+        destinationCounty: routeDestCounty,
+        destinationTown: routeDestTown,
+        mode: routeMode || undefined,
+      }),
+    [routeOriginCounty, routeOriginTown, routeDestCounty, routeDestTown, routeMode]
+  );
+
+  const matchingRoutes = useMemo(
+    () =>
+      searchKenyaRoutes({
+        originCounty: routeOriginCounty,
+        destinationCounty: routeDestCounty,
+        mode: routeMode || undefined,
+        limit: 6,
+      }),
+    [routeOriginCounty, routeDestCounty, routeMode]
+  );
 
   const vendorCounties = useMemo(() => {
     const set = new Set(vendorListings.map((v) => v.county).filter(Boolean));
+    for (const c of KENYA_COUNTIES) set.add(c.name);
     return ['All', ...Array.from(set).sort()];
   }, [vendorListings]);
 
@@ -386,6 +471,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
       return (
         v.product.toLowerCase().includes(q) ||
         (v.brand || '').toLowerCase().includes(q) ||
+        (v.specs || '').toLowerCase().includes(q) ||
         v.shop_name.toLowerCase().includes(q) ||
         v.county.toLowerCase().includes(q) ||
         v.town.toLowerCase().includes(q) ||
@@ -676,9 +762,8 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                 User-Published Community Marketplace
               </h2>
               <p className="text-xs text-slate-600 mt-0.5 tabular-nums">
-                Crowd-shared prices ({prices.length}) · Kenyan retail catalog (
-                {unifiedCatalogRows.length.toLocaleString()}) · Verified vendor shelves (
-                {vendorListings.length})
+                Crowd-shared prices ({prices.length}) · Kenyan catalog (
+                {(catalogSearchRes.catalog_universe_total || universeStats.total).toLocaleString()}+ items across 15 departments) · Live vendor shelves ({vendorListings.length})
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -809,7 +894,22 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                  <select
+                    value={countyFilter}
+                    onChange={(e) => {
+                      setCountyFilter(e.target.value);
+                      setPage(1);
+                    }}
+                    aria-label="Filter by Kenyan county"
+                    className="min-h-[38px] rounded-full border border-white/80 bg-white/80 backdrop-blur-md px-3.5 text-xs font-semibold text-slate-700 shadow-xs"
+                  >
+                    {vendorCounties.map((c) => (
+                      <option key={c} value={c}>
+                        {c === 'All' ? 'All Counties' : c}
+                      </option>
+                    ))}
+                  </select>
                   <button
                     type="button"
                     onClick={() => {
@@ -826,6 +926,140 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                   </button>
                 </div>
               </div>
+
+              {/* Travelling & Transport Fare Explorer (Shown when Travelling & Transport department is active) */}
+              {department === 'Travelling & Transport' && !crowdOnly && (
+                <div className="mt-4 rounded-2xl border border-sky-200/90 bg-gradient-to-br from-sky-50/90 via-white/85 to-emerald-50/75 p-4 space-y-3 shadow-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-sky-900 flex items-center gap-1.5">
+                      <Bus className="w-4 h-4 text-[#1F5FCF]" />
+                      Kenyan Route &amp; Fare Estimator (Check Cash Needed Before Travel)
+                    </h3>
+                    <span className="text-[11px] font-semibold text-sky-800 tabular-nums">
+                      ~{routeFareEstimate.distanceKm} km · Typical One-Way:{' '}
+                      <strong className="text-[#1F5FCF]">{formatKes(routeFareEstimate.oneWayFareKes)}</strong>{' '}
+                      (Range {formatKes(routeFareEstimate.fareMinKes)}–{formatKes(routeFareEstimate.fareMaxKes)})
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                    <select
+                      value={routeOriginCounty}
+                      onChange={(e) => {
+                        setRouteOriginCounty(e.target.value);
+                        setRouteOriginTown(townsForCounty(e.target.value)[0] || '');
+                      }}
+                      aria-label="Origin County"
+                      className="min-h-[36px] rounded-xl border border-slate-300 bg-white px-2.5 text-xs"
+                    >
+                      {KENYA_COUNTIES.map((c) => (
+                        <option key={c.code} value={c.name}>
+                          From: {c.name}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={routeOriginTown}
+                      onChange={(e) => setRouteOriginTown(e.target.value)}
+                      aria-label="Origin Town"
+                      className="min-h-[36px] rounded-xl border border-slate-300 bg-white px-2.5 text-xs"
+                    >
+                      {townsForCounty(routeOriginCounty).map((tw) => (
+                        <option key={tw} value={tw}>
+                          {tw}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={routeDestCounty}
+                      onChange={(e) => {
+                        setRouteDestCounty(e.target.value);
+                        setRouteDestTown(townsForCounty(e.target.value)[0] || '');
+                      }}
+                      aria-label="Destination County"
+                      className="min-h-[36px] rounded-xl border border-slate-300 bg-white px-2.5 text-xs"
+                    >
+                      {KENYA_COUNTIES.map((c) => (
+                        <option key={c.code} value={c.name}>
+                          To: {c.name}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={routeDestTown}
+                      onChange={(e) => setRouteDestTown(e.target.value)}
+                      aria-label="Destination Town"
+                      className="min-h-[36px] rounded-xl border border-slate-300 bg-white px-2.5 text-xs"
+                    >
+                      {townsForCounty(routeDestCounty).map((tw) => (
+                        <option key={tw} value={tw}>
+                          {tw}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={routeMode}
+                      onChange={(e) => setRouteMode(e.target.value as TransportMode | '')}
+                      aria-label="Transport Mode"
+                      className="col-span-2 sm:col-span-1 min-h-[36px] rounded-xl border border-slate-300 bg-white px-2.5 text-xs"
+                    >
+                      <option value="">Any Mode</option>
+                      <option value="matatu">Matatu</option>
+                      <option value="bus">Bus</option>
+                      <option value="shuttle">Shuttle</option>
+                      <option value="sgr">SGR Train</option>
+                      <option value="boda">Boda Boda</option>
+                    </select>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-700">
+                    <span className="truncate">
+                      Recommended: <strong>{routeFareEstimate.operatorHint}</strong>
+                    </span>
+                    {onAddToTrip && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onAddToTrip(defaultTripId, {
+                            product: `${routeOriginTown} to ${routeDestTown} (${String(routeFareEstimate.mode).toUpperCase()} Fare)`,
+                            unit: 'trip',
+                            est_price: routeFareEstimate.oneWayFareKes,
+                            qty: 2,
+                            specs_note: `${routeFareEstimate.operatorHint} · ~${routeFareEstimate.distanceKm} km`,
+                          })
+                        }
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0]"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        Add Round-Trip Fare ({formatKes(routeFareEstimate.oneWayFareKes * 2)}) to Trip
+                      </button>
+                    )}
+                  </div>
+
+                  {matchingRoutes.length > 0 && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 pt-1">
+                      {matchingRoutes.map((rt) => (
+                        <div
+                          key={rt.id}
+                          className="rounded-xl bg-white/90 border border-sky-100 px-3 py-2 text-xs flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <p className="font-semibold text-slate-900 truncate flex items-center gap-1">
+                              {rt.origin_town} <ArrowRight className="w-3 h-3 shrink-0" /> {rt.destination_town}
+                            </p>
+                            <p className="text-[10px] text-slate-500 truncate">
+                              {rt.mode.toUpperCase()} · {rt.operator_hint}
+                            </p>
+                          </div>
+                          <span className="font-mono font-bold text-[#1F5FCF] shrink-0 tabular-nums">
+                            {formatKes(rt.fare_typical_kes)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Crowd-Shared Price Listings */}
               {filteredPrices.length > 0 && (
@@ -999,17 +1233,18 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                 </div>
               )}
 
-              {/* Kenyan Product Directory (Preserved Existing + 1,000 New Kenyan Products, Paginated 40/page) */}
+              {/* Kenyan Product Directory (544,710+ Authentic Items Across 15 Departments, Paginated 40/page) */}
               {!crowdOnly && (
                 <div className="mt-6 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2 px-1">
                     <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600">
-                      Kenyan Market Directory ({filteredCatalogRows.length.toLocaleString()} items)
-                      {extraCatalogLoading ? ' · Loading...' : ''}
+                      Kenyan Market Directory ({totalCatalogMatches.toLocaleString()} matches ·{' '}
+                      {(catalogSearchRes.catalog_universe_total || universeStats.total).toLocaleString()} total)
+                      {extraCatalogLoading || catalogFetching ? ' · Updating...' : ''}
                     </h3>
                     {totalCatalogPages > 1 && (
                       <span className="text-xs font-semibold text-slate-600 tabular-nums">
-                        Page {safePage} of {totalCatalogPages}
+                        Page {safePage} of {totalCatalogPages.toLocaleString()}
                       </span>
                     )}
                   </div>
@@ -1059,6 +1294,11 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                   <span className="text-slate-400">·</span>
                                   <span className="truncate max-w-[140px]">{item.store_hint}</span>
                                 </div>
+                                {item.specs && (
+                                  <p className="mt-0.5 text-[10px] text-slate-500 truncate">
+                                    {item.specs}
+                                  </p>
+                                )}
                               </div>
                             </div>
 
@@ -1075,7 +1315,26 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                   Reference SKU
                                 </span>
                               )}
-                              <div className="flex items-center gap-1.5">
+                              <div className="flex items-center gap-1 flex-wrap">
+                                {onAddToTrip && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onAddToTrip(defaultTripId, {
+                                        product: item.name,
+                                        brand: item.brand || undefined,
+                                        unit: item.unit || 'unit(s)',
+                                        est_price: item.ref_price ?? 0,
+                                        qty: 1,
+                                        ...(item.specs ? { specs_note: item.specs } : {}),
+                                      })
+                                    }
+                                    className="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-full bg-[#1F5FCF] text-[11px] font-semibold text-white hover:bg-[#194EB0] transition-colors"
+                                  >
+                                    <Plus className="w-3 h-3" />
+                                    Trip
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -1088,7 +1347,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                   }
                                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200/80 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 transition-colors"
                                 >
-                                  Compare Stores
+                                  Compare
                                 </button>
                                 <button
                                   type="button"
@@ -1108,7 +1367,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/90 border border-slate-200/80 text-[11px] font-semibold text-[#0284c7] hover:bg-blue-50 transition-colors"
                                 >
                                   <Tag className="w-3 h-3" />
-                                  Log Price
+                                  Log
                                 </button>
                               </div>
                             </div>
@@ -1131,8 +1390,8 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                       </button>
                       <span className="text-xs font-semibold text-slate-700 tabular-nums">
                         Showing {(safePage - 1) * CATALOG_PAGE_SIZE + 1}–
-                        {Math.min(safePage * CATALOG_PAGE_SIZE, filteredCatalogRows.length)} of{' '}
-                        {filteredCatalogRows.length.toLocaleString()}
+                        {Math.min(safePage * CATALOG_PAGE_SIZE, totalCatalogMatches)} of{' '}
+                        {totalCatalogMatches.toLocaleString()}
                       </span>
                       <button
                         type="button"
@@ -1528,13 +1787,18 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                               {v.county} County · {v.town} · {v.exact_location}
                             </span>
                           </p>
+                          {v.specs && (
+                            <p className="text-[11px] font-medium text-slate-700 truncate">
+                              Specs: {v.specs}
+                            </p>
+                          )}
                           {v.contact_info && (
                             <p className="text-[11px] text-slate-500">Contact: {v.contact_info}</p>
                           )}
                         </div>
                       </div>
 
-                      <div className="flex items-center justify-between pt-2 border-t border-slate-200/70">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/70">
                         {(() => {
                           const stockBadge = getStockAvailabilityBadge(
                             v.units_remaining,
@@ -1551,22 +1815,45 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                           );
                         })()}
 
-                        {v.allow_message && onMessageUser && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onMessageUser(
-                                v.vendor_uid,
-                                v.vendor_username,
-                                `Vendor inquiry (${v.shop_name}): ${v.product}`
-                              )
-                            }
-                            className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full bg-[#2EAB48] text-white text-xs font-semibold hover:bg-[#248F3B] shadow-xs"
-                          >
-                            <MessageCircle className="w-3.5 h-3.5" />
-                            Message Vendor
-                          </button>
-                        )}
+                        <div className="flex items-center gap-1.5">
+                          {onAddToTrip && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onAddToTrip(defaultTripId, {
+                                  product: v.product,
+                                  brand: v.brand || undefined,
+                                  unit: v.unit || 'unit(s)',
+                                  est_price: v.price,
+                                  qty: 1,
+                                  preferred_shop: v.shop_name,
+                                  vendor_listing_id: v.id,
+                                  ...(v.specs ? { specs_note: v.specs } : {}),
+                                })
+                              }
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] shadow-xs"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                              Trip
+                            </button>
+                          )}
+                          {v.allow_message && onMessageUser && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onMessageUser(
+                                  v.vendor_uid,
+                                  v.vendor_username,
+                                  `Vendor inquiry (${v.shop_name}): ${v.product}`
+                                )
+                              }
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#2EAB48] text-white text-xs font-semibold hover:bg-[#248F3B] shadow-xs"
+                            >
+                              <MessageCircle className="w-3.5 h-3.5" />
+                              Message
+                            </button>
+                          )}
+                        </div>
                       </div>
                     </div>
                   );

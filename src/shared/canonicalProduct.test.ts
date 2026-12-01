@@ -4,10 +4,12 @@ import {
   buildCanonicalProductKey,
   canonicalTokenScore,
   compareCatalogAndVendorPrices,
+  computeTripBudgetBreakdown,
   computeTripStockReadiness,
   normalizeBarcode,
+  suggestCanonicalTitle,
 } from './canonicalProduct.ts';
-import type { MarketPriceEntry, ShoppingItem, VendorListing } from './types.ts';
+import type { MarketPriceEntry, ShoppingItem, ShoppingTrip, VendorListing } from './types.ts';
 
 test('normalizeBarcode cleans valid 8-14 digit EAN/UPC codes and rejects junk', () => {
   assert.equal(normalizeBarcode('616-1100-120045'), '6161100120045');
@@ -24,6 +26,15 @@ test('buildCanonicalProductKey normalizes pack sizes and orders tokens determini
     buildCanonicalProductKey('Fresh Milk 1000ml', 'Brookside'),
     buildCanonicalProductKey('Brookside Milk 1 Litre')
   );
+  assert.equal(
+    buildCanonicalProductKey('rice pishori', '', '2kg'),
+    buildCanonicalProductKey('Pishori Rice 2000g', '', '')
+  );
+  assert.equal(
+    buildCanonicalProductKey('green grams 1kg'),
+    buildCanonicalProductKey('Ndengu 1000g')
+  );
+  assert.equal(suggestCanonicalTitle('rice pishori', '', '2kg').suggestedTitle, 'Pishori Rice');
   assert.ok(canonicalTokenScore(['1kg', 'beans', 'yellow'], ['beans', 'yellow', '1kg']) === 1);
 });
 
@@ -168,4 +179,25 @@ test('computeTripStockReadiness calculates nearby stock status and estimated cos
   assert.equal(readiness.lowStockCount, 1);
   assert.equal(readiness.tone, 'warn');
   assert.equal(readiness.estTotalKes, 2 * 180 + 340);
+
+  const trip: ShoppingTrip = {
+    id: 't1',
+    title: 'Wakulima Market',
+    date: '2026-12-01',
+    notes: '',
+    done: false,
+    by: 'test',
+    origin_county: 'Nairobi',
+    origin_town: 'Kasarani',
+    destination_county: 'Nairobi',
+    destination_town: 'Wakulia / CBD',
+    transport_mode: 'Matatu',
+    est_fare_kes: 100,
+    round_trip: true,
+  };
+  const breakdown = computeTripBudgetBreakdown(trip, items, listings);
+  assert.equal(breakdown.itemsEstKes, 700);
+  assert.equal(breakdown.oneWayFareKes, 100);
+  assert.equal(breakdown.effectiveFareKes, 200);
+  assert.equal(breakdown.totalCashNeededKes, 900);
 });

@@ -80,7 +80,21 @@ export interface ShoppingItem {
   trip_id: string | null;
   picked: boolean;
   by: string;
+  preferred_shop?: string;
+  vendor_listing_id?: string;
+  specs_note?: string;
 }
+
+export type TransportMode =
+  | 'matatu'
+  | 'bus'
+  | 'sgr'
+  | 'shuttle'
+  | 'boda'
+  | 'tuktuk'
+  | 'walk'
+  | 'personal_car'
+  | string;
 
 export interface ShoppingTrip {
   id: string;
@@ -89,6 +103,13 @@ export interface ShoppingTrip {
   notes: string;
   done: boolean;
   by: string;
+  origin_county?: string;
+  origin_town?: string;
+  destination_county?: string;
+  destination_town?: string;
+  transport_mode?: TransportMode;
+  est_fare_kes?: number;
+  round_trip?: boolean;
 }
 
 export interface MonthRecord {
@@ -172,6 +193,8 @@ export interface VendorSku {
   brand?: string;
   category: string;
   unit: string;
+  canonical_key?: string;
+  specs?: string;
   cost_price: number;
   sell_price: number;
   units_remaining: number;
@@ -265,6 +288,8 @@ export interface VendorListing {
   barcode?: string;
   category: string;
   unit: string;
+  canonical_key?: string;
+  specs?: string;
   price: number;
   units_remaining: number;
   initial_stock?: number;
@@ -393,22 +418,69 @@ export interface SearchableUser {
   icon?: string;
 }
 
+export type MarketplaceDepartment =
+  | 'Shopping'
+  | 'Travelling & Transport'
+  | 'Building & Construction'
+  | 'Electronics'
+  | 'Clothes & Shoes'
+  | 'Fashion'
+  | 'Utilities & Tools'
+  | 'School'
+  | 'Events & Planners'
+  | 'Furniture'
+  | 'Home Accessories'
+  | 'Kitchen'
+  | 'Food'
+  | 'Groceries'
+  | 'Services'
+  // Legacy department names preserved for compatibility
+  | 'Hardware & Construction'
+  | 'Clothes & Fashion'
+  | 'Shoes & Footwear'
+  | 'Fast Food & Restaurant Food'
+  | 'Groceries & Household';
+
 export interface ExtraCatalogItem {
   id: string;
   name: string;
   barcode?: string;
-  department:
-    | 'Hardware & Construction'
-    | 'Clothes & Fashion'
-    | 'Shoes & Footwear'
-    | 'Fast Food & Restaurant Food'
-    | 'Groceries & Household';
+  department: MarketplaceDepartment | string;
   category: string;
   brand?: string;
   unit: string;
+  canonical_key?: string;
+  specs?: string;
   ref_price: number;
   store_hint: string;
+  county?: string;
   image_url?: string;
+}
+
+export interface TransportRoute {
+  id: string;
+  origin_county: string;
+  origin_town: string;
+  destination_county: string;
+  destination_town: string;
+  mode: TransportMode;
+  operator_hint: string;
+  distance_km: number;
+  est_duration_min: number;
+  fare_min_kes: number;
+  fare_max_kes: number;
+  fare_typical_kes: number;
+  notes?: string;
+}
+
+export interface CatalogSearchResponse {
+  items: ExtraCatalogItem[];
+  total: number;
+  catalog_universe_total: number;
+  department_counts: Record<string, number>;
+  page: number;
+  limit: number;
+  total_pages: number;
 }
 
 export interface ActiveSessionInfo {
@@ -495,4 +567,5 @@ export interface LocalEvent {
 }
 
 export type AppPlatform = 'web' | 'windows' | 'android_twa';
+
 

@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { buildCanonicalProductKey } from '../src/shared/canonicalProduct.ts';
 import { isValidKenyanCounty } from '../src/shared/kenyaLocations.ts';
 import {
   buildBusinessPitchData,
@@ -2268,6 +2269,9 @@ export class HouseholdStore {
     }
   }
 
+  private cachedVendorFeedRev: number | null = null;
+  private cachedVendorListings: VendorListing[] = [];
+
   private async rebuildPublicVendorListings(user: StoredUserRecord, skus: VendorSku[]): Promise<number> {
     const profile = user.vendor_profile;
     const hasMandatoryLocation = Boolean(
@@ -2281,38 +2285,48 @@ export class HouseholdStore {
       const mine: VendorListing[] = hasMandatoryLocation
         ? skus
             .filter((sku) => sku.published !== false)
-            .map((sku) => ({
-              id: `${user.uid}:${sku.id}`,
-              vendor_uid: user.uid,
-              vendor_username: user.username,
-              ...(profile?.icon ? { vendor_icon: profile.icon } : {}),
-              shop_name: profile!.shop_name || user.username,
-              county: profile!.county,
-              town: profile!.town,
-              exact_location: profile!.exact_location,
-              contact_info: sku.contact_info || profile!.contact_info || undefined,
-              allow_message: Boolean(user.msg_visible),
-              product: sku.name,
-              brand: sku.brand || undefined,
-              ...(sku.barcode ? { barcode: sku.barcode } : {}),
-              category: sku.category,
-              unit: sku.unit,
-              price: sku.sell_price,
-              units_remaining: Math.max(0, sku.units_remaining),
-              ...(sku.initial_stock !== undefined ? { initial_stock: sku.initial_stock } : {}),
-              ...(profile?.stock_display_mode ? { stock_display_mode: profile.stock_display_mode } : {}),
-              updated: sku.updated || nowUtcIso(),
-            }))
+            .map((sku) => {
+              const canonicalKey =
+                (sku.canonical_key || '').trim() ||
+                buildCanonicalProductKey(sku.name, sku.brand, sku.unit);
+              return {
+                id: `${user.uid}:${sku.id}`,
+                vendor_uid: user.uid,
+                vendor_username: user.username,
+                ...(profile?.icon ? { vendor_icon: profile.icon } : {}),
+                shop_name: profile!.shop_name || user.username,
+                county: profile!.county,
+                town: profile!.town,
+                exact_location: profile!.exact_location,
+                contact_info: sku.contact_info || profile!.contact_info || undefined,
+                allow_message: Boolean(user.msg_visible),
+                product: sku.name,
+                brand: sku.brand || undefined,
+                ...(sku.barcode ? { barcode: sku.barcode } : {}),
+                ...(canonicalKey ? { canonical_key: canonicalKey } : {}),
+                ...(sku.specs ? { specs: sku.specs } : {}),
+                category: sku.category,
+                unit: sku.unit,
+                price: sku.sell_price,
+                units_remaining: Math.max(0, sku.units_remaining),
+                ...(sku.initial_stock !== undefined ? { initial_stock: sku.initial_stock } : {}),
+                ...(profile?.stock_display_mode ? { stock_display_mode: profile.stock_display_mode } : {}),
+                updated: sku.updated || nowUtcIso(),
+              };
+            })
         : [];
 
-      const next = [...mine, ...others].slice(0, 1500);
+      const next = [...mine, ...others].slice(0, 100_000);
       try {
         await this.kv.saveIfUnchanged(
           VENDOR_LISTINGS_KEY,
           fingerprint(raw),
           encodePayload({ listings: next }, true)
         );
-        return await this.kv.bump(VENDOR_REV_KEY);
+        const bumped = await this.kv.bump(VENDOR_REV_KEY);
+        this.cachedVendorFeedRev = bumped;
+        this.cachedVendorListings = next;
+        return bumped;
       } catch (err) {
         if (err instanceof ConflictError && attempt < 3) continue;
         if (err instanceof ConflictError) {
@@ -2324,39 +2338,88 @@ export class HouseholdStore {
     return 0;
   }
 
-  async getVendorFeed(clientRev: number | null = null) {
-    const [revRaw, listingsRaw] = await this.kv.getMany([VENDOR_REV_KEY, VENDOR_LISTINGS_KEY]);
+  async getVendorFeed(
+    clientRev: number | null = null,
+    filter?: {
+      q?: string;
+      canonicalKey?: string;
+      category?: string;
+      county?: string;
+      town?: string;
+      limit?: number;
+      offset?: number;
+    }
+  ) {
+    const q = (filter?.q || '').trim().toLowerCase();
+    const canonicalKey = (filter?.canonicalKey || '').trim();
+    const category = (filter?.category || '').trim().toLowerCase();
+    const county = (filter?.county || '').trim().toLowerCase();
+    const town = (filter?.town || '').trim().toLowerCase();
+    const limit = Math.min(500, Math.max(1, Number(filter?.limit) || 300));
+    const offset = Math.max(0, Number(filter?.offset) || 0);
+    const hasFilter = Boolean(q || canonicalKey || category || county || town || offset > 0);
+
+    const revRaw = await this.kv.get(VENDOR_REV_KEY);
     const rev = revRaw !== null ? Number.parseInt(revRaw, 10) || 0 : 0;
-    if (clientRev !== null && clientRev === rev && rev > 0) {
+    if (!hasFilter && clientRev !== null && clientRev === rev && rev > 0) {
       return { changed: false as const, rev };
     }
-    const doc = decodePayload<{ listings?: VendorListing[] }>(listingsRaw) || {};
-    const rawListings = Array.isArray(doc.listings) ? doc.listings : [];
-    const { doc: authDoc } = await this.loadAuth();
-    const iconByUid = new Map<string, string>();
-    const modeByUid = new Map<string, 'exact' | 'relative'>();
-    for (const u of authDoc.users) {
-      if (u.vendor_profile?.icon) iconByUid.set(u.uid, u.vendor_profile.icon);
-      if (
-        u.vendor_profile?.stock_display_mode === 'relative' ||
-        u.vendor_profile?.stock_display_mode === 'exact'
-      ) {
-        modeByUid.set(u.uid, u.vendor_profile.stock_display_mode);
+
+    let hydrated: VendorListing[];
+    if (this.cachedVendorFeedRev === rev && this.cachedVendorListings.length > 0) {
+      hydrated = this.cachedVendorListings;
+    } else {
+      const listingsRaw = await this.kv.get(VENDOR_LISTINGS_KEY);
+      const doc = decodePayload<{ listings?: VendorListing[] }>(listingsRaw) || {};
+      const rawListings = Array.isArray(doc.listings) ? doc.listings : [];
+      const { doc: authDoc } = await this.loadAuth();
+      const iconByUid = new Map<string, string>();
+      const modeByUid = new Map<string, 'exact' | 'relative'>();
+      for (const u of authDoc.users) {
+        if (u.vendor_profile?.icon) iconByUid.set(u.uid, u.vendor_profile.icon);
+        if (
+          u.vendor_profile?.stock_display_mode === 'relative' ||
+          u.vendor_profile?.stock_display_mode === 'exact'
+        ) {
+          modeByUid.set(u.uid, u.vendor_profile.stock_display_mode);
+        }
       }
+      hydrated = rawListings.map((l) => {
+        const latestIcon = iconByUid.get(l.vendor_uid) || l.vendor_icon;
+        const latestMode = modeByUid.get(l.vendor_uid) || l.stock_display_mode || 'exact';
+        const cKey = (l.canonical_key || '').trim() || buildCanonicalProductKey(l.product, l.brand, l.unit);
+        return {
+          ...l,
+          ...(cKey ? { canonical_key: cKey } : {}),
+          ...(latestIcon ? { vendor_icon: latestIcon } : {}),
+          stock_display_mode: latestMode,
+        };
+      });
+      this.cachedVendorFeedRev = rev;
+      this.cachedVendorListings = hydrated;
     }
-    const listings = rawListings.map((l) => {
-      const latestIcon = iconByUid.get(l.vendor_uid) || l.vendor_icon;
-      const latestMode = modeByUid.get(l.vendor_uid) || l.stock_display_mode || 'exact';
-      return {
-        ...l,
-        ...(latestIcon ? { vendor_icon: latestIcon } : {}),
-        stock_display_mode: latestMode,
-      };
-    });
+
+    const qCanonKey = q ? buildCanonicalProductKey(q) : '';
+    const filtered = hasFilter
+      ? hydrated.filter((l) => {
+          if (canonicalKey && l.canonical_key !== canonicalKey) return false;
+          if (category && l.category.toLowerCase() !== category) return false;
+          if (county && l.county.toLowerCase() !== county) return false;
+          if (town && l.town.toLowerCase() !== town) return false;
+          if (q) {
+            if (qCanonKey && l.canonical_key === qCanonKey) return true;
+            const hay = `${l.product} ${l.brand || ''} ${l.specs || ''} ${l.barcode || ''} ${l.shop_name} ${l.town}`.toLowerCase();
+            if (!q.split(/\s+/).every((tok) => hay.includes(tok))) return false;
+          }
+          return true;
+        })
+      : hydrated;
+
+    const sorted = [...filtered].sort((a, b) => a.price - b.price || (b.updated || '').localeCompare(a.updated || ''));
     return {
       changed: true as const,
       rev,
-      listings,
+      listings: sorted.slice(offset, offset + limit),
     };
   }
 
@@ -2432,14 +2495,21 @@ export class HouseholdStore {
             : roundedUnits > (existingSku.initial_stock ?? 0)
             ? roundedUnits
             : existingSku.initial_stock ?? Math.max(roundedUnits, existingSku.units_remaining ?? 0);
+        const cleanBrand = String(r.brand || '').trim().slice(0, 60) || undefined;
+        const cleanUnit = String(r.unit || 'unit(s)').trim().slice(0, 20);
+        const cleanSpecs = String(r.specs || '').trim().slice(0, 240) || undefined;
+        const canonicalKey =
+          String(r.canonical_key || '').trim() || buildCanonicalProductKey(name, cleanBrand, cleanUnit);
         const sku: VendorSku = {
           id,
           sku_code: skuCode,
           barcode: String(r.barcode || '').trim().slice(0, 40) || undefined,
+          canonical_key: canonicalKey || undefined,
+          specs: cleanSpecs,
           name,
-          brand: String(r.brand || '').trim().slice(0, 60) || undefined,
+          brand: cleanBrand,
           category: String(r.category || 'General').trim().slice(0, 50),
-          unit: String(r.unit || 'unit(s)').trim().slice(0, 20),
+          unit: cleanUnit,
           cost_price: cost,
           sell_price: sell,
           units_remaining: roundedUnits,
@@ -2499,13 +2569,17 @@ export class HouseholdStore {
           }
           sku.updated = stamp;
         } else if (r.add_to_skus !== false) {
+          const cleanBrand = String(r.brand || '').trim().slice(0, 60) || undefined;
+          const cleanUnit = String(r.unit || 'unit(s)').trim().slice(0, 20);
           const newSku: VendorSku = {
             id: crypto.randomBytes(5).toString('hex'),
             sku_code: itemName.replace(/[^A-Za-z0-9]+/g, '-').toUpperCase().slice(0, 16),
+            canonical_key: buildCanonicalProductKey(itemName, cleanBrand, cleanUnit) || undefined,
+            specs: String(r.specs || '').trim().slice(0, 240) || undefined,
             name: itemName,
-            brand: String(r.brand || '').trim().slice(0, 60) || undefined,
+            brand: cleanBrand,
             category,
-            unit: String(r.unit || 'unit(s)').trim().slice(0, 20),
+            unit: cleanUnit,
             cost_price: unitCost,
             sell_price:
               r.sell_price !== undefined && Number(r.sell_price) >= 0

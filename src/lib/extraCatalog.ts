@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import type { ExtraCatalogItem } from '../shared/types.ts';
 
+import { FIFTEEN_DEPARTMENTS } from '../shared/kenyaCatalog500k.ts';
+
 const DB_NAME = 'maze_catalog_cache_v1';
 const STORE_NAME = 'catalog';
 const CACHE_KEY = 'kenya-catalog-extra-1000:v1';
@@ -8,22 +10,31 @@ const LS_FALLBACK_KEY = 'maze_extra_catalog_v1';
 
 export type MarketplaceDepartment =
   | 'All'
+  | 'Shopping'
+  | 'Travelling & Transport'
+  | 'Building & Construction'
+  | 'Electronics'
+  | 'Clothes & Shoes'
+  | 'Fashion'
+  | 'Utilities & Tools'
+  | 'School'
+  | 'Events & Planners'
+  | 'Furniture'
+  | 'Home Accessories'
+  | 'Kitchen'
+  | 'Food'
   | 'Groceries'
-  | 'Hardware'
-  | 'Clothes & Fashion'
-  | 'Shoes'
-  | 'Fast Food & Dining';
+  | 'Services';
 
 export const MARKETPLACE_DEPARTMENTS: ReadonlyArray<{
   id: MarketplaceDepartment;
   label: string;
 }> = [
   { id: 'All', label: 'All' },
-  { id: 'Groceries', label: 'Groceries' },
-  { id: 'Hardware', label: 'Hardware' },
-  { id: 'Clothes & Fashion', label: 'Clothes & Fashion' },
-  { id: 'Shoes', label: 'Shoes' },
-  { id: 'Fast Food & Dining', label: 'Fast Food & Dining' },
+  ...(FIFTEEN_DEPARTMENTS as ReadonlyArray<Exclude<MarketplaceDepartment, 'All'>>).map((dept) => ({
+    id: dept,
+    label: dept,
+  })),
 ];
 
 export function mapRawDepartment(
@@ -34,70 +45,165 @@ export function mapRawDepartment(
   const item = (title || '').trim().toLowerCase();
   const raw = `${dept} ${item}`.trim();
 
-  // 1. Respect explicit department labels first
-  if (/^hardware|^tools/.test(dept) || /hardware & construction/.test(dept)) {
-    return 'Hardware';
+  // 1. Exact or explicit department labels first
+  if (dept === 'shopping' || /pantry & kitchen|cleaning & laundry|bath & personal care|medicine|subscriptions/.test(dept)) {
+    return 'Shopping';
   }
-  if (/^shoes|^footwear/.test(dept) || /shoes & footwear/.test(dept)) {
-    return 'Shoes';
+  if (dept === 'travelling & transport' || /transport|matatu|bus fare|sgr|commute/.test(dept)) {
+    return 'Travelling & Transport';
   }
-  if (/^clothes|^fashion/.test(dept) || /clothes & fashion/.test(dept)) {
-    return 'Clothes & Fashion';
+  if (dept === 'building & construction' || /hardware & construction|construction|building/.test(dept)) {
+    return 'Building & Construction';
   }
-  if (/fast food & restaurant|fast food & dining|^dining/.test(dept)) {
-    return 'Fast Food & Dining';
+  if (dept === 'electronics') {
+    return 'Electronics';
   }
-  if (/groceries|pantry|cleaning|laundry|bath|personal care|medicine|beddings|utilities/.test(dept)) {
+  if (dept === 'clothes & shoes' || dept === 'clothes' || /shoes & footwear|^shoes$/.test(dept)) {
+    return 'Clothes & Shoes';
+  }
+  if (dept === 'fashion' || /clothes & fashion|accessories & jewellery/.test(dept)) {
+    return 'Fashion';
+  }
+  if (dept === 'utilities & tools' || dept === 'utilities' || dept === 'tools' || dept === 'hardware') {
+    return 'Utilities & Tools';
+  }
+  if (dept === 'school' || /textbook|stationery|academic/.test(dept)) {
+    return 'School';
+  }
+  if (dept === 'events & planners' || /events & planners|tent hire|catering hire/.test(dept)) {
+    return 'Events & Planners';
+  }
+  if (dept === 'furniture') {
+    return 'Furniture';
+  }
+  if (dept === 'home accessories' || dept === 'beddings' || dept === 'home & essentials') {
+    return 'Home Accessories';
+  }
+  if (dept === 'kitchen' || /cutlery|crockery|cookware/.test(dept)) {
+    return 'Kitchen';
+  }
+  if (dept === 'food' || /fast food & restaurant|fast food & dining|^dining$/.test(dept)) {
+    return 'Food';
+  }
+  if (dept === 'groceries' || /farm produce|fresh produce/.test(dept)) {
+    return 'Groceries';
+  }
+  if (dept === 'services' || /salon|barber|repair|laundry service/.test(dept)) {
+    return 'Services';
+  }
+
+  // 2. Travel & Transport
+  if (/\b(matatu|boda|tuktuk|tuk-tuk|sgr|madaraka express|shuttle|stage fare|bus fare|coach|express fare)\b/i.test(raw)) {
+    return 'Travelling & Transport';
+  }
+
+  // 3. Services
+  if (
+    /\b(salon|kinyozi|barber|braids|haircut|manicure|pedicure|tailor|cobbler|dry[- ]?clean|plumbing fix|electrical fix|screen repair|laptop repair|car wash|hair styling|dreadlocks)\b/i.test(
+      raw
+    )
+  ) {
+    return 'Services';
+  }
+
+  // 4. Events & Planners
+  if (/\b(gazebo|chiavari|banquet|chafing dish|pa system|event tent|ruracio|wedding decor|tent hire|events)\b/i.test(raw)) {
+    return 'Events & Planners';
+  }
+
+  // 5. School
+  if (/\b(textbook|cbc|kcse|kpsea|klb|longhorn|exercise book|geometrical set|scientific calculator|boarding box|school backpack|kamusi|dictionary)\b/i.test(raw)) {
+    return 'School';
+  }
+
+  // 6. Electronics
+  if (
+    /\b(smartphone|samsung|iphone|tecno|infinix|xiaomi|redmi|oppo|itel|smart tv|led tv|hisense|tcl|vitron|syinix|refrigerator|fridge|microwave|laptop|router|solar panel|power bank|earbuds|woofer|soundbar)\b/i.test(
+      raw
+    )
+  ) {
+    return 'Electronics';
+  }
+
+  // 7. Furniture
+  if (/\b(mattress|vitafoam|silentnight|bobmil|bed frame|sofa|chesterfield|dining table|dining set|wardrobe|tv console|coffee table|office chair|shoe rack)\b/i.test(raw)) {
+    return 'Furniture';
+  }
+
+  // 8. Home Accessories
+  if (/\b(duvet|bedsheet|blanket|curtain|sheer|carpet|center rug|mosquito net|standing mirror|wall mirror|pillow|mattress protector|bath towel)\b/i.test(raw)) {
+    return 'Home Accessories';
+  }
+
+  // 9. Kitchen (cutlery, crockery & cookware)
+  if (/\b(sufuria|casserole|dinnerware|plates set|cutlery|spoon & fork|tea flask|vacuum flask|hotpot|pressure cooker|pitcher|rolling board|mwiko|knife set|chopping board)\b/i.test(raw)) {
+    return 'Kitchen';
+  }
+
+  // 10. Building & Construction
+  if (
+    /\b(cement|bamburi|simba|savannah|mabati|rebar|steel bar|ballast|river sand|foundation stone|cabro|plywood|mdf|gypsum|cypress timber|paint|crown|duracoat|water tank|ppr pipe|pvc pipe|ceramic floor tile|porcelain|electrical cable)\b/i.test(
+      raw
+    )
+  ) {
+    return 'Building & Construction';
+  }
+
+  // 11. Utilities & Tools
+  if (
+    /\b(lpg|cooking gas|progas|k-gas|totalgaz|jikokoa|water dispenser|hammer drill|angle grinder|claw hammer|spanner|wheelbarrow|jembe|panga|knapsack sprayer|padlock|extension strip|step ladder)\b/i.test(
+      raw
+    )
+  ) {
+    return 'Utilities & Tools';
+  }
+
+  // 12. Fashion (accessories & jewellery)
+  if (
+    /\b(wristwatch|watch|leather belt|sunglasses|handbag|crossbody bag|suitcase|maasai.*necklace|earrings|perfume|eau de parfum|cufflinks|fascinator|braids|lace wig)\b/i.test(
+      raw
+    )
+  ) {
+    return 'Fashion';
+  }
+
+  // 13. Clothes & Shoes
+  if (
+    /\b(shoe|footwear|sneaker|trainer|boot|gumboot|sandal|akala|heel|pump|loafer|clog|croc|bata|toughees|t-shirt|polo shirt|shirt|jeans|trouser|chino|hoodie|dress|blazer|jacket|kitenge|shuka|socks|underwear|uniform)\b/i.test(
+      raw
+    )
+  ) {
+    return 'Clothes & Shoes';
+  }
+
+  // 14. Fresh Farm Produce & Loose Cereals (Groceries — mama mboga & open markets)
+  if (
+    /\b(loose .*beans|loose .*ndengu|loose .*maize|loose .*rice|open tin|fresh farm eggs|kienyeji eggs|tray of 30|shangi|irish potatoes|ripe .*tomatoes|red bulb onions|sukuma wiki|spinach|cabbage|dhania|hoho|avocado|mango|matoke|banana|omena|loose)\b/i.test(
+      raw
+    )
+  ) {
     return 'Groceries';
   }
 
-  // 2. Hardware & Construction keywords
+  // 15. Packaged Supermarket Staples (must check BEFORE Food so "Chapati Flour" or "Pilau Masala" stays Shopping)
   if (
-    /hardware|construction|cement|mabati|rebar|steel|plumbing|ppr|hdpe|paint|crown|duracoat|timber|plywood|mdf|tile|drill|grinder|hammer|wrench|spanner|weld|padlock|conduit|breaker|socket|inverter|solar|pump|sand|ballast|cabro|tarpaulin|tools|wheelbarrow|ladder/i.test(
+    /\b(baking flour|wheat flour|maize flour|corn flour|self[- ]raising|all[- ]purpose|atta|flour|unga|jogoo|pembe|exe|soko|ajab|pishori rice|basmati rice|sugar|kabras|mumias|cooking oil|fresh fri|elianto|salit|kasuku|blue band|salt|kensalt|masala|royco|uht milk|brookside|fresha|ketepa|kericho|nescafe|bread|supaloaf|broadways|omo|ariel|sunlight|jik|dettol|velvex|colgate|pampers|geisha|vaseline)\b/i.test(
       raw
     )
   ) {
-    return 'Hardware';
+    return 'Shopping';
   }
 
-  // 3. Shoes & Footwear keywords
+  // 16. Prepared Ready Food (Restaurants, Fast Food & Cafe Drinks)
   if (
-    /shoe|footwear|sneaker|trainer|boot|gumboot|sandal|akala|heel|pump|loafer|slipper|clog|croc|cleat|bata|toughees|oxford|brogue|moccasin/i.test(
+    /\b(fast food|restaurant|nyama choma|mbuzi|pilau|biryani|samosa|mandazi|chapati|rolex|mutura|githeri|mukimo|galitos|kfc|burger|cheeseburger|pizza|chips masala|bhajia|viazi karai|shawarma|sugarcane juice|dawa|espresso|latte|milkshake|tilapia.*ugali|fried chicken|combo|platter)\b/i.test(
       raw
     )
   ) {
-    return 'Shoes';
+    return 'Food';
   }
 
-  // 4. Baking / Cooking Ingredients & Staple Groceries MUST match BEFORE prepared dishes
-  //    (e.g. "Chapati Baking Flour", "Pilau Masala", "Chicken Cube / Royco")
-  if (
-    /\b(baking flour|wheat flour|maize flour|corn flour|self[- ]raising|all[- ]purpose|atta|flour|unga|wimbi|uji|millet|sorghum|cassava|oats|rice|pishori|basmati|sugar|cooking oil|vegetable oil|yeast|baking powder|salt|masala|spice|mchuzi|royco|milk|yoghurt|mala|ghee|margarine|butter|bread|eggs|ketepa|nescafe)\b/i.test(
-      raw
-    )
-  ) {
-    return 'Groceries';
-  }
-
-  // 5. Fast Food & Prepared Restaurant Dishes
-  if (
-    /\b(fast food|restaurant|dining|nyama choma|mbuzi|pilau|biryani|samosa|mandazi|chapati|rolex|mutura|githeri|mukimo|matoke|galitos|kfc|burger|cheeseburger|pizza|fries|chips|shawarma|java house|artcaffe|cj's|subway|milkshake|waffle|croissant|steak|calamari|prawn|noodle wok|tikka|curry|bhajia|kenchic|combo|platter|fried chicken|roast chicken|chicken wings)\b/i.test(
-      raw
-    )
-  ) {
-    return 'Fast Food & Dining';
-  }
-
-  // 6. Clothes & Fashion
-  if (
-    /clothes|fashion|shirt|tee|t-shirt|polo|jeans|trouser|chino|jogger|hoodie|jacket|sweater|cardigan|blazer|dress|skirt|blouse|suit|necktie|socks|boxer|brief|panties|bra|pajama|kanzu|kikoy|shuka|kitenge|leso|khanga|hijab|abaya|maternity|uniform|hat|cap|backpack|sling bag/i.test(
-      raw
-    )
-  ) {
-    return 'Clothes & Fashion';
-  }
-
-  return 'Groceries';
+  return 'Shopping';
 }
 
 function openCatalogDb(): Promise<IDBDatabase> {
