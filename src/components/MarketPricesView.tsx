@@ -10,6 +10,7 @@ import {
   Megaphone,
   MessageCircle,
   PauseCircle,
+  Pencil,
   PlayCircle,
   Plus,
   ScanBarcode,
@@ -58,7 +59,7 @@ import {
   useExtraKenyanCatalog,
   type MarketplaceDepartment,
 } from '../lib/extraCatalog.ts';
-import { getBusinessVertical } from '../shared/businessVerticals.ts';
+import { formatCustomFieldBadges, getBusinessVertical } from '../shared/businessVerticals.ts';
 import { getProductVisual } from '../lib/productVisuals.ts';
 import { BarcodeComparisonSheet } from './BarcodeComparisonSheet.tsx';
 import { BarcodeScannerModal } from './BarcodeScannerModal.tsx';
@@ -111,6 +112,17 @@ interface MarketPricesViewProps {
     date?: string;
     entry_type?: 'purchase' | 'subscription';
   }) => Promise<void>;
+  onUpdatePrice?: (payload: {
+    id: string;
+    product: string;
+    brand?: string;
+    qty: number;
+    unit: string;
+    store: string;
+    price: number;
+    anonymous: boolean;
+    date?: string;
+  }) => Promise<void>;
   onDeletePrice: (id: string, reason?: string) => Promise<void>;
   onReportPrice?: (id: string, reason: string) => Promise<void>;
   onMessageUser?: (targetUid: string, targetUsername: string, topic?: string) => void;
@@ -150,6 +162,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
   onEventsUpdated,
   onAddToTrip,
   onSharePrice,
+  onUpdatePrice,
   onDeletePrice,
   onReportPrice,
   onMessageUser,
@@ -291,6 +304,19 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
 
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [editPriceEntry, setEditPriceEntry] = useState<{
+    id: string;
+    product: string;
+    brand: string;
+    qty: string;
+    unit: string;
+    store: string;
+    price: string;
+    anonymous: boolean;
+    date: string;
+    saving: boolean;
+    error: string;
+  } | null>(null);
 
   const [modModal, setModModal] = useState<{
     entry: MarketPriceEntry | null;
@@ -467,13 +493,17 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
     const q = vendorSearch.trim().toLowerCase();
     return vendorListings.filter((v) => {
       if (countyFilter !== 'All' && v.county !== countyFilter) return false;
-      const dept = mapRawDepartment(v.category, v.product);
+      const dept = mapRawDepartment(v.business_type || v.category, v.product);
       if (department !== 'All' && dept !== department) return false;
       if (!q) return true;
+      const customVals = v.custom_fields ? Object.values(v.custom_fields).join(' ') : '';
       return (
         v.product.toLowerCase().includes(q) ||
         (v.brand || '').toLowerCase().includes(q) ||
         (v.specs || '').toLowerCase().includes(q) ||
+        (v.business_type || '').toLowerCase().includes(q) ||
+        (v.item_mode || '').toLowerCase().includes(q) ||
+        customVals.toLowerCase().includes(q) ||
         v.shop_name.toLowerCase().includes(q) ||
         v.county.toLowerCase().includes(q) ||
         v.town.toLowerCase().includes(q) ||
@@ -604,6 +634,52 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
     }
   };
 
+  const handleSaveEditPrice = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editPriceEntry || !onUpdatePrice) return;
+    const product = editPriceEntry.product.trim();
+    const store = editPriceEntry.store.trim();
+    const qty = Number(editPriceEntry.qty);
+    const price = Number(editPriceEntry.price);
+    if (!product || !store) {
+      setEditPriceEntry((s) => (s ? { ...s, error: 'Product and store name are required' } : s));
+      return;
+    }
+    if (!Number.isFinite(qty) || qty <= 0) {
+      setEditPriceEntry((s) => (s ? { ...s, error: 'Quantity must be greater than 0' } : s));
+      return;
+    }
+    if (!Number.isFinite(price) || price < 0) {
+      setEditPriceEntry((s) => (s ? { ...s, error: 'Enter a valid price in Ksh' } : s));
+      return;
+    }
+    setEditPriceEntry((s) => (s ? { ...s, saving: true, error: '' } : s));
+    try {
+      await onUpdatePrice({
+        id: editPriceEntry.id,
+        product,
+        brand: editPriceEntry.brand.trim() || undefined,
+        qty,
+        unit: editPriceEntry.unit || 'unit(s)',
+        store,
+        price,
+        anonymous: editPriceEntry.anonymous,
+        date: editPriceEntry.date || todayIsoDate(),
+      });
+      setEditPriceEntry(null);
+    } catch (err) {
+      setEditPriceEntry((s) =>
+        s
+          ? {
+              ...s,
+              saving: false,
+              error: err instanceof Error ? err.message : 'Could not update market price',
+            }
+          : s
+      );
+    }
+  };
+
   const handleAdminModerate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!modModal.entry) return;
@@ -700,7 +776,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 overflow-x-clip min-w-0">
       {/* Editorial Fresh Market Hero Banner (adapts image cleanly when a department is focused) */}
       {(() => {
         const activeDeptCfg = department !== 'All' ? getBusinessVertical(department) : null;
@@ -756,7 +832,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
       })()}
 
       {/* Translucent Frosted-Glass Community Marketplace layered over warm ambient gradient */}
-      <div className="relative rounded-3xl shadow-[0_14px_42px_rgba(15,23,42,0.08)]">
+      <div className="relative rounded-3xl shadow-[0_14px_42px_rgba(15,23,42,0.08)] overflow-x-clip min-w-0">
         <div
           aria-hidden="true"
           className="absolute inset-0 rounded-3xl overflow-hidden pointer-events-none select-none"
@@ -1104,6 +1180,8 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                     {filteredPrices.map((entry) => {
                       const matchedCat = productCatMap.get(entry.product.toLowerCase());
                       const visual = getProductVisual(entry.product, matchedCat);
+                      const canManageEntry = Boolean(entry.is_mine || isAdmin);
+                      const isEditingThis = editPriceEntry?.id === entry.id;
                       return (
                         <div
                           key={entry.id}
@@ -1113,149 +1191,288 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                             WebkitBackdropFilter: 'blur(14px)',
                             border: '1px solid rgba(255, 255, 255, 0.5)',
                           }}
-                          className="p-3 sm:p-3.5 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-white/90 transition-all shadow-xs"
+                          className="p-3 sm:p-3.5 rounded-2xl space-y-3 hover:bg-white/90 transition-all shadow-xs"
                         >
-                          <div className="min-w-0 flex-1 flex items-center gap-3">
-                            <ProductThumbnail
-                              title={entry.product}
-                              department={matchedCat}
-                              size="md"
-                            />
-                            <div className="min-w-0 flex-1">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="text-sm font-semibold text-slate-900">
-                                  {entry.product}
-                                </span>
-                                {entry.brand && (
-                                  <span className="text-xs font-medium text-slate-500">
-                                    · {entry.brand}
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <div className="min-w-0 flex-1 flex items-center gap-3">
+                              <ProductThumbnail
+                                title={entry.product}
+                                department={matchedCat}
+                                size="md"
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="text-sm font-semibold text-slate-900">
+                                    {entry.product}
                                   </span>
-                                )}
-                                <span className="text-xs text-slate-500 font-mono tabular-nums">
-                                  ({formatQty(entry.qty)} {entry.unit})
-                                </span>
-                                <span
-                                  className={`px-2 py-0.5 rounded-full border text-[10px] font-semibold ${visual.badgeClass}`}
-                                >
-                                  {visual.department}
-                                </span>
-                              </div>
-                              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-600">
-                                <span className="font-semibold text-slate-800">{entry.store}</span>
-                                <span aria-hidden="true">·</span>
-                                <span>
-                                  By{' '}
-                                  <strong className="font-medium text-slate-800">
-                                    {entry.display_name}
-                                  </strong>
-                                </span>
-                                <span aria-hidden="true">·</span>
-                                <span>{formatDisplayDate(entry.date)}</span>
+                                  {entry.brand && (
+                                    <span className="text-xs font-medium text-slate-500">
+                                      · {entry.brand}
+                                    </span>
+                                  )}
+                                  <span className="text-xs text-slate-500 font-mono tabular-nums">
+                                    ({formatQty(entry.qty)} {entry.unit})
+                                  </span>
+                                  <span
+                                    className={`px-2 py-0.5 rounded-full border text-[10px] font-semibold ${visual.badgeClass}`}
+                                  >
+                                    {visual.department}
+                                  </span>
+                                </div>
+                                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-600">
+                                  <span className="font-semibold text-slate-800">{entry.store}</span>
+                                  <span aria-hidden="true">·</span>
+                                  <span>
+                                    By{' '}
+                                    <strong className="font-medium text-slate-800">
+                                      {entry.display_name}
+                                    </strong>
+                                  </span>
+                                  <span aria-hidden="true">·</span>
+                                  <span>{formatDisplayDate(entry.date)}</span>
+                                </div>
                               </div>
                             </div>
-                          </div>
 
-                          <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
-                            <span className="font-mono text-sm font-bold text-slate-900 tabular-nums">
-                              {formatMoney(entry.price)}
-                            </span>
+                            <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0 flex-wrap">
+                              <span className="font-mono text-sm font-bold text-slate-900 tabular-nums">
+                                {formatMoney(entry.price)}
+                              </span>
 
-                            <div className="flex items-center gap-1.5">
-                              {!entry.anonymous &&
-                                !entry.is_mine &&
-                                entry.allow_message &&
-                                entry.owner_uid &&
-                                onMessageUser && (
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                {!entry.anonymous &&
+                                  !entry.is_mine &&
+                                  entry.allow_message &&
+                                  entry.owner_uid &&
+                                  onMessageUser && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onMessageUser(
+                                          entry.owner_uid!,
+                                          entry.display_name,
+                                          `Market inquiry: ${entry.product} at ${entry.store}`
+                                        )
+                                      }
+                                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-blue-200 bg-blue-50/90 text-xs font-semibold text-[#1F5FCF] hover:bg-blue-100 min-h-[34px]"
+                                    >
+                                      <MessageCircle className="w-3.5 h-3.5" />
+                                      Message
+                                    </button>
+                                  )}
+
+                                {canManageEntry && onUpdatePrice && (
                                   <button
                                     type="button"
                                     onClick={() =>
-                                      onMessageUser(
-                                        entry.owner_uid!,
-                                        entry.display_name,
-                                        `Market inquiry: ${entry.product} at ${entry.store}`
+                                      setEditPriceEntry(
+                                        isEditingThis
+                                          ? null
+                                          : {
+                                              id: entry.id,
+                                              product: entry.product,
+                                              brand: entry.brand || '',
+                                              qty: String(entry.qty || 1),
+                                              unit: entry.unit || 'unit(s)',
+                                              store: entry.store,
+                                              price: String(entry.price),
+                                              anonymous: Boolean(entry.anonymous),
+                                              date: entry.date || todayIsoDate(),
+                                              saving: false,
+                                              error: '',
+                                            }
                                       )
                                     }
-                                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-blue-200 bg-blue-50/90 text-xs font-semibold text-[#1F5FCF] hover:bg-blue-100 min-h-[34px]"
+                                    title="Edit price listing"
+                                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-slate-200 bg-white/80 text-xs font-medium text-[#1F5FCF] hover:bg-blue-50 min-h-[34px]"
                                   >
-                                    <MessageCircle className="w-3.5 h-3.5" />
-                                    Message
+                                    <Pencil className="w-3.5 h-3.5" />
+                                    {isEditingThis ? 'Close' : 'Edit'}
                                   </button>
                                 )}
 
-                              {entry.is_mine && (
-                                <>
-                                  {confirmDeleteId === entry.id ? (
-                                    <div className="flex items-center gap-1">
+                                {canManageEntry && (
+                                  <>
+                                    {confirmDeleteId === entry.id ? (
+                                      <div className="flex items-center gap-1">
+                                        <button
+                                          type="button"
+                                          disabled={deletingId === entry.id}
+                                          onClick={() => handleOwnDelete(entry.id)}
+                                          className="px-3 py-1.5 rounded-full bg-[#D92B2B] text-white text-xs font-semibold hover:bg-red-700"
+                                        >
+                                          {deletingId === entry.id ? '...' : 'Confirm'}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setConfirmDeleteId(null)}
+                                          className="px-2.5 py-1.5 rounded-full border border-slate-300 bg-white text-xs text-slate-600"
+                                        >
+                                          Cancel
+                                        </button>
+                                      </div>
+                                    ) : (
                                       <button
                                         type="button"
-                                        disabled={deletingId === entry.id}
-                                        onClick={() => handleOwnDelete(entry.id)}
-                                        className="px-3 py-1.5 rounded-full bg-[#D92B2B] text-white text-xs font-semibold hover:bg-red-700"
+                                        onClick={() => setConfirmDeleteId(entry.id)}
+                                        title="Delete price listing"
+                                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-slate-200 bg-white/80 text-xs font-medium text-slate-600 hover:text-[#D92B2B] hover:border-red-200 hover:bg-red-50 min-h-[34px]"
                                       >
-                                        {deletingId === entry.id ? '...' : 'Confirm'}
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                        Delete
                                       </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => setConfirmDeleteId(null)}
-                                        className="px-2.5 py-1.5 rounded-full border border-slate-300 bg-white text-xs text-slate-600"
-                                      >
-                                        Cancel
-                                      </button>
-                                    </div>
-                                  ) : (
-                                    <button
-                                      type="button"
-                                      onClick={() => setConfirmDeleteId(entry.id)}
-                                      title="Delete my price listing"
-                                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-slate-200 bg-white/80 text-xs font-medium text-slate-600 hover:text-[#D92B2B] hover:border-red-200 hover:bg-red-50 min-h-[34px]"
-                                    >
-                                      <Trash2 className="w-3.5 h-3.5" />
-                                      Delete
-                                    </button>
-                                  )}
-                                </>
-                              )}
+                                    )}
+                                  </>
+                                )}
 
-                              {!entry.is_mine && onReportPrice && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setReportModal({
-                                      entry,
-                                      reasonPreset: REPORT_REASONS[0],
-                                      customNote: '',
-                                      saving: false,
-                                      error: '',
-                                    })
-                                  }
-                                  title="Report listing"
-                                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-slate-200 bg-white/80 text-xs font-medium text-slate-600 hover:text-[#D97706] hover:border-amber-200 hover:bg-amber-50 min-h-[34px]"
-                                >
-                                  <Flag className="w-3.5 h-3.5" />
-                                  Report
-                                </button>
-                              )}
+                                {!entry.is_mine && onReportPrice && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setReportModal({
+                                        entry,
+                                        reasonPreset: REPORT_REASONS[0],
+                                        customNote: '',
+                                        saving: false,
+                                        error: '',
+                                      })
+                                    }
+                                    title="Report listing"
+                                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-slate-200 bg-white/80 text-xs font-medium text-slate-600 hover:text-[#D97706] hover:border-amber-200 hover:bg-amber-50 min-h-[34px]"
+                                  >
+                                    <Flag className="w-3.5 h-3.5" />
+                                    Report
+                                  </button>
+                                )}
 
-                              {isAdmin && !entry.is_mine && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setModModal({
-                                      entry,
-                                      reasonPreset: MODERATION_REASONS[0],
-                                      customNote: '',
-                                      saving: false,
-                                      error: '',
-                                    })
-                                  }
-                                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-amber-200 bg-amber-50 text-xs font-medium text-[#D97706] hover:bg-amber-100 min-h-[34px]"
-                                >
-                                  <ShieldAlert className="w-3.5 h-3.5" />
-                                  Moderate
-                                </button>
-                              )}
+                                {isAdmin && !entry.is_mine && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setModModal({
+                                        entry,
+                                        reasonPreset: MODERATION_REASONS[0],
+                                        customNote: '',
+                                        saving: false,
+                                        error: '',
+                                      })
+                                    }
+                                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-amber-200 bg-amber-50 text-xs font-medium text-[#D97706] hover:bg-amber-100 min-h-[34px]"
+                                  >
+                                    <ShieldAlert className="w-3.5 h-3.5" />
+                                    Moderate
+                                  </button>
+                                )}
+                              </div>
                             </div>
                           </div>
+
+                          {isEditingThis && editPriceEntry && (
+                            <form
+                              onSubmit={handleSaveEditPrice}
+                              className="pt-3 border-t border-slate-200/80 grid grid-cols-1 sm:grid-cols-6 gap-2.5"
+                            >
+                              {editPriceEntry.error && (
+                                <p className="sm:col-span-6 text-xs text-[#D92B2B] bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5">
+                                  {editPriceEntry.error}
+                                </p>
+                              )}
+                              <input
+                                type="text"
+                                value={editPriceEntry.product}
+                                onChange={(e) =>
+                                  setEditPriceEntry((s) => (s ? { ...s, product: e.target.value } : s))
+                                }
+                                placeholder="Product"
+                                className="sm:col-span-2 min-h-[36px] rounded-lg border border-slate-300 bg-white px-2.5 text-xs"
+                              />
+                              <input
+                                type="text"
+                                value={editPriceEntry.brand}
+                                onChange={(e) =>
+                                  setEditPriceEntry((s) => (s ? { ...s, brand: e.target.value } : s))
+                                }
+                                placeholder="Brand"
+                                className="sm:col-span-1 min-h-[36px] rounded-lg border border-slate-300 bg-white px-2.5 text-xs"
+                              />
+                              <input
+                                type="text"
+                                value={editPriceEntry.store}
+                                onChange={(e) =>
+                                  setEditPriceEntry((s) => (s ? { ...s, store: e.target.value } : s))
+                                }
+                                placeholder="Store / Market"
+                                className="sm:col-span-1 min-h-[36px] rounded-lg border border-slate-300 bg-white px-2.5 text-xs"
+                              />
+                              <div className="sm:col-span-1 flex gap-1.5">
+                                <input
+                                  type="number"
+                                  step="any"
+                                  min="0.01"
+                                  value={editPriceEntry.qty}
+                                  onChange={(e) =>
+                                    setEditPriceEntry((s) => (s ? { ...s, qty: e.target.value } : s))
+                                  }
+                                  className="w-16 min-h-[36px] rounded-lg border border-slate-300 bg-white px-2 text-xs font-mono"
+                                />
+                                <select
+                                  value={editPriceEntry.unit}
+                                  onChange={(e) =>
+                                    setEditPriceEntry((s) => (s ? { ...s, unit: e.target.value } : s))
+                                  }
+                                  className="flex-1 min-h-[36px] rounded-lg border border-slate-300 bg-white px-1.5 text-xs"
+                                >
+                                  {UNITS.map((u) => (
+                                    <option key={u} value={u}>
+                                      {u}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                              <input
+                                type="number"
+                                step="any"
+                                min="0"
+                                value={editPriceEntry.price}
+                                onChange={(e) =>
+                                  setEditPriceEntry((s) => (s ? { ...s, price: e.target.value } : s))
+                                }
+                                placeholder="Price (KES)"
+                                className="sm:col-span-1 min-h-[36px] rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-mono"
+                              />
+                              <div className="sm:col-span-6 flex flex-wrap items-center justify-between gap-2">
+                                <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={editPriceEntry.anonymous}
+                                    onChange={(e) =>
+                                      setEditPriceEntry((s) =>
+                                        s ? { ...s, anonymous: e.target.checked } : s
+                                      )
+                                    }
+                                    className="h-3.5 w-3.5 rounded border-slate-300 text-[#1F5FCF]"
+                                  />
+                                  Post Anonymously
+                                </label>
+                                <div className="flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditPriceEntry(null)}
+                                    className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700"
+                                  >
+                                    Cancel
+                                  </button>
+                                  <button
+                                    type="submit"
+                                    disabled={editPriceEntry.saving}
+                                    className="px-3.5 py-1.5 rounded-lg bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] disabled:opacity-50"
+                                  >
+                                    {editPriceEntry.saving ? 'Saving...' : 'Save Changes'}
+                                  </button>
+                                </div>
+                              </div>
+                            </form>
+                          )}
                         </div>
                       );
                     })}
@@ -1766,6 +1983,8 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
             ) : (
               <div className="maze-bento-grid border-t border-white/50 pt-4">
                 {filteredVendors.map((v) => {
+                  const vertical = getBusinessVertical(v.business_type || v.category);
+                  const customBadges = formatCustomFieldBadges(v.custom_fields, vertical.id, 4);
                   return (
                     <div
                       key={v.id}
@@ -1775,13 +1994,32 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                         WebkitBackdropFilter: 'blur(14px)',
                         border: '1px solid rgba(255, 255, 255, 0.6)',
                       }}
-                      className="p-4 rounded-2xl flex flex-col justify-between gap-3 shadow-xs hover:bg-white/95 hover:border-[#2EAB48]/60 transition-all"
+                      className="p-4 rounded-2xl flex flex-col justify-between gap-3 shadow-xs hover:bg-white/95 hover:border-[#2EAB48]/60 transition-all min-w-0"
                     >
                       <div>
+                        <div className="flex flex-wrap items-center gap-1.5 mb-2">
+                          <span
+                            className="px-2 py-0.5 rounded-md border text-[10px] font-bold"
+                            style={{
+                              backgroundColor: vertical.theme.tintBgCss,
+                              borderColor: vertical.theme.tintBorderCss,
+                              color: vertical.theme.tintTextHex,
+                            }}
+                          >
+                            {vertical.shortLabel}
+                          </span>
+                          {v.item_mode && (
+                            <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[10px] font-semibold">
+                              {v.item_mode}
+                            </span>
+                          )}
+                        </div>
+
                         <div className="flex items-start gap-3">
                           <ProductThumbnail
                             title={v.product}
-                            department={v.category}
+                            department={vertical.id}
+                            imageUrl={v.image_url}
                             size="lg"
                           />
                           <div className="flex-1 min-w-0 flex items-start justify-between gap-2">
@@ -1810,13 +2048,25 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                           </div>
                         </div>
 
-                        <div className="mt-2.5 space-y-1 text-xs text-slate-600">
+                        <div className="mt-2.5 space-y-1.5 text-xs text-slate-600">
                           <p className="flex items-start gap-1">
                             <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
                             <span>
                               {v.county} County · {v.town} · {v.exact_location}
                             </span>
                           </p>
+                          {customBadges.length > 0 && (
+                            <div className="flex flex-wrap gap-1 pt-0.5">
+                              {customBadges.map((badge) => (
+                                <span
+                                  key={badge.key}
+                                  className="px-1.5 py-0.5 rounded-md bg-slate-100/90 border border-slate-200/70 text-[10px] font-medium text-slate-700"
+                                >
+                                  <span className="text-slate-500">{badge.label}:</span> {badge.value}
+                                </span>
+                              ))}
+                            </div>
+                          )}
                           {v.specs && (
                             <p className="text-[11px] font-medium text-slate-700 truncate">
                               Specs: {v.specs}

@@ -4,7 +4,10 @@ import {
   ArrowLeftRight,
   BarChart3,
   Barcode,
+  Camera,
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Database,
   Download,
@@ -32,6 +35,7 @@ import {
   Store,
   Trash2,
   TrendingUp,
+  Truck,
   Unlock,
   Upload,
   User,
@@ -42,6 +46,7 @@ import {
 import { ApiHttpError, api } from '../lib/api.ts';
 import { getAppPlatform } from '../lib/appPlatform.ts';
 import { useExtraKenyanCatalog } from '../lib/extraCatalog.ts';
+import { compressProductPhotoHd } from '../lib/imageCompression.ts';
 import {
   playPosScanBeep,
   useHardwareBarcodeScanner,
@@ -75,6 +80,8 @@ import type {
   SessionInfo,
   SponsoredAd,
   StockDisplayMode,
+  TransportDispatchRecord,
+  VendorExpenseMode,
   VendorListing,
   VendorProfile,
   VendorRestockPurchase,
@@ -83,8 +90,11 @@ import type {
   VendorStaffMember,
 } from '../shared/types.ts';
 import {
+  buildSpecsFromCustomFields,
   buildVerticalUnitOptions,
+  formatCustomFieldBadges,
   getBusinessVertical,
+  getVerticalCustomFieldsForItem,
   normalizeBusinessVerticalId,
   type BusinessVerticalConfig,
   type BusinessVerticalId,
@@ -135,6 +145,8 @@ interface RestockDraftRow {
   sell_price: string;
   payment_status: 'paid' | 'credit';
   note: string;
+  add_to_skus: boolean;
+  expense_mode: VendorExpenseMode;
 }
 
 interface SaleDraftRow {
@@ -153,6 +165,9 @@ interface SkuDraftRow {
   name: string;
   brand: string;
   specs: string;
+  item_mode: string;
+  custom_fields: Record<string, string>;
+  image_url: string;
   category: string;
   unit: string;
   cost_price: string;
@@ -176,6 +191,9 @@ function toSkuDraft(s: VendorSku): SkuDraftRow {
     name: s.name || '',
     brand: s.brand || '',
     specs: s.specs || '',
+    item_mode: s.item_mode || '',
+    custom_fields: { ...(s.custom_fields || {}) },
+    image_url: s.image_url || '',
     category: s.category || 'Shopping',
     unit: s.unit || 'unit(s)',
     cost_price: String(s.cost_price ?? 0),
@@ -188,7 +206,20 @@ function toSkuDraft(s: VendorSku): SkuDraftRow {
   };
 }
 
+function defaultExpenseModeForVertical(vertical?: BusinessVerticalConfig): VendorExpenseMode {
+  if (!vertical) return 'resale_stock';
+  const defaultAdd = vertical.fields.purchaseDefaultAddToSkus !== false;
+  if (vertical.purchaseMode === 'ingredients') {
+    return defaultAdd ? 'resale_stock' : 'ingredient_supply';
+  }
+  if (vertical.purchaseMode === 'fleet') return 'fleet_expense';
+  if (vertical.purchaseMode === 'supplies') return 'service_consumable';
+  if (vertical.purchaseMode === 'events_ops') return 'event_expense';
+  return 'resale_stock';
+}
+
 function emptyRestockRow(vertical?: BusinessVerticalConfig): RestockDraftRow {
+  const defaultAddToSkus = vertical ? vertical.fields.purchaseDefaultAddToSkus !== false : true;
   return {
     localId: makeLocalId(),
     sku_id: '',
@@ -197,11 +228,13 @@ function emptyRestockRow(vertical?: BusinessVerticalConfig): RestockDraftRow {
     supplier: '',
     category: vertical ? vertical.id : 'Pantry & Kitchen',
     unit: vertical ? vertical.fields.defaultUnit : 'unit(s)',
-    qty: '10',
+    qty: defaultAddToSkus ? '10' : '1',
     unit_cost: '',
     sell_price: '',
     payment_status: 'paid',
     note: '',
+    add_to_skus: defaultAddToSkus,
+    expense_mode: defaultExpenseModeForVertical(vertical),
   };
 }
 
@@ -290,11 +323,50 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const [deletedSkuIds, setDeletedSkuIds] = useState<string[]>([]);
   const [skuFilter, setSkuFilter] = useState('');
   const [lowStockOnly, setLowStockOnly] = useState(false);
+  const [expandedDesktopSkuIds, setExpandedDesktopSkuIds] = useState<Record<string, boolean>>({});
 
   const [restocks, setRestocks] = useState<VendorRestockPurchase[]>([]);
   const [restockDate, setRestockDate] = useState(todayIsoDate());
-  const [restockRows, setRestockRows] = useState<RestockDraftRow[]>([emptyRestockRow()]);
+  const [restockRows, setRestockRows] = useState<RestockDraftRow[]>(() => [
+    emptyRestockRow(getBusinessVertical(session.vendor_profile?.business_type)),
+  ]);
   const [editingRestock, setEditingRestock] = useState<VendorRestockPurchase | null>(null);
+
+  const [dispatches, setDispatches] = useState<TransportDispatchRecord[]>([]);
+  const [editingDispatchId, setEditingDispatchId] = useState<string | null>(null);
+  const [dispatchForm, setDispatchForm] = useState<{
+    date: string;
+    departure_time: string;
+    eta: string;
+    vehicle_plate: string;
+    driver_name: string;
+    route: string;
+    seats_total: string;
+    seats_booked: string;
+    fare_kes: string;
+    fuel_cost_kes: string;
+    driver_commission_kes: string;
+    maintenance_cost_kes: string;
+    stage_fee_kes: string;
+    status: 'boarding' | 'en_route' | 'arrived';
+    note: string;
+  }>({
+    date: todayIsoDate(),
+    departure_time: '07:00',
+    eta: '10:30',
+    vehicle_plate: '',
+    driver_name: '',
+    route: '',
+    seats_total: '14',
+    seats_booked: '12',
+    fare_kes: '400',
+    fuel_cost_kes: '1800',
+    driver_commission_kes: '800',
+    maintenance_cost_kes: '0',
+    stage_fee_kes: '200',
+    status: 'boarding',
+    note: '',
+  });
 
   const [sales, setSales] = useState<VendorSale[]>([]);
   const [saleDate, setSaleDate] = useState(todayIsoDate());
@@ -403,6 +475,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       setDeletedSkuIds([]);
       setRestocks(res.restocks || []);
       setSales(res.sales || []);
+      setDispatches(res.dispatches || []);
       setStaff(res.staff || []);
       setVendorAds(res.ads || []);
       setPos(res.pos);
@@ -491,14 +564,25 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     setRestockRows((prev) =>
       prev.map((r) =>
         !r.sku_id && !r.item_name.trim()
-          ? { ...r, category: nextVertical.id, unit: nextVertical.fields.defaultUnit }
+          ? {
+              ...r,
+              category: nextVertical.id,
+              unit: nextVertical.fields.defaultUnit,
+              add_to_skus: nextVertical.fields.purchaseDefaultAddToSkus !== false,
+              expense_mode: defaultExpenseModeForVertical(nextVertical),
+            }
           : r
       )
     );
     setSkuDrafts((prev) =>
       prev.map((d) =>
         d.isNew && !d.name.trim()
-          ? { ...d, category: nextVertical.id, unit: nextVertical.fields.defaultUnit }
+          ? {
+              ...d,
+              category: nextVertical.id,
+              unit: nextVertical.fields.defaultUnit,
+              item_mode: nextVertical.itemModes?.[0] || '',
+            }
           : d
       )
     );
@@ -574,15 +658,19 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   // Bulk SKU Editor handlers
   const handleAddSkuRow = () => {
     const codePrefix = vertical.fields.codePlaceholder.split('-')[0] || 'SKU';
+    const newId = `new_${makeLocalId()}`;
     setSkuDrafts((prev) => [
       {
-        id: `new_${makeLocalId()}`,
+        id: newId,
         isNew: true,
         sku_code: `${codePrefix}-${String(prev.length + 1).padStart(3, '0')}`,
         barcode: '',
         name: '',
         brand: '',
         specs: '',
+        item_mode: vertical.itemModes?.[0] || '',
+        custom_fields: {},
+        image_url: '',
         category: vertical.id,
         unit: vertical.fields.defaultUnit,
         cost_price: '0',
@@ -595,6 +683,25 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       },
       ...prev,
     ]);
+    setExpandedDesktopSkuIds((prev) => ({ ...prev, [newId]: true }));
+  };
+
+  const handleUploadSkuPhoto = async (rowId: string, file: File) => {
+    if (!vertical.allowPhotoUpload) return;
+    try {
+      const result = await compressProductPhotoHd(file);
+      setSkuDrafts((prev) =>
+        prev.map((d) => (d.id === rowId ? { ...d, image_url: result.dataUrl } : d))
+      );
+      onNotify(
+        `HD product photo compressed (${result.width}×${result.height}, ${Math.max(
+          1,
+          Math.round(result.bytes / 1024)
+        )} KB) — click Save All Changes to sync`
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to compress product photo', 'err');
+    }
   };
 
   const handleSaveBulkSkus = async () => {
@@ -619,6 +726,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         const cleanName = d.name.trim();
         const cleanBrand = d.brand.trim();
         const sug = suggestCanonicalTitle(cleanName, cleanBrand, d.unit);
+        const cleanSpecs = buildSpecsFromCustomFields(d.custom_fields, d.specs);
         return {
           ...(d.isNew ? {} : { id: d.id }),
           sku_code: d.sku_code.trim() || cleanName.slice(0, 8).toUpperCase(),
@@ -626,7 +734,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           name: cleanName,
           brand: cleanBrand,
           ...(sug.canonicalKey ? { canonical_key: sug.canonicalKey } : {}),
-          ...(d.specs.trim() ? { specs: d.specs.trim() } : {}),
+          ...(cleanSpecs ? { specs: cleanSpecs } : {}),
+          ...(d.item_mode.trim() ? { item_mode: d.item_mode.trim() } : {}),
+          ...(Object.keys(d.custom_fields || {}).length > 0 ? { custom_fields: d.custom_fields } : {}),
+          ...(vertical.allowPhotoUpload && d.image_url ? { image_url: d.image_url } : {}),
           category: d.category,
           unit: d.unit,
           cost_price: Math.max(0, Number(d.cost_price || 0)),
@@ -844,7 +955,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     }
   };
 
-  // Multi-item Restock handler
+  // Multi-item Restock / Purchase & Expense handler
   const handleSubmitRestocks = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!locationComplete) {
@@ -855,9 +966,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     const cleaned = restockRows
       .filter((r) => (r.sku_id || r.item_name.trim()) && Number(r.qty) > 0)
       .map((r) => {
-        const linked = skus.find((s) => s.id === r.sku_id);
+        const linked = r.add_to_skus ? skus.find((s) => s.id === r.sku_id) : undefined;
         return {
-          sku_id: r.sku_id || undefined,
+          sku_id: r.add_to_skus ? r.sku_id || undefined : undefined,
           item_name: linked ? linked.name : r.item_name.trim(),
           brand: r.brand.trim() || linked?.brand || '',
           supplier: r.supplier.trim() || 'Direct Supplier',
@@ -865,14 +976,17 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           unit: linked ? linked.unit : r.unit,
           qty: Number(r.qty),
           unit_cost: Math.max(0, Number(r.unit_cost || 0)),
-          sell_price: r.sell_price ? Math.max(0, Number(r.sell_price)) : undefined,
+          sell_price:
+            r.add_to_skus && r.sell_price ? Math.max(0, Number(r.sell_price)) : undefined,
           payment_status: r.payment_status,
           paid: r.payment_status === 'paid',
           note: r.note.trim(),
+          add_to_skus: r.add_to_skus,
+          expense_mode: r.add_to_skus ? 'resale_stock' : r.expense_mode,
         };
       });
     if (cleaned.length === 0) {
-      onNotify('Enter at least one restock item with quantity > 0.', 'err');
+      onNotify('Enter at least one purchase / expense item with quantity > 0.', 'err');
       return;
     }
     setSaving(true);
@@ -883,9 +997,107 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       setRestocks(res.restocks || []);
       setRestockRows([emptyRestockRow(vertical)]);
       await onRefreshVendorMarket();
-      onNotify(`Logged ${cleaned.length} restock item(s) and incremented stock`);
+      const anySkuRestocked = cleaned.some((c) => c.add_to_skus);
+      onNotify(
+        anySkuRestocked
+          ? `Logged ${cleaned.length} purchase(s) and updated inventory`
+          : `Logged ${cleaned.length} operational expense(s) cleanly`
+      );
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Failed to log restocks', 'err');
+      onNotify(err instanceof Error ? err.message : 'Failed to log purchases', 'err');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const resetDispatchForm = () => {
+    setEditingDispatchId(null);
+    setDispatchForm({
+      date: todayIsoDate(),
+      departure_time: '07:00',
+      eta: '10:30',
+      vehicle_plate: '',
+      driver_name: '',
+      route: '',
+      seats_total: '14',
+      seats_booked: '12',
+      fare_kes: '400',
+      fuel_cost_kes: '1800',
+      driver_commission_kes: '800',
+      maintenance_cost_kes: '0',
+      stage_fee_kes: '200',
+      status: 'boarding',
+      note: '',
+    });
+  };
+
+  const handleSaveDispatch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!dispatchForm.vehicle_plate.trim() || !dispatchForm.driver_name.trim() || !dispatchForm.route.trim()) {
+      onNotify('Vehicle plate, driver name, and route are required.', 'err');
+      return;
+    }
+    setSaving(true);
+    try {
+      const payload = {
+        ...(editingDispatchId ? { id: editingDispatchId } : {}),
+        date: dispatchForm.date,
+        departure_time: dispatchForm.departure_time.trim() || '07:00',
+        eta: dispatchForm.eta.trim(),
+        vehicle_plate: dispatchForm.vehicle_plate.trim().toUpperCase(),
+        driver_name: dispatchForm.driver_name.trim(),
+        route: dispatchForm.route.trim(),
+        seats_total: Math.max(1, Number(dispatchForm.seats_total || 14)),
+        seats_booked: Math.max(0, Number(dispatchForm.seats_booked || 0)),
+        fare_kes: Math.max(0, Number(dispatchForm.fare_kes || 0)),
+        fuel_cost_kes: Math.max(0, Number(dispatchForm.fuel_cost_kes || 0)),
+        driver_commission_kes: Math.max(0, Number(dispatchForm.driver_commission_kes || 0)),
+        maintenance_cost_kes: Math.max(0, Number(dispatchForm.maintenance_cost_kes || 0)),
+        stage_fee_kes: Math.max(0, Number(dispatchForm.stage_fee_kes || 0)),
+        status: dispatchForm.status,
+        note: dispatchForm.note.trim() || undefined,
+      };
+      const res = await api.saveVendorDispatch(session.token, payload);
+      setDispatches(res.dispatches || []);
+      resetDispatchForm();
+      onNotify(editingDispatchId ? 'Fleet dispatch updated' : 'Vehicle dispatch & trip costs logged');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to save vehicle dispatch', 'err');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleEditDispatch = (d: TransportDispatchRecord) => {
+    setEditingDispatchId(d.id);
+    setDispatchForm({
+      date: d.date,
+      departure_time: d.departure_time,
+      eta: d.eta,
+      vehicle_plate: d.vehicle_plate,
+      driver_name: d.driver_name,
+      route: d.route,
+      seats_total: String(d.seats_total),
+      seats_booked: String(d.seats_booked),
+      fare_kes: String(d.fare_kes),
+      fuel_cost_kes: String(d.fuel_cost_kes),
+      driver_commission_kes: String(d.driver_commission_kes),
+      maintenance_cost_kes: String(d.maintenance_cost_kes),
+      stage_fee_kes: String(d.stage_fee_kes),
+      status: d.status,
+      note: d.note || '',
+    });
+  };
+
+  const handleDeleteDispatch = async (id: string) => {
+    setSaving(true);
+    try {
+      const res = await api.manageVendorDispatch(session.token, { action: 'delete', id });
+      setDispatches(res.dispatches || []);
+      if (editingDispatchId === id) resetDispatchForm();
+      onNotify('Fleet dispatch deleted');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to delete dispatch', 'err');
     } finally {
       setSaving(false);
     }
@@ -1197,6 +1409,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
             category: canonical.category,
             unit: canonical.unit,
             specs: '',
+            item_mode: vertical.itemModes?.[0] || '',
+            custom_fields: {},
+            image_url: '',
             cost_price: '0',
             sell_price: canonical.suggestedPrice ? String(canonical.suggestedPrice) : '0',
             units_remaining: '1',
@@ -1294,6 +1509,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
             category: canonical.category,
             unit: canonical.unit,
             specs: '',
+            item_mode: vertical.itemModes?.[0] || '',
+            custom_fields: {},
+            image_url: '',
             cost_price: '0',
             sell_price: canonical.suggestedPrice ? String(canonical.suggestedPrice) : '0',
             units_remaining: '1',
@@ -2460,9 +2678,271 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
               </div>
             )}
 
-            {/* PURCHASES / BULK RESTOCK */}
+            {/* PURCHASES / RESTOCK / INGREDIENT & FLEET EXPENSE LEDGER */}
             {tab === 'purchases' && !isCashierLocked && (
               <div className="space-y-5">
+                {vertical.purchaseMode === 'fleet' && (
+                  <section className="bento-glass p-5 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5">
+                        <div
+                          className="w-9 h-9 rounded-xl flex items-center justify-center border"
+                          style={{
+                            background: vertical.theme.tintBgCss,
+                            borderColor: vertical.theme.tintBorderCss,
+                            color: vertical.theme.primaryHex,
+                          }}
+                        >
+                          <Truck className="w-4 h-4" />
+                        </div>
+                        <div>
+                          <h2 className="text-lg font-bold text-slate-900">
+                            SACCO Fleet Dispatch &amp; Trip Expense Tracker
+                          </h2>
+                          <p className="text-xs text-slate-500">
+                            Track which car left, plate number, driver, route, departure/ETA, fuel, driver commission, maintenance, and stage subscriptions.
+                          </p>
+                        </div>
+                      </div>
+                      {editingDispatchId && (
+                        <button
+                          type="button"
+                          onClick={resetDispatchForm}
+                          className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700"
+                        >
+                          Cancel Edit
+                        </button>
+                      )}
+                    </div>
+
+                    <form onSubmit={handleSaveDispatch} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">Plate Number *</label>
+                        <input
+                          type="text"
+                          value={dispatchForm.vehicle_plate}
+                          onChange={(e) => setDispatchForm((f) => ({ ...f, vehicle_plate: e.target.value }))}
+                          placeholder="e.g. KDM 412J"
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-mono uppercase min-h-[38px]"
+                          required
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">Driver Name *</label>
+                        <input
+                          type="text"
+                          value={dispatchForm.driver_name}
+                          onChange={(e) => setDispatchForm((f) => ({ ...f, driver_name: e.target.value }))}
+                          placeholder="e.g. Peter Kamau"
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 min-h-[38px]"
+                          required
+                        />
+                      </div>
+                      <div className="lg:col-span-2">
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">Route Corridor *</label>
+                        <input
+                          type="text"
+                          value={dispatchForm.route}
+                          onChange={(e) => setDispatchForm((f) => ({ ...f, route: e.target.value }))}
+                          placeholder="e.g. Nairobi CBD -> Nakuru Stage"
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 min-h-[38px]"
+                          required
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">Departure</label>
+                        <input
+                          type="text"
+                          value={dispatchForm.departure_time}
+                          onChange={(e) => setDispatchForm((f) => ({ ...f, departure_time: e.target.value }))}
+                          placeholder="07:00"
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 min-h-[38px]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">ETA &amp; Status</label>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <input
+                            type="text"
+                            value={dispatchForm.eta}
+                            onChange={(e) => setDispatchForm((f) => ({ ...f, eta: e.target.value }))}
+                            placeholder="10:30"
+                            className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2 min-h-[38px]"
+                          />
+                          <select
+                            value={dispatchForm.status}
+                            onChange={(e) =>
+                              setDispatchForm((f) => ({
+                                ...f,
+                                status: e.target.value as 'boarding' | 'en_route' | 'arrived',
+                              }))
+                            }
+                            className="w-full rounded-lg border border-slate-300 bg-white px-1.5 py-2 min-h-[38px]"
+                          >
+                            <option value="boarding">Boarding</option>
+                            <option value="en_route">En Route</option>
+                            <option value="arrived">Arrived</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">Booked / Seats</label>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <input
+                            type="number"
+                            min="0"
+                            value={dispatchForm.seats_booked}
+                            onChange={(e) => setDispatchForm((f) => ({ ...f, seats_booked: e.target.value }))}
+                            className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2 tabular-nums min-h-[38px]"
+                          />
+                          <input
+                            type="number"
+                            min="1"
+                            value={dispatchForm.seats_total}
+                            onChange={(e) => setDispatchForm((f) => ({ ...f, seats_total: e.target.value }))}
+                            className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2 tabular-nums min-h-[38px]"
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">Fare / Seat</label>
+                        <input
+                          type="number"
+                          min="0"
+                          value={dispatchForm.fare_kes}
+                          onChange={(e) => setDispatchForm((f) => ({ ...f, fare_kes: e.target.value }))}
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 tabular-nums min-h-[38px]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">Fuel (KES)</label>
+                        <input
+                          type="number"
+                          min="0"
+                          value={dispatchForm.fuel_cost_kes}
+                          onChange={(e) => setDispatchForm((f) => ({ ...f, fuel_cost_kes: e.target.value }))}
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 tabular-nums min-h-[38px]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">Driver Comm.</label>
+                        <input
+                          type="number"
+                          min="0"
+                          value={dispatchForm.driver_commission_kes}
+                          onChange={(e) => setDispatchForm((f) => ({ ...f, driver_commission_kes: e.target.value }))}
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 tabular-nums min-h-[38px]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">Maint. / Stage Fee</label>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <input
+                            type="number"
+                            min="0"
+                            value={dispatchForm.maintenance_cost_kes}
+                            onChange={(e) => setDispatchForm((f) => ({ ...f, maintenance_cost_kes: e.target.value }))}
+                            placeholder="Maint"
+                            className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2 tabular-nums min-h-[38px]"
+                          />
+                          <input
+                            type="number"
+                            min="0"
+                            value={dispatchForm.stage_fee_kes}
+                            onChange={(e) => setDispatchForm((f) => ({ ...f, stage_fee_kes: e.target.value }))}
+                            placeholder="Stage"
+                            className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2 tabular-nums min-h-[38px]"
+                          />
+                        </div>
+                      </div>
+                      <div className="flex items-end">
+                        <button
+                          type="submit"
+                          disabled={saving}
+                          style={{ background: vertical.theme.primaryHex }}
+                          className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-white font-semibold min-h-[38px] hover:opacity-90"
+                        >
+                          <Check className="w-4 h-4" />
+                          {editingDispatchId ? 'Update Trip' : 'Log Dispatch'}
+                        </button>
+                      </div>
+                    </form>
+
+                    {dispatches.length > 0 && (
+                      <div className="space-y-2">
+                        {dispatches.slice(0, 20).map((d) => {
+                          const gross = d.seats_booked * d.fare_kes;
+                          const expenses =
+                            d.fuel_cost_kes +
+                            d.driver_commission_kes +
+                            d.maintenance_cost_kes +
+                            d.stage_fee_kes;
+                          const net = gross - expenses;
+                          return (
+                            <div
+                              key={d.id}
+                              className="rounded-xl border border-slate-200 bg-white/90 p-3 flex flex-wrap items-center justify-between gap-2 text-xs"
+                            >
+                              <div className="min-w-0 space-y-0.5">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="font-mono font-bold text-slate-900 bg-slate-100 px-2 py-0.5 rounded">
+                                    {d.vehicle_plate}
+                                  </span>
+                                  <span className="font-bold text-slate-900">{d.route}</span>
+                                  <span
+                                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                                      d.status === 'arrived'
+                                        ? 'bg-[#ECF9F0] text-[#248F3B]'
+                                        : d.status === 'en_route'
+                                          ? 'bg-sky-50 text-sky-700'
+                                          : 'bg-amber-50 text-[#D97706]'
+                                    }`}
+                                  >
+                                    {d.status.replace('_', ' ')}
+                                  </span>
+                                </div>
+                                <p className="text-slate-600">
+                                  Driver: <strong>{d.driver_name}</strong> · Dep {d.departure_time}
+                                  {d.eta ? ` -> ETA ${d.eta}` : ''} · {d.seats_booked}/{d.seats_total} seats @ {formatMoney(d.fare_kes)}
+                                </p>
+                                <p className="text-[11px] text-slate-500 tabular-nums">
+                                  Fuel {formatMoney(d.fuel_cost_kes)} · Driver {formatMoney(d.driver_commission_kes)} · Maint {formatMoney(d.maintenance_cost_kes)} · Stage {formatMoney(d.stage_fee_kes)}
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <span
+                                  className={`font-bold tabular-nums ${
+                                    net >= 0 ? 'text-[#2EAB48]' : 'text-[#D92B2B]'
+                                  }`}
+                                >
+                                  Net {formatMoney(net)}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleEditDispatch(d)}
+                                  className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-semibold text-slate-700"
+                                >
+                                  Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteDispatch(d.id)}
+                                  disabled={saving}
+                                  aria-label={`Delete dispatch ${d.vehicle_plate}`}
+                                  className="p-1.5 rounded-lg border border-slate-300 bg-white text-slate-400 hover:text-[#D92B2B]"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </section>
+                )}
+
                 <section className="bento-glass p-5 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
@@ -2489,203 +2969,287 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       {restockRows.map((row, idx) => (
                         <div
                           key={row.localId}
-                          className="grid grid-cols-1 md:grid-cols-12 gap-2 p-3 rounded-xl bg-slate-50 border border-slate-200 items-end"
+                          className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5"
                         >
-                          <div className="md:col-span-3">
-                            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                              Existing SKU or New Item
-                            </label>
-                            <select
-                              value={row.sku_id}
-                              onChange={(e) => {
-                                const sid = e.target.value;
-                                const found = skus.find((s) => s.id === sid);
-                                setRestockRows((prev) =>
-                                  prev.map((r) =>
-                                    r.localId === row.localId
-                                      ? {
-                                          ...r,
-                                          sku_id: sid,
-                                          item_name: found ? found.name : r.item_name,
-                                          category: found ? found.category : r.category,
-                                          unit: found ? found.unit : r.unit,
-                                          unit_cost: found ? String(found.cost_price) : r.unit_cost,
-                                          sell_price: found ? String(found.sell_price) : r.sell_price,
-                                        }
-                                      : r
-                                  )
-                                );
-                              }}
-                              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs min-h-[38px]"
-                            >
-                              <option value="">+ New Product Name</option>
-                              {skus.map((s) => (
-                                <option key={s.id} value={s.id}>
-                                  {s.name} ({s.sku_code})
-                                </option>
-                              ))}
-                            </select>
-                            {!row.sku_id && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-slate-200/70">
+                            <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
                               <input
-                                type="text"
-                                placeholder="Item name"
-                                value={row.item_name}
+                                type="checkbox"
+                                checked={row.add_to_skus}
+                                onChange={(e) => {
+                                  const checked = e.target.checked;
+                                  setRestockRows((prev) =>
+                                    prev.map((r) =>
+                                      r.localId === row.localId
+                                        ? {
+                                            ...r,
+                                            add_to_skus: checked,
+                                            sku_id: checked ? r.sku_id : '',
+                                            expense_mode: checked
+                                              ? 'resale_stock'
+                                              : defaultExpenseModeForVertical(vertical) === 'resale_stock'
+                                                ? 'ingredient_supply'
+                                                : defaultExpenseModeForVertical(vertical),
+                                          }
+                                        : r
+                                    )
+                                  );
+                                }}
+                                className="rounded border-slate-300"
+                                style={{ accentColor: vertical.theme.primaryHex }}
+                              />
+                              <span>
+                                Also add / restock customer-facing {vertical.fields.nameLabel.toLowerCase()}
+                              </span>
+                            </label>
+                            {!row.add_to_skus && (
+                              <select
+                                value={row.expense_mode}
                                 onChange={(e) =>
                                   setRestockRows((prev) =>
                                     prev.map((r) =>
                                       r.localId === row.localId
-                                        ? { ...r, item_name: e.target.value }
+                                        ? { ...r, expense_mode: e.target.value as VendorExpenseMode }
                                         : r
                                     )
                                   )
                                 }
-                                className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs min-h-[36px]"
-                              />
+                                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700"
+                              >
+                                <option value="ingredient_supply">Kitchen Ingredients / LPG / Gas</option>
+                                <option value="service_consumable">Service Consumables &amp; Tools</option>
+                                <option value="fleet_expense">Fuel, Stage &amp; Maintenance</option>
+                                <option value="event_expense">Event Crew &amp; Operations</option>
+                              </select>
                             )}
                           </div>
 
-                          <div className="md:col-span-2">
-                            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                              Supplier
-                            </label>
-                            <input
-                              type="text"
-                              placeholder="Distributor / Depot"
-                              value={row.supplier}
-                              onChange={(e) =>
-                                setRestockRows((prev) =>
-                                  prev.map((r) =>
-                                    r.localId === row.localId ? { ...r, supplier: e.target.value } : r
-                                  )
-                                )
-                              }
-                              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs min-h-[38px]"
-                            />
-                          </div>
-
-                          <div className="md:col-span-2">
-                            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                              Category
-                            </label>
-                            <select
-                              value={row.category}
-                              disabled={Boolean(row.sku_id)}
-                              onChange={(e) =>
-                                setRestockRows((prev) =>
-                                  prev.map((r) =>
-                                    r.localId === row.localId ? { ...r, category: e.target.value } : r
-                                  )
-                                )
-                              }
-                              className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs min-h-[38px] disabled:bg-slate-100"
-                            >
-                              {ALL_VENDOR_CATEGORIES.map((c) => (
-                                <option key={c} value={c}>
-                                  {c}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-
-                          <div className="md:col-span-1">
-                            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                              Qty
-                            </label>
-                            <input
-                              type="number"
-                              min="0.01"
-                              step="any"
-                              value={row.qty}
-                              onChange={(e) =>
-                                setRestockRows((prev) =>
-                                  prev.map((r) =>
-                                    r.localId === row.localId ? { ...r, qty: e.target.value } : r
-                                  )
-                                )
-                              }
-                              className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs tabular-nums min-h-[38px]"
-                            />
-                          </div>
-
-                          <div className="md:col-span-1">
-                            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                              Cost (KES)
-                            </label>
-                            <input
-                              type="number"
-                              min="0"
-                              step="any"
-                              placeholder="0"
-                              value={row.unit_cost}
-                              onChange={(e) =>
-                                setRestockRows((prev) =>
-                                  prev.map((r) =>
-                                    r.localId === row.localId ? { ...r, unit_cost: e.target.value } : r
-                                  )
-                                )
-                              }
-                              className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs tabular-nums min-h-[38px]"
-                            />
-                          </div>
-
-                          <div className="md:col-span-2 grid grid-cols-2 gap-1.5">
-                            <div>
+                          <div className="grid grid-cols-1 md:grid-cols-12 gap-2 items-end">
+                            <div className="md:col-span-3">
                               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                                New Sell
+                                {row.add_to_skus
+                                  ? vertical.fields.purchaseItemLabel || 'Existing SKU or New Item'
+                                  : vertical.fields.purchaseItemLabel || 'Supply / Expense Name'}
+                              </label>
+                              {row.add_to_skus && (
+                                <select
+                                  value={row.sku_id}
+                                  onChange={(e) => {
+                                    const sid = e.target.value;
+                                    const found = skus.find((s) => s.id === sid);
+                                    setRestockRows((prev) =>
+                                      prev.map((r) =>
+                                        r.localId === row.localId
+                                          ? {
+                                              ...r,
+                                              sku_id: sid,
+                                              item_name: found ? found.name : r.item_name,
+                                              category: found ? found.category : r.category,
+                                              unit: found ? found.unit : r.unit,
+                                              unit_cost: found ? String(found.cost_price) : r.unit_cost,
+                                              sell_price: found ? String(found.sell_price) : r.sell_price,
+                                            }
+                                          : r
+                                      )
+                                    );
+                                  }}
+                                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs min-h-[38px] mb-1.5"
+                                >
+                                  <option value="">+ New Item Name</option>
+                                  {skus.map((s) => (
+                                    <option key={s.id} value={s.id}>
+                                      {s.name} ({s.sku_code})
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
+                              {(!row.add_to_skus || !row.sku_id) && (
+                                <input
+                                  type="text"
+                                  placeholder={
+                                    row.add_to_skus
+                                      ? 'Item name'
+                                      : 'e.g. Cooking Oil 20L, Beef 10kg, LPG Refill'
+                                  }
+                                  value={row.item_name}
+                                  onChange={(e) =>
+                                    setRestockRows((prev) =>
+                                      prev.map((r) =>
+                                        r.localId === row.localId
+                                          ? { ...r, item_name: e.target.value }
+                                          : r
+                                      )
+                                    )
+                                  }
+                                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs min-h-[38px]"
+                                />
+                              )}
+                            </div>
+
+                            <div className="md:col-span-2">
+                              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                {vertical.fields.purchaseSupplierLabel || 'Supplier'}
                               </label>
                               <input
-                                type="number"
-                                min="0"
-                                step="any"
-                                placeholder="Opt."
-                                value={row.sell_price}
+                                type="text"
+                                placeholder="Distributor / Market"
+                                value={row.supplier}
                                 onChange={(e) =>
                                   setRestockRows((prev) =>
                                     prev.map((r) =>
-                                      r.localId === row.localId ? { ...r, sell_price: e.target.value } : r
+                                      r.localId === row.localId ? { ...r, supplier: e.target.value } : r
+                                    )
+                                  )
+                                }
+                                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs min-h-[38px]"
+                              />
+                            </div>
+
+                            <div className="md:col-span-2">
+                              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                Category
+                              </label>
+                              <select
+                                value={row.category}
+                                disabled={Boolean(row.add_to_skus && row.sku_id)}
+                                onChange={(e) =>
+                                  setRestockRows((prev) =>
+                                    prev.map((r) =>
+                                      r.localId === row.localId ? { ...r, category: e.target.value } : r
+                                    )
+                                  )
+                                }
+                                className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs min-h-[38px] disabled:bg-slate-100"
+                              >
+                                {ALL_VENDOR_CATEGORIES.map((c) => (
+                                  <option key={c} value={c}>
+                                    {c}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+
+                            <div className="md:col-span-1">
+                              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                Qty
+                              </label>
+                              <input
+                                type="number"
+                                min="0.01"
+                                step="any"
+                                value={row.qty}
+                                onChange={(e) =>
+                                  setRestockRows((prev) =>
+                                    prev.map((r) =>
+                                      r.localId === row.localId ? { ...r, qty: e.target.value } : r
                                     )
                                   )
                                 }
                                 className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs tabular-nums min-h-[38px]"
                               />
                             </div>
-                            <div>
+
+                            <div className="md:col-span-1">
                               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                                Terms
+                                Cost (KES)
                               </label>
-                              <select
-                                value={row.payment_status}
+                              <input
+                                type="number"
+                                min="0"
+                                step="any"
+                                placeholder="0"
+                                value={row.unit_cost}
                                 onChange={(e) =>
                                   setRestockRows((prev) =>
                                     prev.map((r) =>
-                                      r.localId === row.localId
-                                        ? { ...r, payment_status: e.target.value as 'paid' | 'credit' }
-                                        : r
+                                      r.localId === row.localId ? { ...r, unit_cost: e.target.value } : r
                                     )
                                   )
                                 }
-                                className="w-full rounded-lg border border-slate-300 bg-white px-1.5 py-2 text-xs min-h-[38px]"
-                              >
-                                <option value="paid">Paid</option>
-                                <option value="credit">Credit</option>
-                              </select>
+                                className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs tabular-nums min-h-[38px]"
+                              />
                             </div>
-                          </div>
 
-                          <div className="md:col-span-1 flex justify-end">
-                            <button
-                              type="button"
-                              disabled={restockRows.length <= 1}
-                              onClick={() =>
-                                setRestockRows((prev) =>
-                                  prev.filter((r) => r.localId !== row.localId)
-                                )
-                              }
-                              aria-label={`Remove row ${idx + 1}`}
-                              className="p-2 rounded-xl border border-slate-300 bg-white text-slate-500 hover:text-[#D92B2B] disabled:opacity-40 min-h-[38px]"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
+                            <div className="md:col-span-2 grid grid-cols-2 gap-1.5">
+                              {row.add_to_skus ? (
+                                <div>
+                                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                    New Sell
+                                  </label>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="any"
+                                    placeholder="Opt."
+                                    value={row.sell_price}
+                                    onChange={(e) =>
+                                      setRestockRows((prev) =>
+                                        prev.map((r) =>
+                                          r.localId === row.localId ? { ...r, sell_price: e.target.value } : r
+                                        )
+                                      )
+                                    }
+                                    className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs tabular-nums min-h-[38px]"
+                                  />
+                                </div>
+                              ) : (
+                                <div>
+                                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                    Note
+                                  </label>
+                                  <input
+                                    type="text"
+                                    placeholder="Expense note"
+                                    value={row.note}
+                                    onChange={(e) =>
+                                      setRestockRows((prev) =>
+                                        prev.map((r) =>
+                                          r.localId === row.localId ? { ...r, note: e.target.value } : r
+                                        )
+                                      )
+                                    }
+                                    className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs min-h-[38px]"
+                                  />
+                                </div>
+                              )}
+                              <div>
+                                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                  Terms
+                                </label>
+                                <select
+                                  value={row.payment_status}
+                                  onChange={(e) =>
+                                    setRestockRows((prev) =>
+                                      prev.map((r) =>
+                                        r.localId === row.localId
+                                          ? { ...r, payment_status: e.target.value as 'paid' | 'credit' }
+                                          : r
+                                      )
+                                    )
+                                  }
+                                  className="w-full rounded-lg border border-slate-300 bg-white px-1.5 py-2 text-xs min-h-[38px]"
+                                >
+                                  <option value="paid">Paid</option>
+                                  <option value="credit">Credit</option>
+                                </select>
+                              </div>
+                            </div>
+
+                            <div className="md:col-span-1 flex justify-end">
+                              <button
+                                type="button"
+                                disabled={restockRows.length <= 1}
+                                onClick={() =>
+                                  setRestockRows((prev) =>
+                                    prev.filter((r) => r.localId !== row.localId)
+                                  )
+                                }
+                                aria-label={`Remove row ${idx + 1}`}
+                                className="p-2 rounded-xl border border-slate-300 bg-white text-slate-500 hover:text-[#D92B2B] disabled:opacity-40 min-h-[38px]"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
                           </div>
                         </div>
                       ))}
@@ -2712,7 +3276,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl hover:opacity-90 text-white text-sm font-semibold min-h-[42px]"
                         >
                           <Check className="w-4 h-4" />
-                          {saving ? 'Logging...' : 'Save Restock Batch'}
+                          {saving ? 'Logging...' : 'Save Purchase Log'}
                         </button>
                       </div>
                     </div>
@@ -2721,15 +3285,20 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
                 <section className="bento-glass p-5">
                   <h3 className="text-base font-bold text-slate-900 mb-3">
-                    Incoming Stock Purchase History ({restocks.length})
+                    Purchase &amp; Operational Expense History ({restocks.length})
                   </h3>
                   {restocks.length === 0 ? (
-                    <p className="text-sm text-slate-500">No restock batches recorded yet.</p>
+                    <p className="text-sm text-slate-500">No restock or supply purchases recorded yet.</p>
                   ) : (
                     <>
                       <div className="md:hidden space-y-2.5">
                         {restocks.slice(0, 60).map((r) => {
                           const isCreditUnpaid = r.payment_status === 'credit' && !r.paid;
+                          const linkedImg = r.sku_id ? skus.find((s) => s.id === r.sku_id)?.image_url : undefined;
+                          const modeLabel =
+                            r.expense_mode && r.expense_mode !== 'resale_stock'
+                              ? r.expense_mode.replace('_', ' ')
+                              : '';
                           return (
                             <div
                               key={r.id}
@@ -2737,11 +3306,17 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                             >
                               <div className="flex items-start justify-between gap-2">
                                 <div className="flex items-center gap-2.5 min-w-0">
-                                  <ProductThumbnail title={r.item_name} department={r.category} size="sm" />
+                                  <ProductThumbnail
+                                    title={r.item_name}
+                                    department={r.category}
+                                    imageUrl={linkedImg}
+                                    size="sm"
+                                  />
                                   <div className="min-w-0">
                                     <p className="text-sm font-bold text-slate-900 leading-snug truncate">{r.item_name}</p>
                                     <p className="text-xs text-slate-500 mt-0.5 truncate">
                                       {formatDisplayDate(r.date)} · {r.supplier}
+                                      {modeLabel ? ` · ${modeLabel}` : ''}
                                     </p>
                                   </div>
                                 </div>
@@ -2800,13 +3375,26 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           <tbody className="divide-y divide-slate-100">
                             {restocks.slice(0, 60).map((r) => {
                               const isCreditUnpaid = r.payment_status === 'credit' && !r.paid;
+                              const linkedImg = r.sku_id ? skus.find((s) => s.id === r.sku_id)?.image_url : undefined;
                               return (
                                 <tr key={r.id}>
                                   <td className="py-2 pr-3 text-slate-600">{formatDisplayDate(r.date)}</td>
                                   <td className="py-2 pr-3 font-medium text-slate-900">
                                     <div className="flex items-center gap-2">
-                                      <ProductThumbnail title={r.item_name} department={r.category} size="sm" />
-                                      <span>{r.item_name}</span>
+                                      <ProductThumbnail
+                                        title={r.item_name}
+                                        department={r.category}
+                                        imageUrl={linkedImg}
+                                        size="sm"
+                                      />
+                                      <div>
+                                        <span>{r.item_name}</span>
+                                        {r.expense_mode && r.expense_mode !== 'resale_stock' && (
+                                          <span className="block text-[10px] font-semibold uppercase text-slate-500">
+                                            {r.expense_mode.replace('_', ' ')}
+                                          </span>
+                                        )}
+                                      </div>
                                     </div>
                                   </td>
                                   <td className="py-2 pr-3 text-slate-600">{r.supplier}</td>
@@ -3109,13 +3697,55 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   : 'border-slate-200 bg-white'
                               }`}
                             >
-                              {/* Top Row: 44x44 Thumbnail + Unwrapped Name & SKU + Status Pill */}
+                              {/* Top Row: Thumbnail (+ HD Photo Upload if supported) + Name & Status */}
                               <div className="flex items-start gap-3">
-                                <ProductThumbnail
-                                  title={row.name || 'SKU item'}
-                                  department={row.category}
-                                  size="card"
-                                />
+                                <div className="flex flex-col items-center gap-1 shrink-0">
+                                  <ProductThumbnail
+                                    title={row.name || 'SKU item'}
+                                    department={row.category}
+                                    imageUrl={row.image_url}
+                                    size="card"
+                                  />
+                                  {vertical.allowPhotoUpload && (
+                                    <div className="flex items-center gap-1">
+                                      <label
+                                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-slate-300 bg-white text-[10px] font-semibold text-slate-700 cursor-pointer hover:bg-slate-50"
+                                        title="Upload HD product photo (auto-compressed)"
+                                      >
+                                        <Camera className="w-3 h-3" />
+                                        <span>{row.image_url ? 'Swap' : 'Photo'}</span>
+                                        <input
+                                          type="file"
+                                          accept="image/*"
+                                          capture="environment"
+                                          onChange={(e) => {
+                                            const f = e.target.files?.[0];
+                                            e.target.value = '';
+                                            if (f) void handleUploadSkuPhoto(row.id, f);
+                                          }}
+                                          className="hidden"
+                                        />
+                                      </label>
+                                      {row.image_url && (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setSkuDrafts((prev) =>
+                                              prev.map((d) =>
+                                                d.id === row.id ? { ...d, image_url: '' } : d
+                                              )
+                                            )
+                                          }
+                                          title="Revert to native thumbnail"
+                                          aria-label="Remove product photo"
+                                          className="p-0.5 rounded border border-slate-300 bg-white text-slate-500 hover:text-[#D92B2B]"
+                                        >
+                                          <X className="w-3 h-3" />
+                                        </button>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
                                 <div className="min-w-0 flex-1 space-y-1">
                                   <div className="flex items-start justify-between gap-2">
                                     <input
@@ -3204,6 +3834,85 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
                               {/* Editable Fields Grid (Tailored per Business Mini-App, No Horizontal Overflow) */}
                               <div className="grid grid-cols-2 gap-2 text-xs">
+                                {vertical.itemModes && vertical.itemModes.length > 0 && (
+                                  <div className="col-span-2">
+                                    <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                                      Listing Mode
+                                    </label>
+                                    <select
+                                      value={row.item_mode || vertical.itemModes[0]}
+                                      onChange={(e) =>
+                                        setSkuDrafts((prev) =>
+                                          prev.map((d) =>
+                                            d.id === row.id ? { ...d, item_mode: e.target.value } : d
+                                          )
+                                        )
+                                      }
+                                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-semibold"
+                                    >
+                                      {vertical.itemModes.map((modeOpt) => (
+                                        <option key={modeOpt} value={modeOpt}>
+                                          {modeOpt}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </div>
+                                )}
+
+                                {getVerticalCustomFieldsForItem(vertical, row.item_mode || vertical.itemModes?.[0]).map((field) => (
+                                  <div key={field.key}>
+                                    <label className="block text-[10px] font-semibold text-slate-500 mb-0.5 truncate">
+                                      {field.label}
+                                    </label>
+                                    {field.type === 'select' && field.options ? (
+                                      <select
+                                        value={row.custom_fields[field.key] || ''}
+                                        onChange={(e) => {
+                                          const val = e.target.value;
+                                          setSkuDrafts((prev) =>
+                                            prev.map((d) =>
+                                              d.id === row.id
+                                                ? {
+                                                    ...d,
+                                                    custom_fields: { ...d.custom_fields, [field.key]: val },
+                                                  }
+                                                : d
+                                            )
+                                          );
+                                        }}
+                                        className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5"
+                                      >
+                                        <option value="">Select...</option>
+                                        {field.options.map((opt) => (
+                                          <option key={opt} value={opt}>
+                                            {opt}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    ) : (
+                                      <input
+                                        type={field.type === 'number' ? 'number' : 'text'}
+                                        value={row.custom_fields[field.key] || ''}
+                                        placeholder={field.placeholder || field.label}
+                                        onChange={(e) => {
+                                          const val = e.target.value;
+                                          setSkuDrafts((prev) =>
+                                            prev.map((d) =>
+                                              d.id === row.id
+                                                ? {
+                                                    ...d,
+                                                    custom_fields: { ...d.custom_fields, [field.key]: val },
+                                                  }
+                                                : d
+                                            )
+                                          );
+                                        }}
+                                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+                                      />
+                                    )}
+                                  </div>
+                                ))}
+
                                 <div className="col-span-2">
                                   <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
                                     {vertical.fields.specsLabel}
@@ -3891,6 +4600,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                 <ProductThumbnail
                                   title={sku.name}
                                   department={sku.category}
+                                  imageUrl={sku.image_url}
                                   size="sm"
                                 />
                                 <div className="min-w-0 flex-1">
@@ -4191,7 +4901,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           const payMethod =
                             s.payment_method || (s.channel === 'pos' ? 'mpesa' : 'cash');
                           const unpaidCredit = payMethod === 'credit' && s.paid === false;
-                          const saleDept = skus.find((sku) => sku.id === s.sku_id)?.category;
+                          const linkedSaleSku = skus.find((sku) => sku.id === s.sku_id);
+                          const saleDept = linkedSaleSku?.category;
                           return (
                             <div
                               key={s.id}
@@ -4199,7 +4910,12 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                             >
                               <div className="flex items-start justify-between gap-2">
                                 <div className="flex items-center gap-2.5 min-w-0">
-                                  <ProductThumbnail title={s.sku_name} department={saleDept} size="sm" />
+                                  <ProductThumbnail
+                                    title={s.sku_name}
+                                    department={saleDept}
+                                    imageUrl={linkedSaleSku?.image_url}
+                                    size="sm"
+                                  />
                                   <div className="min-w-0">
                                     <p className="text-sm font-bold text-slate-900 leading-snug truncate">{s.sku_name}</p>
                                     <p className="text-xs text-slate-500 mt-0.5 truncate">
@@ -4292,13 +5008,19 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                               const payMethod =
                                 s.payment_method || (s.channel === 'pos' ? 'mpesa' : 'cash');
                               const unpaidCredit = payMethod === 'credit' && s.paid === false;
-                              const saleDept = skus.find((sku) => sku.id === s.sku_id)?.category;
+                              const linkedSaleSku = skus.find((sku) => sku.id === s.sku_id);
+                              const saleDept = linkedSaleSku?.category;
                               return (
                                 <tr key={s.id}>
                                   <td className="py-2 pr-3 text-slate-600">{formatDisplayDate(s.date)}</td>
                                   <td className="py-2 pr-3 font-medium text-slate-900">
                                     <div className="flex items-center gap-2">
-                                      <ProductThumbnail title={s.sku_name} department={saleDept} size="sm" />
+                                      <ProductThumbnail
+                                        title={s.sku_name}
+                                        department={saleDept}
+                                        imageUrl={linkedSaleSku?.image_url}
+                                        size="sm"
+                                      />
                                       <div>
                                         <span>{s.sku_name}</span>
                                         {s.customer_name && (
@@ -4461,6 +5183,12 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                             effectiveMode
                           );
                           const pillClass = stockBadge.badgeClass;
+                          const itemVertical = getBusinessVertical(item.business_type || item.category);
+                          const itemBadges = formatCustomFieldBadges(
+                            item.custom_fields,
+                            item.business_type || item.category,
+                            3
+                          );
                           return (
                           <div
                             key={item.id}
@@ -4470,10 +5198,28 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                               <ProductThumbnail
                                 title={item.product}
                                 department={item.category}
+                                imageUrl={item.image_url}
                                 size="md"
                               />
                               <div className="flex-1 min-w-0 flex items-start justify-between gap-2">
                                 <div className="min-w-0">
+                                  <div className="flex flex-wrap items-center gap-1.5 mb-1">
+                                    <span
+                                      className="px-2 py-0.5 rounded-full text-[10px] font-bold border"
+                                      style={{
+                                        background: itemVertical.theme.tintBgCss,
+                                        borderColor: itemVertical.theme.tintBorderCss,
+                                        color: itemVertical.theme.tintTextHex,
+                                      }}
+                                    >
+                                      {itemVertical.shortLabel}
+                                    </span>
+                                    {item.item_mode && (
+                                      <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-700">
+                                        {item.item_mode}
+                                      </span>
+                                    )}
+                                  </div>
                                   <h3 className="text-sm font-bold text-slate-900 truncate">{item.product}</h3>
                                   <div className="mt-1 flex items-center gap-1.5 min-w-0">
                                     <StoreAvatar
@@ -4502,6 +5248,18 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                 {item.exact_location}, {item.town}, {item.county}
                               </span>
                             </p>
+                            {itemBadges.length > 0 && (
+                              <div className="flex flex-wrap gap-1">
+                                {itemBadges.map((b) => (
+                                  <span
+                                    key={b.key}
+                                    className="px-2 py-0.5 rounded-md bg-slate-100 text-[10px] font-medium text-slate-700"
+                                  >
+                                    {b.label}: {b.value}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
                             {item.specs && (
                               <p className="text-[11px] text-slate-500 truncate">
                                 Specs: {item.specs}

@@ -159,7 +159,10 @@ export default function App() {
     }
     const appleEl = document.querySelector('link[rel="apple-touch-icon"]');
     if (appleEl) {
-      appleEl.setAttribute('href', isVendor ? '/business-icon.png' : '/apple-touch-icon.png');
+      appleEl.setAttribute(
+        'href',
+        isVendor ? '/business-apple-touch-icon.png' : '/apple-touch-icon.png'
+      );
     }
     const manifestEl = document.querySelector('link[rel="manifest"]');
     if (manifestEl) {
@@ -542,6 +545,32 @@ export default function App() {
       notify(reason ? 'Price removed and author notified' : 'Price listing deleted');
     },
     [notify, refreshMarket]
+  );
+
+  const handleUpdateMarketPrice = useCallback(
+    async (payload: {
+      id: string;
+      product: string;
+      brand?: string;
+      qty: number;
+      unit: string;
+      store: string;
+      price: number;
+      anonymous: boolean;
+      date?: string;
+    }) => {
+      const s = sessionRef.current;
+      if (!s) return;
+      const res = await api.updateMarketPrice(s.token, payload);
+      updateCache((cur) => ({
+        ...cur,
+        marketRev: res.rev,
+        marketPrices: cur.marketPrices.map((p) => (p.id === res.entry.id ? res.entry : p)),
+      }));
+      await refreshMarket(true);
+      notify('Market price listing updated');
+    },
+    [notify, refreshMarket, updateCache]
   );
 
   const handleReportMarketPrice = useCallback(
@@ -1012,6 +1041,7 @@ export default function App() {
                   notify(`Added "${item.product}" to Planner`);
                 }}
                 onSharePrice={handleShareMarketPrice}
+                onUpdatePrice={handleUpdateMarketPrice}
                 onDeletePrice={handleDeleteMarketPrice}
                 onReportPrice={handleReportMarketPrice}
                 onMessageUser={handleOpenDirectChat}

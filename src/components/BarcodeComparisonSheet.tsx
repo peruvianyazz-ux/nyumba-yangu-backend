@@ -18,6 +18,7 @@ import type {
   ShoppingTrip,
   VendorListing,
 } from '../shared/types.ts';
+import { formatCustomFieldBadges, getBusinessVertical } from '../shared/businessVerticals.ts';
 import { ProductThumbnail } from './ProductThumbnail.tsx';
 import { StoreAvatar } from './StoreIconPicker.tsx';
 
@@ -120,6 +121,8 @@ export const BarcodeComparisonSheet: React.FC<BarcodeComparisonSheetProps> = ({
     setTimeout(() => setAddedFeedback(null), 2600);
   };
 
+  const primaryListingImageUrl = storeOffers.find((o) => Boolean(o.listing.image_url))?.listing.image_url;
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-3 sm:p-4"
@@ -134,6 +137,7 @@ export const BarcodeComparisonSheet: React.FC<BarcodeComparisonSheetProps> = ({
             <ProductThumbnail
               title={canonicalHeader.title}
               department={canonicalHeader.department}
+              imageUrl={primaryListingImageUrl}
               size="lg"
             />
             <div className="min-w-0">
@@ -260,6 +264,8 @@ export const BarcodeComparisonSheet: React.FC<BarcodeComparisonSheetProps> = ({
               <div className="space-y-2.5">
                 {storeOffers.map((offer, idx) => {
                   const { listing } = offer;
+                  const vertical = getBusinessVertical(listing.business_type || listing.category);
+                  const customBadges = formatCustomFieldBadges(listing.custom_fields, vertical.id, 3);
                   const toneClasses =
                     offer.stockTone === 'ok'
                       ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
@@ -277,18 +283,42 @@ export const BarcodeComparisonSheet: React.FC<BarcodeComparisonSheetProps> = ({
                       }`}
                     >
                       <div className="flex items-center gap-3 min-w-0">
-                        <StoreAvatar
-                          icon={listing.vendor_icon}
-                          name={listing.shop_name}
-                          role="vendor"
-                          size="sm"
-                          verified
-                        />
+                        {listing.image_url ? (
+                          <ProductThumbnail
+                            title={listing.product}
+                            department={vertical.id}
+                            imageUrl={listing.image_url}
+                            size="sm"
+                          />
+                        ) : (
+                          <StoreAvatar
+                            icon={listing.vendor_icon}
+                            name={listing.shop_name}
+                            role="vendor"
+                            size="sm"
+                            verified
+                          />
+                        )}
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5 flex-wrap">
                             <p className="text-sm font-bold text-slate-900 truncate">
                               {listing.shop_name}
                             </p>
+                            <span
+                              className="px-2 py-0.5 rounded-md border text-[10px] font-bold"
+                              style={{
+                                backgroundColor: vertical.theme.tintBgCss,
+                                borderColor: vertical.theme.tintBorderCss,
+                                color: vertical.theme.tintTextHex,
+                              }}
+                            >
+                              {vertical.shortLabel}
+                            </span>
+                            {listing.item_mode && (
+                              <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-semibold">
+                                {listing.item_mode}
+                              </span>
+                            )}
                             {idx === 0 && offer.inStock && (
                               <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-bold">
                                 BEST PRICE
@@ -308,6 +338,18 @@ export const BarcodeComparisonSheet: React.FC<BarcodeComparisonSheetProps> = ({
                                 .join(' · ')}
                             </span>
                           </p>
+                          {customBadges.length > 0 && (
+                            <div className="flex flex-wrap gap-1 mt-1">
+                              {customBadges.map((badge) => (
+                                <span
+                                  key={badge.key}
+                                  className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-medium"
+                                >
+                                  <span className="text-slate-500">{badge.label}:</span> {badge.value}
+                                </span>
+                              ))}
+                            </div>
+                          )}
                           {listing.specs && (
                             <p className="text-[11px] text-slate-500 truncate mt-0.5">
                               Specs: {listing.specs}

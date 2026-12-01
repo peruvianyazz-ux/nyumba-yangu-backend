@@ -16,7 +16,9 @@ import type {
   SponsoredAd,
   SponsoredAdStatus,
   SyncConflict,
+  TransportDispatchRecord,
   TransportRoute,
+  VendorExpenseMode,
   VendorListing,
   VendorProfile,
   VendorRestockPurchase,
@@ -493,6 +495,27 @@ export const api = {
       token
     ),
 
+  updateMarketPrice: (
+    token: string | null,
+    payload: {
+      id: string;
+      product: string;
+      brand?: string;
+      qty: number;
+      unit: string;
+      store: string;
+      price: number;
+      anonymous: boolean;
+      date?: string;
+    }
+  ) =>
+    requestJson<{ entry: MarketPriceEntry; rev: number }>(
+      'POST',
+      '/api/market/prices/update',
+      payload,
+      token
+    ),
+
   deleteMarketPrice: (token: string | null, id: string, reason?: string) =>
     requestJson<{ ok: boolean; deleted: string; rev: number }>(
       'POST',
@@ -620,6 +643,7 @@ export const api = {
       skus: VendorSku[];
       restocks: VendorRestockPurchase[];
       sales: VendorSale[];
+      dispatches?: TransportDispatchRecord[];
       staff?: VendorStaffMember[];
       ads: SponsoredAd[];
       pos: PosConnectorStatus;
@@ -649,6 +673,9 @@ export const api = {
       note?: string;
       payment_status?: 'paid' | 'credit';
       paid?: boolean;
+      add_to_skus?: boolean;
+      expense_mode?: VendorExpenseMode;
+      custom_fields?: Record<string, string>;
     }>,
     date?: string
   ) =>
@@ -724,6 +751,30 @@ export const api = {
     requestJson<{ skus: VendorSku[]; sales: VendorSale[] }>(
       'POST',
       '/api/business/sales/manage',
+      payload,
+      token
+    ),
+
+  saveVendorDispatch: (
+    token: string | null,
+    payload: Omit<TransportDispatchRecord, 'id' | 'updated'> & { id?: string }
+  ) =>
+    requestJson<{ dispatches: TransportDispatchRecord[] }>(
+      'POST',
+      '/api/business/dispatches',
+      payload,
+      token
+    ),
+
+  manageVendorDispatch: (
+    token: string | null,
+    payload:
+      | { action: 'delete'; id: string }
+      | ({ action: 'update'; id: string } & Partial<TransportDispatchRecord>)
+  ) =>
+    requestJson<{ dispatches: TransportDispatchRecord[] }>(
+      'POST',
+      '/api/business/dispatches/manage',
       payload,
       token
     ),
@@ -908,6 +959,7 @@ export const api = {
         business_skus: number;
         business_restocks: number;
         business_sales: number;
+        business_dispatches?: number;
         business_staff: number;
         market_prices: number;
         ads: number;

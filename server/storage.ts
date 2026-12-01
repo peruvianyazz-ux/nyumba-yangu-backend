@@ -3,6 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { buildCanonicalProductKey } from '../src/shared/canonicalProduct.ts';
+import {
+  buildSpecsFromCustomFields,
+  normalizeBusinessVerticalId,
+} from '../src/shared/businessVerticals.ts';
+import { sanitizeCustomFields, sanitizeProductPhotoDataUrl } from '../src/lib/imageCompression.ts';
 import { isValidKenyanCounty } from '../src/shared/kenyaLocations.ts';
 import {
   buildBusinessPitchData,
@@ -41,6 +46,8 @@ import type {
   SearchableUser,
   SponsoredAd,
   SyncChange,
+  TransportDispatchRecord,
+  VendorExpenseMode,
   VendorListing,
   VendorProfile,
   VendorRestockPurchase,
@@ -410,6 +417,7 @@ interface VendorStateDocument {
   skus: VendorSku[];
   restocks: VendorRestockPurchase[];
   sales: VendorSale[];
+  dispatches?: TransportDispatchRecord[];
   staff?: StoredStaffRecord[];
   pos_key_hash?: string | null;
   pos_key_prefix?: string | null;
@@ -526,7 +534,8 @@ function normalizeVendorProfile(raw: unknown, requireFields = false): VendorProf
   const exact_location = String(rec.exact_location ?? '').trim().slice(0, 160);
   const contact_info = String(rec.contact_info ?? '').trim().slice(0, 80);
   const icon = sanitizeStoreIcon(rec.icon);
-  const business_type = String(rec.business_type ?? '').trim().slice(0, 60);
+  const rawBizType = String(rec.business_type ?? '').trim().slice(0, 60);
+  const business_type = rawBizType ? normalizeBusinessVerticalId(rawBizType) : '';
   const stock_display_mode =
     rec.stock_display_mode === 'relative'
       ? 'relative'
@@ -1474,6 +1483,74 @@ export class HouseholdStore {
     return { deleted: targetId, rev };
   }
 
+  async updateMarketPrice(user: StoredUserRecord, payload: Record<string, unknown>) {
+    const targetId = String(payload.id || '').trim();
+    if (!targetId) throw new ApiError(400, 'Missing price id');
+
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const raw = await this.kv.get(MARKET_PRICES_KEY);
+      const doc = decodePayload<{ entries?: MarketPriceEntry[] }>(raw) || {};
+      const existing = doc.entries || [];
+      const idx = existing.findIndex((e) => e.id === targetId);
+      if (idx < 0) {
+        throw new ApiError(404, 'Market price entry not found');
+      }
+      const found = existing[idx];
+      if (!this.canUserDeletePrice(found, user)) {
+        throw new ApiError(403, 'You can only edit market prices you shared.');
+      }
+
+      const nextAnon =
+        payload.anonymous !== undefined ? Boolean(payload.anonymous) : Boolean(found.anonymous);
+      const ownerDisplayName =
+        found.display_name && found.display_name !== 'Anonymous'
+          ? found.display_name
+          : user.username;
+      let updated: MarketPriceEntry;
+      try {
+        updated = normalizeMarketEntry(
+          {
+            ...found,
+            ...payload,
+            anonymous: nextAnon,
+          },
+          ownerDisplayName,
+          found.id,
+          found.date,
+          found.owner_uid || user.uid
+        );
+      } catch (err) {
+        throw new ApiError(400, err instanceof Error ? err.message : 'Invalid market price entry');
+      }
+
+      const entries = [...existing];
+      entries[idx] = updated;
+      try {
+        await this.kv.saveIfUnchanged(
+          MARKET_PRICES_KEY,
+          fingerprint(raw),
+          encodePayload({ entries }, true)
+        );
+        const rev = await this.kv.bump(MARKET_REV_KEY);
+        const { doc: authDoc } = await this.loadAuth();
+        const visibleByUid = new Map<string, boolean>(
+          authDoc.users.filter((u) => !u.pending).map((u) => [u.uid, Boolean(u.msg_visible)])
+        );
+        return {
+          entry: this.sanitizePriceForViewer(updated, user, visibleByUid),
+          rev,
+        };
+      } catch (err) {
+        if (err instanceof ConflictError && attempt < 3) continue;
+        if (err instanceof ConflictError) {
+          throw new ApiError(409, 'Market feed is busy. Please try again.');
+        }
+        throw err;
+      }
+    }
+    throw new ApiError(500, 'Could not update market price.');
+  }
+
   private requireAdmin(user: StoredUserRecord): void {
     if (!user.admin) {
       throw new ApiError(403, 'Not allowed');
@@ -2190,6 +2267,7 @@ export class HouseholdStore {
       skus: [],
       restocks: [],
       sales: [],
+      dispatches: [],
       staff: [],
       pos_key_hash: null,
       pos_key_prefix: null,
@@ -2205,6 +2283,7 @@ export class HouseholdStore {
       skus: Array.isArray(doc.skus) ? doc.skus : [],
       restocks: Array.isArray(doc.restocks) ? doc.restocks : [],
       sales: Array.isArray(doc.sales) ? doc.sales : [],
+      dispatches: Array.isArray(doc.dispatches) ? doc.dispatches : [],
       staff: Array.isArray(doc.staff) ? doc.staff : [],
       pos_key_hash: doc.pos_key_hash || null,
       pos_key_prefix: doc.pos_key_prefix || null,
@@ -2225,6 +2304,7 @@ export class HouseholdStore {
         skus: Array.isArray(parsed.skus) ? parsed.skus : [],
         restocks: Array.isArray(parsed.restocks) ? parsed.restocks : [],
         sales: Array.isArray(parsed.sales) ? parsed.sales : [],
+        dispatches: Array.isArray(parsed.dispatches) ? parsed.dispatches : [],
         staff: Array.isArray(parsed.staff) ? parsed.staff : [],
         pos_key_hash: parsed.pos_key_hash || null,
         pos_key_prefix: parsed.pos_key_prefix || null,
@@ -2236,6 +2316,7 @@ export class HouseholdStore {
       doc.skus = doc.skus.slice(0, MAX_VENDOR_SKUS);
       doc.restocks = doc.restocks.slice(0, MAX_VENDOR_LOGS);
       doc.sales = doc.sales.slice(0, MAX_VENDOR_LOGS);
+      doc.dispatches = (doc.dispatches || []).slice(0, 300);
       doc.pos_events = doc.pos_events.slice(0, MAX_POS_EVENTS);
       try {
         await this.kv.saveIfUnchanged(key, fingerprint(raw), encodePayload(doc, true));
@@ -2296,6 +2377,7 @@ export class HouseholdStore {
                 vendor_uid: user.uid,
                 vendor_username: user.username,
                 ...(profile?.icon ? { vendor_icon: profile.icon } : {}),
+                business_type: normalizeBusinessVerticalId(profile?.business_type || sku.category),
                 shop_name: profile!.shop_name || user.username,
                 county: profile!.county,
                 town: profile!.town,
@@ -2307,6 +2389,9 @@ export class HouseholdStore {
                 ...(sku.barcode ? { barcode: sku.barcode } : {}),
                 ...(canonicalKey ? { canonical_key: canonicalKey } : {}),
                 ...(sku.specs ? { specs: sku.specs } : {}),
+                ...(sku.item_mode ? { item_mode: sku.item_mode } : {}),
+                ...(sku.custom_fields ? { custom_fields: sku.custom_fields } : {}),
+                ...(sku.image_url ? { image_url: sku.image_url } : {}),
                 category: sku.category,
                 unit: sku.unit,
                 price: sku.sell_price,
@@ -2377,6 +2462,7 @@ export class HouseholdStore {
       const { doc: authDoc } = await this.loadAuth();
       const iconByUid = new Map<string, string>();
       const modeByUid = new Map<string, 'exact' | 'relative'>();
+      const bizTypeByUid = new Map<string, string>();
       for (const u of authDoc.users) {
         if (u.vendor_profile?.icon) iconByUid.set(u.uid, u.vendor_profile.icon);
         if (
@@ -2385,13 +2471,21 @@ export class HouseholdStore {
         ) {
           modeByUid.set(u.uid, u.vendor_profile.stock_display_mode);
         }
+        if (u.vendor_profile?.business_type) {
+          bizTypeByUid.set(u.uid, normalizeBusinessVerticalId(u.vendor_profile.business_type));
+        }
       }
       hydrated = rawListings.map((l) => {
         const latestIcon = iconByUid.get(l.vendor_uid) || l.vendor_icon;
         const latestMode = modeByUid.get(l.vendor_uid) || l.stock_display_mode || 'exact';
+        const latestBizType =
+          bizTypeByUid.get(l.vendor_uid) ||
+          (l.business_type ? normalizeBusinessVerticalId(l.business_type) : undefined) ||
+          normalizeBusinessVerticalId(l.category);
         const cKey = (l.canonical_key || '').trim() || buildCanonicalProductKey(l.product, l.brand, l.unit);
         return {
           ...l,
+          business_type: latestBizType,
           ...(cKey ? { canonical_key: cKey } : {}),
           ...(latestIcon ? { vendor_icon: latestIcon } : {}),
           stock_display_mode: latestMode,
@@ -2410,7 +2504,8 @@ export class HouseholdStore {
           if (town && l.town.toLowerCase() !== town) return false;
           if (q) {
             if (qCanonKey && l.canonical_key === qCanonKey) return true;
-            const hay = `${l.product} ${l.brand || ''} ${l.specs || ''} ${l.barcode || ''} ${l.shop_name} ${l.town}`.toLowerCase();
+            const customTxt = l.custom_fields ? Object.values(l.custom_fields).join(' ') : '';
+            const hay = `${l.product} ${l.brand || ''} ${l.specs || ''} ${l.item_mode || ''} ${l.business_type || ''} ${customTxt} ${l.barcode || ''} ${l.shop_name} ${l.town}`.toLowerCase();
             if (!q.split(/\s+/).every((tok) => hay.includes(tok))) return false;
           }
           return true;
@@ -2440,6 +2535,7 @@ export class HouseholdStore {
       skus: state.skus,
       restocks: state.restocks,
       sales: state.sales,
+      dispatches: state.dispatches || [],
       staff: (state.staff || []).map(({ pin_salt: _s, pin_hash: _h, ...pub }) => pub),
       ads,
       pos,
@@ -2499,7 +2595,11 @@ export class HouseholdStore {
             : existingSku.initial_stock ?? Math.max(roundedUnits, existingSku.units_remaining ?? 0);
         const cleanBrand = String(r.brand || '').trim().slice(0, 60) || undefined;
         const cleanUnit = String(r.unit || 'unit(s)').trim().slice(0, 20);
-        const cleanSpecs = String(r.specs || '').trim().slice(0, 240) || undefined;
+        const itemMode = String(r.item_mode || '').trim().slice(0, 60) || undefined;
+        const customFields = sanitizeCustomFields(r.custom_fields);
+        const imageUrl = sanitizeProductPhotoDataUrl(r.image_url);
+        const rawSpecs = String(r.specs || '').trim();
+        const cleanSpecs = buildSpecsFromCustomFields(customFields, rawSpecs).slice(0, 280) || undefined;
         const canonicalKey =
           String(r.canonical_key || '').trim() || buildCanonicalProductKey(name, cleanBrand, cleanUnit);
         const sku: VendorSku = {
@@ -2508,6 +2608,9 @@ export class HouseholdStore {
           barcode: String(r.barcode || '').trim().slice(0, 40) || undefined,
           canonical_key: canonicalKey || undefined,
           specs: cleanSpecs,
+          item_mode: itemMode,
+          custom_fields: customFields,
+          image_url: imageUrl,
           name,
           brand: cleanBrand,
           category: String(r.category || 'General').trim().slice(0, 50),
@@ -2536,10 +2639,17 @@ export class HouseholdStore {
 
   async recordVendorRestocks(user: StoredUserRecord, itemsRaw: unknown, dateIso?: string) {
     if (!Array.isArray(itemsRaw) || itemsRaw.length === 0) {
-      throw new ApiError(400, 'Add at least one restock item');
+      throw new ApiError(400, 'Add at least one restock or expense item');
     }
     const cleanDate = String(dateIso || todayIso()).slice(0, 10) || todayIso();
     const stamp = nowUtcIso();
+    const validExpenseModes = new Set<VendorExpenseMode>([
+      'resale_stock',
+      'ingredient_supply',
+      'fleet_expense',
+      'service_consumable',
+      'event_expense',
+    ]);
 
     const result = await this.mutateVendorState(user.uid, (doc) => {
       const added: VendorRestockPurchase[] = [];
@@ -2556,45 +2666,57 @@ export class HouseholdStore {
         const supplier = String(r.supplier || 'Wholesale').trim().slice(0, 80);
         const category = String(r.category || 'Inventory').trim().slice(0, 50);
         const skuId = String(r.sku_id || '').trim();
-        let sku = skuId
-          ? doc.skus.find((s) => s.id === skuId)
-          : doc.skus.find((s) => s.name.toLowerCase() === itemName.toLowerCase());
+        const addToSkus = r.add_to_skus !== false;
+        const rawMode = String(r.expense_mode || '').trim() as VendorExpenseMode;
+        const expenseMode: VendorExpenseMode = validExpenseModes.has(rawMode)
+          ? rawMode
+          : addToSkus
+            ? 'resale_stock'
+            : 'ingredient_supply';
+        const customFields = sanitizeCustomFields(r.custom_fields);
 
-        if (sku) {
-          sku.units_remaining = Math.round((sku.units_remaining + qty) * 1000) / 1000;
-          if (sku.units_remaining > (sku.initial_stock ?? 0)) {
-            sku.initial_stock = sku.units_remaining;
+        let sku: VendorSku | undefined;
+        if (addToSkus) {
+          sku = skuId
+            ? doc.skus.find((s) => s.id === skuId)
+            : doc.skus.find((s) => s.name.toLowerCase() === itemName.toLowerCase());
+
+          if (sku) {
+            sku.units_remaining = Math.round((sku.units_remaining + qty) * 1000) / 1000;
+            if (sku.units_remaining > (sku.initial_stock ?? 0)) {
+              sku.initial_stock = sku.units_remaining;
+            }
+            sku.cost_price = unitCost;
+            if (r.sell_price !== undefined && Number(r.sell_price) >= 0) {
+              sku.sell_price = Number(r.sell_price);
+            }
+            sku.updated = stamp;
+          } else {
+            const cleanBrand = String(r.brand || '').trim().slice(0, 60) || undefined;
+            const cleanUnit = String(r.unit || 'unit(s)').trim().slice(0, 20);
+            const newSku: VendorSku = {
+              id: crypto.randomBytes(5).toString('hex'),
+              sku_code: itemName.replace(/[^A-Za-z0-9]+/g, '-').toUpperCase().slice(0, 16),
+              canonical_key: buildCanonicalProductKey(itemName, cleanBrand, cleanUnit) || undefined,
+              specs: String(r.specs || '').trim().slice(0, 240) || undefined,
+              name: itemName,
+              brand: cleanBrand,
+              category,
+              unit: cleanUnit,
+              cost_price: unitCost,
+              sell_price:
+                r.sell_price !== undefined && Number(r.sell_price) >= 0
+                  ? Number(r.sell_price)
+                  : Math.round(unitCost * 1.2),
+              units_remaining: qty,
+              initial_stock: qty,
+              reorder_level: 5,
+              published: true,
+              updated: stamp,
+            };
+            doc.skus.unshift(newSku);
+            sku = newSku;
           }
-          sku.cost_price = unitCost;
-          if (r.sell_price !== undefined && Number(r.sell_price) >= 0) {
-            sku.sell_price = Number(r.sell_price);
-          }
-          sku.updated = stamp;
-        } else if (r.add_to_skus !== false) {
-          const cleanBrand = String(r.brand || '').trim().slice(0, 60) || undefined;
-          const cleanUnit = String(r.unit || 'unit(s)').trim().slice(0, 20);
-          const newSku: VendorSku = {
-            id: crypto.randomBytes(5).toString('hex'),
-            sku_code: itemName.replace(/[^A-Za-z0-9]+/g, '-').toUpperCase().slice(0, 16),
-            canonical_key: buildCanonicalProductKey(itemName, cleanBrand, cleanUnit) || undefined,
-            specs: String(r.specs || '').trim().slice(0, 240) || undefined,
-            name: itemName,
-            brand: cleanBrand,
-            category,
-            unit: cleanUnit,
-            cost_price: unitCost,
-            sell_price:
-              r.sell_price !== undefined && Number(r.sell_price) >= 0
-                ? Number(r.sell_price)
-                : Math.round(unitCost * 1.2),
-            units_remaining: qty,
-            initial_stock: qty,
-            reorder_level: 5,
-            published: true,
-            updated: stamp,
-          };
-          doc.skus.unshift(newSku);
-          sku = newSku;
         }
 
         const paymentStatus = r.payment_status === 'credit' ? 'credit' : 'paid';
@@ -2611,6 +2733,8 @@ export class HouseholdStore {
           note: String(r.note || '').trim().slice(0, 160) || undefined,
           payment_status: paymentStatus,
           paid: r.paid === undefined ? paymentStatus !== 'credit' : Boolean(r.paid),
+          expense_mode: expenseMode,
+          ...(customFields ? { custom_fields: customFields } : {}),
         };
         added.push(entry);
       }
@@ -2830,6 +2954,79 @@ export class HouseholdStore {
     return result;
   }
 
+  async saveVendorDispatch(user: StoredUserRecord, payload: Record<string, unknown>) {
+    const vehiclePlate = String(payload.vehicle_plate ?? '').trim().toUpperCase().slice(0, 24);
+    const driverName = String(payload.driver_name ?? '').trim().slice(0, 60);
+    const route = String(payload.route ?? '').trim().slice(0, 120);
+    if (!vehiclePlate || !driverName || !route) {
+      throw new ApiError(400, 'Vehicle plate, driver name, and route are required');
+    }
+    const seatsTotal = Math.max(1, Math.round(Number(payload.seats_total ?? 14) || 14));
+    const seatsBooked = Math.max(0, Math.min(seatsTotal, Math.round(Number(payload.seats_booked ?? 0) || 0)));
+    const fareKes = Math.max(0, Number(payload.fare_kes ?? 0) || 0);
+    const fuelCostKes = Math.max(0, Number(payload.fuel_cost_kes ?? 0) || 0);
+    const driverCommissionKes = Math.max(0, Number(payload.driver_commission_kes ?? 0) || 0);
+    const maintenanceCostKes = Math.max(0, Number(payload.maintenance_cost_kes ?? 0) || 0);
+    const stageFeeKes = Math.max(0, Number(payload.stage_fee_kes ?? 0) || 0);
+    const rawStatus = String(payload.status || 'boarding').trim();
+    const status: TransportDispatchRecord['status'] =
+      rawStatus === 'en_route' || rawStatus === 'arrived' ? rawStatus : 'boarding';
+    const stamp = nowUtcIso();
+    const id = String(payload.id || '').trim() || `dsp_${crypto.randomBytes(5).toString('hex')}`;
+
+    const dispatches = await this.mutateVendorState(user.uid, (doc) => {
+      doc.dispatches = doc.dispatches || [];
+      const rec: TransportDispatchRecord = {
+        id,
+        date: String(payload.date || todayIso()).slice(0, 10) || todayIso(),
+        departure_time: String(payload.departure_time || '07:00').trim().slice(0, 20),
+        eta: String(payload.eta || '').trim().slice(0, 20),
+        vehicle_plate: vehiclePlate,
+        driver_name: driverName,
+        route,
+        seats_total: seatsTotal,
+        seats_booked: seatsBooked,
+        fare_kes: fareKes,
+        fuel_cost_kes: fuelCostKes,
+        driver_commission_kes: driverCommissionKes,
+        maintenance_cost_kes: maintenanceCostKes,
+        stage_fee_kes: stageFeeKes,
+        status,
+        note: String(payload.note || '').trim().slice(0, 160) || undefined,
+        updated: stamp,
+      };
+      const idx = doc.dispatches.findIndex((d) => d.id === id);
+      if (idx >= 0) doc.dispatches[idx] = rec;
+      else doc.dispatches.unshift(rec);
+      return { changed: true, result: doc.dispatches };
+    });
+    return { dispatches };
+  }
+
+  async manageVendorDispatch(user: StoredUserRecord, payload: Record<string, unknown>) {
+    const id = String(payload.id || '').trim();
+    const action = payload.action === 'delete' ? 'delete' : 'update';
+    if (!id) throw new ApiError(400, 'Missing dispatch id');
+
+    if (action === 'delete') {
+      const dispatches = await this.mutateVendorState(user.uid, (doc) => {
+        doc.dispatches = doc.dispatches || [];
+        const next = doc.dispatches.filter((d) => d.id !== id);
+        if (next.length === doc.dispatches.length) {
+          throw new ApiError(404, 'Dispatch record not found');
+        }
+        doc.dispatches = next;
+        return { changed: true, result: doc.dispatches };
+      });
+      return { dispatches };
+    }
+
+    const existingList = (await this.loadVendorState(user.uid)).dispatches || [];
+    const existing = existingList.find((d) => d.id === id);
+    if (!existing) throw new ApiError(404, 'Dispatch record not found');
+    return this.saveVendorDispatch(user, { ...existing, ...payload, id: existing.id });
+  }
+
   async listStaff(user: StoredUserRecord): Promise<VendorStaffMember[]> {
     const state = await this.loadVendorState(user.uid);
     return (state.staff || []).map(({ pin_salt: _s, pin_hash: _h, ...pub }) => pub);
@@ -2926,6 +3123,7 @@ export class HouseholdStore {
         business_skus: v.skus.filter((x) => isPitchRecordId(x.id)).length,
         business_restocks: v.restocks.filter((x) => isPitchRecordId(x.id)).length,
         business_sales: v.sales.filter((x) => isPitchRecordId(x.id)).length,
+        business_dispatches: (v.dispatches || []).filter((x) => isPitchRecordId(x.id)).length,
         business_staff: (v.staff || []).filter((x) => isPitchRecordId(x.id)).length,
         market_prices: (mktDoc.entries || []).filter((x) => isPitchRecordId(x.id)).length,
         ads: (adsDoc.ads || []).filter((x) => isPitchRecordId(x.id)).length,
@@ -3001,11 +3199,15 @@ export class HouseholdStore {
       );
       await this.kv.bump(REV_KEY_PREFIX + user.uid);
 
-      // Business SKUs, Restocks, Sales & Staff
+      // Business SKUs, Restocks, Sales, Dispatches & Staff
       const nextVendor = await this.mutateVendorState(user.uid, (doc) => {
         doc.skus = [...bizPitch.skus, ...doc.skus.filter((s) => !isPitchRecordId(s.id))];
         doc.restocks = [...bizPitch.restocks, ...doc.restocks.filter((r) => !isPitchRecordId(r.id))];
         doc.sales = [...bizPitch.sales, ...doc.sales.filter((s) => !isPitchRecordId(s.id))];
+        doc.dispatches = [
+          ...(bizPitch.dispatches || []),
+          ...(doc.dispatches || []).filter((d) => !isPitchRecordId(d.id)),
+        ];
         const seededStaff: StoredStaffRecord[] = bizPitch.defaultStaffPresets.map((sp) => {
           const salt = crypto.randomBytes(8).toString('hex');
           return {
@@ -3079,6 +3281,7 @@ export class HouseholdStore {
       doc.skus = doc.skus.filter((s) => !isPitchRecordId(s.id));
       doc.restocks = doc.restocks.filter((r) => !isPitchRecordId(r.id));
       doc.sales = doc.sales.filter((s) => !isPitchRecordId(s.id));
+      doc.dispatches = (doc.dispatches || []).filter((d) => !isPitchRecordId(d.id));
       doc.staff = (doc.staff || []).filter((st) => !isPitchRecordId(st.id));
       return { changed: true, result: doc };
     });

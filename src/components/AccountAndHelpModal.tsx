@@ -100,6 +100,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
     business_restocks: number;
     business_sales: number;
     business_staff: number;
+    business_dispatches?: number;
     market_prices: number;
     ads: number;
   } | null>(null);
@@ -277,7 +278,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
         type: 'ok',
         text:
           action === 'inject'
-            ? 'Injected 50+ editable pitch demo records across Personal, Business & Market.'
+            ? 'Injected 150+ editable pitch demo records across all 15 business mini-apps, Personal & Market.'
             : 'Cleared all pitch demo records (real user data untouched).',
       });
       onDataMutated?.();
@@ -915,15 +916,15 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                 </div>
               </form>
 
-              {/* Native 50-Record Pitch Demo Data Manager */}
+              {/* Native 15-Vertical Pitch Demo Data Manager */}
               <div className="p-4 rounded-xl border border-[#BCE6C6] bg-[#ECF9F0]/60 space-y-3">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
                     <h4 className="text-sm font-bold text-slate-900">
-                      Pitch Demo Dataset (50+ Editable Records)
+                      Pitch Demo Dataset (150+ Editable Records · 15 Mini-Apps)
                     </h4>
                     <p className="text-xs text-slate-600 mt-0.5">
-                      Injects sample purchases, subscriptions, plans, shop SKUs, restocks, sales, staff (Till PINs 1234 &amp; 2580), community prices, and vendor ads. Edit/delete individually or clear all pitch records in one click.
+                      Injects 10 custom-tailored SKUs for every one of the 15 business mini-apps plus SACCO fleet dispatches, purchases, subscriptions, plans, restocks, sales, staff (Till PINs 1234 &amp; 2580), community prices, and vendor ads. Edit/delete any record individually or clear all in one click.
                     </p>
                   </div>
                 </div>
@@ -938,10 +939,10 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                       </p>
                     </div>
                     <div className="bg-white border border-slate-200 rounded-lg px-3 py-2">
-                      <span className="text-slate-500">SKUs / Restocks / Sales</span>
+                      <span className="text-slate-500">SKUs / Restocks / Sales / Trips</span>
                       <p className="font-mono font-bold text-slate-900">
                         {demoCounts.business_skus} / {demoCounts.business_restocks} /{' '}
-                        {demoCounts.business_sales}
+                        {demoCounts.business_sales} / {demoCounts.business_dispatches ?? 0}
                       </p>
                     </div>
                     <div className="bg-white border border-slate-200 rounded-lg px-3 py-2 col-span-2 sm:col-span-1">
@@ -960,7 +961,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                     onClick={() => handleDemoSeedAction('inject')}
                     className="px-4 py-2 rounded-xl bg-[#2EAB48] text-white text-xs font-semibold hover:bg-[#248F3B] disabled:opacity-50 min-h-[40px]"
                   >
-                    {demoBusy ? 'Working...' : 'Inject 50+ Demo Records'}
+                    {demoBusy ? 'Working...' : 'Inject 150+ Demo Records'}
                   </button>
                   <button
                     type="button"

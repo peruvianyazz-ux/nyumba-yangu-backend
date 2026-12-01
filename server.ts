@@ -698,6 +698,14 @@ app.post(
 );
 
 app.post(
+  '/api/market/prices/update',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json(await store.updateMarketPrice(user, body));
+  })
+);
+
+app.post(
   '/api/market/prices/delete',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
@@ -909,6 +917,22 @@ app.post(
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
     res.json(await store.manageVendorSale(user, body));
+  })
+);
+
+app.post(
+  '/api/business/dispatches',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json(await store.saveVendorDispatch(user, body));
+  })
+);
+
+app.post(
+  '/api/business/dispatches/manage',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json(await store.manageVendorDispatch(user, body));
   })
 );
 

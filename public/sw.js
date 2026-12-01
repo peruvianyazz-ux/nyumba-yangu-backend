@@ -1,13 +1,18 @@
-const CACHE_NAME = 'maze-shell-v2';
+const CACHE_NAME = 'maze-shell-v3';
 const SHELL_ASSETS = [
   '/',
   '/manifest.json',
+  '/business-manifest.json',
   '/favicon.png',
   '/icon.png',
+  '/business-icon.png',
   '/apple-touch-icon.png',
+  '/business-apple-touch-icon.png',
   '/splash.png',
   '/icons/Icon-192.png',
   '/icons/Icon-512.png',
+  '/icons/business-icon-192.png',
+  '/icons/business-icon-maskable-512.png',
   '/data/kenya-catalog-extra-1000.json',
 ];
 

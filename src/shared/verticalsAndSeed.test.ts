@@ -45,9 +45,9 @@ test('Events vertical filters mode-specific custom fields properly', () => {
   assert.ok(!hireFields.includes('ticket_tier'));
 });
 
-test('buildBusinessPitchData includes >= 5 seeded SKUs for each of all 15 verticals plus 5 transport dispatches', () => {
+test('buildBusinessPitchData includes >= 10 seeded SKUs for each of all 15 verticals plus 5 transport dispatches', () => {
   const pitch = buildBusinessPitchData();
-  assert.ok(pitch.skus.length >= 75);
+  assert.ok(pitch.skus.length >= 150);
   assert.equal(pitch.dispatches.length, 5);
   for (const sku of pitch.skus) {
     assert.equal(isPitchRecordId(sku.id), true);
@@ -58,7 +58,7 @@ test('buildBusinessPitchData includes >= 5 seeded SKUs for each of all 15 vertic
   }
   for (const v of BUSINESS_VERTICALS) {
     const count = pitch.skus.filter((s) => s.category === v.id).length;
-    assert.ok(count >= 5, `Vertical ${v.id} has only ${count} seeded items (expected >= 5)`);
+    assert.ok(count >= 10, `Vertical ${v.id} has only ${count} seeded items (expected >= 10)`);
   }
 });
 
