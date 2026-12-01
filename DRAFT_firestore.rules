@@ -1,0 +1,142 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------- Shared Primitives ----------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isVerifiedIdentity() {
+      return isSignedIn() && (
+        request.auth.token.email_verified == true ||
+        (
+          request.auth.token.firebase != null &&
+          request.auth.token.firebase.sign_in_provider == 'phone'
+        )
+      );
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedIdentity() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (
+          request.auth.token.email_verified == true &&
+          request.auth.token.email == 'mazeverif@gmail.com'
+        )
+      );
+    }
+
+    // ---------- Entity Validation Blueprints ----------
+    function isValidPublicProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'username', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'username', 'role', 'createdAt', 'updatedAt'])
+        && data.uid is string
+        && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.username is string
+        && data.username.size() >= 2 && data.username.size() <= 30
+        && data.username.matches('^[A-Za-z0-9 _.\\-]+$')
+        && data.role is string
+        && (data.role == 'consumer' || data.role == 'vendor')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateUserInfo(data, userId) {
+      return data.keys().hasAll(['uid', 'authProvider', 'msgVisible', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'phoneNumber', 'authProvider', 'msgVisible', 'createdAt', 'updatedAt'])
+        && data.uid is string
+        && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && (!('email' in data) || (data.email is string && data.email.size() <= 254))
+        && (!('phoneNumber' in data) || (data.phoneNumber is string && data.phoneNumber.size() <= 24))
+        && data.authProvider is string
+        && (data.authProvider == 'password' || data.authProvider == 'google' || data.authProvider == 'phone')
+        && data.msgVisible is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ---------- Admin Directory (Read-Only from Client SDK) ----------
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if false;
+      allow create, update, delete: if false;
+    }
+
+    // ---------- Split User Collections (Public Profile vs Private PII) ----------
+    match /users/{userId}/public/{docId} {
+      allow get: if isSignedIn() && isValidId(userId) && isValidId(docId) && docId == 'profile';
+      allow list: if false;
+      allow create: if isVerifiedIdentity()
+        && isValidId(userId)
+        && isValidId(docId)
+        && docId == 'profile'
+        && isOwner(userId)
+        && isValidPublicProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedIdentity()
+        && isValidId(userId)
+        && isValidId(docId)
+        && docId == 'profile'
+        && (isOwner(userId) || isAdmin())
+        && isValidPublicProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['username', 'role', 'updatedAt']);
+      allow delete: if isVerifiedIdentity() && isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
+    }
+
+    match /users/{userId}/private/{docId} {
+      allow get: if isValidId(userId) && isValidId(docId) && docId == 'info' && (isOwner(userId) || isAdmin());
+      allow list: if isSignedIn() && resource.data.uid == request.auth.uid;
+      allow create: if isVerifiedIdentity()
+        && isValidId(userId)
+        && isValidId(docId)
+        && docId == 'info'
+        && isOwner(userId)
+        && isValidPrivateUserInfo(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedIdentity()
+        && isValidId(userId)
+        && isValidId(docId)
+        && docId == 'info'
+        && (isOwner(userId) || isAdmin())
+        && isValidPrivateUserInfo(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phoneNumber', 'authProvider', 'msgVisible', 'updatedAt']);
+      allow delete: if isVerifiedIdentity() && isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
+    }
+  }
+}

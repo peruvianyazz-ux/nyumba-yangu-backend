@@ -571,9 +571,38 @@ export interface SessionInfo {
   admin: boolean;
   role: 'consumer' | 'vendor' | 'admin';
   email?: string | null;
+  phone_number?: string | null;
+  auth_provider?: 'password' | 'google' | 'phone';
+  has_local_password?: boolean;
   msg_visible: boolean;
   vendor_profile?: VendorProfile | null;
   vault_envelope?: VaultEnvelope | null;
+}
+
+export interface VerticalQuickAction {
+  id: string;
+  label: string;
+  subtitle: string;
+  kind:
+    | 'event_setup_cost'
+    | 'event_publish_seats'
+    | 'event_log_tickets'
+    | 'transport_add_route'
+    | 'transport_dispatch'
+    | 'quick_sku'
+    | 'quick_expense'
+    | 'scan_barcode'
+    | 'export_pdf'
+    | 'pos_checkout';
+  accent?: 'primary' | 'amber' | 'slate';
+  prefill?: {
+    name?: string;
+    category?: string;
+    unit?: string;
+    item_mode?: string;
+    expense_mode?: VendorExpenseMode;
+    custom_fields?: Record<string, string>;
+  };
 }
 
 export interface StatementRow {
@@ -616,11 +645,17 @@ export interface LocalEvent {
   owner_username: string;
   title: string;
   category: EventCategory;
+  event_type?: string;
+  dress_code?: string;
   county: string;
   venue: string;
   event_date: string;
   event_time: string;
   entry_fee_kes: number;
+  total_seats?: number;
+  tickets_sold?: number;
+  setup_cost_kes?: number;
+  linked_sku_id?: string;
   description: string;
   organizer_name: string;
   is_featured: boolean;
