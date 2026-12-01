@@ -92,7 +92,7 @@ export const POLICIES_KEY = `${KEY_PREFIX}app:policies`;
 export const MAX_ENCRYPTED_BLOB_WIRE_BYTES = 2 * 1024 * 1024 + 4096;
 const FILE_ID_RE = /^[A-Za-z0-9_-]{12,64}$/;
 
-export const PBKDF2_ITERATIONS = 200_000;
+export const PBKDF2_ITERATIONS = 100_000;
 export const MIN_PASSWORD_LEN = 8;
 export const TOKEN_DAYS = 30;
 export const PENDING_SECONDS = 86_400;

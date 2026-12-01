@@ -871,7 +871,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               </div>
 
               {phoneAuthOpen && (
-                <div className="rounded-2xl border border-white/25 bg-slate-950/45 p-3.5 space-y-2.5">
+                <div className="rounded-2xl border border-white/25 bg-slate-950/55 p-3.5 space-y-2.5">
                   {!otpConfirmation ? (
                     <>
                       <label className="block text-xs font-semibold text-white/90">
@@ -891,19 +891,24 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                           onClick={(e) => void handleSendPhoneOtp(e)}
                           className="min-h-[44px] px-4 rounded-xl bg-lime-400 hover:bg-lime-300 text-slate-950 text-xs font-bold shrink-0 cursor-pointer disabled:opacity-60"
                         >
-                          Send Code
+                          {loading ? 'Sending...' : 'Send Code'}
                         </button>
                       </div>
+                      <p className="text-[11px] text-white/70">
+                        Once sent, the 6-digit SMS verification box opens right here.
+                      </p>
                     </>
                   ) : (
                     <>
-                      <label className="block text-xs font-semibold text-white/90">
-                        Enter 6-digit SMS Code
+                      <label className="block text-xs font-semibold text-emerald-200">
+                        Paste or type the 6-digit SMS Code sent to {phoneInput}
                       </label>
                       <div className="flex flex-col sm:flex-row gap-2">
                         <input
                           type="text"
                           inputMode="numeric"
+                          autoComplete="one-time-code"
+                          autoFocus
                           maxLength={6}
                           value={otpCode}
                           onChange={(e) => setOtpCode(e.target.value.replace(/\D+/g, '').slice(0, 6))}
@@ -916,7 +921,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                           onClick={(e) => void handleVerifyPhoneOtp(e)}
                           className="min-h-[44px] px-4 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-xs font-bold shrink-0 cursor-pointer disabled:opacity-60"
                         >
-                          Verify SMS
+                          {loading ? 'Verifying...' : 'Verify SMS'}
                         </button>
                       </div>
                       <button
@@ -1221,45 +1226,70 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               </div>
 
               {phoneAuthOpen && (
-                <div className="rounded-2xl border border-white/25 bg-slate-950/45 p-3.5 space-y-2.5">
+                <div className="rounded-2xl border border-white/25 bg-slate-950/55 p-3.5 space-y-2.5">
                   {!otpConfirmation ? (
-                    <div className="flex flex-col sm:flex-row gap-2">
-                      <input
-                        type="tel"
-                        value={phoneInput}
-                        onChange={(e) => setPhoneInput(e.target.value)}
-                        placeholder="0712345678 or +254712345678"
-                        className={`${glassInput} flex-1`}
-                      />
-                      <button
-                        type="button"
-                        disabled={loading}
-                        onClick={(e) => void handleSendPhoneOtp(e)}
-                        className="min-h-[44px] px-4 rounded-xl bg-lime-400 hover:bg-lime-300 text-slate-950 text-xs font-bold shrink-0 cursor-pointer disabled:opacity-60"
-                      >
-                        Send SMS
-                      </button>
-                    </div>
+                    <>
+                      <label className="block text-xs font-semibold text-white/90">
+                        Kenyan or International Phone Number
+                      </label>
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <input
+                          type="tel"
+                          value={phoneInput}
+                          onChange={(e) => setPhoneInput(e.target.value)}
+                          placeholder="0712345678 or +254712345678"
+                          className={`${glassInput} flex-1`}
+                        />
+                        <button
+                          type="button"
+                          disabled={loading}
+                          onClick={(e) => void handleSendPhoneOtp(e)}
+                          className="min-h-[44px] px-4 rounded-xl bg-lime-400 hover:bg-lime-300 text-slate-950 text-xs font-bold shrink-0 cursor-pointer disabled:opacity-60"
+                        >
+                          {loading ? 'Sending...' : 'Send SMS'}
+                        </button>
+                      </div>
+                      <p className="text-[11px] text-white/70">
+                        Once sent, the 6-digit SMS verification box opens right here.
+                      </p>
+                    </>
                   ) : (
-                    <div className="flex flex-col sm:flex-row gap-2">
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        maxLength={6}
-                        value={otpCode}
-                        onChange={(e) => setOtpCode(e.target.value.replace(/\D+/g, '').slice(0, 6))}
-                        placeholder="6-digit SMS code"
-                        className={`${glassInput} flex-1 text-center font-mono tracking-widest`}
-                      />
+                    <>
+                      <label className="block text-xs font-semibold text-emerald-200">
+                        Paste or type the 6-digit SMS Code sent to {phoneInput}
+                      </label>
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          autoComplete="one-time-code"
+                          autoFocus
+                          maxLength={6}
+                          value={otpCode}
+                          onChange={(e) => setOtpCode(e.target.value.replace(/\D+/g, '').slice(0, 6))}
+                          placeholder="000000"
+                          className={`${glassInput} flex-1 text-center font-mono tracking-widest`}
+                        />
+                        <button
+                          type="button"
+                          disabled={loading}
+                          onClick={(e) => void handleVerifyPhoneOtp(e)}
+                          className="min-h-[44px] px-4 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-xs font-bold shrink-0 cursor-pointer disabled:opacity-60"
+                        >
+                          {loading ? 'Verifying...' : 'Verify SMS'}
+                        </button>
+                      </div>
                       <button
                         type="button"
-                        disabled={loading}
-                        onClick={(e) => void handleVerifyPhoneOtp(e)}
-                        className="min-h-[44px] px-4 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-xs font-bold shrink-0 cursor-pointer disabled:opacity-60"
+                        onClick={() => {
+                          setOtpConfirmation(null);
+                          setOtpCode('');
+                        }}
+                        className="text-[11px] text-white/75 hover:text-white underline"
                       >
-                        Verify SMS
+                        Change phone number
                       </button>
-                    </div>
+                    </>
                   )}
                 </div>
               )}
@@ -1613,7 +1643,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             </form>
           )}
 
-          <div id="maze-phone-recaptcha" className="hidden" />
+          <div id="maze-phone-recaptcha" className="h-0 overflow-hidden" />
 
           {/* Kenya Data Protection Act, 2019 Notice & Legal Links */}
           <div className="mt-6 pt-4 border-t border-white/20 space-y-2.5">

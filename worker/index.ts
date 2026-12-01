@@ -112,7 +112,7 @@ export interface Env {
 const MAX_ENCRYPTED_BLOB_WIRE_BYTES = 2 * 1024 * 1024 + 4096;
 const FILE_ID_RE = /^[A-Za-z0-9_-]{12,64}$/;
 
-const PBKDF2_ITERATIONS = 200_000;
+const PBKDF2_ITERATIONS = 100_000;
 const MIN_PASSWORD_LEN = 8;
 const MAX_PASSWORD_LEN = 200;
 const MAX_USERNAME_LEN = 64;

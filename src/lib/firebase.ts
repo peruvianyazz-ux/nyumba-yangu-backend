@@ -174,6 +174,7 @@ export async function signInWithGooglePopup(): Promise<FirebaseSignInResult> {
 }
 
 let activeRecaptchaVerifier: RecaptchaVerifier | null = null;
+let activeRecaptchaSlot: HTMLElement | null = null;
 
 export function clearPhoneRecaptcha(): void {
   if (activeRecaptchaVerifier) {
@@ -184,6 +185,10 @@ export function clearPhoneRecaptcha(): void {
     }
     activeRecaptchaVerifier = null;
   }
+  if (activeRecaptchaSlot && activeRecaptchaSlot.parentNode) {
+    activeRecaptchaSlot.parentNode.removeChild(activeRecaptchaSlot);
+  }
+  activeRecaptchaSlot = null;
 }
 
 export async function startPhoneSignIn(
@@ -202,8 +207,20 @@ export async function startPhoneSignIn(
     throw new Error('Enter a valid phone number in international format (e.g. +254712345678 or 0712345678)');
   }
   clearPhoneRecaptcha();
-  activeRecaptchaVerifier = new RecaptchaVerifier(auth, containerId, {
+  const host = document.getElementById(containerId);
+  if (!host) {
+    throw new Error('Phone verification widget is not ready. Refresh the page and try again.');
+  }
+  host.replaceChildren();
+  const slot = document.createElement('div');
+  slot.id = `${containerId}-slot-${Date.now()}`;
+  host.appendChild(slot);
+  activeRecaptchaSlot = slot;
+  activeRecaptchaVerifier = new RecaptchaVerifier(auth, slot, {
     size: 'invisible',
+    'expired-callback': () => {
+      clearPhoneRecaptcha();
+    },
   });
   try {
     return await signInWithPhoneNumber(auth, normalized, activeRecaptchaVerifier);
