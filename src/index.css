@@ -132,6 +132,110 @@
   box-shadow: 0 10px 30px rgba(15, 23, 42, 0.05);
 }
 
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Adaptive 3-zone top navigation bar (zero right-edge clipping from 320px to 1920px+) */
+.maze-header-shell {
+  width: 100%;
+  max-width: 100vw;
+  box-sizing: border-box;
+}
+
+.maze-header-inner {
+  width: 100%;
+  max-width: 1440px;
+  margin: 0 auto;
+  box-sizing: border-box;
+  padding: 10px 16px;
+  min-height: 64px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.maze-header-center {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.maze-header-center::-webkit-scrollbar {
+  display: none;
+}
+
+.maze-header-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.maze-nav-pill {
+  padding: clamp(5px, 0.55vw, 8px) clamp(8px, 0.9vw, 14px);
+  font-size: clamp(12px, 0.95vw, 14px);
+  gap: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.maze-action-pill {
+  padding: clamp(5px, 0.55vw, 8px) clamp(8px, 0.8vw, 12px);
+  font-size: clamp(12px, 0.85vw, 13px);
+  gap: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+@media (max-width: 1400px) {
+  .maze-header-inner {
+    padding: 10px 14px;
+    gap: 8px;
+  }
+
+  .maze-nav-pill {
+    padding: 6px 10px;
+    font-size: 13px;
+    gap: 4px;
+  }
+
+  .maze-action-pill {
+    padding: 6px 9px;
+    font-size: 12px;
+    gap: 4px;
+  }
+}
+
+/* Fluid page containers & auto-fit bento/product grids */
+.maze-container {
+  width: 100%;
+  max-width: 1440px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.maze-bento-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 0.875rem;
+}
+
+.maze-bento-grid-sm {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 0.75rem;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

@@ -70,7 +70,7 @@ export const SummaryView: React.FC<SummaryViewProps> = ({
   return (
     <div className="space-y-6">
       {/* KPI Cards (including Subscriptions Paid) */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
+      <div className="maze-bento-grid-sm">
         <div className="bg-gradient-to-br from-[#0F172A] via-[#152B56] to-[#1B428A] text-white rounded-2xl p-4 sm:p-5 shadow-md shadow-[#1F5FCF]/15">
           <div className="flex items-center justify-between text-xs font-medium text-blue-200">
             <span>Spent This Month</span>
@@ -125,7 +125,7 @@ export const SummaryView: React.FC<SummaryViewProps> = ({
           </p>
         </div>
 
-        <div className="bg-[#FEF8EC]/90 border border-amber-200/80 rounded-2xl p-4 sm:p-5 col-span-2 lg:col-span-1 shadow-sm shadow-slate-900/[0.03]">
+        <div className="bg-[#FEF8EC]/90 border border-amber-200/80 rounded-2xl p-4 sm:p-5 shadow-sm shadow-slate-900/[0.03]">
           <div className="flex items-center justify-between text-xs font-medium text-amber-800">
             <span>Shopping Trips</span>
             <ShoppingBag className="w-4 h-4 text-[#D97706]" />
@@ -161,7 +161,7 @@ export const SummaryView: React.FC<SummaryViewProps> = ({
           </label>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+        <div className="maze-bento-grid text-xs">
           <div className="rounded-xl bg-[#F5F7FA] border border-slate-200 p-3.5">
             <p className="font-bold text-slate-900 mb-2">
               Purchases ({daily.purchases.length})

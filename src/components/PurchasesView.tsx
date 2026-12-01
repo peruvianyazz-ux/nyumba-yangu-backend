@@ -488,7 +488,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
       </div>
 
       {/* 3-Tile Multi-Tonal Summary Strip */}
-      <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <div className="mt-4 maze-bento-grid">
         <div className="rounded-xl bg-gradient-to-br from-[#0F172A] via-[#152B56] to-[#1B428A] text-white p-3.5 shadow-sm">
           <p className="text-[11px] font-semibold uppercase tracking-wide text-blue-200">
             Filtered Spend

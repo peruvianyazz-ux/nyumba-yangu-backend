@@ -227,13 +227,7 @@ export const EventsSection: React.FC<EventsSectionProps> = ({
             </button>
           </div>
         ) : (
-          <div
-            className={
-              compact
-                ? 'grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3'
-                : 'grid grid-cols-1 md:grid-cols-2 gap-3.5'
-            }
-          >
+          <div className="maze-bento-grid">
             {(compact ? filteredEvents.slice(0, 6) : filteredEvents).map((ev) => {
               const canDelete = Boolean(isAuthenticated && (ev.owner_uid === userUid || userAdmin));
               return (

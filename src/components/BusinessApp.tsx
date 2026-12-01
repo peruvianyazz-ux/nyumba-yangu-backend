@@ -1874,10 +1874,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
   return (
     <div className="min-h-screen warm-bento-canvas text-[#0F172A] flex flex-col pb-[calc(5.75rem+env(safe-area-inset-bottom,0px))] lg:pb-8">
-      {/* Top Bar with Translucent Frosted Glass Navigation Dock */}
-      <header className="sticky top-0 z-30 safe-top bg-white/55 backdrop-blur-xl border-b border-white/50 shadow-[0_4px_24px_rgba(15,23,42,0.05)]">
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-[70px] flex items-center justify-between gap-2 sm:gap-3">
-          <div className="flex items-center gap-2.5 shrink-0 min-w-0">
+      {/* Top Bar with Translucent Frosted Glass 3-Zone Adaptive Navigation Dock */}
+      <header className="sticky top-0 z-30 safe-top maze-header-shell bg-white/55 backdrop-blur-xl border-b border-white/50 shadow-[0_4px_24px_rgba(15,23,42,0.05)]">
+        <div className="maze-header-inner">
+          {/* Zone 1: Brand Left */}
+          <div className="flex items-center gap-2 shrink-0 min-w-0">
             {profile.icon ? (
               <StoreAvatar
                 icon={profile.icon}
@@ -1895,57 +1896,61 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
               />
             )}
             <div className="min-w-0">
-              <span className="text-sm sm:text-base font-bold tracking-tight text-slate-900 whitespace-nowrap">
+              <span className="text-sm sm:text-base font-bold tracking-tight text-slate-900 whitespace-nowrap block leading-tight">
                 Maze® Business
               </span>
-              <span className="hidden sm:block text-[11px] text-slate-500 leading-none truncate max-w-[180px]">
+              <span className="hidden xl:block text-[11px] text-slate-500 leading-none truncate max-w-[160px]">
                 {profile.shop_name || (locationComplete ? `${profile.town}, ${profile.county}` : 'Vendor Portal')}
               </span>
             </div>
           </div>
 
+          {/* Zone 2: Flexible / Scrollable Center Nav */}
           {!isCashierLocked && (
-            <nav
-              className="hidden lg:flex items-center gap-1 rounded-[18px] p-[5px] shadow-[0_6px_24px_rgba(15,23,42,0.06)]"
-              aria-label="Business navigation"
-              style={{
-                background: 'rgba(255, 255, 255, 0.68)',
-                backdropFilter: 'blur(18px)',
-                WebkitBackdropFilter: 'blur(18px)',
-                border: '1px solid rgba(255, 255, 255, 0.45)',
-              }}
-            >
-              {DESKTOP_NAV_ITEMS.map((item) => {
-                const active = tab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setTab(item.id)}
-                    style={
-                      active
-                        ? { background: 'linear-gradient(135deg, #16a34a 0%, #10b981 100%)' }
-                        : undefined
-                    }
-                    className={`inline-flex items-center gap-1.5 px-3 xl:px-3.5 py-2 rounded-[13px] text-[13px] font-semibold whitespace-nowrap shrink-0 transition-all duration-150 min-h-[38px] ${
-                      active
-                        ? 'text-white shadow-[0_4px_14px_rgba(16,185,129,0.34)]'
-                        : 'text-[#334155] hover:bg-white/90 hover:-translate-y-px hover:text-slate-950 hover:shadow-xs'
-                    }`}
-                  >
-                    {item.icon}
-                    <span>{item.label}</span>
-                  </button>
-                );
-              })}
-            </nav>
+            <div className="hidden lg:flex maze-header-center">
+              <nav
+                className="mx-auto flex items-center gap-1 rounded-[18px] p-[4px] w-max shadow-[0_6px_24px_rgba(15,23,42,0.06)]"
+                aria-label="Business navigation"
+                style={{
+                  background: 'rgba(255, 255, 255, 0.68)',
+                  backdropFilter: 'blur(18px)',
+                  WebkitBackdropFilter: 'blur(18px)',
+                  border: '1px solid rgba(255, 255, 255, 0.45)',
+                }}
+              >
+                {DESKTOP_NAV_ITEMS.map((item) => {
+                  const active = tab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setTab(item.id)}
+                      style={
+                        active
+                          ? { background: 'linear-gradient(135deg, #16a34a 0%, #10b981 100%)' }
+                          : undefined
+                      }
+                      className={`maze-nav-pill inline-flex items-center rounded-[13px] font-semibold transition-all duration-150 min-h-[36px] ${
+                        active
+                          ? 'text-white shadow-[0_4px_14px_rgba(16,185,129,0.34)]'
+                          : 'text-[#334155] hover:bg-white/90 hover:-translate-y-px hover:text-slate-950 hover:shadow-xs'
+                      }`}
+                    >
+                      {item.icon}
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
+              </nav>
+            </div>
           )}
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          {/* Zone 3: Compact Utility Pills + Pinned Right Account/Admin Pill */}
+          <div className="maze-header-right">
             {!isOnline && (
-              <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#D97706] bg-amber-50/85 border border-amber-200/70 rounded-full px-2.5 py-1 backdrop-blur-md">
-                <WifiOff className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Offline</span>
+              <span className="maze-action-pill inline-flex items-center font-semibold text-[#D97706] bg-amber-50/85 border border-amber-200/70 rounded-full backdrop-blur-md">
+                <WifiOff className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden xl:inline">Offline</span>
               </span>
             )}
 
@@ -1953,9 +1958,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
               <button
                 type="button"
                 onClick={() => setPinModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-emerald-50/85 backdrop-blur-md border border-[#BCE6C6] text-[#248F3B] hover:bg-emerald-100/90 text-xs font-bold min-h-[38px] whitespace-nowrap transition-all shadow-xs"
+                className="maze-action-pill shrink-0 inline-flex items-center rounded-full bg-emerald-50/85 backdrop-blur-md border border-[#BCE6C6] text-[#248F3B] hover:bg-emerald-100/90 font-bold min-h-[36px] transition-all shadow-xs"
               >
-                <Lock className="w-3.5 h-3.5" />
+                <Lock className="w-3.5 h-3.5 shrink-0" />
                 <span>Till: {activeCashier?.name} · Unlock / Switch</span>
               </button>
             ) : (
@@ -1965,9 +1970,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   onClick={() => setPinModalOpen(true)}
                   aria-label="Lock Counter to Cashier PIN"
                   title="Lock Counter to Cashier PIN"
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full border border-emerald-300/70 bg-emerald-50/75 backdrop-blur-md text-xs font-semibold text-[#248F3B] hover:bg-emerald-100/85 hover:-translate-y-px min-h-[38px] whitespace-nowrap transition-all shadow-xs"
+                  className="maze-action-pill inline-flex items-center rounded-full border border-emerald-300/70 bg-emerald-50/75 backdrop-blur-md font-semibold text-[#248F3B] hover:bg-emerald-100/85 hover:-translate-y-px min-h-[36px] transition-all shadow-xs"
                 >
-                  <KeyRound className="w-3.5 h-3.5" />
+                  <KeyRound className="w-3.5 h-3.5 shrink-0" />
                   <span className="hidden xl:inline">Till Lock</span>
                 </button>
 
@@ -1976,9 +1981,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   onClick={() => setPosModalOpen(true)}
                   aria-label="POS Sync"
                   title="POS Webhook & CSV Sync"
-                  className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 rounded-full border border-white/75 bg-white/72 backdrop-blur-md text-xs font-semibold text-slate-700 hover:bg-white/95 hover:-translate-y-px min-h-[38px] whitespace-nowrap transition-all shadow-xs"
+                  className="hidden sm:inline-flex maze-action-pill items-center rounded-full border border-white/75 bg-white/72 backdrop-blur-md font-semibold text-slate-700 hover:bg-white/95 hover:-translate-y-px min-h-[36px] transition-all shadow-xs"
                 >
-                  <Database className="w-3.5 h-3.5 text-[#2EAB48]" />
+                  <Database className="w-3.5 h-3.5 text-[#2EAB48] shrink-0" />
                   <span className="hidden 2xl:inline">POS Sync</span>
                 </button>
 
@@ -1987,29 +1992,34 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   onClick={() => onOpenChat()}
                   aria-label="Messages"
                   title="Customer & Support Messages"
-                  className="relative inline-flex items-center gap-1.5 px-3 py-2 rounded-full border border-white/75 bg-white/72 backdrop-blur-md text-xs font-semibold text-slate-700 hover:bg-white/95 hover:-translate-y-px min-h-[38px] transition-all shadow-xs"
+                  className="relative maze-action-pill inline-flex items-center rounded-full border border-white/75 bg-white/72 backdrop-blur-md font-semibold text-slate-700 hover:bg-white/95 hover:-translate-y-px min-h-[36px] transition-all shadow-xs"
                 >
-                  <MessageSquare className="w-4 h-4 text-[#2EAB48]" />
+                  <MessageSquare className="w-4 h-4 text-[#2EAB48] shrink-0" />
                   <span className="hidden 2xl:inline">Messages</span>
-                  {unreadChat && <span className="w-2 h-2 rounded-full bg-[#D92B2B]" />}
+                  {unreadChat && <span className="w-2 h-2 rounded-full bg-[#D92B2B] shrink-0" />}
                 </button>
 
                 <button
                   type="button"
                   onClick={onSwitchToHousehold}
                   title="Switch to Maze® Household"
-                  className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 rounded-full border border-blue-200/80 bg-blue-50/75 backdrop-blur-md text-xs font-semibold text-[#1F5FCF] hover:bg-blue-100/85 hover:-translate-y-px min-h-[38px] whitespace-nowrap transition-all shadow-xs"
+                  className="hidden sm:inline-flex maze-action-pill items-center rounded-full border border-blue-200/80 bg-blue-50/75 backdrop-blur-md font-semibold text-[#1F5FCF] hover:bg-blue-100/85 hover:-translate-y-px min-h-[36px] transition-all shadow-xs"
                 >
-                  <Home className="w-3.5 h-3.5 text-[#1F5FCF]" />
+                  <Home className="w-3.5 h-3.5 text-[#1F5FCF] shrink-0" />
                   <span className="hidden xl:inline">Household</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => onOpenAccount('account')}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 hover:-translate-y-px min-h-[38px] whitespace-nowrap transition-all shadow-xs"
+                  title={session.admin ? 'Admin & Account Settings' : 'Account Settings'}
+                  className="maze-action-pill shrink-0 inline-flex items-center rounded-full bg-slate-900 text-white font-semibold hover:bg-slate-800 hover:-translate-y-px min-h-[36px] transition-all shadow-xs"
                 >
-                  <User className="w-3.5 h-3.5 shrink-0" />
+                  {session.admin ? (
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  ) : (
+                    <User className="w-3.5 h-3.5 shrink-0" />
+                  )}
                   <span className="max-w-[70px] sm:max-w-[96px] truncate">{session.username}</span>
                 </button>
               </>
@@ -2020,7 +2030,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
       {/* Location Bar */}
       <div className="bg-[#ECF9F0]/90 border-b border-[#BCE6C6] px-4 py-2 text-xs text-slate-700">
-        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
+        <div className="maze-container flex flex-wrap items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1.5">
             <MapPin className="w-3.5 h-3.5 text-[#2EAB48]" />
             {locationComplete ? (
@@ -2057,7 +2067,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       </div>
 
       {/* Main Content */}
-      <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 pt-5 flex-1 space-y-5">
+      <main className="maze-container px-3 sm:px-6 pt-5 flex-1 space-y-5">
         {/* Mandatory Shop Location Card (Hidden in Cashier Lock Mode) */}
         {!isCashierLocked && (!locationComplete || editingLocation) && (
           <section className="bento-glass border-[#BCE6C6] p-5 space-y-4">
@@ -2689,7 +2699,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
             {tab === 'inventory' && !isCashierLocked && (
               <div className="space-y-4">
                 {/* Competitive Intelligence Summary Strip */}
-                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="maze-bento-grid">
                   <div className="bento-glass p-4">
                     <p className="text-xs font-semibold text-slate-500">Tracked SKUs</p>
                     <p className="text-xl font-bold text-slate-900 mt-0.5 tabular-nums">
@@ -3531,7 +3541,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500 mb-2">
                           Quick Tap SKU Tiles
                         </p>
-                        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+                        <div className="maze-bento-grid-sm">
                           {skus.slice(0, 15).map((sku) => {
                             const outOfStock = Number(sku.units_remaining || 0) <= 0;
                             return (
@@ -4093,7 +4103,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         No matching vendor prices yet.
                       </p>
                     ) : (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="maze-bento-grid">
                         {filteredListings.map((item) => {
                           const effectiveMode =
                             item.vendor_uid === session.uid && profile.stock_display_mode
@@ -4495,7 +4505,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
                 {summaryMode === 'business' ? (
                   <div className="space-y-5">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    <div className="maze-bento-grid">
                       <div className="bento-glass p-4">
                         <p className="text-xs font-semibold text-slate-500">Total Revenue</p>
                         <p className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">
@@ -4541,7 +4551,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       <h3 className="text-base font-bold text-slate-900">
                         Shift Cash vs M-Pesa &amp; Credit Breakdown
                       </h3>
-                      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                      <div className="maze-bento-grid">
                         <div className="rounded-xl border border-slate-200 bg-[#F5F7FA] p-3.5">
                           <p className="text-xs font-semibold text-slate-500">Cash Collected</p>
                           <p className="text-lg font-bold text-slate-900 mt-1 tabular-nums">
@@ -4581,7 +4591,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       {Object.keys(bizSummary.spend_by_category).length === 0 ? (
                         <p className="text-sm text-slate-500">No restock purchases in this range.</p>
                       ) : (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                        <div className="maze-bento-grid">
                           {Object.entries(bizSummary.spend_by_category).map(([cat, amt]) => (
                             <div
                               key={cat}
@@ -4611,7 +4621,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
             {/* M-PESA INSPIRED "MORE" BENTO HUB */}
             {tab === 'more' && !isCashierLocked && (
-              <div className="max-w-3xl mx-auto space-y-5">
+              <div className="max-w-5xl w-full mx-auto space-y-5">
                 {/* Dark Emerald Shop Profile Hero Card */}
                 <section className="bg-gradient-to-br from-[#0B2315] via-[#123822] to-[#195331] text-white rounded-3xl p-5 sm:p-6 shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div className="flex items-center gap-3.5 min-w-0">
@@ -4692,7 +4702,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500 px-1">
                     Quick Actions
                   </h3>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div className="maze-bento-grid">
                     <button
                       type="button"
                       onClick={() => setPinModalOpen(true)}
@@ -4736,7 +4746,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500 px-1">
                     Quick Care &amp; Store Management
                   </h3>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5">
+                  <div className="maze-bento-grid">
                     <button
                       type="button"
                       onClick={() => setTab('summary')}

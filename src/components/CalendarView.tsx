@@ -805,7 +805,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               </div>
             </div>
 
-            <div className="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div className="mt-4 maze-bento-grid-sm">
               {SHOWCASE_CATEGORY_TILES.map((tile) => {
                 const isTileActive =
                   category === tile.categoryFilter &&

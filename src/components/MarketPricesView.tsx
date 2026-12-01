@@ -1021,7 +1021,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                       </p>
                     </div>
                   ) : (
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                    <div className="maze-bento-grid">
                       {paginatedCatalogRows.map((item) => {
                         const visual = getProductVisual(item.name, item.department);
                         return (
@@ -1033,9 +1033,9 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                               WebkitBackdropFilter: 'blur(14px)',
                               border: '1px solid rgba(255, 255, 255, 0.5)',
                             }}
-                            className="p-3 rounded-2xl flex items-center justify-between gap-3 hover:bg-white/92 transition-all shadow-xs"
+                            className="p-3 rounded-2xl flex flex-col justify-between gap-2.5 hover:bg-white/92 transition-all shadow-xs min-w-0"
                           >
-                            <div className="flex items-center gap-3 min-w-0 flex-1">
+                            <div className="flex items-center gap-3 min-w-0">
                               <ProductThumbnail
                                 title={item.name}
                                 department={item.department}
@@ -1062,7 +1062,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                               </div>
                             </div>
 
-                            <div className="flex flex-col items-end gap-1 shrink-0">
+                            <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-200/60">
                               {item.ref_price !== null ? (
                                 <span className="font-mono text-xs sm:text-sm font-bold text-slate-900 tabular-nums">
                                   {formatMoney(item.ref_price)}
@@ -1475,7 +1475,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                 </p>
               </div>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 border-t border-white/50 pt-4">
+              <div className="maze-bento-grid border-t border-white/50 pt-4">
                 {filteredVendors.map((v) => {
                   return (
                     <div

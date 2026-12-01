@@ -56,9 +56,7 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
       )}
 
       <div
-        className={`grid gap-3.5 ${
-          liveAds.length === 1 ? 'grid-cols-1' : 'grid-cols-1 md:grid-cols-2'
-        }`}
+        className={liveAds.length === 1 ? 'grid grid-cols-1 gap-3.5' : 'maze-bento-grid'}
       >
         {liveAds.map((ad) => {
           const locationText = [ad.town, ad.county ? `${ad.county} County` : '']
