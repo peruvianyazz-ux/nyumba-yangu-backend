@@ -31,33 +31,34 @@ import {
   stripStaticProducts,
   withStaticProducts,
 } from '../src/shared/syncCore.ts';
-import type {
-  ActiveSessionInfo,
-  AdminAccountSummary,
-  ChatMessage,
-  ChatThreadSummary,
-  HouseholdData,
-  LocalEvent,
-  MarketPriceEntry,
-  MpesaPaymentRecord,
-  Policies,
-  PosConnectorStatus,
-  PosSyncEvent,
-  SalePaymentMethod,
-  SearchableUser,
-  SponsoredAd,
-  SyncChange,
-  TransportDispatchRecord,
-  VendorExpenseMode,
-  VendorListing,
-  VendorProfile,
-  VendorRestockPurchase,
-  VendorSale,
-  VendorSku,
-  VendorStaffMember,
-  VaultEnvelope,
-  EncryptedVaultRecord,
-  EncryptedFileMeta,
+import {
+  ANNOUNCEMENTS_THREAD_ID,
+  type ActiveSessionInfo,
+  type AdminAccountSummary,
+  type ChatMessage,
+  type ChatThreadSummary,
+  type HouseholdData,
+  type LocalEvent,
+  type MarketPriceEntry,
+  type MpesaPaymentRecord,
+  type Policies,
+  type PosConnectorStatus,
+  type PosSyncEvent,
+  type SalePaymentMethod,
+  type SearchableUser,
+  type SponsoredAd,
+  type SyncChange,
+  type TransportDispatchRecord,
+  type VendorExpenseMode,
+  type VendorListing,
+  type VendorProfile,
+  type VendorRestockPurchase,
+  type VendorSale,
+  type VendorSku,
+  type VendorStaffMember,
+  type VaultEnvelope,
+  type EncryptedVaultRecord,
+  type EncryptedFileMeta,
 } from '../src/shared/types.ts';
 import { mailerMode, sendPasswordResetCode, sendVerificationCode } from './mailer.ts';
 
@@ -74,6 +75,8 @@ export const VAULT_FILE_META_PREFIX = `${KEY_PREFIX}hh:vaultfiles:`;
 export const VAULT_BLOB_PREFIX = `${KEY_PREFIX}hh:vaultblob:`;
 export const MSG_KEY_PREFIX = `${KEY_PREFIX}hh:msg:`;
 export const PEER_THREADS_PREFIX = `${KEY_PREFIX}hh:peerlist:`;
+export const ANNOUNCE_READ_PREFIX = `${KEY_PREFIX}hh:annread:`;
+export const ANNOUNCE_MARK_KEY = `${KEY_PREFIX}hh:annmark`;
 export const MARK_KEY = `${KEY_PREFIX}hh:msgmark`;
 export const MARK_PREFIX = `${KEY_PREFIX}hh:msgmark:`;
 export const MARKET_PRICES_KEY = `${KEY_PREFIX}market:prices`;
@@ -4344,13 +4347,23 @@ export class HouseholdStore {
     user: StoredUserRecord,
     threadArg?: string | null
   ): Promise<{
-    kind: 'support' | 'peer';
+    kind: 'support' | 'peer' | 'announcement';
     threadId: string;
     peerName: string;
     otherUid: string | null;
     side: string;
   }> {
     const cleanArg = (threadArg || '').trim();
+    if (cleanArg === ANNOUNCEMENTS_THREAD_ID) {
+      return {
+        kind: 'announcement',
+        threadId: ANNOUNCEMENTS_THREAD_ID,
+        peerName: 'Maze Announcements',
+        otherUid: null,
+        side: user.admin ? 'admin' : user.uid,
+      };
+    }
+
     if (cleanArg.startsWith('peer:')) {
       const parts = cleanArg.split(':');
       if (parts.length !== 3) throw new ApiError(400, 'Invalid peer conversation');
@@ -4407,7 +4420,10 @@ export class HouseholdStore {
     };
   }
 
-  private isIncoming(kind: 'support' | 'peer', side: string, m: ChatMessage): boolean {
+  private isIncoming(kind: 'support' | 'peer' | 'announcement', side: string, m: ChatMessage): boolean {
+    if (kind === 'announcement') {
+      return side !== 'admin' && m.from === 'admin';
+    }
     if (kind === 'peer') {
       return m.from !== side && m.from !== 'system';
     }
@@ -4474,6 +4490,9 @@ export class HouseholdStore {
     items: unknown
   ) {
     const target = await this.resolveTargetThread(user, threadArg);
+    if (target.kind === 'announcement' && !user.admin) {
+      throw new ApiError(403, 'Only Maze Admin can post announcements');
+    }
     if (!Array.isArray(items) || items.length === 0 || items.length > MAX_MSG_BATCH) {
       throw new ApiError(400, `Send between 1 and ${MAX_MSG_BATCH} messages at a time`);
     }
@@ -4492,7 +4511,7 @@ export class HouseholdStore {
       clean.push({
         id: rec.id,
         thread_id: target.threadId,
-        from: target.side,
+        from: target.kind === 'announcement' ? 'admin' : target.side,
         sender_name: user.username,
         ...(user.vendor_profile?.icon ? { sender_icon: user.vendor_profile.icon } : {}),
         sender_role: user.role || (user.admin ? 'admin' : 'consumer'),
@@ -4505,15 +4524,19 @@ export class HouseholdStore {
     const markUids =
       target.kind === 'peer' && target.otherUid
         ? [user.uid, target.otherUid]
-        : [target.threadId];
+        : target.kind === 'announcement'
+          ? [user.uid]
+          : [target.threadId];
 
+    let addedCount = 0;
     await this.mutateThread(
       target.threadId,
       markUids,
-      target.kind === 'support',
+      target.kind === 'support' || target.kind === 'announcement',
       (doc) => {
         const have = new Set(doc.messages.map((m) => m.id));
         const fresh = clean.filter((m) => !have.has(m.id));
+        addedCount = fresh.length;
         for (const m of fresh) {
           doc.messages.push({
             ...m,
@@ -4525,6 +4548,10 @@ export class HouseholdStore {
         return fresh.length > 0;
       }
     );
+
+    if (addedCount > 0 && target.kind === 'announcement') {
+      await this.kv.bump(ANNOUNCE_MARK_KEY);
+    }
 
     if (target.kind === 'peer' && target.otherUid) {
       await this.registerPeerThread(user.uid, target.otherUid, target.threadId);
@@ -4539,7 +4566,9 @@ export class HouseholdStore {
     const markUids =
       target.kind === 'peer' && target.otherUid
         ? [user.uid, target.otherUid]
-        : [target.threadId];
+        : target.kind === 'announcement'
+          ? [user.uid]
+          : [target.threadId];
 
     const doc = await this.mutateThread(
       target.threadId,
@@ -4564,7 +4593,12 @@ export class HouseholdStore {
           shop_name: otherUser.vendor_profile?.shop_name || undefined,
           icon: otherUser.vendor_profile?.icon || undefined,
         }
-      : {};
+      : target.kind === 'announcement'
+        ? {
+            role: 'admin' as const,
+            icon: 'icon:maze-announcements',
+          }
+        : {};
     const enrichedMessages = doc.messages.map((m) => {
       if (m.from === user.uid || (target.kind === 'support' && m.from === target.side)) {
         return {
@@ -4582,6 +4616,14 @@ export class HouseholdStore {
           sender_shop_name: otherMeta.shop_name || m.sender_shop_name,
         };
       }
+      if (target.kind === 'announcement') {
+        return {
+          ...m,
+          sender_icon: m.sender_icon || 'icon:maze-announcements',
+          sender_role: 'admin' as const,
+          sender_name: m.sender_name || 'Maze Admin',
+        };
+      }
       return m;
     });
     return {
@@ -4589,6 +4631,7 @@ export class HouseholdStore {
       thread_id: target.threadId,
       username: target.peerName,
       kind: target.kind,
+      readonly: target.kind === 'announcement' ? !user.admin : false,
       ...otherMeta,
       messages: enrichedMessages,
     };
@@ -4597,6 +4640,35 @@ export class HouseholdStore {
   async markThreadRead(user: StoredUserRecord, threadArg?: string | null) {
     const target = await this.resolveTargetThread(user, threadArg);
     const stamp = nowUtcIso();
+    if (target.kind === 'announcement') {
+      const prevRaw = await this.kv.get(ANNOUNCE_READ_PREFIX + user.uid);
+      const prevCursor = prevRaw ? prevRaw.trim() : '';
+      let count = 0;
+      await this.mutateThread(
+        target.threadId,
+        [user.uid],
+        false,
+        (d) => {
+          let changed = false;
+          for (const m of d.messages) {
+            const msgStamp = m.received || m.created;
+            if (!user.admin && (!prevCursor || msgStamp > prevCursor)) {
+              count += 1;
+            }
+            if (!user.admin && !m.read) {
+              m.delivered = m.delivered || stamp;
+              m.read = stamp;
+              changed = true;
+            }
+          }
+          return changed;
+        }
+      );
+      await this.kv.setEx(ANNOUNCE_READ_PREFIX + user.uid, stamp, 86_400 * 365);
+      await this.kv.bump(MARK_PREFIX + user.uid);
+      return { read: count };
+    }
+
     const markUids =
       target.kind === 'peer' && target.otherUid
         ? [user.uid, target.otherUid]
@@ -4625,6 +4697,45 @@ export class HouseholdStore {
     const usersByUid = new Map(doc.users.map((u) => [u.uid, u]));
     const threads: ChatThreadSummary[] = [];
 
+    const toLastSummary = (last: ChatMessage | null): ChatThreadSummary['last'] =>
+      last
+        ? {
+            id: last.id,
+            from: last.from,
+            sender_name: last.sender_name,
+            body: last.body,
+            created: last.created,
+            received: last.received,
+            delivered: last.delivered,
+            read: last.read,
+          }
+        : null;
+
+    // App-wide Maze Announcements group (visible to everyone; admin-only write)
+    const [annRaw, annReadRaw] = await this.kv.getMany([
+      this.threadKey(ANNOUNCEMENTS_THREAD_ID),
+      ANNOUNCE_READ_PREFIX + user.uid,
+    ]);
+    const annParsed = decodePayload<{ messages?: ChatMessage[] }>(annRaw) || {};
+    const annMsgs = annParsed.messages || [];
+    const annLast = annMsgs.length ? annMsgs[annMsgs.length - 1] : null;
+    const annCursor = annReadRaw ? annReadRaw.trim() : '';
+    const annUnread = user.admin
+      ? 0
+      : annMsgs.filter((m) => !annCursor || (m.received || m.created) > annCursor).length;
+    threads.push({
+      uid: ANNOUNCEMENTS_THREAD_ID,
+      thread_id: ANNOUNCEMENTS_THREAD_ID,
+      username: 'Maze Announcements',
+      kind: 'announcement',
+      role: 'admin',
+      subtitle: 'Official alerts & platform updates · Admin only',
+      readonly: !user.admin,
+      icon: 'icon:maze-announcements',
+      unread: annUnread,
+      last: toLastSummary(annLast),
+    });
+
     if (user.admin) {
       const clients = doc.users.filter((u) => !u.admin && !u.pending);
       if (clients.length) {
@@ -4643,15 +4754,7 @@ export class HouseholdStore {
             shop_name: u.vendor_profile?.shop_name || undefined,
             icon: u.vendor_profile?.icon || undefined,
             unread,
-            last: last
-              ? {
-                  id: last.id,
-                  from: last.from,
-                  body: last.body,
-                  created: last.created,
-                  received: last.received,
-                }
-              : null,
+            last: toLastSummary(last),
           });
         });
       }
@@ -4666,17 +4769,10 @@ export class HouseholdStore {
         username: 'Maze Support',
         kind: 'support',
         role: 'admin',
+        subtitle: 'Direct help & account support',
         icon: 'icon:maze-support',
         unread: supMsgs.filter((m) => this.isIncoming('support', 'user', m) && !m.read).length,
-        last: supLast
-          ? {
-              id: supLast.id,
-              from: supLast.from,
-              body: supLast.body,
-              created: supLast.created,
-              received: supLast.received,
-            }
-          : null,
+        last: toLastSummary(supLast),
       });
     }
 
@@ -4703,20 +4799,14 @@ export class HouseholdStore {
           shop_name: otherUser?.vendor_profile?.shop_name || undefined,
           icon: otherUser?.vendor_profile?.icon || undefined,
           unread,
-          last: last
-            ? {
-                id: last.id,
-                from: last.from,
-                body: last.body,
-                created: last.created,
-                received: last.received,
-              }
-            : null,
+          last: toLastSummary(last),
         });
       });
     }
 
     return threads.sort((a, b) => {
+      if (a.kind === 'announcement' && b.kind !== 'announcement') return -1;
+      if (b.kind === 'announcement' && a.kind !== 'announcement') return 1;
       if (a.last && b.last) return (b.last.received || '').localeCompare(a.last.received || '');
       if (a.last && !b.last) return -1;
       if (!a.last && b.last) return 1;
@@ -4726,9 +4816,10 @@ export class HouseholdStore {
 
   async getMessageMark(user: StoredUserRecord): Promise<string> {
     if (user.admin) {
-      const [g, u] = await this.kv.getMany([MARK_KEY, MARK_PREFIX + user.uid]);
-      return `${g || '0'}:${u || '0'}`;
+      const [g, u, a] = await this.kv.getMany([MARK_KEY, MARK_PREFIX + user.uid, ANNOUNCE_MARK_KEY]);
+      return `${g || '0'}:${u || '0'}:${a || '0'}`;
     }
-    return (await this.kv.get(MARK_PREFIX + user.uid)) || '0';
+    const [u, a] = await this.kv.getMany([MARK_PREFIX + user.uid, ANNOUNCE_MARK_KEY]);
+    return `${u || '0'}:${a || '0'}`;
   }
 }

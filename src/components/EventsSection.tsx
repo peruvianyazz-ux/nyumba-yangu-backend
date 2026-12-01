@@ -283,112 +283,184 @@ export const EventsSection: React.FC<EventsSectionProps> = ({
               const hasSeats = typeof ev.total_seats === 'number' && ev.total_seats > 0;
               const soldCount = Math.max(0, Number(ev.tickets_sold || 0));
               const slotsLeft = hasSeats ? Math.max(0, (ev.total_seats || 0) - soldCount) : 0;
+              const soldPct = hasSeats && ev.total_seats ? Math.min(100, Math.round((soldCount / ev.total_seats) * 100)) : 0;
               return (
                 <article
                   key={ev.id}
-                  className={`rounded-2xl border p-3.5 bg-white/95 flex flex-col justify-between gap-2.5 ${
+                  className={`group relative overflow-hidden rounded-[24px] flex flex-col justify-between shadow-[0_14px_34px_rgba(15,23,42,0.14)] border transition-transform duration-300 hover:-translate-y-0.5 ${
+                    compact ? 'min-h-[228px]' : 'min-h-[264px]'
+                  } ${
                     ev.is_featured
-                      ? 'border-amber-300 ring-1 ring-amber-200/80 bg-gradient-to-br from-amber-50/60 via-white to-white'
-                      : 'border-slate-200/90'
+                      ? 'border-amber-300/90 ring-2 ring-amber-300/65'
+                      : 'border-white/65'
                   }`}
+                  style={{
+                    background: 'linear-gradient(135deg, #0f172a 0%, #1e3a5f 55%, #065f46 100%)',
+                  }}
                 >
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        {ev.is_featured && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500 text-white text-[10px] font-bold">
-                            <Sparkles className="w-3 h-3" />
-                            FEATURED
-                          </span>
-                        )}
-                        <span className="px-2 py-0.5 rounded-md bg-sky-50 text-sky-900 border border-sky-200/70 text-[10px] font-semibold">
-                          {ev.category}
-                        </span>
-                        {ev.event_type && (
-                          <span className="px-2 py-0.5 rounded-md bg-fuchsia-50 text-fuchsia-900 border border-fuchsia-200/70 text-[10px] font-semibold">
-                            {ev.event_type}
-                          </span>
-                        )}
-                        {ev.dress_code && (
-                          <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-semibold">
-                            Dress: {ev.dress_code}
-                          </span>
-                        )}
-                      </div>
+                  {/* Outdoor festival stage photo backdrop (compressed WebP) */}
+                  <img
+                    src="/assets/event-backdrop.webp"
+                    alt=""
+                    loading="lazy"
+                    referrerPolicy="no-referrer"
+                    onError={(e) => {
+                      e.currentTarget.style.display = 'none';
+                    }}
+                    className="absolute inset-0 w-full h-full object-cover object-center transition-transform duration-500 group-hover:scale-[1.04]"
+                  />
 
-                      <span className="text-xs font-bold text-emerald-700 tabular-nums shrink-0">
-                        {ev.entry_fee_kes > 0 ? formatKes(ev.entry_fee_kes) : 'Free Entry'}
+                  {/* Subtle Apple-style atmospheric depth gradient */}
+                  <div
+                    aria-hidden="true"
+                    className="absolute inset-0 pointer-events-none"
+                    style={{
+                      background:
+                        'linear-gradient(180deg, rgba(15,23,42,0.20) 0%, rgba(15,23,42,0.32) 42%, rgba(15,23,42,0.72) 100%)',
+                    }}
+                  />
+
+                  {/* Top Frosted Glass Badges & Entry Fee */}
+                  <div className="relative z-10 p-3.5 flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {ev.is_featured && (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-400/90 backdrop-blur-md text-slate-950 text-[10px] font-extrabold tracking-wide shadow-sm">
+                          <Sparkles className="w-3 h-3" />
+                          FEATURED
+                        </span>
+                      )}
+                      <span
+                        className="px-2.5 py-1 rounded-full text-white text-[11px] font-semibold border border-white/30 shadow-xs"
+                        style={{
+                          background: 'rgba(15, 23, 42, 0.42)',
+                          backdropFilter: 'blur(12px)',
+                          WebkitBackdropFilter: 'blur(12px)',
+                        }}
+                      >
+                        {ev.event_type ? `${ev.category} · ${ev.event_type}` : ev.category}
                       </span>
                     </div>
 
-                    <h4 className="text-sm font-bold text-slate-900 line-clamp-1">{ev.title}</h4>
+                    <span
+                      className="px-2.5 py-1 rounded-full text-[11px] font-extrabold tabular-nums shrink-0 shadow-sm border border-white/60 text-slate-900"
+                      style={{
+                        background: 'rgba(255, 255, 255, 0.90)',
+                        backdropFilter: 'blur(12px)',
+                        WebkitBackdropFilter: 'blur(12px)',
+                      }}
+                    >
+                      {ev.entry_fee_kes > 0 ? formatKes(ev.entry_fee_kes) : 'Free Entry'}
+                    </span>
+                  </div>
 
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-600">
+                  {/* Apple-style Frosted Glass Bottom Sheet */}
+                  <div
+                    className="relative z-10 m-2.5 mt-auto rounded-[18px] p-3.5 text-white space-y-2 border border-white/25"
+                    style={{
+                      background: 'rgba(15, 23, 42, 0.56)',
+                      backdropFilter: 'blur(20px) saturate(140%)',
+                      WebkitBackdropFilter: 'blur(20px) saturate(140%)',
+                      boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 8px 24px rgba(15, 23, 42, 0.28)',
+                    }}
+                  >
+                    <h4 className="text-[15px] font-bold tracking-tight text-white line-clamp-1">
+                      {ev.title}
+                    </h4>
+
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-100/90">
                       <span className="inline-flex items-center gap-1">
-                        <CalendarDays className="w-3 h-3 text-slate-400" />
+                        <CalendarDays className="w-3 h-3 text-sky-300 shrink-0" />
                         {ev.event_date}
                       </span>
                       <span className="inline-flex items-center gap-1">
-                        <Clock className="w-3 h-3 text-slate-400" />
+                        <Clock className="w-3 h-3 text-sky-300 shrink-0" />
                         {ev.event_time}
                       </span>
                       <span className="inline-flex items-center gap-1">
-                        <MapPin className="w-3 h-3 text-slate-400" />
+                        <MapPin className="w-3 h-3 text-emerald-300 shrink-0" />
                         {ev.venue}, {ev.county}
                       </span>
                     </div>
 
-                    {hasSeats && (
-                      <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                        <span
-                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold tabular-nums border ${
-                            slotsLeft === 0
-                              ? 'bg-red-50 text-red-700 border-red-200'
-                              : slotsLeft <= 10
-                                ? 'bg-amber-50 text-amber-800 border-amber-200'
-                                : 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                          }`}
-                        >
-                          <Ticket className="w-3 h-3" />
-                          {slotsLeft === 0
-                            ? `Sold Out (${ev.total_seats} seats)`
-                            : `${slotsLeft} left / ${ev.total_seats} seats`}
-                        </span>
+                    {(ev.dress_code || hasSeats) && (
+                      <div className="space-y-1.5 pt-0.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                          {hasSeats ? (
+                            <span
+                              className={`inline-flex items-center gap-1 font-bold tabular-nums ${
+                                slotsLeft === 0
+                                  ? 'text-rose-300'
+                                  : slotsLeft <= 10
+                                    ? 'text-amber-300'
+                                    : 'text-emerald-300'
+                              }`}
+                            >
+                              <Ticket className="w-3 h-3 shrink-0" />
+                              {slotsLeft === 0
+                                ? `Sold Out (${ev.total_seats} seats)`
+                                : `${slotsLeft} left / ${ev.total_seats} seats`}
+                            </span>
+                          ) : (
+                            <span />
+                          )}
+                          {ev.dress_code && (
+                            <span className="text-slate-200/90 font-medium truncate">
+                              Dress: <strong className="text-white">{ev.dress_code}</strong>
+                            </span>
+                          )}
+                        </div>
+                        {hasSeats && (
+                          <div className="h-1.5 w-full rounded-full bg-white/15 overflow-hidden">
+                            <div
+                              className={`h-full rounded-full transition-all ${
+                                slotsLeft === 0
+                                  ? 'bg-rose-400'
+                                  : slotsLeft <= 10
+                                    ? 'bg-amber-400'
+                                    : 'bg-emerald-400'
+                              }`}
+                              style={{ width: `${Math.max(4, soldPct)}%` }}
+                            />
+                          </div>
+                        )}
                       </div>
                     )}
 
                     {!compact && ev.description && (
-                      <p className="text-xs text-slate-600 line-clamp-2">{ev.description}</p>
+                      <p className="text-xs text-slate-100/85 line-clamp-2 leading-relaxed">
+                        {ev.description}
+                      </p>
                     )}
-                  </div>
 
-                  <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2 text-[11px] text-slate-500">
-                    <span className="inline-flex items-center gap-1 truncate">
-                      <Users className="w-3 h-3 text-slate-400 shrink-0" />
-                      By {ev.organizer_name}
-                    </span>
+                    <div className="pt-2 border-t border-white/15 flex items-center justify-between gap-2 text-[11px] text-slate-200/90">
+                      <span className="inline-flex items-center gap-1 truncate">
+                        <Users className="w-3 h-3 text-sky-300 shrink-0" />
+                        By {ev.organizer_name}
+                      </span>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {canDelete && hasSeats && (
-                        <button
-                          type="button"
-                          onClick={() => openTicketModal(ev)}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-fuchsia-50 hover:bg-fuchsia-100 text-fuchsia-800 border border-fuchsia-200 text-[10px] font-bold"
-                        >
-                          <Ticket className="w-3 h-3" />
-                          Log Sold Tickets
-                        </button>
-                      )}
-                      {canDelete && (
-                        <button
-                          type="button"
-                          onClick={() => void handleDelete(ev.id)}
-                          title="Delete event"
-                          className="p-1 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {canDelete && hasSeats && (
+                          <button
+                            type="button"
+                            onClick={() => openTicketModal(ev)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white/18 hover:bg-white/28 text-white border border-white/30 text-[10px] font-bold transition-colors min-h-[28px]"
+                          >
+                            <Ticket className="w-3 h-3" />
+                            Log Sold Tickets
+                          </button>
+                        )}
+                        {canDelete && (
+                          <button
+                            type="button"
+                            onClick={() => void handleDelete(ev.id)}
+                            title="Delete event"
+                            aria-label="Delete event"
+                            className="p-1.5 rounded-xl text-slate-200 hover:text-rose-200 hover:bg-rose-500/25 transition-colors min-h-[28px] min-w-[28px] flex items-center justify-center"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
                 </article>

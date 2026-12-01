@@ -1,9 +1,13 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   BadgeCheck,
   Check,
   CheckCheck,
   Clock,
+  Lock,
+  Megaphone,
+  Plus,
   RefreshCw,
   Search,
   Send,
@@ -13,7 +17,13 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../lib/api.ts';
-import type { ChatMessage, ChatThreadSummary, SearchableUser } from '../shared/types.ts';
+import {
+  ANNOUNCEMENTS_THREAD_ID,
+  type ChatMessage,
+  type ChatThreadSummary,
+  type SearchableUser,
+} from '../shared/types.ts';
+import { EnergyOrb } from './EnergyOrb.tsx';
 import { StoreAvatar } from './StoreIconPicker.tsx';
 
 interface SupportChatModalProps {
@@ -22,6 +32,7 @@ interface SupportChatModalProps {
   token: string | null;
   myUid: string;
   isAdmin: boolean;
+  appMode?: 'consumer' | 'business';
   threads: ChatThreadSummary[];
   activeThreadId: string;
   messages: ChatMessage[];
@@ -44,9 +55,135 @@ function formatMessageTime(iso: string): string {
   });
 }
 
+function formatListTime(iso?: string): string {
+  if (!iso) return '';
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return '';
+  const now = new Date();
+  const sameDay =
+    dt.getFullYear() === now.getFullYear() &&
+    dt.getMonth() === now.getMonth() &&
+    dt.getDate() === now.getDate();
+  if (sameDay) {
+    return dt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  }
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (
+    dt.getFullYear() === yesterday.getFullYear() &&
+    dt.getMonth() === yesterday.getMonth() &&
+    dt.getDate() === yesterday.getDate()
+  ) {
+    return 'Yesterday';
+  }
+  return dt.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
+}
+
 function canonicalPeerThreadId(uidA: string, uidB: string): string {
   return uidA < uidB ? `peer:${uidA}:${uidB}` : `peer:${uidB}:${uidA}`;
 }
+
+function renderStatusTicks(opts: {
+  queued?: boolean;
+  delivered?: string | null;
+  read?: string | null;
+  compact?: boolean;
+}) {
+  const iconCls = opts.compact ? 'w-3.5 h-3.5' : 'w-3.5 h-3.5';
+  if (opts.queued) {
+    return (
+      <span
+        className="inline-flex items-center gap-0.5 text-amber-300"
+        title="Waiting to send"
+        aria-label="Waiting to send"
+      >
+        <Clock className={iconCls} />
+        {!opts.compact && <span>Waiting</span>}
+      </span>
+    );
+  }
+  if (opts.read) {
+    return (
+      <span
+        className="inline-flex items-center gap-0.5 text-[#38BDF8] drop-shadow-[0_0_5px_rgba(56,189,248,0.6)]"
+        title="Read"
+        aria-label="Read"
+      >
+        <CheckCheck className={iconCls} />
+        {!opts.compact && <span>Read</span>}
+      </span>
+    );
+  }
+  if (opts.delivered) {
+    return (
+      <span
+        className="inline-flex items-center gap-0.5 text-slate-300/80"
+        title="Delivered"
+        aria-label="Delivered"
+      >
+        <CheckCheck className={iconCls} />
+        {!opts.compact && <span>Delivered</span>}
+      </span>
+    );
+  }
+  return (
+    <span
+      className="inline-flex items-center gap-0.5 text-slate-300/85"
+      title="Sent"
+      aria-label="Sent"
+    >
+      <Check className={iconCls} />
+      {!opts.compact && <span>Sent</span>}
+    </span>
+  );
+}
+
+const CHAT_THEMES = {
+  consumer: {
+    shellBg: 'linear-gradient(165deg, #060e20 0%, #0d1d3c 52%, #132d5e 100%)',
+    shadow: 'shadow-blue-950/65',
+    auraTop: 'radial-gradient(circle, rgba(56,189,248,0.42) 0%, rgba(37,99,235,0.12) 55%, rgba(15,23,42,0) 75%)',
+    sidebarBg: 'rgba(6, 13, 30, 0.56)',
+    headerBg: 'rgba(255, 255, 255, 0.05)',
+    activeRowBg: 'rgba(59, 130, 246, 0.24)',
+    activeRowBorder: 'rgba(96, 165, 250, 0.55)',
+    unreadPill: 'bg-sky-400 text-slate-950',
+    unreadTime: 'text-sky-300',
+    accentText: 'text-sky-200',
+    accentSub: 'text-blue-200/75',
+    myBubbleBg: 'linear-gradient(135deg, #2563eb 0%, #0284c7 100%)',
+    myBubbleBorder: '1px solid rgba(147, 197, 253, 0.38)',
+    otherBubbleBg: 'rgba(255, 255, 255, 0.11)',
+    otherBubbleBorder: '1px solid rgba(255, 255, 255, 0.16)',
+    composerBg: 'rgba(37, 99, 235, 0.18)',
+    composerBorder: '1px solid rgba(147, 197, 253, 0.34)',
+    sendBtnBg: 'linear-gradient(135deg, #38bdf8 0%, #2563eb 100%)',
+    plusFabBg: 'linear-gradient(135deg, #38bdf8 0%, #2563eb 100%)',
+    badgeLabel: 'Maze Consumer Chat',
+  },
+  business: {
+    shellBg: 'linear-gradient(165deg, #06110d 0%, #0a1f17 52%, #103226 100%)',
+    shadow: 'shadow-emerald-950/70',
+    auraTop: 'radial-gradient(circle, rgba(16,185,129,0.38) 0%, rgba(5,150,105,0.10) 55%, rgba(6,17,13,0) 75%)',
+    sidebarBg: 'rgba(5, 16, 12, 0.58)',
+    headerBg: 'rgba(255, 255, 255, 0.045)',
+    activeRowBg: 'rgba(16, 185, 129, 0.22)',
+    activeRowBorder: 'rgba(52, 211, 153, 0.50)',
+    unreadPill: 'bg-[#25D366] text-slate-950',
+    unreadTime: 'text-emerald-300',
+    accentText: 'text-emerald-200',
+    accentSub: 'text-emerald-200/75',
+    myBubbleBg: 'linear-gradient(135deg, #16a34a 0%, #047857 100%)',
+    myBubbleBorder: '1px solid rgba(110, 231, 183, 0.36)',
+    otherBubbleBg: 'rgba(255, 255, 255, 0.10)',
+    otherBubbleBorder: '1px solid rgba(167, 243, 208, 0.16)',
+    composerBg: 'rgba(16, 185, 129, 0.16)',
+    composerBorder: '1px solid rgba(110, 231, 183, 0.32)',
+    sendBtnBg: 'linear-gradient(135deg, #22c55e 0%, #059669 100%)',
+    plusFabBg: 'linear-gradient(135deg, #25D366 0%, #059669 100%)',
+    badgeLabel: 'Maze Business Chat',
+  },
+} as const;
 
 export const SupportChatModal: React.FC<SupportChatModalProps> = ({
   open,
@@ -54,6 +191,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
   token,
   myUid,
   isAdmin,
+  appMode = 'consumer',
   threads,
   activeThreadId,
   messages,
@@ -67,24 +205,37 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [inboxMode, setInboxMode] = useState<'threads' | 'search'>('threads');
+  const [mobilePane, setMobilePane] = useState<'list' | 'chat'>('list');
+  const [listFilter, setListFilter] = useState('');
   const [userQuery, setUserQuery] = useState('');
   const [foundUsers, setFoundUsers] = useState<SearchableUser[]>([]);
   const [searchingUsers, setSearchingUsers] = useState(false);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const wasOpenRef = useRef(false);
 
+  const theme = CHAT_THEMES[appMode];
   const combined = [...messages, ...queuedMessages];
 
+  // On modal open: if triggered with a specific topic/peer DM, jump straight to chat pane on mobile;
+  // otherwise when multiple chats exist, start on the WhatsApp-style Chats list view on mobile.
   useEffect(() => {
-    if (open && initialTopic && !draft) {
-      setDraft(initialTopic);
+    if (open && !wasOpenRef.current) {
+      if (initialTopic) {
+        setDraft(initialTopic);
+        setMobilePane('chat');
+      } else {
+        setMobilePane(threads.length > 1 ? 'list' : 'chat');
+      }
+      setInboxMode('threads');
     }
-  }, [open, initialTopic, draft]);
+    wasOpenRef.current = open;
+  }, [open, initialTopic, threads.length]);
 
   useEffect(() => {
-    if (open) {
+    if (open && mobilePane === 'chat') {
       bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
-  }, [open, combined.length]);
+  }, [open, mobilePane, combined.length, activeThreadId]);
 
   useEffect(() => {
     if (!open || inboxMode !== 'search' || !token) return;
@@ -109,15 +260,35 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
     };
   }, [open, inboxMode, userQuery, token]);
 
+  const filteredThreads = useMemo(() => {
+    const q = listFilter.trim().toLowerCase();
+    if (!q) return threads;
+    return threads.filter(
+      (t) =>
+        t.username.toLowerCase().includes(q) ||
+        (t.shop_name || '').toLowerCase().includes(q) ||
+        (t.last?.body || '').toLowerCase().includes(q)
+    );
+  }, [threads, listFilter]);
+
   if (!open) return null;
 
+  const isAnnouncements = activeThreadId === ANNOUNCEMENTS_THREAD_ID;
   const isPeerThread = activeThreadId.startsWith('peer:');
   const activeThreadSummary = threads.find(
     (t) => t.thread_id === activeThreadId || t.uid === activeThreadId
   );
+  const isReadOnlyChannel = Boolean(isAnnouncements && !isAdmin);
+
+  const handleOpenThread = (tid: string) => {
+    onSelectThread(tid);
+    setInboxMode('threads');
+    setMobilePane('chat');
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isReadOnlyChannel) return;
     const text = draft.trim();
     if (!text) return;
     setSending(true);
@@ -129,412 +300,577 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
     }
   };
 
+  const headerTitle = isAnnouncements
+    ? 'Maze Announcements'
+    : isPeerThread
+      ? activeThreadSummary?.shop_name || activeThreadSummary?.username || 'Direct Message'
+      : isAdmin
+        ? activeThreadSummary?.username || 'Support & Messages Inbox'
+        : 'Maze Support';
+
+  const headerSubtitle = isAnnouncements
+    ? isAdmin
+      ? 'Broadcast important updates to everyone on Maze'
+      : 'Official platform notices · Admin posts only'
+    : isPeerThread && activeThreadSummary?.shop_name
+      ? `@${activeThreadSummary.username} · Verified Business Chat`
+      : theme.badgeLabel;
+
+  const totalUnread = threads.reduce((acc, t) => acc + (t.unread || 0), 0);
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-md p-2.5 sm:p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/72 backdrop-blur-md p-2 sm:p-4">
       <div
-        className="relative w-full max-w-2xl rounded-[26px] border border-white/15 shadow-2xl shadow-blue-950/60 flex flex-col h-[88vh] max-h-[720px] overflow-hidden text-white"
-        style={{
-          background: 'linear-gradient(180deg, #090d16 0%, #0f172a 55%, #1e3a8a 100%)',
-        }}
+        className={`relative w-full max-w-4xl rounded-[26px] border border-white/15 shadow-2xl ${theme.shadow} flex flex-col md:grid md:grid-cols-[330px_1fr] h-[90vh] max-h-[760px] overflow-hidden text-white`}
+        style={{ background: theme.shellBg }}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Maze Messages"
       >
         {/* Subtle ambient atmospheric highlight */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 w-[420px] h-[220px] rounded-full opacity-35 blur-3xl"
-          style={{
-            background: 'radial-gradient(circle, rgba(59,130,246,0.55) 0%, rgba(29,78,216,0) 70%)',
-          }}
+          className="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 w-[500px] h-[240px] rounded-full opacity-55 blur-3xl"
+          style={{ background: theme.auraTop }}
         />
 
-        {/* Header */}
-        <div className="relative z-10 px-4 sm:px-5 py-3.5 border-b border-white/12 bg-white/[0.04] backdrop-blur-md flex items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
-            <StoreAvatar
-              icon={
-                activeThreadSummary?.icon ||
-                (!isPeerThread && !isAdmin ? 'icon:maze-support' : undefined)
-              }
-              name={
-                isPeerThread
-                  ? activeThreadSummary?.shop_name || activeThreadSummary?.username || 'Member'
-                  : isAdmin
-                    ? activeThreadSummary?.username || 'Messages Inbox'
-                    : 'Maze Support'
-              }
-              size="chat"
-              verified={activeThreadSummary?.role === 'vendor' || (!isPeerThread && !isAdmin)}
-              role={
-                activeThreadSummary?.role ||
-                (!isPeerThread && !isAdmin ? 'admin' : 'consumer')
-              }
-            />
+        {/* LEFT PANE: WhatsApp-style Chats List View */}
+        <aside
+          className={`relative z-10 flex flex-col min-h-0 border-b md:border-b-0 md:border-r border-white/12 ${
+            mobilePane === 'list' ? 'flex-1 md:flex-initial' : 'hidden md:flex'
+          }`}
+          style={{ background: theme.sidebarBg }}
+        >
+          {/* List Header */}
+          <div className="px-4 pt-3.5 pb-2.5 flex items-center justify-between gap-2 border-b border-white/10 shrink-0">
             <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <h3 className="text-sm sm:text-base font-bold text-white truncate">
-                  {isPeerThread
-                    ? activeThreadSummary?.shop_name || activeThreadSummary?.username || 'Direct Message'
-                    : isAdmin
-                      ? activeThreadSummary?.username || 'Support & Messages Inbox'
-                      : 'Maze Support & Notices'}
+              <div className="flex items-center gap-2">
+                <h3 className="text-base sm:text-lg font-extrabold tracking-tight text-white">
+                  Chats
                 </h3>
-                {activeThreadSummary?.role === 'vendor' && (
-                  <BadgeCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+                {totalUnread > 0 && (
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold tabular-nums ${theme.unreadPill}`}
+                  >
+                    {totalUnread}
+                  </span>
                 )}
               </div>
-              <p className="text-[11px] text-blue-200/75 truncate">
-                {isPeerThread && activeThreadSummary?.shop_name
-                  ? `@${activeThreadSummary.username} · Verified Business Chat`
-                  : 'Message Maze Support or search visible community members & stores'}
-              </p>
+              <p className={`text-[11px] ${theme.accentSub} truncate`}>{theme.badgeLabel}</p>
+            </div>
+
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={onRefresh}
+                disabled={loading}
+                aria-label="Refresh chats"
+                className="p-2 rounded-xl text-white/80 hover:text-white hover:bg-white/10 min-h-[38px] min-w-[38px] flex items-center justify-center transition-colors"
+              >
+                <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close chat"
+                className="md:hidden p-2 rounded-xl text-white/80 hover:text-white hover:bg-white/10 min-h-[38px] min-w-[38px] flex items-center justify-center transition-colors"
+              >
+                <X className="w-5 h-5" />
+              </button>
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => setInboxMode((m) => (m === 'search' ? 'threads' : 'search'))}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold min-h-[36px] transition-all ${
-                inboxMode === 'search'
-                  ? 'bg-blue-600 border-blue-400/60 text-white shadow-sm shadow-blue-500/40'
-                  : 'bg-white/[0.08] border-white/15 text-blue-50 hover:bg-white/[0.15]'
-              }`}
-            >
-              <UserPlus className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Find User / Store</span>
-              <span className="sm:hidden">Find</span>
-            </button>
-            <button
-              type="button"
-              onClick={onRefresh}
-              disabled={loading}
-              aria-label="Refresh chat"
-              className="p-2 rounded-xl text-blue-100/80 hover:text-white hover:bg-white/10 min-h-[36px] min-w-[36px] flex items-center justify-center transition-colors"
-            >
-              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close chat"
-              className="p-2 rounded-xl text-blue-100/80 hover:text-white hover:bg-white/10 min-h-[36px] min-w-[36px] flex items-center justify-center transition-colors"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </div>
-        </div>
-
-        {/* Search Visible Users & Stores Panel */}
-        {inboxMode === 'search' && (
-          <div className="relative z-10 p-4 border-b border-white/12 bg-slate-950/60 backdrop-blur-xl space-y-3 shrink-0">
+          {/* Search Pill Bar (WhatsApp-style) */}
+          <div className="px-3 py-2.5 border-b border-white/10 shrink-0">
             <div className="relative">
-              <Search className="w-4 h-4 text-blue-200/70 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <Search className="w-4 h-4 text-white/55 absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
-                value={userQuery}
-                onChange={(e) => setUserQuery(e.target.value)}
-                placeholder="Search visible usernames, shop names, or towns..."
-                className="w-full min-h-[42px] rounded-2xl border border-white/20 bg-white/10 pl-10 pr-3.5 text-sm text-white placeholder:text-blue-200/60 focus:border-blue-400 focus:outline-none"
+                value={listFilter}
+                onChange={(e) => setListFilter(e.target.value)}
+                placeholder="Search chats or announcements..."
+                className="w-full min-h-[40px] rounded-full border border-white/15 bg-white/[0.08] pl-10 pr-3.5 text-xs sm:text-sm text-white placeholder:text-white/50 focus:border-white/40 focus:outline-none"
               />
             </div>
-            <p className="text-[11px] text-blue-200/75">
-              Privacy Opt-In (Kenya DPA 2019): Only members &amp; stores that enabled &ldquo;Visible in Message Search&rdquo; appear here.
-            </p>
-            <div className="max-h-44 overflow-y-auto space-y-1.5 pr-1">
-              {searchingUsers ? (
-                <p className="text-xs text-blue-200/75 py-2">Searching stores and members...</p>
-              ) : foundUsers.length === 0 ? (
-                <p className="text-xs text-blue-200/75 py-2">
-                  No visible users or stores matched your search.
-                </p>
-              ) : (
-                foundUsers.map((u) => (
-                  <button
-                    key={u.uid}
-                    type="button"
-                    onClick={() => {
-                      onSelectThread(canonicalPeerThreadId(myUid, u.uid));
-                      setInboxMode('threads');
-                    }}
-                    className="w-full text-left px-3 py-2.5 rounded-2xl bg-white/[0.08] border border-white/15 hover:bg-white/[0.15] hover:border-blue-400/50 flex items-center justify-between gap-2.5 transition-all"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <StoreAvatar
-                        icon={u.icon}
-                        name={u.shop_name || u.username}
-                        size="sm"
-                        verified={u.role === 'vendor'}
-                        role={u.role}
-                      />
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold text-white truncate flex items-center gap-1.5">
-                          <span>{u.shop_name || u.username}</span>
-                          {u.role === 'vendor' && (
-                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-400/30 text-emerald-200 text-[10px]">
-                              <Store className="w-2.5 h-2.5" />
-                              Store
-                            </span>
-                          )}
-                        </p>
-                        <p className="text-[11px] text-blue-200/75 truncate">
-                          @{u.username}
-                          {u.town ? ` · ${u.town}` : ''}
-                          {u.county ? ` (${u.county})` : ''}
-                        </p>
-                      </div>
-                    </div>
-                    <span className="text-[11px] font-semibold text-blue-300 shrink-0">
-                      Message →
-                    </span>
-                  </button>
-                ))
-              )}
-            </div>
           </div>
-        )}
 
-        {/* Conversations Bar */}
-        <div className="relative z-10 px-4 py-2.5 border-b border-white/10 bg-white/[0.03] flex items-center gap-2 overflow-x-auto shrink-0">
-          {threads.length === 0 ? (
-            <span className="text-xs text-blue-200/80">Maze Support</span>
-          ) : (
-            threads.map((t) => {
-              const id = t.thread_id || t.uid;
-              const selected = id === activeThreadId;
-              const label = t.shop_name || t.username;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => {
-                    onSelectThread(id);
-                    setInboxMode('threads');
-                  }}
-                  className={`inline-flex items-center gap-2 pl-1.5 pr-3 py-1 rounded-2xl text-xs font-semibold whitespace-nowrap shrink-0 transition-all border ${
-                    selected
-                      ? 'bg-blue-600/90 border-blue-300/60 text-white shadow-sm shadow-blue-600/30'
-                      : 'bg-white/[0.07] border-white/12 text-blue-100 hover:bg-white/[0.14]'
-                  }`}
-                >
-                  <StoreAvatar
-                    icon={t.icon}
-                    name={label}
-                    size="xs"
-                    verified={t.role === 'vendor'}
-                    role={t.role || (t.kind === 'support' && !isAdmin ? 'admin' : 'consumer')}
-                  />
-                  <span>{label}</span>
-                  {t.unread > 0 && (
-                    <span
-                      className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums ${
-                        selected ? 'bg-white text-blue-700' : 'bg-rose-500 text-white'
-                      }`}
-                    >
-                      {t.unread}
-                    </span>
-                  )}
-                </button>
-              );
-            })
-          )}
-        </div>
-
-        {/* Messages Feed */}
-        <div className="relative z-10 flex-1 overflow-y-auto p-4 sm:p-5 space-y-3.5">
-          {combined.length === 0 ? (
-            <div className="h-full flex flex-col items-center justify-center text-center px-4 py-8">
-              {/* Pure-CSS Ambient Glowing Blue Energy Orb */}
-              <div className="relative w-32 h-32 mb-6 flex items-center justify-center">
-                <div
-                  aria-hidden="true"
-                  className="maze-orb-pulse absolute inset-0 rounded-full blur-xl opacity-80"
-                  style={{
-                    background:
-                      'radial-gradient(circle, rgba(96,165,250,0.65) 0%, rgba(37,99,235,0.28) 55%, rgba(15,23,42,0) 75%)',
-                  }}
-                />
-                <div
-                  aria-hidden="true"
-                  className="maze-orb-spin relative w-24 h-24 rounded-full border border-blue-300/40 shadow-[0_0_40px_rgba(59,130,246,0.55)]"
-                  style={{
-                    background:
-                      'radial-gradient(circle at 32% 30%, rgba(224,242,254,0.95) 0%, rgba(96,165,250,0.85) 26%, rgba(37,99,235,0.9) 62%, rgba(15,23,42,0.95) 100%)',
-                  }}
-                >
-                  <div
-                    className="absolute inset-2 rounded-full opacity-75"
-                    style={{
-                      background:
-                        'radial-gradient(circle at 68% 72%, rgba(147,197,253,0.45) 0%, rgba(30,58,138,0) 60%)',
-                    }}
-                  />
-                </div>
+          {/* Scrollable Chats List */}
+          <div className="relative flex-1 overflow-y-auto px-2 py-2 space-y-1 pb-24">
+            {filteredThreads.length === 0 ? (
+              <div className="px-3 py-8 text-center text-xs text-white/65">
+                {threads.length === 0
+                  ? 'No conversations yet. Tap + to message a store or member.'
+                  : 'No chats matched your filter.'}
               </div>
-
-              <h4 className="text-xl sm:text-2xl font-bold tracking-tight text-white">
-                How can I help you today?
-              </h4>
-              <p className="text-xs sm:text-sm text-blue-100/75 mt-2 max-w-sm leading-relaxed">
-                Send a message to {activeThreadSummary?.shop_name || activeThreadSummary?.username || 'Maze Support'} below, or tap{' '}
-                <strong className="text-white">Find User / Store</strong> to message verified Kenyan stores directly.
-              </p>
-            </div>
-          ) : (
-            combined.map((msg) => {
-              if (msg.from === 'system') {
-                return (
-                  <div
-                    key={msg.id}
-                    className="mx-auto max-w-md rounded-2xl border border-amber-300/35 bg-amber-500/15 backdrop-blur-md px-4 py-3 text-xs text-amber-50"
-                  >
-                    <div className="flex items-center gap-1.5 font-semibold text-amber-300 mb-1">
-                      <ShieldAlert className="w-3.5 h-3.5" />
-                      Moderation Notice
-                    </div>
-                    <p className="leading-relaxed whitespace-pre-wrap">{msg.body}</p>
-                    <p className="mt-1.5 text-[11px] text-amber-200/75 font-mono">
-                      {formatMessageTime(msg.received || msg.created)}
-                    </p>
-                  </div>
+            ) : (
+              filteredThreads.map((t) => {
+                const id = t.thread_id || t.uid;
+                const selected = id === activeThreadId;
+                const isAnn = t.kind === 'announcement' || id === ANNOUNCEMENTS_THREAD_ID;
+                const isPeer = t.kind === 'peer' || id.startsWith('peer:');
+                const label = isAnn
+                  ? 'Maze Announcements'
+                  : t.shop_name || t.username;
+                const lastSentByMe = Boolean(
+                  t.last &&
+                    (isAnn
+                      ? isAdmin
+                      : isPeer
+                        ? t.last.from === myUid
+                        : isAdmin
+                          ? t.last.from === 'admin'
+                          : t.last.from === 'user')
                 );
-              }
+                const lastPreview = t.last?.body
+                  ? isAnn && t.last.sender_name
+                    ? `~ ${t.last.sender_name}: ${t.last.body}`
+                    : t.last.body
+                  : t.subtitle || (isAnn ? 'Official announcements from Maze Admin' : 'Tap to start chatting');
 
-              const mine = isPeerThread
-                ? msg.from === myUid
-                : isAdmin
-                  ? msg.from === 'admin'
-                  : msg.from === 'user';
-
-              const incomingIcon =
-                msg.sender_icon ||
-                activeThreadSummary?.icon ||
-                (!isPeerThread && !isAdmin ? 'icon:maze-support' : undefined);
-              const incomingRole =
-                msg.sender_role ||
-                activeThreadSummary?.role ||
-                (!isPeerThread && !isAdmin ? 'admin' : 'consumer');
-              const incomingDisplayName =
-                msg.sender_shop_name ||
-                msg.sender_name ||
-                activeThreadSummary?.shop_name ||
-                activeThreadSummary?.username ||
-                'Maze';
-
-              return (
-                <div
-                  key={msg.id}
-                  className={`flex items-end gap-2.5 ${mine ? 'justify-end' : 'justify-start'}`}
-                >
-                  {!mine && (
-                    <StoreAvatar
-                      icon={incomingIcon}
-                      name={incomingDisplayName}
-                      size="sm"
-                      verified={incomingRole === 'vendor' || (!isPeerThread && !isAdmin)}
-                      role={incomingRole}
-                      className="mb-0.5"
-                    />
-                  )}
-                  <div
-                    className={`max-w-[78%] rounded-2xl px-4 py-2.5 text-sm shadow-md ${
-                      mine ? 'text-white rounded-br-sm' : 'text-white rounded-bl-sm'
-                    }`}
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => handleOpenThread(id)}
+                    className="w-full text-left px-3 py-2.5 rounded-2xl flex items-center gap-3 transition-all border"
                     style={
-                      mine
+                      selected
                         ? {
-                            background: 'linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%)',
-                            border: '1px solid rgba(147, 197, 253, 0.35)',
+                            background: theme.activeRowBg,
+                            borderColor: theme.activeRowBorder,
                           }
                         : {
-                            background: 'rgba(255, 255, 255, 0.10)',
-                            backdropFilter: 'blur(14px)',
-                            WebkitBackdropFilter: 'blur(14px)',
-                            border: '1px solid rgba(255, 255, 255, 0.16)',
+                            background: 'transparent',
+                            borderColor: 'transparent',
                           }
                     }
                   >
-                    {!mine && (
-                      <p className="text-[11px] font-bold text-blue-200 mb-0.5 flex items-center gap-1">
-                        <span>{incomingDisplayName}</span>
-                        {incomingRole === 'vendor' && (
-                          <BadgeCheck className="w-3 h-3 text-emerald-400 shrink-0" />
-                        )}
-                      </p>
-                    )}
-                    <p className="whitespace-pre-wrap leading-relaxed text-white">{msg.body}</p>
-                    <div
-                      className={`mt-1 flex items-center justify-end gap-1.5 text-[11px] ${
-                        mine ? 'text-blue-100/90' : 'text-blue-200/75'
-                      }`}
-                    >
-                      <span>{formatMessageTime(msg.created || msg.received)}</span>
-                      {mine && (
-                        <span className="inline-flex items-center gap-0.5">
-                          {msg.queued ? (
-                            <>
-                              <Clock className="w-3 h-3 text-amber-300" />
-                              Queued
-                            </>
-                          ) : msg.read ? (
-                            <>
-                              <CheckCheck className="w-3.5 h-3.5 text-emerald-300" />
-                              Read
-                            </>
-                          ) : msg.delivered ? (
-                            <>
-                              <CheckCheck className="w-3.5 h-3.5 opacity-80" />
-                              Delivered
-                            </>
-                          ) : (
-                            <>
-                              <Check className="w-3 h-3" />
-                              Sent
-                            </>
-                          )}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              );
-            })
-          )}
-          <div ref={bottomRef} />
-        </div>
+                    <StoreAvatar
+                      icon={
+                        isAnn
+                          ? 'icon:maze-announcements'
+                          : t.icon || (t.kind === 'support' && !isAdmin ? 'icon:maze-support' : undefined)
+                      }
+                      name={label}
+                      size="chat"
+                      verified={t.role === 'vendor'}
+                      role={t.role || (t.kind === 'support' && !isAdmin ? 'admin' : 'consumer')}
+                    />
 
-        {/* Luminous Frosted-Glass Bottom Composer Pill */}
-        <form onSubmit={handleSubmit} className="relative z-10 p-3 sm:p-4 shrink-0">
-          <div
-            className="flex items-center gap-2 rounded-full px-3 py-1.5 shadow-lg shadow-blue-950/50"
-            style={{
-              background: 'rgba(59, 130, 246, 0.18)',
-              backdropFilter: 'blur(16px)',
-              WebkitBackdropFilter: 'blur(16px)',
-              border: '1px solid rgba(147, 197, 253, 0.35)',
-              boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.15), 0 8px 24px rgba(15, 23, 42, 0.45)',
-            }}
-          >
-            <input
-              type="text"
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              maxLength={1000}
-              disabled={isAdmin && !activeThreadId}
-              placeholder="Write a message (queues offline automatically)..."
-              className="flex-1 min-h-[42px] bg-transparent px-3 text-sm text-white placeholder:text-blue-100/65 focus:outline-none disabled:opacity-50"
-            />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="text-sm font-bold text-white truncate">{label}</span>
+                          {isAnn && (
+                            <span className="px-1.5 py-0.5 rounded-md bg-cyan-400/20 border border-cyan-300/35 text-cyan-200 text-[9px] font-bold uppercase tracking-wide shrink-0">
+                              Official
+                            </span>
+                          )}
+                        </div>
+                        <span
+                          className={`text-[11px] shrink-0 tabular-nums ${
+                            t.unread > 0 ? `${theme.unreadTime} font-bold` : 'text-white/55'
+                          }`}
+                        >
+                          {formatListTime(t.last?.received || t.last?.created)}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 mt-0.5">
+                        <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                          {lastSentByMe &&
+                            t.last &&
+                            renderStatusTicks({
+                              delivered: t.last.delivered,
+                              read: t.last.read,
+                              compact: true,
+                            })}
+                          <p className="text-xs text-white/70 truncate">{lastPreview}</p>
+                        </div>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          {isAnn && !isAdmin && (
+                            <Lock className="w-3 h-3 text-white/45" aria-label="Read only" />
+                          )}
+                          {t.unread > 0 && (
+                            <span
+                              className={`min-w-[20px] h-5 px-1.5 rounded-full inline-flex items-center justify-center text-[10px] font-extrabold tabular-nums ${theme.unreadPill}`}
+                            >
+                              {t.unread}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+
+          {/* Floating Energy Orb + New Chat (+) Stack (2nd photo layout inspo) */}
+          <div className="pointer-events-none absolute bottom-3.5 right-3.5 z-20 flex flex-col items-center gap-2.5">
             <button
-              type="submit"
-              disabled={sending || !draft.trim() || (isAdmin && !activeThreadId)}
-              className="min-h-[40px] px-4 rounded-full text-white text-xs sm:text-sm font-semibold disabled:opacity-45 inline-flex items-center gap-1.5 shrink-0 transition-all shadow-sm"
-              style={{
-                background: 'linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%)',
+              type="button"
+              onClick={() => {
+                const supportThread = threads.find((t) => t.kind === 'support');
+                handleOpenThread(supportThread?.thread_id || myUid);
               }}
+              title="Open Maze Support & Assistant"
+              aria-label="Open Maze Support"
+              className="pointer-events-auto p-1 rounded-full bg-white/10 border border-white/20 backdrop-blur-md hover:scale-105 transition-transform shadow-lg"
             >
-              <Send className="w-3.5 h-3.5" />
-              Send
+              <EnergyOrb size="sm" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setInboxMode((m) => (m === 'search' ? 'threads' : 'search'));
+                setMobilePane('chat');
+              }}
+              title="Find User or Store"
+              aria-label="Start new chat"
+              className="pointer-events-auto w-12 h-12 rounded-2xl text-slate-950 font-bold flex items-center justify-center shadow-lg hover:scale-105 transition-transform"
+              style={{ background: theme.plusFabBg }}
+            >
+              <Plus className="w-5 h-5 stroke-[2.5]" />
             </button>
           </div>
-        </form>
+        </aside>
+
+        {/* RIGHT PANE: Active Conversation + Directory Search */}
+        <section
+          className={`relative z-10 flex flex-col min-h-0 flex-1 ${
+            mobilePane === 'chat' ? 'flex' : 'hidden md:flex'
+          }`}
+        >
+          {/* Conversation Header */}
+          <div
+            className="px-3.5 sm:px-5 py-3 border-b border-white/12 backdrop-blur-md flex items-center justify-between gap-2.5 shrink-0"
+            style={{ background: theme.headerBg }}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <button
+                type="button"
+                onClick={() => setMobilePane('list')}
+                aria-label="Back to chats list"
+                className="md:hidden p-2 -ml-1 rounded-xl text-white/85 hover:text-white hover:bg-white/10 min-h-[38px] min-w-[38px] flex items-center justify-center"
+              >
+                <ArrowLeft className="w-5 h-5" />
+              </button>
+
+              <StoreAvatar
+                icon={
+                  isAnnouncements
+                    ? 'icon:maze-announcements'
+                    : activeThreadSummary?.icon ||
+                      (!isPeerThread && !isAdmin ? 'icon:maze-support' : undefined)
+                }
+                name={headerTitle}
+                size="chat"
+                verified={activeThreadSummary?.role === 'vendor' || (!isPeerThread && !isAdmin)}
+                role={
+                  activeThreadSummary?.role ||
+                  (isAnnouncements || (!isPeerThread && !isAdmin) ? 'admin' : 'consumer')
+                }
+              />
+
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <h3 className="text-sm sm:text-base font-bold text-white truncate">
+                    {headerTitle}
+                  </h3>
+                  {activeThreadSummary?.role === 'vendor' && (
+                    <BadgeCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+                  )}
+                  {isAnnouncements && (
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-cyan-400/20 border border-cyan-300/35 text-cyan-200 text-[10px] font-bold shrink-0">
+                      <Megaphone className="w-3 h-3" />
+                      All Users
+                    </span>
+                  )}
+                </div>
+                <p className={`text-[11px] ${theme.accentSub} truncate`}>{headerSubtitle}</p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setInboxMode((m) => (m === 'search' ? 'threads' : 'search'))}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold min-h-[36px] transition-all ${
+                  inboxMode === 'search'
+                    ? 'bg-white/22 border-white/45 text-white'
+                    : 'bg-white/[0.08] border-white/15 text-white/90 hover:bg-white/[0.15]'
+                }`}
+              >
+                <UserPlus className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Find User / Store</span>
+                <span className="sm:hidden">Find</span>
+              </button>
+              <button
+                type="button"
+                onClick={onRefresh}
+                disabled={loading}
+                aria-label="Refresh chat"
+                className="hidden md:flex p-2 rounded-xl text-white/80 hover:text-white hover:bg-white/10 min-h-[36px] min-w-[36px] items-center justify-center transition-colors"
+              >
+                <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close chat"
+                className="p-2 rounded-xl text-white/80 hover:text-white hover:bg-white/10 min-h-[36px] min-w-[36px] flex items-center justify-center transition-colors"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+          </div>
+
+          {/* Find Visible Users & Stores Drawer */}
+          {inboxMode === 'search' && (
+            <div className="relative z-10 p-4 border-b border-white/12 bg-slate-950/65 backdrop-blur-xl space-y-3 shrink-0">
+              <div className="relative">
+                <Search className="w-4 h-4 text-white/65 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={userQuery}
+                  onChange={(e) => setUserQuery(e.target.value)}
+                  placeholder="Search visible usernames, shop names, or towns..."
+                  className="w-full min-h-[42px] rounded-2xl border border-white/20 bg-white/10 pl-10 pr-3.5 text-sm text-white placeholder:text-white/55 focus:border-white/50 focus:outline-none"
+                />
+              </div>
+              <p className={`text-[11px] ${theme.accentSub}`}>
+                Privacy Opt-In (Kenya DPA 2019): Only members &amp; stores that enabled &ldquo;Visible in Message Search&rdquo; appear here.
+              </p>
+              <div className="max-h-44 overflow-y-auto space-y-1.5 pr-1">
+                {searchingUsers ? (
+                  <p className="text-xs text-white/70 py-2">Searching stores and members...</p>
+                ) : foundUsers.length === 0 ? (
+                  <p className="text-xs text-white/70 py-2">
+                    No visible users or stores matched your search.
+                  </p>
+                ) : (
+                  foundUsers.map((u) => (
+                    <button
+                      key={u.uid}
+                      type="button"
+                      onClick={() => handleOpenThread(canonicalPeerThreadId(myUid, u.uid))}
+                      className="w-full text-left px-3 py-2.5 rounded-2xl bg-white/[0.08] border border-white/15 hover:bg-white/[0.15] hover:border-white/35 flex items-center justify-between gap-2.5 transition-all"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <StoreAvatar
+                          icon={u.icon}
+                          name={u.shop_name || u.username}
+                          size="sm"
+                          verified={u.role === 'vendor'}
+                          role={u.role}
+                        />
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-white truncate flex items-center gap-1.5">
+                            <span>{u.shop_name || u.username}</span>
+                            {u.role === 'vendor' && (
+                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-400/30 text-emerald-200 text-[10px]">
+                                <Store className="w-2.5 h-2.5" />
+                                Store
+                              </span>
+                            )}
+                          </p>
+                          <p className="text-[11px] text-white/65 truncate">
+                            @{u.username}
+                            {u.town ? ` · ${u.town}` : ''}
+                            {u.county ? ` (${u.county})` : ''}
+                          </p>
+                        </div>
+                      </div>
+                      <span className={`text-[11px] font-semibold ${theme.accentText} shrink-0`}>
+                        Message →
+                      </span>
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Messages Feed */}
+          <div className="relative z-10 flex-1 overflow-y-auto p-4 sm:p-5 space-y-3.5">
+            {combined.length === 0 ? (
+              <div className="h-full flex flex-col items-center justify-center text-center px-4 py-8">
+                {/* 3D Translucent Glowing Energy Sphere centered over current chat background */}
+                <EnergyOrb size="lg" className="mb-5" />
+
+                <h4 className="text-xl sm:text-2xl font-bold tracking-tight text-white">
+                  {isAnnouncements
+                    ? 'Official Maze Announcements'
+                    : 'How can I help you today?'}
+                </h4>
+                <p className="text-xs sm:text-sm text-white/75 mt-2 max-w-sm leading-relaxed">
+                  {isAnnouncements
+                    ? isAdmin
+                      ? 'Broadcast updates, promos, or system alerts below. Every consumer and business user on Maze receives them here.'
+                      : 'Important updates, maintenance alerts, and official news from Maze Admin will appear right here.'
+                    : `Send a message to ${activeThreadSummary?.shop_name || activeThreadSummary?.username || 'Maze Support'} below, or tap Find User / Store to start chatting with multiple stores & members.`}
+                </p>
+              </div>
+            ) : (
+              combined.map((msg) => {
+                if (msg.from === 'system') {
+                  return (
+                    <div
+                      key={msg.id}
+                      className="mx-auto max-w-md rounded-2xl border border-amber-300/35 bg-amber-500/15 backdrop-blur-md px-4 py-3 text-xs text-amber-50"
+                    >
+                      <div className="flex items-center gap-1.5 font-semibold text-amber-300 mb-1">
+                        <ShieldAlert className="w-3.5 h-3.5" />
+                        Moderation Notice
+                      </div>
+                      <p className="leading-relaxed whitespace-pre-wrap">{msg.body}</p>
+                      <p className="mt-1.5 text-[11px] text-amber-200/75 font-mono">
+                        {formatMessageTime(msg.received || msg.created)}
+                      </p>
+                    </div>
+                  );
+                }
+
+                const mine = isAnnouncements
+                  ? isAdmin
+                  : isPeerThread
+                    ? msg.from === myUid
+                    : isAdmin
+                      ? msg.from === 'admin'
+                      : msg.from === 'user';
+
+                const incomingIcon = isAnnouncements
+                  ? 'icon:maze-announcements'
+                  : msg.sender_icon ||
+                    activeThreadSummary?.icon ||
+                    (!isPeerThread && !isAdmin ? 'icon:maze-support' : undefined);
+                const incomingRole = isAnnouncements
+                  ? 'admin'
+                  : msg.sender_role ||
+                    activeThreadSummary?.role ||
+                    (!isPeerThread && !isAdmin ? 'admin' : 'consumer');
+                const incomingDisplayName = isAnnouncements
+                  ? msg.sender_name || 'Maze Admin'
+                  : msg.sender_shop_name ||
+                    msg.sender_name ||
+                    activeThreadSummary?.shop_name ||
+                    activeThreadSummary?.username ||
+                    'Maze';
+
+                return (
+                  <div
+                    key={msg.id}
+                    className={`flex items-end gap-2.5 ${mine ? 'justify-end' : 'justify-start'}`}
+                  >
+                    {!mine && (
+                      <StoreAvatar
+                        icon={incomingIcon}
+                        name={incomingDisplayName}
+                        size="sm"
+                        verified={incomingRole === 'vendor' || isAnnouncements || (!isPeerThread && !isAdmin)}
+                        role={incomingRole}
+                        className="mb-0.5"
+                      />
+                    )}
+                    <div
+                      className={`max-w-[80%] rounded-2xl px-4 py-2.5 text-sm shadow-md ${
+                        mine ? 'text-white rounded-br-sm' : 'text-white rounded-bl-sm'
+                      }`}
+                      style={
+                        mine
+                          ? {
+                              background: theme.myBubbleBg,
+                              border: theme.myBubbleBorder,
+                            }
+                          : {
+                              background: theme.otherBubbleBg,
+                              backdropFilter: 'blur(14px)',
+                              WebkitBackdropFilter: 'blur(14px)',
+                              border: theme.otherBubbleBorder,
+                            }
+                      }
+                    >
+                      {!mine && (
+                        <p className={`text-[11px] font-bold ${theme.accentText} mb-0.5 flex items-center gap-1`}>
+                          <span>{incomingDisplayName}</span>
+                          {incomingRole === 'vendor' && (
+                            <BadgeCheck className="w-3 h-3 text-emerald-400 shrink-0" />
+                          )}
+                          {isAnnouncements && (
+                            <span className="px-1.5 py-0.2 rounded bg-cyan-400/20 text-cyan-200 text-[9px] font-bold">
+                              ADMIN
+                            </span>
+                          )}
+                        </p>
+                      )}
+                      <p className="whitespace-pre-wrap leading-relaxed text-white">{msg.body}</p>
+                      <div className="mt-1 flex items-center justify-end gap-1.5 text-[11px] text-white/75">
+                        <span>{formatMessageTime(msg.created || msg.received)}</span>
+                        {mine &&
+                          renderStatusTicks({
+                            queued: msg.queued,
+                            delivered: msg.delivered,
+                            read: msg.read,
+                          })}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+            <div ref={bottomRef} />
+          </div>
+
+          {/* Composer OR Admin-Only Notice for Announcements */}
+          {isReadOnlyChannel ? (
+            <div className="relative z-10 p-3.5 sm:p-4 border-t border-white/12 bg-slate-950/35 backdrop-blur-md shrink-0">
+              <div className="flex items-center justify-center gap-2 rounded-full border border-white/18 bg-white/[0.07] px-4 py-2.5 text-xs text-white/80">
+                <Lock className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+                <span>Only Maze Admin can send messages in this announcements channel.</span>
+              </div>
+            </div>
+          ) : (
+            <form onSubmit={handleSubmit} className="relative z-10 p-3 sm:p-4 shrink-0">
+              <div
+                className="flex items-center gap-2 rounded-full px-3 py-1.5 shadow-lg shadow-slate-950/50"
+                style={{
+                  background: theme.composerBg,
+                  backdropFilter: 'blur(16px)',
+                  WebkitBackdropFilter: 'blur(16px)',
+                  border: theme.composerBorder,
+                  boxShadow:
+                    'inset 0 1px 0 rgba(255, 255, 255, 0.15), 0 8px 24px rgba(15, 23, 42, 0.45)',
+                }}
+              >
+                <input
+                  type="text"
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  maxLength={1000}
+                  disabled={isAdmin && !activeThreadId}
+                  placeholder={
+                    isAnnouncements
+                      ? 'Broadcast an official Maze announcement to all users...'
+                      : 'Write a message (queues offline automatically)...'
+                  }
+                  className="flex-1 min-h-[42px] bg-transparent px-3 text-sm text-white placeholder:text-white/60 focus:outline-none disabled:opacity-50"
+                />
+                <button
+                  type="submit"
+                  disabled={sending || !draft.trim() || (isAdmin && !activeThreadId)}
+                  className="min-h-[40px] px-4 rounded-full text-white text-xs sm:text-sm font-semibold disabled:opacity-45 inline-flex items-center gap-1.5 shrink-0 transition-all shadow-sm"
+                  style={{ background: theme.sendBtnBg }}
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  {isAnnouncements ? 'Broadcast' : 'Send'}
+                </button>
+              </div>
+            </form>
+          )}
+        </section>
       </div>
     </div>
   );

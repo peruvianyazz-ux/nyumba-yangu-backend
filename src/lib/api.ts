@@ -746,7 +746,8 @@ export const api = {
       uid: string;
       thread_id: string;
       username: string;
-      kind?: 'support' | 'peer';
+      kind?: 'support' | 'peer' | 'announcement';
+      readonly?: boolean;
       role?: 'consumer' | 'vendor' | 'admin';
       shop_name?: string;
       icon?: string;

@@ -30,31 +30,32 @@ import {
   stripStaticProducts,
   withStaticProducts,
 } from '../src/shared/syncCore.ts';
-import type {
-  ActiveSessionInfo,
-  AdminAccountSummary,
-  ChatMessage,
-  ChatThreadSummary,
-  HouseholdData,
-  LocalEvent,
-  MarketPriceEntry,
-  MpesaPaymentRecord,
-  Policies,
-  PosConnectorStatus,
-  PosSyncEvent,
-  SalePaymentMethod,
-  SearchableUser,
-  SponsoredAd,
-  SponsoredAdStatus,
-  SyncChange,
-  TransportDispatchRecord,
-  VendorExpenseMode,
-  VendorListing,
-  VendorProfile,
-  VendorRestockPurchase,
-  VendorSale,
-  VendorSku,
-  VendorStaffMember,
+import {
+  ANNOUNCEMENTS_THREAD_ID,
+  type ActiveSessionInfo,
+  type AdminAccountSummary,
+  type ChatMessage,
+  type ChatThreadSummary,
+  type HouseholdData,
+  type LocalEvent,
+  type MarketPriceEntry,
+  type MpesaPaymentRecord,
+  type Policies,
+  type PosConnectorStatus,
+  type PosSyncEvent,
+  type SalePaymentMethod,
+  type SearchableUser,
+  type SponsoredAd,
+  type SponsoredAdStatus,
+  type SyncChange,
+  type TransportDispatchRecord,
+  type VendorExpenseMode,
+  type VendorListing,
+  type VendorProfile,
+  type VendorRestockPurchase,
+  type VendorSale,
+  type VendorSku,
+  type VendorStaffMember,
 } from '../src/shared/types.ts';
 
 interface D1PreparedStatement {
@@ -1440,7 +1441,8 @@ function makePeerThreadId(uidA: string, uidB: string): string {
   return uidA < uidB ? `peer:${uidA}:${uidB}` : `peer:${uidB}:${uidA}`;
 }
 
-function isIncomingMsg(kind: 'support' | 'peer', side: string, m: ChatMessage): boolean {
+function isIncomingMsg(kind: 'support' | 'peer' | 'announcement', side: string, m: ChatMessage): boolean {
+  if (kind === 'announcement') return side !== 'admin' && m.from === 'admin';
   if (kind === 'peer') return m.from !== side && m.from !== 'system';
   return side === 'admin' ? m.from === 'user' || m.from === 'system' : m.from === 'admin';
 }
@@ -1450,13 +1452,22 @@ async function resolveTargetThread(
   user: DbUserRow,
   threadArg?: string | null
 ): Promise<{
-  kind: 'support' | 'peer';
+  kind: 'support' | 'peer' | 'announcement';
   threadId: string;
   peerName: string;
   otherUid: string | null;
   side: string;
 }> {
   const cleanArg = String(threadArg || '').trim();
+  if (cleanArg === ANNOUNCEMENTS_THREAD_ID) {
+    return {
+      kind: 'announcement',
+      threadId: ANNOUNCEMENTS_THREAD_ID,
+      peerName: 'Maze Announcements',
+      otherUid: null,
+      side: user.admin ? 'admin' : user.uid,
+    };
+  }
   if (cleanArg.startsWith('peer:')) {
     const parts = cleanArg.split(':');
     if (parts.length !== 3) throw new EdgeApiError(400, 'Invalid peer conversation');
@@ -4670,6 +4681,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       if (pathname === '/api/messages/send' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
         const target = await resolveTargetThread(env.DB, user, typeof body.thread === 'string' ? body.thread : null);
+        if (target.kind === 'announcement' && !user.admin) {
+          return json({ error: 'Only Maze Admin can post announcements' }, 403);
+        }
         const items = body.messages;
         if (!Array.isArray(items) || items.length === 0 || items.length > MAX_MSG_BATCH) {
           return json({ error: `Send between 1 and ${MAX_MSG_BATCH} messages at a time` }, 400);
@@ -4689,7 +4703,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           clean.push({
             id: rec.id,
             thread_id: target.threadId,
-            from: target.side,
+            from: target.kind === 'announcement' ? 'admin' : target.side,
             sender_name: user.username,
             ...(senderProf?.icon ? { sender_icon: senderProf.icon } : {}),
             sender_role: senderRole,
@@ -4715,7 +4729,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           const participants =
             target.kind === 'peer' && target.otherUid
               ? [user.uid, target.otherUid].sort()
-              : [target.threadId];
+              : target.kind === 'announcement'
+                ? ['*']
+                : [target.threadId];
           await env.DB.prepare(
             'INSERT OR REPLACE INTO chat_threads (thread_id, kind, participants, messages, updated) VALUES (?, ?, ?, ?, ?)'
           )
@@ -4730,6 +4746,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           if (target.kind === 'peer' && target.otherUid) {
             await kvBump(env.DB, `msgmark:${user.uid}`);
             await kvBump(env.DB, `msgmark:${target.otherUid}`);
+          } else if (target.kind === 'announcement') {
+            await kvBump(env.DB, `msgmark:${user.uid}`);
+            await kvBump(env.DB, 'msgmark:announcements');
+            await kvBump(env.DB, 'msgmark:global');
           } else {
             await kvBump(env.DB, `msgmark:${target.threadId}`);
             await kvBump(env.DB, 'msgmark:global');
@@ -4757,7 +4777,11 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           const participants =
             row?.participants ||
             JSON.stringify(
-              target.kind === 'peer' && target.otherUid ? [user.uid, target.otherUid].sort() : [target.threadId]
+              target.kind === 'peer' && target.otherUid
+                ? [user.uid, target.otherUid].sort()
+                : target.kind === 'announcement'
+                  ? ['*']
+                  : [target.threadId]
             );
           await env.DB.prepare(
             'INSERT OR REPLACE INTO chat_threads (thread_id, kind, participants, messages, updated) VALUES (?, ?, ?, ?, ?)'
@@ -4779,6 +4803,11 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               icon: prof?.icon || undefined,
             };
           }
+        } else if (target.kind === 'announcement') {
+          otherMeta = {
+            role: 'admin',
+            icon: 'icon:maze-announcements',
+          };
         }
         const myProf = parseVendorProfile(user.vendor_profile);
         const enrichedMessages = messages.map((m) => {
@@ -4798,6 +4827,14 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               sender_shop_name: otherMeta.shop_name || m.sender_shop_name,
             };
           }
+          if (target.kind === 'announcement') {
+            return {
+              ...m,
+              sender_icon: m.sender_icon || 'icon:maze-announcements',
+              sender_role: 'admin' as const,
+              sender_name: m.sender_name || 'Maze Admin',
+            };
+          }
           return m;
         });
         return json({
@@ -4805,6 +4842,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           thread_id: target.threadId,
           username: target.peerName,
           kind: target.kind,
+          readonly: target.kind === 'announcement' ? !user.admin : false,
           ...otherMeta,
           messages: enrichedMessages,
         });
@@ -4818,6 +4856,33 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           .first<{ messages: string; participants: string }>();
         const messages: ChatMessage[] = row ? JSON.parse(row.messages) : [];
         const stamp = nowUtcIso();
+        if (target.kind === 'announcement') {
+          const prevCursor = (await kvGet(env.DB, `announce_read:${user.uid}`)) || '';
+          let count = 0;
+          let changed = false;
+          for (const m of messages) {
+            const msgStamp = m.received || m.created;
+            if (!user.admin && (!prevCursor || msgStamp > prevCursor)) {
+              count += 1;
+            }
+            if (!user.admin && !m.read) {
+              m.delivered = m.delivered || stamp;
+              m.read = stamp;
+              changed = true;
+            }
+          }
+          if (changed && row) {
+            await env.DB.prepare(
+              'INSERT OR REPLACE INTO chat_threads (thread_id, kind, participants, messages, updated) VALUES (?, ?, ?, ?, ?)'
+            )
+              .bind(target.threadId, target.kind, row.participants, JSON.stringify(messages), stamp)
+              .run();
+          }
+          await kvSet(env.DB, `announce_read:${user.uid}`, stamp, 86_400 * 365);
+          await kvBump(env.DB, `msgmark:${user.uid}`);
+          return json({ read: count });
+        }
+
         let count = 0;
         for (const m of messages) {
           if (isIncomingMsg(target.kind, target.side, m) && !m.read) {
@@ -4845,12 +4910,47 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const usersByUid = new Map(usersRows.results.map((u) => [u.uid, u]));
         const threadRows = await env.DB.prepare('SELECT * FROM chat_threads').all<{
           thread_id: string;
-          kind: 'support' | 'peer';
+          kind: 'support' | 'peer' | 'announcement';
           participants: string;
           messages: string;
         }>();
         const threadsById = new Map(threadRows.results.map((t) => [t.thread_id, t]));
         const threads: ChatThreadSummary[] = [];
+
+        const toLastSummary = (last: ChatMessage | null): ChatThreadSummary['last'] =>
+          last
+            ? {
+                id: last.id,
+                from: last.from,
+                sender_name: last.sender_name,
+                body: last.body,
+                created: last.created,
+                received: last.received,
+                delivered: last.delivered,
+                read: last.read,
+              }
+            : null;
+
+        // Global Maze Announcements group chat (visible to all, admin-only write)
+        const annRow = threadsById.get(ANNOUNCEMENTS_THREAD_ID);
+        const annMsgs: ChatMessage[] = annRow ? JSON.parse(annRow.messages) : [];
+        const annLast = annMsgs.length ? annMsgs[annMsgs.length - 1] : null;
+        const annCursor = (await kvGet(env.DB, `announce_read:${user.uid}`)) || '';
+        const annUnread = user.admin
+          ? 0
+          : annMsgs.filter((m) => !annCursor || (m.received || m.created) > annCursor).length;
+        threads.push({
+          uid: ANNOUNCEMENTS_THREAD_ID,
+          thread_id: ANNOUNCEMENTS_THREAD_ID,
+          username: 'Maze Announcements',
+          kind: 'announcement',
+          role: 'admin',
+          subtitle: 'Official alerts & platform updates · Admin only',
+          readonly: !user.admin,
+          icon: 'icon:maze-announcements',
+          unread: annUnread,
+          last: toLastSummary(annLast),
+        });
 
         if (user.admin) {
           for (const u of usersRows.results) {
@@ -4869,9 +4969,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               shop_name: uProf?.shop_name || undefined,
               icon: uProf?.icon || undefined,
               unread,
-              last: last
-                ? { id: last.id, from: last.from, body: last.body, created: last.created, received: last.received }
-                : null,
+              last: toLastSummary(last),
             });
           }
         } else {
@@ -4884,11 +4982,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             username: 'Maze Support',
             kind: 'support',
             role: 'admin',
+            subtitle: 'Direct help & account support',
             icon: 'icon:maze-support',
             unread: supMsgs.filter((m) => isIncomingMsg('support', 'user', m) && !m.read).length,
-            last: supLast
-              ? { id: supLast.id, from: supLast.from, body: supLast.body, created: supLast.created, received: supLast.received }
-              : null,
+            last: toLastSummary(supLast),
           });
         }
 
@@ -4911,13 +5008,13 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             shop_name: otherProf?.shop_name || undefined,
             icon: otherProf?.icon || undefined,
             unread,
-            last: last
-              ? { id: last.id, from: last.from, body: last.body, created: last.created, received: last.received }
-              : null,
+            last: toLastSummary(last),
           });
         }
 
         threads.sort((a, b) => {
+          if (a.kind === 'announcement' && b.kind !== 'announcement') return -1;
+          if (b.kind === 'announcement' && a.kind !== 'announcement') return 1;
           if (a.last && b.last) return (b.last.received || '').localeCompare(a.last.received || '');
           if (a.last && !b.last) return -1;
           if (!a.last && b.last) return 1;
@@ -4929,11 +5026,12 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       if (pathname === '/api/messages/mark' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
         const uMark = (await kvGet(env.DB, `msgmark:${user.uid}`)) || '0';
+        const aMark = (await kvGet(env.DB, 'msgmark:announcements')) || '0';
         if (user.admin) {
           const gMark = (await kvGet(env.DB, 'msgmark:global')) || '0';
-          return json({ mark: `${gMark}:${uMark}` });
+          return json({ mark: `${gMark}:${uMark}:${aMark}` });
         }
-        return json({ mark: uMark });
+        return json({ mark: `${uMark}:${aMark}` });
       }
 
       // ---------- Strict Admin Directory & Moderation ----------

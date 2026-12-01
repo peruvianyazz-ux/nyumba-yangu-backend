@@ -62,13 +62,14 @@ import {
   stripStaticProducts,
   withStaticProducts,
 } from './shared/syncCore.ts';
-import type {
-  ChatMessage,
-  HouseholdData,
-  LocalEvent,
-  Policies,
-  SessionInfo,
-  SyncConflict,
+import {
+  ANNOUNCEMENTS_THREAD_ID,
+  type ChatMessage,
+  type HouseholdData,
+  type LocalEvent,
+  type Policies,
+  type SessionInfo,
+  type SyncConflict,
 } from './shared/types.ts';
 
 type MainTab = 'calendar' | 'purchases' | 'planner' | 'summary' | 'prices' | 'more';
@@ -533,7 +534,7 @@ export default function App() {
     if (!s || !navigator.onLine) return;
     try {
       const res = await api.getChatMark(s.token);
-      if (!res.mark || res.mark === '0' || res.mark === '0:0') {
+      if (!res.mark || res.mark === '0' || res.mark === '0:0' || res.mark === '0:0:0') {
         setHasUnreadChat(false);
         return;
       }
@@ -750,12 +751,17 @@ export default function App() {
       const s = sessionRef.current;
       if (!s) return;
       const targetTid = activeThreadId || s.uid;
+      if (targetTid === ANNOUNCEMENTS_THREAD_ID && !s.admin) {
+        notify('Only Maze Admin can post announcements');
+        return;
+      }
       const isPeer = targetTid.startsWith('peer:');
+      const isAnnouncement = targetTid === ANNOUNCEMENTS_THREAD_ID;
 
       const msg: ChatMessage = {
         id: makeId(),
         thread_id: targetTid,
-        from: isPeer ? s.uid : s.admin && targetTid !== s.uid ? 'admin' : 'user',
+        from: isAnnouncement ? 'admin' : isPeer ? s.uid : s.admin && targetTid !== s.uid ? 'admin' : 'user',
         sender_name: s.username,
         sender_icon: s.vendor_profile?.icon,
         sender_role: s.admin ? 'admin' : s.role,
@@ -781,7 +787,7 @@ export default function App() {
         await refreshChat(targetTid);
       }
     },
-    [activeThreadId, refreshChat, updateCache]
+    [activeThreadId, notify, refreshChat, updateCache]
   );
 
   const pendingCount = useMemo(
@@ -1461,6 +1467,7 @@ export default function App() {
         token={session.token}
         myUid={session.uid}
         isAdmin={session.admin}
+        appMode={portal === 'vendor' ? 'business' : 'consumer'}
         threads={cache.chatThreads}
         activeThreadId={currentThreadId}
         messages={cache.chatMessages[currentThreadId] || []}

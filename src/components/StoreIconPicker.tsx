@@ -18,6 +18,7 @@ import {
   Headphones,
   Home,
   Laptop,
+  Megaphone,
   PaintRoller,
   PawPrint,
   Pizza,
@@ -342,6 +343,7 @@ export const StoreAvatar: React.FC<StoreAvatarProps> = ({
 
   const isCustomWebp = Boolean(icon && icon.startsWith('data:image/webp;base64,') && !imgFailed);
   const preset = icon ? PRESET_MAP.get(icon) : undefined;
+  const isAnnouncements = icon === 'icon:maze-announcements';
   const isSupport = icon === 'icon:maze-support' || role === 'admin';
 
   return (
@@ -360,6 +362,12 @@ export const StoreAvatar: React.FC<StoreAvatarProps> = ({
           aria-label={preset.label}
         >
           {preset.renderIcon(dims.icon)}
+        </div>
+      ) : isAnnouncements ? (
+        <div
+          className={`${dims.box} bg-gradient-to-br from-cyan-400 via-blue-600 to-violet-600 text-white flex items-center justify-center shadow-sm border border-cyan-200/40`}
+        >
+          <Megaphone className={dims.icon} />
         </div>
       ) : isSupport ? (
         <div

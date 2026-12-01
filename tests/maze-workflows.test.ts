@@ -1,14 +1,18 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
 import {
   ConflictError,
   HouseholdStore,
+  USERS_KEY,
+  encodePayload,
   fingerprint,
   type KvClient,
   type StoredUserRecord,
 } from '../server/storage.ts';
 import { BUSINESS_VERTICALS } from '../src/shared/businessVerticals.ts';
-import type { VendorListing } from '../src/shared/types.ts';
+import { ANNOUNCEMENTS_THREAD_ID, type VendorListing } from '../src/shared/types.ts';
 
 class MemoryKvClient implements KvClient {
   isRemote = false;
@@ -250,4 +254,84 @@ test('Transport operator listings filter accurately by SACCO name and route corr
   assert.equal(matchBySacco('mololine')[0].custom_fields?.est_duration, '2h 45m');
   assert.equal(matchBySacco('kisumu').length, 1);
   assert.equal(matchBySacco('kisumu')[0].shop_name, 'ENA Coach');
+});
+
+test('Maze Announcements group chat is visible to all users, admin-only write, and tracks read receipts', async () => {
+  const kv = new MemoryKvClient();
+  const store = new HouseholdStore(kv);
+
+  const adminUser = makeTestUser({ uid: 'adm_01', username: 'maze_admin', admin: true, role: 'admin' });
+  const consumerUser = makeTestUser({ uid: 'con_01', username: 'wanjiku', admin: false, role: 'consumer' });
+  const vendorUser = makeTestUser({ uid: 'ven_01', username: 'naivas_westlands', admin: false, role: 'vendor' });
+
+  await kv.saveIfUnchanged(
+    USERS_KEY,
+    fingerprint(null),
+    encodePayload({ users: [adminUser, consumerUser, vendorUser] }, false)
+  );
+
+  // Non-admin cannot post in group:announcements
+  await assert.rejects(
+    () =>
+      store.sendMessages(
+        consumerUser,
+        ANNOUNCEMENTS_THREAD_ID,
+        [{ id: 'msg_consumer_1', body: 'Trying to hijack', created: new Date().toISOString() }]
+      ),
+    (err: unknown) => (err as { status?: number })?.status === 403
+  );
+
+  await assert.rejects(
+    () =>
+      store.sendMessages(
+        vendorUser,
+        ANNOUNCEMENTS_THREAD_ID,
+        [{ id: 'msg_vendor_1', body: 'Vendor trying to post', created: new Date().toISOString() }]
+      ),
+    (err: unknown) => (err as { status?: number })?.status === 403
+  );
+
+  // Admin broadcasts announcement
+  await store.sendMessages(adminUser, ANNOUNCEMENTS_THREAD_ID, [
+    { id: 'msg_ann_0001', body: 'Welcome to Maze 2026!', created: new Date().toISOString() },
+  ]);
+
+  // Every user sees the pinned Maze Announcements thread with unread = 1
+  const conThreads = await store.listChatThreads(consumerUser);
+  const conAnn = conThreads.find((t) => t.thread_id === ANNOUNCEMENTS_THREAD_ID);
+  assert.ok(conAnn);
+  assert.equal(conAnn.kind, 'announcement');
+  assert.equal(conAnn.readonly, true);
+  assert.equal(conAnn.unread, 1);
+
+  const venThreads = await store.listChatThreads(vendorUser);
+  const venAnn = venThreads.find((t) => t.thread_id === ANNOUNCEMENTS_THREAD_ID);
+  assert.ok(venAnn);
+  assert.equal(venAnn.unread, 1);
+
+  // Consumer fetches & marks read -> unread clears only for consumer, delivered+read propagate
+  const fetched = await store.getThreadMessages(consumerUser, ANNOUNCEMENTS_THREAD_ID);
+  assert.equal(fetched.readonly, true);
+  assert.equal(fetched.messages.length, 1);
+  assert.ok(fetched.messages[0].delivered);
+
+  await store.markThreadRead(consumerUser, ANNOUNCEMENTS_THREAD_ID);
+  const conThreadsAfter = await store.listChatThreads(consumerUser);
+  assert.equal(conThreadsAfter.find((t) => t.thread_id === ANNOUNCEMENTS_THREAD_ID)?.unread, 0);
+  // Vendor still has 1 unread independently
+  const venThreadsAfter = await store.listChatThreads(vendorUser);
+  assert.equal(venThreadsAfter.find((t) => t.thread_id === ANNOUNCEMENTS_THREAD_ID)?.unread, 1);
+
+  // Admin list sees delivered + read flags populated on last summary
+  const admThreads = await store.listChatThreads(adminUser);
+  const admAnn = admThreads.find((t) => t.thread_id === ANNOUNCEMENTS_THREAD_ID);
+  assert.ok(admAnn?.last?.delivered);
+  assert.ok(admAnn?.last?.read);
+});
+
+test('Compressed event backdrop WebP exists and stays lightweight', () => {
+  const backdropPath = path.join(process.cwd(), 'public', 'assets', 'event-backdrop.webp');
+  assert.equal(fs.existsSync(backdropPath), true);
+  const stat = fs.statSync(backdropPath);
+  assert.ok(stat.size > 0 && stat.size < 100_000, `Unexpected size: ${stat.size}`);
 });

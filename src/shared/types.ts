@@ -427,21 +427,28 @@ export interface ChatMessage {
   queued?: boolean;
 }
 
+export const ANNOUNCEMENTS_THREAD_ID = 'group:announcements';
+
 export interface ChatThreadSummary {
   uid: string;
   thread_id: string;
   username: string;
-  kind?: 'support' | 'peer';
+  kind?: 'support' | 'peer' | 'announcement';
   role?: 'consumer' | 'vendor' | 'admin';
   shop_name?: string;
+  subtitle?: string;
+  readonly?: boolean;
   icon?: string;
   unread: number;
   last: {
     id: string;
     from: string;
+    sender_name?: string;
     body: string;
     created: string;
     received: string;
+    delivered?: string | null;
+    read?: string | null;
   } | null;
 }
 

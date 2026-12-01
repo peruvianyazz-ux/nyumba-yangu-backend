@@ -118,6 +118,32 @@
   animation: mazeOrbSpin 18s linear infinite;
 }
 
+@keyframes mazeOrbCounter {
+  0% {
+    transform: rotate(360deg);
+  }
+  100% {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes mazeOrbDrift {
+  0%, 100% {
+    transform: rotate(-10deg) scale(1);
+  }
+  50% {
+    transform: rotate(12deg) scale(1.03);
+  }
+}
+
+.maze-orb-counter {
+  animation: mazeOrbCounter 24s linear infinite;
+}
+
+.maze-orb-drift {
+  animation: mazeOrbDrift 11s ease-in-out infinite;
+}
+
 .warm-bento-canvas {
   background: linear-gradient(135deg, #fef3c7 0%, #f8fafc 45%, #e0f2fe 100%);
   color: #0f172a;
