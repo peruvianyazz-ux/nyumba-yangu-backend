@@ -10,7 +10,15 @@ import {
   Smartphone,
   Store,
 } from 'lucide-react';
+import type { ConfirmationResult } from 'firebase/auth';
 import { ApiHttpError, api } from '../lib/api.ts';
+import {
+  confirmPhoneOtp,
+  signInWithGooglePopup,
+  startPhoneSignIn,
+  syncFirebaseUserDoc,
+  type FirebaseSignInResult,
+} from '../lib/firebase.ts';
 import {
   createClientVaultBundle,
   unwrapDekWithPassword,
@@ -23,9 +31,9 @@ import {
   COMPANY_ADDRESS,
   COMPANY_NAME,
   COPYRIGHT_NOTICE,
-  defaultPolicies,
   isBuiltinReleasePortalUrl,
   resolveLiveDownloadUrl,
+  defaultPolicies,
   SUPPORT_EMAIL,
   SUPPORT_PHONE,
 } from '../shared/syncCore.ts';
@@ -36,7 +44,14 @@ import { StoreIconPicker } from './StoreIconPicker.tsx';
 import authBgBusiness from '../assets/images/auth_bg_business.webp';
 import authBgConsumer from '../assets/images/auth_bg_consumer.webp';
 
-type AuthMode = 'login' | 'signup' | 'verify' | 'set_email' | 'forgot_start' | 'forgot_confirm';
+type AuthMode =
+  | 'login'
+  | 'signup'
+  | 'verify'
+  | 'set_email'
+  | 'forgot_start'
+  | 'forgot_confirm'
+  | 'firebase_vendor_setup';
 
 interface AuthScreenProps {
   portal?: 'consumer' | 'vendor';
@@ -87,7 +102,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [contactInfo, setContactInfo] = useState('');
   const [vendorIcon, setVendorIcon] = useState<string | undefined>('icon:mart-bag');
 
-  // Zero-Knowledge E2EE in-memory registration & recovery state (never persisted to storage)
+  // Optional Zero-Knowledge E2EE & recovery state (disabled by default; opt-in)
+  const [enableE2EE, setEnableE2EE] = useState(false);
   const [pendingVaultDek, setPendingVaultDek] = useState<Uint8Array | null>(null);
   const [pendingRecoveryKey, setPendingRecoveryKey] = useState('');
   const [showRecoveryModal, setShowRecoveryModal] = useState(false);
@@ -102,6 +118,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     vaultSalt: string | null;
     wrappedDekRecovery: string | null;
   } | null>(null);
+
+  // Firebase Google Sign-In & Phone SMS OTP state
+  const [phoneAuthOpen, setPhoneAuthOpen] = useState(false);
+  const [phoneInput, setPhoneInput] = useState('');
+  const [otpCode, setOtpCode] = useState('');
+  const [otpConfirmation, setOtpConfirmation] = useState<ConfirmationResult | null>(null);
+  const [pendingFirebaseAuth, setPendingFirebaseAuth] = useState<FirebaseSignInResult | null>(null);
 
   useEffect(() => {
     setAccountRole(isBusiness ? 'vendor' : 'consumer');
@@ -148,21 +171,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         onAuthenticated(session, remember, dek);
         return;
       }
-      // Legacy pre-E2EE account upgrade: generate 256-bit vaultDEK + 128-bit Recovery Key once
-      const bundle = await createClientVaultBundle(password);
-      const initRes = await api.initVaultEnvelope(session.token, {
-        vault_salt: bundle.vaultSalt,
-        wrapped_dek_pw: bundle.wrappedDekPw,
-        wrapped_dek_recovery: bundle.wrappedDekRecovery,
-        vault_ciphertext: '',
-      });
-      const upgradedSession: SessionInfo = {
-        ...session,
-        vault_envelope: initRes.vault_envelope,
-      };
-      setPendingRecoveryKey(bundle.recoveryKey);
-      setPendingAuthAfterRecovery({ session: upgradedSession, remember, dek: bundle.vaultDek });
-      setShowRecoveryModal(true);
+      // Standard cloud sync account (encryption is optional in Account Settings)
+      onAuthenticated(session, remember, null);
     } catch (err) {
       if (err instanceof ApiHttpError) {
         if (err.code === 'unverified') {
@@ -217,7 +227,24 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
     setLoading(true);
     try {
-      const bundle = await createClientVaultBundle(password);
+      let bundle: Awaited<ReturnType<typeof createClientVaultBundle>> | null = null;
+      let vaultPayload: {
+        vault_salt: string;
+        wrapped_dek_pw: string;
+        wrapped_dek_recovery: string;
+        vault_ciphertext?: string;
+      } | null = null;
+
+      if (enableE2EE) {
+        bundle = await createClientVaultBundle(password);
+        vaultPayload = {
+          vault_salt: bundle.vaultSalt,
+          wrapped_dek_pw: bundle.wrappedDekPw,
+          wrapped_dek_recovery: bundle.wrappedDekRecovery,
+          vault_ciphertext: '',
+        };
+      }
+
       const res = await api.signup(
         username.trim(),
         email.trim(),
@@ -225,17 +252,18 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         true,
         accountRole,
         vendorProfile,
-        {
-          vault_salt: bundle.vaultSalt,
-          wrapped_dek_pw: bundle.wrappedDekPw,
-          wrapped_dek_recovery: bundle.wrappedDekRecovery,
-          vault_ciphertext: '',
-        }
+        vaultPayload
       );
-      setPendingVaultDek(bundle.vaultDek);
-      setPendingRecoveryKey(bundle.recoveryKey);
-      setPendingAuthAfterRecovery(null);
-      setShowRecoveryModal(true);
+      if (bundle) {
+        setPendingVaultDek(bundle.vaultDek);
+        setPendingRecoveryKey(bundle.recoveryKey);
+        setPendingAuthAfterRecovery(null);
+        setShowRecoveryModal(true);
+      } else {
+        setPendingVaultDek(null);
+        setPendingRecoveryKey('');
+        setPendingAuthAfterRecovery(null);
+      }
       setMaskedEmail(res.email);
       setCode('');
       setMode('verify');
@@ -289,24 +317,165 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           password,
           session.vault_envelope.vault_salt
         );
-      } else if (!dek) {
-        const bundle = await createClientVaultBundle(password);
-        const initRes = await api.initVaultEnvelope(session.token, {
-          vault_salt: bundle.vaultSalt,
-          wrapped_dek_pw: bundle.wrappedDekPw,
-          wrapped_dek_recovery: bundle.wrappedDekRecovery,
-          vault_ciphertext: '',
-        });
-        session.vault_envelope = initRes.vault_envelope;
-        setPendingRecoveryKey(bundle.recoveryKey);
-        setPendingAuthAfterRecovery({ session, remember, dek: bundle.vaultDek });
-        setShowRecoveryModal(true);
-        return;
       }
       setPendingVaultDek(null);
-      onAuthenticated(session, remember, dek);
+      onAuthenticated(session, remember, dek || null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Verification failed');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const finishFirebaseExchange = async (
+    fbRes: FirebaseSignInResult,
+    vendorProfileOverride?: VendorProfile | null
+  ) => {
+    const desiredRole: 'consumer' | 'vendor' =
+      mode === 'signup' ? accountRole : isBusiness ? 'vendor' : 'consumer';
+    let vendorPayload = vendorProfileOverride || null;
+    if (!vendorPayload && desiredRole === 'vendor' && county && town.trim() && exactLocation.trim()) {
+      vendorPayload = {
+        shop_name: shopName.trim() || fbRes.displayName || 'My Shop',
+        county,
+        town: town.trim(),
+        exact_location: exactLocation.trim(),
+        contact_info: contactInfo.trim() || fbRes.phoneNumber || fbRes.email || undefined,
+        icon: vendorIcon || undefined,
+      };
+    }
+
+    const session = await api.signInWithFirebase({
+      id_token: fbRes.idToken,
+      remember,
+      role: desiredRole,
+      accepted_terms: true,
+      vendor_profile: vendorPayload,
+    });
+
+    syncFirebaseUserDoc({
+      uid: fbRes.uid,
+      username: session.username,
+      role: session.role,
+      email: fbRes.email || session.email,
+      phoneNumber: fbRes.phoneNumber || session.phone_number,
+      authProvider: fbRes.provider,
+      msgVisible: session.msg_visible,
+    }).catch((err) => console.warn('Firestore profile sync skipped:', err));
+
+    setPendingFirebaseAuth(null);
+    setOtpConfirmation(null);
+    setOtpCode('');
+    onAuthenticated(session, remember, null);
+  };
+
+  const handleGoogleAuth = async () => {
+    clearFeedback();
+    if (mode === 'signup' && !acceptedTerms) {
+      setError('Please accept the Terms of Service and Privacy Policy first');
+      return;
+    }
+    setLoading(true);
+    try {
+      const fbRes = await signInWithGooglePopup();
+      try {
+        await finishFirebaseExchange(fbRes);
+      } catch (err) {
+        if (err instanceof ApiHttpError && err.code === 'vendor_profile_required') {
+          setPendingFirebaseAuth(fbRes);
+          setMode('firebase_vendor_setup');
+          setInfo('Complete your shop location below to finish creating your Maze® Business account.');
+          return;
+        }
+        throw err;
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Google sign-in could not be completed');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSendPhoneOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    clearFeedback();
+    if (mode === 'signup' && !acceptedTerms) {
+      setError('Please accept the Terms of Service and Privacy Policy first');
+      return;
+    }
+    if (!phoneInput.trim()) {
+      setError('Enter your phone number (e.g. 0712345678 or +254712345678)');
+      return;
+    }
+    setLoading(true);
+    try {
+      const confirmation = await startPhoneSignIn(phoneInput, 'maze-phone-recaptcha');
+      setOtpConfirmation(confirmation);
+      setOtpCode('');
+      setInfo('6-digit SMS code sent to your phone.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not send SMS verification code');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleVerifyPhoneOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    clearFeedback();
+    if (!otpConfirmation) {
+      setError('Request an SMS verification code first');
+      return;
+    }
+    setLoading(true);
+    try {
+      const fbRes = await confirmPhoneOtp(otpConfirmation, otpCode);
+      try {
+        await finishFirebaseExchange(fbRes);
+      } catch (err) {
+        if (err instanceof ApiHttpError && err.code === 'vendor_profile_required') {
+          setPendingFirebaseAuth(fbRes);
+          setMode('firebase_vendor_setup');
+          setInfo('Complete your shop location below to finish creating your Maze® Business account.');
+          return;
+        }
+        throw err;
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Phone SMS verification failed');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleCompleteFirebaseVendor = async (e: React.FormEvent) => {
+    e.preventDefault();
+    clearFeedback();
+    if (!pendingFirebaseAuth) {
+      setMode('login');
+      return;
+    }
+    if (!county || !town.trim() || !exactLocation.trim()) {
+      setError('Select County, Town, and Exact Shop/Pick-up Location');
+      return;
+    }
+    setLoading(true);
+    try {
+      const vendorProfile: VendorProfile = {
+        shop_name: shopName.trim() || pendingFirebaseAuth.displayName || 'My Shop',
+        county,
+        town: town.trim(),
+        exact_location: exactLocation.trim(),
+        contact_info:
+          contactInfo.trim() ||
+          pendingFirebaseAuth.phoneNumber ||
+          pendingFirebaseAuth.email ||
+          undefined,
+        icon: vendorIcon || undefined,
+      };
+      await finishFirebaseExchange(pendingFirebaseAuth, vendorProfile);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not finish business registration');
     } finally {
       setLoading(false);
     }
@@ -430,7 +599,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       setRecoveryKeyInput('');
       setResetEnvelope(null);
       setMode('login');
-      setInfo('Password updated & encrypted vault key re-wrapped. Sign in with your new password.');
+      setInfo(
+        newWrappedDekPw
+          ? 'Password updated & encrypted vault key re-wrapped. Sign in with your new password.'
+          : 'Password updated. Sign in with your new password.'
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not reset password');
     } finally {
@@ -546,17 +719,20 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               {mode === 'set_email' && 'Add your email address'}
               {mode === 'forgot_start' && 'Reset your password'}
               {mode === 'forgot_confirm' && 'Enter reset code & new password'}
+              {mode === 'firebase_vendor_setup' && 'Complete shop location'}
             </h2>
             <p className="text-xs sm:text-sm text-white/80 mt-1 leading-relaxed">
               {mode === 'login' &&
-                `Enter your credentials to access your ${isBusiness ? 'vendor POS & catalog' : 'household & market'} workspace.`}
-              {mode === 'signup' && 'We will email a 6-digit verification code to confirm your address.'}
+                `Enter your credentials or use Google / Phone to access your ${isBusiness ? 'vendor POS & catalog' : 'household & market'} workspace.`}
+              {mode === 'signup' && 'We will email a 6-digit verification code or connect with Google / Phone.'}
               {mode === 'verify' &&
                 `Enter the 6-digit code sent to ${maskedEmail || 'your email'}. Valid for 15 minutes.`}
               {mode === 'set_email' && 'Verify an email address once to protect account recovery.'}
               {mode === 'forgot_start' &&
                 'Enter your username or verified email to receive a 6-digit reset code.'}
               {mode === 'forgot_confirm' && `Enter the 6-digit code sent to ${maskedEmail || 'your email'}.`}
+              {mode === 'firebase_vendor_setup' &&
+                'Vendors appear on the public marketplace once County, Town & Exact Location are added.'}
             </p>
           </div>
 
@@ -642,6 +818,121 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               >
                 {loading ? 'Signing in...' : 'Sign in'}
               </button>
+
+              <div className="relative py-1 flex items-center gap-2 text-[11px] text-white/60">
+                <div className="flex-1 h-px bg-white/20" />
+                <span>or continue with</span>
+                <div className="flex-1 h-px bg-white/20" />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={handleGoogleAuth}
+                  className="min-h-[42px] rounded-xl border border-white/25 bg-white/95 hover:bg-white text-slate-900 text-xs font-bold flex items-center justify-center gap-2 shadow-xs transition-all cursor-pointer disabled:opacity-60"
+                >
+                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      fill="#4285F4"
+                      d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                    />
+                    <path
+                      fill="#34A853"
+                      d="M12 24c3.3 0 6.08-1.09 8.1-2.96l-3.88-3.05c-1.09.74-2.5 1.18-4.22 1.18-3.24 0-5.99-2.18-6.97-5.12H1.03v3.14C3.04 21.18 7.21 24 12 24Z"
+                    />
+                    <path
+                      fill="#FBBC05"
+                      d="M5.03 14.05c-.25-.74-.39-1.53-.39-2.35s.14-1.61.39-2.35V6.21H1.03A11.98 11.98 0 0 0 0 11.7c0 1.94.46 3.77 1.03 5.49l4-3.14Z"
+                    />
+                    <path
+                      fill="#EA4335"
+                      d="M12 4.75c1.79 0 3.4.62 4.67 1.83l3.5-3.5C18.07 1.19 15.3 0 12 0 7.21 0 3.04 2.82 1.03 6.21l4 3.14c.98-2.94 3.73-5.12 6.97-5.12Z"
+                    />
+                  </svg>
+                  Google
+                </button>
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => {
+                    clearFeedback();
+                    setPhoneAuthOpen((v) => !v);
+                  }}
+                  className={`min-h-[42px] rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer disabled:opacity-60 ${
+                    phoneAuthOpen
+                      ? 'border-lime-300/80 bg-white/25 text-white'
+                      : 'border-white/25 bg-white/15 hover:bg-white/25 text-white'
+                  }`}
+                >
+                  <Smartphone className="w-4 h-4" />
+                  Phone SMS
+                </button>
+              </div>
+
+              {phoneAuthOpen && (
+                <div className="rounded-2xl border border-white/25 bg-slate-950/45 p-3.5 space-y-2.5">
+                  {!otpConfirmation ? (
+                    <>
+                      <label className="block text-xs font-semibold text-white/90">
+                        Kenyan or International Phone Number
+                      </label>
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <input
+                          type="tel"
+                          value={phoneInput}
+                          onChange={(e) => setPhoneInput(e.target.value)}
+                          placeholder="0712345678 or +254712345678"
+                          className={`${glassInput} flex-1`}
+                        />
+                        <button
+                          type="button"
+                          disabled={loading}
+                          onClick={(e) => void handleSendPhoneOtp(e)}
+                          className="min-h-[44px] px-4 rounded-xl bg-lime-400 hover:bg-lime-300 text-slate-950 text-xs font-bold shrink-0 cursor-pointer disabled:opacity-60"
+                        >
+                          Send Code
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <label className="block text-xs font-semibold text-white/90">
+                        Enter 6-digit SMS Code
+                      </label>
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={6}
+                          value={otpCode}
+                          onChange={(e) => setOtpCode(e.target.value.replace(/\D+/g, '').slice(0, 6))}
+                          placeholder="000000"
+                          className={`${glassInput} flex-1 text-center font-mono tracking-widest`}
+                        />
+                        <button
+                          type="button"
+                          disabled={loading}
+                          onClick={(e) => void handleVerifyPhoneOtp(e)}
+                          className="min-h-[44px] px-4 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-xs font-bold shrink-0 cursor-pointer disabled:opacity-60"
+                        >
+                          Verify SMS
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOtpConfirmation(null);
+                          setOtpCode('');
+                        }}
+                        className="text-[11px] text-white/75 hover:text-white underline"
+                      >
+                        Change phone number
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
 
               <div className="pt-1 text-center">
                 <button
@@ -850,6 +1141,21 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 </div>
               </div>
 
+              <label className="flex items-start gap-2.5 text-xs text-white/90 cursor-pointer rounded-xl border border-white/15 bg-white/10 p-2.5">
+                <input
+                  type="checkbox"
+                  checked={enableE2EE}
+                  onChange={(e) => setEnableE2EE(e.target.checked)}
+                  className={`mt-0.5 h-4 w-4 rounded border-white/40 bg-white/15 ${accentCheckbox}`}
+                />
+                <span>
+                  <strong className="text-white">Enable optional End-to-End Encryption</strong>{' '}
+                  <span className="text-white/75">
+                    (Zero-knowledge client vault with a 26-character Recovery Key; you can turn this on or off anytime in Account Settings.)
+                  </span>
+                </span>
+              </label>
+
               <label className="flex items-start gap-2.5 text-xs text-white/85 cursor-pointer">
                 <input
                   type="checkbox"
@@ -890,6 +1196,73 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               >
                 {loading ? 'Sending code...' : 'Create account & send code'}
               </button>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={handleGoogleAuth}
+                  className="min-h-[40px] rounded-xl border border-white/25 bg-white/95 hover:bg-white text-slate-900 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                >
+                  Sign up with Google
+                </button>
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => {
+                    clearFeedback();
+                    setPhoneAuthOpen((v) => !v);
+                  }}
+                  className="min-h-[40px] rounded-xl border border-white/25 bg-white/15 hover:bg-white/25 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  <Smartphone className="w-3.5 h-3.5" />
+                  Sign up with Phone
+                </button>
+              </div>
+
+              {phoneAuthOpen && (
+                <div className="rounded-2xl border border-white/25 bg-slate-950/45 p-3.5 space-y-2.5">
+                  {!otpConfirmation ? (
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="tel"
+                        value={phoneInput}
+                        onChange={(e) => setPhoneInput(e.target.value)}
+                        placeholder="0712345678 or +254712345678"
+                        className={`${glassInput} flex-1`}
+                      />
+                      <button
+                        type="button"
+                        disabled={loading}
+                        onClick={(e) => void handleSendPhoneOtp(e)}
+                        className="min-h-[44px] px-4 rounded-xl bg-lime-400 hover:bg-lime-300 text-slate-950 text-xs font-bold shrink-0 cursor-pointer disabled:opacity-60"
+                      >
+                        Send SMS
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={6}
+                        value={otpCode}
+                        onChange={(e) => setOtpCode(e.target.value.replace(/\D+/g, '').slice(0, 6))}
+                        placeholder="6-digit SMS code"
+                        className={`${glassInput} flex-1 text-center font-mono tracking-widest`}
+                      />
+                      <button
+                        type="button"
+                        disabled={loading}
+                        onClick={(e) => void handleVerifyPhoneOtp(e)}
+                        className="min-h-[44px] px-4 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-xs font-bold shrink-0 cursor-pointer disabled:opacity-60"
+                      >
+                        Verify SMS
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div className="pt-1 text-center">
                 <button
@@ -1054,18 +1427,20 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 </div>
               )}
 
-              <div>
-                <label className="block text-xs font-semibold text-white/90 mb-1.5">
-                  Recovery Key (required to keep encrypted vault data)
-                </label>
-                <input
-                  type="text"
-                  value={recoveryKeyInput}
-                  onChange={(e) => setRecoveryKeyInput(e.target.value.toUpperCase())}
-                  className={`${glassInput} font-mono text-xs tracking-wider`}
-                  placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XX"
-                />
-              </div>
+              {Boolean(resetEnvelope?.wrappedDekRecovery) && (
+                <div>
+                  <label className="block text-xs font-semibold text-white/90 mb-1.5">
+                    Recovery Key (required for encrypted vault accounts)
+                  </label>
+                  <input
+                    type="text"
+                    value={recoveryKeyInput}
+                    onChange={(e) => setRecoveryKeyInput(e.target.value.toUpperCase())}
+                    className={`${glassInput} font-mono text-xs tracking-wider`}
+                    placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XX"
+                  />
+                </div>
+              )}
 
               <div>
                 <label className="block text-xs font-semibold text-white/90 mb-1.5">
@@ -1097,7 +1472,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 style={primaryGradient}
                 className={primaryBtn}
               >
-                {loading ? 'Re-wrapping & resetting password...' : 'Reset password & keep encrypted vault'}
+                {loading
+                  ? 'Updating password...'
+                  : resetEnvelope?.wrappedDekRecovery
+                    ? 'Re-wrap & reset password'
+                    : 'Verify code & reset password'}
               </button>
               <div className="flex items-center justify-between pt-1">
                 <button
@@ -1121,6 +1500,120 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               </div>
             </form>
           )}
+
+          {mode === 'firebase_vendor_setup' && (
+            <form onSubmit={handleCompleteFirebaseVendor} className="space-y-4">
+              <div className="rounded-2xl border border-white/25 bg-slate-950/35 p-3.5 space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-xs font-medium text-white/85 mb-1">
+                      Shop / Business Name
+                    </label>
+                    <input
+                      type="text"
+                      value={shopName}
+                      onChange={(e) => setShopName(e.target.value)}
+                      placeholder={pendingFirebaseAuth?.displayName || 'Your Shop Name'}
+                      className="w-full min-h-[40px] rounded-xl border border-white/25 bg-white/15 px-3 text-xs text-white placeholder:text-white/55"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-white/85 mb-1">
+                      Contact Phone / Email
+                    </label>
+                    <input
+                      type="text"
+                      value={contactInfo}
+                      onChange={(e) => setContactInfo(e.target.value)}
+                      placeholder="+254 7..."
+                      className="w-full min-h-[40px] rounded-xl border border-white/25 bg-white/15 px-3 text-xs text-white placeholder:text-white/55"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-white/85 mb-1">
+                      County (47 Kenyan Counties) *
+                    </label>
+                    <select
+                      value={county}
+                      onChange={(e) => {
+                        const c = e.target.value;
+                        setCounty(c);
+                        const list = townsForCounty(c);
+                        if (list.length > 0) setTown(list[0]);
+                      }}
+                      className={glassSelect}
+                    >
+                      {KENYA_COUNTIES.map((c) => (
+                        <option key={c.code} value={c.name}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-white/85 mb-1">
+                      Town / Centre *
+                    </label>
+                    <input
+                      list="fb-kenya-towns"
+                      value={town}
+                      onChange={(e) => setTown(e.target.value)}
+                      className="w-full min-h-[40px] rounded-xl border border-white/25 bg-white/15 px-3 text-xs text-white placeholder:text-white/55"
+                    />
+                    <datalist id="fb-kenya-towns">
+                      {(filteredTowns.length ? filteredTowns.map((t) => t.town) : suggestedTowns).map(
+                        (t) => (
+                          <option key={t} value={t} />
+                        )
+                      )}
+                    </datalist>
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-white/85 mb-1">
+                    Exact Street / Building / Estate Location *
+                  </label>
+                  <input
+                    type="text"
+                    value={exactLocation}
+                    onChange={(e) => setExactLocation(e.target.value)}
+                    placeholder="e.g. Kimathi Street, Stall 14, Ground Floor"
+                    className="w-full min-h-[40px] rounded-xl border border-white/25 bg-white/15 px-3 text-xs text-white placeholder:text-white/55"
+                  />
+                </div>
+                <div className="bg-white/95 rounded-xl text-slate-900 overflow-hidden">
+                  <StoreIconPicker
+                    value={vendorIcon}
+                    shopName={shopName || pendingFirebaseAuth?.displayName || 'Your Store'}
+                    onChange={setVendorIcon}
+                    compact
+                  />
+                </div>
+              </div>
+              <button
+                type="submit"
+                disabled={loading}
+                style={primaryGradient}
+                className={primaryBtn}
+              >
+                {loading ? 'Completing setup...' : 'Finish Maze® Business setup'}
+              </button>
+              <div className="text-center">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPendingFirebaseAuth(null);
+                    setMode('login');
+                  }}
+                  className="text-xs font-medium text-white/80 hover:text-white hover:underline"
+                >
+                  Cancel &amp; return to sign in
+                </button>
+              </div>
+            </form>
+          )}
+
+          <div id="maze-phone-recaptcha" className="hidden" />
 
           {/* Kenya Data Protection Act, 2019 Notice & Legal Links */}
           <div className="mt-6 pt-4 border-t border-white/20 space-y-2.5">

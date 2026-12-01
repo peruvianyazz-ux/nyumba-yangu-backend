@@ -26,6 +26,7 @@ import {
   putCachedDecryptedFile,
 } from '../lib/crypto.ts';
 import { downloadTextPdf } from '../lib/pdfGenerator.ts';
+import { RecoveryKeyModal } from './RecoveryKeyModal.tsx';
 import {
   APP_VERSION,
   COMPANY_ADDRESS,
@@ -60,7 +61,9 @@ interface AccountAndHelpModalProps {
   onRenameUsername: (newName: string) => Promise<void>;
   onToggleMessageVisibility: (visible: boolean) => Promise<void>;
   onChangePassword: (currentPass: string, newPass: string) => Promise<void>;
-  onDeleteAccount: (password: string) => Promise<void>;
+  onDeleteAccount: (
+    auth: string | { password?: string; confirm?: string; firebase_id_token?: string }
+  ) => Promise<void>;
   onSignOut: () => Promise<void>;
   onSavePolicies: (next: Partial<Policies>) => Promise<void>;
   onOpenDownloads?: () => void;
@@ -68,6 +71,8 @@ interface AccountAndHelpModalProps {
   vaultDek?: Uint8Array | null;
   vaultVersion?: number;
   onRequestUnlockVault?: () => void;
+  onEnableEncryption?: (passphrase: string) => Promise<string>;
+  onDisableEncryption?: (auth: { password?: string; confirm?: string }) => Promise<void>;
 }
 
 export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
@@ -93,6 +98,8 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
   vaultDek = null,
   vaultVersion = 1,
   onRequestUnlockVault,
+  onEnableEncryption,
+  onDisableEncryption,
 }) => {
   const [tab, setTab] = useState<'account' | 'help' | 'admin'>(initialTab);
   const [newUsername, setNewUsername] = useState(session.username);
@@ -137,6 +144,15 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
     fromCache: boolean;
   } | null>(null);
 
+  const [showEnableE2eeForm, setShowEnableE2eeForm] = useState(false);
+  const [e2eePassphrase, setE2eePassphrase] = useState('');
+  const [showDisableE2eeForm, setShowDisableE2eeForm] = useState(false);
+  const [disableAuthInput, setDisableAuthInput] = useState('');
+  const [generatedRecoveryKey, setGeneratedRecoveryKey] = useState('');
+
+  const hasLocalPassword = session.has_local_password !== false;
+  const hasVault = Boolean(session.vault_envelope);
+
   useEffect(() => {
     if (open) {
       setTab(initialTab);
@@ -145,6 +161,10 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
       setFeedback(null);
       setShowDeleteConfirm(false);
       setDeletePass('');
+      setShowEnableE2eeForm(false);
+      setE2eePassphrase('');
+      setShowDisableE2eeForm(false);
+      setDisableAuthInput('');
     }
   }, [open, initialTab, session.username, policies]);
 
@@ -377,12 +397,84 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
     }
   };
 
+  const handleEnableE2EE = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onEnableEncryption) return;
+    setFeedback(null);
+    if (e2eePassphrase.length < 8) {
+      setFeedback({ type: 'err', text: 'Enter a password of at least 8 characters to wrap your encrypted vault.' });
+      return;
+    }
+    setBusy(true);
+    try {
+      const recoveryKey = await onEnableEncryption(e2eePassphrase);
+      setE2eePassphrase('');
+      setShowEnableE2eeForm(false);
+      setGeneratedRecoveryKey(recoveryKey);
+      setFeedback({
+        type: 'ok',
+        text: 'End-to-End Encryption enabled. Save your 26-character Recovery Key safely.',
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Could not enable End-to-End Encryption',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDisableE2EE = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onDisableEncryption) return;
+    setFeedback(null);
+    if (!vaultDek) {
+      onRequestUnlockVault?.();
+      setFeedback({ type: 'err', text: 'Unlock your vault first so your records can sync to Standard Cloud Sync safely.' });
+      return;
+    }
+    if (hasLocalPassword && !disableAuthInput) {
+      setFeedback({ type: 'err', text: 'Enter your current password to switch back to Standard Cloud Sync.' });
+      return;
+    }
+    if (!hasLocalPassword && disableAuthInput.trim().toUpperCase() !== 'DISABLE') {
+      setFeedback({ type: 'err', text: 'Type DISABLE to confirm switching to Standard Cloud Sync.' });
+      return;
+    }
+    setBusy(true);
+    try {
+      await onDisableEncryption(
+        hasLocalPassword ? { password: disableAuthInput } : { confirm: disableAuthInput.trim().toUpperCase() }
+      );
+      setDisableAuthInput('');
+      setShowDisableE2eeForm(false);
+      setFeedback({
+        type: 'ok',
+        text: 'Decrypted records synced to Standard Cloud Sync and encrypted vault disabled.',
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Could not disable encryption',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleDeleteAccount = async (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback(null);
+    if (!hasLocalPassword && deletePass.trim().toUpperCase() !== 'DELETE') {
+      setFeedback({ type: 'err', text: 'Type DELETE to permanently remove your account.' });
+      return;
+    }
     setBusy(true);
     try {
-      await onDeleteAccount(deletePass);
+      await onDeleteAccount(
+        hasLocalPassword ? { password: deletePass } : { confirm: deletePass.trim().toUpperCase() }
+      );
     } catch (err) {
       setFeedback({
         type: 'err',
@@ -737,32 +829,144 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                 )}
               </div>
 
-              {/* Zero-Knowledge Encrypted Vault & Binary R2 Attachments */}
+              {/* Optional Zero-Knowledge Encrypted Vault & Binary R2 Attachments */}
               <div className="p-4 rounded-xl border border-slate-200 space-y-3 bg-slate-50/60">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h4 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                       <Lock className="w-4 h-4 text-[#1F5FCF]" />
-                      Zero-Knowledge Encrypted Vault (XChaCha20-Poly1305)
+                      Encryption &amp; Sync Mode ({hasVault ? 'Zero-Knowledge E2EE' : 'Standard Cloud Sync'})
                     </h4>
                     <p className="text-xs text-slate-600 mt-0.5">
-                      {vaultDek
-                        ? `Unlocked in memory · Vault v${vaultVersion} · Client-side WebP compression + HKDF per-file keys`
-                        : session.vault_envelope
-                          ? 'Vault locked on this page reload — unlock with your password to decrypt & attach files.'
-                          : 'Legacy vault awaiting first unlock.'}
+                      {!hasVault
+                        ? 'Standard Cloud Sync is active (automatic multi-device access without a Recovery Key). Enable optional E2EE anytime below.'
+                        : vaultDek
+                          ? `Unlocked in memory · Vault v${vaultVersion} · Client-side WebP compression + HKDF per-file keys`
+                          : 'Vault locked on this page reload — unlock with your password to decrypt or switch modes.'}
                     </p>
                   </div>
-                  {!vaultDek && onRequestUnlockVault && (
-                    <button
-                      type="button"
-                      onClick={onRequestUnlockVault}
-                      className="px-3.5 py-2 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] min-h-[38px]"
-                    >
-                      Unlock Vault
-                    </button>
-                  )}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {!hasVault && onEnableEncryption && !showEnableE2eeForm && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFeedback(null);
+                          setShowEnableE2eeForm(true);
+                        }}
+                        className="px-3.5 py-2 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] min-h-[38px]"
+                      >
+                        Enable End-to-End Encryption
+                      </button>
+                    )}
+                    {hasVault && !vaultDek && onRequestUnlockVault && (
+                      <button
+                        type="button"
+                        onClick={onRequestUnlockVault}
+                        className="px-3.5 py-2 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] min-h-[38px]"
+                      >
+                        Unlock Vault
+                      </button>
+                    )}
+                    {hasVault && onDisableEncryption && !showDisableE2eeForm && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFeedback(null);
+                          if (!vaultDek) {
+                            onRequestUnlockVault?.();
+                            setFeedback({
+                              type: 'err',
+                              text: 'Unlock your vault first so your records migrate safely to Standard Cloud Sync.',
+                            });
+                            return;
+                          }
+                          setShowDisableE2eeForm(true);
+                        }}
+                        className="px-3 py-2 rounded-xl border border-amber-300 bg-amber-50 text-amber-900 text-xs font-semibold hover:bg-amber-100 min-h-[38px]"
+                      >
+                        Disable Encryption (Standard Cloud Sync)
+                      </button>
+                    )}
+                  </div>
                 </div>
+
+                {!hasVault && showEnableE2eeForm && onEnableEncryption && (
+                  <form
+                    onSubmit={handleEnableE2EE}
+                    className="rounded-xl border border-blue-200 bg-white p-3.5 space-y-2.5"
+                  >
+                    <p className="text-xs text-slate-700 leading-relaxed">
+                      {hasLocalPassword
+                        ? 'Enter your current account password to seal your household ledger into a zero-knowledge encrypted vault and generate a 26-character Recovery Key.'
+                        : 'Set a local login & vault password (minimum 8 characters) to wrap your encrypted vault and generate your Recovery Key.'}
+                    </p>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="password"
+                        value={e2eePassphrase}
+                        onChange={(e) => setE2eePassphrase(e.target.value)}
+                        placeholder={
+                          hasLocalPassword
+                            ? 'Confirm your account password'
+                            : 'Create password (min 8 chars)'
+                        }
+                        className="flex-1 min-h-[40px] rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                      />
+                      <button
+                        type="submit"
+                        disabled={busy || e2eePassphrase.length < 8}
+                        className="px-4 py-2 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] disabled:opacity-50 min-h-[40px]"
+                      >
+                        {busy ? 'Encrypting...' : 'Activate Encrypted Vault'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowEnableE2eeForm(false)}
+                        className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 min-h-[40px]"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {hasVault && showDisableE2eeForm && onDisableEncryption && (
+                  <form
+                    onSubmit={handleDisableE2EE}
+                    className="rounded-xl border border-amber-300 bg-amber-50/70 p-3.5 space-y-2.5"
+                  >
+                    <p className="text-xs text-amber-950 leading-relaxed">
+                      We will sync your decrypted household records to Standard Cloud Sync first so zero data is lost, then remove your encrypted vault envelope.
+                    </p>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        type={hasLocalPassword ? 'password' : 'text'}
+                        value={disableAuthInput}
+                        onChange={(e) => setDisableAuthInput(e.target.value)}
+                        placeholder={
+                          hasLocalPassword
+                            ? 'Confirm your password'
+                            : 'Type DISABLE to confirm'
+                        }
+                        className="flex-1 min-h-[40px] rounded-xl border border-amber-300 bg-white px-3 py-2 text-sm"
+                      />
+                      <button
+                        type="submit"
+                        disabled={busy || !disableAuthInput}
+                        className="px-4 py-2 rounded-xl bg-amber-600 text-white text-xs font-semibold hover:bg-amber-700 disabled:opacity-50 min-h-[40px]"
+                      >
+                        {busy ? 'Migrating...' : 'Sync & Disable Encryption'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowDisableE2eeForm(false)}
+                        className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 min-h-[40px]"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                )}
 
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200">
                   <div className="text-xs text-slate-600 flex items-center gap-1.5">
@@ -771,7 +975,11 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                       Private Encrypted Attachments ({encryptedFiles.length}) · Max 2 MB WebP
                     </span>
                   </div>
-                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer min-h-[36px]">
+                  <label
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50 min-h-[36px] ${
+                      fileBusy || !vaultDek ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
+                    }`}
+                  >
                     <Upload className="w-3.5 h-3.5 text-[#1F5FCF]" />
                     <span>{fileBusy ? 'Encrypting...' : 'Encrypt & Upload File'}</span>
                     <input
@@ -860,23 +1068,32 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                 )}
               </div>
 
-              {/* Change Password */}
+              {/* Change Password or Set Local Password */}
               <form
                 onSubmit={handlePasswordChange}
                 className="p-4 rounded-xl border border-slate-200 space-y-3"
               >
-                <h4 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                  <KeyRound className="w-4 h-4 text-[#1F5FCF]" />
-                  Change Password
-                </h4>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                  <input
-                    type="password"
-                    value={currPass}
-                    onChange={(e) => setCurrPass(e.target.value)}
-                    placeholder="Current password"
-                    className="min-h-[42px] rounded-xl border border-slate-300 px-3 py-2 text-sm"
-                  />
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                    <KeyRound className="w-4 h-4 text-[#1F5FCF]" />
+                    {hasLocalPassword ? 'Change Password' : 'Set Local Password (Optional)'}
+                  </h4>
+                  {!hasLocalPassword && (
+                    <span className="text-[11px] font-medium text-slate-500">
+                      Signed in with {session.auth_provider === 'phone' ? 'Phone SMS' : 'Google'}
+                    </span>
+                  )}
+                </div>
+                <div className={`grid grid-cols-1 ${hasLocalPassword ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-2.5`}>
+                  {hasLocalPassword && (
+                    <input
+                      type="password"
+                      value={currPass}
+                      onChange={(e) => setCurrPass(e.target.value)}
+                      placeholder="Current password"
+                      className="min-h-[42px] rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                    />
+                  )}
                   <input
                     type="password"
                     value={newPass}
@@ -898,7 +1115,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                     disabled={busy}
                     className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-50 min-h-[40px]"
                   >
-                    Save New Password
+                    {hasLocalPassword ? 'Save New Password' : 'Set Local Password'}
                   </button>
                 </div>
               </form>
@@ -930,15 +1147,24 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                 {showDeleteConfirm && (
                   <form onSubmit={handleDeleteAccount} className="flex flex-col sm:flex-row gap-2.5">
                     <input
-                      type="password"
+                      type={hasLocalPassword ? 'password' : 'text'}
                       value={deletePass}
                       onChange={(e) => setDeletePass(e.target.value)}
-                      placeholder="Confirm your password to delete permanently"
+                      placeholder={
+                        hasLocalPassword
+                          ? 'Confirm your password to delete permanently'
+                          : 'Type DELETE to confirm permanent deletion'
+                      }
                       className="flex-1 min-h-[42px] rounded-xl border border-red-300 bg-white px-3 py-2 text-sm"
                     />
                     <button
                       type="submit"
-                      disabled={busy || !deletePass}
+                      disabled={
+                        busy ||
+                        (hasLocalPassword
+                          ? !deletePass
+                          : deletePass.trim().toUpperCase() !== 'DELETE')
+                      }
                       className="px-4 py-2 rounded-xl bg-[#D92B2B] text-white text-xs font-semibold hover:bg-red-700 disabled:opacity-50 min-h-[42px]"
                     >
                       Confirm Permanent Delete
@@ -1291,6 +1517,13 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
           )}
         </div>
       </div>
+
+      <RecoveryKeyModal
+        open={Boolean(generatedRecoveryKey)}
+        username={session.username}
+        recoveryKey={generatedRecoveryKey}
+        onConfirmSaved={() => setGeneratedRecoveryKey('')}
+      />
     </div>
   );
 };

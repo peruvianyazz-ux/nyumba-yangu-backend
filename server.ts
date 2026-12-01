@@ -369,6 +369,9 @@ app.get(
       admin: Boolean(user.admin),
       role: user.role || (user.admin ? 'admin' : 'consumer'),
       email: user.email,
+      phone_number: user.phone_number || null,
+      auth_provider: user.auth_provider || 'password',
+      has_local_password: user.has_local_password !== false,
       msg_visible: Boolean(user.msg_visible),
       vendor_profile: user.vendor_profile || null,
       vault_envelope: await store.vaultEnvelopeForUid(user.uid),
@@ -397,6 +400,28 @@ app.post(
       }
       throw err;
     }
+  })
+);
+
+app.post(
+  '/api/auth/firebase',
+  wrap(async (req, res) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const idToken = requireText(body, 'id_token', 8192);
+    const role = body.role === 'vendor' ? 'vendor' : 'consumer';
+    const store = getStore();
+    const result = await store.authenticateOrCreateFirebaseUser(
+      {
+        id_token: idToken,
+        role,
+        vendor_profile: 'vendor_profile' in body ? body.vendor_profile : undefined,
+      },
+      deviceLabelFromReq(req)
+    );
+    if (body.web_cookie !== false) {
+      setSessionCookie(req, res, result.token, body.remember !== false);
+    }
+    res.json(result);
   })
 );
 
@@ -538,7 +563,12 @@ app.post(
   '/api/change-password',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
-    const currentPassword = requireText(body, 'current_password', MAX_PASSWORD_LEN);
+    const currentPassword =
+      user.has_local_password === false
+        ? typeof body.current_password === 'string'
+          ? body.current_password
+          : ''
+        : requireText(body, 'current_password', MAX_PASSWORD_LEN);
     const newPassword = requireText(body, 'new_password', MAX_PASSWORD_LEN);
     const wrappedDekPw = typeof body.wrapped_dek_pw === 'string' ? body.wrapped_dek_pw : undefined;
     const newToken = await store.changePassword(
@@ -601,11 +631,14 @@ app.post(
   '/api/account/delete',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
-    const password = body.password;
-    if (typeof password !== 'string' || !password) {
+    const password = typeof body.password === 'string' ? body.password : '';
+    const confirm = typeof body.confirm === 'string' ? body.confirm : undefined;
+    const firebaseIdToken =
+      typeof body.firebase_id_token === 'string' ? body.firebase_id_token : undefined;
+    if (user.has_local_password !== false && !password) {
       throw new ApiError(400, 'Enter your current password to confirm account deletion');
     }
-    await store.deleteOwnAccount(user.username, password);
+    await store.deleteOwnAccount(user.username, password, { confirm, firebaseIdToken });
     clearSessionCookie(req, res);
     res.json({ ok: true });
   })
@@ -691,6 +724,21 @@ app.post(
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
     res.json(await store.initializeVaultEnvelope(user.uid, body));
+  })
+);
+
+app.post(
+  '/api/vault/disable',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json(
+      await store.disableVaultEnvelope(user, {
+        password: typeof body.password === 'string' ? body.password : undefined,
+        confirm: typeof body.confirm === 'string' ? body.confirm : undefined,
+        firebaseIdToken:
+          typeof body.firebase_id_token === 'string' ? body.firebase_id_token : undefined,
+      })
+    );
   })
 );
 
@@ -950,7 +998,7 @@ app.get(
   wrap(async (req, res) => {
     const store = getStore();
     const county = typeof req.query.county === 'string' ? req.query.county : undefined;
-    res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=120');
+    res.setHeader('Cache-Control', 'public, max-age=10, s-maxage=15');
     res.json({ events: await store.listEvents(county) });
   })
 );
@@ -960,6 +1008,15 @@ app.post(
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
     const event = await store.saveEvent(user, body);
+    res.json({ ok: true, event });
+  })
+);
+
+app.post(
+  '/api/events/:id/tickets',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    const event = await store.logEventTickets(user, String(req.params.id || ''), body);
     res.json({ ok: true, event });
   })
 );

@@ -7,6 +7,7 @@ import {
   buildSpecsFromCustomFields,
   normalizeBusinessVerticalId,
 } from '../src/shared/businessVerticals.ts';
+import { verifyFirebaseIdToken } from '../src/shared/firebaseVerify.ts';
 import { sanitizeCustomFields, sanitizeProductPhotoDataUrl } from '../src/lib/imageCompression.ts';
 import { isValidKenyanCounty } from '../src/shared/kenyaLocations.ts';
 import {
@@ -408,6 +409,10 @@ export interface StoredUserRecord {
   created: string;
   created_ts: number;
   previous_usernames?: string[];
+  firebase_uid?: string | null;
+  phone_number?: string | null;
+  auth_provider?: 'password' | 'google' | 'phone';
+  has_local_password?: boolean;
 }
 
 interface AuthDocument {
@@ -626,6 +631,10 @@ export class HouseholdStore {
       if (u.msg_visible === undefined) {
         u.msg_visible = u.role === 'vendor';
       }
+      if (u.firebase_uid === undefined) u.firebase_uid = null;
+      if (u.phone_number === undefined) u.phone_number = null;
+      if (!u.auth_provider) u.auth_provider = 'password';
+      if (u.has_local_password === undefined) u.has_local_password = true;
     }
     for (const [digest, t] of Object.entries(doc.tokens)) {
       if (!t.id) t.id = digest.slice(0, 12);
@@ -868,6 +877,9 @@ export class HouseholdStore {
       admin: Boolean(user.admin),
       role: user.role || (user.admin ? 'admin' : 'consumer'),
       email: user.email,
+      phone_number: user.phone_number || null,
+      auth_provider: user.auth_provider || 'password',
+      has_local_password: user.has_local_password !== false,
       msg_visible: Boolean(user.msg_visible),
       vendor_profile: user.vendor_profile || null,
       vault_envelope,
@@ -887,6 +899,155 @@ export class HouseholdStore {
     }
     const token = await this.createToken(user.username, deviceLabel);
     return this.sessionReply(user, token);
+  }
+
+  async authenticateOrCreateFirebaseUser(
+    payload: {
+      id_token: string;
+      role?: 'consumer' | 'vendor';
+      vendor_profile?: unknown;
+    },
+    deviceLabel = 'Web Browser'
+  ) {
+    const idToken = String(payload.id_token || '').trim();
+    if (!idToken) {
+      throw new ApiError(400, 'Missing Firebase ID token');
+    }
+    const claims = await verifyFirebaseIdToken(idToken).catch((err) => {
+      throw new ApiError(
+        401,
+        err instanceof Error ? err.message : 'Invalid Firebase authentication token'
+      );
+    });
+
+    const requestedRole: 'consumer' | 'vendor' = payload.role === 'vendor' ? 'vendor' : 'consumer';
+    const cleanEmail = claims.email ? claims.email.trim().toLowerCase() : null;
+    const cleanPhone = claims.phone_number ? claims.phone_number.trim() : null;
+
+    const { doc: currentDoc } = await this.loadAuth();
+    const existing = currentDoc.users.find(
+      (u) =>
+        (u.firebase_uid && u.firebase_uid === claims.uid) ||
+        (cleanEmail &&
+          claims.email_verified &&
+          u.email_verified &&
+          u.email &&
+          u.email.toLowerCase() === cleanEmail) ||
+        (cleanPhone && u.phone_number && u.phone_number === cleanPhone)
+    );
+
+    if (existing) {
+      if (existing.approved === false) {
+        throw new ApiError(403, 'Your account is awaiting admin approval.');
+      }
+      const updatedUser = await this.mutateAuth((d) => {
+        const target = d.users.find((u) => u.uid === existing.uid);
+        if (!target) throw new ApiError(404, 'Account not found');
+        let changed = false;
+        if (!target.firebase_uid || target.firebase_uid !== claims.uid) {
+          target.firebase_uid = claims.uid;
+          changed = true;
+        }
+        if (cleanPhone && target.phone_number !== cleanPhone) {
+          target.phone_number = cleanPhone;
+          changed = true;
+        }
+        if (cleanEmail && claims.email_verified && !target.email) {
+          target.email = cleanEmail;
+          target.email_verified = true;
+          changed = true;
+        }
+        if (target.pending) {
+          target.pending = false;
+          target.pending_email = null;
+          if (cleanEmail && claims.email_verified) {
+            target.email = cleanEmail;
+            target.email_verified = true;
+          }
+          changed = true;
+        }
+        if (!target.auth_provider) {
+          target.auth_provider = claims.provider;
+          changed = true;
+        }
+        return { changed, result: target };
+      });
+      const token = await this.createToken(updatedUser.username, deviceLabel);
+      return this.sessionReply(updatedUser, token);
+    }
+
+    if (requestedRole === 'vendor' && !payload.vendor_profile) {
+      throw new ApiError(
+        400,
+        'County, town, and exact location are required for business accounts',
+        'vendor_profile_required'
+      );
+    }
+    const vendorProfile = payload.vendor_profile
+      ? normalizeVendorProfile(payload.vendor_profile, requestedRole === 'vendor')
+      : null;
+    if (requestedRole === 'vendor' && !vendorProfile) {
+      throw new ApiError(
+        400,
+        'County, town, and exact location are required for business accounts',
+        'vendor_profile_required'
+      );
+    }
+
+    const emailLocal = cleanEmail ? cleanEmail.split('@')[0] : '';
+    const phoneSuffix = cleanPhone ? cleanPhone.replace(/\D+/g, '').slice(-4) : '';
+    const rawCandidate =
+      claims.name || emailLocal || (phoneSuffix ? `Maze_${phoneSuffix}` : 'Maze_User');
+    const sanitizedBase = rawCandidate
+      .replace(/[^A-Za-z0-9 _.\-]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 24);
+    const baseName = sanitizedBase.length >= 2 ? sanitizedBase : `Maze_${crypto.randomBytes(2).toString('hex')}`;
+
+    const createdUser = await this.mutateAuth((d) => {
+      let candidate = baseName;
+      let attempts = 0;
+      while ((this.findUser(d, candidate) || !USERNAME_RE.test(candidate)) && attempts < 10) {
+        candidate = `${baseName.slice(0, 22)}_${crypto.randomBytes(2).toString('hex')}`;
+        attempts += 1;
+      }
+      if (this.findUser(d, candidate) || !USERNAME_RE.test(candidate)) {
+        candidate = `Maze_${crypto.randomBytes(4).toString('hex')}`;
+      }
+
+      const salt = crypto.randomBytes(16).toString('hex');
+      const randomPass = crypto.randomBytes(32).toString('hex');
+      const isFirst = d.users.length === 0;
+      const nowSec = Math.floor(Date.now() / 1000);
+      const newUser: StoredUserRecord = {
+        uid: crypto.randomBytes(10).toString('hex'),
+        username: candidate,
+        salt,
+        iterations: PBKDF2_ITERATIONS,
+        hash: hashPassword(randomPass, salt, PBKDF2_ITERATIONS),
+        admin: isFirst,
+        role: isFirst ? 'admin' : requestedRole,
+        msg_visible: requestedRole === 'vendor',
+        vendor_profile: vendorProfile,
+        approved: true,
+        email: cleanEmail,
+        email_verified: Boolean(cleanEmail && claims.email_verified) || claims.provider === 'phone',
+        pending: false,
+        pending_email: null,
+        created: todayIso(),
+        created_ts: nowSec,
+        firebase_uid: claims.uid,
+        phone_number: cleanPhone,
+        auth_provider: claims.provider,
+        has_local_password: false,
+      };
+      d.users.push(newUser);
+      return { changed: true, result: newUser };
+    });
+
+    const token = await this.createToken(createdUser.username, deviceLabel);
+    return this.sessionReply(createdUser, token);
   }
 
   private async issueCode(
@@ -1239,6 +1400,7 @@ export class HouseholdStore {
       target.salt = salt;
       target.iterations = PBKDF2_ITERATIONS;
       target.hash = hashPassword(newPassword, salt, PBKDF2_ITERATIONS);
+      target.has_local_password = true;
       this.dropTokens(d, target.username);
       return { changed: true, result: undefined };
     });
@@ -1252,9 +1414,13 @@ export class HouseholdStore {
     deviceLabel = 'Web Browser',
     nextWrappedDekPwRaw?: string
   ): Promise<string> {
-    const { user: verified } = await this.verifyCredentials(user.username, currentPassword, true);
-    if (!verified) {
-      throw new ApiError(401, 'Current password is incorrect');
+    let verified: StoredUserRecord = user;
+    if (user.has_local_password !== false) {
+      const res = await this.verifyCredentials(user.username, currentPassword, true);
+      if (!res.user) {
+        throw new ApiError(401, 'Current password is incorrect');
+      }
+      verified = res.user;
     }
     if ((newPassword || '').length < MIN_PASSWORD_LEN) {
       throw new ApiError(400, `Password must be at least ${MIN_PASSWORD_LEN} characters`);
@@ -1286,6 +1452,7 @@ export class HouseholdStore {
       target.salt = salt;
       target.iterations = PBKDF2_ITERATIONS;
       target.hash = hashPassword(newPassword, salt, PBKDF2_ITERATIONS);
+      target.has_local_password = true;
       this.dropTokens(doc, target.username);
       return { changed: true, result: undefined };
     });
@@ -1368,11 +1535,37 @@ export class HouseholdStore {
     };
   }
 
-  async deleteOwnAccount(username: string, password: string): Promise<void> {
-    const { user, error } = await this.verifyCredentials(username, password, true);
-    if (!user) {
-      throw new ApiError(401, error || WRONG_LOGIN);
+  async deleteOwnAccount(
+    username: string,
+    password: string,
+    opts?: { confirm?: string; firebaseIdToken?: string }
+  ): Promise<void> {
+    const { doc: initialDoc } = await this.loadAuth();
+    const existing = this.findUser(initialDoc, username);
+    if (!existing) {
+      throw new ApiError(404, 'Account not found');
     }
+    let user: StoredUserRecord = existing;
+    if (existing.has_local_password === false) {
+      const hasConfirm = opts?.confirm === 'DELETE';
+      let hasValidToken = false;
+      if (!hasConfirm && opts?.firebaseIdToken) {
+        const claims = await verifyFirebaseIdToken(opts.firebaseIdToken).catch(() => null);
+        if (claims && existing.firebase_uid && claims.uid === existing.firebase_uid) {
+          hasValidToken = true;
+        }
+      }
+      if (!hasConfirm && !hasValidToken) {
+        throw new ApiError(400, 'Type DELETE to confirm account deletion');
+      }
+    } else {
+      const res = await this.verifyCredentials(username, password, true);
+      if (!res.user) {
+        throw new ApiError(401, res.error || WRONG_LOGIN);
+      }
+      user = res.user;
+    }
+
     await this.mutateAuth((doc) => {
       const target = this.findUser(doc, user.username);
       if (!target) throw new ApiError(404, 'Account not found');
@@ -1459,6 +1652,32 @@ export class HouseholdStore {
         updated_at: record.updated_at,
       } satisfies VaultEnvelope,
     };
+  }
+
+  async disableVaultEnvelope(
+    user: StoredUserRecord,
+    opts: { password?: string; confirm?: string; firebaseIdToken?: string }
+  ): Promise<{ ok: true }> {
+    if (user.has_local_password !== false) {
+      const res = await this.verifyCredentials(user.username, opts.password || '', true);
+      if (!res.user) {
+        throw new ApiError(401, 'Current password is required to disable encryption');
+      }
+    } else {
+      const hasConfirm = opts.confirm === 'DISABLE';
+      let hasValidToken = false;
+      if (!hasConfirm && opts.firebaseIdToken) {
+        const claims = await verifyFirebaseIdToken(opts.firebaseIdToken).catch(() => null);
+        if (claims && user.firebase_uid && claims.uid === user.firebase_uid) {
+          hasValidToken = true;
+        }
+      }
+      if (!hasConfirm && !hasValidToken) {
+        throw new ApiError(400, 'Confirm disabling end-to-end encryption');
+      }
+    }
+    await this.kv.delete(VAULT_KEY_PREFIX + user.uid).catch(() => undefined);
+    return { ok: true };
   }
 
   async pullEncryptedVault(uid: string) {
@@ -2296,6 +2515,8 @@ export class HouseholdStore {
     const title = String(payload.title ?? '').trim().slice(0, 100);
     const category =
       String(payload.category ?? 'Community & Charity').trim().slice(0, 40) || 'Community & Charity';
+    const eventType = String(payload.event_type ?? '').trim().slice(0, 60) || undefined;
+    const dressCode = String(payload.dress_code ?? '').trim().slice(0, 60) || undefined;
     const county = String(payload.county ?? '').trim().slice(0, 40);
     const venue = String(payload.venue ?? '').trim().slice(0, 120);
     const eventDate = String(payload.event_date ?? '').trim().slice(0, 10);
@@ -2306,6 +2527,15 @@ export class HouseholdStore {
       0,
       Math.min(1_000_000, Math.round(Number(payload.entry_fee_kes ?? 0) || 0))
     );
+    const totalSeats = Math.max(
+      0,
+      Math.min(100_000, Math.round(Number(payload.total_seats ?? 0) || 0))
+    );
+    const setupCostKes = Math.max(
+      0,
+      Math.min(100_000_000, Math.round(Number(payload.setup_cost_kes ?? 0) || 0))
+    );
+    const linkedSkuId = String(payload.linked_sku_id ?? '').trim().slice(0, 64) || undefined;
 
     if (title.length < 2) throw new ApiError(400, 'Event title must be at least 2 characters');
     if (!isValidKenyanCounty(county)) throw new ApiError(400, 'Select a valid Kenyan county');
@@ -2329,17 +2559,29 @@ export class HouseholdStore {
       if (existing && existing.owner_uid !== user.uid && !user.admin) {
         throw new ApiError(403, 'You cannot edit another organizer event');
       }
+      const rawSold =
+        payload.tickets_sold !== undefined
+          ? Math.round(Number(payload.tickets_sold) || 0)
+          : existing?.tickets_sold ?? 0;
+      const ticketsSold =
+        totalSeats > 0 ? Math.max(0, Math.min(totalSeats, rawSold)) : Math.max(0, Math.min(100_000, rawSold));
       const event: LocalEvent = {
         id: existing ? existing.id : requestedId || `evt_${crypto.randomBytes(5).toString('hex')}`,
         owner_uid: existing ? existing.owner_uid : user.uid,
         owner_username: existing ? existing.owner_username : user.username,
         title,
         category,
+        ...(eventType ? { event_type: eventType } : {}),
+        ...(dressCode ? { dress_code: dressCode } : {}),
         county,
         venue,
         event_date: eventDate,
         event_time: eventTime,
         entry_fee_kes: entryFee,
+        total_seats: totalSeats,
+        tickets_sold: ticketsSold,
+        setup_cost_kes: setupCostKes,
+        ...(linkedSkuId ? { linked_sku_id: linkedSkuId } : existing?.linked_sku_id ? { linked_sku_id: existing.linked_sku_id } : {}),
         description,
         organizer_name: organizerName,
         is_featured: existing ? Boolean(existing.is_featured) : false,
@@ -2354,6 +2596,53 @@ export class HouseholdStore {
       try {
         await this.kv.saveIfUnchanged(EVENTS_KEY, fingerprint(raw), encodePayload(next, true));
         return event;
+      } catch (err) {
+        if (err instanceof ConflictError && attempt < 3) continue;
+        throw err;
+      }
+    }
+    throw new ApiError(409, 'Events store busy, please try again');
+  }
+
+  async logEventTickets(
+    user: StoredUserRecord,
+    eventId: string,
+    payload: Record<string, unknown>
+  ): Promise<LocalEvent> {
+    const cleanId = String(eventId || '').trim();
+    if (!cleanId) throw new ApiError(400, 'Missing event id');
+    const stamp = nowUtcIso();
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const raw = await this.kv.get(EVENTS_KEY);
+      const list = decodePayload<LocalEvent[]>(raw) || [];
+      const target = list.find((e) => e.id === cleanId);
+      if (!target) throw new ApiError(404, 'Event not found');
+      if (target.owner_uid !== user.uid && !user.admin) {
+        throw new ApiError(403, 'Not allowed to update tickets for this event');
+      }
+      const totalSeats = Math.max(0, Number(target.total_seats ?? 0) || 0);
+      const currentSold = Math.max(0, Number(target.tickets_sold ?? 0) || 0);
+      let nextSold = currentSold;
+      if (payload.tickets_sold !== undefined && Number.isFinite(Number(payload.tickets_sold))) {
+        nextSold = Math.round(Number(payload.tickets_sold));
+      } else if (payload.delta !== undefined && Number.isFinite(Number(payload.delta))) {
+        nextSold = currentSold + Math.round(Number(payload.delta));
+      } else {
+        throw new ApiError(400, 'Provide tickets_sold or delta');
+      }
+      if (nextSold < 0) nextSold = 0;
+      if (totalSeats > 0 && nextSold > totalSeats) {
+        nextSold = totalSeats;
+      }
+      const updatedEvent: LocalEvent = {
+        ...target,
+        tickets_sold: nextSold,
+        updated: stamp,
+      };
+      const next = list.map((e) => (e.id === cleanId ? updatedEvent : e));
+      try {
+        await this.kv.saveIfUnchanged(EVENTS_KEY, fingerprint(raw), encodePayload(next, true));
+        return updatedEvent;
       } catch (err) {
         if (err instanceof ConflictError && attempt < 3) continue;
         throw err;

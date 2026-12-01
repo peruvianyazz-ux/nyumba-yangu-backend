@@ -1,5 +1,11 @@
 import { deflate, inflate } from 'pako';
 import { buildCanonicalProductKey } from '../src/shared/canonicalProduct.ts';
+import {
+  buildSpecsFromCustomFields,
+  normalizeBusinessVerticalId,
+} from '../src/shared/businessVerticals.ts';
+import { verifyFirebaseIdToken } from '../src/shared/firebaseVerify.ts';
+import { sanitizeCustomFields, sanitizeProductPhotoDataUrl } from '../src/lib/imageCompression.ts';
 import { getCatalogUniverseStats, searchKenyaCatalog500k } from '../src/shared/kenyaCatalog500k.ts';
 import { isValidKenyanCounty } from '../src/shared/kenyaLocations.ts';
 import { estimateKenyaCorridorFare, searchKenyaRoutes } from '../src/shared/kenyaTransportRoutes.ts';
@@ -41,6 +47,8 @@ import type {
   SponsoredAd,
   SponsoredAdStatus,
   SyncChange,
+  TransportDispatchRecord,
+  VendorExpenseMode,
   VendorListing,
   VendorProfile,
   VendorRestockPurchase,
@@ -175,12 +183,17 @@ interface DbUserRow {
   created: string;
   created_ts: number;
   previous_usernames: string | null;
+  firebase_uid?: string | null;
+  phone_number?: string | null;
+  auth_provider?: string | null;
+  has_local_password?: number | null;
 }
 
 interface VendorStateDoc {
   skus: VendorSku[];
   restocks: VendorRestockPurchase[];
   sales: VendorSale[];
+  dispatches?: TransportDispatchRecord[];
   pos_key_hash?: string | null;
   pos_key_prefix?: string | null;
   pos_last_sync?: string | null;
@@ -268,6 +281,7 @@ interface VendorListingRow {
   vendor_uid: string;
   vendor_username: string;
   vendor_icon?: string | null;
+  business_type?: string | null;
   shop_name: string;
   county: string;
   town: string;
@@ -279,6 +293,9 @@ interface VendorListingRow {
   barcode?: string | null;
   canonical_key?: string | null;
   specs?: string | null;
+  item_mode?: string | null;
+  custom_fields?: string | null;
+  image_url?: string | null;
   category: string;
   unit: string;
   price: number;
@@ -309,11 +326,17 @@ interface EventRow {
   owner_username: string;
   title: string;
   category: string;
+  event_type?: string | null;
+  dress_code?: string | null;
   county: string;
   venue: string;
   event_date: string;
   event_time: string;
   entry_fee_kes: number;
+  total_seats?: number | null;
+  tickets_sold?: number | null;
+  setup_cost_kes?: number | null;
+  linked_sku_id?: string | null;
   description: string;
   organizer_name: string;
   is_featured: number;
@@ -595,6 +618,8 @@ function formatSessionReply(
   token: string,
   vaultEnvelope: Awaited<ReturnType<typeof fetchVaultEnvelope>> = null
 ) {
+  const provider =
+    u.auth_provider === 'google' || u.auth_provider === 'phone' ? u.auth_provider : 'password';
   return {
     token,
     username: u.username,
@@ -602,6 +627,9 @@ function formatSessionReply(
     admin: Boolean(u.admin),
     role: u.role || (u.admin ? 'admin' : 'consumer'),
     email: u.email,
+    phone_number: u.phone_number || null,
+    auth_provider: provider,
+    has_local_password: u.has_local_password !== 0,
     msg_visible: Boolean(u.msg_visible),
     vendor_profile: parseVendorProfile(u.vendor_profile),
     vault_envelope: vaultEnvelope,
@@ -635,7 +663,8 @@ function normalizeVendorProfile(raw: unknown, requireFields = false): VendorProf
   const exact_location = String(rec.exact_location ?? '').trim().slice(0, 160);
   const contact_info = String(rec.contact_info ?? '').trim().slice(0, 80);
   const icon = sanitizeStoreIcon(rec.icon);
-  const business_type = String(rec.business_type ?? '').trim().slice(0, 60);
+  const rawBizType = String(rec.business_type ?? '').trim().slice(0, 60);
+  const business_type = rawBizType ? normalizeBusinessVerticalId(rawBizType) : '';
   const stock_display_mode =
     rec.stock_display_mode === 'relative'
       ? 'relative'
@@ -1045,7 +1074,7 @@ async function fetchLiveReleases(db: D1Database) {
 async function loadVendorState(db: D1Database, uid: string): Promise<VendorStateDoc> {
   const row = await db.prepare('SELECT payload FROM vendor_states WHERE uid = ?').bind(uid).first<{ payload: string }>();
   if (!row) {
-    return { skus: [], restocks: [], sales: [], pos_key_hash: null, pos_key_prefix: null, pos_last_sync: null, pos_events: [] };
+    return { skus: [], restocks: [], sales: [], dispatches: [], pos_key_hash: null, pos_key_prefix: null, pos_last_sync: null, pos_events: [] };
   }
   try {
     const doc = decodeZ<Partial<VendorStateDoc>>(row.payload) || {};
@@ -1053,13 +1082,14 @@ async function loadVendorState(db: D1Database, uid: string): Promise<VendorState
       skus: Array.isArray(doc.skus) ? doc.skus : [],
       restocks: Array.isArray(doc.restocks) ? doc.restocks : [],
       sales: Array.isArray(doc.sales) ? doc.sales : [],
+      dispatches: Array.isArray(doc.dispatches) ? doc.dispatches : [],
       pos_key_hash: doc.pos_key_hash || null,
       pos_key_prefix: doc.pos_key_prefix || null,
       pos_last_sync: doc.pos_last_sync || null,
       pos_events: Array.isArray(doc.pos_events) ? doc.pos_events : [],
     };
   } catch {
-    return { skus: [], restocks: [], sales: [], pos_key_hash: null, pos_key_prefix: null, pos_last_sync: null, pos_events: [] };
+    return { skus: [], restocks: [], sales: [], dispatches: [], pos_key_hash: null, pos_key_prefix: null, pos_last_sync: null, pos_events: [] };
   }
 }
 
@@ -1069,6 +1099,7 @@ async function saveVendorState(db: D1Database, uid: string, doc: VendorStateDoc)
     skus: doc.skus.slice(0, MAX_VENDOR_SKUS),
     restocks: doc.restocks.slice(0, MAX_VENDOR_LOGS),
     sales: doc.sales.slice(0, MAX_VENDOR_LOGS),
+    dispatches: (doc.dispatches || []).slice(0, MAX_VENDOR_LOGS),
     pos_events: doc.pos_events.slice(0, MAX_POS_EVENTS),
   };
   await db
@@ -1091,16 +1122,18 @@ async function rebuildVendorListings(db: D1Database, user: DbUserRow, skus: Vend
     for (const sku of published) {
       const canonicalKey =
         (sku.canonical_key || '').trim() || buildCanonicalProductKey(sku.name, sku.brand, sku.unit);
+      const bizType = normalizeBusinessVerticalId(profile?.business_type || sku.category);
       stmts.push(
         db
           .prepare(
-            'INSERT OR REPLACE INTO vendor_listings (id, vendor_uid, vendor_username, vendor_icon, shop_name, county, town, exact_location, contact_info, allow_message, product, brand, barcode, canonical_key, specs, category, unit, price, units_remaining, initial_stock, stock_display_mode, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+            'INSERT OR REPLACE INTO vendor_listings (id, vendor_uid, vendor_username, vendor_icon, business_type, shop_name, county, town, exact_location, contact_info, allow_message, product, brand, barcode, canonical_key, specs, item_mode, custom_fields, image_url, category, unit, price, units_remaining, initial_stock, stock_display_mode, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
           )
           .bind(
             `${user.uid}:${sku.id}`,
             user.uid,
             user.username,
             profile!.icon || null,
+            bizType,
             profile!.shop_name || user.username,
             profile!.county,
             profile!.town,
@@ -1111,7 +1144,10 @@ async function rebuildVendorListings(db: D1Database, user: DbUserRow, skus: Vend
             sku.brand || null,
             sku.barcode ? String(sku.barcode).trim().slice(0, 40) : null,
             canonicalKey || null,
-            sku.specs ? String(sku.specs).trim().slice(0, 240) : null,
+            sku.specs ? String(sku.specs).trim().slice(0, 280) : null,
+            sku.item_mode ? String(sku.item_mode).trim().slice(0, 60) : null,
+            sku.custom_fields ? JSON.stringify(sku.custom_fields) : null,
+            sku.image_url || null,
             sku.category,
             sku.unit,
             sku.sell_price,
@@ -1203,12 +1239,26 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
     )
     .run();
   const alterColumns = [
+    'ALTER TABLE users ADD COLUMN firebase_uid TEXT',
+    'ALTER TABLE users ADD COLUMN phone_number TEXT',
+    "ALTER TABLE users ADD COLUMN auth_provider TEXT NOT NULL DEFAULT 'password'",
+    'ALTER TABLE users ADD COLUMN has_local_password INTEGER NOT NULL DEFAULT 1',
+    'ALTER TABLE events ADD COLUMN event_type TEXT',
+    'ALTER TABLE events ADD COLUMN dress_code TEXT',
+    'ALTER TABLE events ADD COLUMN total_seats INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE events ADD COLUMN tickets_sold INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE events ADD COLUMN setup_cost_kes INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE events ADD COLUMN linked_sku_id TEXT',
     'ALTER TABLE vendor_listings ADD COLUMN barcode TEXT',
     'ALTER TABLE vendor_listings ADD COLUMN canonical_key TEXT',
     'ALTER TABLE vendor_listings ADD COLUMN specs TEXT',
     'ALTER TABLE vendor_listings ADD COLUMN vendor_icon TEXT',
     'ALTER TABLE vendor_listings ADD COLUMN initial_stock REAL',
     'ALTER TABLE vendor_listings ADD COLUMN stock_display_mode TEXT',
+    'ALTER TABLE vendor_listings ADD COLUMN business_type TEXT',
+    'ALTER TABLE vendor_listings ADD COLUMN item_mode TEXT',
+    'ALTER TABLE vendor_listings ADD COLUMN custom_fields TEXT',
+    'ALTER TABLE vendor_listings ADD COLUMN image_url TEXT',
   ];
   for (const sql of alterColumns) {
     try {
@@ -1218,6 +1268,8 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
     }
   }
   const indexDdls = [
+    'CREATE INDEX IF NOT EXISTS idx_users_firebase_uid ON users (firebase_uid)',
+    'CREATE INDEX IF NOT EXISTS idx_users_phone ON users (phone_number)',
     'CREATE INDEX IF NOT EXISTS idx_encrypted_files_user ON encrypted_files (user_id, created_at DESC)',
     'CREATE INDEX IF NOT EXISTS idx_vendor_listings_canonical_price ON vendor_listings (canonical_key, price ASC)',
     'CREATE INDEX IF NOT EXISTS idx_vendor_listings_cat_loc_price ON vendor_listings (category, county, town, price ASC)',
@@ -1710,6 +1762,158 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         return json(formatSessionReply(user, token, vaultEnv), 200, headers);
       }
 
+      if (pathname === '/api/auth/firebase' && request.method === 'POST') {
+        await ensureExtendedTables(env.DB);
+        const idToken = String(body.id_token || '').trim();
+        if (!idToken) return json({ error: 'Missing Firebase ID token' }, 400);
+
+        let claims: Awaited<ReturnType<typeof verifyFirebaseIdToken>>;
+        try {
+          claims = await verifyFirebaseIdToken(idToken);
+        } catch (err) {
+          return json(
+            { error: err instanceof Error ? err.message : 'Invalid Firebase authentication token' },
+            401
+          );
+        }
+
+        const requestedRole: 'consumer' | 'vendor' = body.role === 'vendor' ? 'vendor' : 'consumer';
+        const cleanEmail = claims.email ? claims.email.trim().toLowerCase() : null;
+        const cleanPhone = claims.phone_number ? claims.phone_number.trim() : null;
+
+        let existing = await env.DB.prepare('SELECT * FROM users WHERE firebase_uid = ? LIMIT 1')
+          .bind(claims.uid)
+          .first<DbUserRow>();
+        if (!existing && cleanEmail && claims.email_verified) {
+          existing = await env.DB.prepare(
+            'SELECT * FROM users WHERE LOWER(email) = ? AND email_verified = 1 LIMIT 1'
+          )
+            .bind(cleanEmail)
+            .first<DbUserRow>();
+        }
+        if (!existing && cleanPhone) {
+          existing = await env.DB.prepare('SELECT * FROM users WHERE phone_number = ? LIMIT 1')
+            .bind(cleanPhone)
+            .first<DbUserRow>();
+        }
+
+        if (existing) {
+          if (existing.approved === 0) {
+            return json({ error: 'Your account is awaiting admin approval.' }, 403);
+          }
+          await env.DB.prepare(
+            'UPDATE users SET firebase_uid = COALESCE(firebase_uid, ?), phone_number = COALESCE(phone_number, ?), email = COALESCE(email, ?), email_verified = CASE WHEN email IS NULL AND ? = 1 THEN 1 ELSE email_verified END, pending = 0, pending_email = NULL, auth_provider = COALESCE(NULLIF(auth_provider, \'\'), ?) WHERE uid = ?'
+          )
+            .bind(
+              claims.uid,
+              cleanPhone,
+              claims.email_verified ? cleanEmail : null,
+              claims.email_verified && cleanEmail ? 1 : 0,
+              claims.provider,
+              existing.uid
+            )
+            .run();
+          const refreshed =
+            (await env.DB.prepare('SELECT * FROM users WHERE uid = ?').bind(existing.uid).first<DbUserRow>()) ||
+            existing;
+          const token = await createSession(request, env.DB, refreshed.uid);
+          const headers: Record<string, string> = {};
+          if (body.web_cookie !== false) {
+            headers['Set-Cookie'] = sessionCookieHeader(request, token, body.remember !== false);
+          }
+          const vaultEnv = await fetchVaultEnvelope(env.DB, refreshed.uid);
+          return json(formatSessionReply(refreshed, token, vaultEnv), 200, headers);
+        }
+
+        if (requestedRole === 'vendor' && !body.vendor_profile) {
+          return json(
+            {
+              error: 'County, town, and exact location are required for business accounts',
+              code: 'vendor_profile_required',
+            },
+            400
+          );
+        }
+        const vendorProfile = body.vendor_profile
+          ? normalizeVendorProfile(body.vendor_profile, requestedRole === 'vendor')
+          : null;
+        if (requestedRole === 'vendor' && !vendorProfile) {
+          return json(
+            {
+              error: 'County, town, and exact location are required for business accounts',
+              code: 'vendor_profile_required',
+            },
+            400
+          );
+        }
+
+        const emailLocal = cleanEmail ? cleanEmail.split('@')[0] : '';
+        const phoneSuffix = cleanPhone ? cleanPhone.replace(/\D+/g, '').slice(-4) : '';
+        const rawCandidate =
+          claims.name || emailLocal || (phoneSuffix ? `Maze_${phoneSuffix}` : 'Maze_User');
+        const sanitizedBase = rawCandidate
+          .replace(/[^A-Za-z0-9 _.\-]/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 24);
+        const baseName = sanitizedBase.length >= 2 ? sanitizedBase : `Maze_${randomHex(2)}`;
+
+        let candidate = baseName;
+        for (let attempt = 0; attempt < 10; attempt += 1) {
+          const taken = await env.DB.prepare('SELECT uid FROM users WHERE LOWER(username) = LOWER(?)')
+            .bind(candidate)
+            .first();
+          if (!taken && USERNAME_RE.test(candidate)) break;
+          candidate = `${baseName.slice(0, 22)}_${randomHex(2)}`;
+        }
+        if (!USERNAME_RE.test(candidate)) {
+          candidate = `Maze_${randomHex(4)}`;
+        }
+
+        const countRow = await env.DB.prepare('SELECT COUNT(*) AS cnt FROM users').first<{ cnt: number }>();
+        const isFirst = !countRow || countRow.cnt === 0;
+        const uid = randomHex(10);
+        const salt = randomHex(16);
+        const dummyPass = randomHex(32);
+        const hash = await hashPasswordWeb(dummyPass, salt, PBKDF2_ITERATIONS);
+        const nowSec = Math.floor(Date.now() / 1000);
+        const emailVerifiedInt = Boolean(cleanEmail && claims.email_verified) || claims.provider === 'phone' ? 1 : 0;
+
+        await env.DB.prepare(
+          'INSERT INTO users (uid, username, salt, iterations, hash, admin, role, msg_visible, vendor_profile, approved, email, email_verified, pending, pending_email, created, created_ts, previous_usernames, firebase_uid, phone_number, auth_provider, has_local_password) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, 0, NULL, ?, ?, ?, ?, ?, ?, 0)'
+        )
+          .bind(
+            uid,
+            candidate,
+            salt,
+            PBKDF2_ITERATIONS,
+            hash,
+            isFirst ? 1 : 0,
+            isFirst ? 'admin' : requestedRole,
+            requestedRole === 'vendor' ? 1 : 0,
+            vendorProfile ? JSON.stringify(vendorProfile) : null,
+            cleanEmail,
+            emailVerifiedInt,
+            todayIso(env),
+            nowSec,
+            '[]',
+            claims.uid,
+            cleanPhone,
+            claims.provider
+          )
+          .run();
+
+        const created = await env.DB.prepare('SELECT * FROM users WHERE uid = ?')
+          .bind(uid)
+          .first<DbUserRow>();
+        const token = await createSession(request, env.DB, uid);
+        const headers: Record<string, string> = {};
+        if (body.web_cookie !== false) {
+          headers['Set-Cookie'] = sessionCookieHeader(request, token, body.remember !== false);
+        }
+        return json(formatSessionReply(created!, token, null), 200, headers);
+      }
+
       if (pathname === '/api/signup' && request.method === 'POST') {
         if (body.accepted_terms === false) {
           return json({ error: 'Please accept the Terms of Service and Privacy Policy' }, 400);
@@ -1999,7 +2203,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         }
         const salt = randomHex(16);
         const hash = await hashPasswordWeb(newPassword, salt, PBKDF2_ITERATIONS);
-        await env.DB.prepare('UPDATE users SET salt = ?, iterations = ?, hash = ? WHERE uid = ?')
+        await env.DB.prepare(
+          'UPDATE users SET salt = ?, iterations = ?, hash = ?, has_local_password = 1 WHERE uid = ?'
+        )
           .bind(salt, PBKDF2_ITERATIONS, hash, user.uid)
           .run();
         await env.DB.prepare('DELETE FROM sessions WHERE uid = ?').bind(user.uid).run();
@@ -2012,8 +2218,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const newPassword = String(body.new_password || '');
         const nextWrappedPw =
           typeof body.wrapped_dek_pw === 'string' ? body.wrapped_dek_pw.trim() : '';
-        const verified = await verifyCredentials(env.DB, user.username, currentPassword, true);
-        if (!verified) return json({ error: 'Current password is incorrect' }, 401);
+        if (user.has_local_password !== 0) {
+          const verified = await verifyCredentials(env.DB, user.username, currentPassword, true);
+          if (!verified) return json({ error: 'Current password is incorrect' }, 401);
+        }
         if (newPassword.length < MIN_PASSWORD_LEN || newPassword.length > MAX_PASSWORD_LEN) {
           return json({ error: `Password must be at least ${MIN_PASSWORD_LEN} characters` }, 400);
         }
@@ -2029,7 +2237,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         }
         const salt = randomHex(16);
         const hash = await hashPasswordWeb(newPassword, salt, PBKDF2_ITERATIONS);
-        await env.DB.prepare('UPDATE users SET salt = ?, iterations = ?, hash = ? WHERE uid = ?')
+        await env.DB.prepare(
+          'UPDATE users SET salt = ?, iterations = ?, hash = ?, has_local_password = 1 WHERE uid = ?'
+        )
           .bind(salt, PBKDF2_ITERATIONS, hash, user.uid)
           .run();
         await env.DB.prepare('DELETE FROM sessions WHERE uid = ?').bind(user.uid).run();
@@ -2168,11 +2378,28 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       if (pathname === '/api/account/delete' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
         const password = String(body.password || '');
-        if (!password) {
-          return json({ error: 'Enter your current password to confirm account deletion' }, 400);
+        const confirm = typeof body.confirm === 'string' ? body.confirm : '';
+        const firebaseIdToken =
+          typeof body.firebase_id_token === 'string' ? body.firebase_id_token.trim() : '';
+        if (user.has_local_password === 0) {
+          const hasConfirm = confirm === 'DELETE';
+          let hasValidToken = false;
+          if (!hasConfirm && firebaseIdToken) {
+            const claims = await verifyFirebaseIdToken(firebaseIdToken).catch(() => null);
+            if (claims && user.firebase_uid && claims.uid === user.firebase_uid) {
+              hasValidToken = true;
+            }
+          }
+          if (!hasConfirm && !hasValidToken) {
+            return json({ error: 'Type DELETE to confirm account deletion' }, 400);
+          }
+        } else {
+          if (!password) {
+            return json({ error: 'Enter your current password to confirm account deletion' }, 400);
+          }
+          const verified = await verifyCredentials(env.DB, user.username, password, true);
+          if (!verified) return json({ error: 'Wrong username or password.' }, 401);
         }
-        const verified = await verifyCredentials(env.DB, user.username, password, true);
-        if (!verified) return json({ error: 'Wrong username or password.' }, 401);
         if (user.admin) {
           const others = await env.DB.prepare('SELECT uid FROM users WHERE uid != ? AND pending = 0 LIMIT 1')
             .bind(user.uid)
@@ -2311,6 +2538,34 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             updated_at: nowSec,
           },
         });
+      }
+
+      if (pathname === '/api/vault/disable' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        if (user.has_local_password !== 0) {
+          const password = String(body.password || '');
+          const verified = await verifyCredentials(env.DB, user.username, password, true);
+          if (!verified) {
+            return json({ error: 'Current password is required to disable encryption' }, 401);
+          }
+        } else {
+          const confirm = typeof body.confirm === 'string' ? body.confirm : '';
+          const firebaseIdToken =
+            typeof body.firebase_id_token === 'string' ? body.firebase_id_token.trim() : '';
+          const hasConfirm = confirm === 'DISABLE';
+          let hasValidToken = false;
+          if (!hasConfirm && firebaseIdToken) {
+            const claims = await verifyFirebaseIdToken(firebaseIdToken).catch(() => null);
+            if (claims && user.firebase_uid && claims.uid === user.firebase_uid) {
+              hasValidToken = true;
+            }
+          }
+          if (!hasConfirm && !hasValidToken) {
+            return json({ error: 'Confirm disabling end-to-end encryption' }, 400);
+          }
+        }
+        await env.DB.prepare('DELETE FROM encrypted_vaults WHERE user_id = ?').bind(user.uid).run();
+        return json({ ok: true });
       }
 
       if (pathname === '/api/vault/pull' && request.method === 'POST') {
@@ -2619,14 +2874,14 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           const canonQuery = buildCanonicalProductKey(q);
           if (canonQuery) {
             whereParts.push(
-              '(LOWER(product) LIKE ? OR LOWER(COALESCE(brand, \'\')) LIKE ? OR LOWER(COALESCE(specs, \'\')) LIKE ? OR COALESCE(barcode, \'\') LIKE ? OR canonical_key = ?)'
+              '(LOWER(product) LIKE ? OR LOWER(COALESCE(brand, \'\')) LIKE ? OR LOWER(COALESCE(specs, \'\')) LIKE ? OR LOWER(shop_name) LIKE ? OR LOWER(COALESCE(custom_fields, \'\')) LIKE ? OR COALESCE(barcode, \'\') LIKE ? OR canonical_key = ?)'
             );
-            binds.push(likePattern, likePattern, likePattern, likePattern, canonQuery);
+            binds.push(likePattern, likePattern, likePattern, likePattern, likePattern, likePattern, canonQuery);
           } else {
             whereParts.push(
-              '(LOWER(product) LIKE ? OR LOWER(COALESCE(brand, \'\')) LIKE ? OR LOWER(COALESCE(specs, \'\')) LIKE ? OR COALESCE(barcode, \'\') LIKE ?)'
+              '(LOWER(product) LIKE ? OR LOWER(COALESCE(brand, \'\')) LIKE ? OR LOWER(COALESCE(specs, \'\')) LIKE ? OR LOWER(shop_name) LIKE ? OR LOWER(COALESCE(custom_fields, \'\')) LIKE ? OR COALESCE(barcode, \'\') LIKE ?)'
             );
-            binds.push(likePattern, likePattern, likePattern, likePattern);
+            binds.push(likePattern, likePattern, likePattern, likePattern, likePattern, likePattern);
           }
         }
 
@@ -2636,33 +2891,52 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           .bind(...binds, limit, offset)
           .all<VendorListingRow>();
 
-        const listings: VendorListing[] = rows.results.map((r) => ({
-          id: r.id,
-          vendor_uid: r.vendor_uid,
-          vendor_username: r.vendor_username,
-          ...(r.vendor_icon ? { vendor_icon: r.vendor_icon } : {}),
-          shop_name: r.shop_name,
-          county: r.county,
-          town: r.town,
-          exact_location: r.exact_location,
-          contact_info: r.contact_info || undefined,
-          allow_message: Boolean(r.allow_message),
-          product: r.product,
-          brand: r.brand || undefined,
-          ...(r.barcode ? { barcode: r.barcode } : {}),
-          canonical_key:
-            (r.canonical_key || '').trim() || buildCanonicalProductKey(r.product, r.brand || undefined, r.unit),
-          ...(r.specs ? { specs: r.specs } : {}),
-          category: r.category,
-          unit: r.unit,
-          price: r.price,
-          units_remaining: r.units_remaining,
-          ...(r.initial_stock !== undefined && r.initial_stock !== null
-            ? { initial_stock: r.initial_stock }
-            : {}),
-          stock_display_mode: r.stock_display_mode === 'relative' ? 'relative' : 'exact',
-          updated: r.updated,
-        }));
+        const listings: VendorListing[] = rows.results.map((r) => {
+          let parsedCustomFields: Record<string, string> | undefined;
+          if (r.custom_fields) {
+            try {
+              const obj = JSON.parse(r.custom_fields) as Record<string, unknown>;
+              parsedCustomFields = sanitizeCustomFields(obj);
+            } catch {
+              parsedCustomFields = undefined;
+            }
+          }
+          const bizType =
+            r.business_type
+              ? normalizeBusinessVerticalId(r.business_type)
+              : normalizeBusinessVerticalId(r.category);
+          return {
+            id: r.id,
+            vendor_uid: r.vendor_uid,
+            vendor_username: r.vendor_username,
+            ...(r.vendor_icon ? { vendor_icon: r.vendor_icon } : {}),
+            business_type: bizType,
+            shop_name: r.shop_name,
+            county: r.county,
+            town: r.town,
+            exact_location: r.exact_location,
+            contact_info: r.contact_info || undefined,
+            allow_message: Boolean(r.allow_message),
+            product: r.product,
+            brand: r.brand || undefined,
+            ...(r.barcode ? { barcode: r.barcode } : {}),
+            canonical_key:
+              (r.canonical_key || '').trim() || buildCanonicalProductKey(r.product, r.brand || undefined, r.unit),
+            ...(r.specs ? { specs: r.specs } : {}),
+            ...(r.item_mode ? { item_mode: r.item_mode } : {}),
+            ...(parsedCustomFields ? { custom_fields: parsedCustomFields } : {}),
+            ...(r.image_url ? { image_url: r.image_url } : {}),
+            category: r.category,
+            unit: r.unit,
+            price: r.price,
+            units_remaining: r.units_remaining,
+            ...(r.initial_stock !== undefined && r.initial_stock !== null
+              ? { initial_stock: r.initial_stock }
+              : {}),
+            stock_display_mode: r.stock_display_mode === 'relative' ? 'relative' : 'exact',
+            updated: r.updated,
+          };
+        });
 
         if (compressed) {
           return json(
@@ -2806,11 +3080,17 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           owner_username: r.owner_username,
           title: r.title,
           category: r.category,
+          ...(r.event_type ? { event_type: r.event_type } : {}),
+          ...(r.dress_code ? { dress_code: r.dress_code } : {}),
           county: r.county,
           venue: r.venue,
           event_date: r.event_date,
           event_time: r.event_time,
           entry_fee_kes: Number(r.entry_fee_kes) || 0,
+          total_seats: Number(r.total_seats ?? 0) || 0,
+          tickets_sold: Number(r.tickets_sold ?? 0) || 0,
+          setup_cost_kes: Number(r.setup_cost_kes ?? 0) || 0,
+          ...(r.linked_sku_id ? { linked_sku_id: r.linked_sku_id } : {}),
           description: r.description,
           organizer_name: r.organizer_name,
           is_featured: Boolean(r.is_featured),
@@ -2820,7 +3100,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           expires_at: r.expires_at || undefined,
         }));
         return json({ events }, 200, {
-          'Cache-Control': 'public, max-age=60, s-maxage=120',
+          'Cache-Control': 'public, max-age=10, s-maxage=15',
         });
       }
 
@@ -2829,6 +3109,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const { user } = await requireSession(request, env, body);
         const title = String(body.title ?? '').trim().slice(0, 100);
         const category = String(body.category ?? 'Community & Charity').trim().slice(0, 40) || 'Community & Charity';
+        const eventType = String(body.event_type ?? '').trim().slice(0, 60) || undefined;
+        const dressCode = String(body.dress_code ?? '').trim().slice(0, 60) || undefined;
         const county = String(body.county ?? '').trim().slice(0, 40);
         const venue = String(body.venue ?? '').trim().slice(0, 120);
         const eventDate = String(body.event_date ?? '').trim().slice(0, 10);
@@ -2836,6 +3118,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const organizerName = String(body.organizer_name ?? user.username).trim().slice(0, 80);
         const description = String(body.description ?? '').trim().slice(0, 600);
         const entryFee = Math.max(0, Math.min(1_000_000, Math.round(Number(body.entry_fee_kes ?? 0) || 0)));
+        const totalSeats = Math.max(0, Math.min(100_000, Math.round(Number(body.total_seats ?? 0) || 0)));
+        const setupCostKes = Math.max(0, Math.min(100_000_000, Math.round(Number(body.setup_cost_kes ?? 0) || 0)));
+        const linkedSkuId = String(body.linked_sku_id ?? '').trim().slice(0, 64) || undefined;
 
         if (title.length < 2) return json({ error: 'Event title must be at least 2 characters' }, 400);
         if (!isValidKenyanCounty(county)) return json({ error: 'Select a valid Kenyan county' }, 400);
@@ -2859,9 +3144,16 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const eventId = existingRow ? existingRow.id : existingId || `evt_${randomHex(5)}`;
         const isFeatured = existingRow ? Boolean(existingRow.is_featured) : false;
         const expiresAt = `${eventDate}T23:59:59Z`;
+        const rawSold =
+          body.tickets_sold !== undefined
+            ? Math.round(Number(body.tickets_sold) || 0)
+            : Number(existingRow?.tickets_sold ?? 0) || 0;
+        const ticketsSold =
+          totalSeats > 0 ? Math.max(0, Math.min(totalSeats, rawSold)) : Math.max(0, Math.min(100_000, rawSold));
+        const finalLinkedSkuId = linkedSkuId || existingRow?.linked_sku_id || undefined;
 
         await env.DB.prepare(
-          'INSERT OR REPLACE INTO events (id, owner_uid, owner_username, title, category, county, venue, event_date, event_time, entry_fee_kes, description, organizer_name, is_featured, mpesa_receipt, created, updated, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+          'INSERT OR REPLACE INTO events (id, owner_uid, owner_username, title, category, event_type, dress_code, county, venue, event_date, event_time, entry_fee_kes, total_seats, tickets_sold, setup_cost_kes, linked_sku_id, description, organizer_name, is_featured, mpesa_receipt, created, updated, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         )
           .bind(
             eventId,
@@ -2869,11 +3161,17 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             existingRow ? existingRow.owner_username : user.username,
             title,
             category,
+            eventType || null,
+            dressCode || null,
             county,
             venue,
             eventDate,
             eventTime,
             entryFee,
+            totalSeats,
+            ticketsSold,
+            setupCostKes,
+            finalLinkedSkuId || null,
             description,
             organizerName,
             isFeatured ? 1 : 0,
@@ -2890,11 +3188,17 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           owner_username: existingRow ? existingRow.owner_username : user.username,
           title,
           category,
+          ...(eventType ? { event_type: eventType } : {}),
+          ...(dressCode ? { dress_code: dressCode } : {}),
           county,
           venue,
           event_date: eventDate,
           event_time: eventTime,
           entry_fee_kes: entryFee,
+          total_seats: totalSeats,
+          tickets_sold: ticketsSold,
+          setup_cost_kes: setupCostKes,
+          ...(finalLinkedSkuId ? { linked_sku_id: finalLinkedSkuId } : {}),
           description,
           organizer_name: organizerName,
           is_featured: isFeatured,
@@ -2906,7 +3210,62 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         return json({ ok: true, event });
       }
 
-      if (pathname.startsWith('/api/events/') && !pathname.endsWith('/status') && request.method === 'DELETE') {
+      if (pathname.startsWith('/api/events/') && pathname.endsWith('/tickets') && request.method === 'POST') {
+        await ensureExtendedTables(env.DB);
+        const { user } = await requireSession(request, env, body);
+        const eventId = decodeURIComponent(pathname.slice('/api/events/'.length, -'/tickets'.length));
+        const r = await env.DB.prepare('SELECT * FROM events WHERE id = ?')
+          .bind(eventId)
+          .first<EventRow>();
+        if (!r) return json({ error: 'Event not found' }, 404);
+        if (r.owner_uid !== user.uid && !user.admin) {
+          return json({ error: 'Not allowed to update tickets for this event' }, 403);
+        }
+        const totalSeats = Math.max(0, Number(r.total_seats ?? 0) || 0);
+        const currentSold = Math.max(0, Number(r.tickets_sold ?? 0) || 0);
+        let nextSold = currentSold;
+        if (body.tickets_sold !== undefined && Number.isFinite(Number(body.tickets_sold))) {
+          nextSold = Math.round(Number(body.tickets_sold));
+        } else if (body.delta !== undefined && Number.isFinite(Number(body.delta))) {
+          nextSold = currentSold + Math.round(Number(body.delta));
+        } else {
+          return json({ error: 'Provide tickets_sold or delta' }, 400);
+        }
+        if (nextSold < 0) nextSold = 0;
+        if (totalSeats > 0 && nextSold > totalSeats) nextSold = totalSeats;
+        const stamp = nowUtcIso();
+        await env.DB.prepare('UPDATE events SET tickets_sold = ?, updated = ? WHERE id = ?')
+          .bind(nextSold, stamp, eventId)
+          .run();
+        const event: LocalEvent = {
+          id: r.id,
+          owner_uid: r.owner_uid,
+          owner_username: r.owner_username,
+          title: r.title,
+          category: r.category,
+          ...(r.event_type ? { event_type: r.event_type } : {}),
+          ...(r.dress_code ? { dress_code: r.dress_code } : {}),
+          county: r.county,
+          venue: r.venue,
+          event_date: r.event_date,
+          event_time: r.event_time,
+          entry_fee_kes: Number(r.entry_fee_kes) || 0,
+          total_seats: totalSeats,
+          tickets_sold: nextSold,
+          setup_cost_kes: Number(r.setup_cost_kes ?? 0) || 0,
+          ...(r.linked_sku_id ? { linked_sku_id: r.linked_sku_id } : {}),
+          description: r.description,
+          organizer_name: r.organizer_name,
+          is_featured: Boolean(r.is_featured),
+          mpesa_receipt: r.mpesa_receipt || undefined,
+          created: r.created,
+          updated: stamp,
+          expires_at: r.expires_at || undefined,
+        };
+        return json({ ok: true, event });
+      }
+
+      if (pathname.startsWith('/api/events/') && !pathname.endsWith('/status') && !pathname.endsWith('/tickets') && request.method === 'DELETE') {
         await ensureExtendedTables(env.DB);
         const { user } = await requireSession(request, env);
         const eventId = decodeURIComponent(pathname.slice('/api/events/'.length));
@@ -2925,6 +3284,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const phone = normalizeKenyaMsisdn(body.phone);
         const title = String(body.title ?? '').trim().slice(0, 100);
         const category = String(body.category ?? 'Community & Charity').trim().slice(0, 40) || 'Community & Charity';
+        const eventType = String(body.event_type ?? '').trim().slice(0, 60) || undefined;
+        const dressCode = String(body.dress_code ?? '').trim().slice(0, 60) || undefined;
         const county = String(body.county ?? '').trim().slice(0, 40);
         const venue = String(body.venue ?? '').trim().slice(0, 120);
         const eventDate = String(body.event_date ?? '').trim().slice(0, 10);
@@ -2932,6 +3293,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const organizerName = String(body.organizer_name ?? user.username).trim().slice(0, 80);
         const description = String(body.description ?? '').trim().slice(0, 600);
         const entryFee = Math.max(0, Math.min(1_000_000, Math.round(Number(body.entry_fee_kes ?? 0) || 0)));
+        const totalSeats = Math.max(0, Math.min(100_000, Math.round(Number(body.total_seats ?? 0) || 0)));
+        const setupCostKes = Math.max(0, Math.min(100_000_000, Math.round(Number(body.setup_cost_kes ?? 0) || 0)));
+        const linkedSkuId = String(body.linked_sku_id ?? '').trim().slice(0, 64) || undefined;
 
         if (title.length < 2) return json({ error: 'Event title must be at least 2 characters' }, 400);
         if (!isValidKenyanCounty(county)) return json({ error: 'Select a valid Kenyan county' }, 400);
@@ -2950,8 +3314,16 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
         const stamp = nowUtcIso();
         const expiresAt = `${eventDate}T23:59:59Z`;
+        const rawSold =
+          body.tickets_sold !== undefined
+            ? Math.round(Number(body.tickets_sold) || 0)
+            : Number(existingRow?.tickets_sold ?? 0) || 0;
+        const ticketsSold =
+          totalSeats > 0 ? Math.max(0, Math.min(totalSeats, rawSold)) : Math.max(0, Math.min(100_000, rawSold));
+        const finalLinkedSkuId = linkedSkuId || existingRow?.linked_sku_id || undefined;
+
         await env.DB.prepare(
-          'INSERT OR REPLACE INTO events (id, owner_uid, owner_username, title, category, county, venue, event_date, event_time, entry_fee_kes, description, organizer_name, is_featured, mpesa_receipt, created, updated, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+          'INSERT OR REPLACE INTO events (id, owner_uid, owner_username, title, category, event_type, dress_code, county, venue, event_date, event_time, entry_fee_kes, total_seats, tickets_sold, setup_cost_kes, linked_sku_id, description, organizer_name, is_featured, mpesa_receipt, created, updated, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         )
           .bind(
             eventId,
@@ -2959,11 +3331,17 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             existingRow ? existingRow.owner_username : user.username,
             title,
             category,
+            eventType || null,
+            dressCode || null,
             county,
             venue,
             eventDate,
             eventTime,
             entryFee,
+            totalSeats,
+            ticketsSold,
+            setupCostKes,
+            finalLinkedSkuId || null,
             description,
             organizerName,
             existingRow?.is_featured ? 1 : 0,
@@ -2980,11 +3358,17 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           owner_username: existingRow ? existingRow.owner_username : user.username,
           title,
           category,
+          ...(eventType ? { event_type: eventType } : {}),
+          ...(dressCode ? { dress_code: dressCode } : {}),
           county,
           venue,
           event_date: eventDate,
           event_time: eventTime,
           entry_fee_kes: entryFee,
+          total_seats: totalSeats,
+          tickets_sold: ticketsSold,
+          setup_cost_kes: setupCostKes,
+          ...(finalLinkedSkuId ? { linked_sku_id: finalLinkedSkuId } : {}),
           description,
           organizer_name: organizerName,
           is_featured: Boolean(existingRow?.is_featured),
@@ -3108,11 +3492,17 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           owner_username: r.owner_username,
           title: r.title,
           category: r.category,
+          ...(r.event_type ? { event_type: r.event_type } : {}),
+          ...(r.dress_code ? { dress_code: r.dress_code } : {}),
           county: r.county,
           venue: r.venue,
           event_date: r.event_date,
           event_time: r.event_time,
           entry_fee_kes: Number(r.entry_fee_kes) || 0,
+          total_seats: Number(r.total_seats ?? 0) || 0,
+          tickets_sold: Number(r.tickets_sold ?? 0) || 0,
+          setup_cost_kes: Number(r.setup_cost_kes ?? 0) || 0,
+          ...(r.linked_sku_id ? { linked_sku_id: r.linked_sku_id } : {}),
           description: r.description,
           organizer_name: r.organizer_name,
           is_featured: Boolean(r.is_featured),
@@ -3158,6 +3548,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           skus: state.skus,
           restocks: state.restocks,
           sales: state.sales,
+          dispatches: state.dispatches || [],
           staff,
           ads: allAds.filter((a) => a.owner_uid === user.uid),
           pos,
@@ -3213,7 +3604,11 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               : existingSku.initial_stock ?? Math.max(roundedUnits, existingSku.units_remaining ?? 0);
           const cleanBrand = String(r.brand || '').trim().slice(0, 60) || undefined;
           const cleanUnit = String(r.unit || 'unit(s)').trim().slice(0, 20);
-          const cleanSpecs = String(r.specs || '').trim().slice(0, 240) || undefined;
+          const itemMode = String(r.item_mode || '').trim().slice(0, 60) || undefined;
+          const customFields = sanitizeCustomFields(r.custom_fields);
+          const imageUrl = sanitizeProductPhotoDataUrl(r.image_url);
+          const rawSpecs = String(r.specs || '').trim();
+          const cleanSpecs = buildSpecsFromCustomFields(customFields, rawSpecs).slice(0, 280) || undefined;
           const canonicalKey =
             String(r.canonical_key || '').trim() || buildCanonicalProductKey(name, cleanBrand, cleanUnit);
           const sku: VendorSku = {
@@ -3222,6 +3617,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             barcode: String(r.barcode || '').trim().slice(0, 40) || undefined,
             canonical_key: canonicalKey || undefined,
             specs: cleanSpecs,
+            item_mode: itemMode,
+            custom_fields: customFields,
+            image_url: imageUrl,
             name,
             brand: cleanBrand,
             category: String(r.category || 'General').trim().slice(0, 50),
@@ -3247,12 +3645,19 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const { user } = await requireSession(request, env, body);
         const itemsRaw = body.items;
         if (!Array.isArray(itemsRaw) || itemsRaw.length === 0) {
-          return json({ error: 'Add at least one restock item' }, 400);
+          return json({ error: 'Add at least one restock or expense item' }, 400);
         }
         const cleanDate = String(body.date || todayIso(env)).slice(0, 10) || todayIso(env);
         const stamp = nowUtcIso();
         const state = await loadVendorState(env.DB, user.uid);
         const added: VendorRestockPurchase[] = [];
+        const validExpenseModes = new Set<VendorExpenseMode>([
+          'resale_stock',
+          'ingredient_supply',
+          'fleet_expense',
+          'service_consumable',
+          'event_expense',
+        ]);
 
         for (const raw of itemsRaw) {
           if (!raw || typeof raw !== 'object') continue;
@@ -3267,45 +3672,57 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           const supplier = String(r.supplier || 'Wholesale').trim().slice(0, 80);
           const category = String(r.category || 'Inventory').trim().slice(0, 50);
           const skuId = String(r.sku_id || '').trim();
-          let sku = skuId
-            ? state.skus.find((s) => s.id === skuId)
-            : state.skus.find((s) => s.name.toLowerCase() === itemName.toLowerCase());
+          const addToSkus = r.add_to_skus !== false;
+          const rawMode = String(r.expense_mode || '').trim() as VendorExpenseMode;
+          const expenseMode: VendorExpenseMode = validExpenseModes.has(rawMode)
+            ? rawMode
+            : addToSkus
+              ? 'resale_stock'
+              : 'ingredient_supply';
+          const customFields = sanitizeCustomFields(r.custom_fields);
 
-          if (sku) {
-            sku.units_remaining = Math.round((sku.units_remaining + qty) * 1000) / 1000;
-            if (sku.units_remaining > (sku.initial_stock ?? 0)) {
-              sku.initial_stock = sku.units_remaining;
+          let sku: VendorSku | undefined;
+          if (addToSkus) {
+            sku = skuId
+              ? state.skus.find((s) => s.id === skuId)
+              : state.skus.find((s) => s.name.toLowerCase() === itemName.toLowerCase());
+
+            if (sku) {
+              sku.units_remaining = Math.round((sku.units_remaining + qty) * 1000) / 1000;
+              if (sku.units_remaining > (sku.initial_stock ?? 0)) {
+                sku.initial_stock = sku.units_remaining;
+              }
+              sku.cost_price = unitCost;
+              if (r.sell_price !== undefined && Number(r.sell_price) >= 0) {
+                sku.sell_price = Number(r.sell_price);
+              }
+              sku.updated = stamp;
+            } else {
+              const cleanBrand = String(r.brand || '').trim().slice(0, 60) || undefined;
+              const cleanUnit = String(r.unit || 'unit(s)').trim().slice(0, 20);
+              const newSku: VendorSku = {
+                id: randomHex(5),
+                sku_code: itemName.replace(/[^A-Za-z0-9]+/g, '-').toUpperCase().slice(0, 16),
+                canonical_key: buildCanonicalProductKey(itemName, cleanBrand, cleanUnit) || undefined,
+                specs: String(r.specs || '').trim().slice(0, 240) || undefined,
+                name: itemName,
+                brand: cleanBrand,
+                category,
+                unit: cleanUnit,
+                cost_price: unitCost,
+                sell_price:
+                  r.sell_price !== undefined && Number(r.sell_price) >= 0
+                    ? Number(r.sell_price)
+                    : Math.round(unitCost * 1.2),
+                units_remaining: qty,
+                initial_stock: qty,
+                reorder_level: 5,
+                published: true,
+                updated: stamp,
+              };
+              state.skus.unshift(newSku);
+              sku = newSku;
             }
-            sku.cost_price = unitCost;
-            if (r.sell_price !== undefined && Number(r.sell_price) >= 0) {
-              sku.sell_price = Number(r.sell_price);
-            }
-            sku.updated = stamp;
-          } else if (r.add_to_skus !== false) {
-            const cleanBrand = String(r.brand || '').trim().slice(0, 60) || undefined;
-            const cleanUnit = String(r.unit || 'unit(s)').trim().slice(0, 20);
-            const newSku: VendorSku = {
-              id: randomHex(5),
-              sku_code: itemName.replace(/[^A-Za-z0-9]+/g, '-').toUpperCase().slice(0, 16),
-              canonical_key: buildCanonicalProductKey(itemName, cleanBrand, cleanUnit) || undefined,
-              specs: String(r.specs || '').trim().slice(0, 240) || undefined,
-              name: itemName,
-              brand: cleanBrand,
-              category,
-              unit: cleanUnit,
-              cost_price: unitCost,
-              sell_price:
-                r.sell_price !== undefined && Number(r.sell_price) >= 0
-                  ? Number(r.sell_price)
-                  : Math.round(unitCost * 1.2),
-              units_remaining: qty,
-              initial_stock: qty,
-              reorder_level: 5,
-              published: true,
-              updated: stamp,
-            };
-            state.skus.unshift(newSku);
-            sku = newSku;
           }
           const paymentStatus = r.payment_status === 'credit' ? 'credit' : 'paid';
           added.push({
@@ -3321,6 +3738,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             note: String(r.note || '').trim().slice(0, 160) || undefined,
             payment_status: paymentStatus,
             paid: r.paid === undefined ? paymentStatus !== 'credit' : Boolean(r.paid),
+            expense_mode: expenseMode,
+            ...(customFields ? { custom_fields: customFields } : {}),
           });
         }
         state.restocks = [...added, ...state.restocks];
@@ -3518,6 +3937,90 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         await saveVendorState(env.DB, user.uid, state);
         await rebuildVendorListings(env.DB, user, state.skus);
         return json({ skus: state.skus, sales: state.sales });
+      }
+
+      if (pathname === '/api/business/dispatches' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        const vehiclePlate = String(body.vehicle_plate ?? '').trim().toUpperCase().slice(0, 24);
+        const driverName = String(body.driver_name ?? '').trim().slice(0, 60);
+        const route = String(body.route ?? '').trim().slice(0, 120);
+        if (!vehiclePlate || !driverName || !route) {
+          return json({ error: 'Vehicle plate, driver name, and route are required' }, 400);
+        }
+        const seatsTotal = Math.max(1, Math.round(Number(body.seats_total ?? 14) || 14));
+        const seatsBooked = Math.max(0, Math.min(seatsTotal, Math.round(Number(body.seats_booked ?? 0) || 0)));
+        const rawStatus = String(body.status || 'boarding').trim();
+        const status: TransportDispatchRecord['status'] =
+          rawStatus === 'en_route' || rawStatus === 'arrived' ? rawStatus : 'boarding';
+        const stamp = nowUtcIso();
+        const id = String(body.id || '').trim() || `dsp_${randomHex(5)}`;
+        const state = await loadVendorState(env.DB, user.uid);
+        state.dispatches = state.dispatches || [];
+        const rec: TransportDispatchRecord = {
+          id,
+          date: String(body.date || todayIso(env)).slice(0, 10) || todayIso(env),
+          departure_time: String(body.departure_time || '07:00').trim().slice(0, 20),
+          eta: String(body.eta || '').trim().slice(0, 20),
+          vehicle_plate: vehiclePlate,
+          driver_name: driverName,
+          route,
+          seats_total: seatsTotal,
+          seats_booked: seatsBooked,
+          fare_kes: Math.max(0, Number(body.fare_kes ?? 0) || 0),
+          fuel_cost_kes: Math.max(0, Number(body.fuel_cost_kes ?? 0) || 0),
+          driver_commission_kes: Math.max(0, Number(body.driver_commission_kes ?? 0) || 0),
+          maintenance_cost_kes: Math.max(0, Number(body.maintenance_cost_kes ?? 0) || 0),
+          stage_fee_kes: Math.max(0, Number(body.stage_fee_kes ?? 0) || 0),
+          status,
+          note: String(body.note || '').trim().slice(0, 160) || undefined,
+          updated: stamp,
+        };
+        const idx = state.dispatches.findIndex((d) => d.id === id);
+        if (idx >= 0) state.dispatches[idx] = rec;
+        else state.dispatches.unshift(rec);
+        await saveVendorState(env.DB, user.uid, state);
+        return json({ dispatches: state.dispatches });
+      }
+
+      if (pathname === '/api/business/dispatches/manage' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        const id = String(body.id || '').trim();
+        const action = body.action === 'delete' ? 'delete' : 'update';
+        if (!id) return json({ error: 'Missing dispatch id' }, 400);
+        const state = await loadVendorState(env.DB, user.uid);
+        state.dispatches = state.dispatches || [];
+        const idx = state.dispatches.findIndex((d) => d.id === id);
+        if (idx < 0) return json({ error: 'Dispatch record not found' }, 404);
+        if (action === 'delete') {
+          state.dispatches.splice(idx, 1);
+        } else {
+          const existing = state.dispatches[idx];
+          const merged = { ...existing, ...body, id: existing.id };
+          const seatsTotal = Math.max(1, Math.round(Number(merged.seats_total ?? 14) || 14));
+          const seatsBooked = Math.max(0, Math.min(seatsTotal, Math.round(Number(merged.seats_booked ?? 0) || 0)));
+          const rawStatus = String(merged.status || 'boarding').trim();
+          state.dispatches[idx] = {
+            ...existing,
+            date: String(merged.date || existing.date).slice(0, 10),
+            departure_time: String(merged.departure_time || existing.departure_time).trim().slice(0, 20),
+            eta: String(merged.eta || '').trim().slice(0, 20),
+            vehicle_plate: String(merged.vehicle_plate || existing.vehicle_plate).trim().toUpperCase().slice(0, 24),
+            driver_name: String(merged.driver_name || existing.driver_name).trim().slice(0, 60),
+            route: String(merged.route || existing.route).trim().slice(0, 120),
+            seats_total: seatsTotal,
+            seats_booked: seatsBooked,
+            fare_kes: Math.max(0, Number(merged.fare_kes ?? 0) || 0),
+            fuel_cost_kes: Math.max(0, Number(merged.fuel_cost_kes ?? 0) || 0),
+            driver_commission_kes: Math.max(0, Number(merged.driver_commission_kes ?? 0) || 0),
+            maintenance_cost_kes: Math.max(0, Number(merged.maintenance_cost_kes ?? 0) || 0),
+            stage_fee_kes: Math.max(0, Number(merged.stage_fee_kes ?? 0) || 0),
+            status: rawStatus === 'en_route' || rawStatus === 'arrived' ? rawStatus : 'boarding',
+            note: String(merged.note || '').trim().slice(0, 160) || undefined,
+            updated: nowUtcIso(),
+          };
+        }
+        await saveVendorState(env.DB, user.uid, state);
+        return json({ dispatches: state.dispatches });
       }
 
       if (pathname === '/api/business/staff' && request.method === 'GET') {

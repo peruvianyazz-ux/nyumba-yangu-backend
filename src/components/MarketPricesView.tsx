@@ -512,6 +512,32 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
     });
   }, [vendorListings, vendorSearch, countyFilter, department]);
 
+  const liveTransportOperators = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return vendorListings.filter((v) => {
+      const isTransport =
+        v.category === 'Travelling & Transport' ||
+        v.business_type === 'Travelling & Transport';
+      if (!isTransport) return false;
+      if (countyFilter !== 'All' && v.county !== countyFilter) return false;
+      if (!q) return true;
+      const sacco = String(v.custom_fields?.sacco_name || '').toLowerCase();
+      const route = String(v.custom_fields?.route_corridor || '').toLowerCase();
+      const stage = String(v.custom_fields?.boarding_stage || '').toLowerCase();
+      return (
+        v.shop_name.toLowerCase().includes(q) ||
+        sacco.includes(q) ||
+        route.includes(q) ||
+        stage.includes(q) ||
+        v.product.toLowerCase().includes(q) ||
+        (v.brand || '').toLowerCase().includes(q) ||
+        (v.specs || '').toLowerCase().includes(q) ||
+        v.county.toLowerCase().includes(q) ||
+        v.town.toLowerCase().includes(q)
+      );
+    });
+  }, [vendorListings, search, countyFilter]);
+
   const activeAds = useMemo(() => ads.filter((a) => isAdLive(a)), [ads]);
 
   const toggleCandidate = (key: string) => {
@@ -1164,6 +1190,121 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                       ))}
                     </div>
                   )}
+
+                  {/* Live Verified SACCO & Transport Operators */}
+                  <div className="pt-2 border-t border-sky-200/70 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h4 className="text-[11px] font-bold uppercase tracking-wider text-sky-900 flex items-center gap-1.5">
+                        <Store className="w-3.5 h-3.5 text-[#0284C7]" />
+                        Live SACCO &amp; Transport Operators ({liveTransportOperators.length})
+                      </h4>
+                      <span className="text-[11px] text-slate-600">
+                        Search above by SACCO, bus company, or route corridor
+                      </span>
+                    </div>
+
+                    {liveTransportOperators.length === 0 ? (
+                      <div className="rounded-xl bg-white/80 border border-sky-100 px-3 py-2.5 text-xs text-slate-600">
+                        No live transport operators match your current search or county filter yet.
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                        {liveTransportOperators.map((op) => {
+                          const saccoName = String(op.custom_fields?.sacco_name || op.shop_name || op.brand || 'Transport Operator');
+                          const routeCorridor = String(op.custom_fields?.route_corridor || op.product);
+                          const estDuration = String(op.custom_fields?.est_duration || op.custom_fields?.eta || '').trim();
+                          const departureTime = String(op.custom_fields?.departure_time || '').trim();
+                          const stage = String(op.custom_fields?.boarding_stage || '').trim();
+                          const seatsLeft = Math.max(0, Number(op.units_remaining || 0));
+                          return (
+                            <div
+                              key={op.id}
+                              className="rounded-2xl bg-white/95 border border-sky-200/80 p-3 flex flex-col justify-between gap-2.5 shadow-xs"
+                            >
+                              <div className="space-y-1">
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <p className="text-xs font-extrabold text-slate-900 truncate">
+                                      {saccoName}
+                                    </p>
+                                    <p className="text-[11px] font-semibold text-sky-800 truncate">
+                                      {routeCorridor}
+                                    </p>
+                                  </div>
+                                  <span className="font-mono text-xs font-extrabold text-[#0284C7] tabular-nums shrink-0">
+                                    {formatKes(op.price)}
+                                  </span>
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-600">
+                                  <span className="px-2 py-0.5 rounded-md bg-sky-50 border border-sky-100 font-semibold text-sky-900 tabular-nums">
+                                    {seatsLeft > 0 ? `${seatsLeft} seats left` : 'Full'}
+                                  </span>
+                                  {estDuration && (
+                                    <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-medium">
+                                      Est. {estDuration}
+                                    </span>
+                                  )}
+                                  {departureTime && (
+                                    <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-medium">
+                                      Dep {departureTime}
+                                    </span>
+                                  )}
+                                </div>
+
+                                <p className="text-[10px] text-slate-500 truncate">
+                                  {stage ? `${stage} · ` : ''}
+                                  {op.town}, {op.county}
+                                </p>
+                              </div>
+
+                              <div className="flex items-center justify-between gap-1.5 pt-1.5 border-t border-slate-100">
+                                {onAddToTrip ? (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onAddToTrip(defaultTripId, {
+                                        product: `${saccoName}: ${routeCorridor}`,
+                                        brand: saccoName,
+                                        unit: op.unit || 'seat',
+                                        est_price: op.price,
+                                        qty: 1,
+                                        preferred_shop: op.shop_name,
+                                        vendor_listing_id: op.id,
+                                        ...(estDuration ? { specs_note: `Est. ${estDuration}` } : {}),
+                                      })
+                                    }
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#1F5FCF] text-white text-[11px] font-semibold hover:bg-[#194EB0]"
+                                  >
+                                    <Plus className="w-3 h-3" />
+                                    Add to Trip
+                                  </button>
+                                ) : (
+                                  <span />
+                                )}
+                                {op.allow_message && onMessageUser && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onMessageUser(
+                                        op.vendor_uid,
+                                        op.vendor_username,
+                                        `Route inquiry (${saccoName}): ${routeCorridor}`
+                                      )
+                                    }
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#2EAB48] text-white text-[11px] font-semibold hover:bg-[#248F3B]"
+                                  >
+                                    <MessageCircle className="w-3 h-3" />
+                                    Book / Ask
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
 

@@ -33,12 +33,14 @@ import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall.ts';
 import { ApiHttpError, api } from './lib/api.ts';
 import {
   clearDecryptedFileCacheForUser,
+  createClientVaultBundle,
   decryptVaultState,
   encryptVaultState,
   sha256PlaintextHex,
   unwrapDekWithPassword,
   wrapDekWithPassword,
 } from './lib/crypto.ts';
+import { firebaseSignOut, testConnection } from './lib/firebase.ts';
 import {
   clearAccountCache,
   emptyAccountCache,
@@ -51,6 +53,7 @@ import {
   applyChanges,
   defaultPolicies,
   diffChanges,
+  emptyHouseholdData,
   finishSync,
   isBuiltinReleasePortalUrl,
   isNewerVersion,
@@ -546,9 +549,10 @@ export default function App() {
     }
   }, [updateCache]);
 
-  // Boot: load policies + restore session from HttpOnly cookie
+  // Boot: verify Firebase connectivity, load policies + restore session from HttpOnly cookie
   useEffect(() => {
     let active = true;
+    void testConnection();
     (async () => {
       try {
         const [polRes, evtRes] = await Promise.all([
@@ -1535,6 +1539,7 @@ export default function App() {
               ? {
                   ...cur,
                   token: res.token,
+                  has_local_password: true,
                   vault_envelope:
                     cur.vault_envelope && nextWrappedDekPw
                       ? { ...cur.vault_envelope, wrapped_dek_pw: nextWrappedDekPw }
@@ -1543,8 +1548,78 @@ export default function App() {
               : cur
           );
         }}
-        onDeleteAccount={async (password) => {
-          await api.deleteAccount(session.token, password);
+        onEnableEncryption={async (passphrase) => {
+          const s = sessionRef.current;
+          if (!s) throw new Error('Not signed in');
+          const bundle = await createClientVaultBundle(passphrase);
+          let activeToken = s.token;
+          if (s.has_local_password === false) {
+            const pwRes = await api.changePassword(s.token, '', passphrase);
+            activeToken = pwRes.token;
+          }
+          const compact = stripStaticProducts(cacheRef.current.local);
+          const cipher = await encryptVaultState(s.uid, 1, bundle.vaultDek, compact);
+          const initRes = await api.initVaultEnvelope(activeToken, {
+            vault_salt: bundle.vaultSalt,
+            wrapped_dek_pw: bundle.wrappedDekPw,
+            wrapped_dek_recovery: bundle.wrappedDekRecovery,
+            vault_ciphertext: cipher,
+          });
+          vaultDekRef.current = bundle.vaultDek;
+          setVaultDek(bundle.vaultDek);
+          vaultVersionRef.current = initRes.vault_envelope.version || 1;
+          setVaultVersion(initRes.vault_envelope.version || 1);
+          lastPushedVaultHashRef.current = sha256PlaintextHex(compact);
+          setShowVaultUnlock(false);
+          setSession((cur) =>
+            cur
+              ? {
+                  ...cur,
+                  token: activeToken,
+                  has_local_password: true,
+                  vault_envelope: initRes.vault_envelope,
+                }
+              : cur
+          );
+          updateCache((cur) => ({
+            ...cur,
+            base: cur.local,
+            lastSynced: new Date().toISOString(),
+          }));
+          notify('End-to-End Encryption enabled');
+          return bundle.recoveryKey;
+        }}
+        onDisableEncryption={async (authPayload) => {
+          const s = sessionRef.current;
+          if (!s) throw new Error('Not signed in');
+          if (!vaultDekRef.current) {
+            throw new Error('Unlock your vault first before disabling encryption.');
+          }
+          // 1. Push decrypted local ledger to Standard Cloud Sync BEFORE removing vault envelope
+          const preSync = await api.sync(s.token, [], null, cacheRef.current.policies.updated || '');
+          const serverBase = preSync.data || emptyHouseholdData();
+          const changes = diffChanges(serverBase, cacheRef.current.local);
+          const syncRes = await api.sync(
+            s.token,
+            changes,
+            null,
+            cacheRef.current.policies.updated || ''
+          );
+          // 2. Remove server vault envelope after confirming plaintext sync
+          await api.disableVaultEnvelope(s.token, authPayload);
+          lockAndWipeDek();
+          setSession((cur) => (cur ? { ...cur, vault_envelope: null } : cur));
+          updateCache((cur) => ({
+            ...cur,
+            base: cur.local,
+            rev: syncRes.rev,
+            lastSynced: new Date().toISOString(),
+          }));
+          notify('Switched to Standard Cloud Sync with all records intact');
+        }}
+        onDeleteAccount={async (auth) => {
+          await api.deleteAccount(session.token, auth);
+          await firebaseSignOut();
           await clearDecryptedFileCacheForUser(session.uid).catch(() => undefined);
           clearAccountCache(session.uid);
           lockAndWipeDek();
@@ -1555,6 +1630,7 @@ export default function App() {
         onSignOut={async () => {
           const uid = session.uid;
           await api.signOut(session.token).catch(() => null);
+          await firebaseSignOut();
           await clearDecryptedFileCacheForUser(uid).catch(() => undefined);
           lockAndWipeDek();
           setSession(null);
@@ -1594,6 +1670,7 @@ export default function App() {
           onSignOut={async () => {
             const uid = session.uid;
             await api.signOut(session.token).catch(() => null);
+            await firebaseSignOut();
             await clearDecryptedFileCacheForUser(uid).catch(() => undefined);
             lockAndWipeDek();
             setSession(null);

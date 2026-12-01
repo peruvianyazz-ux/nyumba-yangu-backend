@@ -4,6 +4,7 @@ import {
   ArrowLeftRight,
   BarChart3,
   Barcode,
+  CalendarDays,
   Camera,
   Check,
   ChevronDown,
@@ -32,7 +33,9 @@ import {
   ShieldCheck,
   ShoppingBag,
   Smartphone,
+  Sparkles,
   Store,
+  Ticket,
   Trash2,
   TrendingUp,
   Truck,
@@ -73,7 +76,9 @@ const ALL_VENDOR_CATEGORIES = Array.from(
   new Set([...CATEGORIES.filter((c) => c !== 'All'), ...FIFTEEN_DEPARTMENTS])
 );
 import type {
+  EventCategory,
   HouseholdData,
+  LocalEvent,
   MarketPriceEntry,
   PosConnectorStatus,
   SalePaymentMethod,
@@ -88,6 +93,7 @@ import type {
   VendorSale,
   VendorSku,
   VendorStaffMember,
+  VerticalQuickAction,
 } from '../shared/types.ts';
 import {
   buildSpecsFromCustomFields,
@@ -447,11 +453,54 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const [sumStart, setSumStart] = useState('');
   const [sumEnd, setSumEnd] = useState('');
 
-  // POS Modal state
+  // POS Modal & Vertical Quick Action Modals state
   const [posModalOpen, setPosModalOpen] = useState(false);
   const [revealedPosKey, setRevealedPosKey] = useState<string | null>(null);
   const [manualPosKey, setManualPosKey] = useState('');
   const [csvText, setCsvText] = useState('');
+
+  const [events, setEvents] = useState<LocalEvent[]>([]);
+  const [eventPublishModalOpen, setEventPublishModalOpen] = useState(false);
+  const [eventPublishForm, setEventPublishForm] = useState({
+    title: '',
+    category: 'Music & Culture' as EventCategory,
+    event_type: 'Concert / Live Show',
+    total_seats: '150',
+    entry_fee_kes: '1000',
+    event_date: todayIsoDate(),
+    event_time: '18:00',
+    county: session.vendor_profile?.county || 'Nairobi',
+    venue: '',
+    dress_code: '',
+    organizer_name: session.vendor_profile?.shop_name || session.username,
+    description: '',
+  });
+  const [eventTicketsModalOpen, setEventTicketsModalOpen] = useState(false);
+  const [eventTicketsForm, setEventTicketsForm] = useState({
+    eventId: '',
+    tickets_sold: '0',
+  });
+  const [eventCostModalOpen, setEventCostModalOpen] = useState(false);
+  const [eventCostForm, setEventCostForm] = useState({
+    item_name: '',
+    supplier: '',
+    unit_cost: '',
+    date: todayIsoDate(),
+    payment_status: 'paid' as 'paid' | 'credit',
+    note: '',
+  });
+  const [transportRouteModalOpen, setTransportRouteModalOpen] = useState(false);
+  const [transportRouteForm, setTransportRouteForm] = useState({
+    sacco_name: session.vendor_profile?.shop_name || session.username,
+    route_corridor: '',
+    seats_total: '14',
+    seats_booked: '0',
+    fare_kes: '500',
+    est_duration: '3h 15m',
+    departure_time: '07:30',
+    boarding_stage: '',
+    vehicle_class: '14-Seater VIP Shuttle',
+  });
 
   const locationComplete = Boolean(
     profile.county.trim() && profile.town.trim() && profile.exact_location.trim()
@@ -465,20 +514,24 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const loadState = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await api.getBusinessState(session.token);
-      if (res.profile) {
-        setProfile(res.profile);
+      const [bizRes, evtRes] = await Promise.all([
+        api.getBusinessState(session.token),
+        api.fetchEvents().catch(() => ({ events: [] as LocalEvent[] })),
+      ]);
+      if (bizRes.profile) {
+        setProfile(bizRes.profile);
       }
-      const nextSkus = res.skus || [];
+      const nextSkus = bizRes.skus || [];
       setSkus(nextSkus);
       setSkuDrafts(nextSkus.map(toSkuDraft));
       setDeletedSkuIds([]);
-      setRestocks(res.restocks || []);
-      setSales(res.sales || []);
-      setDispatches(res.dispatches || []);
-      setStaff(res.staff || []);
-      setVendorAds(res.ads || []);
-      setPos(res.pos);
+      setRestocks(bizRes.restocks || []);
+      setSales(bizRes.sales || []);
+      setDispatches(bizRes.dispatches || []);
+      setStaff(bizRes.staff || []);
+      setVendorAds(bizRes.ads || []);
+      setPos(bizRes.pos);
+      setEvents(evtRes.events || []);
       if (nextSkus.length > 0) {
         setSaleRows((cur) => (cur.length > 0 ? cur : [emptySaleRow(nextSkus)]));
       }
@@ -1146,6 +1199,326 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     }
   };
 
+  const ownedEvents = useMemo(
+    () =>
+      events.filter(
+        (ev) => ev.owner_uid === session.uid || session.admin
+      ),
+    [events, session.admin, session.uid]
+  );
+
+  const handleQuickAction = (action: VerticalQuickAction) => {
+    if (action.kind === 'pos_checkout') {
+      setTab('sales');
+      return;
+    }
+    if (action.kind === 'scan_barcode') {
+      setTab('sales');
+      setBarcodeScannerState({ open: true, target: 'pos' });
+      return;
+    }
+    if (action.kind === 'transport_dispatch') {
+      setTab('purchases');
+      return;
+    }
+    if (action.kind === 'quick_sku') {
+      const codePrefix = vertical.fields.codePlaceholder.split('-')[0] || 'SKU';
+      const newId = `new_${makeLocalId()}`;
+      setSkuDrafts((prev) => [
+        {
+          id: newId,
+          isNew: true,
+          sku_code: `${codePrefix}-${String(prev.length + 1).padStart(3, '0')}`,
+          barcode: '',
+          name: '',
+          brand: '',
+          specs: '',
+          item_mode: action.prefill?.item_mode || vertical.itemModes?.[0] || '',
+          custom_fields: {},
+          image_url: '',
+          category: action.prefill?.category || vertical.id,
+          unit: action.prefill?.unit || vertical.fields.defaultUnit,
+          cost_price: '0',
+          sell_price: '0',
+          units_remaining: '0',
+          initial_stock: 0,
+          reorder_level: '5',
+          published: true,
+          contact_info: profile.contact_info || '',
+        },
+        ...prev,
+      ]);
+      setExpandedDesktopSkuIds((prev) => ({ ...prev, [newId]: true }));
+      setTab('inventory');
+      onNotify(`Prepared new ${vertical.fields.nameLabel.toLowerCase()} draft — fill details & save.`);
+      return;
+    }
+    if (action.kind === 'quick_expense') {
+      const mode = action.prefill?.expense_mode || defaultExpenseModeForVertical(vertical);
+      const isResale = mode === 'resale_stock';
+      setRestockRows((prev) => [
+        {
+          localId: makeLocalId(),
+          sku_id: '',
+          item_name: '',
+          brand: '',
+          supplier: '',
+          category: action.prefill?.category || vertical.id,
+          unit: action.prefill?.unit || vertical.fields.defaultUnit,
+          qty: isResale ? '10' : '1',
+          unit_cost: '',
+          sell_price: '',
+          payment_status: 'paid',
+          note: '',
+          add_to_skus: isResale,
+          expense_mode: mode,
+        },
+        ...prev.filter((r) => Boolean(r.sku_id || r.item_name.trim())),
+      ]);
+      setTab('purchases');
+      return;
+    }
+    if (action.kind === 'transport_add_route') {
+      setTransportRouteForm((prev) => ({
+        ...prev,
+        sacco_name: profile.shop_name || session.username || prev.sacco_name,
+        boarding_stage: prev.boarding_stage || profile.exact_location || profile.town || '',
+      }));
+      setTransportRouteModalOpen(true);
+      return;
+    }
+    if (action.kind === 'event_publish_seats') {
+      setEventPublishForm((prev) => ({
+        ...prev,
+        county: profile.county || prev.county || 'Nairobi',
+        venue: prev.venue || profile.exact_location || profile.town || '',
+        organizer_name: profile.shop_name || session.username || prev.organizer_name,
+        event_date: todayIsoDate(),
+      }));
+      setEventPublishModalOpen(true);
+      return;
+    }
+    if (action.kind === 'event_log_tickets') {
+      const firstEv = ownedEvents.find((e) => (e.total_seats || 0) > 0) || ownedEvents[0];
+      setEventTicketsForm({
+        eventId: firstEv ? firstEv.id : '',
+        tickets_sold: firstEv ? String(firstEv.tickets_sold || 0) : '0',
+      });
+      setEventTicketsModalOpen(true);
+      return;
+    }
+    if (action.kind === 'event_setup_cost') {
+      setEventCostForm({
+        item_name: '',
+        supplier: '',
+        unit_cost: '',
+        date: todayIsoDate(),
+        payment_status: 'paid',
+        note: '',
+      });
+      setEventCostModalOpen(true);
+    }
+  };
+
+  const handleSavePublishEvent = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!eventPublishForm.title.trim() || !eventPublishForm.venue.trim()) {
+      onNotify('Event title and venue are required.', 'err');
+      return;
+    }
+    setSaving(true);
+    try {
+      const seats = Math.max(0, Math.round(Number(eventPublishForm.total_seats) || 0));
+      const fee = Math.max(0, Math.round(Number(eventPublishForm.entry_fee_kes) || 0));
+      const res = await api.saveEvent(session.token, {
+        title: eventPublishForm.title.trim(),
+        category: eventPublishForm.category,
+        event_type: eventPublishForm.event_type.trim() || undefined,
+        total_seats: seats > 0 ? seats : undefined,
+        entry_fee_kes: fee,
+        event_date: eventPublishForm.event_date || todayIsoDate(),
+        event_time: eventPublishForm.event_time.trim() || '18:00',
+        county: eventPublishForm.county || 'Nairobi',
+        venue: eventPublishForm.venue.trim(),
+        dress_code: eventPublishForm.dress_code.trim() || undefined,
+        organizer_name:
+          eventPublishForm.organizer_name.trim() || profile.shop_name || session.username,
+        description: eventPublishForm.description.trim(),
+      });
+      setEvents((prev) => [res.event, ...prev.filter((ev) => ev.id !== res.event.id)]);
+      setEventPublishModalOpen(false);
+      setEventPublishForm((prev) => ({
+        ...prev,
+        title: '',
+        description: '',
+      }));
+      onNotify(
+        seats > 0
+          ? `Event published with ${seats} seats (${formatMoney(seats * fee)} est. revenue)`
+          : 'Event published to Planner & Community Calendar'
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to publish event', 'err');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveEventTickets = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!eventTicketsForm.eventId) {
+      onNotify('Select an event to update ticket sales.', 'err');
+      return;
+    }
+    const target = ownedEvents.find((ev) => ev.id === eventTicketsForm.eventId);
+    const cap = Math.max(0, Number(target?.total_seats || 0));
+    const sold = Math.max(
+      0,
+      cap > 0
+        ? Math.min(cap, Math.round(Number(eventTicketsForm.tickets_sold) || 0))
+        : Math.round(Number(eventTicketsForm.tickets_sold) || 0)
+    );
+    setSaving(true);
+    try {
+      const res = await api.logEventTickets(session.token, eventTicketsForm.eventId, {
+        tickets_sold: sold,
+      });
+      setEvents((prev) => prev.map((ev) => (ev.id === res.event.id ? res.event : ev)));
+      setEventTicketsModalOpen(false);
+      const remaining = cap > 0 ? Math.max(0, cap - sold) : null;
+      onNotify(
+        remaining !== null
+          ? `Tickets updated: ${sold} sold · ${remaining} seats left`
+          : `Tickets updated: ${sold} sold`
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to log sold tickets', 'err');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveEventCost = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!locationComplete) {
+      setEventCostModalOpen(false);
+      setEditingLocation(true);
+      onNotify('Set your Kenyan County, Town, and Exact Location first.', 'err');
+      return;
+    }
+    if (!eventCostForm.item_name.trim()) {
+      onNotify('Enter the crew, decor, DJ/MC, or venue expense name.', 'err');
+      return;
+    }
+    setSaving(true);
+    try {
+      const cost = Math.max(0, Number(eventCostForm.unit_cost || 0));
+      const res = await api.recordVendorRestocks(
+        session.token,
+        [
+          {
+            item_name: eventCostForm.item_name.trim(),
+            supplier: eventCostForm.supplier.trim() || 'Event Crew / Vendor',
+            category: 'Events & Planners',
+            unit: 'event',
+            qty: 1,
+            unit_cost: cost,
+            payment_status: eventCostForm.payment_status,
+            paid: eventCostForm.payment_status === 'paid',
+            note: eventCostForm.note.trim(),
+            add_to_skus: false,
+            expense_mode: 'event_expense',
+          },
+        ],
+        eventCostForm.date || todayIsoDate()
+      );
+      setSkus(res.skus || []);
+      setSkuDrafts((res.skus || []).map(toSkuDraft));
+      setRestocks(res.restocks || []);
+      setEventCostModalOpen(false);
+      onNotify('Event setup cost logged (kept separate from sellable stock)');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to log event setup cost', 'err');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveTransportRoute = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!locationComplete) {
+      setTransportRouteModalOpen(false);
+      setEditingLocation(true);
+      onNotify('Set your Kenyan County, Town, and Exact Location before publishing routes.', 'err');
+      return;
+    }
+    if (!transportRouteForm.sacco_name.trim() || !transportRouteForm.route_corridor.trim()) {
+      onNotify('SACCO/company name and route corridor are required.', 'err');
+      return;
+    }
+    setSaving(true);
+    try {
+      const seatsTotal = Math.max(1, Math.round(Number(transportRouteForm.seats_total) || 14));
+      const seatsBooked = Math.min(
+        seatsTotal,
+        Math.max(0, Math.round(Number(transportRouteForm.seats_booked) || 0))
+      );
+      const seatsOpen = Math.max(0, seatsTotal - seatsBooked);
+      const fareKes = Math.max(0, Number(transportRouteForm.fare_kes || 0));
+      const saccoName = transportRouteForm.sacco_name.trim();
+      const routeCorridor = transportRouteForm.route_corridor.trim();
+      const estDuration = transportRouteForm.est_duration.trim() || 'Check schedule';
+      const depTime = transportRouteForm.departure_time.trim() || '07:30';
+      const stage = transportRouteForm.boarding_stage.trim();
+      const vClass = transportRouteForm.vehicle_class.trim() || `${seatsTotal}-Seater`;
+
+      const res = await api.bulkSaveSkus(
+        session.token,
+        [
+          {
+            sku_code: `RTE-${String(skus.length + 1).padStart(3, '0')}`,
+            barcode: '',
+            name: routeCorridor,
+            brand: saccoName,
+            category: 'Travelling & Transport',
+            unit: 'seat',
+            item_mode: 'Transport Route',
+            specs: `${vClass} · Est. ${estDuration} · Dep ${depTime}${stage ? ` · ${stage}` : ''}`,
+            custom_fields: {
+              sacco_name: saccoName,
+              route_corridor: routeCorridor,
+              seats_total: String(seatsTotal),
+              seats_booked: String(seatsBooked),
+              est_duration: estDuration,
+              departure_time: depTime,
+              boarding_stage: stage,
+              vehicle_class: vClass,
+            },
+            cost_price: 0,
+            sell_price: fareKes,
+            units_remaining: seatsOpen,
+            initial_stock: seatsTotal,
+            reorder_level: 2,
+            published: true,
+            contact_info: profile.contact_info || '',
+          },
+        ],
+        []
+      );
+      const savedSkus = res.skus || [];
+      setSkus(savedSkus);
+      setSkuDrafts(savedSkus.map(toSkuDraft));
+      setTransportRouteModalOpen(false);
+      setTransportRouteForm((prev) => ({ ...prev, route_corridor: '' }));
+      await onRefreshVendorMarket();
+      onNotify(`Published ${saccoName} route (${seatsOpen}/${seatsTotal} seats left) to Vendor Market`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to publish route', 'err');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   // Quick POS scan / tile add helper
   const addSkuToSaleCart = useCallback(
     (sku: VendorSku) => {
@@ -1451,6 +1824,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     !pinModalOpen &&
     !staffModalOpen &&
     !posModalOpen &&
+    !eventPublishModalOpen &&
+    !eventTicketsModalOpen &&
+    !eventCostModalOpen &&
+    !transportRouteModalOpen &&
     !editingSale &&
     !editingRestock;
 
@@ -2677,6 +3054,101 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                 </div>
               </div>
             )}
+
+            {/* Tailored Category Quick Actions Bar (Adapts to active Business Vertical across 320px–1920px+) */}
+            {!isCashierLocked &&
+              (tab === 'inventory' || tab === 'purchases' || tab === 'sales') &&
+              vertical.quickActions &&
+              vertical.quickActions.length > 0 && (
+                <section
+                  aria-label="Category quick actions"
+                  className="bento-glass p-3 sm:p-4 space-y-2.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+                    <span
+                      className="text-[11px] font-extrabold uppercase tracking-wider flex items-center gap-1.5"
+                      style={{ color: vertical.theme.tintTextHex }}
+                    >
+                      <Sparkles className="w-3.5 h-3.5" style={{ color: vertical.theme.primaryHex }} />
+                      {vertical.shortLabel} Quick Actions
+                    </span>
+                    <span className="text-[11px] text-slate-500">
+                      Tailored one-tap shortcuts for your workspace
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                    {vertical.quickActions.map((qa) => {
+                      const isPrimary = qa.accent === 'primary';
+                      const isAmber = qa.accent === 'amber';
+                      return (
+                        <button
+                          key={qa.id}
+                          type="button"
+                          onClick={() => handleQuickAction(qa)}
+                          style={
+                            isPrimary
+                              ? {
+                                  background: vertical.theme.gradientCss,
+                                  boxShadow: vertical.theme.activeShadowCss,
+                                }
+                              : isAmber
+                                ? {
+                                    background: 'rgba(255, 251, 235, 0.92)',
+                                    borderColor: '#FDE68A',
+                                  }
+                                : undefined
+                          }
+                          className={`group rounded-2xl border p-3 text-left transition-all flex items-center justify-between gap-2.5 min-w-0 ${
+                            isPrimary
+                              ? 'border-transparent text-white hover:opacity-95'
+                              : isAmber
+                                ? 'text-amber-950 hover:shadow-sm'
+                                : 'bg-white/90 border-slate-200/90 text-slate-900 hover:border-slate-300 hover:shadow-sm'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <p className="text-xs font-extrabold truncate">{qa.label}</p>
+                            <p
+                              className={`text-[11px] truncate ${
+                                isPrimary
+                                  ? 'text-white/85'
+                                  : isAmber
+                                    ? 'text-amber-800'
+                                    : 'text-slate-500'
+                              }`}
+                            >
+                              {qa.subtitle}
+                            </p>
+                          </div>
+                          <span
+                            className={`w-7 h-7 rounded-xl flex items-center justify-center shrink-0 ${
+                              isPrimary
+                                ? 'bg-white/20 text-white'
+                                : isAmber
+                                  ? 'bg-amber-200/70 text-amber-900'
+                                  : 'bg-slate-100 text-slate-600'
+                            }`}
+                          >
+                            {qa.kind === 'scan_barcode' ? (
+                              <ScanBarcode className="w-3.5 h-3.5" />
+                            ) : qa.kind === 'pos_checkout' ? (
+                              <ShoppingBag className="w-3.5 h-3.5" />
+                            ) : qa.kind === 'event_publish_seats' ? (
+                              <CalendarDays className="w-3.5 h-3.5" />
+                            ) : qa.kind === 'event_log_tickets' ? (
+                              <Ticket className="w-3.5 h-3.5" />
+                            ) : qa.kind === 'transport_dispatch' || qa.kind === 'transport_add_route' ? (
+                              <Truck className="w-3.5 h-3.5" />
+                            ) : (
+                              <Plus className="w-3.5 h-3.5" />
+                            )}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
 
             {/* PURCHASES / RESTOCK / INGREDIENT & FLEET EXPENSE LEDGER */}
             {tab === 'purchases' && !isCashierLocked && (
@@ -6271,6 +6743,647 @@ Body:
                 </div>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Publish Event & Seats (Events & Planners) */}
+      {eventPublishModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Publish Event and Seat Capacity"
+        >
+          <div className="bento-glass w-full max-w-xl max-h-[92vh] flex flex-col overflow-hidden shadow-2xl border border-white/90">
+            <div className="px-5 py-4 border-b border-slate-200/80 flex items-center justify-between bg-white/90 shrink-0">
+              <div>
+                <h2 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
+                  <CalendarDays className="w-4 h-4 text-[#C026D3]" />
+                  Publish Event &amp; Seat Capacity
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Publishes to Maze® Calendar &amp; Community Planner with live remaining seats.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEventPublishModalOpen(false)}
+                aria-label="Close publish event modal"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSavePublishEvent} className="p-5 overflow-y-auto space-y-3 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Event Title *</label>
+                <input
+                  required
+                  value={eventPublishForm.title}
+                  onChange={(e) => setEventPublishForm((f) => ({ ...f, title: e.target.value }))}
+                  placeholder="e.g. Nairobi Sunset Groove & Grill"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Planner Category</label>
+                  <select
+                    value={eventPublishForm.category}
+                    onChange={(e) =>
+                      setEventPublishForm((f) => ({ ...f, category: e.target.value as EventCategory }))
+                    }
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                  >
+                    <option value="Music & Culture">Music &amp; Culture</option>
+                    <option value="Market & Pop-Up">Market &amp; Pop-Up</option>
+                    <option value="Tech & Business">Tech &amp; Business</option>
+                    <option value="Sports & Fitness">Sports &amp; Fitness</option>
+                    <option value="Community & Charity">Community &amp; Charity</option>
+                    <option value="Family & Church">Family &amp; Church</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Event Type</label>
+                  <input
+                    value={eventPublishForm.event_type}
+                    onChange={(e) => setEventPublishForm((f) => ({ ...f, event_type: e.target.value }))}
+                    placeholder="e.g. Concert, Wedding, Conference, Brunch"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Total Seats</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={eventPublishForm.total_seats}
+                    onChange={(e) => setEventPublishForm((f) => ({ ...f, total_seats: e.target.value }))}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Ticket Fee (KES)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={eventPublishForm.entry_fee_kes}
+                    onChange={(e) =>
+                      setEventPublishForm((f) => ({ ...f, entry_fee_kes: e.target.value }))
+                    }
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Dress Code</label>
+                  <input
+                    value={eventPublishForm.dress_code}
+                    onChange={(e) => setEventPublishForm((f) => ({ ...f, dress_code: e.target.value }))}
+                    placeholder="e.g. All White / Smart"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                  />
+                </div>
+              </div>
+
+              {Number(eventPublishForm.total_seats || 0) > 0 &&
+                Number(eventPublishForm.entry_fee_kes || 0) > 0 && (
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/90 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-emerald-950">
+                    <span className="font-semibold">
+                      Estimated Earnings ({Math.round(Number(eventPublishForm.total_seats))} seats ×{' '}
+                      {formatMoney(Math.round(Number(eventPublishForm.entry_fee_kes)))})
+                    </span>
+                    <strong className="text-sm font-extrabold text-emerald-700 tabular-nums">
+                      {formatMoney(
+                        Math.max(0, Math.round(Number(eventPublishForm.total_seats))) *
+                          Math.max(0, Math.round(Number(eventPublishForm.entry_fee_kes)))
+                      )}
+                    </strong>
+                  </div>
+                )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Date</label>
+                  <input
+                    type="date"
+                    required
+                    value={eventPublishForm.event_date}
+                    onChange={(e) => setEventPublishForm((f) => ({ ...f, event_date: e.target.value }))}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Start Time</label>
+                  <input
+                    type="time"
+                    value={eventPublishForm.event_time}
+                    onChange={(e) => setEventPublishForm((f) => ({ ...f, event_time: e.target.value }))}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">County</label>
+                  <select
+                    value={eventPublishForm.county}
+                    onChange={(e) => setEventPublishForm((f) => ({ ...f, county: e.target.value }))}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                  >
+                    {KENYA_COUNTIES.map((c) => (
+                      <option key={c.code} value={c.name}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Venue / Grounds *</label>
+                  <input
+                    required
+                    value={eventPublishForm.venue}
+                    onChange={(e) => setEventPublishForm((f) => ({ ...f, venue: e.target.value }))}
+                    placeholder="e.g. Carnivore Gardens / KICC"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Organizer</label>
+                  <input
+                    value={eventPublishForm.organizer_name}
+                    onChange={(e) =>
+                      setEventPublishForm((f) => ({ ...f, organizer_name: e.target.value }))
+                    }
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Highlights / Schedule</label>
+                <textarea
+                  rows={2}
+                  value={eventPublishForm.description}
+                  onChange={(e) => setEventPublishForm((f) => ({ ...f, description: e.target.value }))}
+                  placeholder="Gates open, headliners, VIP perks..."
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                />
+              </div>
+
+              <div className="pt-2 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEventPublishModalOpen(false)}
+                  className="px-4 py-2 rounded-xl border border-slate-300 bg-white font-semibold text-slate-700"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  style={{ background: vertical.theme.primaryHex }}
+                  className="px-4 py-2 rounded-xl font-bold text-white disabled:opacity-60"
+                >
+                  {saving ? 'Publishing...' : 'Publish Event & Seats'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Log Sold Tickets (Events & Planners) */}
+      {eventTicketsModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Log Sold Tickets"
+        >
+          <div className="bento-glass w-full max-w-md overflow-hidden shadow-2xl border border-white/90">
+            <div className="px-5 py-4 border-b border-slate-200/80 flex items-center justify-between bg-white/90">
+              <h2 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
+                <Ticket className="w-4 h-4 text-[#C026D3]" />
+                Log Sold Event Tickets
+              </h2>
+              <button
+                type="button"
+                onClick={() => setEventTicketsModalOpen(false)}
+                aria-label="Close ticket modal"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveEventTickets} className="p-5 space-y-3.5 text-xs">
+              {ownedEvents.length === 0 ? (
+                <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-amber-900 space-y-2">
+                  <p className="font-semibold">No published events found under your account yet.</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEventTicketsModalOpen(false);
+                      setEventPublishModalOpen(true);
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-[#C026D3] text-white font-bold"
+                  >
+                    + Publish Event &amp; Seats First
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">Select Event</label>
+                    <select
+                      value={eventTicketsForm.eventId}
+                      onChange={(e) => {
+                        const found = ownedEvents.find((ev) => ev.id === e.target.value);
+                        setEventTicketsForm({
+                          eventId: e.target.value,
+                          tickets_sold: String(found?.tickets_sold || 0),
+                        });
+                      }}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                    >
+                      {ownedEvents.map((ev) => (
+                        <option key={ev.id} value={ev.id}>
+                          {ev.title} ({ev.event_date})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {(() => {
+                    const selected = ownedEvents.find((ev) => ev.id === eventTicketsForm.eventId);
+                    const cap = Number(selected?.total_seats || 0);
+                    const sold = Math.max(0, Math.round(Number(eventTicketsForm.tickets_sold) || 0));
+                    const fee = Math.max(0, Number(selected?.entry_fee_kes || 0));
+                    return (
+                      <>
+                        {cap > 0 && (
+                          <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 flex items-center justify-between">
+                            <span className="font-medium text-slate-600">Remaining Slots</span>
+                            <strong className="text-slate-900 tabular-nums">
+                              {Math.max(0, cap - sold)} left / {cap} seats
+                            </strong>
+                          </div>
+                        )}
+                        <div>
+                          <label className="block font-semibold text-slate-700 mb-1">
+                            Total Tickets Sold {cap > 0 ? `(Max ${cap})` : ''}
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            max={cap > 0 ? cap : undefined}
+                            value={eventTicketsForm.tickets_sold}
+                            onChange={(e) =>
+                              setEventTicketsForm((f) => ({ ...f, tickets_sold: e.target.value }))
+                            }
+                            className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 tabular-nums"
+                          />
+                        </div>
+                        {fee > 0 && (
+                          <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2 flex items-center justify-between text-emerald-900">
+                            <span className="font-semibold">Ticket Revenue Collected</span>
+                            <strong className="font-bold tabular-nums">{formatMoney(sold * fee)}</strong>
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
+
+                  <div className="pt-2 flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setEventTicketsModalOpen(false)}
+                      className="px-4 py-2 rounded-xl border border-slate-300 bg-white font-semibold text-slate-700"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={saving}
+                      style={{ background: vertical.theme.primaryHex }}
+                      className="px-4 py-2 rounded-xl font-bold text-white disabled:opacity-60"
+                    >
+                      {saving ? 'Updating...' : 'Update Sold Tickets'}
+                    </button>
+                  </div>
+                </>
+              )}
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Event Setup Cost (Events & Planners — does NOT add to sellable SKUs) */}
+      {eventCostModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Log Event Setup Cost"
+        >
+          <div className="bento-glass w-full max-w-md overflow-hidden shadow-2xl border border-white/90">
+            <div className="px-5 py-4 border-b border-slate-200/80 flex items-center justify-between bg-white/90">
+              <div>
+                <h2 className="text-base font-extrabold text-slate-900">Log Event Setup Cost</h2>
+                <p className="text-xs text-slate-500">
+                  Logs crew, DJ, MC, decor &amp; venue expenses without adding retail SKUs.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEventCostModalOpen(false)}
+                aria-label="Close setup cost modal"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveEventCost} className="p-5 space-y-3 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Expense / Crew Item *
+                </label>
+                <input
+                  required
+                  value={eventCostForm.item_name}
+                  onChange={(e) => setEventCostForm((f) => ({ ...f, item_name: e.target.value }))}
+                  placeholder="e.g. DJ & Sound Crew, Floral Arch, Venue Security"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Payee / Supplier</label>
+                  <input
+                    value={eventCostForm.supplier}
+                    onChange={(e) => setEventCostForm((f) => ({ ...f, supplier: e.target.value }))}
+                    placeholder="e.g. SoundWave Crew"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Cost Amount (KES) *</label>
+                  <input
+                    type="number"
+                    min="0"
+                    required
+                    value={eventCostForm.unit_cost}
+                    onChange={(e) => setEventCostForm((f) => ({ ...f, unit_cost: e.target.value }))}
+                    placeholder="15000"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 tabular-nums"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Date</label>
+                  <input
+                    type="date"
+                    value={eventCostForm.date}
+                    onChange={(e) => setEventCostForm((f) => ({ ...f, date: e.target.value }))}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Payment Status</label>
+                  <select
+                    value={eventCostForm.payment_status}
+                    onChange={(e) =>
+                      setEventCostForm((f) => ({
+                        ...f,
+                        payment_status: e.target.value as 'paid' | 'credit',
+                      }))
+                    }
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                  >
+                    <option value="paid">Paid (Cash / M-Pesa)</option>
+                    <option value="credit">Unpaid / Balance Due</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Notes</label>
+                <input
+                  value={eventCostForm.note}
+                  onChange={(e) => setEventCostForm((f) => ({ ...f, note: e.target.value }))}
+                  placeholder="Optional event reference or receipt no."
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                />
+              </div>
+
+              <div className="pt-2 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEventCostModalOpen(false)}
+                  className="px-4 py-2 rounded-xl border border-slate-300 bg-white font-semibold text-slate-700"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  style={{ background: vertical.theme.primaryHex }}
+                  className="px-4 py-2 rounded-xl font-bold text-white disabled:opacity-60"
+                >
+                  {saving ? 'Saving...' : 'Save Setup Cost'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Add Route & Seats (Travelling & Transport) */}
+      {transportRouteModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Add Transport Route and Seats"
+        >
+          <div className="bento-glass w-full max-w-lg max-h-[92vh] flex flex-col overflow-hidden shadow-2xl border border-white/90">
+            <div className="px-5 py-4 border-b border-slate-200/80 flex items-center justify-between bg-white/90 shrink-0">
+              <div>
+                <h2 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
+                  <Truck className="w-4 h-4 text-[#0284C7]" />
+                  Add Route &amp; Live Seat Availability
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Publishes your SACCO/company name, corridor, fare, est. duration &amp; open seats to Vendor Market.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTransportRouteModalOpen(false)}
+                aria-label="Close route modal"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveTransportRoute} className="p-5 overflow-y-auto space-y-3 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">SACCO / Company Name *</label>
+                  <input
+                    required
+                    value={transportRouteForm.sacco_name}
+                    onChange={(e) =>
+                      setTransportRouteForm((f) => ({ ...f, sacco_name: e.target.value }))
+                    }
+                    placeholder="e.g. Mololine / 2NK / Super Metro"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Vehicle Class</label>
+                  <input
+                    value={transportRouteForm.vehicle_class}
+                    onChange={(e) =>
+                      setTransportRouteForm((f) => ({ ...f, vehicle_class: e.target.value }))
+                    }
+                    placeholder="e.g. 14-Seater VIP Shuttle / 45-Seater Coach"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Route Corridor *</label>
+                <input
+                  required
+                  value={transportRouteForm.route_corridor}
+                  onChange={(e) =>
+                    setTransportRouteForm((f) => ({ ...f, route_corridor: e.target.value }))
+                  }
+                  placeholder="e.g. Nairobi CBD -> Nakuru Stage"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Total Seats</label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={transportRouteForm.seats_total}
+                    onChange={(e) =>
+                      setTransportRouteForm((f) => ({ ...f, seats_total: e.target.value }))
+                    }
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Booked Seats</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={transportRouteForm.seats_booked}
+                    onChange={(e) =>
+                      setTransportRouteForm((f) => ({ ...f, seats_booked: e.target.value }))
+                    }
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Fare / Seat (KES)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    required
+                    value={transportRouteForm.fare_kes}
+                    onChange={(e) =>
+                      setTransportRouteForm((f) => ({ ...f, fare_kes: e.target.value }))
+                    }
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 tabular-nums"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Est. Duration</label>
+                  <input
+                    value={transportRouteForm.est_duration}
+                    onChange={(e) =>
+                      setTransportRouteForm((f) => ({ ...f, est_duration: e.target.value }))
+                    }
+                    placeholder="e.g. 3h 15m"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Departure Time</label>
+                  <input
+                    value={transportRouteForm.departure_time}
+                    onChange={(e) =>
+                      setTransportRouteForm((f) => ({ ...f, departure_time: e.target.value }))
+                    }
+                    placeholder="07:30"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Boarding Stage</label>
+                  <input
+                    value={transportRouteForm.boarding_stage}
+                    onChange={(e) =>
+                      setTransportRouteForm((f) => ({ ...f, boarding_stage: e.target.value }))
+                    }
+                    placeholder="e.g. Tea Room / Koja"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                  />
+                </div>
+              </div>
+
+              <div className="rounded-xl bg-sky-50 border border-sky-200 px-3 py-2 flex items-center justify-between text-sky-900">
+                <span className="font-semibold">Live Open Seats Published</span>
+                <strong className="font-extrabold tabular-nums">
+                  {Math.max(
+                    0,
+                    Math.max(1, Number(transportRouteForm.seats_total || 14)) -
+                      Math.max(0, Number(transportRouteForm.seats_booked || 0))
+                  )}{' '}
+                  / {Math.max(1, Number(transportRouteForm.seats_total || 14))} seats left
+                </strong>
+              </div>
+
+              <div className="pt-2 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setTransportRouteModalOpen(false)}
+                  className="px-4 py-2 rounded-xl border border-slate-300 bg-white font-semibold text-slate-700"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  style={{ background: vertical.theme.primaryHex }}
+                  className="px-4 py-2 rounded-xl font-bold text-white disabled:opacity-60"
+                >
+                  {saving ? 'Publishing...' : 'Publish Route & Seats'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

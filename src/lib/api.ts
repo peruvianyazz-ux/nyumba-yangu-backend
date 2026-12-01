@@ -230,6 +230,22 @@ export const api = {
     return res;
   },
 
+  signInWithFirebase: async (payload: {
+    id_token: string;
+    remember: boolean;
+    role?: 'consumer' | 'vendor';
+    accepted_terms?: boolean;
+    vendor_profile?: VendorProfile | null;
+  }) => {
+    const res = await requestJson<SessionInfo>('POST', '/api/auth/firebase', {
+      ...payload,
+      vendor_profile: payload.vendor_profile || undefined,
+      web_cookie: !isNativeShell(),
+    });
+    if (res.token) setStoredToken(res.token);
+    return res;
+  },
+
   startPasswordReset: (identifier: string) =>
     requestJson<{ sent: boolean; username: string; email: string; cooldown?: number }>(
       'POST',
@@ -299,6 +315,11 @@ export const api = {
       payload,
       token
     ),
+
+  disableVaultEnvelope: (
+    token: string | null,
+    payload: { password?: string; confirm?: string; firebase_id_token?: string }
+  ) => requestJson<{ ok: boolean }>('POST', '/api/vault/disable', payload, token),
 
   pullVault: (token: string | null) =>
     requestJson<{
@@ -442,8 +463,12 @@ export const api = {
       token
     ),
 
-  deleteAccount: async (token: string | null, password: string) => {
-    const res = await requestJson<{ ok: boolean }>('POST', '/api/account/delete', { password }, token);
+  deleteAccount: async (
+    token: string | null,
+    auth: string | { password?: string; confirm?: string; firebase_id_token?: string }
+  ) => {
+    const payload = typeof auth === 'string' ? { password: auth } : auth;
+    const res = await requestJson<{ ok: boolean }>('POST', '/api/account/delete', payload, token);
     setStoredToken(null);
     return res;
   },
@@ -748,15 +773,33 @@ export const api = {
       id?: string;
       title: string;
       category: string;
+      event_type?: string;
+      dress_code?: string;
       county: string;
       venue: string;
       event_date: string;
       event_time: string;
       entry_fee_kes: number;
+      total_seats?: number;
+      tickets_sold?: number;
+      setup_cost_kes?: number;
+      linked_sku_id?: string;
       description: string;
       organizer_name: string;
     }
   ) => requestJson<{ ok: boolean; event: LocalEvent }>('POST', '/api/events', payload, token),
+
+  logEventTickets: (
+    token: string | null,
+    id: string,
+    payload: { tickets_sold?: number; delta?: number }
+  ) =>
+    requestJson<{ ok: boolean; event: LocalEvent }>(
+      'POST',
+      `/api/events/${encodeURIComponent(id)}/tickets`,
+      payload,
+      token
+    ),
 
   deleteEvent: (token: string | null, id: string) =>
     requestJson<{ ok: boolean; deleted: string }>(
@@ -772,11 +815,17 @@ export const api = {
       id?: string;
       title: string;
       category: string;
+      event_type?: string;
+      dress_code?: string;
       county: string;
       venue: string;
       event_date: string;
       event_time: string;
       entry_fee_kes: number;
+      total_seats?: number;
+      tickets_sold?: number;
+      setup_cost_kes?: number;
+      linked_sku_id?: string;
       description: string;
       organizer_name: string;
       phone: string;

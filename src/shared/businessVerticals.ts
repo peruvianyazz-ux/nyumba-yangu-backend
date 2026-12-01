@@ -1,4 +1,4 @@
-import type { MarketplaceDepartment } from './types.ts';
+import type { MarketplaceDepartment, VerticalQuickAction } from './types.ts';
 
 export type BusinessVerticalId = Exclude<
   MarketplaceDepartment,
@@ -85,6 +85,7 @@ export interface BusinessVerticalConfig {
   allowPhotoUpload: boolean;
   itemModes?: readonly string[];
   customFields: readonly VerticalCustomField[];
+  quickActions?: readonly VerticalQuickAction[];
   theme: BusinessVerticalTheme;
   fields: BusinessVerticalFieldSchema;
 }
@@ -114,6 +115,12 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
       { key: 'variant', label: 'Variant / Flavour', type: 'text', placeholder: 'e.g. Classic, Low-Fat, Lemon' },
       { key: 'packaging', label: 'Seal / Grade', type: 'select', options: ['Sealed Factory Pack', 'Refill Pouch', 'Wholesale Carton', 'Single Unit'] },
       { key: 'shelf_aisle', label: 'Aisle / Shelf', type: 'text', placeholder: 'e.g. Aisle 2 · Dry Goods' },
+    ],
+    quickActions: [
+      { id: 'shop_pos', label: 'Counter Till POS', subtitle: 'Ring up Cash & M-Pesa', kind: 'pos_checkout', accent: 'primary' },
+      { id: 'shop_scan', label: 'Scan SKU Barcode', subtitle: 'Add or price-check fast', kind: 'scan_barcode', accent: 'amber' },
+      { id: 'shop_restock', label: 'Log Wholesale Intake', subtitle: 'Update stock & sell prices', kind: 'quick_expense', accent: 'slate', prefill: { category: 'Shopping', unit: 'unit(s)', expense_mode: 'resale_stock' } },
+      { id: 'shop_add', label: 'Add Shelf Product', subtitle: 'Publish new pack & aisle', kind: 'quick_sku', accent: 'slate', prefill: { category: 'Shopping', unit: 'unit(s)' } },
     ],
     theme: {
       primaryHex: '#2EAB48',
@@ -183,6 +190,11 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
       { key: 'specialist_tier', label: 'Service Type', type: 'select', options: ['Salon & Braiding', 'Barber & Grooming', 'Nails & Pedicure', 'Massage & Spa', 'Tech / Appliance Repair', 'Laundry & Dry Clean'] },
       { key: 'booking_mode', label: 'Booking Style', type: 'select', options: ['Walk-In & Booking', 'Appointment Only', 'Home Call Available'] },
       { key: 'inclusions', label: 'What Is Included', type: 'text', placeholder: 'e.g. Wash, blow-dry, hot towel, braids included' },
+    ],
+    quickActions: [
+      { id: 'srv_menu', label: 'Add Service & Rate', subtitle: 'Set fee, duration & slots', kind: 'quick_sku', accent: 'primary', prefill: { category: 'Services', unit: 'session' } },
+      { id: 'srv_chair', label: 'Chair Checkout', subtitle: 'Log client M-Pesa or Cash', kind: 'pos_checkout', accent: 'amber' },
+      { id: 'srv_supply', label: 'Log Salon Supplies', subtitle: 'Shampoo, braids, blades', kind: 'quick_expense', accent: 'slate', prefill: { category: 'Services', unit: 'unit(s)', expense_mode: 'service_consumable' } },
     ],
     theme: {
       primaryHex: '#9333EA',
@@ -255,6 +267,12 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
       { key: 'departure_time', label: 'Departure Time', type: 'text', placeholder: 'e.g. 07:30 AM / Every 20m' },
       { key: 'eta', label: 'Estimated ETA', type: 'text', placeholder: 'e.g. 10:45 AM (3h 15m)' },
       { key: 'boarding_stage', label: 'Boarding Stage', type: 'text', placeholder: 'e.g. Tea Room / Afya Centre / Koja' },
+    ],
+    quickActions: [
+      { id: 'trn_route', label: 'Add Route & Seats', subtitle: 'SACCO, corridor, fare & seats', kind: 'transport_add_route', accent: 'primary', prefill: { category: 'Travelling & Transport', unit: 'seat', item_mode: 'Transport Route' } },
+      { id: 'trn_dispatch', label: 'Log Fleet Dispatch', subtitle: 'Plate, driver, fuel & trip', kind: 'transport_dispatch', accent: 'amber' },
+      { id: 'trn_ticket', label: 'Issue Stage Ticket', subtitle: 'Collect fare & parcel fees', kind: 'pos_checkout', accent: 'slate' },
+      { id: 'trn_fuel', label: 'Log Fuel / Stage Cost', subtitle: 'Diesel, mechanic & stage levy', kind: 'quick_expense', accent: 'slate', prefill: { category: 'Travelling & Transport', unit: 'trip', expense_mode: 'fleet_expense' } },
     ],
     theme: {
       primaryHex: '#0284C7',
@@ -330,6 +348,11 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
       { key: 'prep_time', label: 'Prep Time', type: 'select', options: ['Ready Now', '5–10 min', '12–18 min', '20–30 min', 'Pre-Order 1hr'] },
       { key: 'dietary', label: 'Dietary Tag', type: 'select', options: ['Halal', 'Standard Grill', 'Vegetarian', 'Vegan', 'Fresh Pressed Juice'] },
     ],
+    quickActions: [
+      { id: 'food_dish', label: 'Add Menu Dish', subtitle: 'Portion pax, spice & allergens', kind: 'quick_sku', accent: 'primary', prefill: { category: 'Food', unit: 'plate' } },
+      { id: 'food_order', label: 'Kitchen Order POS', subtitle: 'Ring up dine-in & takeaway', kind: 'pos_checkout', accent: 'amber' },
+      { id: 'food_ing', label: 'Log Kitchen Supplies', subtitle: 'Meat, oil, gas & takeaway boxes', kind: 'quick_expense', accent: 'slate', prefill: { category: 'Food', unit: 'kg', expense_mode: 'ingredient_supply' } },
+    ],
     theme: {
       primaryHex: '#EA580C',
       primaryHoverHex: '#C2410C',
@@ -402,6 +425,11 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
       { key: 'grade_freshness', label: 'Grade / Harvest', type: 'select', options: ['Harvested Today', 'Grade 1 Farm Fresh', 'Kienyeji / Organic', 'Sun-Dried Clean Cereal'] },
       { key: 'pack_format', label: 'Tray / Bag Pack', type: 'text', placeholder: 'e.g. 30-Egg Tray, 2kg Gorogoro, 1kg Net' },
     ],
+    quickActions: [
+      { id: 'gro_add', label: 'Publish Fresh Produce', subtitle: 'Eggs, greens, fruits & cereals', kind: 'quick_sku', accent: 'primary', prefill: { category: 'Groceries', unit: 'kg' } },
+      { id: 'gro_crate', label: 'Log Farm / Marikiti Intake', subtitle: 'Record crates & sacks', kind: 'quick_expense', accent: 'amber', prefill: { category: 'Groceries', unit: 'crate', expense_mode: 'resale_stock' } },
+      { id: 'gro_pos', label: 'Stall Quick Checkout', subtitle: 'Sell by tray, bunch or kg', kind: 'pos_checkout', accent: 'slate' },
+    ],
     theme: {
       primaryHex: '#16A34A',
       primaryHoverHex: '#15803D',
@@ -472,6 +500,11 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
       { key: 'dimensions', label: 'Dimensions / Size', type: 'text', placeholder: 'e.g. 60x60cm, 8x4ft x 18mm, 3m Sheet' },
       { key: 'finish_use', label: 'Application / Finish', type: 'text', placeholder: 'e.g. Exterior Matte, Anti-Slip, Heavy Structural' },
     ],
+    quickActions: [
+      { id: 'bld_add', label: 'Add Yard Material', subtitle: 'Cement, timber, steel & pipes', kind: 'quick_sku', accent: 'primary', prefill: { category: 'Building & Construction', unit: 'piece' } },
+      { id: 'bld_pos', label: 'Contractor Dispatch POS', subtitle: 'Cash, M-Pesa & site loads', kind: 'pos_checkout', accent: 'amber' },
+      { id: 'bld_depot', label: 'Log Depot Lorry Delivery', subtitle: 'Update yard stock & rates', kind: 'quick_expense', accent: 'slate', prefill: { category: 'Building & Construction', unit: 'bag', expense_mode: 'resale_stock' } },
+    ],
     theme: {
       primaryHex: '#D97706',
       primaryHoverHex: '#B45309',
@@ -541,6 +574,12 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
       { key: 'device_specs', label: 'RAM / Storage / CPU', type: 'text', placeholder: 'e.g. 8GB RAM · 256GB SSD · Core i5 11th Gen' },
       { key: 'warranty', label: 'Warranty Cover', type: 'select', options: ['12-Month Warranty', '24-Month Manufacturer', '6-Month Shop Warranty', '3-Month Check Warranty', 'No Warranty'] },
       { key: 'connectivity', label: 'Display / Connectivity', type: 'text', placeholder: 'e.g. 6.6" AMOLED · Dual SIM 5G · Type-C' },
+    ],
+    quickActions: [
+      { id: 'tech_add', label: 'Add Device SKU', subtitle: 'Specs, condition & warranty', kind: 'quick_sku', accent: 'primary', prefill: { category: 'Electronics', unit: 'unit(s)' } },
+      { id: 'tech_scan', label: 'Scan IMEI / Box', subtitle: 'Lookup or register device', kind: 'scan_barcode', accent: 'amber' },
+      { id: 'tech_pos', label: 'Showroom Receipt POS', subtitle: 'Print warranty receipt', kind: 'pos_checkout', accent: 'slate' },
+      { id: 'tech_restock', label: 'Log Distributor Batch', subtitle: 'Phones, laptops & spares', kind: 'quick_expense', accent: 'slate', prefill: { category: 'Electronics', unit: 'unit(s)', expense_mode: 'resale_stock' } },
     ],
     theme: {
       primaryHex: '#2563EB',
@@ -614,6 +653,11 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
       { key: 'material', label: 'Fabric / Upper Material', type: 'text', placeholder: 'e.g. Genuine Leather, 100% Cotton, Breathable Mesh' },
       { key: 'colourway', label: 'Colourway', type: 'text', placeholder: 'e.g. Triple White / Navy Blue' },
     ],
+    quickActions: [
+      { id: 'cls_add', label: 'Add Shoe / Outfit', subtitle: 'EU sizes, fabric & colours', kind: 'quick_sku', accent: 'primary', prefill: { category: 'Clothes & Shoes', unit: 'pair' } },
+      { id: 'cls_pos', label: 'Boutique Fit POS', subtitle: 'Checkout pairs & garments', kind: 'pos_checkout', accent: 'amber' },
+      { id: 'cls_bale', label: 'Log Bale / Box Arrival', subtitle: 'Restock sizes & styles', kind: 'quick_expense', accent: 'slate', prefill: { category: 'Clothes & Shoes', unit: 'pair', expense_mode: 'resale_stock' } },
+    ],
     theme: {
       primaryHex: '#DB2777',
       primaryHoverHex: '#BE185D',
@@ -685,6 +729,11 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
       { key: 'size_volume', label: 'Volume / Dimensions', type: 'text', placeholder: 'e.g. 100ml Bottle, 42mm Dial, Medium Tote' },
       { key: 'packaging', label: 'Packaging & Seal', type: 'select', options: ['Gift Boxed & Sealed', 'Display Pouch', 'Authenticity Card Included', 'Standard Tag'] },
     ],
+    quickActions: [
+      { id: 'fsh_add', label: 'Add Scent / Bag / Watch', subtitle: 'Set ml, finish & gift seal', kind: 'quick_sku', accent: 'primary', prefill: { category: 'Fashion', unit: 'piece' } },
+      { id: 'fsh_pos', label: 'Gift Counter POS', subtitle: 'Quick M-Pesa & Cash checkout', kind: 'pos_checkout', accent: 'amber' },
+      { id: 'fsh_scan', label: 'Scan Box Tag', subtitle: 'Quick SKU barcode check', kind: 'scan_barcode', accent: 'slate' },
+    ],
     theme: {
       primaryHex: '#7C3AED',
       primaryHoverHex: '#6D28D9',
@@ -753,6 +802,11 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
       { key: 'upholstery', label: 'Upholstery / Finish', type: 'text', placeholder: 'e.g. Stain-Guard Velvet, Genuine Leather, Natural Oak' },
       { key: 'dimensions', label: 'Dimensions', type: 'text', placeholder: 'e.g. 240cm x 160cm / 6x6 King' },
       { key: 'delivery_note', label: 'Availability / Custom Lead', type: 'select', options: ['Ready on Showroom Floor', '3–5 Days Custom Order', 'Flat-Pack Ready'] },
+    ],
+    quickActions: [
+      { id: 'frn_add', label: 'Add Showroom Piece', subtitle: 'Timber, size & upholstery', kind: 'quick_sku', accent: 'primary', prefill: { category: 'Furniture', unit: 'piece' } },
+      { id: 'frn_pos', label: 'Showroom / Deposit POS', subtitle: 'Full pay or deposit split', kind: 'pos_checkout', accent: 'amber' },
+      { id: 'frn_mat', label: 'Log Timber & Foam', subtitle: 'Workshop build materials', kind: 'quick_expense', accent: 'slate', prefill: { category: 'Furniture', unit: 'piece', expense_mode: 'ingredient_supply' } },
     ],
     theme: {
       primaryHex: '#0D9488',
@@ -824,6 +878,11 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
       { key: 'size_dimensions', label: 'Bed / Curtain / Mirror Size', type: 'text', placeholder: 'e.g. 6x6 King / 2.5m Drop x 3m / 180x60cm' },
       { key: 'pieces_in_set', label: 'Pieces in Set', type: 'text', placeholder: 'e.g. 7-Pc (1 Duvet + 2 Sheets + 4 Pillowcases)' },
     ],
+    quickActions: [
+      { id: 'hom_add', label: 'Add Duvet / Curtain', subtitle: 'Sizes, fabric & origin', kind: 'quick_sku', accent: 'primary', prefill: { category: 'Home Accessories', unit: 'set' } },
+      { id: 'hom_pos', label: 'Linen Counter POS', subtitle: 'Ring up sets & decor', kind: 'pos_checkout', accent: 'amber' },
+      { id: 'hom_restock', label: 'Log Bale / Roll Intake', subtitle: 'Eastleigh & import bales', kind: 'quick_expense', accent: 'slate', prefill: { category: 'Home Accessories', unit: 'set', expense_mode: 'resale_stock' } },
+    ],
     theme: {
       primaryHex: '#E11D48',
       primaryHoverHex: '#BE123C',
@@ -893,6 +952,11 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
       { key: 'pieces_count', label: 'Pieces / Sizes', type: 'text', placeholder: 'e.g. 10-Pc (20–32cm Pots) / 24-Pc Box' },
       { key: 'heat_safe', label: 'Heat / Appliance Compatibility', type: 'select', options: ['Gas & Induction Safe', 'Gas, Jiko & Electric', 'Oven & Microwave Safe', 'Dishwasher Safe', 'Tableware / Cold Only'] },
     ],
+    quickActions: [
+      { id: 'kit_add', label: 'Add Cookware Set', subtitle: 'Pieces, coating & heat rating', kind: 'quick_sku', accent: 'primary', prefill: { category: 'Kitchen', unit: 'set' } },
+      { id: 'kit_pos', label: 'Kitchenware POS', subtitle: 'Instant box checkout', kind: 'pos_checkout', accent: 'amber' },
+      { id: 'kit_restock', label: 'Log Carton Intake', subtitle: 'Importer & Kamukunji batches', kind: 'quick_expense', accent: 'slate', prefill: { category: 'Kitchen', unit: 'set', expense_mode: 'resale_stock' } },
+    ],
     theme: {
       primaryHex: '#B45309',
       primaryHoverHex: '#92400E',
@@ -960,6 +1024,12 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
       { key: 'grade_level', label: 'CBC Grade / Form', type: 'select', options: ['PP1 – Grade 3', 'Grade 4 – Grade 6', 'Junior School (Gr 7–9)', 'Senior / KCSE', 'All Grades'] },
       { key: 'publisher_brand', label: 'Publisher / Brand', type: 'text', placeholder: 'e.g. KLB, Oxford EA, Longhorn, Casio, Kasuku' },
       { key: 'edition_pages', label: 'Edition / Ruling', type: 'text', placeholder: 'e.g. Revised 2026 CBC · A4 200-Pg Squared' },
+    ],
+    quickActions: [
+      { id: 'sch_add', label: 'Add Textbook / Supply', subtitle: 'CBC grade, publisher & ISBN', kind: 'quick_sku', accent: 'primary', prefill: { category: 'School', unit: 'piece' } },
+      { id: 'sch_scan', label: 'Scan ISBN / Barcode', subtitle: 'Fast bookshop lookup', kind: 'scan_barcode', accent: 'amber' },
+      { id: 'sch_pos', label: 'Bookshop Term POS', subtitle: 'Process school lists fast', kind: 'pos_checkout', accent: 'slate' },
+      { id: 'sch_restock', label: 'Log Publisher Delivery', subtitle: 'Term cartons & books', kind: 'quick_expense', accent: 'slate', prefill: { category: 'School', unit: 'piece', expense_mode: 'resale_stock' } },
     ],
     theme: {
       primaryHex: '#1D4ED8',
@@ -1031,6 +1101,12 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
       { key: 'dress_code', label: 'Dress Code', type: 'select', options: ['Smart Casual', 'All White', 'Black Tie / Formal', 'African Print / Kitenge', 'Casual / Outdoor', 'No Dress Code'] },
       { key: 'capacity_or_gear', label: 'Guest Capacity / Gear Specs', type: 'text', placeholder: 'e.g. 100 Seats · Dome Tent + PA System + Lighting', modeFilter: 'Event Equipment Hire' },
     ],
+    quickActions: [
+      { id: 'evt_publish', label: 'Publish Event & Seats', subtitle: 'Seats, price, dress code & forecast', kind: 'event_publish_seats', accent: 'primary' },
+      { id: 'evt_tickets', label: 'Log Sold Tickets', subtitle: 'Update remaining event slots', kind: 'event_log_tickets', accent: 'amber' },
+      { id: 'evt_cost', label: 'Log Setup / Crew Cost', subtitle: 'DJ, MC, decor & sound expense', kind: 'event_setup_cost', accent: 'slate', prefill: { category: 'Events & Planners', unit: 'event', expense_mode: 'event_expense' } },
+      { id: 'evt_hire', label: 'Add Equipment / Pass', subtitle: 'Tents, sound or ticket SKU', kind: 'quick_sku', accent: 'slate', prefill: { category: 'Events & Planners', unit: 'booking', item_mode: 'Event Equipment Hire' } },
+    ],
     theme: {
       primaryHex: '#A21CAF',
       primaryHoverHex: '#86198F',
@@ -1098,6 +1174,12 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
       { key: 'power_rating', label: 'Wattage / Rating', type: 'text', placeholder: 'e.g. 850W · 240V · EN471 Class 2' },
       { key: 'size_compatibility', label: 'Size / Fittings', type: 'text', placeholder: 'e.g. 115mm Disc / Size XL / Universal Regulator' },
       { key: 'warranty_spec', label: 'Warranty / Standard', type: 'text', placeholder: 'e.g. 6-Month Tool Warranty · KEBS Certified' },
+    ],
+    quickActions: [
+      { id: 'tls_add', label: 'Add Tool / PPE Gear', subtitle: 'Wattage, safety rating & size', kind: 'quick_sku', accent: 'primary', prefill: { category: 'Utilities & Tools', unit: 'unit(s)' } },
+      { id: 'tls_pos', label: 'Tool Counter POS', subtitle: 'Checkout tools & LPG spares', kind: 'pos_checkout', accent: 'amber' },
+      { id: 'tls_scan', label: 'Scan Part Barcode', subtitle: 'Verify spares & stock', kind: 'scan_barcode', accent: 'slate' },
+      { id: 'tls_restock', label: 'Log Industrial Batch', subtitle: 'Restock workshop spares', kind: 'quick_expense', accent: 'slate', prefill: { category: 'Utilities & Tools', unit: 'unit(s)', expense_mode: 'resale_stock' } },
     ],
     theme: {
       primaryHex: '#C2410C',
