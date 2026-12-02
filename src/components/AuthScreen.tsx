@@ -6,16 +6,15 @@ import {
   HelpCircle,
   Lock,
   Mail,
+  MessageCircle,
   ShieldCheck,
   Smartphone,
   Store,
 } from 'lucide-react';
-import type { ConfirmationResult } from 'firebase/auth';
 import { ApiHttpError, api } from '../lib/api.ts';
 import {
-  confirmPhoneOtp,
+  preloadFirebase,
   signInWithGooglePopup,
-  startPhoneSignIn,
   syncFirebaseUserDoc,
   type FirebaseSignInResult,
 } from '../lib/firebase.ts';
@@ -119,12 +118,14 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     wrappedDekRecovery: string | null;
   } | null>(null);
 
-  // Firebase Google Sign-In & Phone SMS OTP state
-  const [phoneAuthOpen, setPhoneAuthOpen] = useState(false);
-  const [phoneInput, setPhoneInput] = useState('');
-  const [otpCode, setOtpCode] = useState('');
-  const [otpConfirmation, setOtpConfirmation] = useState<ConfirmationResult | null>(null);
+  // Firebase Google Sign-In & free WhatsApp verification state
+  const [whatsappVerifyOpen, setWhatsappVerifyOpen] = useState(false);
+  const [whatsappNumberInput, setWhatsappNumberInput] = useState('');
   const [pendingFirebaseAuth, setPendingFirebaseAuth] = useState<FirebaseSignInResult | null>(null);
+
+  useEffect(() => {
+    void preloadFirebase();
+  }, []);
 
   useEffect(() => {
     setAccountRole(isBusiness ? 'vendor' : 'consumer');
@@ -364,8 +365,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     }).catch((err) => console.warn('Firestore profile sync skipped:', err));
 
     setPendingFirebaseAuth(null);
-    setOtpConfirmation(null);
-    setOtpCode('');
+    setWhatsappVerifyOpen(false);
     onAuthenticated(session, remember, null);
   };
 
@@ -396,56 +396,12 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     }
   };
 
-  const handleSendPhoneOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    clearFeedback();
-    if (mode === 'signup' && !acceptedTerms) {
-      setError('Please accept the Terms of Service and Privacy Policy first');
-      return;
-    }
-    if (!phoneInput.trim()) {
-      setError('Enter your phone number (e.g. 0712345678 or +254712345678)');
-      return;
-    }
-    setLoading(true);
-    try {
-      const confirmation = await startPhoneSignIn(phoneInput, 'maze-phone-recaptcha');
-      setOtpConfirmation(confirmation);
-      setOtpCode('');
-      setInfo('6-digit SMS code sent to your phone.');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not send SMS verification code');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleVerifyPhoneOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    clearFeedback();
-    if (!otpConfirmation) {
-      setError('Request an SMS verification code first');
-      return;
-    }
-    setLoading(true);
-    try {
-      const fbRes = await confirmPhoneOtp(otpConfirmation, otpCode);
-      try {
-        await finishFirebaseExchange(fbRes);
-      } catch (err) {
-        if (err instanceof ApiHttpError && err.code === 'vendor_profile_required') {
-          setPendingFirebaseAuth(fbRes);
-          setMode('firebase_vendor_setup');
-          setInfo('Complete your shop location below to finish creating your Maze® Business account.');
-          return;
-        }
-        throw err;
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Phone SMS verification failed');
-    } finally {
-      setLoading(false);
-    }
+  const whatsappSupportDigits = SUPPORT_PHONE.replace(/\D+/g, '').replace(/^0/, '254') || '254702708683';
+  const buildWhatsappVerifyHref = () => {
+    const who = username.trim() || email.trim() || whatsappNumberInput.trim() || 'New Maze Account';
+    const portalLabel = isBusiness ? 'Maze Business' : 'Maze Household';
+    const msg = `Hello Maze Support, please verify my ${portalLabel} account (${who}${whatsappNumberInput.trim() ? `, WhatsApp: ${whatsappNumberInput.trim()}` : ''}).`;
+    return `https://wa.me/${whatsappSupportDigits}?text=${encodeURIComponent(msg)}`;
   };
 
   const handleCompleteFirebaseVendor = async (e: React.FormEvent) => {
@@ -723,8 +679,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             </h2>
             <p className="text-xs sm:text-sm text-white/80 mt-1 leading-relaxed">
               {mode === 'login' &&
-                `Enter your credentials or use Google / Phone to access your ${isBusiness ? 'vendor POS & catalog' : 'household & market'} workspace.`}
-              {mode === 'signup' && 'We will email a 6-digit verification code or connect with Google / Phone.'}
+                `Enter your credentials or sign in instantly with Google to access your ${isBusiness ? 'vendor POS & catalog' : 'household & market'} workspace.`}
+              {mode === 'signup' && 'Create an account with a 6-digit email code or continue with Google.'}
               {mode === 'verify' &&
                 `Enter the 6-digit code sent to ${maskedEmail || 'your email'}. Valid for 15 minutes.`}
               {mode === 'set_email' && 'Verify an email address once to protect account recovery.'}
@@ -825,12 +781,12 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 <div className="flex-1 h-px bg-white/20" />
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-2">
                 <button
                   type="button"
                   disabled={loading}
                   onClick={handleGoogleAuth}
-                  className="min-h-[42px] rounded-xl border border-white/25 bg-white/95 hover:bg-white text-slate-900 text-xs font-bold flex items-center justify-center gap-2 shadow-xs transition-all cursor-pointer disabled:opacity-60"
+                  className="w-full min-h-[44px] rounded-xl border border-white/25 bg-white/95 hover:bg-white text-slate-900 text-xs sm:text-sm font-bold flex items-center justify-center gap-2.5 shadow-xs transition-all cursor-pointer disabled:opacity-60"
                 >
                   <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                     <path
@@ -850,92 +806,50 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                       d="M12 4.75c1.79 0 3.4.62 4.67 1.83l3.5-3.5C18.07 1.19 15.3 0 12 0 7.21 0 3.04 2.82 1.03 6.21l4 3.14c.98-2.94 3.73-5.12 6.97-5.12Z"
                     />
                   </svg>
-                  Google
+                  Continue with Google
                 </button>
                 <button
                   type="button"
                   disabled={loading}
                   onClick={() => {
                     clearFeedback();
-                    setPhoneAuthOpen((v) => !v);
+                    setWhatsappVerifyOpen((v) => !v);
                   }}
-                  className={`min-h-[42px] rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer disabled:opacity-60 ${
-                    phoneAuthOpen
-                      ? 'border-lime-300/80 bg-white/25 text-white'
-                      : 'border-white/25 bg-white/15 hover:bg-white/25 text-white'
+                  className={`w-full min-h-[40px] rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer disabled:opacity-60 ${
+                    whatsappVerifyOpen
+                      ? 'border-emerald-300/80 bg-emerald-500/25 text-white'
+                      : 'border-emerald-300/35 bg-emerald-500/15 hover:bg-emerald-500/25 text-white'
                   }`}
                 >
-                  <Smartphone className="w-4 h-4" />
-                  Phone SMS
+                  <MessageCircle className="w-4 h-4 text-emerald-300" />
+                  Verify via WhatsApp (Free)
                 </button>
               </div>
 
-              {phoneAuthOpen && (
-                <div className="rounded-2xl border border-white/25 bg-slate-950/55 p-3.5 space-y-2.5">
-                  {!otpConfirmation ? (
-                    <>
-                      <label className="block text-xs font-semibold text-white/90">
-                        Kenyan or International Phone Number
-                      </label>
-                      <div className="flex flex-col sm:flex-row gap-2">
-                        <input
-                          type="tel"
-                          value={phoneInput}
-                          onChange={(e) => setPhoneInput(e.target.value)}
-                          placeholder="0712345678 or +254712345678"
-                          className={`${glassInput} flex-1`}
-                        />
-                        <button
-                          type="button"
-                          disabled={loading}
-                          onClick={(e) => void handleSendPhoneOtp(e)}
-                          className="min-h-[44px] px-4 rounded-xl bg-lime-400 hover:bg-lime-300 text-slate-950 text-xs font-bold shrink-0 cursor-pointer disabled:opacity-60"
-                        >
-                          {loading ? 'Sending...' : 'Send Code'}
-                        </button>
-                      </div>
-                      <p className="text-[11px] text-white/70">
-                        Once sent, the 6-digit SMS verification box opens right here.
-                      </p>
-                    </>
-                  ) : (
-                    <>
-                      <label className="block text-xs font-semibold text-emerald-200">
-                        Paste or type the 6-digit SMS Code sent to {phoneInput}
-                      </label>
-                      <div className="flex flex-col sm:flex-row gap-2">
-                        <input
-                          type="text"
-                          inputMode="numeric"
-                          autoComplete="one-time-code"
-                          autoFocus
-                          maxLength={6}
-                          value={otpCode}
-                          onChange={(e) => setOtpCode(e.target.value.replace(/\D+/g, '').slice(0, 6))}
-                          placeholder="000000"
-                          className={`${glassInput} flex-1 text-center font-mono tracking-widest`}
-                        />
-                        <button
-                          type="button"
-                          disabled={loading}
-                          onClick={(e) => void handleVerifyPhoneOtp(e)}
-                          className="min-h-[44px] px-4 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-xs font-bold shrink-0 cursor-pointer disabled:opacity-60"
-                        >
-                          {loading ? 'Verifying...' : 'Verify SMS'}
-                        </button>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setOtpConfirmation(null);
-                          setOtpCode('');
-                        }}
-                        className="text-[11px] text-white/75 hover:text-white underline"
-                      >
-                        Change phone number
-                      </button>
-                    </>
-                  )}
+              {whatsappVerifyOpen && (
+                <div className="rounded-2xl border border-emerald-300/35 bg-slate-950/60 p-3.5 space-y-2.5">
+                  <p className="text-xs font-semibold text-emerald-200">
+                    Free WhatsApp Verification &amp; Support
+                  </p>
+                  <p className="text-[11px] text-white/80 leading-relaxed">
+                    Paid SMS OTP is disabled. For instant access use <strong>Continue with Google</strong> or message Maze Support on WhatsApp ({SUPPORT_PHONE}) to verify your account for free.
+                  </p>
+                  <input
+                    type="tel"
+                    value={whatsappNumberInput}
+                    onChange={(e) => setWhatsappNumberInput(e.target.value)}
+                    placeholder="Your WhatsApp number (e.g. 0712345678)"
+                    className={glassInput}
+                  />
+                  <a
+                    href={buildWhatsappVerifyHref()}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full min-h-[42px] px-4 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-xs font-bold flex items-center justify-center gap-2 transition-colors"
+                  >
+                    <MessageCircle className="w-4 h-4" />
+                    Open WhatsApp Verification
+                  </a>
                 </div>
               )}
 
@@ -1202,95 +1116,57 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 {loading ? 'Sending code...' : 'Create account & send code'}
               </button>
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-2">
                 <button
                   type="button"
                   disabled={loading}
                   onClick={handleGoogleAuth}
-                  className="min-h-[40px] rounded-xl border border-white/25 bg-white/95 hover:bg-white text-slate-900 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                  className="w-full min-h-[42px] rounded-xl border border-white/25 bg-white/95 hover:bg-white text-slate-900 text-xs sm:text-sm font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
                 >
-                  Sign up with Google
+                  Continue with Google
                 </button>
                 <button
                   type="button"
                   disabled={loading}
                   onClick={() => {
                     clearFeedback();
-                    setPhoneAuthOpen((v) => !v);
+                    setWhatsappVerifyOpen((v) => !v);
                   }}
-                  className="min-h-[40px] rounded-xl border border-white/25 bg-white/15 hover:bg-white/25 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  className={`w-full min-h-[40px] rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 ${
+                    whatsappVerifyOpen
+                      ? 'border-emerald-300/80 bg-emerald-500/25 text-white'
+                      : 'border-emerald-300/35 bg-emerald-500/15 hover:bg-emerald-500/25 text-white'
+                  }`}
                 >
-                  <Smartphone className="w-3.5 h-3.5" />
-                  Sign up with Phone
+                  <MessageCircle className="w-3.5 h-3.5 text-emerald-300" />
+                  Verify via WhatsApp (Free)
                 </button>
               </div>
 
-              {phoneAuthOpen && (
-                <div className="rounded-2xl border border-white/25 bg-slate-950/55 p-3.5 space-y-2.5">
-                  {!otpConfirmation ? (
-                    <>
-                      <label className="block text-xs font-semibold text-white/90">
-                        Kenyan or International Phone Number
-                      </label>
-                      <div className="flex flex-col sm:flex-row gap-2">
-                        <input
-                          type="tel"
-                          value={phoneInput}
-                          onChange={(e) => setPhoneInput(e.target.value)}
-                          placeholder="0712345678 or +254712345678"
-                          className={`${glassInput} flex-1`}
-                        />
-                        <button
-                          type="button"
-                          disabled={loading}
-                          onClick={(e) => void handleSendPhoneOtp(e)}
-                          className="min-h-[44px] px-4 rounded-xl bg-lime-400 hover:bg-lime-300 text-slate-950 text-xs font-bold shrink-0 cursor-pointer disabled:opacity-60"
-                        >
-                          {loading ? 'Sending...' : 'Send SMS'}
-                        </button>
-                      </div>
-                      <p className="text-[11px] text-white/70">
-                        Once sent, the 6-digit SMS verification box opens right here.
-                      </p>
-                    </>
-                  ) : (
-                    <>
-                      <label className="block text-xs font-semibold text-emerald-200">
-                        Paste or type the 6-digit SMS Code sent to {phoneInput}
-                      </label>
-                      <div className="flex flex-col sm:flex-row gap-2">
-                        <input
-                          type="text"
-                          inputMode="numeric"
-                          autoComplete="one-time-code"
-                          autoFocus
-                          maxLength={6}
-                          value={otpCode}
-                          onChange={(e) => setOtpCode(e.target.value.replace(/\D+/g, '').slice(0, 6))}
-                          placeholder="000000"
-                          className={`${glassInput} flex-1 text-center font-mono tracking-widest`}
-                        />
-                        <button
-                          type="button"
-                          disabled={loading}
-                          onClick={(e) => void handleVerifyPhoneOtp(e)}
-                          className="min-h-[44px] px-4 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-xs font-bold shrink-0 cursor-pointer disabled:opacity-60"
-                        >
-                          {loading ? 'Verifying...' : 'Verify SMS'}
-                        </button>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setOtpConfirmation(null);
-                          setOtpCode('');
-                        }}
-                        className="text-[11px] text-white/75 hover:text-white underline"
-                      >
-                        Change phone number
-                      </button>
-                    </>
-                  )}
+              {whatsappVerifyOpen && (
+                <div className="rounded-2xl border border-emerald-300/35 bg-slate-950/60 p-3.5 space-y-2.5">
+                  <p className="text-xs font-semibold text-emerald-200">
+                    Free WhatsApp Verification &amp; Support
+                  </p>
+                  <p className="text-[11px] text-white/80 leading-relaxed">
+                    Paid SMS OTP is disabled. Use <strong>Continue with Google</strong> or message Maze Support on WhatsApp ({SUPPORT_PHONE}) to verify your account for free.
+                  </p>
+                  <input
+                    type="tel"
+                    value={whatsappNumberInput}
+                    onChange={(e) => setWhatsappNumberInput(e.target.value)}
+                    placeholder="Your WhatsApp number (e.g. 0712345678)"
+                    className={glassInput}
+                  />
+                  <a
+                    href={buildWhatsappVerifyHref()}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full min-h-[42px] px-4 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-xs font-bold flex items-center justify-center gap-2 transition-colors"
+                  >
+                    <MessageCircle className="w-4 h-4" />
+                    Open WhatsApp Verification
+                  </a>
                 </div>
               )}
 
@@ -1642,8 +1518,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               </div>
             </form>
           )}
-
-          <div id="maze-phone-recaptcha" className="h-0 overflow-hidden" />
 
           {/* Kenya Data Protection Act, 2019 Notice & Legal Links */}
           <div className="mt-6 pt-4 border-t border-white/20 space-y-2.5">

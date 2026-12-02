@@ -101,7 +101,7 @@ export function setStoredToken(token: string | null): void {
   }
 }
 
-function resolveApiUrl(path: string): string {
+export function resolveApiUrl(path: string): string {
   if (/^https?:\/\//i.test(path)) return path;
   const base = getApiBaseUrl();
   if (!base) return path;

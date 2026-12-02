@@ -107,6 +107,9 @@ export interface Env {
   MPESA_CALLBACK_URL?: string;
   MPESA_ENV?: string;
   MPESA_AD_FEE_KES?: string;
+  FIREBASE_API_KEY?: string;
+  FIREBASE_AUTH_DOMAIN?: string;
+  FIREBASE_PROJECT_ID?: string;
 }
 
 const MAX_ENCRYPTED_BLOB_WIRE_BYTES = 2 * 1024 * 1024 + 4096;
@@ -1629,6 +1632,18 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         return json({ ok: true, edge: 'cloudflare-d1' });
       }
 
+      if (pathname === '/api/firebase-config' && request.method === 'GET') {
+        return json(
+          {
+            apiKey: (env.FIREBASE_API_KEY || '').trim(),
+            authDomain: (env.FIREBASE_AUTH_DOMAIN || '').trim(),
+            projectId: (env.FIREBASE_PROJECT_ID || '').trim(),
+          },
+          200,
+          { 'Cache-Control': 'no-store' }
+        );
+      }
+
       if (pathname === '/api/policies' && request.method === 'GET') {
         return json({ policies: await getPolicies(env.DB) });
       }
@@ -1780,7 +1795,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
         let claims: Awaited<ReturnType<typeof verifyFirebaseIdToken>>;
         try {
-          claims = await verifyFirebaseIdToken(idToken);
+          claims = await verifyFirebaseIdToken(
+            idToken,
+            (env.FIREBASE_PROJECT_ID || '').trim() || undefined
+          );
         } catch (err) {
           return json(
             { error: err instanceof Error ? err.message : 'Invalid Firebase authentication token' },
@@ -2396,7 +2414,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           const hasConfirm = confirm === 'DELETE';
           let hasValidToken = false;
           if (!hasConfirm && firebaseIdToken) {
-            const claims = await verifyFirebaseIdToken(firebaseIdToken).catch(() => null);
+            const claims = await verifyFirebaseIdToken(
+              firebaseIdToken,
+              (env.FIREBASE_PROJECT_ID || '').trim() || undefined
+            ).catch(() => null);
             if (claims && user.firebase_uid && claims.uid === user.firebase_uid) {
               hasValidToken = true;
             }
@@ -2566,7 +2587,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           const hasConfirm = confirm === 'DISABLE';
           let hasValidToken = false;
           if (!hasConfirm && firebaseIdToken) {
-            const claims = await verifyFirebaseIdToken(firebaseIdToken).catch(() => null);
+            const claims = await verifyFirebaseIdToken(
+              firebaseIdToken,
+              (env.FIREBASE_PROJECT_ID || '').trim() || undefined
+            ).catch(() => null);
             if (claims && user.firebase_uid && claims.uid === user.firebase_uid) {
               hasValidToken = true;
             }

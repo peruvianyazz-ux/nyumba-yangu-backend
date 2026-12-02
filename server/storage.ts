@@ -916,7 +916,8 @@ export class HouseholdStore {
     if (!idToken) {
       throw new ApiError(400, 'Missing Firebase ID token');
     }
-    const claims = await verifyFirebaseIdToken(idToken).catch((err) => {
+    const expectedProjectId = (process.env.FIREBASE_PROJECT_ID || '').trim() || undefined;
+    const claims = await verifyFirebaseIdToken(idToken, expectedProjectId).catch((err) => {
       throw new ApiError(
         401,
         err instanceof Error ? err.message : 'Invalid Firebase authentication token'
@@ -1553,7 +1554,10 @@ export class HouseholdStore {
       const hasConfirm = opts?.confirm === 'DELETE';
       let hasValidToken = false;
       if (!hasConfirm && opts?.firebaseIdToken) {
-        const claims = await verifyFirebaseIdToken(opts.firebaseIdToken).catch(() => null);
+        const claims = await verifyFirebaseIdToken(
+          opts.firebaseIdToken,
+          (process.env.FIREBASE_PROJECT_ID || '').trim() || undefined
+        ).catch(() => null);
         if (claims && existing.firebase_uid && claims.uid === existing.firebase_uid) {
           hasValidToken = true;
         }
@@ -1670,7 +1674,10 @@ export class HouseholdStore {
       const hasConfirm = opts.confirm === 'DISABLE';
       let hasValidToken = false;
       if (!hasConfirm && opts.firebaseIdToken) {
-        const claims = await verifyFirebaseIdToken(opts.firebaseIdToken).catch(() => null);
+        const claims = await verifyFirebaseIdToken(
+          opts.firebaseIdToken,
+          (process.env.FIREBASE_PROJECT_ID || '').trim() || undefined
+        ).catch(() => null);
         if (claims && user.firebase_uid && claims.uid === user.firebase_uid) {
           hasValidToken = true;
         }

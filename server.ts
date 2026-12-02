@@ -348,6 +348,29 @@ app.get(
 );
 
 app.get(
+  '/api/firebase-config',
+  wrap(async (_req, res) => {
+    let fallback: { apiKey?: string; authDomain?: string; projectId?: string } = {};
+    try {
+      const fs = await import('node:fs');
+      const path = await import('node:path');
+      const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
+      if (fs.existsSync(cfgPath)) {
+        fallback = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+      }
+    } catch {
+      // ignore missing fallback file
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      apiKey: (process.env.FIREBASE_API_KEY || fallback.apiKey || '').trim(),
+      authDomain: (process.env.FIREBASE_AUTH_DOMAIN || fallback.authDomain || '').trim(),
+      projectId: (process.env.FIREBASE_PROJECT_ID || fallback.projectId || '').trim(),
+    });
+  })
+);
+
+app.get(
   '/api/session',
   wrap(async (req, res) => {
     const { token } = extractToken(req);
