@@ -130,6 +130,7 @@ export default function App() {
   const [consumerLocation, setConsumerLocation] = useState<ConsumerLocationPreference | null>(null);
   const [policies, setPolicies] = useState<Policies>(defaultPolicies);
   const [activeTab, setActiveTab] = useState<MainTab>('calendar');
+  const [calendarResetSeq, setCalendarResetSeq] = useState(0);
   const [syncing, setSyncing] = useState(false);
   const [chatLoading, setChatLoading] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
@@ -1045,7 +1046,12 @@ export default function App() {
                       <button
                         key={item.id}
                         type="button"
-                        onClick={() => setActiveTab(item.id)}
+                        onClick={() => {
+                          if (item.id === 'calendar') {
+                            setCalendarResetSeq((n) => n + 1);
+                          }
+                          setActiveTab(item.id);
+                        }}
                         style={
                           active
                             ? { background: 'linear-gradient(135deg, #0284c7 0%, #2563eb 100%)' }
@@ -1205,6 +1211,7 @@ export default function App() {
                 token={session.token}
                 userUid={session.uid}
                 userAdmin={session.admin}
+                resetSignal={calendarResetSeq}
                 onEventsUpdated={setEvents}
                 onUpdateData={handleUpdateData}
                 onQuickAddShopping={(productName, brand, imageUrl) => {
@@ -1635,7 +1642,12 @@ export default function App() {
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setActiveTab(item.id)}
+                  onClick={() => {
+                    if (item.id === 'calendar') {
+                      setCalendarResetSeq((n) => n + 1);
+                    }
+                    setActiveTab(item.id);
+                  }}
                   className={`min-h-[48px] rounded-xl flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors ${
                     active ? 'text-[#1F5FCF] bg-blue-50/90' : 'text-slate-500'
                   }`}

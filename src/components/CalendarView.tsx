@@ -1,7 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowUpRight,
   CalendarDays,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   CreditCard,
@@ -14,6 +16,10 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import {
+  CALENDAR_DOT_LEGEND,
+  buildMonthCalendarSummary,
+} from '../shared/calendarCore.ts';
 import {
   formatDisplayDate,
   formatMoney,
@@ -28,7 +34,6 @@ import type {
   LocalEvent,
   Product,
   Purchase,
-  ShoppingTrip,
   SubscriptionRecord,
 } from '../shared/types.ts';
 import { EventsSection } from './EventsSection.tsx';
@@ -51,6 +56,7 @@ interface CalendarViewProps {
   token?: string | null;
   userUid?: string;
   userAdmin?: boolean;
+  resetSignal?: number;
   onEventsUpdated?: (next: LocalEvent[]) => void;
   onUpdateData: (updater: (prev: HouseholdData) => HouseholdData) => void;
   onQuickAddShopping: (productName: string, brand?: string, imageUrl?: string) => void;
@@ -68,7 +74,15 @@ interface CalendarViewProps {
   }) => Promise<void>;
 }
 
-const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const WEEKDAYS_SINGLE: ReadonlyArray<{ short: string; full: string }> = [
+  { short: 'M', full: 'Monday' },
+  { short: 'T', full: 'Tuesday' },
+  { short: 'W', full: 'Wednesday' },
+  { short: 'T', full: 'Thursday' },
+  { short: 'F', full: 'Friday' },
+  { short: 'S', full: 'Saturday' },
+  { short: 'S', full: 'Sunday' },
+];
 const MONTH_NAMES = [
   'January',
   'February',
@@ -92,6 +106,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   token = null,
   userUid,
   userAdmin = false,
+  resetSignal = 0,
   onEventsUpdated,
   onUpdateData,
   onQuickAddShopping,
@@ -99,6 +114,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 }) => {
   const today = new Date();
   const [panelTab, setPanelTab] = useState<CalendarPanelTab>('calendar');
+  const calendarSectionRef = useRef<HTMLElement | null>(null);
+  const agendaSectionRef = useRef<HTMLDivElement | null>(null);
   const [viewYear, setViewYear] = useState(today.getFullYear());
   const [viewMonth, setViewMonth] = useState(today.getMonth()); // 0-based
   const [selectedDay, setSelectedDay] = useState(today.getDate());
@@ -106,6 +123,21 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   const [search, setSearch] = useState('');
   const [habitSearch, setHabitSearch] = useState('');
   const [selectedProduct, setSelectedProduct] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (resetSignal > 0) {
+      setPanelTab('calendar');
+    }
+  }, [resetSignal]);
+
+  const handleSelectPanelTab = (tab: CalendarPanelTab) => {
+    setPanelTab(tab);
+    if (tab === 'calendar' && typeof window !== 'undefined' && window.innerWidth < 1024) {
+      window.requestAnimationFrame(() => {
+        calendarSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      });
+    }
+  };
 
   const [newCategoryName, setNewCategoryName] = useState('');
   const [showNewCategoryInput, setShowNewCategoryInput] = useState(false);
@@ -202,10 +234,19 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
   const [newHabit, setNewHabit] = useState('');
 
-  const monthKey = `${viewYear}-${String(viewMonth + 1).padStart(2, '0')}`;
+  const monthSummary = useMemo(
+    () => buildMonthCalendarSummary(data, events, viewYear, viewMonth),
+    [data, events, viewYear, viewMonth]
+  );
+  const {
+    monthKey,
+    daysInMonth,
+    firstWeekdayMon0,
+    dayEvents,
+    monthMomentsCount,
+    monthPreviewMoments,
+  } = monthSummary;
   const selectedIso = `${monthKey}-${String(selectedDay).padStart(2, '0')}`;
-  const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
-  const firstWeekdayMon0 = (new Date(viewYear, viewMonth, 1).getDay() + 6) % 7;
 
   const setDateFromIso = (iso: string) => {
     const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
@@ -286,47 +327,6 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
         .sort((a, b) => (b.bought || '').localeCompare(a.bought || '')),
     [data.purchases, data.products]
   );
-
-  const dayEvents = useMemo(() => {
-    const map = new Map<
-      number,
-      {
-        purchases: Purchase[];
-        depletions: Purchase[];
-        trips: ShoppingTrip[];
-        subscriptions: SubscriptionRecord[];
-      }
-    >();
-    const ensure = (d: number) => {
-      if (!map.has(d))
-        map.set(d, { purchases: [], depletions: [], trips: [], subscriptions: [] });
-      return map.get(d)!;
-    };
-
-    for (const p of data.purchases) {
-      if (p.bought?.startsWith(monthKey)) {
-        const d = Number.parseInt(p.bought.slice(8, 10), 10);
-        if (d >= 1 && d <= daysInMonth) ensure(d).purchases.push(p);
-      }
-      if (tracksDepletion(data.products, p.product) && p.depleted?.startsWith(monthKey)) {
-        const d = Number.parseInt(p.depleted.slice(8, 10), 10);
-        if (d >= 1 && d <= daysInMonth) ensure(d).depletions.push(p);
-      }
-    }
-    for (const s of data.subscriptions || []) {
-      if (s.paid_date?.startsWith(monthKey)) {
-        const d = Number.parseInt(s.paid_date.slice(8, 10), 10);
-        if (d >= 1 && d <= daysInMonth) ensure(d).subscriptions.push(s);
-      }
-    }
-    for (const t of data.trips) {
-      if (t.date?.startsWith(monthKey)) {
-        const d = Number.parseInt(t.date.slice(8, 10), 10);
-        if (d >= 1 && d <= daysInMonth) ensure(d).trips.push(t);
-      }
-    }
-    return map;
-  }, [data.purchases, data.trips, data.products, data.subscriptions, monthKey, daysInMonth]);
 
   const monthHabitMap = data.months[monthKey]?.habit_days || {};
 
@@ -662,6 +662,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     depletions: [],
     trips: [],
     subscriptions: [],
+    localEvents: [],
   };
 
   const showProductsSection = panelTab === 'calendar' || panelTab === 'products';
@@ -707,7 +708,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 <button
                   key={btn.id}
                   type="button"
-                  onClick={() => setPanelTab(btn.id)}
+                  onClick={() => handleSelectPanelTab(btn.id)}
                   className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold min-h-[38px] transition-colors ${
                     panelTab === btn.id
                       ? 'bg-[#1F5FCF] border-blue-300/60 text-white shadow-sm'
@@ -788,12 +789,14 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
         />
       ) : (
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start lg:items-stretch">
-        {/* Product Catalog */}
+        {/* Product Catalog (isolated on mobile when Product tab is active; always beside Calendar on desktop) */}
         {showProductsSection && (
           <section
             className={`${
-              panelTab === 'products' ? 'lg:col-span-12' : 'lg:col-span-5'
-            } bento-glass p-4 sm:p-5 flex flex-col`}
+              panelTab === 'products'
+                ? 'flex lg:col-span-12'
+                : 'hidden lg:flex lg:col-span-5'
+            } bento-glass p-4 sm:p-5 flex-col`}
           >
             {/* Vibrant Grocery Aisle Showcase Header */}
             <div className="relative overflow-hidden rounded-2xl bg-[#0F172A] text-white p-4 shadow-sm border border-blue-400/20">
@@ -1098,46 +1101,69 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           </section>
         )}
 
-        {/* Calendar Card (Top Right alongside Product Catalog) */}
+        {/* Calendar Card (Glassmorphic Ocean-Teal + Warm Golden Aura) */}
         {showCalendarSection && (
-          <section className="lg:col-span-7 bento-glass p-4 sm:p-5 flex flex-col">
-                <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-                  <div>
-                    <h2 className="text-base font-bold text-slate-900">
-                      Purchase, Subscription &amp; Restock Calendar
-                    </h2>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      Purchases · Subscriptions · Depletions · Trips
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => shiftMonth(-1)}
-                      aria-label="Previous month"
-                      className="p-2 rounded-xl border border-slate-200 hover:bg-slate-50 min-h-[38px] min-w-[38px] flex items-center justify-center"
-                    >
-                      <ChevronLeft className="w-4 h-4 text-slate-700" />
-                    </button>
+          <section
+            ref={calendarSectionRef}
+            aria-label="Purchase, Subscription and Restock Calendar"
+            className="lg:col-span-7 relative overflow-hidden rounded-[28px] p-4 sm:p-6 shadow-[0_24px_60px_rgba(9,32,42,0.28)] flex flex-col"
+            style={{
+              background: 'linear-gradient(155deg, #0E3A47 0%, #0C2B37 48%, #091E29 100%)',
+            }}
+          >
+            {/* Ambient warm golden orbs glowing softly behind the frosted glass */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute top-2 right-3 sm:top-4 sm:right-5 w-32 h-32 sm:w-40 sm:h-40 rounded-full"
+              style={{
+                background:
+                  'radial-gradient(circle, rgba(235, 203, 126, 0.92) 0%, rgba(217, 180, 92, 0.52) 55%, rgba(217, 180, 92, 0) 76%)',
+                filter: 'blur(2px)',
+              }}
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -bottom-16 -right-12 w-72 h-72 sm:w-88 sm:h-88 rounded-full"
+              style={{
+                background:
+                  'radial-gradient(circle, rgba(214, 177, 94, 0.55) 0%, rgba(192, 152, 72, 0.28) 48%, rgba(192, 152, 72, 0) 75%)',
+                filter: 'blur(28px)',
+              }}
+            />
 
-                    {/* Quick Month + Year selector beside toggle */}
-                    <select
-                      aria-label="Select month"
-                      value={viewMonth}
-                      onChange={(e) => {
-                        const m = Number.parseInt(e.target.value, 10);
-                        setViewMonth(m);
-                        const maxD = new Date(viewYear, m + 1, 0).getDate();
-                        setSelectedDay((d) => Math.min(d, maxD));
-                      }}
-                      className="min-h-[38px] rounded-xl border border-slate-200 bg-white px-2 text-xs font-semibold text-slate-900"
+            {/* Main Frosted Glass Calendar Frame */}
+            <div className="relative z-10 rounded-[26px] border border-white/25 bg-[#123D49]/35 backdrop-blur-2xl px-4 py-4 sm:px-6 sm:py-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_18px_42px_rgba(6,22,30,0.34)]">
+              {/* Top Colored-Dot Legend (Bought · Depleted · Trip / Plan + Sub · Event) */}
+              <div
+                aria-label="Calendar dot color legend"
+                className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 pb-3 mb-3.5 border-b border-white/15"
+              >
+                <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5">
+                  {CALENDAR_DOT_LEGEND.map((item) => (
+                    <span
+                      key={item.kind}
+                      className={`inline-flex items-center gap-1.5 ${
+                        item.primary
+                          ? 'text-[11px] font-semibold text-white/95'
+                          : 'text-[11px] font-medium text-white/80'
+                      }`}
                     >
-                      {MONTH_NAMES.map((name, idx) => (
-                        <option key={name} value={idx}>
-                          {name}
-                        </option>
-                      ))}
-                    </select>
+                      <span
+                        aria-hidden="true"
+                        className={`w-2 h-2 rounded-full shrink-0 ${item.dotClass}`}
+                      />
+                      <span>{item.label}</span>
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              {/* Meta Year Row & Month Step Controls */}
+              <div className="flex items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-1 text-[11px] font-medium uppercase tracking-[0.1em] text-white/75 tabular-nums whitespace-nowrap shrink-0">
+                  <label className="relative inline-flex items-center gap-0.5 cursor-pointer hover:text-white rounded px-1 py-0.5 hover:bg-white/10 transition-colors">
+                    <span>{viewYear}</span>
+                    <ChevronDown className="w-3 h-3 opacity-75" />
                     <select
                       aria-label="Select year"
                       value={viewYear}
@@ -1147,241 +1173,412 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                         const maxD = new Date(y, viewMonth + 1, 0).getDate();
                         setSelectedDay((d) => Math.min(d, maxD));
                       }}
-                      className="min-h-[38px] rounded-xl border border-slate-200 bg-white px-2 text-xs font-semibold text-slate-900 tabular-nums"
+                      className="absolute inset-0 w-full h-full opacity-0 cursor-pointer [color-scheme:dark]"
                     >
                       {yearOptions.map((y) => (
-                        <option key={y} value={y}>
+                        <option key={y} value={y} className="bg-[#0D2B36] text-white">
                           {y}
                         </option>
                       ))}
                     </select>
+                  </label>
+                  <span className="whitespace-nowrap">/ YOUR MONTH</span>
+                </div>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => shiftMonth(-1)}
+                    aria-label="Previous month"
+                    className="w-9 h-9 min-h-[38px] min-w-[38px] rounded-full text-white/85 hover:text-white hover:bg-white/15 flex items-center justify-center transition-colors"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const now = new Date();
+                      setViewYear(now.getFullYear());
+                      setViewMonth(now.getMonth());
+                      setSelectedDay(now.getDate());
+                    }}
+                    className="px-2.5 py-1 rounded-full border border-white/22 bg-white/10 text-[11px] font-semibold text-[#E6CB88] hover:bg-white/20 hover:text-white min-h-[32px] transition-colors"
+                  >
+                    Today
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => shiftMonth(1)}
+                    aria-label="Next month"
+                    className="w-9 h-9 min-h-[38px] min-w-[38px] rounded-full text-white/85 hover:text-white hover:bg-white/15 flex items-center justify-center transition-colors"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
 
-                    <button
-                      type="button"
-                      onClick={() => shiftMonth(1)}
-                      aria-label="Next month"
-                      className="p-2 rounded-xl border border-slate-200 hover:bg-slate-50 min-h-[38px] min-w-[38px] flex items-center justify-center"
-                    >
-                      <ChevronRight className="w-4 h-4 text-slate-700" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const now = new Date();
-                        setViewYear(now.getFullYear());
-                        setViewMonth(now.getMonth());
-                        setSelectedDay(now.getDate());
-                      }}
-                      className="ml-1 px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 min-h-[38px]"
-                    >
-                      Today
-                    </button>
+              {/* Editorial Month Title (interactive dropdown trigger) + Tabular Month Number */}
+              <div className="mt-1.5 flex items-baseline justify-between gap-3">
+                <label className="relative inline-flex items-center gap-2 cursor-pointer group">
+                  <h2 className="text-3xl sm:text-[34px] font-light tracking-tight text-white leading-tight group-hover:text-[#E6CB88] transition-colors">
+                    {MONTH_NAMES[viewMonth]}
+                  </h2>
+                  <ChevronDown className="w-4 h-4 text-white/60 group-hover:text-[#E6CB88] transition-colors mt-1" />
+                  <select
+                    aria-label="Select month"
+                    value={viewMonth}
+                    onChange={(e) => {
+                      const m = Number.parseInt(e.target.value, 10);
+                      setViewMonth(m);
+                      const maxD = new Date(viewYear, m + 1, 0).getDate();
+                      setSelectedDay((d) => Math.min(d, maxD));
+                    }}
+                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer [color-scheme:dark]"
+                  >
+                    {MONTH_NAMES.map((name, idx) => (
+                      <option key={name} value={idx} className="bg-[#0D2B36] text-white">
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <span className="text-2xl sm:text-[30px] font-light text-white/75 tabular-nums leading-none">
+                  {String(viewMonth + 1).padStart(2, '0')}
+                </span>
+              </div>
+
+              {/* Warm Golden Weekday Capsule Bar */}
+              <div className="mt-4 mb-3 rounded-2xl bg-[#E6CB88] text-[#142830] py-2.5 px-1 grid grid-cols-7 text-center text-xs font-bold tracking-wider shadow-[0_6px_18px_rgba(230,203,136,0.22)]">
+                {WEEKDAYS_SINGLE.map((w, idx) => (
+                  <div key={`${w.full}-${idx}`} aria-label={w.full}>
+                    {w.short}
                   </div>
-                </div>
+                ))}
+              </div>
 
-                <div className="grid grid-cols-7 gap-1 text-center text-xs font-semibold text-slate-500 mb-1.5">
-                  {WEEKDAYS.map((w) => (
-                    <div key={w} className="py-1">
-                      {w}
-                    </div>
-                  ))}
-                </div>
+              {/* Airy 7-Column Numeric Grid */}
+              <div className="grid grid-cols-7 gap-1 sm:gap-1.5">
+                {Array.from({ length: firstWeekdayMon0 }).map((_, idx) => (
+                  <div key={`pad-${idx}`} className="min-h-[46px] sm:min-h-[52px]" />
+                ))}
+                {Array.from({ length: daysInMonth }, (_, idx) => idx + 1).map((day) => {
+                  const ev = dayEvents.get(day);
+                  const hasCommunityEvent = Boolean(ev?.localEvents.length);
+                  const hasAnyDot = Boolean(
+                    ev?.purchases.length ||
+                      ev?.subscriptions.length ||
+                      ev?.depletions.length ||
+                      ev?.trips.length ||
+                      hasCommunityEvent
+                  );
+                  const isSelected = day === selectedDay;
+                  const isToday =
+                    viewYear === today.getFullYear() &&
+                    viewMonth === today.getMonth() &&
+                    day === today.getDate();
 
-                <div className="grid grid-cols-7 gap-1">
-                  {Array.from({ length: firstWeekdayMon0 }).map((_, idx) => (
-                    <div key={`pad-${idx}`} className="h-12 sm:h-14" />
-                  ))}
-                  {Array.from({ length: daysInMonth }, (_, idx) => idx + 1).map((day) => {
-                    const ev = dayEvents.get(day);
-                    const cellIso = `${viewYear}-${String(viewMonth + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-                    const hasCommunityEvent = events.some((le) => le.event_date === cellIso);
-                    const isSelected = day === selectedDay;
-                    const isToday =
-                      viewYear === today.getFullYear() &&
-                      viewMonth === today.getMonth() &&
-                      day === today.getDate();
-
-                    return (
-                      <button
-                        key={day}
-                        type="button"
-                        onClick={() => setSelectedDay(day)}
-                        className={`h-12 sm:h-14 rounded-xl border flex flex-col items-center justify-between py-1.5 px-1 transition-colors ${
-                          isSelected
-                            ? 'border-[#1F5FCF] bg-blue-50 text-[#1F5FCF]'
-                            : isToday
-                              ? 'border-slate-300 bg-slate-50 text-slate-900'
-                              : 'border-slate-100 hover:border-slate-200 hover:bg-slate-50 text-slate-800'
+                  return (
+                    <button
+                      key={day}
+                      type="button"
+                      onClick={() => setSelectedDay(day)}
+                      className={`min-h-[46px] sm:min-h-[52px] rounded-[14px] flex flex-col items-center justify-center gap-1 py-1 px-0.5 transition-all ${
+                        isSelected
+                          ? 'bg-[#E6CB88] text-[#13262E] font-bold shadow-[0_8px_20px_rgba(230,203,136,0.35)]'
+                          : isToday
+                            ? 'bg-white/18 text-white font-semibold ring-1 ring-white/30'
+                            : 'text-white/90 hover:bg-white/10 font-normal'
+                      }`}
+                    >
+                      <span className="text-sm sm:text-[15px] tabular-nums leading-none">
+                        {day}
+                      </span>
+                      <div
+                        className={`flex items-center justify-center gap-1 min-h-[10px] ${
+                          isSelected && hasAnyDot
+                            ? 'bg-[#102E39]/90 px-1.5 py-0.5 rounded-full'
+                            : ''
                         }`}
                       >
-                        <span className="text-xs sm:text-sm font-semibold tabular-nums">{day}</span>
-                        <div className="flex items-center gap-1 h-2">
-                          {ev?.purchases.length ? (
-                            <span
-                              className="w-1.5 h-1.5 rounded-full bg-[#1F5FCF]"
-                              title={`${ev.purchases.length} purchase(s)`}
-                            />
-                          ) : null}
-                          {ev?.subscriptions.length ? (
-                            <span
-                              className="w-1.5 h-1.5 rounded-full bg-[#16A34A]"
-                              title={`${ev.subscriptions.length} subscription(s)`}
-                            />
-                          ) : null}
-                          {ev?.depletions.length ? (
-                            <span
-                              className="w-1.5 h-1.5 rounded-full bg-[#D92B2B]"
-                              title={`${ev.depletions.length} depleted`}
-                            />
-                          ) : null}
-                          {ev?.trips.length ? (
-                            <span
-                              className="w-1.5 h-1.5 rounded-full bg-amber-600"
-                              title={`${ev.trips.length} trip(s)`}
-                            />
-                          ) : null}
-                          {hasCommunityEvent ? (
-                            <span
-                              className="w-1.5 h-1.5 rounded-full bg-fuchsia-600"
-                              title="Community event scheduled"
-                            />
-                          ) : null}
+                        {ev?.purchases.length ? (
+                          <span
+                            className="w-1.5 h-1.5 rounded-full bg-[#38BDF8]"
+                            title={`Bought (${ev.purchases.length})`}
+                          />
+                        ) : null}
+                        {ev?.depletions.length ? (
+                          <span
+                            className="w-1.5 h-1.5 rounded-full bg-[#F87171]"
+                            title={`Depleted (${ev.depletions.length})`}
+                          />
+                        ) : null}
+                        {ev?.trips.length ? (
+                          <span
+                            className="w-1.5 h-1.5 rounded-full bg-[#FBBF24]"
+                            title={`Trip / Plan (${ev.trips.length})`}
+                          />
+                        ) : null}
+                        {ev?.subscriptions.length ? (
+                          <span
+                            className="w-1.5 h-1.5 rounded-full bg-[#34D399]"
+                            title={`Subscription (${ev.subscriptions.length})`}
+                          />
+                        ) : null}
+                        {hasCommunityEvent ? (
+                          <span
+                            className="w-1.5 h-1.5 rounded-full bg-[#E879F9]"
+                            title={`Event (${ev?.localEvents.length})`}
+                          />
+                        ) : null}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Card Bottom Footer Summary + View Agenda Trigger */}
+              <div className="mt-4 pt-3 border-t border-white/12 flex items-center justify-between gap-2 text-xs">
+                <span className="text-white/75 tabular-nums">
+                  {monthMomentsCount} {monthMomentsCount === 1 ? 'moment' : 'moments'} in{' '}
+                  {MONTH_NAMES[viewMonth].slice(0, 3)}
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    agendaSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+                  }
+                  className="inline-flex items-center gap-1 font-medium text-[#E6CB88] hover:text-white transition-colors min-h-[34px] px-1"
+                >
+                  <span>View agenda</span>
+                  <ArrowUpRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Frosted Agenda Strips Directly Below Calendar Card */}
+            <div ref={agendaSectionRef} className="relative z-10 mt-4 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                <h3 className="text-xs font-semibold uppercase tracking-[0.12em] text-white/85">
+                  Agenda · {formatDisplayDate(selectedIso)}
+                </h3>
+                {!readOnly && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => openPurchaseModal()}
+                      className="text-xs font-semibold text-[#7DD3FC] hover:text-white hover:bg-white/10 rounded-lg px-2 py-1 min-h-[34px] transition-colors"
+                    >
+                      + Bought
+                    </button>
+                    <button
+                      type="button"
+                      onClick={openSubscriptionModal}
+                      className="text-xs font-semibold text-[#6EE7B7] hover:text-white hover:bg-white/10 rounded-lg px-2 py-1 min-h-[34px] transition-colors"
+                    >
+                      + Sub
+                    </button>
+                    <button
+                      type="button"
+                      onClick={openDepleteModal}
+                      className="text-xs font-semibold text-[#FCA5A5] hover:text-white hover:bg-white/10 rounded-lg px-2 py-1 min-h-[34px] transition-colors"
+                    >
+                      + Depleted
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {selectedDayInfo.purchases.length === 0 &&
+              selectedDayInfo.subscriptions.length === 0 &&
+              selectedDayInfo.depletions.length === 0 &&
+              selectedDayInfo.trips.length === 0 &&
+              selectedDayInfo.localEvents.length === 0 ? (
+                <div className="space-y-2">
+                  <div className="rounded-2xl border border-white/18 bg-white/10 backdrop-blur-xl px-4 py-3 flex items-center justify-between gap-3 text-xs text-white/80">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="text-base font-light text-white/75 tabular-nums w-6 shrink-0">
+                        {String(selectedDay).padStart(2, '0')}
+                      </span>
+                      <span className="truncate">
+                        No bought, depleted, or trip/plan entries on {formatDisplayDate(selectedIso)}.
+                      </span>
+                    </div>
+                  </div>
+                  {monthPreviewMoments.slice(0, 3).map((m) => {
+                    const dotColor =
+                      m.kind === 'bought'
+                        ? 'bg-[#38BDF8]'
+                        : m.kind === 'depleted'
+                          ? 'bg-[#F87171]'
+                          : m.kind === 'trip'
+                            ? 'bg-[#FBBF24]'
+                            : m.kind === 'subscription'
+                              ? 'bg-[#34D399]'
+                              : 'bg-[#E879F9]';
+                    return (
+                      <button
+                        key={`preview-${m.day}-${m.kind}-${m.title}`}
+                        type="button"
+                        onClick={() => setSelectedDay(m.day)}
+                        className="w-full text-left rounded-2xl border border-white/16 bg-white/8 hover:bg-white/15 backdrop-blur-xl px-4 py-3 flex items-center justify-between gap-3 transition-colors"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span className="text-lg font-light text-white/90 tabular-nums w-6 shrink-0">
+                            {String(m.day).padStart(2, '0')}
+                          </span>
+                          <span className={`w-2 h-2 rounded-full shrink-0 ${dotColor}`} />
+                          <span className="text-xs sm:text-sm font-medium text-white truncate">
+                            {m.title}
+                          </span>
                         </div>
+                        <span className="text-xs font-medium text-[#E6CB88] tabular-nums shrink-0">
+                          {m.meta}
+                        </span>
                       </button>
                     );
                   })}
                 </div>
-
-                {/* Selected Day Activity */}
-                <div className="mt-5 pt-4 border-t border-slate-100">
-                  <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                    <h3 className="text-sm font-bold text-slate-900">
-                      Activity on {formatDisplayDate(selectedIso)}
-                    </h3>
-                    {!readOnly && (
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => openPurchaseModal()}
-                          className="text-xs font-semibold text-[#1F5FCF] hover:underline"
-                        >
-                          + Purchase
-                        </button>
-                        <button
-                          type="button"
-                          onClick={openSubscriptionModal}
-                          className="text-xs font-semibold text-[#16A34A] hover:underline"
-                        >
-                          + Subscription
-                        </button>
+              ) : (
+                <div className="space-y-2 text-xs">
+                  {selectedDayInfo.purchases.map((p) => {
+                    const matchedCat = data.products.find((pr) => pr.name === p.product)?.category;
+                    const dayThumb = resolveProductThumbnailUrl({
+                      product: p.product,
+                      brand: p.brand,
+                      imageUrl: p.image_url,
+                      products: data.products,
+                      purchases: data.purchases,
+                    });
+                    return (
+                      <div
+                        key={`b-${p.id}`}
+                        className="rounded-2xl border border-white/18 bg-white/10 backdrop-blur-xl px-3.5 py-2.5 flex items-center justify-between gap-3 text-white shadow-[0_6px_20px_rgba(6,20,28,0.2)]"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="text-base font-light text-white/90 tabular-nums w-6 shrink-0">
+                            {String(selectedDay).padStart(2, '0')}
+                          </span>
+                          <span className="w-2 h-2 rounded-full bg-[#38BDF8] shrink-0" title="Bought" />
+                          <ProductThumbnail
+                            title={p.product}
+                            department={matchedCat}
+                            imageUrl={dayThumb}
+                            size="sm"
+                          />
+                          <span className="font-medium text-white truncate">
+                            Bought: {p.product}
+                            {p.brand ? ` (${p.brand})` : ''}
+                            {p.store ? ` · ${p.store}` : ''}
+                          </span>
+                        </div>
+                        <span className="font-mono tabular-nums text-[#E6CB88] shrink-0">
+                          {formatMoney((p.qty || 0) * (p.unit_price || 0))}
+                        </span>
                       </div>
-                    )}
-                  </div>
-
-                  {selectedDayInfo.purchases.length === 0 &&
-                  selectedDayInfo.subscriptions.length === 0 &&
-                  selectedDayInfo.depletions.length === 0 &&
-                  selectedDayInfo.trips.length === 0 ? (
-                    <p className="text-xs text-slate-500 py-2">
-                      No purchases, subscriptions, depletions, or trips on{' '}
-                      {formatDisplayDate(selectedIso)}.
-                    </p>
-                  ) : (
-                    <div className="space-y-2 text-xs">
-                      {selectedDayInfo.purchases.map((p) => {
-                        const matchedCat = data.products.find((pr) => pr.name === p.product)?.category;
-                        const dayThumb = resolveProductThumbnailUrl({
-                          product: p.product,
-                          brand: p.brand,
-                          imageUrl: p.image_url,
-                          products: data.products,
-                          purchases: data.purchases,
-                        });
-                        return (
-                          <div
-                            key={`b-${p.id}`}
-                            className="flex items-center justify-between gap-2 py-1.5 px-3 rounded-xl bg-white/75 border border-white/80"
-                          >
-                            <div className="flex items-center gap-2 min-w-0">
-                              <ProductThumbnail
-                                title={p.product}
-                                department={matchedCat}
-                                imageUrl={dayThumb}
-                                size="sm"
-                              />
-                              <span className="font-medium text-slate-800 truncate">
-                                Bought: {p.product}
-                                {p.brand ? ` (${p.brand})` : ''}
-                                {p.store ? ` · ${p.store}` : ''}
-                              </span>
-                            </div>
-                            <span className="font-mono tabular-nums text-slate-900 shrink-0">
-                              {formatMoney((p.qty || 0) * (p.unit_price || 0))}
-                            </span>
-                          </div>
-                        );
-                      })}
-                      {selectedDayInfo.subscriptions.map((s) => (
-                        <div
-                          key={`s-${s.id}`}
-                          className="flex items-center justify-between gap-2 py-1.5 px-3 rounded-xl bg-emerald-50/90 text-emerald-900"
-                        >
-                          <span className="font-medium truncate">
-                            Subscription Paid: {s.name} ({s.frequency})
+                    );
+                  })}
+                  {selectedDayInfo.depletions.map((p) => {
+                    const matchedCat = data.products.find((pr) => pr.name === p.product)?.category;
+                    const depleteThumb = resolveProductThumbnailUrl({
+                      product: p.product,
+                      brand: p.brand,
+                      imageUrl: p.image_url,
+                      products: data.products,
+                      purchases: data.purchases,
+                    });
+                    return (
+                      <div
+                        key={`d-${p.id}`}
+                        className="rounded-2xl border border-red-300/25 bg-red-500/15 backdrop-blur-xl px-3.5 py-2.5 flex items-center justify-between gap-3 text-white"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="text-base font-light text-white/90 tabular-nums w-6 shrink-0">
+                            {String(selectedDay).padStart(2, '0')}
                           </span>
-                          <span className="font-mono tabular-nums shrink-0">
-                            {formatMoney(s.price)}
+                          <span className="w-2 h-2 rounded-full bg-[#F87171] shrink-0" title="Depleted" />
+                          <ProductThumbnail
+                            title={p.product}
+                            department={matchedCat}
+                            imageUrl={depleteThumb}
+                            size="sm"
+                          />
+                          <span className="font-medium text-white truncate">
+                            Depleted: {p.product}
+                            {p.brand ? ` (${p.brand})` : ''}
                           </span>
                         </div>
-                      ))}
-                      {selectedDayInfo.depletions.map((p) => {
-                        const matchedCat = data.products.find((pr) => pr.name === p.product)?.category;
-                        const depleteThumb = resolveProductThumbnailUrl({
-                          product: p.product,
-                          brand: p.brand,
-                          imageUrl: p.image_url,
-                          products: data.products,
-                          purchases: data.purchases,
-                        });
-                        return (
-                          <div
-                            key={`d-${p.id}`}
-                            className="flex items-center justify-between gap-2 py-1.5 px-3 rounded-xl bg-red-50/75 text-[#D92B2B]"
-                          >
-                            <div className="flex items-center gap-2 min-w-0">
-                              <ProductThumbnail
-                                title={p.product}
-                                department={matchedCat}
-                                imageUrl={depleteThumb}
-                                size="sm"
-                              />
-                              <span className="font-medium truncate">
-                                Depleted: {p.product}
-                                {p.brand ? ` (${p.brand})` : ''}
-                              </span>
-                            </div>
-                            <span className="shrink-0 font-medium">Restock</span>
-                          </div>
-                        );
-                      })}
-                      {selectedDayInfo.trips.map((t) => (
-                        <div
-                          key={`t-${t.id}`}
-                          className="flex items-center justify-between gap-2 py-1.5 px-3 rounded-xl bg-amber-50/85 text-amber-800"
-                        >
-                          <span className="font-medium truncate">Trip: {t.title}</span>
-                          <span className="shrink-0">{t.done ? 'Completed' : 'Planned'}</span>
-                        </div>
-                      ))}
+                        <span className="shrink-0 font-medium text-[#FCA5A5]">Restock</span>
+                      </div>
+                    );
+                  })}
+                  {selectedDayInfo.trips.map((t) => (
+                    <div
+                      key={`t-${t.id}`}
+                      className="rounded-2xl border border-amber-300/25 bg-amber-400/12 backdrop-blur-xl px-3.5 py-2.5 flex items-center justify-between gap-3 text-white"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="text-base font-light text-white/90 tabular-nums w-6 shrink-0">
+                          {String(selectedDay).padStart(2, '0')}
+                        </span>
+                        <span className="w-2 h-2 rounded-full bg-[#FBBF24] shrink-0" title="Trip / Plan" />
+                        <span className="font-medium text-white truncate">Trip / Plan: {t.title}</span>
+                      </div>
+                      <span className="shrink-0 font-medium text-[#E6CB88]">
+                        {t.done ? 'Completed' : 'Planned'}
+                      </span>
                     </div>
-                  )}
+                  ))}
+                  {selectedDayInfo.subscriptions.map((s) => (
+                    <div
+                      key={`s-${s.id}`}
+                      className="rounded-2xl border border-emerald-300/25 bg-emerald-500/12 backdrop-blur-xl px-3.5 py-2.5 flex items-center justify-between gap-3 text-white"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="text-base font-light text-white/90 tabular-nums w-6 shrink-0">
+                          {String(selectedDay).padStart(2, '0')}
+                        </span>
+                        <span className="w-2 h-2 rounded-full bg-[#34D399] shrink-0" title="Subscription" />
+                        <span className="font-medium text-white truncate">
+                          Subscription Paid: {s.name} ({s.frequency})
+                        </span>
+                      </div>
+                      <span className="font-mono tabular-nums text-[#6EE7B7] shrink-0">
+                        {formatMoney(s.price)}
+                      </span>
+                    </div>
+                  ))}
+                  {selectedDayInfo.localEvents.map((ev) => (
+                    <div
+                      key={`ev-${ev.id}`}
+                      className="rounded-2xl border border-fuchsia-300/25 bg-fuchsia-500/12 backdrop-blur-xl px-3.5 py-2.5 flex items-center justify-between gap-3 text-white"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="text-base font-light text-white/90 tabular-nums w-6 shrink-0">
+                          {String(selectedDay).padStart(2, '0')}
+                        </span>
+                        <span className="w-2 h-2 rounded-full bg-[#E879F9] shrink-0" title="Event" />
+                        <span className="font-medium text-white truncate">
+                          Event: {ev.title}
+                          {ev.venue ? ` · ${ev.venue}` : ''}
+                        </span>
+                      </div>
+                      <span className="shrink-0 font-medium text-[#E6CB88]">
+                        {ev.event_time || 'Scheduled'}
+                      </span>
+                    </div>
+                  ))}
                 </div>
-              </section>
-            )}
+              )}
+            </div>
+          </section>
+        )}
 
-        {/* Shopping Habits Tracker — spans symmetrically below Product Catalog & Calendar on desktop */}
+        {/* Shopping Habits Tracker — isolated on mobile when Habits tab is active; full width below on desktop */}
         {showHabitsSection && (
-          <section className="lg:col-span-12 bento-glass p-4 sm:p-5">
+          <section
+            className={`${
+              panelTab === 'calendar' ? 'hidden lg:block' : 'block'
+            } lg:col-span-12 bento-glass p-4 sm:p-5`}
+          >
                 <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
                   <div>
                     <h2 className="text-base font-bold text-slate-900">Shopping Habits</h2>
