@@ -16,13 +16,14 @@ import {
   updateDoc,
   type Firestore,
 } from 'firebase/firestore';
-import firebaseConfig from '../../firebase-applet-config.json';
 import { resolveApiUrl } from './api.ts';
 
 interface RuntimeFirebaseConfigResponse {
   apiKey?: string;
   authDomain?: string;
   projectId?: string;
+  appId?: string;
+  firestoreDatabaseId?: string;
 }
 
 interface InitializedFirebaseServices {
@@ -39,53 +40,45 @@ async function fetchRuntimeFirebaseOptions(): Promise<{
   options: FirebaseOptions;
   firestoreDatabaseId?: string;
 }> {
-  let remote: RuntimeFirebaseConfigResponse | null = null;
+  let res: Response;
   try {
-    const res = await fetch(resolveApiUrl('/api/firebase-config'), {
+    res = await fetch(resolveApiUrl('/api/firebase-config'), {
       method: 'GET',
       headers: { Accept: 'application/json' },
       cache: 'no-store',
     });
-    if (res.ok) {
-      remote = (await res.json()) as RuntimeFirebaseConfigResponse;
-    }
-  } catch {
-    // fallback handled below if offline or unavailable
+  } catch (err) {
+    throw new Error(
+      `Could not reach /api/firebase-config to load Firebase settings (${err instanceof Error ? err.message : 'network error'}).`
+    );
   }
 
-  const remoteApiKey = (remote?.apiKey || '').trim();
-  const remoteAuthDomain = (remote?.authDomain || '').trim();
-  const remoteProjectId = (remote?.projectId || '').trim();
-
-  if (remoteApiKey && remoteAuthDomain && remoteProjectId) {
-    const matchesBundledProject = remoteProjectId === firebaseConfig.projectId;
-    return {
-      options: matchesBundledProject
-        ? {
-            ...firebaseConfig,
-            apiKey: remoteApiKey,
-            authDomain: remoteAuthDomain,
-            projectId: remoteProjectId,
-          }
-        : {
-            apiKey: remoteApiKey,
-            authDomain: remoteAuthDomain,
-            projectId: remoteProjectId,
-          },
-      firestoreDatabaseId: matchesBundledProject ? firebaseConfig.firestoreDatabaseId : undefined,
-    };
+  if (!res.ok) {
+    throw new Error(`Failed to load /api/firebase-config (HTTP ${res.status}).`);
   }
 
-  if (firebaseConfig.apiKey && firebaseConfig.authDomain && firebaseConfig.projectId) {
-    return {
-      options: firebaseConfig,
-      firestoreDatabaseId: firebaseConfig.firestoreDatabaseId || undefined,
-    };
+  const remote = (await res.json().catch(() => null)) as RuntimeFirebaseConfigResponse | null;
+  const apiKey = (remote?.apiKey || '').trim();
+  const authDomain = (remote?.authDomain || '').trim();
+  const projectId = (remote?.projectId || '').trim();
+  const appId = (remote?.appId || '').trim();
+  const firestoreDatabaseId = (remote?.firestoreDatabaseId || '').trim() || undefined;
+
+  if (!apiKey || !authDomain || !projectId) {
+    throw new Error(
+      'Firebase configuration is missing from /api/firebase-config. Set FIREBASE_API_KEY, FIREBASE_AUTH_DOMAIN, and FIREBASE_PROJECT_ID in Cloudflare Worker variables.'
+    );
   }
 
-  throw new Error(
-    'Firebase configuration is missing. Set FIREBASE_API_KEY, FIREBASE_AUTH_DOMAIN, and FIREBASE_PROJECT_ID in Cloudflare Worker variables.'
-  );
+  return {
+    options: {
+      apiKey,
+      authDomain,
+      projectId,
+      ...(appId ? { appId } : {}),
+    },
+    firestoreDatabaseId,
+  };
 }
 
 export async function ensureFirebaseInitialized(): Promise<InitializedFirebaseServices> {

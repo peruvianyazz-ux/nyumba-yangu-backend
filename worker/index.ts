@@ -1626,8 +1626,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
   }
 
   try {
-    await ensureExtendedTables(env.DB);
-    // ---------- Health & Public Info ----------
+    // ---------- Health & Public Runtime Config (no D1 dependency) ----------
       if (pathname === '/api/ping' && request.method === 'GET') {
         return json({ ok: true, edge: 'cloudflare-d1' });
       }
@@ -1643,6 +1642,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           { 'Cache-Control': 'no-store' }
         );
       }
+
+    await ensureExtendedTables(env.DB);
+    // ---------- Public Info ----------
 
       if (pathname === '/api/policies' && request.method === 'GET') {
         return json({ policies: await getPolicies(env.DB) });

@@ -350,10 +350,14 @@ app.get(
 app.get(
   '/api/firebase-config',
   wrap(async (_req, res) => {
-    let fallback: { apiKey?: string; authDomain?: string; projectId?: string } = {};
+    let fallback: {
+      apiKey?: string;
+      authDomain?: string;
+      projectId?: string;
+      appId?: string;
+      firestoreDatabaseId?: string;
+    } = {};
     try {
-      const fs = await import('node:fs');
-      const path = await import('node:path');
       const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
       if (fs.existsSync(cfgPath)) {
         fallback = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
@@ -361,11 +365,19 @@ app.get(
     } catch {
       // ignore missing fallback file
     }
+    const apiKey = (process.env.FIREBASE_API_KEY || fallback.apiKey || '').trim();
+    const authDomain = (process.env.FIREBASE_AUTH_DOMAIN || fallback.authDomain || '').trim();
+    const projectId = (process.env.FIREBASE_PROJECT_ID || fallback.projectId || '').trim();
+    const matchesFallbackProject = Boolean(projectId && fallback.projectId && projectId === fallback.projectId);
     res.setHeader('Cache-Control', 'no-store');
     res.json({
-      apiKey: (process.env.FIREBASE_API_KEY || fallback.apiKey || '').trim(),
-      authDomain: (process.env.FIREBASE_AUTH_DOMAIN || fallback.authDomain || '').trim(),
-      projectId: (process.env.FIREBASE_PROJECT_ID || fallback.projectId || '').trim(),
+      apiKey,
+      authDomain,
+      projectId,
+      ...(matchesFallbackProject && fallback.appId ? { appId: fallback.appId } : {}),
+      ...(matchesFallbackProject && fallback.firestoreDatabaseId
+        ? { firestoreDatabaseId: fallback.firestoreDatabaseId }
+        : {}),
     });
   })
 );

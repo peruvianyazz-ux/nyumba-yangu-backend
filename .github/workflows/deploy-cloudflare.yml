@@ -1,0 +1,63 @@
+name: Deploy Maze to Cloudflare Workers
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+jobs:
+  deploy-worker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install & Build Frontend Assets
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --legacy-peer-deps --no-audit --no-fund
+          else
+            npm install --legacy-peer-deps --no-audit --no-fund
+          fi
+          npm run build
+          rm -rf dist/src/assets
+          node -e "
+            const fs = require('fs');
+            const path = require('path');
+            function walk(d) {
+              if (!fs.existsSync(d)) return [];
+              let out = [];
+              for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+                const p = path.join(d, e.name);
+                if (e.isDirectory()) out = out.concat(walk(p));
+                else if (/\.(ts|tsx|css|html)$/.test(e.name)) out.push(p);
+              }
+              return out;
+            }
+            const refText = walk('src').concat(['index.html']).filter(p => fs.existsSync(p)).map(p => fs.readFileSync(p, 'utf8')).join('\n');
+            const dir = 'dist/assets/aistudio';
+            if (fs.existsSync(dir)) {
+              for (const f of fs.readdirSync(dir)) {
+                if (!refText.includes(f)) fs.rmSync(path.join(dir, f), { force: true });
+              }
+            }
+          "
+      - name: Check Cloudflare Credentials
+        id: cf_check
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          if [ -n "$CF_TOKEN" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "CLOUDFLARE_API_TOKEN secret is not set; skipping Wrangler deploy step (use Cloudflare Dashboard Git Integration or add CLOUDFLARE_API_TOKEN to GitHub Secrets)."
+          fi
+      - name: Deploy to Cloudflare Workers
+        if: steps.cf_check.outputs.configured == 'true'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
