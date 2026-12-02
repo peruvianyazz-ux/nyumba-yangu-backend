@@ -3,6 +3,7 @@ import type {
   ExtraCatalogItem,
   MarketPriceEntry,
   Product,
+  Purchase,
   ShoppingItem,
   ShoppingTrip,
   StockDisplayMode,
@@ -536,10 +537,28 @@ export function computeTripStockReadiness(
 
   for (const item of tripItems) {
     const qty = Math.max(1, Number(item.qty) || 1);
+    const exactVendor = item.vendor_listing_id
+      ? vendorListings.find((v) => v.id === item.vendor_listing_id)
+      : undefined;
+
+    if (exactVendor) {
+      if (Number(exactVendor.units_remaining) <= 0) {
+        outOfStockCount++;
+        estTotalKes += Math.max(0, Number(item.est_price) || exactVendor.price) * qty;
+      } else {
+        estTotalKes += (Number(exactVendor.price) || Number(item.est_price) || 0) * qty;
+        const status = formatVendorStockStatus(exactVendor);
+        if (status.tone === 'warn' || status.tone === 'err') {
+          lowStockCount++;
+        }
+        matchedInStock++;
+      }
+      continue;
+    }
+
     const itemTokens = buildCanonicalProductTokens(item.product, item.brand, item.unit);
 
     const matchingVendors = vendorListings.filter((v) => {
-      if (item.vendor_listing_id && v.id === item.vendor_listing_id) return true;
       const vTokens = buildCanonicalProductTokens(v.product, v.brand, v.unit);
       if (canonicalTokenScore(itemTokens, vTokens) >= 0.58) return true;
       return (
@@ -561,10 +580,19 @@ export function computeTripStockReadiness(
       continue;
     }
 
-    // Pick cheapest available store
+    // If user explicitly added from a store/listing with a price, prefer that store price unless cheapest matches
+    const preferredNorm = (item.preferred_shop || '').trim().toLowerCase();
+    const preferredMatch = preferredNorm
+      ? available.find((v) => v.shop_name.toLowerCase() === preferredNorm)
+      : undefined;
+
     available.sort((a, b) => a.price - b.price);
-    const best = available[0];
-    estTotalKes += (Number(best.price) || Number(item.est_price) || 0) * qty;
+    const best = preferredMatch || available[0];
+    const resolvedUnitPrice =
+      preferredMatch || !(Number(item.est_price) > 0 && preferredNorm)
+        ? Number(best.price) || Number(item.est_price) || 0
+        : Number(item.est_price);
+    estTotalKes += resolvedUnitPrice * qty;
 
     const status = formatVendorStockStatus(best);
     if (status.tone === 'warn' || status.tone === 'err') {
@@ -672,3 +700,95 @@ export function computeTripBudgetBreakdown(
     routeSummary,
   };
 }
+
+export interface TripCompletionItemInput {
+  item: ShoppingItem;
+  bought: boolean;
+  qty?: number;
+  unitPrice?: number;
+  store?: string;
+}
+
+export interface TripCompletionResult {
+  loggedPurchases: Purchase[];
+  remainingShoppingItems: ShoppingItem[];
+  itemsSubtotalKes: number;
+}
+
+export function buildPurchasesFromTripCompletion(params: {
+  trip: ShoppingTrip;
+  entries: TripCompletionItemInput[];
+  allShoppingItems: ShoppingItem[];
+  boughtDate: string;
+  fallbackStore: string;
+  username: string;
+  includeFareEntry?: boolean;
+  fareAmountKes?: number;
+  idFactory?: () => string;
+}): TripCompletionResult {
+  const makeUid =
+    params.idFactory ||
+    (() => Math.random().toString(36).slice(2, 12));
+  const boughtItemIds = new Set<string>();
+  const loggedPurchases: Purchase[] = [];
+  let itemsSubtotalKes = 0;
+
+  for (const row of params.entries) {
+    if (!row.bought) continue;
+    boughtItemIds.add(row.item.id);
+    const qty = Math.max(0.01, Number(row.qty ?? row.item.qty ?? 1) || 1);
+    const unitPrice = Math.max(0, Number(row.unitPrice ?? row.item.est_price ?? 0) || 0);
+    const store =
+      (row.store ?? row.item.preferred_shop ?? params.fallbackStore ?? '').trim() ||
+      params.trip.destination_town ||
+      params.trip.title;
+    itemsSubtotalKes += qty * unitPrice;
+
+    loggedPurchases.push({
+      id: makeUid(),
+      product: row.item.product,
+      ...(row.item.brand ? { brand: row.item.brand } : {}),
+      bought: params.boughtDate,
+      qty,
+      unit: row.item.unit || 'unit(s)',
+      unit_price: unitPrice,
+      store,
+      depleted: '',
+      note: `Trip: ${params.trip.title}`,
+      by: params.username,
+    });
+  }
+
+  const fareKes = Math.max(0, Math.round(Number(params.fareAmountKes || 0) || 0));
+  if (params.includeFareEntry && fareKes > 0) {
+    const routeLabel = [
+      [params.trip.origin_town, params.trip.origin_county].filter(Boolean).join(', '),
+      [params.trip.destination_town, params.trip.destination_county].filter(Boolean).join(', '),
+    ]
+      .filter(Boolean)
+      .join(' -> ');
+    loggedPurchases.push({
+      id: makeUid(),
+      product: `Trip Transport Fare${routeLabel ? ` (${routeLabel})` : ''}`,
+      bought: params.boughtDate,
+      qty: 1,
+      unit: 'trip',
+      unit_price: fareKes,
+      store: params.trip.transport_mode ? params.trip.transport_mode.toUpperCase() : 'Transport',
+      depleted: '',
+      note: `Auto-logged fare for trip: ${params.trip.title}`,
+      by: params.username,
+    });
+  }
+
+  const remainingShoppingItems = params.allShoppingItems.filter(
+    (item) => !boughtItemIds.has(item.id)
+  );
+
+  return {
+    loggedPurchases,
+    remainingShoppingItems,
+    itemsSubtotalKes: Math.round(itemsSubtotalKes),
+  };
+}
+

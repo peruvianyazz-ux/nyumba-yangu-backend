@@ -16,8 +16,15 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { computeTripBudgetBreakdown } from '../shared/canonicalProduct.ts';
-import { KENYA_COUNTIES, townsForCounty } from '../shared/kenyaLocations.ts';
+import {
+  buildPurchasesFromTripCompletion,
+  computeTripBudgetBreakdown,
+} from '../shared/canonicalProduct.ts';
+import {
+  KENYA_COUNTIES,
+  townsForCounty,
+  type ConsumerLocationPreference,
+} from '../shared/kenyaLocations.ts';
 import { estimateKenyaCorridorFare } from '../shared/kenyaTransportRoutes.ts';
 import {
   formatDisplayDate,
@@ -62,6 +69,7 @@ interface PlannerViewProps {
   token?: string | null;
   userUid?: string;
   userAdmin?: boolean;
+  consumerLocation?: ConsumerLocationPreference | null;
   onEventsUpdated?: (next: LocalEvent[]) => void;
   onMessageUser?: (targetUid: string, targetUsername: string, topic?: string) => void;
   onUpdateData: (updater: (prev: HouseholdData) => HouseholdData) => void;
@@ -88,6 +96,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
   token = null,
   userUid,
   userAdmin = false,
+  consumerLocation = null,
   onEventsUpdated,
   onMessageUser,
   onUpdateData,
@@ -98,8 +107,9 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
   const [scannerOpen, setScannerOpen] = useState(false);
   const [radarState, setRadarState] = useState<{ open: boolean; barcode?: string }>({ open: false });
 
-  const defaultOriginCounty = 'Nairobi';
-  const defaultOriginTown = townsForCounty('Nairobi')[0] || 'Nairobi CBD';
+  const defaultOriginCounty = consumerLocation?.county || 'Nairobi';
+  const defaultOriginTown =
+    consumerLocation?.town || townsForCounty(defaultOriginCounty)[0] || 'Nairobi CBD';
   const [tripForm, setTripForm] = useState<{
     open: boolean;
     editId: string | null;
@@ -131,8 +141,12 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
   });
 
   const openTripModal = (existing?: ShoppingTrip) => {
-    const oC = existing?.origin_county || 'Nairobi';
-    const oT = existing?.origin_town || townsForCounty(oC)[0] || '';
+    const oC = existing?.origin_county || consumerLocation?.county || 'Nairobi';
+    const oT =
+      existing?.origin_town ||
+      (existing ? townsForCounty(oC)[0] : consumerLocation?.town) ||
+      townsForCounty(oC)[0] ||
+      '';
     const dC = existing?.destination_county || oC;
     const dT = existing?.destination_town || townsForCounty(dC)[1] || townsForCounty(dC)[0] || '';
     const mode: TransportMode = existing?.transport_mode || 'matatu';
@@ -225,6 +239,34 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
     saving: false,
   });
 
+  const [tripCompleteModal, setTripCompleteModal] = useState<{
+    open: boolean;
+    trip: ShoppingTrip | null;
+    date: string;
+    defaultStore: string;
+    includeFare: boolean;
+    fareKes: string;
+    shareChoice: ShareChoice;
+    saving: boolean;
+    entries: Array<{
+      item: ShoppingItem;
+      bought: boolean;
+      qty: string;
+      unitPrice: string;
+      store: string;
+    }>;
+  }>({
+    open: false,
+    trip: null,
+    date: todayIsoDate(),
+    defaultStore: '',
+    includeFare: true,
+    fareKes: '0',
+    shareChoice: 'private',
+    saving: false,
+    entries: [],
+  });
+
   const overdueSubs = useMemo(() => overdueSubscriptions(data), [data]);
   const suggestions = useMemo(() => restockSuggestions(data), [data]);
   const todayIso = todayIsoDate();
@@ -314,8 +356,115 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
     setTripForm((s) => ({ ...s, open: false, editId: null }));
   };
 
+  const openCompleteTripModal = (trip: ShoppingTrip) => {
+    if (readOnly) return;
+    const tripItems = data.shopping_items.filter((i) => i.trip_id === trip.id);
+    const budget = computeTripBudgetBreakdown(trip, tripItems, vendorListings);
+    const fallbackStore =
+      tripItems.find((i) => i.preferred_shop)?.preferred_shop ||
+      trip.destination_town ||
+      trip.title;
+
+    setTripCompleteModal({
+      open: true,
+      trip,
+      date: todayIsoDate(),
+      defaultStore: fallbackStore,
+      includeFare: budget.effectiveFareKes > 0,
+      fareKes: String(budget.effectiveFareKes),
+      shareChoice: 'private',
+      saving: false,
+      entries: tripItems.map((item) => {
+        const matchedVendor = item.vendor_listing_id
+          ? vendorListings.find((v) => v.id === item.vendor_listing_id)
+          : undefined;
+        const unitPrice =
+          Number(item.est_price) > 0
+            ? Number(item.est_price)
+            : matchedVendor?.price || 0;
+        return {
+          item,
+          bought: true,
+          qty: String(item.qty || 1),
+          unitPrice: String(unitPrice),
+          store: item.preferred_shop || fallbackStore,
+        };
+      }),
+    });
+  };
+
+  const handleCompleteTripSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trip = tripCompleteModal.trip;
+    if (!trip || readOnly) return;
+
+    setTripCompleteModal((s) => ({ ...s, saving: true }));
+    const boughtDate = tripCompleteModal.date || todayIsoDate();
+    const fareAmountKes = Math.max(
+      0,
+      Math.round(Number(tripCompleteModal.fareKes || 0) || 0)
+    );
+    const fallbackStore = tripCompleteModal.defaultStore.trim() || trip.destination_town || trip.title;
+
+    let resultLogged: Purchase[] = [];
+    onUpdateData((prev) => {
+      const res = buildPurchasesFromTripCompletion({
+        trip,
+        entries: tripCompleteModal.entries.map((row) => ({
+          item: row.item,
+          bought: row.bought,
+          qty: Number(row.qty) || 1,
+          unitPrice: Number(row.unitPrice) || 0,
+          store: row.store,
+        })),
+        allShoppingItems: prev.shopping_items,
+        boughtDate,
+        fallbackStore,
+        username,
+        includeFareEntry: tripCompleteModal.includeFare && fareAmountKes > 0,
+        fareAmountKes,
+      });
+      resultLogged = res.loggedPurchases;
+      return {
+        ...prev,
+        trips: prev.trips.map((t) => (t.id === trip.id ? { ...t, done: true } : t)),
+        shopping_items: res.remainingShoppingItems,
+        purchases: [...res.loggedPurchases, ...prev.purchases],
+      };
+    });
+
+    if (tripCompleteModal.shareChoice !== 'private' && onShareMarketPrice) {
+      for (const p of resultLogged) {
+        if (p.unit_price > 0 && p.store && !p.product.startsWith('Trip Transport Fare')) {
+          await onShareMarketPrice({
+            product: p.product,
+            brand: p.brand,
+            qty: p.qty,
+            unit: p.unit || 'unit(s)',
+            store: p.store,
+            price: p.unit_price,
+            anonymous: tripCompleteModal.shareChoice === 'anonymous',
+            date: boughtDate,
+            entry_type: 'purchase',
+          }).catch(() => undefined);
+        }
+      }
+    }
+
+    setTripCompleteModal((s) => ({ ...s, open: false, trip: null, saving: false }));
+  };
+
   const toggleTripDone = (id: string) => {
     if (readOnly) return;
+    const target = data.trips.find((t) => t.id === id);
+    if (!target) return;
+    const hasItemsOrFare =
+      data.shopping_items.some((i) => i.trip_id === id) ||
+      Number(target.est_fare_kes || 0) > 0;
+    if (!target.done && hasItemsOrFare) {
+      openCompleteTripModal(target);
+      return;
+    }
     onUpdateData((prev) => ({
       ...prev,
       trips: prev.trips.map((t) => (t.id === id ? { ...t, done: !t.done } : t)),
@@ -756,24 +905,34 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                                   {readiness.label}
                                 </span>
                               </div>
-                              {(budget.itemsEstKes > 0 || budget.effectiveFareKes > 0) && (
-                                <div className="mt-1.5 px-2.5 py-1.5 rounded-xl bg-slate-50/90 border border-slate-200/80 text-[11px] text-slate-700 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 tabular-nums">
-                                  <span>Items: {formatKes(budget.itemsEstKes)}</span>
-                                  {budget.effectiveFareKes > 0 && (
-                                    <span>
-                                      Fare ({budget.roundTrip ? 'Round-Trip' : 'One-Way'}):{' '}
-                                      {formatKes(budget.effectiveFareKes)}
-                                    </span>
-                                  )}
-                                  <strong className="text-[#1F5FCF]">
-                                    Total Cash: {formatKes(budget.totalCashNeededKes)}
-                                  </strong>
-                                </div>
-                              )}
+                              <div className="mt-1.5 px-2.5 py-1.5 rounded-xl bg-slate-50/90 border border-slate-200/80 text-[11px] text-slate-700 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 tabular-nums">
+                                <span>Items ({tripItems.length}): {formatKes(budget.itemsEstKes)}</span>
+                                {budget.effectiveFareKes > 0 && (
+                                  <span>
+                                    Fare ({budget.roundTrip ? 'Round-Trip' : 'One-Way'}):{' '}
+                                    {formatKes(budget.effectiveFareKes)}
+                                  </span>
+                                )}
+                                <strong className="text-[#1F5FCF]">
+                                  Est. Total{budget.effectiveFareKes > 0 ? ' (incl. fare)' : ''}:{' '}
+                                  {formatKes(budget.totalCashNeededKes)}
+                                </strong>
+                              </div>
                             </div>
                           </button>
                           {!readOnly && (
-                            <div className="flex items-center gap-0.5 shrink-0">
+                            <div className="flex items-center gap-1 shrink-0">
+                              {!t.done && (
+                                <button
+                                  type="button"
+                                  onClick={() => openCompleteTripModal(t)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-emerald-600 text-white text-[11px] font-semibold hover:bg-emerald-700 shadow-xs whitespace-nowrap"
+                                  title="Mark trip complete & auto-log bought items"
+                                >
+                                  <Check className="w-3 h-3" />
+                                  Complete
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => openTripModal(t)}
@@ -1021,9 +1180,36 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-lg font-bold text-slate-900">Products to Shop</h2>
-                <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
-                  {visibleItems.length} items · Estimated {formatMoney(estTotal)}
-                </p>
+                {(() => {
+                  const activeTrip =
+                    selectedTripId !== 'all'
+                      ? data.trips.find((t) => t.id === selectedTripId)
+                      : null;
+                  if (!activeTrip) {
+                    return (
+                      <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
+                        {visibleItems.length} items · Estimated {formatMoney(estTotal)}
+                      </p>
+                    );
+                  }
+                  const activeBudget = computeTripBudgetBreakdown(
+                    activeTrip,
+                    visibleItems,
+                    vendorListings
+                  );
+                  return (
+                    <p className="text-xs text-slate-600 mt-0.5 tabular-nums">
+                      {visibleItems.length} items ({formatKes(activeBudget.itemsEstKes)})
+                      {activeBudget.effectiveFareKes > 0
+                        ? ` + Fare ${formatKes(activeBudget.effectiveFareKes)}`
+                        : ''}
+                      {' · '}
+                      <strong className="text-[#1F5FCF]">
+                        Est. Total: {formatKes(activeBudget.totalCashNeededKes)}
+                      </strong>
+                    </p>
+                  );
+                })()}
               </div>
               {!readOnly && (
                 <div className="flex flex-wrap items-center gap-2">
@@ -1245,7 +1431,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                   required
                   value={tripForm.title}
                   onChange={(e) => setTripForm((s) => ({ ...s, title: e.target.value }))}
-                  placeholder="e.g. Gikomba & CBD Hardware Run"
+                  placeholder="e.g. Thrift & CBD Hardware Run"
                   className="w-full min-h-[40px] rounded-xl border border-slate-300 px-3 py-1.5 text-sm"
                 />
               </div>
@@ -1728,6 +1914,307 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
           </form>
         </div>
       )}
+      {/* Complete Trip Checkout Modal: Uncheck Unbought Items & Auto-Log Purchases */}
+      {tripCompleteModal.open && tripCompleteModal.trip && (() => {
+        const boughtRows = tripCompleteModal.entries.filter((r) => r.bought);
+        const itemsSpendKes = Math.round(
+          boughtRows.reduce(
+            (sum, r) =>
+              sum + Math.max(0.01, Number(r.qty) || 1) * Math.max(0, Number(r.unitPrice) || 0),
+            0
+          )
+        );
+        const fareAmount = tripCompleteModal.includeFare
+          ? Math.max(0, Math.round(Number(tripCompleteModal.fareKes || 0) || 0))
+          : 0;
+        const totalTripSpendKes = itemsSpendKes + fareAmount;
+
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 backdrop-blur-sm p-3 sm:p-4">
+            <form
+              onSubmit={handleCompleteTripSubmit}
+              className="w-full max-w-2xl bg-white rounded-2xl border border-slate-200 p-5 space-y-4 max-h-[92vh] flex flex-col overflow-hidden shadow-2xl"
+            >
+              <div className="flex items-start justify-between gap-3 shrink-0">
+                <div>
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">
+                    Complete Trip &amp; Record Log
+                  </p>
+                  <h3 className="text-base sm:text-lg font-bold text-slate-900 mt-0.5">
+                    {tripCompleteModal.trip.title}
+                  </h3>
+                  <p className="text-xs text-slate-600 mt-0.5">
+                    Uncheck any items you didn&apos;t buy. Checked items automatically record as Purchases with their stores and prices.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setTripCompleteModal((s) => ({ ...s, open: false, trip: null }))
+                  }
+                  className="text-slate-400 hover:text-slate-700 p-1"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 shrink-0">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Default Store / Market (if item store blank)
+                  </label>
+                  <input
+                    type="text"
+                    value={tripCompleteModal.defaultStore}
+                    onChange={(e) =>
+                      setTripCompleteModal((s) => ({ ...s, defaultStore: e.target.value }))
+                    }
+                    placeholder="e.g. Naivas Westlands"
+                    className="w-full min-h-[38px] rounded-xl border border-slate-300 px-3 py-1.5 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Trip Date
+                  </label>
+                  <input
+                    type="date"
+                    value={tripCompleteModal.date}
+                    onChange={(e) =>
+                      setTripCompleteModal((s) => ({ ...s, date: e.target.value }))
+                    }
+                    className="w-full min-h-[38px] rounded-xl border border-slate-300 px-3 py-1.5 text-sm font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="flex-1 overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-xl bg-slate-50/60">
+                {tripCompleteModal.entries.length === 0 ? (
+                  <p className="p-6 text-center text-xs text-slate-500">
+                    No items assigned to this trip. You can still record transport fare or close the trip.
+                  </p>
+                ) : (
+                  tripCompleteModal.entries.map((row, idx) => {
+                    const rowSubtotal = Math.round(
+                      Math.max(0.01, Number(row.qty) || 1) *
+                        Math.max(0, Number(row.unitPrice) || 0)
+                    );
+                    return (
+                      <div
+                        key={row.item.id}
+                        className={`p-3 space-y-2 transition-colors ${
+                          row.bought ? 'bg-white' : 'bg-slate-100/80 opacity-65'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <label className="flex items-start gap-2.5 cursor-pointer min-w-0 flex-1">
+                            <input
+                              type="checkbox"
+                              checked={row.bought}
+                              onChange={(e) => {
+                                const checked = e.target.checked;
+                                setTripCompleteModal((s) => ({
+                                  ...s,
+                                  entries: s.entries.map((en, i) =>
+                                    i === idx ? { ...en, bought: checked } : en
+                                  ),
+                                }));
+                              }}
+                              className="mt-1 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                            />
+                            <div className="min-w-0">
+                              <p
+                                className={`text-sm font-semibold truncate ${
+                                  row.bought ? 'text-slate-900' : 'line-through text-slate-500'
+                                }`}
+                              >
+                                {row.item.product}
+                                {row.item.brand ? (
+                                  <span className="font-normal text-slate-500">
+                                    {' '}
+                                    · {row.item.brand}
+                                  </span>
+                                ) : null}
+                              </p>
+                              <p className="text-[11px] text-slate-500">
+                                {row.bought ? 'Will log to Purchases' : 'Kept on shopping checklist'}
+                              </p>
+                            </div>
+                          </label>
+                          <span className="font-mono text-xs font-bold text-slate-900 tabular-nums shrink-0">
+                            {formatKes(rowSubtotal)}
+                          </span>
+                        </div>
+
+                        {row.bought && (
+                          <div className="grid grid-cols-3 gap-2 pl-6">
+                            <div>
+                              <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                                Qty ({row.item.unit})
+                              </label>
+                              <input
+                                type="number"
+                                step="any"
+                                min="0.01"
+                                value={row.qty}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setTripCompleteModal((s) => ({
+                                    ...s,
+                                    entries: s.entries.map((en, i) =>
+                                      i === idx ? { ...en, qty: val } : en
+                                    ),
+                                  }));
+                                }}
+                                className="w-full min-h-[34px] rounded-lg border border-slate-300 px-2 text-xs font-mono"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                                Unit Price (KES)
+                              </label>
+                              <input
+                                type="number"
+                                step="any"
+                                min="0"
+                                value={row.unitPrice}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setTripCompleteModal((s) => ({
+                                    ...s,
+                                    entries: s.entries.map((en, i) =>
+                                      i === idx ? { ...en, unitPrice: val } : en
+                                    ),
+                                  }));
+                                }}
+                                className="w-full min-h-[34px] rounded-lg border border-slate-300 px-2 text-xs font-mono"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                                Store Name
+                              </label>
+                              <input
+                                type="text"
+                                value={row.store}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setTripCompleteModal((s) => ({
+                                    ...s,
+                                    entries: s.entries.map((en, i) =>
+                                      i === idx ? { ...en, store: val } : en
+                                    ),
+                                  }));
+                                }}
+                                placeholder={tripCompleteModal.defaultStore || 'Store'}
+                                className="w-full min-h-[34px] rounded-lg border border-slate-300 px-2 text-xs"
+                              />
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              <div className="rounded-xl bg-emerald-50/80 border border-emerald-200 p-3 space-y-2 shrink-0">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <label className="inline-flex items-center gap-2 font-semibold text-slate-800 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={tripCompleteModal.includeFare}
+                      onChange={(e) =>
+                        setTripCompleteModal((s) => ({ ...s, includeFare: e.target.checked }))
+                      }
+                      className="rounded border-slate-300 text-emerald-600"
+                    />
+                    Log transport fare as purchase
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] text-slate-600">Fare (KES):</span>
+                    <input
+                      type="number"
+                      min="0"
+                      step="10"
+                      disabled={!tripCompleteModal.includeFare}
+                      value={tripCompleteModal.fareKes}
+                      onChange={(e) =>
+                        setTripCompleteModal((s) => ({ ...s, fareKes: e.target.value }))
+                      }
+                      className="w-24 min-h-[30px] rounded-lg border border-slate-300 bg-white px-2 text-xs font-mono font-bold disabled:opacity-50"
+                    />
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-emerald-200/80 text-xs tabular-nums">
+                  <span className="text-slate-700">
+                    Bought: <strong>{boughtRows.length}</strong>/{tripCompleteModal.entries.length}{' '}
+                    items ({formatKes(itemsSpendKes)})
+                  </span>
+                  <strong className="text-sm text-emerald-900">
+                    Total Logged: {formatKes(totalTripSpendKes)}
+                  </strong>
+                </div>
+              </div>
+
+              {onShareMarketPrice && boughtRows.length > 0 && (
+                <div className="p-2.5 rounded-xl bg-[#F5F7FA] border border-slate-200 space-y-1.5 shrink-0">
+                  <p className="text-[11px] font-semibold text-slate-800 inline-flex items-center gap-1.5">
+                    <Share2 className="w-3.5 h-3.5 text-[#1F5FCF]" />
+                    Optionally Share Item Prices to Community Market
+                  </p>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        { id: 'private' as const, label: 'Keep Private' },
+                        { id: 'username' as const, label: `As ${username}` },
+                        { id: 'anonymous' as const, label: 'Anonymously' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() =>
+                          setTripCompleteModal((s) => ({ ...s, shareChoice: opt.id }))
+                        }
+                        className={`px-2 py-1.5 rounded-lg border text-[11px] font-semibold truncate ${
+                          tripCompleteModal.shareChoice === opt.id
+                            ? 'bg-[#1F5FCF] border-[#1F5FCF] text-white'
+                            : 'bg-white border-slate-200 text-slate-700'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setTripCompleteModal((s) => ({ ...s, open: false, trip: null }))
+                  }
+                  className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 min-h-[40px]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={tripCompleteModal.saving}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 min-h-[40px]"
+                >
+                  {tripCompleteModal.saving
+                    ? 'Recording...'
+                    : `Complete Trip & Log (${boughtRows.length})`}
+                </button>
+              </div>
+            </form>
+          </div>
+        );
+      })()}
     </div>
   );
 };
+

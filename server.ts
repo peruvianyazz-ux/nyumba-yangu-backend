@@ -1461,7 +1461,9 @@ interface ReleasesResponse {
   portalUrl: string;
   githubReleasesUrl: string;
   android: ReleaseAssetInfo | null;
+  businessAndroid: ReleaseAssetInfo | null;
   windowsExe: ReleaseAssetInfo | null;
+  businessWindowsExe: ReleaseAssetInfo | null;
   windowsZip: ReleaseAssetInfo | null;
 }
 
@@ -1479,11 +1481,25 @@ async function fetchLiveReleases(): Promise<ReleasesResponse> {
       url: 'https://github.com/peruvianyazz-ux/maze-releases/releases/latest/download/maze.apk',
       published_at: '2026-11-29T12:11:40Z',
     },
+    businessAndroid: {
+      tag: 'V2.0.0',
+      name: 'maze-business.apk',
+      size: 11_800_000,
+      url: 'https://github.com/peruvianyazz-ux/maze-releases/releases/latest/download/maze-business.apk',
+      published_at: '2026-11-29T12:11:40Z',
+    },
     windowsExe: {
       tag: 'V2.0.0',
       name: 'Maze-Setup.exe',
       size: 0,
       url: 'https://github.com/peruvianyazz-ux/maze-releases/releases/latest/download/Maze-Setup.exe',
+      published_at: '2026-11-29T12:11:40Z',
+    },
+    businessWindowsExe: {
+      tag: 'V2.0.0',
+      name: 'Maze-Business-Setup.exe',
+      size: 0,
+      url: 'https://github.com/peruvianyazz-ux/maze-releases/releases/latest/download/Maze-Business-Setup.exe',
       published_at: '2026-11-29T12:11:40Z',
     },
     windowsZip: null,
@@ -1523,7 +1539,9 @@ async function fetchLiveReleases(): Promise<ReleasesResponse> {
     const published = list.filter((r) => !r.draft && !r.prerelease);
     const source = published.length > 0 ? published : list;
     let android: ReleaseAssetInfo | null = null;
+    let businessAndroid: ReleaseAssetInfo | null = null;
     let windowsExe: ReleaseAssetInfo | null = null;
+    let businessWindowsExe: ReleaseAssetInfo | null = null;
     let windowsZip: ReleaseAssetInfo | null = null;
 
     for (const rel of source) {
@@ -1535,17 +1553,26 @@ async function fetchLiveReleases(): Promise<ReleasesResponse> {
         const url = String(asset.browser_download_url || '');
         const size = Number(asset.size || 0);
         if (!url) continue;
-        if (!android && lower.endsWith('.apk')) {
-          android = { tag, name, size, url, published_at: publishedAt };
+        const isBizAsset = lower.includes('business') || lower.includes('vendor');
+        if (lower.endsWith('.apk')) {
+          if (isBizAsset && !businessAndroid) {
+            businessAndroid = { tag, name, size, url, published_at: publishedAt };
+          } else if (!isBizAsset && !android) {
+            android = { tag, name, size, url, published_at: publishedAt };
+          }
         }
-        if (!windowsExe && lower.endsWith('.exe')) {
-          windowsExe = { tag, name, size, url, published_at: publishedAt };
+        if (lower.endsWith('.exe')) {
+          if (isBizAsset && !businessWindowsExe) {
+            businessWindowsExe = { tag, name, size, url, published_at: publishedAt };
+          } else if (!isBizAsset && !windowsExe) {
+            windowsExe = { tag, name, size, url, published_at: publishedAt };
+          }
         }
         if (!windowsZip && lower.endsWith('.zip') && lower.includes('win')) {
           windowsZip = { tag, name, size, url, published_at: publishedAt };
         }
       }
-      if (android && windowsExe && windowsZip) break;
+      if (android && businessAndroid && windowsExe && businessWindowsExe && windowsZip) break;
     }
 
     const data: ReleasesResponse = {
@@ -1553,7 +1580,9 @@ async function fetchLiveReleases(): Promise<ReleasesResponse> {
       portalUrl: fallback.portalUrl,
       githubReleasesUrl: fallback.githubReleasesUrl,
       android: android || fallback.android,
+      businessAndroid: businessAndroid || fallback.businessAndroid,
       windowsExe: windowsExe || fallback.windowsExe,
+      businessWindowsExe: businessWindowsExe || fallback.businessWindowsExe,
       windowsZip,
     };
     cachedReleases = { expiresAt: Date.now() + 5 * 60_000, data };

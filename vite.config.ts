@@ -5,10 +5,48 @@ import path from 'path';
 import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
+  const rawFlavor = String(process.env.VITE_APP_FLAVOR || 'unified')
+    .trim()
+    .toLowerCase();
+  const appFlavor =
+    rawFlavor === 'business'
+      ? 'business'
+      : rawFlavor === 'consumer'
+        ? 'consumer'
+        : 'unified';
+
   return {
     plugins: [
       react(),
       tailwindcss(),
+      {
+        name: 'maze-flavor-html-meta',
+        transformIndexHtml(html: string): string {
+          if (appFlavor !== 'business') {
+            return html;
+          }
+          return html
+            .replace(
+              /<title>.*?<\/title>/,
+              '<title>Maze® Business — Vendor &amp; POS Portal</title>'
+            )
+            .replace(
+              /(<meta\s+property="og:title"\s+content=")[^"]*(")/,
+              '$1Maze® Business — Vendor & POS Portal$2'
+            )
+            .replace(
+              /(<meta\s+name="theme-color"\s+content=")[^"]*(")/,
+              '$1#2EAB48$2'
+            )
+            .replace(
+              /(<meta\s+name="apple-mobile-web-app-title"\s+content=")[^"]*(")/,
+              '$1Maze® Business$2'
+            )
+            .replace('href="/manifest.json"', 'href="/business-manifest.json"')
+            .replace('href="/favicon.png"', 'href="/business-icon.png"')
+            .replace('href="/apple-touch-icon.png"', 'href="/business-apple-touch-icon.png"');
+        },
+      },
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.
@@ -22,6 +60,13 @@ export default defineConfig(() => {
           const distDir = path.resolve(__dirname, 'dist');
           const srcAssets = path.resolve(__dirname, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
+          if (fs.existsSync(distDir)) {
+            fs.writeFileSync(
+              path.join(distDir, 'maze-flavor.json'),
+              JSON.stringify({ flavor: appFlavor }, null, 2),
+              'utf8'
+            );
+          }
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }

@@ -15,6 +15,7 @@ import type {
   SyncConflict,
   VendorListing,
 } from '../shared/types.ts';
+import type { ConsumerLocationPreference } from '../shared/kenyaLocations.ts';
 
 export interface AccountLocalCache {
   base: HouseholdData;
@@ -118,3 +119,39 @@ export function clearAccountCache(uid: string): void {
     // ignore
   }
 }
+
+const LOCATION_PREFIX = 'maze_consumer_location_v1:';
+
+export function loadConsumerLocation(uid: string): ConsumerLocationPreference | null {
+  if (!uid || typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(LOCATION_PREFIX + uid);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<ConsumerLocationPreference>;
+    if (!parsed || typeof parsed.county !== 'string' || !parsed.county.trim()) return null;
+    return {
+      county: parsed.county.trim(),
+      town: typeof parsed.town === 'string' ? parsed.town.trim() : '',
+      source: parsed.source === 'gps' ? 'gps' : 'manual',
+      updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString(),
+      ...(typeof parsed.lat === 'number' ? { lat: parsed.lat } : {}),
+      ...(typeof parsed.lng === 'number' ? { lng: parsed.lng } : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveConsumerLocation(uid: string, pref: ConsumerLocationPreference | null): void {
+  if (!uid || typeof window === 'undefined') return;
+  try {
+    if (!pref) {
+      window.localStorage.removeItem(LOCATION_PREFIX + uid);
+    } else {
+      window.localStorage.setItem(LOCATION_PREFIX + uid, JSON.stringify(pref));
+    }
+  } catch {
+    // ignore
+  }
+}
+

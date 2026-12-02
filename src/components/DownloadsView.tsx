@@ -77,11 +77,25 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
               url: `${GITHUB_RELEASES_URL}/latest/download/maze.apk`,
               published_at: '',
             },
+            businessAndroid: {
+              tag: `v${APP_VERSION}`,
+              name: 'maze-business.apk',
+              size: 11_200_000,
+              url: `${GITHUB_RELEASES_URL}/latest/download/maze-business.apk`,
+              published_at: '',
+            },
             windowsExe: {
               tag: `v${APP_VERSION}`,
               name: 'Maze-Setup.exe',
               size: 0,
               url: `${GITHUB_RELEASES_URL}/latest/download/Maze-Setup.exe`,
+              published_at: '',
+            },
+            businessWindowsExe: {
+              tag: `v${APP_VERSION}`,
+              name: 'Maze-Business-Setup.exe',
+              size: 0,
+              url: `${GITHUB_RELEASES_URL}/latest/download/Maze-Business-Setup.exe`,
               published_at: '',
             },
             windowsZip: null,
@@ -97,7 +111,9 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
   }, [policies.latest_android_version]);
 
   const androidAsset = releases?.android;
+  const businessAndroidAsset = releases?.businessAndroid;
   const winExe = releases?.windowsExe;
+  const businessWinExe = releases?.businessWindowsExe;
   const winZip = releases?.windowsZip;
   const githubAllUrl = releases?.githubReleasesUrl || GITHUB_RELEASES_URL;
   const mirrorPortalUrl = releases?.portalUrl || DEFAULT_DOWNLOAD_URL;
@@ -141,8 +157,9 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
               Download Maze® &amp; Maze® Business
             </h1>
             <p className="text-sm text-slate-600 mt-2 max-w-xl mx-auto">
-              Compact TypeScript builds (~8–12 MB Android APK and Windows desktop app) with household
-              inventory, subscriptions, vendor store sync, and community market prices.
+              Separate installable Android APKs (&lt;15 MB) and Windows desktop apps for{' '}
+              <strong>Maze® (Household)</strong> and <strong>Maze® Business</strong> sharing one
+              unified cloud ledger.
             </p>
           </div>
 
@@ -190,7 +207,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
                 {
                   id: 'android' as const,
                   title: 'Android',
-                  sub: 'Compact APK (<15 MB)',
+                  sub: 'Compact APKs (<15 MB)',
                   icon: <Smartphone className="w-5 h-5" />,
                 },
                 {
@@ -233,7 +250,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
         {platform === 'android' && (
           <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-lg font-bold text-slate-900">Android App (.apk)</h2>
+              <h2 className="text-lg font-bold text-slate-900">Android Apps (.apk)</h2>
               <span className="px-2.5 py-1 rounded-xl bg-emerald-50 text-emerald-700 text-xs font-semibold">
                 {loading
                   ? 'Checking latest...'
@@ -241,38 +258,85 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
               </span>
             </div>
             <p className="text-sm text-slate-600">
-              Lightweight Capacitor Android package supporting both Maze® Household and Maze®
-              Business, printable A4 PDFs, inline date selection, and instant cloud sync.
+              Install <strong>Maze®</strong> for household tracking &amp; shopping, or{' '}
+              <strong>Maze® Business</strong> with its own dedicated green app icon — side-by-side
+              on the same phone and powered by the same live backend.
             </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-4 space-y-2.5">
+                <div className="flex items-center gap-2.5">
+                  <img
+                    src="/icon.png"
+                    alt="Maze Household"
+                    className="w-8 h-8 rounded-lg object-cover border border-blue-200 bg-white"
+                    referrerPolicy="no-referrer"
+                  />
+                  <div>
+                    <p className="text-sm font-bold text-slate-900">Maze® (Household)</p>
+                    <p className="text-[11px] text-slate-600 font-mono">
+                      {androidAsset?.name || 'maze.apk'}
+                      {androidAsset?.size ? ` · ${formatMegabytes(androidAsset.size)}` : ''}
+                    </p>
+                  </div>
+                </div>
+                <a
+                  href={androidAsset?.url || githubAllUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#1F5FCF] text-white text-xs sm:text-sm font-semibold hover:bg-[#194EB0] min-h-[44px]"
+                >
+                  <Download className="w-4 h-4" />
+                  Download {androidAsset?.name || 'maze.apk'}
+                </a>
+              </div>
+
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 space-y-2.5">
+                <div className="flex items-center gap-2.5">
+                  <img
+                    src="/business-icon.png"
+                    alt="Maze Business"
+                    className="w-8 h-8 rounded-lg object-cover border border-emerald-200 bg-white"
+                    referrerPolicy="no-referrer"
+                  />
+                  <div>
+                    <p className="text-sm font-bold text-slate-900">Maze® Business</p>
+                    <p className="text-[11px] text-slate-600 font-mono">
+                      {businessAndroidAsset?.name || 'maze-business.apk'}
+                      {businessAndroidAsset?.size
+                        ? ` · ${formatMegabytes(businessAndroidAsset.size)}`
+                        : ''}
+                    </p>
+                  </div>
+                </div>
+                <a
+                  href={
+                    businessAndroidAsset?.url ||
+                    `${githubAllUrl}/latest/download/maze-business.apk`
+                  }
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#2EAB48] text-white text-xs sm:text-sm font-semibold hover:bg-[#248F3B] min-h-[44px]"
+                >
+                  <Download className="w-4 h-4" />
+                  Download {businessAndroidAsset?.name || 'maze-business.apk'}
+                </a>
+              </div>
+            </div>
             <div className="flex flex-wrap items-center gap-3">
-              <a
-                href={androidAsset?.url || githubAllUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-[#1F5FCF] text-white text-sm font-semibold hover:bg-[#194EB0] min-h-[44px]"
-              >
-                <Download className="w-4 h-4" />
-                Download {androidAsset?.name || 'maze.apk'}
-              </a>
               <a
                 href={githubAllUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-4 py-3 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[44px]"
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[40px]"
               >
                 All Versions on GitHub
                 <ExternalLink className="w-3.5 h-3.5" />
               </a>
             </div>
-            {androidAsset && (
-              <p className="text-xs text-slate-500">
-                File: <span className="font-mono">{androidAsset.name}</span>
-                {androidAsset.size > 0 ? ` (${formatMegabytes(androidAsset.size)})` : ''}
-              </p>
-            )}
             <ol className="list-decimal pl-5 space-y-1.5 text-xs text-slate-600 pt-2 border-t border-slate-100">
               <li>
-                Tap <strong>Download {androidAsset?.name || 'maze.apk'}</strong> above.
+                Tap <strong>Download</strong> on the Maze® Household or Maze® Business APK card
+                above.
               </li>
               <li>
                 Open the downloaded <code>.apk</code> from your notifications or{' '}
@@ -295,25 +359,75 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
               </span>
             </div>
             <p className="text-sm text-slate-600">
-              Desktop Electron installer (<code>Maze-Setup.exe</code>) for Windows 10 and 11 with
-              full Household and Business workspace support.
+              Dedicated Windows installers for <strong>Maze® Household</strong> (
+              <code>Maze-Setup.exe</code>) and <strong>Maze® Business</strong> (
+              <code>Maze-Business-Setup.exe</code>) with full offline sync.
             </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-4 space-y-2.5">
+                <div className="flex items-center gap-2.5">
+                  <img
+                    src="/icon.png"
+                    alt="Maze Household"
+                    className="w-8 h-8 rounded-lg object-cover border border-blue-200 bg-white"
+                    referrerPolicy="no-referrer"
+                  />
+                  <div>
+                    <p className="text-sm font-bold text-slate-900">Maze® (Household)</p>
+                    <p className="text-[11px] text-slate-600 font-mono">
+                      {winExe?.name || 'Maze-Setup.exe'}
+                      {winExe?.size ? ` · ${formatMegabytes(winExe.size)}` : ''}
+                    </p>
+                  </div>
+                </div>
+                <a
+                  href={winExe?.url || githubAllUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#1F5FCF] text-white text-xs sm:text-sm font-semibold hover:bg-[#194EB0] min-h-[44px]"
+                >
+                  <Download className="w-4 h-4" />
+                  Download {winExe?.name || 'Maze-Setup.exe'}
+                </a>
+              </div>
+
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 space-y-2.5">
+                <div className="flex items-center gap-2.5">
+                  <img
+                    src="/business-icon.png"
+                    alt="Maze Business"
+                    className="w-8 h-8 rounded-lg object-cover border border-emerald-200 bg-white"
+                    referrerPolicy="no-referrer"
+                  />
+                  <div>
+                    <p className="text-sm font-bold text-slate-900">Maze® Business</p>
+                    <p className="text-[11px] text-slate-600 font-mono">
+                      {businessWinExe?.name || 'Maze-Business-Setup.exe'}
+                      {businessWinExe?.size ? ` · ${formatMegabytes(businessWinExe.size)}` : ''}
+                    </p>
+                  </div>
+                </div>
+                <a
+                  href={
+                    businessWinExe?.url ||
+                    `${githubAllUrl}/latest/download/Maze-Business-Setup.exe`
+                  }
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#2EAB48] text-white text-xs sm:text-sm font-semibold hover:bg-[#248F3B] min-h-[44px]"
+                >
+                  <Download className="w-4 h-4" />
+                  Download {businessWinExe?.name || 'Maze-Business-Setup.exe'}
+                </a>
+              </div>
+            </div>
             <div className="flex flex-wrap items-center gap-3">
-              <a
-                href={winExe?.url || githubAllUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-[#1F5FCF] text-white text-sm font-semibold hover:bg-[#194EB0] min-h-[44px]"
-              >
-                <Download className="w-4 h-4" />
-                Download {winExe?.name || 'Maze-Setup.exe'}
-              </a>
               {winZip && (
                 <a
                   href={winZip.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 px-4 py-3 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[44px]"
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[40px]"
                 >
                   Portable ZIP ({winZip.name})
                 </a>
@@ -322,18 +436,12 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
                 href={githubAllUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-4 py-3 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[44px]"
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[40px]"
               >
                 All Versions on GitHub
                 <ExternalLink className="w-3.5 h-3.5" />
               </a>
             </div>
-            {winExe && (
-              <p className="text-xs text-slate-500">
-                File: <span className="font-mono">{winExe.name}</span>
-                {winExe.size > 0 ? ` (${formatMegabytes(winExe.size)})` : ''} · Release {winExe.tag}
-              </p>
-            )}
           </div>
         )}
 

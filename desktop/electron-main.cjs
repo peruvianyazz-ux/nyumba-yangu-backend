@@ -40,15 +40,37 @@ function registerDistProtocol() {
   });
 }
 
+function detectPackagedFlavor() {
+  try {
+    const flavorFile = path.join(DIST_ROOT, 'maze-flavor.json');
+    if (fs.existsSync(flavorFile)) {
+      const parsed = JSON.parse(fs.readFileSync(flavorFile, 'utf8'));
+      if (parsed && parsed.flavor === 'business') return 'business';
+      if (parsed && parsed.flavor === 'consumer') return 'consumer';
+    }
+  } catch {
+    // Ignore parse error and fall back to executable name
+  }
+  return String(app.getName() || '').toLowerCase().includes('business')
+    ? 'business'
+    : 'consumer';
+}
+
 function createWindow() {
+  const isBusiness = detectPackagedFlavor() === 'business';
   const win = new BrowserWindow({
     width: 1280,
     height: 820,
     minWidth: 390,
     minHeight: 640,
-    title: 'Maze® — Nyumba Yangu',
-    backgroundColor: '#F5F7FA',
-    icon: path.join(__dirname, '..', 'public', 'icon.png'),
+    title: isBusiness ? 'Maze® Business — Vendor & POS' : 'Maze® — Nyumba Yangu',
+    backgroundColor: isBusiness ? '#ECFDF5' : '#F5F7FA',
+    icon: path.join(
+      __dirname,
+      '..',
+      'public',
+      isBusiness ? 'business-icon.png' : 'icon.png'
+    ),
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,

@@ -43,12 +43,23 @@ import {
 } from './lib/crypto.ts';
 import { firebaseSignOut, testConnection } from './lib/firebase.ts';
 import {
+  IS_BUSINESS_FLAVOR,
+  IS_CONSUMER_FLAVOR,
+} from './lib/appFlavor.ts';
+import {
   clearAccountCache,
   emptyAccountCache,
   loadAccountCache,
+  loadConsumerLocation,
   saveAccountCache,
+  saveConsumerLocation,
   type AccountLocalCache,
 } from './lib/localCache.ts';
+import {
+  townsForCounty,
+  type ConsumerLocationPreference,
+} from './shared/kenyaLocations.ts';
+import { estimateKenyaCorridorFare } from './shared/kenyaTransportRoutes.ts';
 import {
   APP_VERSION,
   applyChanges,
@@ -106,13 +117,16 @@ export default function App() {
   const [showDownloads, setShowDownloads] = useState(() =>
     typeof window !== 'undefined' ? isDownloadPath(window.location.pathname) : false
   );
-  const [portal, setPortal] = useState<PortalKind>(() =>
-    typeof window !== 'undefined' && isBusinessPath(window.location.pathname)
+  const [portal, setPortal] = useState<PortalKind>(() => {
+    if (IS_BUSINESS_FLAVOR) return 'vendor';
+    if (IS_CONSUMER_FLAVOR) return 'consumer';
+    return typeof window !== 'undefined' && isBusinessPath(window.location.pathname)
       ? 'vendor'
-      : 'consumer'
-  );
+      : 'consumer';
+  });
   const [session, setSession] = useState<SessionInfo | null>(null);
   const [cache, setCache] = useState<AccountLocalCache>(emptyAccountCache);
+  const [consumerLocation, setConsumerLocation] = useState<ConsumerLocationPreference | null>(null);
   const [policies, setPolicies] = useState<Policies>(defaultPolicies);
   const [activeTab, setActiveTab] = useState<MainTab>('calendar');
   const [syncing, setSyncing] = useState(false);
@@ -232,6 +246,14 @@ export default function App() {
       window.history.pushState({}, '', portal === 'vendor' ? '/business' : '/');
     }
   }, [portal]);
+
+  const handleChangeConsumerLocation = useCallback((loc: ConsumerLocationPreference | null) => {
+    setConsumerLocation(loc);
+    const uid = sessionRef.current?.uid;
+    if (uid) {
+      saveConsumerLocation(uid, loc);
+    }
+  }, []);
 
   const updateCache = useCallback(
     (updater: (prev: AccountLocalCache) => AccountLocalCache) => {
@@ -580,7 +602,13 @@ export default function App() {
         if (active && sess?.uid) {
           const loaded = loadAccountCache(sess.uid);
           setCache(loaded);
+          setConsumerLocation(loadConsumerLocation(sess.uid));
           setSession(sess);
+          if (IS_BUSINESS_FLAVOR) {
+            setPortal('vendor');
+          } else if (IS_CONSUMER_FLAVOR) {
+            setPortal('consumer');
+          }
           setActiveThreadId(sess.admin ? ANNOUNCEMENTS_THREAD_ID : sess.uid);
           if (sess.vault_envelope) {
             setShowVaultUnlock(true);
@@ -654,6 +682,7 @@ export default function App() {
   const handleAuthenticated = useCallback((sess: SessionInfo, _remember?: boolean, dek?: Uint8Array | null) => {
     const loaded = loadAccountCache(sess.uid);
     setCache(loaded);
+    setConsumerLocation(loadConsumerLocation(sess.uid));
     setSession(sess);
     setActiveThreadId(sess.admin ? ANNOUNCEMENTS_THREAD_ID : sess.uid);
     setActiveTab('calendar');
@@ -666,7 +695,11 @@ export default function App() {
     } else if (sess.vault_envelope) {
       setShowVaultUnlock(true);
     }
-    if (sess.role === 'vendor' && isBusinessPath(window.location.pathname)) {
+    if (IS_BUSINESS_FLAVOR) {
+      setPortal('vendor');
+    } else if (IS_CONSUMER_FLAVOR) {
+      setPortal('consumer');
+    } else if (sess.role === 'vendor' && isBusinessPath(window.location.pathname)) {
       setPortal('vendor');
     }
   }, []);
@@ -1150,6 +1183,7 @@ export default function App() {
                 token={session.token}
                 userUid={session.uid}
                 userAdmin={session.admin}
+                consumerLocation={consumerLocation}
                 onEventsUpdated={setEvents}
                 onMessageUser={handleOpenDirectChat}
                 onUpdateData={handleUpdateData}
@@ -1181,29 +1215,86 @@ export default function App() {
                 plannerItems={cache.local.shopping_items}
                 username={session.username}
                 isAdmin={session.admin}
+                consumerLocation={consumerLocation}
+                onChangeConsumerLocation={handleChangeConsumerLocation}
                 onEventsUpdated={setEvents}
                 onAddToTrip={(tripId, item) => {
-                  handleUpdateData((prev) => ({
-                    ...prev,
-                    shopping_items: [
-                      ...prev.shopping_items,
-                      {
-                        id: makeId(),
-                        product: item.product,
-                        ...(item.brand ? { brand: item.brand } : {}),
-                        qty: Math.max(1, item.qty || 1),
-                        unit: item.unit || 'unit(s)',
-                        est_price: Math.max(0, item.est_price || 0),
-                        trip_id: tripId || null,
-                        picked: false,
-                        by: session.username,
-                        ...(item.preferred_shop ? { preferred_shop: item.preferred_shop } : {}),
-                        ...(item.vendor_listing_id ? { vendor_listing_id: item.vendor_listing_id } : {}),
-                        ...(item.specs_note ? { specs_note: item.specs_note } : {}),
-                      },
-                    ],
-                  }));
-                  notify(`Added "${item.product}" to Planner`);
+                  const currentTrips = cacheRef.current.local.trips;
+                  const existingTarget = tripId
+                    ? currentTrips.find((t) => t.id === tripId) || null
+                    : currentTrips.find((t) => !t.done) || null;
+                  const originCounty = consumerLocation?.county || 'Nairobi';
+                  const originTown =
+                    consumerLocation?.town || townsForCounty(originCounty)[0] || 'Nairobi CBD';
+                  const destCounty = item.destination_county || originCounty;
+                  const destTown =
+                    item.destination_town ||
+                    townsForCounty(destCounty)[0] ||
+                    originTown;
+                  const fareEstimate = estimateKenyaCorridorFare({
+                    originCounty,
+                    originTown,
+                    destinationCounty: destCounty,
+                    destinationTown: destTown,
+                    mode: 'matatu',
+                  });
+                  const estFare = fareEstimate.oneWayFareKes;
+                  const newTripId = makeId();
+                  const newTitle = item.preferred_shop
+                    ? `Trip · ${item.preferred_shop}`
+                    : `Shopping Run · ${destTown}`;
+
+                  const feedbackMsg = existingTarget
+                    ? `Added "${item.product}" to "${existingTarget.title}"`
+                    : `Added "${item.product}" to new trip "${newTitle}"${estFare > 0 ? ` (est. fare KES ${estFare.toLocaleString()})` : ''}`;
+
+                  handleUpdateData((prev) => {
+                    const matchedTrip = tripId
+                      ? prev.trips.find((t) => t.id === tripId) || null
+                      : prev.trips.find((t) => !t.done) || null;
+                    const createdTrip = matchedTrip
+                      ? null
+                      : {
+                          id: newTripId,
+                          title: newTitle,
+                          date: new Date().toISOString().slice(0, 10),
+                          notes: 'Created via 1-Click Marketplace Add',
+                          done: false,
+                          by: session.username,
+                          origin_county: originCounty,
+                          origin_town: originTown,
+                          destination_county: destCounty,
+                          destination_town: destTown,
+                          transport_mode: fareEstimate.mode,
+                          est_fare_kes: estFare,
+                          round_trip: true,
+                        };
+                    const resolvedTrip = matchedTrip || createdTrip!;
+                    const nextTrips = createdTrip ? [createdTrip, ...prev.trips] : prev.trips;
+
+                    return {
+                      ...prev,
+                      trips: nextTrips,
+                      shopping_items: [
+                        ...prev.shopping_items,
+                        {
+                          id: makeId(),
+                          product: item.product,
+                          ...(item.brand ? { brand: item.brand } : {}),
+                          qty: Math.max(1, item.qty || 1),
+                          unit: item.unit || 'unit(s)',
+                          est_price: Math.max(0, item.est_price || 0),
+                          trip_id: resolvedTrip.id,
+                          picked: false,
+                          by: session.username,
+                          ...(item.preferred_shop ? { preferred_shop: item.preferred_shop } : {}),
+                          ...(item.vendor_listing_id ? { vendor_listing_id: item.vendor_listing_id } : {}),
+                          ...(item.specs_note ? { specs_note: item.specs_note } : {}),
+                        },
+                      ],
+                    };
+                  });
+                  notify(feedbackMsg);
                 }}
                 onSharePrice={handleShareMarketPrice}
                 onUpdatePrice={handleUpdateMarketPrice}
@@ -1655,6 +1746,7 @@ export default function App() {
           await clearDecryptedFileCacheForUser(session.uid).catch(() => undefined);
           clearAccountCache(session.uid);
           lockAndWipeDek();
+          setConsumerLocation(null);
           setSession(null);
           setAccountModal({ open: false, tab: 'account' });
           notify('Account and cloud data permanently deleted');
@@ -1665,6 +1757,7 @@ export default function App() {
           await firebaseSignOut();
           await clearDecryptedFileCacheForUser(uid).catch(() => undefined);
           lockAndWipeDek();
+          setConsumerLocation(null);
           setSession(null);
           setAccountModal({ open: false, tab: 'account' });
         }}
@@ -1705,6 +1798,7 @@ export default function App() {
             await firebaseSignOut();
             await clearDecryptedFileCacheForUser(uid).catch(() => undefined);
             lockAndWipeDek();
+            setConsumerLocation(null);
             setSession(null);
           }}
         />

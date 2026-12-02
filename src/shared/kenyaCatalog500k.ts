@@ -621,7 +621,7 @@ const BLUEPRINTS: readonly CatalogBlueprint[] = [
     department: 'Clothes & Shoes',
     category: 'Men, Ladies & Kids Clothing',
     family: 'Apparel & School Uniforms',
-    brands: ['Kenyan Textile Mill', 'L.C. Waikiki', 'Woolworths', 'Gikomba Select', 'Eastleigh Wholesale', 'Jade Collections', 'Think Twice'],
+    brands: ['Kenyan Textile Mill', 'L.C. Waikiki', 'Woolworths', 'Thrift Select', 'Eastleigh Wholesale', 'Jade Collections', 'Think Twice'],
     variants: [
       '100% Cotton Crew-Neck T-Shirt',
       'Collared Pique Polo Shirt',
@@ -639,7 +639,7 @@ const BLUEPRINTS: readonly CatalogBlueprint[] = [
     attributes: COLORS_APPAREL,
     packs: CLOTHING_SIZES.map((s) => ({ label: `Size ${s}`, unit: 'unit(s)', mult: s.startsWith('Age') ? 0.78 : 1 })),
     basePrice: 850,
-    storeHint: 'Gikomba / Eastleigh / Nairobi CBD / Malls',
+    storeHint: 'Thrift / Eastleigh / Nairobi CBD / Malls',
   },
   {
     code: 'CLS-FOOTWEAR',
@@ -661,7 +661,7 @@ const BLUEPRINTS: readonly CatalogBlueprint[] = [
     attributes: ['Black', 'Dark Brown', 'Tan / Camel', 'White', 'Navy Blue', 'Grey / Red'],
     packs: SHOE_SIZES_ALL.map((s) => ({ label: s, unit: 'pair', mult: 1 })),
     basePrice: 2100,
-    storeHint: 'Bata Stores / Moi Ave / Kamukunji / Gikomba',
+    storeHint: 'Bata Stores / Moi Ave / Kamukunji / Thrift',
   },
 
   // ==================== 6. FASHION (Accessories & Jewellery) ====================
@@ -841,7 +841,7 @@ const BLUEPRINTS: readonly CatalogBlueprint[] = [
     department: 'Furniture',
     category: 'Mattresses, Beds, Sofas, Tables & Office',
     family: 'Mattresses & Hardwood Kenyan Furniture',
-    brands: ['Vitafoam', 'Silentnight Kenya', 'Bobmil', 'Superfoam', 'Moko Furniture', 'Dr. Mattress', 'Ngong Rd Timber Artisans', 'Gikomba Carpenters'],
+    brands: ['Vitafoam', 'Silentnight Kenya', 'Bobmil', 'Superfoam', 'Moko Furniture', 'Dr. Mattress', 'Ngong Rd Timber Artisans', 'Thrift Market Carpenters'],
     variants: [
       'High-Density Foam Mattress',
       'Orthopedic Spring Mattress',
@@ -1087,9 +1087,9 @@ const EXTRA_SCALE_BLUEPRINTS: readonly CatalogBlueprint[] = [
   {
     code: 'CLS-UNISEX-BULK',
     department: 'Clothes & Shoes',
-    category: 'Wholesale & Bale Apparel (Mitumba & New)',
+    category: 'Wholesale & Bale Apparel (Thrift & New)',
     family: 'Retail & Wholesale Garments across Kenyan Hubs',
-    brands: ['Nairobi Eastleigh Apparel', 'Gikomba Grade-1 Camera', 'Thika Textile Mills', 'Mombasa Coastal Wear', 'Eldoret Knitwear'],
+    brands: ['Nairobi Eastleigh Apparel', 'Grade-1 Thrift Camera', 'Thika Textile Mills', 'Mombasa Coastal Wear', 'Eldoret Knitwear'],
     variants: ['Men Formal Suit 2pc', 'Ladies Office Blazer & Trousers', 'Tracksuit Top & Joggers Set', 'Cotton Baby Rompers 3pc', 'Warm Trench Coat', 'Football & Athletics Kit', 'Kitenge Two-Piece Outfit', 'Heavy Wool Cardigan'],
     attributes: HUB_NAMES.slice(0, 18),
     packs: CLOTHING_SIZES.slice(0, 7).map((s) => ({ label: `${s} (${COLORS_APPAREL[0]}/${COLORS_APPAREL[2]})`, unit: 'unit(s)', mult: 1 })),
@@ -1597,7 +1597,7 @@ const EXTRA_SCALE_BLUEPRINTS: readonly CatalogBlueprint[] = [
     family: 'Apparel & Footwear Stock Across Kenyan Markets',
     brands: [
       'Bata Authorized Town Stockist',
-      'Gikomba & Muthurwa Selected Bale',
+      'Thrift & Muthurwa Selected Bale',
       'Eastleigh Apparel Wholesale',
       'County Uniform & Tailoring House',
       'Town Boutique & Official Menswear',
@@ -1624,7 +1624,7 @@ const EXTRA_SCALE_BLUEPRINTS: readonly CatalogBlueprint[] = [
       { label: 'Large Adult (EU 42-46 / XL-XXL)', unit: 'unit(s)', mult: 1.1 },
     ],
     basePrice: 1350,
-    storeHint: 'County Bata Agents, Gikomba, Eastleigh & Apparel Stalls',
+    storeHint: 'County Bata Agents, Thrift, Eastleigh & Apparel Stalls',
     countySpecific: true,
   },
   {

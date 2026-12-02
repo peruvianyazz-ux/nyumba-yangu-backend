@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Bus,
+  Check,
   ChevronLeft,
   ChevronRight,
   CheckSquare,
@@ -9,6 +10,7 @@ import {
   MapPin,
   Megaphone,
   MessageCircle,
+  Navigation,
   PauseCircle,
   Pencil,
   PlayCircle,
@@ -37,7 +39,13 @@ import {
   getCatalogUniverseStats,
   searchKenyaCatalog500k,
 } from '../shared/kenyaCatalog500k.ts';
-import { KENYA_COUNTIES, townsForCounty } from '../shared/kenyaLocations.ts';
+import {
+  KENYA_COUNTIES,
+  findNearestKenyanLocation,
+  locationMatchScore,
+  townsForCounty,
+  type ConsumerLocationPreference,
+} from '../shared/kenyaLocations.ts';
 import { estimateKenyaCorridorFare, searchKenyaRoutes } from '../shared/kenyaTransportRoutes.ts';
 import type {
   CatalogSearchResponse,
@@ -86,6 +94,8 @@ interface MarketPricesViewProps {
   plannerItems: ShoppingItem[];
   username: string;
   isAdmin: boolean;
+  consumerLocation?: ConsumerLocationPreference | null;
+  onChangeConsumerLocation?: (loc: ConsumerLocationPreference | null) => void;
   onEventsUpdated?: (next: LocalEvent[]) => void;
   onAddToTrip?: (
     tripId: string,
@@ -98,6 +108,8 @@ interface MarketPricesViewProps {
       preferred_shop?: string;
       vendor_listing_id?: string;
       specs_note?: string;
+      destination_county?: string;
+      destination_town?: string;
     }
   ) => void;
   onSharePrice: (payload: {
@@ -158,6 +170,8 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
   plannerItems,
   username,
   isAdmin,
+  consumerLocation = null,
+  onChangeConsumerLocation,
   onEventsUpdated,
   onAddToTrip,
   onSharePrice,
@@ -177,6 +191,18 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
   const [page, setPage] = useState(1);
   const [vendorSearch, setVendorSearch] = useState('');
   const [countyFilter, setCountyFilter] = useState('All');
+  const [locScope, setLocScope] = useState<'near_me' | 'county_only' | 'all_kenya'>(() =>
+    consumerLocation ? 'near_me' : 'all_kenya'
+  );
+  const [manualLocOpen, setManualLocOpen] = useState(false);
+  const [manualCounty, setManualCounty] = useState(consumerLocation?.county || 'Nairobi');
+  const [manualTown, setManualTown] = useState(
+    consumerLocation?.town || townsForCounty(consumerLocation?.county || 'Nairobi')[0] || 'Nairobi CBD'
+  );
+  const [gpsLoading, setGpsLoading] = useState(false);
+  const [gpsError, setGpsError] = useState('');
+  const [selectedTripId, setSelectedTripId] = useState('');
+  const [justAddedKey, setJustAddedKey] = useState<string | null>(null);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [radarState, setRadarState] = useState<{
     open: boolean;
@@ -186,8 +212,10 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
     unit?: string;
   }>({ open: false });
   const { items: extraCatalog, loading: extraCatalogLoading } = useExtraKenyanCatalog();
-  const [routeOriginCounty, setRouteOriginCounty] = useState('Nairobi');
-  const [routeOriginTown, setRouteOriginTown] = useState('Nairobi CBD');
+  const [routeOriginCounty, setRouteOriginCounty] = useState(consumerLocation?.county || 'Nairobi');
+  const [routeOriginTown, setRouteOriginTown] = useState(
+    consumerLocation?.town || townsForCounty(consumerLocation?.county || 'Nairobi')[0] || 'Nairobi CBD'
+  );
   const [routeDestCounty, setRouteDestCounty] = useState('Mombasa');
   const [routeDestTown, setRouteDestTown] = useState('Mombasa CBD');
   const [routeMode, setRouteMode] = useState<TransportMode | ''>('');
@@ -198,10 +226,98 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
   );
   const [catalogFetching, setCatalogFetching] = useState(false);
 
-  const defaultTripId = useMemo(
-    () => trips.find((t) => !t.done)?.id || trips[0]?.id || '',
-    [trips]
-  );
+  const openTrips = useMemo(() => trips.filter((t) => !t.done), [trips]);
+  const defaultTripId = useMemo(() => {
+    if (selectedTripId && openTrips.some((t) => t.id === selectedTripId)) {
+      return selectedTripId;
+    }
+    return openTrips[0]?.id || '';
+  }, [selectedTripId, openTrips]);
+
+  const effectiveCatalogCounty =
+    countyFilter !== 'All'
+      ? countyFilter
+      : locScope === 'county_only' && consumerLocation?.county
+        ? consumerLocation.county
+        : undefined;
+
+  useEffect(() => {
+    if (consumerLocation) {
+      setManualCounty(consumerLocation.county);
+      setManualTown(consumerLocation.town || townsForCounty(consumerLocation.county)[0] || '');
+      setRouteOriginCounty(consumerLocation.county);
+      setRouteOriginTown(consumerLocation.town || townsForCounty(consumerLocation.county)[0] || '');
+    }
+  }, [consumerLocation]);
+
+  const handleUseGpsLocation = () => {
+    setGpsError('');
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setGpsError('Device location is not supported in this browser. Select County & Town manually.');
+      setManualLocOpen(true);
+      return;
+    }
+    setGpsLoading(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const nearest = findNearestKenyanLocation(pos.coords.latitude, pos.coords.longitude);
+        const pref: ConsumerLocationPreference = {
+          county: nearest.county,
+          town: nearest.town,
+          source: 'gps',
+          updatedAt: new Date().toISOString(),
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+        };
+        onChangeConsumerLocation?.(pref);
+        setLocScope('near_me');
+        setManualLocOpen(false);
+        setGpsLoading(false);
+      },
+      () => {
+        setGpsLoading(false);
+        setGpsError('Location permission denied or unavailable. Choose your County & Town manually.');
+        setManualLocOpen(true);
+      },
+      { enableHighAccuracy: false, timeout: 8000, maximumAge: 300_000 }
+    );
+  };
+
+  const handleSaveManualLocation = () => {
+    setGpsError('');
+    const pref: ConsumerLocationPreference = {
+      county: manualCounty,
+      town: manualTown || townsForCounty(manualCounty)[0] || '',
+      source: 'manual',
+      updatedAt: new Date().toISOString(),
+    };
+    onChangeConsumerLocation?.(pref);
+    setLocScope('near_me');
+    setManualLocOpen(false);
+  };
+
+  const triggerQuickAddToTrip = (
+    key: string,
+    item: {
+      product: string;
+      brand?: string;
+      unit: string;
+      est_price: number;
+      qty: number;
+      preferred_shop?: string;
+      vendor_listing_id?: string;
+      specs_note?: string;
+      destination_county?: string;
+      destination_town?: string;
+    }
+  ) => {
+    if (!onAddToTrip) return;
+    onAddToTrip(defaultTripId, item);
+    setJustAddedKey(key);
+    window.setTimeout(() => {
+      setJustAddedKey((cur) => (cur === key ? null : cur));
+    }, 1800);
+  };
 
   useEffect(() => {
     if (crowdOnly || subTab !== 'market') return;
@@ -209,7 +325,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
     const immediate = searchKenyaCatalog500k({
       q: search,
       department,
-      county: countyFilter === 'All' ? undefined : countyFilter,
+      county: effectiveCatalogCounty,
       page,
       limit: CATALOG_PAGE_SIZE,
     });
@@ -221,7 +337,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
         const res = await api.searchCatalog({
           q: search.trim() || undefined,
           department: department === 'All' ? undefined : department,
-          county: countyFilter === 'All' ? undefined : countyFilter,
+          county: effectiveCatalogCounty,
           page,
           limit: CATALOG_PAGE_SIZE,
         });
@@ -239,7 +355,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [search, department, countyFilter, page, crowdOnly, subTab]);
+  }, [search, department, effectiveCatalogCounty, page, crowdOnly, subTab]);
 
   // Share tab state: selectable planner picked items + recent logged purchases + manual entry
   const pickedPlannerCandidates = useMemo(
@@ -368,10 +484,25 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
 
   const filteredPrices = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return prices.filter((p) => {
+    const matched = prices.filter((p) => {
       const cat = productCatMap.get(p.product.toLowerCase());
       const dept = mapRawDepartment(cat, p.product);
       if (department !== 'All' && dept !== department) return false;
+      if (countyFilter !== 'All') {
+        const hay = `${p.store} ${p.product} ${p.brand || ''}`.toLowerCase();
+        if (!hay.includes(countyFilter.toLowerCase())) return false;
+      }
+      if (locScope === 'county_only' && consumerLocation?.county && countyFilter === 'All') {
+        if (
+          locationMatchScore(
+            [p.store, p.product, p.brand || ''],
+            consumerLocation.county,
+            consumerLocation.town
+          ) === 0
+        ) {
+          return false;
+        }
+      }
       if (!q) return true;
       return (
         p.product.toLowerCase().includes(q) ||
@@ -380,7 +511,23 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
         p.display_name.toLowerCase().includes(q)
       );
     });
-  }, [prices, search, department, productCatMap]);
+    if (locScope === 'near_me' && consumerLocation?.county) {
+      return [...matched].sort((a, b) => {
+        const sa = locationMatchScore(
+          [a.store, a.product, a.brand || ''],
+          consumerLocation.county,
+          consumerLocation.town
+        );
+        const sb = locationMatchScore(
+          [b.store, b.product, b.brand || ''],
+          consumerLocation.county,
+          consumerLocation.town
+        );
+        return sb - sa;
+      });
+    }
+    return matched;
+  }, [prices, search, department, productCatMap, countyFilter, locScope, consumerLocation]);
 
   type DirectoryCatalogRow = {
     id: string;
@@ -490,8 +637,16 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
 
   const filteredVendors = useMemo(() => {
     const q = vendorSearch.trim().toLowerCase();
-    return vendorListings.filter((v) => {
+    const matched = vendorListings.filter((v) => {
       if (countyFilter !== 'All' && v.county !== countyFilter) return false;
+      if (
+        locScope === 'county_only' &&
+        consumerLocation?.county &&
+        countyFilter === 'All' &&
+        v.county.toLowerCase() !== consumerLocation.county.toLowerCase()
+      ) {
+        return false;
+      }
       const dept = mapRawDepartment(v.business_type || v.category, v.product);
       if (department !== 'All' && dept !== department) return false;
       if (!q) return true;
@@ -509,7 +664,24 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
         v.exact_location.toLowerCase().includes(q)
       );
     });
-  }, [vendorListings, vendorSearch, countyFilter, department]);
+
+    if (locScope === 'near_me' && consumerLocation?.county) {
+      return [...matched].sort((a, b) => {
+        const sa = locationMatchScore(
+          [a.town, a.county, a.exact_location, a.shop_name],
+          consumerLocation.county,
+          consumerLocation.town
+        );
+        const sb = locationMatchScore(
+          [b.town, b.county, b.exact_location, b.shop_name],
+          consumerLocation.county,
+          consumerLocation.town
+        );
+        return sb - sa;
+      });
+    }
+    return matched;
+  }, [vendorListings, vendorSearch, countyFilter, department, locScope, consumerLocation]);
 
   const liveTransportOperators = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -957,49 +1129,209 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
 
           {/* Compact Category Selector Button + Horizontally Scrollable Glass Pill Filters (Market & Vendors) */}
           {(subTab === 'market' || subTab === 'vendors') && (
-            <div className="mt-4 flex items-center gap-2">
-              <CategoryPickerButton
-                department={department}
-                departmentCounts={departmentCounts}
-                accentTone={subTab === 'vendors' ? 'emerald' : 'blue'}
-                onSelect={(nextDept) => {
-                  setDepartment(nextDept);
-                  setPage(1);
-                }}
-              />
-              <div className="flex-1 min-w-0 flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
-                {MARKETPLACE_DEPARTMENTS.map((dept) => {
-                  const active = department === dept.id;
-                  const countLabel =
-                    dept.id === 'All'
-                      ? `${Math.max(1075, departmentCounts.All).toLocaleString()}+`
-                      : departmentCounts[dept.id].toLocaleString();
-                  return (
-                    <button
-                      key={dept.id}
-                      type="button"
-                      onClick={() => {
-                        setDepartment(dept.id);
-                        setPage(1);
+            <div className="mt-4 space-y-3">
+              {/* Consumer Location Access & One-Click Trip Target Strip */}
+              <div className="rounded-2xl border border-sky-200/80 bg-white/80 backdrop-blur-md p-3 flex flex-col gap-2.5 shadow-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                      <MapPin className="w-4 h-4 text-[#1F5FCF] shrink-0" />
+                      {consumerLocation ? (
+                        <span>
+                          Your Area:{' '}
+                          <span className="text-[#1F5FCF]">
+                            {consumerLocation.town ? `${consumerLocation.town}, ` : ''}
+                            {consumerLocation.county}
+                          </span>
+                          <span className="text-[11px] font-medium text-slate-500 ml-1">
+                            ({consumerLocation.source === 'gps' ? 'GPS' : 'Manual'})
+                          </span>
+                        </span>
+                      ) : (
+                        <span>Tailor prices to your Kenyan location</span>
+                      )}
+                    </span>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={handleUseGpsLocation}
+                        disabled={gpsLoading}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#1F5FCF] text-white text-[11px] font-semibold hover:bg-[#194EB0] disabled:opacity-60 shadow-xs whitespace-nowrap"
+                      >
+                        <Navigation className="w-3 h-3" />
+                        {gpsLoading ? 'Locating...' : 'Use GPS Location'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setManualLocOpen((v) => !v)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-slate-200 bg-white text-slate-700 text-[11px] font-semibold hover:bg-slate-50 whitespace-nowrap"
+                      >
+                        <Pencil className="w-3 h-3" />
+                        {consumerLocation ? 'Change Area' : 'Set Manually'}
+                      </button>
+                      {consumerLocation && onChangeConsumerLocation && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onChangeConsumerLocation(null);
+                            setLocScope('all_kenya');
+                          }}
+                          title="Clear saved area"
+                          className="p-1.5 rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {consumerLocation && (
+                      <div className="inline-flex items-center rounded-full bg-slate-100 p-0.5 border border-slate-200">
+                        {(
+                          [
+                            { id: 'near_me' as const, label: 'Near Me First' },
+                            { id: 'county_only' as const, label: `Only ${consumerLocation.county}` },
+                            { id: 'all_kenya' as const, label: 'All Kenya' },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => {
+                              setLocScope(opt.id);
+                              setPage(1);
+                            }}
+                            className={`px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap transition-colors ${
+                              locScope === opt.id
+                                ? 'bg-white text-[#1F5FCF] shadow-xs'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {onAddToTrip && (
+                      <div className="inline-flex items-center gap-1.5 text-[11px] text-slate-600">
+                        <span className="font-semibold hidden sm:inline">1-Click Trip:</span>
+                        {openTrips.length > 0 ? (
+                          <select
+                            value={defaultTripId}
+                            onChange={(e) => setSelectedTripId(e.target.value)}
+                            aria-label="Target trip for quick add"
+                            className="min-h-[30px] max-w-[170px] rounded-full border border-blue-200 bg-blue-50/80 px-2.5 text-[11px] font-semibold text-[#1F5FCF]"
+                          >
+                            {openTrips.map((t) => (
+                              <option key={t.id} value={t.id}>
+                                {t.title}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <span className="px-2.5 py-1 rounded-full bg-blue-50 border border-blue-200 text-[#1F5FCF] font-semibold whitespace-nowrap">
+                            Auto-creates Trip + Fare
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {gpsError && (
+                  <p className="text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-1.5">
+                    {gpsError}
+                  </p>
+                )}
+
+                {manualLocOpen && (
+                  <div className="pt-2 border-t border-slate-200/80 flex flex-wrap items-center gap-2">
+                    <select
+                      value={manualCounty}
+                      onChange={(e) => {
+                        const c = e.target.value;
+                        setManualCounty(c);
+                        setManualTown(townsForCounty(c)[0] || '');
                       }}
-                      style={
-                        active
-                          ? { background: 'linear-gradient(135deg, #0284c7 0%, #2563eb 100%)' }
-                          : undefined
-                      }
-                      className={`px-[18px] py-2 rounded-full border text-xs font-semibold whitespace-nowrap shrink-0 transition-all duration-150 ${
-                        active
-                          ? 'border-transparent text-white shadow-[0_4px_12px_rgba(37,99,235,0.28)]'
-                          : 'bg-white/78 backdrop-blur-md border-white/80 text-slate-700 hover:bg-white hover:-translate-y-px shadow-xs'
-                      }`}
+                      aria-label="Choose your County"
+                      className="min-h-[36px] rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-medium"
                     >
-                      {dept.label}{' '}
-                      <span className={active ? 'text-blue-100' : 'text-slate-500'}>
-                        ({countLabel})
-                      </span>
+                      {KENYA_COUNTIES.map((c) => (
+                        <option key={c.code} value={c.name}>
+                          {c.name} County
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={manualTown}
+                      onChange={(e) => setManualTown(e.target.value)}
+                      aria-label="Choose your Town"
+                      className="min-h-[36px] rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-medium"
+                    >
+                      {townsForCounty(manualCounty).map((tw) => (
+                        <option key={tw} value={tw}>
+                          {tw}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={handleSaveManualLocation}
+                      className="px-3.5 py-1.5 rounded-full bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] min-h-[34px]"
+                    >
+                      Save Location
                     </button>
-                  );
-                })}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <CategoryPickerButton
+                  department={department}
+                  departmentCounts={departmentCounts}
+                  accentTone={subTab === 'vendors' ? 'emerald' : 'blue'}
+                  onSelect={(nextDept) => {
+                    setDepartment(nextDept);
+                    setPage(1);
+                  }}
+                />
+                <div className="flex-1 min-w-0 flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+                  {MARKETPLACE_DEPARTMENTS.map((dept) => {
+                    const active = department === dept.id;
+                    const countLabel =
+                      dept.id === 'All'
+                        ? `${Math.max(1075, departmentCounts.All).toLocaleString()}+`
+                        : departmentCounts[dept.id].toLocaleString();
+                    return (
+                      <button
+                        key={dept.id}
+                        type="button"
+                        onClick={() => {
+                          setDepartment(dept.id);
+                          setPage(1);
+                        }}
+                        style={
+                          active
+                            ? { background: 'linear-gradient(135deg, #0284c7 0%, #2563eb 100%)' }
+                            : undefined
+                        }
+                        className={`px-[18px] py-2 rounded-full border text-xs font-semibold whitespace-nowrap shrink-0 transition-all duration-150 ${
+                          active
+                            ? 'border-transparent text-white shadow-[0_4px_12px_rgba(37,99,235,0.28)]'
+                            : 'bg-white/78 backdrop-blur-md border-white/80 text-slate-700 hover:bg-white hover:-translate-y-px shadow-xs'
+                        }`}
+                      >
+                        {dept.label}{' '}
+                        <span className={active ? 'text-blue-100' : 'text-slate-500'}>
+                          ({countLabel})
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           )}
@@ -1283,7 +1615,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                   <button
                                     type="button"
                                     onClick={() =>
-                                      onAddToTrip(defaultTripId, {
+                                      triggerQuickAddToTrip(`trv:${op.id}`, {
                                         product: `${saccoName}: ${routeCorridor}`,
                                         brand: saccoName,
                                         unit: op.unit || 'seat',
@@ -1291,13 +1623,24 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                         qty: 1,
                                         preferred_shop: op.shop_name,
                                         vendor_listing_id: op.id,
+                                        destination_county: op.county,
+                                        destination_town: op.town,
                                         ...(estDuration ? { specs_note: `Est. ${estDuration}` } : {}),
                                       })
                                     }
                                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#1F5FCF] text-white text-[11px] font-semibold hover:bg-[#194EB0]"
                                   >
-                                    <Plus className="w-3 h-3" />
-                                    Add to Trip
+                                    {justAddedKey === `trv:${op.id}` ? (
+                                      <>
+                                        <Check className="w-3 h-3" />
+                                        Added
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Plus className="w-3 h-3" />
+                                        Add to Trip
+                                      </>
+                                    )}
                                   </button>
                                 ) : (
                                   <span />
@@ -1401,6 +1744,36 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                               </span>
 
                               <div className="flex items-center gap-1.5 flex-wrap">
+                                {onAddToTrip && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      triggerQuickAddToTrip(`mp:${entry.id}`, {
+                                        product: entry.product,
+                                        brand: entry.brand || undefined,
+                                        unit: entry.unit || 'unit(s)',
+                                        est_price: entry.price,
+                                        qty: Math.max(1, Number(entry.qty) || 1),
+                                        preferred_shop: entry.store,
+                                      })
+                                    }
+                                    title="Add to Shopping Trip in Planner"
+                                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] min-h-[34px] shadow-xs"
+                                  >
+                                    {justAddedKey === `mp:${entry.id}` ? (
+                                      <>
+                                        <Check className="w-3.5 h-3.5" />
+                                        Added
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Plus className="w-3.5 h-3.5" />
+                                        Trip
+                                      </>
+                                    )}
+                                  </button>
+                                )}
+
                                 {!entry.anonymous &&
                                   !entry.is_mine &&
                                   entry.allow_message &&
@@ -1728,7 +2101,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                   <button
                                     type="button"
                                     onClick={() =>
-                                      onAddToTrip(defaultTripId, {
+                                      triggerQuickAddToTrip(`cat:${item.id}`, {
                                         product: item.name,
                                         brand: item.brand || undefined,
                                         unit: item.unit || 'unit(s)',
@@ -1739,8 +2112,17 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                     }
                                     className="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-full bg-[#1F5FCF] text-[11px] font-semibold text-white hover:bg-[#194EB0] transition-colors"
                                   >
-                                    <Plus className="w-3 h-3" />
-                                    Trip
+                                    {justAddedKey === `cat:${item.id}` ? (
+                                      <>
+                                        <Check className="w-3 h-3" />
+                                        Added
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Plus className="w-3 h-3" />
+                                        Trip
+                                      </>
+                                    )}
                                   </button>
                                 )}
                                 <button
@@ -2261,7 +2643,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                             <button
                               type="button"
                               onClick={() =>
-                                onAddToTrip(defaultTripId, {
+                                triggerQuickAddToTrip(`ven:${v.id}`, {
                                   product: v.product,
                                   brand: v.brand || undefined,
                                   unit: v.unit || 'unit(s)',
@@ -2269,13 +2651,24 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                   qty: 1,
                                   preferred_shop: v.shop_name,
                                   vendor_listing_id: v.id,
+                                  destination_county: v.county,
+                                  destination_town: v.town,
                                   ...(v.specs ? { specs_note: v.specs } : {}),
                                 })
                               }
                               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] shadow-xs"
                             >
-                              <Plus className="w-3.5 h-3.5" />
-                              Trip
+                              {justAddedKey === `ven:${v.id}` ? (
+                                <>
+                                  <Check className="w-3.5 h-3.5" />
+                                  Added
+                                </>
+                              ) : (
+                                <>
+                                  <Plus className="w-3.5 h-3.5" />
+                                  Trip
+                                </>
+                              )}
                             </button>
                           )}
                           {v.allow_message && onMessageUser && (

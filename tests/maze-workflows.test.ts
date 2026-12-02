@@ -12,7 +12,23 @@ import {
   type StoredUserRecord,
 } from '../server/storage.ts';
 import { BUSINESS_VERTICALS } from '../src/shared/businessVerticals.ts';
-import { ANNOUNCEMENTS_THREAD_ID, type VendorListing } from '../src/shared/types.ts';
+import {
+  buildPurchasesFromTripCompletion,
+  computeTripBudgetBreakdown,
+  computeTripStockReadiness,
+} from '../src/shared/canonicalProduct.ts';
+import { searchKenyaCatalog500k } from '../src/shared/kenyaCatalog500k.ts';
+import {
+  findNearestKenyanLocation,
+  locationMatchScore,
+} from '../src/shared/kenyaLocations.ts';
+import { CURATED_KENYA_ROUTES } from '../src/shared/kenyaTransportRoutes.ts';
+import {
+  ANNOUNCEMENTS_THREAD_ID,
+  type ShoppingItem,
+  type ShoppingTrip,
+  type VendorListing,
+} from '../src/shared/types.ts';
 
 class MemoryKvClient implements KvClient {
   isRemote = false;
@@ -339,3 +355,152 @@ test('Compressed event backdrop WebP exists and stays lightweight', () => {
   const stat = fs.statSync(backdropPath);
   assert.ok(stat.size > 0 && stat.size < 100_000, `Unexpected size: ${stat.size}`);
 });
+
+test('Offline Kenyan geolocation resolves nearest county/town and scores store proximity', () => {
+  const eldoret = findNearestKenyanLocation(0.5143, 35.2698);
+  assert.equal(eldoret.county, 'Uasin Gishu');
+  assert.equal(eldoret.town, 'Eldoret');
+  assert.equal(eldoret.distanceKm, 0);
+
+  const kisumu = findNearestKenyanLocation(-0.092, 34.769);
+  assert.equal(kisumu.county, 'Kisumu');
+
+  assert.equal(locationMatchScore(['Naivas Eldoret', 'Uasin Gishu'], 'Uasin Gishu', 'Eldoret'), 5);
+  assert.equal(locationMatchScore(['Carrefour Mega City', 'Kisumu'], 'Kisumu', 'Kisumu City'), 5);
+  assert.equal(locationMatchScore(['Quickmart Mombasa'], 'Uasin Gishu', 'Eldoret'), 0);
+});
+
+test('Clothes, Shoes, Fashion, Furniture and transport routes use Thrift terminology instead of legacy terms', () => {
+  const clothes = BUSINESS_VERTICALS.find((v) => v.id === 'Clothes & Shoes');
+  const fashion = BUSINESS_VERTICALS.find((v) => v.id === 'Fashion');
+  assert.ok(clothes && fashion);
+
+  const clothesSub = clothes.customFields.find((f) => f.key === 'sub_category')?.options || [];
+  const fashionSub = fashion.customFields.find((f) => f.key === 'sub_category')?.options || [];
+  assert.ok(clothesSub.includes('Thrift'));
+  assert.ok(fashionSub.includes('Thrift'));
+
+  const thriftResults = searchKenyaCatalog500k({ q: 'thrift', limit: 20 });
+  assert.ok(thriftResults.items.length > 0);
+  const serialized = JSON.stringify({
+    catalog: thriftResults.items,
+    routes: CURATED_KENYA_ROUTES,
+    verticals: [clothes, fashion],
+  }).toLowerCase();
+  assert.equal(serialized.includes('gikomba'), false);
+  assert.equal(serialized.includes('mitumba'), false);
+});
+
+test('Trip budget includes fare accurately and trip completion auto-logs checked items while keeping unbought items', () => {
+  const trip: ShoppingTrip = {
+    id: 'trip_01',
+    title: 'Weekend Thrift & Market Run',
+    date: '2026-12-02',
+    notes: '',
+    done: false,
+    by: 'wanjiku',
+    origin_county: 'Nairobi',
+    origin_town: 'Nairobi CBD',
+    destination_county: 'Kiambu',
+    destination_town: 'Thika',
+    transport_mode: 'matatu',
+    est_fare_kes: 150,
+    round_trip: true,
+  };
+
+  const items: ShoppingItem[] = [
+    {
+      id: 'item_bought_1',
+      product: 'Running Sneakers',
+      qty: 1,
+      unit: 'pair',
+      est_price: 1200,
+      trip_id: 'trip_01',
+      picked: false,
+      by: 'wanjiku',
+      preferred_shop: 'Thrift Select',
+      vendor_listing_id: 'vl_thrift_1',
+    },
+    {
+      id: 'item_unbought_2',
+      product: 'Pishori Rice 2kg',
+      qty: 2,
+      unit: '2kg',
+      est_price: 420,
+      trip_id: 'trip_01',
+      picked: false,
+      by: 'wanjiku',
+      preferred_shop: 'Naivas Thika',
+    },
+    {
+      id: 'item_other_3',
+      product: 'Laundry Detergent',
+      qty: 1,
+      unit: '1kg',
+      est_price: 380,
+      trip_id: null,
+      picked: false,
+      by: 'wanjiku',
+    },
+  ];
+
+  const listings: VendorListing[] = [
+    {
+      id: 'vl_thrift_1',
+      vendor_uid: 'ven_t1',
+      vendor_username: 'thriftselect',
+      shop_name: 'Thrift Select',
+      county: 'Kiambu',
+      town: 'Thika',
+      exact_location: 'Arcade 2',
+      product: 'Running Sneakers',
+      category: 'Clothes & Shoes',
+      unit: 'pair',
+      price: 1200,
+      units_remaining: 5,
+      allow_message: true,
+      updated: '2026-12-02T08:00:00Z',
+    },
+  ];
+
+  const readiness = computeTripStockReadiness(items.slice(0, 2), listings);
+  assert.equal(readiness.estTotalKes, 2040);
+
+  const breakdown = computeTripBudgetBreakdown(trip, items.slice(0, 2), listings);
+  assert.equal(breakdown.effectiveFareKes, 300);
+  assert.equal(breakdown.totalCashNeededKes, 2340);
+
+  const completion = buildPurchasesFromTripCompletion({
+    trip,
+    entries: [
+      { item: items[0], bought: true, qty: 1, unitPrice: 1150, store: 'Thrift Select' },
+      { item: items[1], bought: false, qty: 2, unitPrice: 420, store: 'Naivas Thika' },
+    ],
+    allShoppingItems: items,
+    boughtDate: '2026-12-02',
+    fallbackStore: 'Thika',
+    username: 'wanjiku',
+    includeFareEntry: true,
+    fareAmountKes: 300,
+    idFactory: (() => {
+      let n = 0;
+      return () => `id_${++n}`;
+    })(),
+  });
+
+  // Logs bought item + fare entry
+  assert.equal(completion.loggedPurchases.length, 2);
+  assert.equal(completion.loggedPurchases[0].product, 'Running Sneakers');
+  assert.equal(completion.loggedPurchases[0].unit_price, 1150);
+  assert.equal(completion.loggedPurchases[0].store, 'Thrift Select');
+  assert.equal(completion.loggedPurchases[1].unit_price, 300);
+  assert.ok(completion.loggedPurchases[1].product.includes('Trip Transport Fare'));
+
+  // Keeps unchecked trip item and unassigned item intact in shopping list
+  assert.deepEqual(
+    completion.remainingShoppingItems.map((i) => i.id),
+    ['item_unbought_2', 'item_other_3']
+  );
+  assert.equal(completion.itemsSubtotalKes, 1150);
+});
+

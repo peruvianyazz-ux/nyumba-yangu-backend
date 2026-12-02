@@ -205,11 +205,11 @@ export const CURATED_KENYA_ROUTES: TransportRoute[] = [
     notes: 'Khoja / Bus Station',
   },
   {
-    id: 'rt-nbo-gikomba',
+    id: 'rt-nbo-thrift',
     origin_county: 'Nairobi',
     origin_town: 'Nairobi CBD',
     destination_county: 'Nairobi',
-    destination_town: 'Gikomba Market',
+    destination_town: 'Thrift Market',
     mode: 'matatu',
     operator_hint: 'Muthurwa / Kamukunji Matatu or Walk from OTC',
     distance_km: 3,
@@ -217,7 +217,7 @@ export const CURATED_KENYA_ROUTES: TransportRoute[] = [
     fare_min_kes: 30,
     fare_max_kes: 50,
     fare_typical_kes: 40,
-    notes: 'Wholesale clothes, mitumba, fresh produce & hardware',
+    notes: 'Wholesale clothes, thrift, fresh produce & hardware',
   },
   {
     id: 'rt-nbo-karen',

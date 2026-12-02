@@ -1248,7 +1248,9 @@ export interface ReleasesInfo {
   portalUrl: string;
   githubReleasesUrl: string;
   android: ReleaseAssetInfo | null;
+  businessAndroid?: ReleaseAssetInfo | null;
   windowsExe: ReleaseAssetInfo | null;
+  businessWindowsExe?: ReleaseAssetInfo | null;
   windowsZip: ReleaseAssetInfo | null;
 }
 

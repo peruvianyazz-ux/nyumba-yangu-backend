@@ -648,7 +648,7 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
     purchaseMode: 'resale',
     allowPhotoUpload: true,
     customFields: [
-      { key: 'sub_category', label: 'Apparel Sub-Category', type: 'select', options: ['Sneakers', 'Official & Leather Shoes', 'Heels & Sandals', 'Menswear', 'Ladies Dresses & Tops', 'Kids Wear', 'Sportswear'] },
+      { key: 'sub_category', label: 'Apparel Sub-Category', type: 'select', options: ['Thrift', 'Sneakers', 'Official & Leather Shoes', 'Heels & Sandals', 'Menswear', 'Ladies Dresses & Tops', 'Kids Wear', 'Sportswear'] },
       { key: 'sizes_in_stock', label: 'Sizes Available', type: 'text', placeholder: 'e.g. EU 39–44 / S, M, L, XL' },
       { key: 'material', label: 'Fabric / Upper Material', type: 'text', placeholder: 'e.g. Genuine Leather, 100% Cotton, Breathable Mesh' },
       { key: 'colourway', label: 'Colourway', type: 'text', placeholder: 'e.g. Triple White / Navy Blue' },
@@ -724,7 +724,7 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
     purchaseMode: 'resale',
     allowPhotoUpload: true,
     customFields: [
-      { key: 'sub_category', label: 'Sub-Category', type: 'select', options: ['Jewellery', 'Fragrance', 'Make Up', 'Watches', 'Handbags & Clutches', 'Sunglasses', 'Belts & Wallets'] },
+      { key: 'sub_category', label: 'Sub-Category', type: 'select', options: ['Thrift', 'Jewellery', 'Fragrance', 'Make Up', 'Watches', 'Handbags & Clutches', 'Sunglasses', 'Belts & Wallets'] },
       { key: 'material_finish', label: 'Material / Shade / Notes', type: 'text', placeholder: 'e.g. 18K Gold Plated, Oud & Vanilla EDP, Matte Velvet' },
       { key: 'size_volume', label: 'Volume / Dimensions', type: 'text', placeholder: 'e.g. 100ml Bottle, 42mm Dial, Medium Tote' },
       { key: 'packaging', label: 'Packaging & Seal', type: 'select', options: ['Gift Boxed & Sealed', 'Display Pouch', 'Authenticity Card Included', 'Standard Tag'] },

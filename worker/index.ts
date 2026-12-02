@@ -1042,6 +1042,13 @@ async function fetchLiveReleases(db: D1Database) {
       url: 'https://github.com/peruvianyazz-ux/maze-releases/releases/latest/download/maze.apk',
       published_at: '2026-11-29T12:11:40Z',
     },
+    businessAndroid: {
+      tag: 'V2.0.0',
+      name: 'maze-business.apk',
+      size: 11_800_000,
+      url: 'https://github.com/peruvianyazz-ux/maze-releases/releases/latest/download/maze-business.apk',
+      published_at: '2026-11-29T12:11:40Z',
+    },
     windowsExe: {
       tag: 'V2.0.0',
       name: 'Maze-Setup.exe',
@@ -1049,12 +1056,22 @@ async function fetchLiveReleases(db: D1Database) {
       url: 'https://github.com/peruvianyazz-ux/maze-releases/releases/latest/download/Maze-Setup.exe',
       published_at: '2026-11-29T12:11:40Z',
     },
+    businessWindowsExe: {
+      tag: 'V2.0.0',
+      name: 'Maze-Business-Setup.exe',
+      size: 0,
+      url: 'https://github.com/peruvianyazz-ux/maze-releases/releases/latest/download/Maze-Business-Setup.exe',
+      published_at: '2026-11-29T12:11:40Z',
+    },
     windowsZip: null as null | { tag: string; name: string; size: number; url: string; published_at: string },
   };
   const cached = await kvGet(db, 'releases_cache');
   if (cached) {
     try {
-      return JSON.parse(cached);
+      const parsed = JSON.parse(cached) as Record<string, unknown>;
+      if (parsed && 'businessAndroid' in parsed) {
+        return parsed;
+      }
     } catch {
       // ignore
     }
@@ -1075,7 +1092,9 @@ async function fetchLiveReleases(db: D1Database) {
     const published = list.filter((r) => !r.draft && !r.prerelease);
     const source = published.length > 0 ? published : list;
     let android = null as typeof fallback.android | null;
+    let businessAndroid = null as typeof fallback.businessAndroid | null;
     let windowsExe = null as typeof fallback.windowsExe | null;
+    let businessWindowsExe = null as typeof fallback.businessWindowsExe | null;
     let windowsZip = null as typeof fallback.windowsZip;
     for (const rel of source) {
       const tag = String(rel.tag_name || 'Latest');
@@ -1086,8 +1105,15 @@ async function fetchLiveReleases(db: D1Database) {
         const url = String(asset.browser_download_url || '');
         const size = Number(asset.size || 0);
         if (!url) continue;
-        if (!android && lower.endsWith('.apk')) android = { tag, name, size, url, published_at: publishedAt };
-        if (!windowsExe && lower.endsWith('.exe')) windowsExe = { tag, name, size, url, published_at: publishedAt };
+        const isBizAsset = lower.includes('business') || lower.includes('vendor');
+        if (lower.endsWith('.apk')) {
+          if (isBizAsset && !businessAndroid) businessAndroid = { tag, name, size, url, published_at: publishedAt };
+          else if (!isBizAsset && !android) android = { tag, name, size, url, published_at: publishedAt };
+        }
+        if (lower.endsWith('.exe')) {
+          if (isBizAsset && !businessWindowsExe) businessWindowsExe = { tag, name, size, url, published_at: publishedAt };
+          else if (!isBizAsset && !windowsExe) windowsExe = { tag, name, size, url, published_at: publishedAt };
+        }
         if (!windowsZip && lower.endsWith('.zip') && lower.includes('win')) {
           windowsZip = { tag, name, size, url, published_at: publishedAt };
         }
@@ -1098,7 +1124,9 @@ async function fetchLiveReleases(db: D1Database) {
       portalUrl: fallback.portalUrl,
       githubReleasesUrl: fallback.githubReleasesUrl,
       android: android || fallback.android,
+      businessAndroid: businessAndroid || fallback.businessAndroid,
       windowsExe: windowsExe || fallback.windowsExe,
+      businessWindowsExe: businessWindowsExe || fallback.businessWindowsExe,
       windowsZip,
     };
     await kvSet(db, 'releases_cache', JSON.stringify(data), 300);
