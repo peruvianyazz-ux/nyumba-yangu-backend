@@ -19,6 +19,11 @@ import {
   TEST_ACCOUNT_DEFAULT_PASSWORD,
   type TestAccountsStatusResponse,
 } from '../src/shared/testAccounts.ts';
+import {
+  dummyPasswordCheck,
+  hashPasswordArgon2id,
+  verifyPasswordHash,
+} from '../src/shared/passwordHash.ts';
 import { isAdLive } from '../src/shared/summaryCore.ts';
 import {
   applyChanges,
@@ -68,6 +73,19 @@ import { mailerMode, sendPasswordResetCode, sendVerificationCode } from './maile
 
 const KEY_PREFIX = process.env.HOUSEHOLD_KEY_PREFIX || '';
 export const USERS_KEY = `${KEY_PREFIX}hh:users`;
+export const USERS_MIGRATED_KEY = `${KEY_PREFIX}hh:users:migrated_v2`;
+export const USER_RECORD_PREFIX = `${KEY_PREFIX}hh:user:`;
+export const IDX_UNAME_PREFIX = `${KEY_PREFIX}hh:idx:uname:`;
+export const IDX_EMAIL_PREFIX = `${KEY_PREFIX}hh:idx:email:`;
+export const IDX_FB_PREFIX = `${KEY_PREFIX}hh:idx:fb:`;
+export const IDX_PHONE_PREFIX = `${KEY_PREFIX}hh:idx:phone:`;
+export const TOKEN_KEY_PREFIX = `${KEY_PREFIX}hh:tok:`;
+export const USER_TOKENS_PREFIX = `${KEY_PREFIX}hh:utoks:`;
+export const DIR_ADMINS_KEY = `${KEY_PREFIX}hh:dir:admins`;
+export const DIR_PENDING_KEY = `${KEY_PREFIX}hh:dir:pending`;
+export const DIR_ACCOUNTS_SHARD_PREFIX = `${KEY_PREFIX}hh:dir:accts:`;
+export const DIR_VISIBLE_SHARD_PREFIX = `${KEY_PREFIX}hh:dir:vis:`;
+export const SUPPORT_ACTIVE_KEY = `${KEY_PREFIX}hh:support:active`;
 export const DATA_KEY_PREFIX = `${KEY_PREFIX}hh:data:`;
 export const REV_KEY_PREFIX = `${KEY_PREFIX}hh:rev:`;
 export const RATE_KEY_PREFIX = `${KEY_PREFIX}hh:rl:`;
@@ -96,6 +114,10 @@ export const POLICIES_KEY = `${KEY_PREFIX}app:policies`;
 export const LEGACY_PITCH_PURGE_KEY = `${KEY_PREFIX}migration:purge_legacy_pitch_v1`;
 export const MAX_ENCRYPTED_BLOB_WIRE_BYTES = 2 * 1024 * 1024 + 4096;
 const FILE_ID_RE = /^[A-Za-z0-9_-]{12,64}$/;
+const ACCOUNT_SHARD_COUNT = 32;
+const VISIBLE_SHARD_COUNT = 16;
+const SUPPORT_THREAD_LIMIT = 150;
+const USER_SESSION_CAP = 25;
 
 export const PBKDF2_ITERATIONS = 100_000;
 export const MIN_PASSWORD_LEN = 8;
@@ -201,6 +223,7 @@ export interface KvClient {
   isRemote: boolean;
   get(key: string): Promise<string | null>;
   getMany(keys: string[]): Promise<Array<string | null>>;
+  set(key: string, value: string): Promise<void>;
   saveIfUnchanged(key: string, expectedFingerprint: string, value: string): Promise<void>;
   countFailure(key: string, windowSeconds: number): Promise<number>;
   secondsLeft(key: string): Promise<number>;
@@ -267,9 +290,24 @@ class RedisKvClient implements KvClient {
 
   async getMany(keys: string[]): Promise<Array<string | null>> {
     if (!keys.length) return [];
-    const res = await this.command('MGET', ...keys);
-    if (!Array.isArray(res)) return keys.map(() => null);
-    return res.map((v) => (v === null || v === undefined ? null : String(v)));
+    const CHUNK = 500;
+    const out: Array<string | null> = [];
+    for (let i = 0; i < keys.length; i += CHUNK) {
+      const slice = keys.slice(i, i + CHUNK);
+      const res = await this.command('MGET', ...slice);
+      if (!Array.isArray(res)) {
+        for (let j = 0; j < slice.length; j += 1) out.push(null);
+      } else {
+        for (const v of res) {
+          out.push(v === null || v === undefined ? null : String(v));
+        }
+      }
+    }
+    return out;
+  }
+
+  async set(key: string, value: string): Promise<void> {
+    await this.command('SET', key, value);
   }
 
   async saveIfUnchanged(key: string, expectedFingerprint: string, value: string): Promise<void> {
@@ -303,6 +341,8 @@ class RedisKvClient implements KvClient {
   }
 }
 
+const DISK_TTL_PREFIX = '__MAZE_EXP__:';
+
 class LocalKvClient implements KvClient {
   isRemote = false;
   private folder: string;
@@ -312,9 +352,35 @@ class LocalKvClient implements KvClient {
     this.folder = folder;
   }
 
-  private filePath(key: string): string {
-    const hash = crypto.createHash('sha256').update(key, 'utf8').digest('hex').slice(0, 40);
-    return path.join(this.folder, `${hash}.json`);
+  private keyHash(key: string): string {
+    return crypto.createHash('sha256').update(key, 'utf8').digest('hex').slice(0, 40);
+  }
+
+  private shardedFilePath(key: string): string {
+    const hash = this.keyHash(key);
+    return path.join(this.folder, hash.slice(0, 2), `${hash}.json`);
+  }
+
+  private legacyFilePath(key: string): string {
+    return path.join(this.folder, `${this.keyHash(key)}.json`);
+  }
+
+  private pruneTempIfLarge(): void {
+    if (this.temp.size < 2000) return;
+    const now = Date.now();
+    for (const [k, v] of this.temp.entries()) {
+      if (v.expiresAt !== null && v.expiresAt <= now) {
+        this.temp.delete(k);
+      }
+    }
+    if (this.temp.size > 5000) {
+      let drop = this.temp.size - 4000;
+      for (const k of this.temp.keys()) {
+        this.temp.delete(k);
+        drop -= 1;
+        if (drop <= 0) break;
+      }
+    }
   }
 
   private liveTemp(key: string): { value: string; expiresAt: number | null } | null {
@@ -327,18 +393,62 @@ class LocalKvClient implements KvClient {
     return null;
   }
 
+  private writeAtomic(target: string, raw: string): void {
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    const tmp = `${target}.tmp.${process.pid}`;
+    fs.writeFileSync(tmp, raw, 'utf8');
+    fs.renameSync(tmp, target);
+  }
+
+  private readDiskRaw(key: string): string | null {
+    const sharded = this.shardedFilePath(key);
+    let raw: string | null = null;
+    let foundPath: string | null = null;
+    try {
+      raw = fs.readFileSync(sharded, 'utf8');
+      foundPath = sharded;
+    } catch {
+      const legacy = this.legacyFilePath(key);
+      try {
+        raw = fs.readFileSync(legacy, 'utf8');
+        foundPath = legacy;
+      } catch {
+        return null;
+      }
+    }
+    if (raw !== null && raw.startsWith(DISK_TTL_PREFIX)) {
+      const sep = raw.indexOf(':', DISK_TTL_PREFIX.length);
+      if (sep > 0) {
+        const expMs = Number(raw.slice(DISK_TTL_PREFIX.length, sep));
+        if (Number.isFinite(expMs) && expMs <= Date.now()) {
+          if (foundPath) {
+            try {
+              fs.unlinkSync(foundPath);
+            } catch {
+              // ignore
+            }
+          }
+          return null;
+        }
+        return raw.slice(sep + 1);
+      }
+    }
+    return raw;
+  }
+
   async get(key: string): Promise<string | null> {
     const tempItem = this.liveTemp(key);
     if (tempItem) return tempItem.value;
-    try {
-      return fs.readFileSync(this.filePath(key), 'utf8');
-    } catch {
-      return null;
-    }
+    return this.readDiskRaw(key);
   }
 
   async getMany(keys: string[]): Promise<Array<string | null>> {
     return Promise.all(keys.map((k) => this.get(k)));
+  }
+
+  async set(key: string, value: string): Promise<void> {
+    this.temp.delete(key);
+    this.writeAtomic(this.shardedFilePath(key), value);
   }
 
   async saveIfUnchanged(key: string, expectedFingerprint: string, value: string): Promise<void> {
@@ -346,14 +456,12 @@ class LocalKvClient implements KvClient {
     if (fingerprint(cur) !== expectedFingerprint) {
       throw new ConflictError();
     }
-    fs.mkdirSync(this.folder, { recursive: true });
-    const target = this.filePath(key);
-    const tmp = `${target}.tmp`;
-    fs.writeFileSync(tmp, value, 'utf8');
-    fs.renameSync(tmp, target);
+    this.temp.delete(key);
+    this.writeAtomic(this.shardedFilePath(key), value);
   }
 
   async countFailure(key: string, windowSeconds: number): Promise<number> {
+    this.pruneTempIfLarge();
     const item = this.liveTemp(key);
     const count = item ? Number.parseInt(item.value, 10) + 1 : 1;
     const expiresAt = item ? item.expiresAt : Date.now() + windowSeconds * 1000;
@@ -369,29 +477,40 @@ class LocalKvClient implements KvClient {
 
   async delete(key: string): Promise<void> {
     this.temp.delete(key);
-    try {
-      fs.unlinkSync(this.filePath(key));
-    } catch {
-      // ignore missing file
+    for (const p of [this.shardedFilePath(key), this.legacyFilePath(key)]) {
+      try {
+        fs.unlinkSync(p);
+      } catch {
+        // ignore missing file
+      }
     }
   }
 
   async setEx(key: string, value: string, ttlSeconds: number): Promise<void> {
-    this.temp.set(key, { value, expiresAt: Date.now() + ttlSeconds * 1000 });
+    const safeTtl = Math.max(1, Math.floor(ttlSeconds));
+    const expiresAt = Date.now() + safeTtl * 1000;
+    if (safeTtl > 15) {
+      // Persist long-lived TTL keys (sessions, reset proofs, migration markers) cleanly across restarts
+      this.temp.delete(key);
+      this.writeAtomic(this.shardedFilePath(key), `${DISK_TTL_PREFIX}${expiresAt}:${value}`);
+      return;
+    }
+    this.pruneTempIfLarge();
+    this.temp.set(key, { value, expiresAt });
   }
 
   async bump(key: string): Promise<number> {
     const cur = await this.get(key);
     const next = (cur ? Number.parseInt(cur, 10) || 0 : 0) + 1;
-    fs.mkdirSync(this.folder, { recursive: true });
-    fs.writeFileSync(this.filePath(key), String(next), 'utf8');
     this.temp.delete(key);
+    this.writeAtomic(this.shardedFilePath(key), String(next));
     return next;
   }
 }
 
 export interface StoredTokenRecord {
   id: string;
+  uid?: string;
   user: string;
   expires: number;
   device_label: string;
@@ -612,11 +731,71 @@ export function makePeerThreadId(uidA: string, uidB: string): string {
   return uidA < uidB ? `peer:${uidA}:${uidB}` : `peer:${uidB}:${uidA}`;
 }
 
+interface VisibleUserDirectoryEntry {
+  uid: string;
+  username: string;
+  role: 'consumer' | 'vendor' | 'admin';
+  msg_visible: boolean;
+  shop_name?: string;
+  county?: string;
+  town?: string;
+  icon?: string;
+}
+
+interface PendingUserIndexEntry {
+  uid: string;
+  created_ts: number;
+}
+
+interface UserTokenRef {
+  id: string;
+  digest: string;
+  expires: number;
+}
+
+function indexHash24(text: string): string {
+  return crypto.createHash('sha256').update(text, 'utf8').digest('hex').slice(0, 24);
+}
+
+function shardIndexForUid(uid: string, modulo: number): number {
+  const hex = crypto.createHash('sha1').update(uid, 'utf8').digest('hex').slice(0, 4);
+  return Number.parseInt(hex, 16) % modulo;
+}
+
+function accountShardKey(uid: string): string {
+  return `${DIR_ACCOUNTS_SHARD_PREFIX}${shardIndexForUid(uid, ACCOUNT_SHARD_COUNT)}`;
+}
+
+function visibleShardKey(uid: string): string {
+  return `${DIR_VISIBLE_SHARD_PREFIX}${shardIndexForUid(uid, VISIBLE_SHARD_COUNT)}`;
+}
+
+function unameIdxKey(username: string): string {
+  return IDX_UNAME_PREFIX + indexHash24(username.trim().toLowerCase());
+}
+
+function emailIdxKey(email: string): string {
+  return IDX_EMAIL_PREFIX + indexHash24(email.trim().toLowerCase());
+}
+
+function fbIdxKey(fbUid: string): string {
+  return IDX_FB_PREFIX + indexHash24(fbUid.trim());
+}
+
+function phoneIdxKey(phone: string): string {
+  return IDX_PHONE_PREFIX + indexHash24(phone.trim());
+}
+
+const legacyPbkdf2Verifier = (password: string, saltHex: string, iterations: number) =>
+  hashPasswordAsync(password, saltHex, iterations);
+
 export class HouseholdStore {
   kv: KvClient;
   vaultFilesDir: string;
   private legacyPitchPurged = false;
   private legacyPitchPurgePromise: Promise<void> | null = null;
+  private shardedMigrated = false;
+  private shardedMigratePromise: Promise<void> | null = null;
 
   constructor(kv: KvClient, vaultFilesDir?: string) {
     this.kv = kv;
@@ -633,8 +812,541 @@ export class HouseholdStore {
     return new HouseholdStore(remote || new LocalKvClient(baseDir), path.join(baseDir, 'vault_files'));
   }
 
-  private hasActiveVerifiedAdmin(doc: AuthDocument): boolean {
-    return doc.users.some((u) => Boolean(u.admin) && !u.pending && !isTestAccountUid(u.uid));
+  private normalizeUserRecord(raw: StoredUserRecord): StoredUserRecord {
+    const u: StoredUserRecord = { ...raw };
+    if (!u.uid) {
+      u.uid = crypto
+        .createHash('sha256')
+        .update(String(u.username || '').toLowerCase(), 'utf8')
+        .digest('hex')
+        .slice(0, 20);
+    }
+    if (u.email === undefined) u.email = null;
+    if (u.email_verified === undefined) u.email_verified = false;
+    if (u.approved === undefined) u.approved = true;
+    if (u.pending === undefined) u.pending = false;
+    if (!u.role) u.role = u.admin ? 'admin' : 'consumer';
+    if (u.msg_visible === undefined) u.msg_visible = u.role === 'vendor';
+    if (u.firebase_uid === undefined) u.firebase_uid = null;
+    if (u.phone_number === undefined) u.phone_number = null;
+    if (!u.auth_provider) u.auth_provider = 'password';
+    if (u.has_local_password === undefined) u.has_local_password = true;
+    return u;
+  }
+
+  private async ensureShardedAuth(): Promise<void> {
+    if (this.shardedMigrated) return;
+    if (!this.shardedMigratePromise) {
+      this.shardedMigratePromise = (async () => {
+        try {
+          const flag = await this.kv.get(USERS_MIGRATED_KEY);
+          if (flag) {
+            this.shardedMigrated = true;
+            return;
+          }
+          const legacyRaw = await this.kv.get(USERS_KEY);
+          if (legacyRaw) {
+            const legacyDoc = this.withAuthDefaults(decodePayload<Partial<AuthDocument>>(legacyRaw));
+            const acctShards = new Map<string, AdminAccountSummary[]>();
+            const visShards = new Map<string, VisibleUserDirectoryEntry[]>();
+            const admins: string[] = [];
+            const pending: PendingUserIndexEntry[] = [];
+            const tokensByUid = new Map<string, Array<{ digest: string; rec: StoredTokenRecord }>>();
+            const nowSec = Math.floor(Date.now() / 1000);
+
+            for (const [digest, t] of Object.entries(legacyDoc.tokens)) {
+              if (t.expires <= nowSec) continue;
+              const unameLower = String(t.user || '').toLowerCase();
+              const arr = tokensByUid.get(unameLower) || [];
+              arr.push({ digest, rec: t });
+              tokensByUid.set(unameLower, arr);
+            }
+
+            const CONC = 50;
+            for (let i = 0; i < legacyDoc.users.length; i += CONC) {
+              const batch = legacyDoc.users.slice(i, i + CONC);
+              await Promise.all(
+                batch.map(async (rawUser) => {
+                  const u = this.normalizeUserRecord(rawUser);
+                  await this.kv.set(USER_RECORD_PREFIX + u.uid, JSON.stringify(u));
+                  await this.kv.set(unameIdxKey(u.username), u.uid);
+                  if (u.email_verified && u.email) {
+                    await this.kv.set(emailIdxKey(u.email), u.uid);
+                  }
+                  if (u.firebase_uid) {
+                    await this.kv.set(fbIdxKey(u.firebase_uid), u.uid);
+                  }
+                  if (u.phone_number) {
+                    await this.kv.set(phoneIdxKey(u.phone_number), u.uid);
+                  }
+                  if (u.pending) {
+                    pending.push({ uid: u.uid, created_ts: u.created_ts || nowSec });
+                  } else {
+                    const sk = accountShardKey(u.uid);
+                    const list = acctShards.get(sk) || [];
+                    list.push(this.toAccountSummary(u));
+                    acctShards.set(sk, list);
+
+                    if (u.admin && !isTestAccountUid(u.uid)) {
+                      admins.push(u.uid);
+                    }
+                    if (u.msg_visible && u.approved !== false) {
+                      const vk = visibleShardKey(u.uid);
+                      const vList = visShards.get(vk) || [];
+                      vList.push(this.toVisibleEntry(u));
+                      visShards.set(vk, vList);
+                    }
+                  }
+
+                  const uTokens = tokensByUid.get(u.username.toLowerCase()) || [];
+                  if (uTokens.length > 0) {
+                    const refs: UserTokenRef[] = [];
+                    for (const { digest, rec } of uTokens.slice(0, USER_SESSION_CAP)) {
+                      const ttl = Math.max(1, rec.expires - nowSec);
+                      const storedTok: StoredTokenRecord = { ...rec, uid: u.uid };
+                      await this.kv.setEx(TOKEN_KEY_PREFIX + digest, JSON.stringify(storedTok), ttl);
+                      refs.push({ id: storedTok.id, digest, expires: storedTok.expires });
+                    }
+                    await this.kv.set(USER_TOKENS_PREFIX + u.uid, JSON.stringify(refs));
+                  }
+                })
+              );
+            }
+
+            for (const [sk, list] of acctShards.entries()) {
+              await this.kv.set(sk, encodePayload(list, true));
+            }
+            for (const [vk, list] of visShards.entries()) {
+              await this.kv.set(vk, encodePayload(list, true));
+            }
+            if (admins.length > 0) {
+              await this.kv.set(DIR_ADMINS_KEY, JSON.stringify(admins));
+            }
+            if (pending.length > 0) {
+              await this.kv.set(DIR_PENDING_KEY, encodePayload(pending, false));
+            }
+
+            if (legacyDoc.users.length <= 2000) {
+              const supportMap: Record<string, string> = {};
+              const nonAdmins = legacyDoc.users.filter((u) => !u.admin && !u.pending);
+              for (let i = 0; i < nonAdmins.length; i += 200) {
+                const slice = nonAdmins.slice(i, i + 200);
+                const raws = await this.kv.getMany(slice.map((u) => MSG_KEY_PREFIX + u.uid));
+                slice.forEach((u, idx) => {
+                  const r = raws[idx];
+                  if (!r) return;
+                  try {
+                    const parsed = decodePayload<{ messages?: ChatMessage[] }>(r);
+                    const msgs = parsed?.messages || [];
+                    if (msgs.length > 0) {
+                      const last = msgs[msgs.length - 1];
+                      supportMap[u.uid] = last.received || last.created || nowUtcIso();
+                    }
+                  } catch {
+                    // ignore malformed
+                  }
+                });
+              }
+              if (Object.keys(supportMap).length > 0) {
+                await this.kv.set(SUPPORT_ACTIVE_KEY, encodePayload(supportMap, true));
+              }
+            }
+          }
+          await this.kv.set(USERS_MIGRATED_KEY, nowUtcIso());
+          this.shardedMigrated = true;
+        } finally {
+          this.shardedMigratePromise = null;
+        }
+      })();
+    }
+    await this.shardedMigratePromise;
+  }
+
+  private toAccountSummary(u: StoredUserRecord): AdminAccountSummary {
+    return {
+      uid: u.uid,
+      username: u.username,
+      email: u.email,
+      email_verified: Boolean(u.email_verified),
+      admin: Boolean(u.admin),
+      role: u.role || (u.admin ? 'admin' : 'consumer'),
+      created: u.created,
+    };
+  }
+
+  private toVisibleEntry(u: StoredUserRecord): VisibleUserDirectoryEntry {
+    return {
+      uid: u.uid,
+      username: u.username,
+      role: u.role || (u.admin ? 'admin' : 'consumer'),
+      msg_visible: Boolean(u.msg_visible),
+      ...(u.vendor_profile?.shop_name ? { shop_name: u.vendor_profile.shop_name } : {}),
+      ...(u.vendor_profile?.county ? { county: u.vendor_profile.county } : {}),
+      ...(u.vendor_profile?.town ? { town: u.vendor_profile.town } : {}),
+      ...(u.vendor_profile?.icon ? { icon: u.vendor_profile.icon } : {}),
+    };
+  }
+
+  private async userByUid(uid: string): Promise<StoredUserRecord | null> {
+    if (!uid) return null;
+    await this.ensureShardedAuth();
+    const raw = await this.kv.get(USER_RECORD_PREFIX + uid);
+    if (!raw) return null;
+    try {
+      return this.normalizeUserRecord(JSON.parse(raw) as StoredUserRecord);
+    } catch {
+      return null;
+    }
+  }
+
+  private async usersByUids(uids: string[]): Promise<Map<string, StoredUserRecord>> {
+    await this.ensureShardedAuth();
+    const unique = Array.from(new Set(uids.filter(Boolean)));
+    const map = new Map<string, StoredUserRecord>();
+    if (!unique.length) return map;
+    const raws = await this.kv.getMany(unique.map((uid) => USER_RECORD_PREFIX + uid));
+    unique.forEach((uid, i) => {
+      const r = raws[i];
+      if (!r) return;
+      try {
+        map.set(uid, this.normalizeUserRecord(JSON.parse(r) as StoredUserRecord));
+      } catch {
+        // ignore corrupted single record
+      }
+    });
+    return map;
+  }
+
+  private async findUserRecord(username: string): Promise<StoredUserRecord | null> {
+    const needle = username.trim().toLowerCase();
+    if (!needle) return null;
+    await this.ensureShardedAuth();
+    const uid = await this.kv.get(unameIdxKey(needle));
+    if (!uid) return null;
+    const u = await this.userByUid(uid);
+    if (!u || u.username.toLowerCase() !== needle) return null;
+    return u;
+  }
+
+  private async findUserByEmail(email: string): Promise<StoredUserRecord | null> {
+    const clean = email.trim().toLowerCase();
+    if (!clean) return null;
+    await this.ensureShardedAuth();
+    const uid = await this.kv.get(emailIdxKey(clean));
+    if (!uid) return null;
+    const u = await this.userByUid(uid);
+    if (!u || !u.email_verified || (u.email || '').toLowerCase() !== clean) return null;
+    return u;
+  }
+
+  private async findUserRecordByIdentifier(identifier: string): Promise<StoredUserRecord | null> {
+    const byName = await this.findUserRecord(identifier);
+    if (byName) return byName;
+    if (identifier.includes('@')) {
+      return this.findUserByEmail(identifier);
+    }
+    return null;
+  }
+
+  private async emailTakenSharded(email: string, excludeUid?: string): Promise<boolean> {
+    const existing = await this.findUserByEmail(email);
+    return Boolean(existing && existing.uid !== excludeUid);
+  }
+
+  private async hasActiveVerifiedAdminSharded(excludeUid?: string): Promise<boolean> {
+    await this.ensureShardedAuth();
+    const raw = await this.kv.get(DIR_ADMINS_KEY);
+    if (!raw) return false;
+    let uids: string[] = [];
+    try {
+      uids = JSON.parse(raw) as string[];
+    } catch {
+      return false;
+    }
+    if (!Array.isArray(uids) || uids.length === 0) return false;
+    const candidates = uids.filter((id) => id && id !== excludeUid && !isTestAccountUid(id));
+    if (candidates.length === 0) return false;
+    const users = await this.usersByUids(candidates);
+    for (const id of candidates) {
+      const u = users.get(id);
+      if (u && u.admin && !u.pending && !isTestAccountUid(u.uid)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private async mutateAdminDir(fn: (uids: string[]) => string[] | null): Promise<void> {
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const raw = await this.kv.get(DIR_ADMINS_KEY);
+      let list: string[] = [];
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) list = parsed.filter((x) => typeof x === 'string');
+        } catch {
+          list = [];
+        }
+      }
+      const next = fn(list);
+      if (!next) return;
+      try {
+        await this.kv.saveIfUnchanged(DIR_ADMINS_KEY, fingerprint(raw), JSON.stringify(next));
+        return;
+      } catch (err) {
+        if (err instanceof ConflictError && attempt < 3) continue;
+        return;
+      }
+    }
+  }
+
+  private async mutatePendingDir(
+    fn: (items: PendingUserIndexEntry[]) => PendingUserIndexEntry[] | null
+  ): Promise<void> {
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const raw = await this.kv.get(DIR_PENDING_KEY);
+      const list = decodePayload<PendingUserIndexEntry[]>(raw) || [];
+      const next = fn(list);
+      if (!next) return;
+      try {
+        await this.kv.saveIfUnchanged(DIR_PENDING_KEY, fingerprint(raw), encodePayload(next, false));
+        return;
+      } catch (err) {
+        if (err instanceof ConflictError && attempt < 3) continue;
+        return;
+      }
+    }
+  }
+
+  private async updateAccountShardEntry(uid: string, entry: AdminAccountSummary | null): Promise<void> {
+    const key = accountShardKey(uid);
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const raw = await this.kv.get(key);
+      const list = decodePayload<AdminAccountSummary[]>(raw) || [];
+      const idx = list.findIndex((x) => x.uid === uid);
+      let next: AdminAccountSummary[];
+      if (entry === null) {
+        if (idx < 0) return;
+        next = list.filter((x) => x.uid !== uid);
+      } else if (idx >= 0) {
+        next = [...list];
+        next[idx] = entry;
+      } else {
+        next = [...list, entry];
+      }
+      try {
+        await this.kv.saveIfUnchanged(key, fingerprint(raw), encodePayload(next, true));
+        return;
+      } catch (err) {
+        if (err instanceof ConflictError && attempt < 4) continue;
+        return;
+      }
+    }
+  }
+
+  private async updateVisibleShardEntry(uid: string, entry: VisibleUserDirectoryEntry | null): Promise<void> {
+    const key = visibleShardKey(uid);
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const raw = await this.kv.get(key);
+      const list = decodePayload<VisibleUserDirectoryEntry[]>(raw) || [];
+      const idx = list.findIndex((x) => x.uid === uid);
+      let next: VisibleUserDirectoryEntry[];
+      if (entry === null) {
+        if (idx < 0) return;
+        next = list.filter((x) => x.uid !== uid);
+      } else if (idx >= 0) {
+        next = [...list];
+        next[idx] = entry;
+      } else {
+        next = [...list, entry];
+      }
+      try {
+        await this.kv.saveIfUnchanged(key, fingerprint(raw), encodePayload(next, true));
+        return;
+      } catch (err) {
+        if (err instanceof ConflictError && attempt < 4) continue;
+        return;
+      }
+    }
+  }
+
+  private async syncUserDirectories(prev: StoredUserRecord | null, next: StoredUserRecord | null): Promise<void> {
+    if (prev && (!next || prev.username.toLowerCase() !== next.username.toLowerCase())) {
+      await this.kv.delete(unameIdxKey(prev.username)).catch(() => undefined);
+    }
+    if (
+      prev &&
+      prev.email_verified &&
+      prev.email &&
+      (!next || !next.email_verified || (next.email || '').toLowerCase() !== prev.email.toLowerCase())
+    ) {
+      await this.kv.delete(emailIdxKey(prev.email)).catch(() => undefined);
+    }
+    if (prev?.firebase_uid && (!next || next.firebase_uid !== prev.firebase_uid)) {
+      await this.kv.delete(fbIdxKey(prev.firebase_uid)).catch(() => undefined);
+    }
+    if (prev?.phone_number && (!next || next.phone_number !== prev.phone_number)) {
+      await this.kv.delete(phoneIdxKey(prev.phone_number)).catch(() => undefined);
+    }
+
+    if (next) {
+      await this.kv.set(unameIdxKey(next.username), next.uid);
+      if (next.email_verified && next.email) {
+        await this.kv.set(emailIdxKey(next.email), next.uid);
+      }
+      if (next.firebase_uid) {
+        await this.kv.set(fbIdxKey(next.firebase_uid), next.uid);
+      }
+      if (next.phone_number) {
+        await this.kv.set(phoneIdxKey(next.phone_number), next.uid);
+      }
+    }
+
+    const uid = (next || prev)!.uid;
+    const wasAdmin = Boolean(prev?.admin && !prev.pending && !isTestAccountUid(uid));
+    const isAdminNow = Boolean(next?.admin && !next.pending && !isTestAccountUid(uid));
+    if (wasAdmin !== isAdminNow) {
+      await this.mutateAdminDir((uids) => {
+        const filtered = uids.filter((id) => id !== uid);
+        if (isAdminNow) filtered.push(uid);
+        return filtered;
+      });
+    }
+
+    const wasPending = Boolean(prev?.pending);
+    const isPendingNow = Boolean(next?.pending);
+    if (wasPending !== isPendingNow || (next && isPendingNow && !prev)) {
+      await this.mutatePendingDir((items) => {
+        const filtered = items.filter((it) => it.uid !== uid);
+        if (next && isPendingNow) {
+          filtered.push({ uid, created_ts: next.created_ts || Math.floor(Date.now() / 1000) });
+        }
+        return filtered;
+      });
+    }
+
+    const activeAccount = next && !next.pending ? this.toAccountSummary(next) : null;
+    const prevWasActive = Boolean(prev && !prev.pending);
+    if (prevWasActive || activeAccount) {
+      await this.updateAccountShardEntry(uid, activeAccount);
+    }
+
+    const visibleNow = next && !next.pending && next.approved !== false && next.msg_visible
+      ? this.toVisibleEntry(next)
+      : null;
+    const wasVisible = Boolean(prev && !prev.pending && prev.approved !== false && prev.msg_visible);
+    if (wasVisible || visibleNow) {
+      await this.updateVisibleShardEntry(uid, visibleNow);
+    }
+  }
+
+  private async saveNewUser(user: StoredUserRecord): Promise<void> {
+    await this.ensureShardedAuth();
+    const norm = this.normalizeUserRecord(user);
+    await this.kv.saveIfUnchanged(USER_RECORD_PREFIX + norm.uid, '', JSON.stringify(norm));
+    await this.syncUserDirectories(null, norm);
+  }
+
+  private async mutateUserRecord<T>(
+    uid: string,
+    fn: (user: StoredUserRecord) => { changed: boolean; result: T }
+  ): Promise<T> {
+    await this.ensureShardedAuth();
+    const key = USER_RECORD_PREFIX + uid;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const raw = await this.kv.get(key);
+      if (!raw) throw new ApiError(404, 'Account not found');
+      let parsed: StoredUserRecord;
+      try {
+        parsed = this.normalizeUserRecord(JSON.parse(raw) as StoredUserRecord);
+      } catch {
+        throw new StorageError('Account record is damaged');
+      }
+      const prev = { ...parsed, vendor_profile: parsed.vendor_profile ? { ...parsed.vendor_profile } : parsed.vendor_profile };
+      const { changed, result } = fn(parsed);
+      if (!changed) return result;
+      try {
+        await this.kv.saveIfUnchanged(key, fingerprint(raw), JSON.stringify(parsed));
+        await this.syncUserDirectories(prev, parsed);
+        return result;
+      } catch (err) {
+        if (err instanceof ConflictError && attempt < 3) continue;
+        if (err instanceof ConflictError) {
+          throw new ApiError(409, 'The account store is busy. Please try again.');
+        }
+        throw err;
+      }
+    }
+    throw new ApiError(409, 'The account store is busy. Please try again.');
+  }
+
+  private async pruneExpiredPendingUsers(nowSec: number): Promise<string[]> {
+    await this.ensureShardedAuth();
+    const raw = await this.kv.get(DIR_PENDING_KEY);
+    const list = decodePayload<PendingUserIndexEntry[]>(raw) || [];
+    if (list.length === 0) return [];
+    const cutoff = nowSec - PENDING_SECONDS;
+    const expired = list.filter((it) => (it.created_ts || 0) < cutoff);
+    if (expired.length === 0) return [];
+    const expiredUids: string[] = [];
+    for (const item of expired) {
+      const u = await this.userByUid(item.uid);
+      if (u && u.pending) {
+        await this.kv.delete(USER_RECORD_PREFIX + u.uid).catch(() => undefined);
+        await this.syncUserDirectories(u, null).catch(() => undefined);
+        await this.kv.delete(VAULT_KEY_PREFIX + u.uid).catch(() => undefined);
+        expiredUids.push(u.uid);
+      } else {
+        await this.mutatePendingDir((cur) => cur.filter((x) => x.uid !== item.uid)).catch(() => undefined);
+      }
+    }
+    return expiredUids;
+  }
+
+  private async dropTokensForUid(uid: string): Promise<void> {
+    const key = USER_TOKENS_PREFIX + uid;
+    const raw = await this.kv.get(key);
+    if (raw) {
+      try {
+        const refs = JSON.parse(raw) as UserTokenRef[];
+        if (Array.isArray(refs) && refs.length > 0) {
+          await Promise.all(refs.map((r) => this.kv.delete(TOKEN_KEY_PREFIX + r.digest).catch(() => undefined)));
+        }
+      } catch {
+        // ignore
+      }
+    }
+    await this.kv.delete(key).catch(() => undefined);
+  }
+
+  private async countActiveAccounts(excludeUid?: string): Promise<number> {
+    await this.ensureShardedAuth();
+    const keys = Array.from({ length: ACCOUNT_SHARD_COUNT }, (_, i) => `${DIR_ACCOUNTS_SHARD_PREFIX}${i}`);
+    const raws = await this.kv.getMany(keys);
+    let count = 0;
+    for (const r of raws) {
+      if (!r) continue;
+      const list = decodePayload<AdminAccountSummary[]>(r) || [];
+      for (const acc of list) {
+        if (excludeUid && acc.uid === excludeUid) continue;
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  private async hasOtherNonTestUsers(adminUid: string): Promise<boolean> {
+    await this.ensureShardedAuth();
+    const keys = Array.from({ length: ACCOUNT_SHARD_COUNT }, (_, i) => `${DIR_ACCOUNTS_SHARD_PREFIX}${i}`);
+    const raws = await this.kv.getMany(keys);
+    for (const r of raws) {
+      if (!r) continue;
+      const list = decodePayload<AdminAccountSummary[]>(r) || [];
+      if (list.some((acc) => acc.uid !== adminUid && !isTestAccountUid(acc.uid))) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private async ensureLegacyPitchPurged(): Promise<void> {
@@ -644,7 +1356,7 @@ export class HouseholdStore {
         try {
           const done = await this.kv.get(LEGACY_PITCH_PURGE_KEY);
           if (!done) {
-            await this.purgeLegacyPitchData();
+            await this.purgeLegacyPitchData(false);
             await this.kv.setEx(LEGACY_PITCH_PURGE_KEY, nowUtcIso(), 86_400 * 365 * 5);
           }
           this.legacyPitchPurged = true;
@@ -663,7 +1375,7 @@ export class HouseholdStore {
     return idx >= 0 && isPitchRecordId(clean.slice(idx + 1));
   }
 
-  async purgeLegacyPitchData(): Promise<{
+  async purgeLegacyPitchData(forceUserScan = true): Promise<{
     market_prices: number;
     ads: number;
     vendor_listings: number;
@@ -740,93 +1452,103 @@ export class HouseholdStore {
       // ignore
     }
 
-    // 5. Clean per-user household & vendor state pitch_* records (read USERS_KEY directly to avoid recursion)
+    // 5. Clean per-user household & vendor state pitch_* records (skip full 50k scan on cold-start boot)
     try {
-      const usersRaw = await this.kv.get(USERS_KEY);
-      const authDoc = this.withAuthDefaults(decodePayload<Partial<AuthDocument>>(usersRaw));
-      for (const u of authDoc.users) {
-        let touchedUser = false;
-        const dataKey = DATA_KEY_PREFIX + u.uid;
-        const dRaw = await this.kv.get(dataKey);
-        if (dRaw) {
-          const curH = decodePayload<Partial<HouseholdData>>(dRaw);
-          if (curH) {
-            const hPurchases = Array.isArray(curH.purchases) ? curH.purchases : [];
-            const hSubs = Array.isArray(curH.subscriptions) ? curH.subscriptions : [];
-            const hPlans = Array.isArray(curH.plans) ? curH.plans : [];
-            const hShop = Array.isArray(curH.shopping_items) ? curH.shopping_items : [];
-            const hTrips = Array.isArray(curH.trips) ? curH.trips : [];
-            const nextPurchases = hPurchases.filter((x) => !isPitchRecordId(x.id));
-            const nextSubs = hSubs.filter((x) => !isPitchRecordId(x.id));
-            const nextPlans = hPlans.filter((x) => !isPitchRecordId(x.id));
-            const nextShop = hShop.filter((x) => !isPitchRecordId(x.id));
-            const nextTrips = hTrips.filter((x) => !isPitchRecordId(x.id));
-            if (
-              nextPurchases.length !== hPurchases.length ||
-              nextSubs.length !== hSubs.length ||
-              nextPlans.length !== hPlans.length ||
-              nextShop.length !== hShop.length ||
-              nextTrips.length !== hTrips.length
-            ) {
-              const cleanedH = stripStaticProducts({
-                ...emptyHouseholdData(),
-                ...curH,
-                purchases: nextPurchases,
-                subscriptions: nextSubs,
-                plans: nextPlans,
-                shopping_items: nextShop,
-                trips: nextTrips,
-              } as HouseholdData);
-              await this.kv.saveIfUnchanged(dataKey, fingerprint(dRaw), encodePayload(cleanedH, true));
-              await this.kv.bump(REV_KEY_PREFIX + u.uid);
-              touchedUser = true;
+      await this.ensureShardedAuth();
+      const totalUsers = await this.countActiveAccounts();
+      if ((forceUserScan && totalUsers <= 2000) || totalUsers <= 250) {
+        const keys = Array.from({ length: ACCOUNT_SHARD_COUNT }, (_, i) => `${DIR_ACCOUNTS_SHARD_PREFIX}${i}`);
+        const raws = await this.kv.getMany(keys);
+        const allUids: string[] = [];
+        for (const r of raws) {
+          if (!r) continue;
+          const list = decodePayload<AdminAccountSummary[]>(r) || [];
+          for (const acc of list) allUids.push(acc.uid);
+        }
+        for (const uid of allUids) {
+          let touchedUser = false;
+          const dataKey = DATA_KEY_PREFIX + uid;
+          const dRaw = await this.kv.get(dataKey);
+          if (dRaw) {
+            const curH = decodePayload<Partial<HouseholdData>>(dRaw);
+            if (curH) {
+              const hPurchases = Array.isArray(curH.purchases) ? curH.purchases : [];
+              const hSubs = Array.isArray(curH.subscriptions) ? curH.subscriptions : [];
+              const hPlans = Array.isArray(curH.plans) ? curH.plans : [];
+              const hShop = Array.isArray(curH.shopping_items) ? curH.shopping_items : [];
+              const hTrips = Array.isArray(curH.trips) ? curH.trips : [];
+              const nextPurchases = hPurchases.filter((x) => !isPitchRecordId(x.id));
+              const nextSubs = hSubs.filter((x) => !isPitchRecordId(x.id));
+              const nextPlans = hPlans.filter((x) => !isPitchRecordId(x.id));
+              const nextShop = hShop.filter((x) => !isPitchRecordId(x.id));
+              const nextTrips = hTrips.filter((x) => !isPitchRecordId(x.id));
+              if (
+                nextPurchases.length !== hPurchases.length ||
+                nextSubs.length !== hSubs.length ||
+                nextPlans.length !== hPlans.length ||
+                nextShop.length !== hShop.length ||
+                nextTrips.length !== hTrips.length
+              ) {
+                const cleanedH = stripStaticProducts({
+                  ...emptyHouseholdData(),
+                  ...curH,
+                  purchases: nextPurchases,
+                  subscriptions: nextSubs,
+                  plans: nextPlans,
+                  shopping_items: nextShop,
+                  trips: nextTrips,
+                } as HouseholdData);
+                await this.kv.saveIfUnchanged(dataKey, fingerprint(dRaw), encodePayload(cleanedH, true));
+                await this.kv.bump(REV_KEY_PREFIX + uid);
+                touchedUser = true;
+              }
             }
           }
-        }
 
-        const vKey = VENDOR_STATE_PREFIX + u.uid;
-        const vRaw = await this.kv.get(vKey);
-        if (vRaw) {
-          const vDoc = decodePayload<Partial<VendorStateDocument>>(vRaw);
-          if (vDoc) {
-            const skus = Array.isArray(vDoc.skus) ? vDoc.skus : [];
-            const restocks = Array.isArray(vDoc.restocks) ? vDoc.restocks : [];
-            const sales = Array.isArray(vDoc.sales) ? vDoc.sales : [];
-            const dispatches = Array.isArray(vDoc.dispatches) ? vDoc.dispatches : [];
-            const staff = Array.isArray(vDoc.staff) ? vDoc.staff : [];
-            const nextSkus = skus.filter((x) => !isPitchRecordId(x.id));
-            const nextRestocks = restocks.filter((x) => !isPitchRecordId(x.id));
-            const nextSales = sales.filter((x) => !isPitchRecordId(x.id));
-            const nextDispatches = dispatches.filter((x) => !isPitchRecordId(x.id));
-            const nextStaff = staff.filter((x) => !isPitchRecordId(x.id));
-            if (
-              nextSkus.length !== skus.length ||
-              nextRestocks.length !== restocks.length ||
-              nextSales.length !== sales.length ||
-              nextDispatches.length !== dispatches.length ||
-              nextStaff.length !== staff.length
-            ) {
-              await this.kv.saveIfUnchanged(
-                vKey,
-                fingerprint(vRaw),
-                encodePayload(
-                  {
-                    ...vDoc,
-                    skus: nextSkus,
-                    restocks: nextRestocks,
-                    sales: nextSales,
-                    dispatches: nextDispatches,
-                    staff: nextStaff,
-                  },
-                  true
-                )
-              );
-              touchedUser = true;
+          const vKey = VENDOR_STATE_PREFIX + uid;
+          const vRaw = await this.kv.get(vKey);
+          if (vRaw) {
+            const vDoc = decodePayload<Partial<VendorStateDocument>>(vRaw);
+            if (vDoc) {
+              const skus = Array.isArray(vDoc.skus) ? vDoc.skus : [];
+              const restocks = Array.isArray(vDoc.restocks) ? vDoc.restocks : [];
+              const sales = Array.isArray(vDoc.sales) ? vDoc.sales : [];
+              const dispatches = Array.isArray(vDoc.dispatches) ? vDoc.dispatches : [];
+              const staff = Array.isArray(vDoc.staff) ? vDoc.staff : [];
+              const nextSkus = skus.filter((x) => !isPitchRecordId(x.id));
+              const nextRestocks = restocks.filter((x) => !isPitchRecordId(x.id));
+              const nextSales = sales.filter((x) => !isPitchRecordId(x.id));
+              const nextDispatches = dispatches.filter((x) => !isPitchRecordId(x.id));
+              const nextStaff = staff.filter((x) => !isPitchRecordId(x.id));
+              if (
+                nextSkus.length !== skus.length ||
+                nextRestocks.length !== restocks.length ||
+                nextSales.length !== sales.length ||
+                nextDispatches.length !== dispatches.length ||
+                nextStaff.length !== staff.length
+              ) {
+                await this.kv.saveIfUnchanged(
+                  vKey,
+                  fingerprint(vRaw),
+                  encodePayload(
+                    {
+                      ...vDoc,
+                      skus: nextSkus,
+                      restocks: nextRestocks,
+                      sales: nextSales,
+                      dispatches: nextDispatches,
+                      staff: nextStaff,
+                    },
+                    true
+                  )
+                );
+                touchedUser = true;
+              }
             }
           }
-        }
 
-        if (touchedUser) usersCleaned += 1;
+          if (touchedUser) usersCleaned += 1;
+        }
       }
     } catch {
       // ignore
@@ -851,28 +1573,8 @@ export class HouseholdStore {
       requests: Array.isArray(rawDoc?.requests) ? rawDoc.requests : [],
       messages: Array.isArray(rawDoc?.messages) ? rawDoc.messages : [],
     };
-    for (const u of doc.users) {
-      if (!u.uid) {
-        u.uid = crypto
-          .createHash('sha256')
-          .update(String(u.username || '').toLowerCase(), 'utf8')
-          .digest('hex')
-          .slice(0, 20);
-      }
-      if (u.email === undefined) u.email = null;
-      if (u.email_verified === undefined) u.email_verified = false;
-      if (u.approved === undefined) u.approved = true;
-      if (u.pending === undefined) u.pending = false;
-      if (!u.role) {
-        u.role = u.admin ? 'admin' : 'consumer';
-      }
-      if (u.msg_visible === undefined) {
-        u.msg_visible = u.role === 'vendor';
-      }
-      if (u.firebase_uid === undefined) u.firebase_uid = null;
-      if (u.phone_number === undefined) u.phone_number = null;
-      if (!u.auth_provider) u.auth_provider = 'password';
-      if (u.has_local_password === undefined) u.has_local_password = true;
+    for (let i = 0; i < doc.users.length; i += 1) {
+      doc.users[i] = this.normalizeUserRecord(doc.users[i]);
     }
     for (const [digest, t] of Object.entries(doc.tokens)) {
       if (!t.id) t.id = digest.slice(0, 12);
@@ -881,66 +1583,6 @@ export class HouseholdStore {
       if (!t.last_seen) t.last_seen = t.created;
     }
     return doc;
-  }
-
-  private async loadAuth(): Promise<{ raw: string | null; doc: AuthDocument }> {
-    await this.ensureLegacyPitchPurged();
-    const raw = await this.kv.get(USERS_KEY);
-    const decoded = decodePayload<Partial<AuthDocument>>(raw);
-    return { raw, doc: this.withAuthDefaults(decoded) };
-  }
-
-  private async mutateAuth<T>(fn: (doc: AuthDocument) => { changed: boolean; result: T }): Promise<T> {
-    for (let attempt = 0; attempt < 4; attempt += 1) {
-      const { raw, doc } = await this.loadAuth();
-      const { changed, result } = fn(doc);
-      if (!changed) return result;
-      try {
-        await this.kv.saveIfUnchanged(USERS_KEY, fingerprint(raw), encodePayload(doc, true));
-        return result;
-      } catch (err) {
-        if (err instanceof ConflictError && attempt < 3) continue;
-        if (err instanceof ConflictError) {
-          throw new ApiError(409, 'The account store is busy. Please try again.');
-        }
-        throw err;
-      }
-    }
-    throw new ApiError(409, 'The account store is busy. Please try again.');
-  }
-
-  private findUser(doc: AuthDocument, username: string): StoredUserRecord | undefined {
-    const needle = username.trim().toLowerCase();
-    return doc.users.find((u) => u.username.toLowerCase() === needle);
-  }
-
-  private findUserByIdentifier(doc: AuthDocument, identifier: string): StoredUserRecord | undefined {
-    const needle = identifier.trim().toLowerCase();
-    return doc.users.find(
-      (u) =>
-        u.username.toLowerCase() === needle ||
-        (u.email_verified && u.email && u.email.toLowerCase() === needle)
-    );
-  }
-
-  private emailTaken(doc: AuthDocument, email: string, excludeUsername?: string): boolean {
-    const excludeKey = (excludeUsername || '').toLowerCase();
-    const target = email.toLowerCase();
-    return doc.users.some(
-      (u) =>
-        u.email_verified &&
-        (u.email || '').toLowerCase() === target &&
-        u.username.toLowerCase() !== excludeKey
-    );
-  }
-
-  private dropTokens(doc: AuthDocument, username: string): void {
-    const target = username.toLowerCase();
-    for (const [digest, entry] of Object.entries(doc.tokens)) {
-      if (entry.user.toLowerCase() === target) {
-        delete doc.tokens[digest];
-      }
-    }
   }
 
   // ---------- Rate Limiter ----------
@@ -976,109 +1618,196 @@ export class HouseholdStore {
     password: string,
     allowPending = false
   ): Promise<{ user: StoredUserRecord | null; error: string | null }> {
-    const { doc } = await this.loadAuth();
-    const user = this.findUser(doc, username);
+    await this.ensureLegacyPitchPurged();
+    const user = await this.findUserRecord(username);
     if (user && user.approved === false) {
       return { user: null, error: 'Your account is awaiting admin approval.' };
     }
     if (!user) {
-      hashPassword(password || '', '00'.repeat(16), PBKDF2_ITERATIONS);
+      await dummyPasswordCheck();
       return { user: null, error: WRONG_LOGIN };
     }
-    const candidateHex = hashPassword(password || '', user.salt, user.iterations || PBKDF2_ITERATIONS);
-    const ok = crypto.timingSafeEqual(Buffer.from(candidateHex, 'hex'), Buffer.from(user.hash, 'hex'));
+    const { ok, needsUpgrade } = await verifyPasswordHash(password || '', user, legacyPbkdf2Verifier);
     if (!ok) {
       return { user: null, error: WRONG_LOGIN };
     }
     if (user.pending && !allowPending) {
       return { user: null, error: UNVERIFIED_MSG };
     }
+    if (needsUpgrade) {
+      try {
+        const nextHash = await hashPasswordArgon2id(password || '');
+        const upgraded = await this.mutateUserRecord(user.uid, (target) => {
+          target.hash = nextHash;
+          target.salt = '';
+          target.iterations = 0;
+          return { changed: true, result: { ...target } };
+        });
+        return { user: upgraded, error: null };
+      } catch {
+        // Non-fatal if concurrent write happened during login upgrade
+      }
+    }
     return { user, error: null };
   }
 
-  async createToken(username: string, deviceLabel = 'Web Browser'): Promise<string> {
+  async createToken(username: string, deviceLabel = 'Web Browser', knownUid?: string): Promise<string> {
+    await this.ensureShardedAuth();
     const token = crypto.randomBytes(32).toString('base64url');
     const nowSec = Math.floor(Date.now() / 1000);
     const stamp = nowUtcIso();
     const cleanDevice = String(deviceLabel || 'Maze Device').trim().slice(0, 80) || 'Maze Device';
-    await this.mutateAuth((doc) => {
-      for (const [h, t] of Object.entries(doc.tokens)) {
-        if (t.expires <= nowSec) delete doc.tokens[h];
+    const digest = tokenDigest(token);
+    const ttlSeconds = TOKEN_DAYS * 86_400;
+    const expires = nowSec + ttlSeconds;
+    const uid = knownUid || (await this.findUserRecord(username))?.uid || '';
+
+    const rec: StoredTokenRecord = {
+      id: digest.slice(0, 12),
+      ...(uid ? { uid } : {}),
+      user: username,
+      expires,
+      device_label: cleanDevice,
+      created: stamp,
+      last_seen: stamp,
+    };
+    await this.kv.setEx(TOKEN_KEY_PREFIX + digest, JSON.stringify(rec), ttlSeconds);
+
+    if (uid) {
+      const utoksKey = USER_TOKENS_PREFIX + uid;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const raw = await this.kv.get(utoksKey);
+        let refs: UserTokenRef[] = [];
+        if (raw) {
+          try {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) {
+              refs = (parsed as UserTokenRef[]).filter((r) => r.expires > nowSec);
+            }
+          } catch {
+            refs = [];
+          }
+        }
+        refs.unshift({ id: rec.id, digest, expires });
+        if (refs.length > USER_SESSION_CAP) {
+          const evicted = refs.slice(USER_SESSION_CAP);
+          refs = refs.slice(0, USER_SESSION_CAP);
+          await Promise.all(
+            evicted.map((old) => this.kv.delete(TOKEN_KEY_PREFIX + old.digest).catch(() => undefined))
+          );
+        }
+        try {
+          await this.kv.saveIfUnchanged(utoksKey, fingerprint(raw), JSON.stringify(refs));
+          break;
+        } catch (err) {
+          if (err instanceof ConflictError && attempt < 2) continue;
+          break;
+        }
       }
-      const digest = tokenDigest(token);
-      doc.tokens[digest] = {
-        id: digest.slice(0, 12),
-        user: username,
-        expires: nowSec + TOKEN_DAYS * 86_400,
-        device_label: cleanDevice,
-        created: stamp,
-        last_seen: stamp,
-      };
-      return { changed: true, result: undefined };
-    });
+    }
     return token;
   }
 
   async userForToken(token: string | null | undefined): Promise<StoredUserRecord | null> {
     if (!token) return null;
-    const { doc } = await this.loadAuth();
+    await this.ensureShardedAuth();
     const digest = tokenDigest(token);
-    const rec = doc.tokens[digest];
-    if (!rec) return null;
+    const raw = await this.kv.get(TOKEN_KEY_PREFIX + digest);
+    if (!raw) return null;
+    let rec: StoredTokenRecord;
+    try {
+      rec = JSON.parse(raw) as StoredTokenRecord;
+    } catch {
+      return null;
+    }
     const nowSec = Math.floor(Date.now() / 1000);
-    if (rec.expires <= nowSec) return null;
-    return this.findUser(doc, rec.user) || null;
+    if (!rec.expires || rec.expires <= nowSec) {
+      await this.kv.delete(TOKEN_KEY_PREFIX + digest).catch(() => undefined);
+      return null;
+    }
+    if (rec.uid) {
+      const byId = await this.userByUid(rec.uid);
+      if (byId) return byId;
+    }
+    return this.findUserRecord(rec.user);
   }
 
   async revokeToken(token: string | null | undefined): Promise<void> {
     if (!token) return;
+    await this.ensureShardedAuth();
     const digest = tokenDigest(token);
-    await this.mutateAuth((doc) => {
-      if (!doc.tokens[digest]) return { changed: false, result: undefined };
-      delete doc.tokens[digest];
-      return { changed: true, result: undefined };
-    });
+    const raw = await this.kv.get(TOKEN_KEY_PREFIX + digest);
+    await this.kv.delete(TOKEN_KEY_PREFIX + digest);
+    if (raw) {
+      try {
+        const rec = JSON.parse(raw) as StoredTokenRecord;
+        if (rec.uid) {
+          const utoksKey = USER_TOKENS_PREFIX + rec.uid;
+          const uRaw = await this.kv.get(utoksKey);
+          if (uRaw) {
+            const refs = (JSON.parse(uRaw) as UserTokenRef[]).filter((r) => r.digest !== digest);
+            await this.kv.saveIfUnchanged(utoksKey, fingerprint(uRaw), JSON.stringify(refs)).catch(() => undefined);
+          }
+        }
+      } catch {
+        // ignore
+      }
+    }
   }
 
   async listActiveSessions(user: StoredUserRecord, currentToken: string): Promise<ActiveSessionInfo[]> {
-    const { doc } = await this.loadAuth();
+    await this.ensureShardedAuth();
     const currentDigest = tokenDigest(currentToken);
     const nowSec = Math.floor(Date.now() / 1000);
-    const needle = user.username.toLowerCase();
-    const list: ActiveSessionInfo[] = [];
-    for (const [digest, rec] of Object.entries(doc.tokens)) {
-      if (rec.expires > nowSec && rec.user.toLowerCase() === needle) {
-        list.push({
-          id: rec.id || digest.slice(0, 12),
-          device_label: rec.device_label || 'Maze Device',
-          created: rec.created || '',
-          last_seen: rec.last_seen || rec.created || '',
-          current: digest === currentDigest,
-        });
-      }
+    const utoksKey = USER_TOKENS_PREFIX + user.uid;
+    const raw = await this.kv.get(utoksKey);
+    const refs: UserTokenRef[] = raw
+      ? (JSON.parse(raw) as UserTokenRef[]).filter((r) => r.expires > nowSec)
+      : [];
+    const digests = new Set(refs.map((r) => r.digest));
+    if (!digests.has(currentDigest)) {
+      refs.unshift({ id: currentDigest.slice(0, 12), digest: currentDigest, expires: nowSec + TOKEN_DAYS * 86_400 });
     }
+    const raws = await this.kv.getMany(refs.map((r) => TOKEN_KEY_PREFIX + r.digest));
+    const list: ActiveSessionInfo[] = [];
+    refs.forEach((ref, idx) => {
+      const tRaw = raws[idx];
+      if (!tRaw) return;
+      try {
+        const rec = JSON.parse(tRaw) as StoredTokenRecord;
+        if (rec.expires > nowSec) {
+          list.push({
+            id: rec.id || ref.digest.slice(0, 12),
+            device_label: rec.device_label || 'Maze Device',
+            created: rec.created || '',
+            last_seen: rec.last_seen || rec.created || '',
+            current: ref.digest === currentDigest,
+          });
+        }
+      } catch {
+        // ignore
+      }
+    });
     return list.sort((a, b) => (a.current === b.current ? b.created.localeCompare(a.created) : a.current ? -1 : 1));
   }
 
   async revokeSessionById(user: StoredUserRecord, sessionId: string, currentToken: string): Promise<void> {
+    await this.ensureShardedAuth();
     const cleanId = sessionId.trim();
     const currentDigest = tokenDigest(currentToken);
-    const needle = user.username.toLowerCase();
-    await this.mutateAuth((doc) => {
-      let changed = false;
-      for (const [digest, rec] of Object.entries(doc.tokens)) {
-        const id = rec.id || digest.slice(0, 12);
-        if (rec.user.toLowerCase() === needle && id === cleanId) {
-          if (digest === currentDigest) {
-            throw new ApiError(400, 'Use Sign Out to end your current session');
-          }
-          delete doc.tokens[digest];
-          changed = true;
-        }
-      }
-      if (!changed) throw new ApiError(404, 'Session not found');
-      return { changed: true, result: undefined };
-    });
+    const utoksKey = USER_TOKENS_PREFIX + user.uid;
+    const raw = await this.kv.get(utoksKey);
+    const refs: UserTokenRef[] = raw ? (JSON.parse(raw) as UserTokenRef[]) : [];
+    const target = refs.find((r) => (r.id || r.digest.slice(0, 12)) === cleanId);
+    if (!target) {
+      throw new ApiError(404, 'Session not found');
+    }
+    if (target.digest === currentDigest) {
+      throw new ApiError(400, 'Use Sign Out to end your current session');
+    }
+    await this.kv.delete(TOKEN_KEY_PREFIX + target.digest);
+    const remaining = refs.filter((r) => r.digest !== target.digest);
+    await this.kv.saveIfUnchanged(utoksKey, fingerprint(raw), JSON.stringify(remaining)).catch(() => undefined);
   }
 
   private async readRawVault(uid: string): Promise<{ raw: string | null; doc: EncryptedVaultRecord | null }> {
@@ -1136,7 +1865,7 @@ export class HouseholdStore {
     if (this.needsEmail(user)) {
       throw new ApiError(403, 'Add and verify your email to continue.', 'email_required');
     }
-    const token = await this.createToken(user.username, deviceLabel);
+    const token = await this.createToken(user.username, deviceLabel, user.uid);
     return this.sessionReply(user, token);
   }
 
@@ -1148,6 +1877,8 @@ export class HouseholdStore {
     },
     deviceLabel = 'Web Browser'
   ) {
+    await this.ensureLegacyPitchPurged();
+    await this.ensureShardedAuth();
     const idToken = String(payload.id_token || '').trim();
     if (!idToken) {
       throw new ApiError(400, 'Missing Firebase ID token');
@@ -1164,25 +1895,32 @@ export class HouseholdStore {
     const cleanEmail = claims.email ? claims.email.trim().toLowerCase() : null;
     const cleanPhone = claims.phone_number ? claims.phone_number.trim() : null;
 
-    const { doc: currentDoc } = await this.loadAuth();
-    const existing = currentDoc.users.find(
-      (u) =>
-        (u.firebase_uid && u.firebase_uid === claims.uid) ||
-        (cleanEmail &&
-          claims.email_verified &&
-          u.email_verified &&
-          u.email &&
-          u.email.toLowerCase() === cleanEmail) ||
-        (cleanPhone && u.phone_number && u.phone_number === cleanPhone)
-    );
+    let existing: StoredUserRecord | null = null;
+    const fbUid = await this.kv.get(fbIdxKey(claims.uid));
+    if (fbUid) {
+      const candidate = await this.userByUid(fbUid);
+      if (candidate && candidate.firebase_uid === claims.uid) existing = candidate;
+    }
+    if (!existing && cleanEmail && claims.email_verified) {
+      existing = await this.findUserByEmail(cleanEmail);
+    }
+    if (!existing && cleanPhone) {
+      const phUid = await this.kv.get(phoneIdxKey(cleanPhone));
+      if (phUid) {
+        const candidate = await this.userByUid(phUid);
+        if (candidate && candidate.phone_number === cleanPhone) existing = candidate;
+      }
+    }
 
     if (existing) {
       if (existing.approved === false) {
         throw new ApiError(403, 'Your account is awaiting admin approval.');
       }
-      const updatedUser = await this.mutateAuth((d) => {
-        const target = d.users.find((u) => u.uid === existing.uid);
-        if (!target) throw new ApiError(404, 'Account not found');
+      const needsAdmin =
+        !isTestAccountUid(existing.uid) &&
+        !existing.admin &&
+        !(await this.hasActiveVerifiedAdminSharded(existing.uid));
+      const updatedUser = await this.mutateUserRecord(existing.uid, (target) => {
         let changed = false;
         if (!target.firebase_uid || target.firebase_uid !== claims.uid) {
           target.firebase_uid = claims.uid;
@@ -1210,14 +1948,14 @@ export class HouseholdStore {
           target.auth_provider = claims.provider;
           changed = true;
         }
-        if (!isTestAccountUid(target.uid) && !this.hasActiveVerifiedAdmin(d) && !target.admin) {
+        if (needsAdmin && !target.admin) {
           target.admin = true;
           target.role = 'admin';
           changed = true;
         }
-        return { changed, result: target };
+        return { changed, result: { ...target } };
       });
-      const token = await this.createToken(updatedUser.username, deviceLabel);
+      const token = await this.createToken(updatedUser.username, deviceLabel, updatedUser.uid);
       return this.sessionReply(updatedUser, token);
     }
 
@@ -1250,51 +1988,49 @@ export class HouseholdStore {
       .slice(0, 24);
     const baseName = sanitizedBase.length >= 2 ? sanitizedBase : `Maze_${crypto.randomBytes(2).toString('hex')}`;
 
-    const createdUser = await this.mutateAuth((d) => {
-      let candidate = baseName;
-      let attempts = 0;
-      while ((this.findUser(d, candidate) || !USERNAME_RE.test(candidate)) && attempts < 10) {
-        candidate = `${baseName.slice(0, 22)}_${crypto.randomBytes(2).toString('hex')}`;
-        attempts += 1;
-      }
-      if (this.findUser(d, candidate) || !USERNAME_RE.test(candidate)) {
-        candidate = `Maze_${crypto.randomBytes(4).toString('hex')}`;
-      }
+    const nowSec = Math.floor(Date.now() / 1000);
+    await this.pruneExpiredPendingUsers(nowSec);
 
-      const salt = crypto.randomBytes(16).toString('hex');
-      const randomPass = crypto.randomBytes(32).toString('hex');
-      const nowSec = Math.floor(Date.now() / 1000);
-      const cutoff = nowSec - PENDING_SECONDS;
-      d.users = d.users.filter((u) => !(u.pending && (u.created_ts || 0) < cutoff));
-      const isFirst = !this.hasActiveVerifiedAdmin(d);
-      const newUser: StoredUserRecord = {
-        uid: crypto.randomBytes(10).toString('hex'),
-        username: candidate,
-        salt,
-        iterations: PBKDF2_ITERATIONS,
-        hash: hashPassword(randomPass, salt, PBKDF2_ITERATIONS),
-        admin: isFirst,
-        role: isFirst ? 'admin' : requestedRole,
-        msg_visible: requestedRole === 'vendor',
-        vendor_profile: vendorProfile,
-        approved: true,
-        email: cleanEmail,
-        email_verified: Boolean(cleanEmail && claims.email_verified) || claims.provider === 'phone',
-        pending: false,
-        pending_email: null,
-        created: todayIso(),
-        created_ts: nowSec,
-        firebase_uid: claims.uid,
-        phone_number: cleanPhone,
-        auth_provider: claims.provider,
-        has_local_password: false,
-      };
-      d.users.push(newUser);
-      return { changed: true, result: newUser };
-    });
+    let candidate = baseName;
+    for (let attempts = 0; attempts < 10; attempts += 1) {
+      if (USERNAME_RE.test(candidate) && !(await this.findUserRecord(candidate))) {
+        break;
+      }
+      candidate = `${baseName.slice(0, 22)}_${crypto.randomBytes(2).toString('hex')}`;
+    }
+    if (!USERNAME_RE.test(candidate) || (await this.findUserRecord(candidate))) {
+      candidate = `Maze_${crypto.randomBytes(4).toString('hex')}`;
+    }
 
-    const token = await this.createToken(createdUser.username, deviceLabel);
-    return this.sessionReply(createdUser, token);
+    const randomPass = crypto.randomBytes(32).toString('hex');
+    const argonHash = await hashPasswordArgon2id(randomPass);
+    const isFirst = !(await this.hasActiveVerifiedAdminSharded());
+    const newUser: StoredUserRecord = {
+      uid: crypto.randomBytes(10).toString('hex'),
+      username: candidate,
+      salt: '',
+      iterations: 0,
+      hash: argonHash,
+      admin: isFirst,
+      role: isFirst ? 'admin' : requestedRole,
+      msg_visible: requestedRole === 'vendor',
+      vendor_profile: vendorProfile,
+      approved: true,
+      email: cleanEmail,
+      email_verified: Boolean(cleanEmail && claims.email_verified) || claims.provider === 'phone',
+      pending: false,
+      pending_email: null,
+      created: todayIso(),
+      created_ts: nowSec,
+      firebase_uid: claims.uid,
+      phone_number: cleanPhone,
+      auth_provider: claims.provider,
+      has_local_password: false,
+    };
+    await this.saveNewUser(newUser);
+
+    const token = await this.createToken(newUser.username, deviceLabel, newUser.uid);
+    return this.sessionReply(newUser, token);
   }
 
   private async issueCode(
@@ -1415,6 +2151,9 @@ export class HouseholdStore {
     if (mailerMode() === 'off') {
       throw new ApiError(503, 'Email sending is not set up on this server yet.', 'mail_off');
     }
+    await this.ensureLegacyPitchPurged();
+    await this.ensureShardedAuth();
+
     const username = usernameRaw.trim();
     if (!USERNAME_RE.test(username)) {
       throw new ApiError(400, 'Username: 2-30 letters, numbers, spaces, _ . -');
@@ -1430,54 +2169,36 @@ export class HouseholdStore {
       : null;
     const nowSec = Math.floor(Date.now() / 1000);
 
-    const expiredUids: string[] = [];
-    const createdUser = await this.mutateAuth((doc) => {
-      const cutoff = nowSec - PENDING_SECONDS;
-      const nextUsers: StoredUserRecord[] = [];
-      for (const u of doc.users) {
-        if (u.pending && (u.created_ts || 0) < cutoff) {
-          expiredUids.push(u.uid);
-        } else {
-          nextUsers.push(u);
-        }
-      }
-      doc.users = nextUsers;
+    await this.pruneExpiredPendingUsers(nowSec);
 
-      if (this.findUser(doc, username)) {
-        throw new ApiError(400, 'That username is already taken');
-      }
-      if (this.emailTaken(doc, email)) {
-        throw new ApiError(400, 'That email is already registered');
-      }
-      const salt = crypto.randomBytes(16).toString('hex');
-      const isFirst = !this.hasActiveVerifiedAdmin(doc);
-      const newUser: StoredUserRecord = {
-        uid: crypto.randomBytes(10).toString('hex'),
-        username,
-        salt,
-        iterations: PBKDF2_ITERATIONS,
-        hash: hashPassword(password, salt, PBKDF2_ITERATIONS),
-        admin: isFirst,
-        role: isFirst ? 'admin' : chosenRole,
-        msg_visible: chosenRole === 'vendor',
-        vendor_profile: vendorProfile,
-        approved: true,
-        email: null,
-        email_verified: false,
-        pending: true,
-        pending_email: email,
-        created: todayIso(),
-        created_ts: nowSec,
-      };
-      doc.users.push(newUser);
-      return { changed: true, result: newUser };
-    });
-
-    if (expiredUids.length > 0) {
-      await Promise.all(
-        expiredUids.map((oldUid) => this.kv.delete(VAULT_KEY_PREFIX + oldUid).catch(() => undefined))
-      );
+    if (await this.findUserRecord(username)) {
+      throw new ApiError(400, 'That username is already taken');
     }
+    if (await this.emailTakenSharded(email)) {
+      throw new ApiError(400, 'That email is already registered');
+    }
+
+    const argonHash = await hashPasswordArgon2id(password);
+    const isFirst = !(await this.hasActiveVerifiedAdminSharded());
+    const createdUser: StoredUserRecord = {
+      uid: crypto.randomBytes(10).toString('hex'),
+      username,
+      salt: '',
+      iterations: 0,
+      hash: argonHash,
+      admin: isFirst,
+      role: isFirst ? 'admin' : chosenRole,
+      msg_visible: chosenRole === 'vendor',
+      vendor_profile: vendorProfile,
+      approved: true,
+      email: null,
+      email_verified: false,
+      pending: true,
+      pending_email: email,
+      created: todayIso(),
+      created_ts: nowSec,
+    };
+    await this.saveNewUser(createdUser);
 
     if (vaultInit) {
       const record: EncryptedVaultRecord = {
@@ -1502,22 +2223,19 @@ export class HouseholdStore {
       throw new ApiError(503, 'Email sending is not set up on this server yet.', 'mail_off');
     }
     const email = normalizeEmail(emailRaw);
-    const updated = await this.mutateAuth((doc) => {
-      const target = this.findUser(doc, user.username);
-      if (!target) throw new ApiError(404, 'Account not found');
-      if (this.emailTaken(doc, email, target.username)) {
-        throw new ApiError(400, 'That email is already registered');
-      }
+    if (await this.emailTakenSharded(email, user.uid)) {
+      throw new ApiError(400, 'That email is already registered');
+    }
+    const updated = await this.mutateUserRecord(user.uid, (target) => {
       target.pending_email = email;
-      return { changed: true, result: target };
+      return { changed: true, result: { ...target } };
     });
     await this.issueCode(updated.uid, updated.username, email, 'verify');
     return { pending: true, email: maskEmail(email), cooldown: RESEND_COOLDOWN };
   }
 
   async resendVerificationCode(user: StoredUserRecord) {
-    const { doc } = await this.loadAuth();
-    const fresh = this.findUser(doc, user.username);
+    const fresh = await this.userByUid(user.uid);
     if (!fresh || !fresh.pending_email) {
       throw new ApiError(400, 'There is no email waiting to be verified');
     }
@@ -1526,37 +2244,36 @@ export class HouseholdStore {
   }
 
   async confirmEmailCode(user: StoredUserRecord, code: string, deviceLabel = 'Web Browser') {
-    const { doc } = await this.loadAuth();
-    const fresh = this.findUser(doc, user.username);
+    const fresh = await this.userByUid(user.uid);
     const email = fresh?.pending_email;
     if (!fresh || !email) {
       throw new ApiError(400, 'There is no email waiting to be verified');
     }
     await this.verifyOtp(fresh.uid, email, code, 'verify');
-    const confirmed = await this.mutateAuth((d) => {
-      const target = this.findUser(d, fresh.username);
-      if (!target || !target.pending_email) {
+    if (await this.emailTakenSharded(email, fresh.uid)) {
+      throw new ApiError(400, 'That email is already registered');
+    }
+    const anotherAdminExists = await this.hasActiveVerifiedAdminSharded(fresh.uid);
+    const confirmed = await this.mutateUserRecord(fresh.uid, (target) => {
+      if (!target.pending_email) {
         throw new ApiError(400, 'There is no email waiting to be verified');
-      }
-      if (this.emailTaken(d, target.pending_email, target.username)) {
-        throw new ApiError(400, 'That email is already registered');
       }
       target.email = target.pending_email;
       target.email_verified = true;
       target.pending = false;
       target.pending_email = null;
-      if (!isTestAccountUid(target.uid) && !this.hasActiveVerifiedAdmin(d)) {
+      if (!isTestAccountUid(target.uid) && !anotherAdminExists) {
         target.admin = true;
         target.role = 'admin';
-      } else if (target.admin && this.hasActiveVerifiedAdmin(d) && d.users.some((u) => u !== target && u.admin && !u.pending && !isTestAccountUid(u.uid))) {
+      } else if (target.admin && anotherAdminExists) {
         target.admin = false;
         if (target.role === 'admin') {
           target.role = target.vendor_profile ? 'vendor' : 'consumer';
         }
       }
-      return { changed: true, result: target };
+      return { changed: true, result: { ...target } };
     });
-    const token = await this.createToken(confirmed.username, deviceLabel);
+    const token = await this.createToken(confirmed.username, deviceLabel, confirmed.uid);
     return this.sessionReply(confirmed, token);
   }
 
@@ -1569,8 +2286,7 @@ export class HouseholdStore {
     if (!identifier) {
       throw new ApiError(400, 'Enter your username or verified email address');
     }
-    const { doc } = await this.loadAuth();
-    const user = this.findUserByIdentifier(doc, identifier);
+    const user = await this.findUserRecordByIdentifier(identifier);
     if (!user || user.pending || !user.email_verified || !user.email) {
       throw new ApiError(
         400,
@@ -1582,8 +2298,7 @@ export class HouseholdStore {
   }
 
   async issuePasswordResetEnvelope(identifierRaw: string, codeRaw: string) {
-    const { doc } = await this.loadAuth();
-    const user = this.findUserByIdentifier(doc, String(identifierRaw || '').trim());
+    const user = await this.findUserRecordByIdentifier(String(identifierRaw || '').trim());
     if (!user || user.pending || !user.email_verified || !user.email) {
       throw new ApiError(400, 'Account or verified email not found');
     }
@@ -1610,8 +2325,7 @@ export class HouseholdStore {
     if ((newPassword || '').length < MIN_PASSWORD_LEN) {
       throw new ApiError(400, `Password must be at least ${MIN_PASSWORD_LEN} characters`);
     }
-    const { doc } = await this.loadAuth();
-    const user = this.findUserByIdentifier(doc, String(identifierRaw || '').trim());
+    const user = await this.findUserRecordByIdentifier(String(identifierRaw || '').trim());
     if (!user || user.pending || !user.email_verified || !user.email) {
       throw new ApiError(400, 'Account or verified email not found');
     }
@@ -1649,17 +2363,15 @@ export class HouseholdStore {
       }
     }
 
-    await this.mutateAuth((d) => {
-      const target = this.findUser(d, user.username);
-      if (!target) throw new ApiError(404, 'Account not found');
-      const salt = crypto.randomBytes(16).toString('hex');
-      target.salt = salt;
-      target.iterations = PBKDF2_ITERATIONS;
-      target.hash = hashPassword(newPassword, salt, PBKDF2_ITERATIONS);
+    const nextHash = await hashPasswordArgon2id(newPassword);
+    await this.mutateUserRecord(user.uid, (target) => {
+      target.salt = '';
+      target.iterations = 0;
+      target.hash = nextHash;
       target.has_local_password = true;
-      this.dropTokens(d, target.username);
       return { changed: true, result: undefined };
     });
+    await this.dropTokensForUid(user.uid);
     return { ok: true, username: user.username };
   }
 
@@ -1701,18 +2413,16 @@ export class HouseholdStore {
       }
     }
 
-    await this.mutateAuth((doc) => {
-      const target = this.findUser(doc, verified.username);
-      if (!target) throw new ApiError(404, 'Account not found');
-      const salt = crypto.randomBytes(16).toString('hex');
-      target.salt = salt;
-      target.iterations = PBKDF2_ITERATIONS;
-      target.hash = hashPassword(newPassword, salt, PBKDF2_ITERATIONS);
+    const nextHash = await hashPasswordArgon2id(newPassword);
+    await this.mutateUserRecord(verified.uid, (target) => {
+      target.salt = '';
+      target.iterations = 0;
+      target.hash = nextHash;
       target.has_local_password = true;
-      this.dropTokens(doc, target.username);
       return { changed: true, result: undefined };
     });
-    return this.createToken(verified.username, deviceLabel);
+    await this.dropTokensForUid(verified.uid);
+    return this.createToken(verified.username, deviceLabel, verified.uid);
   }
 
   async renameUsername(user: StoredUserRecord, newUsernameRaw: string): Promise<string> {
@@ -1720,24 +2430,18 @@ export class HouseholdStore {
     if (!USERNAME_RE.test(nextName)) {
       throw new ApiError(400, 'Username: 2-30 letters, numbers, spaces, _ . -');
     }
-    const oldName = user.username;
-    await this.mutateAuth((doc) => {
-      const target = this.findUser(doc, oldName);
-      if (!target) throw new ApiError(404, 'Account not found');
-      if (nextName === target.username) {
-        throw new ApiError(400, 'That is already your username');
-      }
-      const other = this.findUser(doc, nextName);
-      if (other && other !== target) {
-        throw new ApiError(400, 'That username is already taken');
-      }
+    const current = await this.userByUid(user.uid);
+    if (!current) throw new ApiError(404, 'Account not found');
+    if (nextName === current.username) {
+      throw new ApiError(400, 'That is already your username');
+    }
+    const other = await this.findUserRecord(nextName);
+    if (other && other.uid !== current.uid) {
+      throw new ApiError(400, 'That username is already taken');
+    }
+    await this.mutateUserRecord(current.uid, (target) => {
       target.previous_usernames = [...(target.previous_usernames || []), target.username].slice(-10);
       target.username = nextName;
-      for (const t of Object.values(doc.tokens)) {
-        if (t.user.toLowerCase() === oldName.toLowerCase()) {
-          t.user = nextName;
-        }
-      }
       return { changed: true, result: undefined };
     });
     return nextName;
@@ -1759,9 +2463,7 @@ export class HouseholdStore {
       );
     }
 
-    const updated = await this.mutateAuth((doc) => {
-      const target = this.findUser(doc, user.username);
-      if (!target) throw new ApiError(404, 'Account not found');
+    const updated = await this.mutateUserRecord(user.uid, (target) => {
       let changed = false;
       if (typeof payload.msg_visible === 'boolean' && target.msg_visible !== payload.msg_visible) {
         target.msg_visible = payload.msg_visible;
@@ -1776,7 +2478,7 @@ export class HouseholdStore {
         target.vendor_profile = nextProfile;
         changed = true;
       }
-      return { changed, result: target };
+      return { changed, result: { ...target } };
     });
 
     if (updated.vendor_profile) {
@@ -1796,8 +2498,7 @@ export class HouseholdStore {
     password: string,
     opts?: { confirm?: string; firebaseIdToken?: string }
   ): Promise<void> {
-    const { doc: initialDoc } = await this.loadAuth();
-    const existing = this.findUser(initialDoc, username);
+    const existing = await this.findUserRecord(username);
     if (!existing) {
       throw new ApiError(404, 'Account not found');
     }
@@ -1825,18 +2526,15 @@ export class HouseholdStore {
       user = res.user;
     }
 
-    await this.mutateAuth((doc) => {
-      const target = this.findUser(doc, user.username);
-      if (!target) throw new ApiError(404, 'Account not found');
-      if (target.admin && doc.users.some((u) => u !== target && !u.pending && !isTestAccountUid(u.uid))) {
-        throw new ApiError(400, 'Remove other accounts before deleting the admin account');
-      }
-      doc.users = doc.users.filter((u) => u !== target);
-      this.dropTokens(doc, target.username);
-      return { changed: true, result: undefined };
-    });
+    if (user.admin && (await this.hasOtherNonTestUsers(user.uid))) {
+      throw new ApiError(400, 'Remove other accounts before deleting the admin account');
+    }
 
     const uid = user.uid;
+    await this.dropTokensForUid(uid);
+    await this.kv.delete(USER_RECORD_PREFIX + uid).catch(() => undefined);
+    await this.syncUserDirectories(user, null).catch(() => undefined);
+    await this.removeSupportThreadIndex(uid).catch(() => undefined);
     await this.removeVendorListingsForUid(uid).catch(() => undefined);
     // Remove ads & M-Pesa payments owned by the deleted account
     try {
@@ -2228,16 +2926,24 @@ export class HouseholdStore {
     if (clientRev !== null && clientRev === rev && rev > 0) {
       return { changed: false as const, rev };
     }
-    const { doc: authDoc } = await this.loadAuth();
-    const visibleByUid = new Map<string, boolean>(
-      authDoc.users.filter((u) => !u.pending).map((u) => [u.uid, Boolean(u.msg_visible)])
-    );
 
     const pricesDoc = decodePayload<{ entries?: MarketPriceEntry[] }>(pricesRaw) || {};
-    const adsDoc = decodePayload<{ ads?: SponsoredAd[] }>(adsRaw) || {};
-    const prices = (pricesDoc.entries || []).map((e) =>
-      this.sanitizePriceForViewer(e, user, visibleByUid)
+    const rawEntries = pricesDoc.entries || [];
+    const ownerUids = Array.from(
+      new Set(
+        rawEntries
+          .filter((e) => e.owner_uid && !e.anonymous && e.display_name !== 'Anonymous')
+          .map((e) => e.owner_uid!)
+      )
     );
+    const ownerMap = await this.usersByUids(ownerUids);
+    const visibleByUid = new Map<string, boolean>();
+    for (const [uid, u] of ownerMap.entries()) {
+      if (!u.pending) visibleByUid.set(uid, Boolean(u.msg_visible));
+    }
+
+    const adsDoc = decodePayload<{ ads?: SponsoredAd[] }>(adsRaw) || {};
+    const prices = rawEntries.map((e) => this.sanitizePriceForViewer(e, user, visibleByUid));
     let ads = [...(adsDoc.ads || [])];
     if (!includeAllAds) {
       ads = ads.filter((a) => isAdLive(a));
@@ -2335,8 +3041,7 @@ export class HouseholdStore {
     if (removedEntry && user.admin) {
       let targetUid = removedEntry.owner_uid || '';
       if (!targetUid && !removedEntry.anonymous && removedEntry.display_name) {
-        const { doc } = await this.loadAuth();
-        const owner = this.findUser(doc, removedEntry.display_name);
+        const owner = await this.findUserRecord(removedEntry.display_name);
         if (owner) targetUid = owner.uid;
       }
       if (targetUid && targetUid !== user.uid) {
@@ -2404,10 +3109,11 @@ export class HouseholdStore {
           encodePayload({ entries }, true)
         );
         const rev = await this.kv.bump(MARKET_REV_KEY);
-        const { doc: authDoc } = await this.loadAuth();
-        const visibleByUid = new Map<string, boolean>(
-          authDoc.users.filter((u) => !u.pending).map((u) => [u.uid, Boolean(u.msg_visible)])
-        );
+        const ownerRec = updated.owner_uid ? await this.userByUid(updated.owner_uid) : null;
+        const visibleByUid = new Map<string, boolean>();
+        if (ownerRec && !ownerRec.pending) {
+          visibleByUid.set(ownerRec.uid, Boolean(ownerRec.msg_visible));
+        }
         return {
           entry: this.sanitizePriceForViewer(updated, user, visibleByUid),
           rev,
@@ -3184,24 +3890,53 @@ export class HouseholdStore {
     return doc;
   }
 
-  // ---------- Admin Accounts Directory (STRICT PRIVACY: Username + Email ONLY) ----------
-  async adminAccounts(admin: StoredUserRecord): Promise<AdminAccountSummary[]> {
+  // ---------- Admin Accounts Directory (STRICT PRIVACY: Username + Email ONLY, Sharded & Paginated) ----------
+  async adminAccounts(
+    admin: StoredUserRecord,
+    opts?: { q?: string; limit?: number; offset?: number }
+  ): Promise<{
+    accounts: AdminAccountSummary[];
+    total: number;
+    has_more: boolean;
+    limit: number;
+    offset: number;
+  }> {
     this.requireAdmin(admin);
-    const { doc } = await this.loadAuth();
-    const active = doc.users.filter((u) => !u.pending);
-    const out: AdminAccountSummary[] = active.map((u) => ({
-      uid: u.uid,
-      username: u.username,
-      email: u.email,
-      email_verified: Boolean(u.email_verified),
-      admin: Boolean(u.admin),
-      role: u.role || (u.admin ? 'admin' : 'consumer'),
-      created: u.created,
-    }));
-    return out.sort((a, b) => {
+    await this.ensureShardedAuth();
+    const q = String(opts?.q || '').trim().toLowerCase();
+    const limit = Math.min(250, Math.max(1, Number(opts?.limit) || 100));
+    const offset = Math.max(0, Number(opts?.offset) || 0);
+
+    const shardKeys = Array.from({ length: ACCOUNT_SHARD_COUNT }, (_, i) => `${DIR_ACCOUNTS_SHARD_PREFIX}${i}`);
+    const raws = await this.kv.getMany(shardKeys);
+    const matched: AdminAccountSummary[] = [];
+    for (const r of raws) {
+      if (!r) continue;
+      const list = decodePayload<AdminAccountSummary[]>(r) || [];
+      for (const acc of list) {
+        if (q) {
+          const unameMatch = acc.username.toLowerCase().includes(q);
+          const emailMatch = (acc.email || '').toLowerCase().includes(q);
+          if (!unameMatch && !emailMatch) continue;
+        }
+        matched.push(acc);
+      }
+    }
+
+    matched.sort((a, b) => {
       if (a.admin !== b.admin) return a.admin ? -1 : 1;
       return a.username.toLowerCase().localeCompare(b.username.toLowerCase());
     });
+
+    const total = matched.length;
+    const page = matched.slice(offset, offset + limit);
+    return {
+      accounts: page,
+      total,
+      has_more: offset + page.length < total,
+      limit,
+      offset,
+    };
   }
 
   // ---------- Maze Business / Vendor Inventory, Sales & POS Sync ----------
@@ -3403,11 +4138,12 @@ export class HouseholdStore {
       const listingsRaw = await this.kv.get(VENDOR_LISTINGS_KEY);
       const doc = decodePayload<{ listings?: VendorListing[] }>(listingsRaw) || {};
       const rawListings = Array.isArray(doc.listings) ? doc.listings : [];
-      const { doc: authDoc } = await this.loadAuth();
+      const vendorUids = Array.from(new Set(rawListings.map((l) => l.vendor_uid).filter(Boolean)));
+      const vendorUsers = await this.usersByUids(vendorUids);
       const iconByUid = new Map<string, string>();
       const modeByUid = new Map<string, 'exact' | 'relative'>();
       const bizTypeByUid = new Map<string, string>();
-      for (const u of authDoc.users) {
+      for (const u of vendorUsers.values()) {
         if (u.vendor_profile?.icon) iconByUid.set(u.uid, u.vendor_profile.icon);
         if (
           u.vendor_profile?.stock_display_mode === 'relative' ||
@@ -4025,8 +4761,17 @@ export class HouseholdStore {
 
   async verifyStaffPin(user: StoredUserRecord, payload: Record<string, unknown>) {
     if (typeof payload.password === 'string' && payload.password.length > 0) {
-      const candidate = hashPassword(payload.password, user.salt, user.iterations);
-      if (timingSafeHexEqual(candidate, user.hash)) {
+      const { ok, needsUpgrade } = await verifyPasswordHash(payload.password, user, legacyPbkdf2Verifier);
+      if (ok) {
+        if (needsUpgrade) {
+          const nextHash = await hashPasswordArgon2id(payload.password);
+          await this.mutateUserRecord(user.uid, (target) => {
+            target.hash = nextHash;
+            target.salt = '';
+            target.iterations = 0;
+            return { changed: true, result: undefined };
+          }).catch(() => undefined);
+        }
         return { ok: true, unlocked_owner: true, staff: null };
       }
       throw new ApiError(401, 'Incorrect owner password');
@@ -4094,8 +4839,8 @@ export class HouseholdStore {
 
   async adminGetTestAccounts(user: StoredUserRecord): Promise<TestAccountsStatusResponse> {
     this.requireAdmin(user);
-    const { doc } = await this.loadAuth();
-    const userMap = new Map(doc.users.filter((u) => isTestAccountUid(u.uid)).map((u) => [u.uid, u]));
+    const specs = buildTestAccountSpecs();
+    const userMap = await this.usersByUids(specs.map((s) => s.uid));
 
     const [listingsRaw, mktRaw, eventsRaw, adsRaw] = await this.kv.getMany([
       VENDOR_LISTINGS_KEY,
@@ -4212,30 +4957,15 @@ export class HouseholdStore {
     if (action === 'delete') {
       const specs = buildTestAccountSpecs();
       const targetUids = new Set<string>(specs.map((s) => s.uid));
-
-      await this.mutateAuth((doc) => {
-        let changed = false;
-        for (const u of doc.users) {
-          if (isTestAccountUid(u.uid)) {
-            targetUids.add(u.uid);
-          }
-        }
-        const deletedNames = new Set(
-          doc.users.filter((u) => targetUids.has(u.uid)).map((u) => u.username.toLowerCase())
-        );
-        const before = doc.users.length;
-        doc.users = doc.users.filter((u) => !targetUids.has(u.uid));
-        if (doc.users.length !== before) changed = true;
-        for (const [digest, entry] of Object.entries(doc.tokens)) {
-          if (deletedNames.has(entry.user.toLowerCase())) {
-            delete doc.tokens[digest];
-            changed = true;
-          }
-        }
-        return { changed, result: undefined };
-      });
-
       const uidList = Array.from(targetUids);
+      const existingMap = await this.usersByUids(uidList);
+
+      for (const oldUser of existingMap.values()) {
+        await this.dropTokensForUid(oldUser.uid);
+        await this.kv.delete(USER_RECORD_PREFIX + oldUser.uid).catch(() => undefined);
+        await this.syncUserDirectories(oldUser, null).catch(() => undefined);
+        await this.removeSupportThreadIndex(oldUser.uid).catch(() => undefined);
+      }
 
       // Remove public listings from deleted test accounts
       for (let attempt = 0; attempt < 4; attempt += 1) {
@@ -4407,50 +5137,44 @@ export class HouseholdStore {
     }
 
     // action === 'launch' -> authorize or relaunch dev1..dev20
-    await this.purgeLegacyPitchData();
+    await this.ensureShardedAuth();
+    await this.purgeLegacyPitchData(true);
     await this.kv.setEx(LEGACY_PITCH_PURGE_KEY, nowUtcIso(), 86_400 * 365 * 5);
     this.legacyPitchPurged = true;
 
     const specs = buildTestAccountSpecs();
-    const { doc: curDoc } = await this.loadAuth();
-    const conflict = curDoc.users.find(
-      (u) => !isTestAccountUid(u.uid) && isTestAccountUsername(u.username)
+    const conflictUidLookup = await this.kv.getMany(specs.map((s) => unameIdxKey(s.username)));
+    const nonTestIds = Array.from(
+      new Set(conflictUidLookup.filter((id): id is string => Boolean(id && !isTestAccountUid(id))))
     );
-    if (conflict) {
-      throw new ApiError(409, `Username "${conflict.username}" is already in use by a non-test account.`);
+    if (nonTestIds.length > 0) {
+      const nonTestUsers = await this.usersByUids(nonTestIds);
+      for (const u of nonTestUsers.values()) {
+        if (!isTestAccountUid(u.uid) && isTestAccountUsername(u.username)) {
+          throw new ApiError(409, `Username "${u.username}" is already in use by a non-test account.`);
+        }
+      }
     }
 
+    const existingMap = await this.usersByUids(specs.map((s) => s.uid));
     const hashedSpecs = await Promise.all(
-      specs.map(async (spec) => {
-        const salt = crypto.randomBytes(16).toString('hex');
-        const hash = await hashPasswordAsync(TEST_ACCOUNT_DEFAULT_PASSWORD, salt, PBKDF2_ITERATIONS);
-        return { spec, salt, hash };
-      })
+      specs.map(async (spec) => ({
+        spec,
+        hash: await hashPasswordArgon2id(TEST_ACCOUNT_DEFAULT_PASSWORD),
+      }))
     );
 
     const nowSec = Math.floor(Date.now() / 1000);
     const createdIso = todayIso();
 
-    await this.mutateAuth((doc) => {
-      const innerConflict = doc.users.find(
-        (u) => !isTestAccountUid(u.uid) && isTestAccountUsername(u.username)
-      );
-      if (innerConflict) {
-        throw new ApiError(
-          409,
-          `Username "${innerConflict.username}" is already in use by a non-test account.`
-        );
-      }
-
-      for (const { spec, salt, hash } of hashedSpecs) {
-        const existingIdx = doc.users.findIndex((u) => u.uid === spec.uid);
-        if (existingIdx >= 0) {
-          const prev = doc.users[existingIdx];
-          doc.users[existingIdx] = {
+    for (const { spec, hash } of hashedSpecs) {
+      const prev = existingMap.get(spec.uid) || null;
+      const nextUser: StoredUserRecord = prev
+        ? {
             ...prev,
             username: spec.username,
-            salt,
-            iterations: PBKDF2_ITERATIONS,
+            salt: '',
+            iterations: 0,
             hash,
             admin: false,
             role: 'vendor',
@@ -4463,13 +5187,12 @@ export class HouseholdStore {
             pending_email: null,
             auth_provider: 'password',
             has_local_password: true,
-          };
-        } else {
-          doc.users.push({
+          }
+        : {
             uid: spec.uid,
             username: spec.username,
-            salt,
-            iterations: PBKDF2_ITERATIONS,
+            salt: '',
+            iterations: 0,
             hash,
             admin: false,
             role: 'vendor',
@@ -4485,11 +5208,10 @@ export class HouseholdStore {
             previous_usernames: [],
             auth_provider: 'password',
             has_local_password: true,
-          });
-        }
-      }
-      return { changed: true, result: undefined };
-    });
+          };
+      await this.kv.set(USER_RECORD_PREFIX + spec.uid, JSON.stringify(nextUser));
+      await this.syncUserDirectories(prev, nextUser);
+    }
 
     await this.kv.bump(VENDOR_REV_KEY);
     return this.adminGetTestAccounts(user);
@@ -4523,18 +5245,13 @@ export class HouseholdStore {
     const usersRaw = await legacyGet(USERS_KEY);
     const legacyUsersDoc = decodePayload<Partial<AuthDocument>>(usersRaw);
     if (legacyUsersDoc && Array.isArray(legacyUsersDoc.users)) {
-      await this.mutateAuth((authDoc) => {
-        const haveUids = new Set(authDoc.users.map((u) => u.uid));
-        const haveNames = new Set(authDoc.users.map((u) => u.username.toLowerCase()));
-        for (const lu of legacyUsersDoc.users || []) {
-          if (!lu || lu.pending || haveUids.has(lu.uid) || haveNames.has(lu.username.toLowerCase())) {
-            continue;
-          }
-          authDoc.users.push({ ...lu, admin: false });
-          importedUsers += 1;
-        }
-        return { changed: importedUsers > 0, result: undefined };
-      });
+      for (const lu of legacyUsersDoc.users || []) {
+        if (!lu || lu.pending || !lu.uid || !lu.username) continue;
+        if (await this.userByUid(lu.uid)) continue;
+        if (await this.findUserRecord(lu.username)) continue;
+        await this.saveNewUser(this.normalizeUserRecord({ ...lu, admin: false }));
+        importedUsers += 1;
+      }
       for (const lu of legacyUsersDoc.users) {
         if (!lu || lu.pending) continue;
         const dRaw = await legacyGet(DATA_KEY_PREFIX + lu.uid);
@@ -4627,9 +5344,8 @@ export class HouseholdStore {
       throw new ApiError(401, 'Invalid or revoked POS Store Sync API Key');
     }
     const mapping = JSON.parse(mappingRaw) as { uid: string };
-    const { doc: authDoc } = await this.loadAuth();
-    const vendor = authDoc.users.find((u) => u.uid === mapping.uid && !u.pending);
-    if (!vendor) {
+    const vendor = await this.userByUid(mapping.uid);
+    if (!vendor || vendor.pending) {
       throw new ApiError(404, 'Vendor account not found');
     }
 
@@ -4812,30 +5528,77 @@ export class HouseholdStore {
     return MSG_KEY_PREFIX + threadId;
   }
 
+  private async touchSupportThreadIndex(uid: string, stamp: string): Promise<void> {
+    if (!uid || uid === ANNOUNCEMENTS_THREAD_ID || uid.startsWith('peer:')) return;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const raw = await this.kv.get(SUPPORT_ACTIVE_KEY);
+      const map = decodePayload<Record<string, string>>(raw) || {};
+      map[uid] = stamp;
+      const entries = Object.entries(map);
+      let nextMap = map;
+      if (entries.length > 500) {
+        entries.sort((a, b) => b[1].localeCompare(a[1]));
+        nextMap = Object.fromEntries(entries.slice(0, 500));
+      }
+      try {
+        await this.kv.saveIfUnchanged(SUPPORT_ACTIVE_KEY, fingerprint(raw), encodePayload(nextMap, true));
+        return;
+      } catch (err) {
+        if (err instanceof ConflictError && attempt < 3) continue;
+        return;
+      }
+    }
+  }
+
+  private async removeSupportThreadIndex(uid: string): Promise<void> {
+    if (!uid) return;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const raw = await this.kv.get(SUPPORT_ACTIVE_KEY);
+      if (!raw) return;
+      const map = decodePayload<Record<string, string>>(raw) || {};
+      if (!(uid in map)) return;
+      delete map[uid];
+      try {
+        await this.kv.saveIfUnchanged(SUPPORT_ACTIVE_KEY, fingerprint(raw), encodePayload(map, true));
+        return;
+      } catch (err) {
+        if (err instanceof ConflictError && attempt < 2) continue;
+        return;
+      }
+    }
+  }
+
   async searchMessageableUsers(caller: StoredUserRecord, query: string): Promise<SearchableUser[]> {
+    await this.ensureShardedAuth();
     const q = query.trim().toLowerCase();
-    const { doc } = await this.loadAuth();
-    return doc.users
-      .filter((u) => {
-        if (u.pending || u.approved === false || u.uid === caller.uid) return false;
-        if (!u.msg_visible) return false;
-        if (!q) return true;
-        return (
-          u.username.toLowerCase().includes(q) ||
-          (u.vendor_profile?.shop_name || '').toLowerCase().includes(q) ||
-          (u.vendor_profile?.town || '').toLowerCase().includes(q)
-        );
-      })
-      .slice(0, 30)
-      .map((u) => ({
-        uid: u.uid,
-        username: u.username,
-        role: u.role || (u.admin ? 'admin' : 'consumer'),
-        shop_name: u.vendor_profile?.shop_name || undefined,
-        county: u.vendor_profile?.county || undefined,
-        town: u.vendor_profile?.town || undefined,
-        icon: u.vendor_profile?.icon || undefined,
-      }));
+    const shardKeys = Array.from({ length: VISIBLE_SHARD_COUNT }, (_, i) => `${DIR_VISIBLE_SHARD_PREFIX}${i}`);
+    const raws = await this.kv.getMany(shardKeys);
+    const out: SearchableUser[] = [];
+    for (const r of raws) {
+      if (!r) continue;
+      const entries = decodePayload<VisibleUserDirectoryEntry[]>(r) || [];
+      for (const u of entries) {
+        if (u.uid === caller.uid || !u.msg_visible) continue;
+        if (q) {
+          const hit =
+            u.username.toLowerCase().includes(q) ||
+            (u.shop_name || '').toLowerCase().includes(q) ||
+            (u.town || '').toLowerCase().includes(q);
+          if (!hit) continue;
+        }
+        out.push({
+          uid: u.uid,
+          username: u.username,
+          role: u.role,
+          shop_name: u.shop_name,
+          county: u.county,
+          town: u.town,
+          icon: u.icon,
+        });
+        if (out.length >= 30) return out;
+      }
+    }
+    return out;
   }
 
   private async registerPeerThread(uidA: string, uidB: string, peerThreadId: string): Promise<void> {
@@ -4886,9 +5649,8 @@ export class HouseholdStore {
         throw new ApiError(403, 'Not allowed');
       }
       const otherUid = user.uid === u1 ? u2 : u1;
-      const { doc } = await this.loadAuth();
-      const other = doc.users.find((u) => u.uid === otherUid && !u.pending);
-      if (!other) throw new ApiError(404, 'User not found');
+      const other = await this.userByUid(otherUid);
+      if (!other || other.pending) throw new ApiError(404, 'User not found');
 
       const canonicalId = makePeerThreadId(u1, u2);
       // Require recipient to be searchable unless an existing thread already exists
@@ -4908,11 +5670,8 @@ export class HouseholdStore {
     }
 
     if (user.admin) {
-      const { doc } = await this.loadAuth();
-      const target = cleanArg
-        ? doc.users.find((u) => u.uid === cleanArg && !u.admin && !u.pending)
-        : undefined;
-      if (!target) throw new ApiError(404, 'Conversation not found');
+      const target = cleanArg ? await this.userByUid(cleanArg) : null;
+      if (!target || target.admin || target.pending) throw new ApiError(404, 'Conversation not found');
       return {
         kind: 'support',
         threadId: target.uid,
@@ -4996,6 +5755,7 @@ export class HouseholdStore {
       });
       return true;
     });
+    await this.touchSupportThreadIndex(uid, stamp);
   }
 
   async sendMessages(
@@ -5067,6 +5827,10 @@ export class HouseholdStore {
       await this.kv.bump(ANNOUNCE_MARK_KEY);
     }
 
+    if (addedCount > 0 && target.kind === 'support') {
+      await this.touchSupportThreadIndex(target.threadId, nowUtcIso());
+    }
+
     if (target.kind === 'peer' && target.otherUid) {
       await this.registerPeerThread(user.uid, target.otherUid, target.threadId);
     }
@@ -5099,8 +5863,7 @@ export class HouseholdStore {
         return changed;
       }
     );
-    const { doc: authDoc } = await this.loadAuth();
-    const otherUser = target.otherUid ? authDoc.users.find((u) => u.uid === target.otherUid) : undefined;
+    const otherUser = target.otherUid ? await this.userByUid(target.otherUid) : null;
     const otherMeta = otherUser
       ? {
           role: (otherUser.role || (otherUser.admin ? 'admin' : 'consumer')) as 'consumer' | 'vendor' | 'admin',
@@ -5207,8 +5970,7 @@ export class HouseholdStore {
   }
 
   async listChatThreads(user: StoredUserRecord): Promise<ChatThreadSummary[]> {
-    const { doc } = await this.loadAuth();
-    const usersByUid = new Map(doc.users.map((u) => [u.uid, u]));
+    await this.ensureShardedAuth();
     const threads: ChatThreadSummary[] = [];
 
     const toLastSummary = (last: ChatMessage | null): ChatThreadSummary['last'] =>
@@ -5251,13 +6013,24 @@ export class HouseholdStore {
     });
 
     if (user.admin) {
-      const clients = doc.users.filter((u) => !u.admin && !u.pending);
-      if (clients.length) {
-        const raws = await this.kv.getMany(clients.map((u) => this.threadKey(u.uid)));
-        clients.forEach((u, idx) => {
+      const supMapRaw = await this.kv.get(SUPPORT_ACTIVE_KEY);
+      const supMap = decodePayload<Record<string, string>>(supMapRaw) || {};
+      const activeSupportUids = Object.entries(supMap)
+        .sort((a, b) => b[1].localeCompare(a[1]))
+        .slice(0, SUPPORT_THREAD_LIMIT)
+        .map(([uid]) => uid);
+      if (activeSupportUids.length > 0) {
+        const [userMap, raws] = await Promise.all([
+          this.usersByUids(activeSupportUids),
+          this.kv.getMany(activeSupportUids.map((uid) => this.threadKey(uid))),
+        ]);
+        activeSupportUids.forEach((uid, idx) => {
+          const u = userMap.get(uid);
+          if (!u || u.admin || u.pending) return;
           const parsed = decodePayload<{ messages?: ChatMessage[] }>(raws[idx]) || {};
           const msgs = parsed.messages || [];
-          const last = msgs.length ? msgs[msgs.length - 1] : null;
+          if (msgs.length === 0) return;
+          const last = msgs[msgs.length - 1];
           const unread = msgs.filter((m) => this.isIncoming('support', 'admin', m) && !m.read).length;
           threads.push({
             uid: u.uid,
@@ -5294,12 +6067,21 @@ export class HouseholdStore {
     const peerIdsRaw = await this.kv.get(PEER_THREADS_PREFIX + user.uid);
     const peerIds = decodePayload<string[]>(peerIdsRaw) || [];
     if (peerIds.length > 0) {
-      const peerRaws = await this.kv.getMany(peerIds.map((pid) => this.threadKey(pid)));
+      const otherUids = peerIds
+        .map((pid) => {
+          const parts = pid.split(':');
+          return parts.length === 3 ? (parts[1] === user.uid ? parts[2] : parts[1]) : '';
+        })
+        .filter(Boolean);
+      const [otherUsersMap, peerRaws] = await Promise.all([
+        this.usersByUids(otherUids),
+        this.kv.getMany(peerIds.map((pid) => this.threadKey(pid))),
+      ]);
       peerIds.forEach((pid, idx) => {
         const parts = pid.split(':');
         if (parts.length !== 3) return;
         const otherUid = parts[1] === user.uid ? parts[2] : parts[1];
-        const otherUser = usersByUid.get(otherUid);
+        const otherUser = otherUsersMap.get(otherUid);
         const parsed = decodePayload<{ messages?: ChatMessage[] }>(peerRaws[idx]) || {};
         const msgs = parsed.messages || [];
         const last = msgs.length ? msgs[msgs.length - 1] : null;

@@ -120,7 +120,11 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
 
   // Admin state (strict username + email directory ONLY)
   const [accounts, setAccounts] = useState<AdminAccountSummary[]>([]);
+  const [accountsQuery, setAccountsQuery] = useState('');
+  const [accountsTotal, setAccountsTotal] = useState<number | null>(null);
+  const [accountsHasMore, setAccountsHasMore] = useState(false);
   const [loadingAccounts, setLoadingAccounts] = useState(false);
+  const [loadingMoreAccounts, setLoadingMoreAccounts] = useState(false);
   const [policyDraft, setPolicyDraft] = useState<Policies>(policies);
   const [testAccountsStatus, setTestAccountsStatus] = useState<TestAccountsStatusResponse | null>(null);
   const [testAccountsBusy, setTestAccountsBusy] = useState(false);
@@ -178,18 +182,37 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
   }, [open, tab, session.token]);
 
   useEffect(() => {
-    if (open && tab === 'admin' && session.admin) {
+    if (!open || tab !== 'admin' || !session.admin) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
       setLoadingAccounts(true);
       api
-        .adminAccounts(session.token)
-        .then((res) => setAccounts(res.accounts || []))
-        .catch((err) =>
+        .adminAccounts(session.token, { q: accountsQuery.trim() || undefined, limit: 100, offset: 0 })
+        .then((res) => {
+          if (cancelled) return;
+          setAccounts(res.accounts || []);
+          setAccountsTotal(typeof res.total === 'number' ? res.total : (res.accounts || []).length);
+          setAccountsHasMore(Boolean(res.has_more));
+        })
+        .catch((err) => {
+          if (cancelled) return;
           setFeedback({
             type: 'err',
             text: err instanceof Error ? err.message : 'Failed to load accounts',
-          })
-        )
-        .finally(() => setLoadingAccounts(false));
+          });
+        })
+        .finally(() => {
+          if (!cancelled) setLoadingAccounts(false);
+        });
+    }, accountsQuery ? 220 : 0);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [open, tab, session.admin, session.token, accountsQuery]);
+
+  useEffect(() => {
+    if (open && tab === 'admin' && session.admin) {
       api
         .adminTestAccountsStatus(session.token)
         .then((res) => setTestAccountsStatus(res))
@@ -501,9 +524,17 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
     try {
       const res = await api.adminManageTestAccounts(session.token, action);
       setTestAccountsStatus(res);
-      const refreshedAccounts = await api.adminAccounts(session.token).catch(() => null);
+      const refreshedAccounts = await api
+        .adminAccounts(session.token, { q: accountsQuery.trim() || undefined, limit: 100, offset: 0 })
+        .catch(() => null);
       if (refreshedAccounts?.accounts) {
         setAccounts(refreshedAccounts.accounts);
+        setAccountsTotal(
+          typeof refreshedAccounts.total === 'number'
+            ? refreshedAccounts.total
+            : refreshedAccounts.accounts.length
+        );
+        setAccountsHasMore(Boolean(refreshedAccounts.has_more));
       }
       setFeedback({
         type: 'ok',
@@ -1305,18 +1336,32 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
             <div className="space-y-6">
               {/* Strict Privacy Directory: Username + Email ONLY */}
               <div className="border border-slate-200 rounded-xl overflow-hidden">
-                <div className="px-4 py-3 bg-[#F5F7FA] border-b border-slate-200 flex items-center justify-between">
-                  <div>
-                    <h4 className="text-sm font-bold text-slate-900">
-                      Registered Accounts Directory ({accounts.length})
-                    </h4>
-                    <p className="text-[11px] text-slate-500">
-                      Privacy protected: displays username, email &amp; verification status only.
-                    </p>
+                <div className="px-4 py-3 bg-[#F5F7FA] border-b border-slate-200 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-sm font-bold text-slate-900">
+                        Registered Accounts Directory ({accountsTotal ?? accounts.length})
+                      </h4>
+                      <p className="text-[11px] text-slate-500">
+                        Privacy protected: displays username, email &amp; verification status only.
+                      </p>
+                    </div>
+                    {loadingAccounts && <span className="text-xs text-slate-500">Loading...</span>}
                   </div>
-                  {loadingAccounts && <span className="text-xs text-slate-500">Loading...</span>}
+                  <input
+                    type="search"
+                    value={accountsQuery}
+                    onChange={(e) => setAccountsQuery(e.target.value)}
+                    placeholder="Search registered accounts by username or email..."
+                    className="w-full min-h-[36px] rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs focus:outline-none focus:border-[#1F5FCF]"
+                  />
                 </div>
                 <div className="divide-y divide-slate-100 max-h-64 overflow-y-auto">
+                  {accounts.length === 0 && !loadingAccounts && (
+                    <div className="px-4 py-6 text-center text-xs text-slate-500">
+                      No matching registered accounts.
+                    </div>
+                  )}
                   {accounts.map((acc) => (
                     <div
                       key={acc.uid}
@@ -1348,6 +1393,43 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                       </span>
                     </div>
                   ))}
+                  {accountsHasMore && (
+                    <div className="px-4 py-2.5 bg-slate-50 flex items-center justify-center">
+                      <button
+                        type="button"
+                        disabled={loadingMoreAccounts}
+                        onClick={async () => {
+                          setLoadingMoreAccounts(true);
+                          try {
+                            const next = await api.adminAccounts(session.token, {
+                              q: accountsQuery.trim() || undefined,
+                              limit: 100,
+                              offset: accounts.length,
+                            });
+                            setAccounts((prev) => [...prev, ...(next.accounts || [])]);
+                            setAccountsTotal(
+                              typeof next.total === 'number'
+                                ? next.total
+                                : accounts.length + (next.accounts || []).length
+                            );
+                            setAccountsHasMore(Boolean(next.has_more));
+                          } catch (err) {
+                            setFeedback({
+                              type: 'err',
+                              text: err instanceof Error ? err.message : 'Failed to load more accounts',
+                            });
+                          } finally {
+                            setLoadingMoreAccounts(false);
+                          }
+                        }}
+                        className="px-3.5 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                      >
+                        {loadingMoreAccounts
+                          ? 'Loading more...'
+                          : `Load more (${accounts.length} of ${accountsTotal ?? '?'})`}
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
 

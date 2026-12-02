@@ -7,6 +7,9 @@ import { estimateKenyaCorridorFare, searchKenyaRoutes } from './src/shared/kenya
 import { LISTS, SEP, stripStaticProducts } from './src/shared/syncCore.ts';
 import type { SyncChange, TransportMode } from './src/shared/types.ts';
 import {
+  Argon2BusyError,
+} from './src/shared/passwordHash.ts';
+import {
   ApiError,
   decodePayload,
   encodePayload,
@@ -239,6 +242,11 @@ function wrap(
         if (err.code) payload.code = err.code;
         if (err.retry_after) payload.retry_after = err.retry_after;
         res.status(err.status).json(payload);
+        return;
+      }
+      if (err instanceof Argon2BusyError) {
+        res.setHeader('Retry-After', String(err.retryAfter));
+        res.status(err.status).json({ error: err.message, retry_after: err.retryAfter });
         return;
       }
       if (err instanceof StorageError) {
@@ -1310,8 +1318,14 @@ app.post(
 app.post(
   '/api/admin/accounts',
   wrap(async (req, res) => {
-    const { store, user } = await requireSession(req);
-    res.json({ accounts: await store.adminAccounts(user) });
+    const { store, user, body } = await requireSession(req);
+    const qRaw = body.q ?? req.query.q;
+    const limitRaw = body.limit ?? req.query.limit;
+    const offsetRaw = body.offset ?? req.query.offset;
+    const q = typeof qRaw === 'string' ? qRaw : undefined;
+    const limit = typeof limitRaw === 'number' ? limitRaw : typeof limitRaw === 'string' ? Number.parseInt(limitRaw, 10) : undefined;
+    const offset = typeof offsetRaw === 'number' ? offsetRaw : typeof offsetRaw === 'string' ? Number.parseInt(offsetRaw, 10) : undefined;
+    res.json(await store.adminAccounts(user, { q, limit, offset }));
   })
 );
 

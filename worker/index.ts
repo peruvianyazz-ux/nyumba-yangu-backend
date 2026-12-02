@@ -1,4 +1,10 @@
 import { deflate, inflate } from 'pako';
+import {
+  Argon2BusyError,
+  dummyPasswordCheck,
+  hashPasswordArgon2id,
+  verifyPasswordHash,
+} from '../src/shared/passwordHash.ts';
 import { buildCanonicalProductKey } from '../src/shared/canonicalProduct.ts';
 import {
   buildSpecsFromCustomFields,
@@ -828,7 +834,13 @@ async function createSession(req: Request, db: D1Database, uid: string): Promise
   const digest = await sha256Hex(token);
   const nowSec = Math.floor(Date.now() / 1000);
   const stamp = nowUtcIso();
-  await db.prepare('DELETE FROM sessions WHERE expires <= ?').bind(nowSec).run();
+  await db.prepare('DELETE FROM sessions WHERE uid = ? AND expires <= ?').bind(uid, nowSec).run();
+  if (Math.random() < 0.05) {
+    await db
+      .prepare('DELETE FROM sessions WHERE digest IN (SELECT digest FROM sessions WHERE expires <= ? LIMIT 200)')
+      .bind(nowSec)
+      .run();
+  }
   await db
     .prepare(
       'INSERT INTO sessions (digest, id, uid, expires, device_label, created, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?)'
@@ -876,18 +888,36 @@ async function verifyCredentials(
     .bind(username.trim())
     .first<DbUserRow>();
   if (!user) {
-    await hashPasswordWeb(password || '', '00'.repeat(16), PBKDF2_ITERATIONS);
+    await dummyPasswordCheck();
     return null;
   }
   if (user.approved === 0) {
     throw new EdgeApiError(401, 'Your account is awaiting admin approval.');
   }
-  const candidate = await hashPasswordWeb(password || '', user.salt, user.iterations || PBKDF2_ITERATIONS);
-  if (!constantTimeEqualHex(candidate, user.hash)) {
+  const { ok, needsUpgrade } = await verifyPasswordHash(
+    password || '',
+    { hash: user.hash, salt: user.salt, iterations: user.iterations },
+    hashPasswordWeb
+  );
+  if (!ok) {
     return null;
   }
   if (user.pending && !allowPending) {
     throw new EdgeApiError(403, 'Verify your email to finish creating your account.', 'unverified');
+  }
+  if (needsUpgrade) {
+    try {
+      const upgraded = await hashPasswordArgon2id(password || '');
+      await db
+        .prepare("UPDATE users SET hash = ?, salt = '', iterations = 0 WHERE uid = ?")
+        .bind(upgraded, user.uid)
+        .run();
+      user.hash = upgraded;
+      user.salt = '';
+      user.iterations = 0;
+    } catch {
+      // Non-fatal: login still succeeds and retries upgrade next sign-in
+    }
   }
   return user;
 }
@@ -1204,103 +1234,122 @@ function withCors(req: Request, res: Response): Response {
 }
 
 let extendedTablesEnsured = false;
+let extendedTablesPromise: Promise<void> | null = null;
 async function ensureExtendedTables(db: D1Database): Promise<void> {
   if (extendedTablesEnsured) return;
-  await db
-    .prepare(
-      'CREATE TABLE IF NOT EXISTS encrypted_vaults (user_id TEXT PRIMARY KEY, vault_salt TEXT NOT NULL, wrapped_dek_pw TEXT NOT NULL, wrapped_dek_recovery TEXT NOT NULL, vault_ciphertext TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1, updated_at INTEGER NOT NULL)'
-    )
-    .run();
-  await db
-    .prepare(
-      'CREATE TABLE IF NOT EXISTS encrypted_files (file_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, r2_key TEXT NOT NULL, size_bytes INTEGER NOT NULL, mime_type TEXT NOT NULL, created_at INTEGER NOT NULL)'
-    )
-    .run();
-  await db
-    .prepare(
-      'CREATE TABLE IF NOT EXISTS shop_staff (id TEXT PRIMARY KEY, shop_uid TEXT NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL DEFAULT \'cashier\', pin_salt TEXT NOT NULL, pin_hash TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, created TEXT NOT NULL)'
-    )
-    .run();
-  await db
-    .prepare(
-      'CREATE TABLE IF NOT EXISTS ads (id TEXT PRIMARY KEY, owner_uid TEXT NOT NULL, owner_username TEXT, shop_name TEXT NOT NULL, county TEXT, town TEXT, exact_location TEXT, contact_info TEXT, title TEXT NOT NULL, description TEXT NOT NULL, offer_policy TEXT, payment_method TEXT, link_url TEXT, image_url TEXT, status TEXT NOT NULL DEFAULT \'unpaid\', active INTEGER NOT NULL DEFAULT 0, amount_kes INTEGER NOT NULL DEFAULT 100, mpesa_receipt TEXT, updated TEXT NOT NULL)'
-    )
-    .run();
-  await db
-    .prepare(
-      'CREATE TABLE IF NOT EXISTS mpesa_payments (checkout_request_id TEXT PRIMARY KEY, merchant_request_id TEXT, ad_id TEXT NOT NULL, owner_uid TEXT NOT NULL, phone TEXT NOT NULL, amount INTEGER NOT NULL, status TEXT NOT NULL DEFAULT \'pending\', mpesa_receipt TEXT, result_code INTEGER, result_desc TEXT, created TEXT NOT NULL, updated TEXT NOT NULL)'
-    )
-    .run();
-  await db
-    .prepare(
-      'CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, owner_uid TEXT NOT NULL, owner_username TEXT NOT NULL, title TEXT NOT NULL, category TEXT NOT NULL, county TEXT NOT NULL, venue TEXT NOT NULL, event_date TEXT NOT NULL, event_time TEXT NOT NULL DEFAULT \'10:00\', entry_fee_kes INTEGER NOT NULL DEFAULT 0, description TEXT NOT NULL DEFAULT \'\', organizer_name TEXT NOT NULL, is_featured INTEGER NOT NULL DEFAULT 0, mpesa_receipt TEXT, created TEXT NOT NULL, updated TEXT NOT NULL, expires_at TEXT)'
-    )
-    .run();
-  await db
-    .prepare(
-      'CREATE TABLE IF NOT EXISTS canonical_catalog (id TEXT PRIMARY KEY, name TEXT NOT NULL, canonical_key TEXT NOT NULL, department TEXT NOT NULL, category TEXT NOT NULL, brand TEXT, unit TEXT NOT NULL DEFAULT \'unit(s)\', specs TEXT, ref_price REAL NOT NULL DEFAULT 0, barcode TEXT, store_hint TEXT, county TEXT, search_text TEXT DEFAULT \'\')'
-    )
-    .run();
-  await db
-    .prepare(
-      'CREATE TABLE IF NOT EXISTS transport_routes (id TEXT PRIMARY KEY, origin_county TEXT NOT NULL, origin_town TEXT NOT NULL, destination_county TEXT NOT NULL, destination_town TEXT NOT NULL, mode TEXT NOT NULL, operator_hint TEXT, distance_km REAL NOT NULL DEFAULT 0, est_duration_min INTEGER NOT NULL DEFAULT 0, fare_min_kes REAL NOT NULL DEFAULT 0, fare_max_kes REAL NOT NULL DEFAULT 0, fare_typical_kes REAL NOT NULL DEFAULT 0, notes TEXT)'
-    )
-    .run();
-  const alterColumns = [
-    'ALTER TABLE users ADD COLUMN firebase_uid TEXT',
-    'ALTER TABLE users ADD COLUMN phone_number TEXT',
-    "ALTER TABLE users ADD COLUMN auth_provider TEXT NOT NULL DEFAULT 'password'",
-    'ALTER TABLE users ADD COLUMN has_local_password INTEGER NOT NULL DEFAULT 1',
-    'ALTER TABLE events ADD COLUMN event_type TEXT',
-    'ALTER TABLE events ADD COLUMN dress_code TEXT',
-    'ALTER TABLE events ADD COLUMN total_seats INTEGER NOT NULL DEFAULT 0',
-    'ALTER TABLE events ADD COLUMN tickets_sold INTEGER NOT NULL DEFAULT 0',
-    'ALTER TABLE events ADD COLUMN setup_cost_kes INTEGER NOT NULL DEFAULT 0',
-    'ALTER TABLE events ADD COLUMN linked_sku_id TEXT',
-    'ALTER TABLE vendor_listings ADD COLUMN barcode TEXT',
-    'ALTER TABLE vendor_listings ADD COLUMN canonical_key TEXT',
-    'ALTER TABLE vendor_listings ADD COLUMN specs TEXT',
-    'ALTER TABLE vendor_listings ADD COLUMN vendor_icon TEXT',
-    'ALTER TABLE vendor_listings ADD COLUMN initial_stock REAL',
-    'ALTER TABLE vendor_listings ADD COLUMN stock_display_mode TEXT',
-    'ALTER TABLE vendor_listings ADD COLUMN business_type TEXT',
-    'ALTER TABLE vendor_listings ADD COLUMN item_mode TEXT',
-    'ALTER TABLE vendor_listings ADD COLUMN custom_fields TEXT',
-    'ALTER TABLE vendor_listings ADD COLUMN image_url TEXT',
-  ];
-  for (const sql of alterColumns) {
+  if (extendedTablesPromise) return extendedTablesPromise;
+  extendedTablesPromise = (async () => {
     try {
-      await db.prepare(sql).run();
-    } catch {
-      // column already exists
+      await db
+        .prepare(
+          'CREATE TABLE IF NOT EXISTS encrypted_vaults (user_id TEXT PRIMARY KEY, vault_salt TEXT NOT NULL, wrapped_dek_pw TEXT NOT NULL, wrapped_dek_recovery TEXT NOT NULL, vault_ciphertext TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1, updated_at INTEGER NOT NULL)'
+        )
+        .run();
+      await db
+        .prepare(
+          'CREATE TABLE IF NOT EXISTS encrypted_files (file_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, r2_key TEXT NOT NULL, size_bytes INTEGER NOT NULL, mime_type TEXT NOT NULL, created_at INTEGER NOT NULL)'
+        )
+        .run();
+      await db
+        .prepare(
+          'CREATE TABLE IF NOT EXISTS shop_staff (id TEXT PRIMARY KEY, shop_uid TEXT NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL DEFAULT \'cashier\', pin_salt TEXT NOT NULL, pin_hash TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, created TEXT NOT NULL)'
+        )
+        .run();
+      await db
+        .prepare(
+          'CREATE TABLE IF NOT EXISTS ads (id TEXT PRIMARY KEY, owner_uid TEXT NOT NULL, owner_username TEXT, shop_name TEXT NOT NULL, county TEXT, town TEXT, exact_location TEXT, contact_info TEXT, title TEXT NOT NULL, description TEXT NOT NULL, offer_policy TEXT, payment_method TEXT, link_url TEXT, image_url TEXT, status TEXT NOT NULL DEFAULT \'unpaid\', active INTEGER NOT NULL DEFAULT 0, amount_kes INTEGER NOT NULL DEFAULT 100, mpesa_receipt TEXT, updated TEXT NOT NULL)'
+        )
+        .run();
+      await db
+        .prepare(
+          'CREATE TABLE IF NOT EXISTS mpesa_payments (checkout_request_id TEXT PRIMARY KEY, merchant_request_id TEXT, ad_id TEXT NOT NULL, owner_uid TEXT NOT NULL, phone TEXT NOT NULL, amount INTEGER NOT NULL, status TEXT NOT NULL DEFAULT \'pending\', mpesa_receipt TEXT, result_code INTEGER, result_desc TEXT, created TEXT NOT NULL, updated TEXT NOT NULL)'
+        )
+        .run();
+      await db
+        .prepare(
+          'CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, owner_uid TEXT NOT NULL, owner_username TEXT NOT NULL, title TEXT NOT NULL, category TEXT NOT NULL, county TEXT NOT NULL, venue TEXT NOT NULL, event_date TEXT NOT NULL, event_time TEXT NOT NULL DEFAULT \'10:00\', entry_fee_kes INTEGER NOT NULL DEFAULT 0, description TEXT NOT NULL DEFAULT \'\', organizer_name TEXT NOT NULL, is_featured INTEGER NOT NULL DEFAULT 0, mpesa_receipt TEXT, created TEXT NOT NULL, updated TEXT NOT NULL, expires_at TEXT)'
+        )
+        .run();
+      await db
+        .prepare(
+          'CREATE TABLE IF NOT EXISTS canonical_catalog (id TEXT PRIMARY KEY, name TEXT NOT NULL, canonical_key TEXT NOT NULL, department TEXT NOT NULL, category TEXT NOT NULL, brand TEXT, unit TEXT NOT NULL DEFAULT \'unit(s)\', specs TEXT, ref_price REAL NOT NULL DEFAULT 0, barcode TEXT, store_hint TEXT, county TEXT, search_text TEXT DEFAULT \'\')'
+        )
+        .run();
+      await db
+        .prepare(
+          'CREATE TABLE IF NOT EXISTS transport_routes (id TEXT PRIMARY KEY, origin_county TEXT NOT NULL, origin_town TEXT NOT NULL, destination_county TEXT NOT NULL, destination_town TEXT NOT NULL, mode TEXT NOT NULL, operator_hint TEXT, distance_km REAL NOT NULL DEFAULT 0, est_duration_min INTEGER NOT NULL DEFAULT 0, fare_min_kes REAL NOT NULL DEFAULT 0, fare_max_kes REAL NOT NULL DEFAULT 0, fare_typical_kes REAL NOT NULL DEFAULT 0, notes TEXT)'
+        )
+        .run();
+      const alterColumns = [
+        'ALTER TABLE users ADD COLUMN firebase_uid TEXT',
+        'ALTER TABLE users ADD COLUMN phone_number TEXT',
+        "ALTER TABLE users ADD COLUMN auth_provider TEXT NOT NULL DEFAULT 'password'",
+        'ALTER TABLE users ADD COLUMN has_local_password INTEGER NOT NULL DEFAULT 1',
+        'ALTER TABLE events ADD COLUMN event_type TEXT',
+        'ALTER TABLE events ADD COLUMN dress_code TEXT',
+        'ALTER TABLE events ADD COLUMN total_seats INTEGER NOT NULL DEFAULT 0',
+        'ALTER TABLE events ADD COLUMN tickets_sold INTEGER NOT NULL DEFAULT 0',
+        'ALTER TABLE events ADD COLUMN setup_cost_kes INTEGER NOT NULL DEFAULT 0',
+        'ALTER TABLE events ADD COLUMN linked_sku_id TEXT',
+        'ALTER TABLE vendor_listings ADD COLUMN barcode TEXT',
+        'ALTER TABLE vendor_listings ADD COLUMN canonical_key TEXT',
+        'ALTER TABLE vendor_listings ADD COLUMN specs TEXT',
+        'ALTER TABLE vendor_listings ADD COLUMN vendor_icon TEXT',
+        'ALTER TABLE vendor_listings ADD COLUMN initial_stock REAL',
+        'ALTER TABLE vendor_listings ADD COLUMN stock_display_mode TEXT',
+        'ALTER TABLE vendor_listings ADD COLUMN business_type TEXT',
+        'ALTER TABLE vendor_listings ADD COLUMN item_mode TEXT',
+        'ALTER TABLE vendor_listings ADD COLUMN custom_fields TEXT',
+        'ALTER TABLE vendor_listings ADD COLUMN image_url TEXT',
+      ];
+      for (const sql of alterColumns) {
+        try {
+          await db.prepare(sql).run();
+        } catch {
+          // column already exists
+        }
+      }
+      const indexDdls = [
+        'CREATE INDEX IF NOT EXISTS idx_users_firebase_uid ON users (firebase_uid)',
+        'CREATE INDEX IF NOT EXISTS idx_users_phone ON users (phone_number)',
+        'CREATE INDEX IF NOT EXISTS idx_users_pending_admin ON users (pending, admin, approved)',
+        'CREATE INDEX IF NOT EXISTS idx_users_email_verified ON users (email, email_verified)',
+        'CREATE INDEX IF NOT EXISTS idx_users_msg_visible ON users (pending, approved, msg_visible, username)',
+        'CREATE INDEX IF NOT EXISTS idx_sessions_uid ON sessions (uid, expires)',
+        'CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions (expires)',
+        'CREATE INDEX IF NOT EXISTS idx_chat_threads_kind_updated ON chat_threads (kind, updated DESC)',
+        'CREATE INDEX IF NOT EXISTS idx_events_date_feat ON events (event_date, is_featured DESC)',
+        'CREATE INDEX IF NOT EXISTS idx_market_prices_date ON market_prices (date DESC)',
+        'CREATE INDEX IF NOT EXISTS idx_vendor_listings_btype ON vendor_listings (business_type, price ASC)',
+        'CREATE INDEX IF NOT EXISTS idx_encrypted_files_user ON encrypted_files (user_id, created_at DESC)',
+        'CREATE INDEX IF NOT EXISTS idx_vendor_listings_canonical_price ON vendor_listings (canonical_key, price ASC)',
+        'CREATE INDEX IF NOT EXISTS idx_vendor_listings_cat_loc_price ON vendor_listings (category, county, town, price ASC)',
+        'CREATE INDEX IF NOT EXISTS idx_vendor_listings_vendor ON vendor_listings (vendor_uid)',
+        'CREATE INDEX IF NOT EXISTS idx_canonical_catalog_key ON canonical_catalog (canonical_key)',
+        'CREATE INDEX IF NOT EXISTS idx_canonical_catalog_dept_price ON canonical_catalog (department, ref_price ASC)',
+        'CREATE INDEX IF NOT EXISTS idx_canonical_catalog_barcode ON canonical_catalog (barcode)',
+        'CREATE INDEX IF NOT EXISTS idx_transport_routes_corridor ON transport_routes (origin_county, origin_town, destination_county, destination_town)',
+        'CREATE INDEX IF NOT EXISTS idx_transport_routes_dest ON transport_routes (destination_county, destination_town, mode)',
+      ];
+      for (const sql of indexDdls) {
+        try {
+          await db.prepare(sql).run();
+        } catch {
+          // index already exists
+        }
+      }
+      const purgedFlag = await kvGet(db, 'migration:purge_legacy_pitch_v1');
+      if (purgedFlag !== '1') {
+        await purgeLegacyPitchDataEdge(db, false);
+        await kvSet(db, 'migration:purge_legacy_pitch_v1', '1', null);
+      }
+      extendedTablesEnsured = true;
+    } catch (err) {
+      extendedTablesPromise = null;
+      throw err;
     }
-  }
-  const indexDdls = [
-    'CREATE INDEX IF NOT EXISTS idx_users_firebase_uid ON users (firebase_uid)',
-    'CREATE INDEX IF NOT EXISTS idx_users_phone ON users (phone_number)',
-    'CREATE INDEX IF NOT EXISTS idx_encrypted_files_user ON encrypted_files (user_id, created_at DESC)',
-    'CREATE INDEX IF NOT EXISTS idx_vendor_listings_canonical_price ON vendor_listings (canonical_key, price ASC)',
-    'CREATE INDEX IF NOT EXISTS idx_vendor_listings_cat_loc_price ON vendor_listings (category, county, town, price ASC)',
-    'CREATE INDEX IF NOT EXISTS idx_vendor_listings_vendor ON vendor_listings (vendor_uid)',
-    'CREATE INDEX IF NOT EXISTS idx_canonical_catalog_key ON canonical_catalog (canonical_key)',
-    'CREATE INDEX IF NOT EXISTS idx_canonical_catalog_dept_price ON canonical_catalog (department, ref_price ASC)',
-    'CREATE INDEX IF NOT EXISTS idx_canonical_catalog_barcode ON canonical_catalog (barcode)',
-    'CREATE INDEX IF NOT EXISTS idx_transport_routes_corridor ON transport_routes (origin_county, origin_town, destination_county, destination_town)',
-    'CREATE INDEX IF NOT EXISTS idx_transport_routes_dest ON transport_routes (destination_county, destination_town, mode)',
-  ];
-  for (const sql of indexDdls) {
-    try {
-      await db.prepare(sql).run();
-    } catch {
-      // index already exists
-    }
-  }
-  const purgedFlag = await kvGet(db, 'migration:purge_legacy_pitch_v1');
-  if (purgedFlag !== '1') {
-    await purgeLegacyPitchDataEdge(db);
-    await kvSet(db, 'migration:purge_legacy_pitch_v1', '1', null);
-  }
-  extendedTablesEnsured = true;
+  })();
+  return extendedTablesPromise;
 }
 
 async function hasActiveVerifiedAdminEdge(db: D1Database): Promise<boolean> {
@@ -1322,7 +1371,7 @@ async function pruneExpiredPendingUsersEdge(db: D1Database, nowSec: number): Pro
     .run();
 }
 
-async function purgeLegacyPitchDataEdge(db: D1Database): Promise<number> {
+async function purgeLegacyPitchDataEdge(db: D1Database, forceUserScan = false): Promise<number> {
   let removed = 0;
   for (const sql of [
     "DELETE FROM market_prices WHERE id LIKE 'pitch_%'",
@@ -1339,69 +1388,97 @@ async function purgeLegacyPitchDataEdge(db: D1Database): Promise<number> {
       // table may not have rows
     }
   }
-  try {
-    const hRows = await db.prepare('SELECT uid, payload, rev FROM household_ledgers').all<{ uid: string; payload: string; rev: number }>();
-    const stamp = nowUtcIso();
-    for (const row of hRows.results) {
-      const h = withStaticProducts(decodeZ<Partial<HouseholdData>>(row.payload));
-      const nextPurchases = h.purchases.filter((p) => !isPitchRecordId(p.id));
-      const nextSubs = (h.subscriptions || []).filter((s) => !isPitchRecordId(s.id));
-      const nextPlans = (h.plans || []).filter((pl) => !isPitchRecordId(pl.id));
-      const nextItems = h.shopping_items.filter((i) => !isPitchRecordId(i.id));
-      const nextTrips = h.trips.filter((t) => !isPitchRecordId(t.id));
-      const diff =
-        (h.purchases.length - nextPurchases.length) +
-        ((h.subscriptions || []).length - nextSubs.length) +
-        ((h.plans || []).length - nextPlans.length) +
-        (h.shopping_items.length - nextItems.length) +
-        (h.trips.length - nextTrips.length);
-      if (diff > 0) {
-        removed += diff;
-        const cleaned: HouseholdData = {
-          ...h,
-          purchases: nextPurchases,
-          subscriptions: nextSubs,
-          plans: nextPlans,
-          shopping_items: nextItems,
-          trips: nextTrips,
-        };
-        await db
-          .prepare('INSERT OR REPLACE INTO household_ledgers (uid, payload, rev, updated) VALUES (?, ?, ?, ?)')
-          .bind(row.uid, encodeZ(stripStaticProducts(cleaned)), (row.rev || 0) + 1, stamp)
-          .run();
+  const shouldScanLedgers =
+    forceUserScan ||
+    Number((await db.prepare('SELECT COUNT(*) AS cnt FROM household_ledgers').first<{ cnt: number }>())?.cnt || 0) <= 500;
+  if (shouldScanLedgers) {
+    try {
+      const stamp = nowUtcIso();
+      let offset = 0;
+      while (true) {
+        const hRows = await db
+          .prepare('SELECT uid, payload, rev FROM household_ledgers ORDER BY uid ASC LIMIT 200 OFFSET ?')
+          .bind(offset)
+          .all<{ uid: string; payload: string; rev: number }>();
+        if (hRows.results.length === 0) break;
+        for (const row of hRows.results) {
+          const h = withStaticProducts(decodeZ<Partial<HouseholdData>>(row.payload));
+          const nextPurchases = h.purchases.filter((p) => !isPitchRecordId(p.id));
+          const nextSubs = (h.subscriptions || []).filter((s) => !isPitchRecordId(s.id));
+          const nextPlans = (h.plans || []).filter((pl) => !isPitchRecordId(pl.id));
+          const nextItems = h.shopping_items.filter((i) => !isPitchRecordId(i.id));
+          const nextTrips = h.trips.filter((t) => !isPitchRecordId(t.id));
+          const diff =
+            (h.purchases.length - nextPurchases.length) +
+            ((h.subscriptions || []).length - nextSubs.length) +
+            ((h.plans || []).length - nextPlans.length) +
+            (h.shopping_items.length - nextItems.length) +
+            (h.trips.length - nextTrips.length);
+          if (diff > 0) {
+            removed += diff;
+            const cleaned: HouseholdData = {
+              ...h,
+              purchases: nextPurchases,
+              subscriptions: nextSubs,
+              plans: nextPlans,
+              shopping_items: nextItems,
+              trips: nextTrips,
+            };
+            await db
+              .prepare('INSERT OR REPLACE INTO household_ledgers (uid, payload, rev, updated) VALUES (?, ?, ?, ?)')
+              .bind(row.uid, encodeZ(stripStaticProducts(cleaned)), (row.rev || 0) + 1, stamp)
+              .run();
+          }
+        }
+        if (hRows.results.length < 200) break;
+        offset += 200;
       }
+    } catch {
+      // ignore ledger parse issues
     }
-  } catch {
-    // ignore ledger parse issues
   }
-  try {
-    const vRows = await db.prepare('SELECT uid, payload FROM vendor_states').all<{ uid: string; payload: string }>();
-    for (const row of vRows.results) {
-      const vState = await loadVendorState(db, row.uid);
-      const nextSkus = vState.skus.filter((s) => !isPitchRecordId(s.id));
-      const nextRestocks = vState.restocks.filter((r) => !isPitchRecordId(r.id));
-      const nextSales = vState.sales.filter((s) => !isPitchRecordId(s.id));
-      const nextDispatches = (vState.dispatches || []).filter((d) => !isPitchRecordId(d.id));
-      const diff =
-        (vState.skus.length - nextSkus.length) +
-        (vState.restocks.length - nextRestocks.length) +
-        (vState.sales.length - nextSales.length) +
-        ((vState.dispatches || []).length - nextDispatches.length);
-      if (diff > 0) {
-        removed += diff;
-        await saveVendorState(db, row.uid, {
-          ...vState,
-          skus: nextSkus,
-          restocks: nextRestocks,
-          sales: nextSales,
-          dispatches: nextDispatches,
-        });
-        const owner = await db.prepare('SELECT * FROM users WHERE uid = ?').bind(row.uid).first<DbUserRow>();
-        if (owner) await rebuildVendorListings(db, owner, nextSkus);
+  const shouldScanVendors =
+    forceUserScan ||
+    Number((await db.prepare('SELECT COUNT(*) AS cnt FROM vendor_states').first<{ cnt: number }>())?.cnt || 0) <= 500;
+  if (shouldScanVendors) {
+    try {
+      let offset = 0;
+      while (true) {
+        const vRows = await db
+          .prepare('SELECT uid, payload FROM vendor_states ORDER BY uid ASC LIMIT 200 OFFSET ?')
+          .bind(offset)
+          .all<{ uid: string; payload: string }>();
+        if (vRows.results.length === 0) break;
+        for (const row of vRows.results) {
+          const vState = await loadVendorState(db, row.uid);
+          const nextSkus = vState.skus.filter((s) => !isPitchRecordId(s.id));
+          const nextRestocks = vState.restocks.filter((r) => !isPitchRecordId(r.id));
+          const nextSales = vState.sales.filter((s) => !isPitchRecordId(s.id));
+          const nextDispatches = (vState.dispatches || []).filter((d) => !isPitchRecordId(d.id));
+          const diff =
+            (vState.skus.length - nextSkus.length) +
+            (vState.restocks.length - nextRestocks.length) +
+            (vState.sales.length - nextSales.length) +
+            ((vState.dispatches || []).length - nextDispatches.length);
+          if (diff > 0) {
+            removed += diff;
+            await saveVendorState(db, row.uid, {
+              ...vState,
+              skus: nextSkus,
+              restocks: nextRestocks,
+              sales: nextSales,
+              dispatches: nextDispatches,
+            });
+            const owner = await db.prepare('SELECT * FROM users WHERE uid = ?').bind(row.uid).first<DbUserRow>();
+            if (owner) await rebuildVendorListings(db, owner, nextSkus);
+          }
+        }
+        if (vRows.results.length < 200) break;
+        offset += 200;
       }
+    } catch {
+      // ignore vendor state parse issues
     }
-  } catch {
-    // ignore vendor state parse issues
   }
   await kvBump(db, 'market:rev');
   await kvBump(db, 'vendor:rev');
@@ -2005,7 +2082,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           .first<DbUserRow>();
         if (!existing && cleanEmail && claims.email_verified) {
           existing = await env.DB.prepare(
-            'SELECT * FROM users WHERE LOWER(email) = ? AND email_verified = 1 LIMIT 1'
+            'SELECT * FROM users WHERE email = ? AND email_verified = 1 LIMIT 1'
           )
             .bind(cleanEmail)
             .first<DbUserRow>();
@@ -2079,7 +2156,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
         let candidate = baseName;
         for (let attempt = 0; attempt < 10; attempt += 1) {
-          const taken = await env.DB.prepare('SELECT uid FROM users WHERE LOWER(username) = LOWER(?)')
+          const taken = await env.DB.prepare('SELECT uid FROM users WHERE username = ? LIMIT 1')
             .bind(candidate)
             .first();
           if (!taken && USERNAME_RE.test(candidate)) break;
@@ -2093,9 +2170,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         await pruneExpiredPendingUsersEdge(env.DB, nowSec);
         const isFirst = !(await hasActiveVerifiedAdminEdge(env.DB));
         const uid = randomHex(10);
-        const salt = randomHex(16);
         const dummyPass = randomHex(32);
-        const hash = await hashPasswordWeb(dummyPass, salt, PBKDF2_ITERATIONS);
+        const hash = await hashPasswordArgon2id(dummyPass);
         const emailVerifiedInt = Boolean(cleanEmail && claims.email_verified) || claims.provider === 'phone' ? 1 : 0;
 
         await env.DB.prepare(
@@ -2104,8 +2180,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           .bind(
             uid,
             candidate,
-            salt,
-            PBKDF2_ITERATIONS,
+            '',
+            0,
             hash,
             isFirst ? 1 : 0,
             isFirst ? 'admin' : requestedRole,
@@ -2190,8 +2266,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
         const isFirst = !(await hasActiveVerifiedAdminEdge(env.DB));
         const uid = randomHex(10);
-        const salt = randomHex(16);
-        const hash = await hashPasswordWeb(password, salt, PBKDF2_ITERATIONS);
+        const hash = await hashPasswordArgon2id(password);
 
         await env.DB.prepare(
           'INSERT INTO users (uid, username, salt, iterations, hash, admin, role, msg_visible, vendor_profile, approved, email, email_verified, pending, pending_email, created, created_ts, previous_usernames) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NULL, 0, 1, ?, ?, ?, ?)'
@@ -2199,8 +2274,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           .bind(
             uid,
             username,
-            salt,
-            PBKDF2_ITERATIONS,
+            '',
+            0,
             hash,
             isFirst ? 1 : 0,
             isFirst ? 'admin' : role,
@@ -2420,12 +2495,11 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             .bind(nextWrappedPw, Math.floor(Date.now() / 1000), user.uid)
             .run();
         }
-        const salt = randomHex(16);
-        const hash = await hashPasswordWeb(newPassword, salt, PBKDF2_ITERATIONS);
+        const hash = await hashPasswordArgon2id(newPassword);
         await env.DB.prepare(
-          'UPDATE users SET salt = ?, iterations = ?, hash = ?, has_local_password = 1 WHERE uid = ?'
+          "UPDATE users SET salt = '', iterations = 0, hash = ?, has_local_password = 1 WHERE uid = ?"
         )
-          .bind(salt, PBKDF2_ITERATIONS, hash, user.uid)
+          .bind(hash, user.uid)
           .run();
         await env.DB.prepare('DELETE FROM sessions WHERE uid = ?').bind(user.uid).run();
         return json({ ok: true, username: user.username });
@@ -2454,12 +2528,11 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             .bind(nextWrappedPw, Math.floor(Date.now() / 1000), user.uid)
             .run();
         }
-        const salt = randomHex(16);
-        const hash = await hashPasswordWeb(newPassword, salt, PBKDF2_ITERATIONS);
+        const hash = await hashPasswordArgon2id(newPassword);
         await env.DB.prepare(
-          'UPDATE users SET salt = ?, iterations = ?, hash = ?, has_local_password = 1 WHERE uid = ?'
+          "UPDATE users SET salt = '', iterations = 0, hash = ?, has_local_password = 1 WHERE uid = ?"
         )
-          .bind(salt, PBKDF2_ITERATIONS, hash, user.uid)
+          .bind(hash, user.uid)
           .run();
         await env.DB.prepare('DELETE FROM sessions WHERE uid = ?').bind(user.uid).run();
         const newToken = await createSession(request, env.DB, user.uid);
@@ -2894,9 +2967,26 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const priceRows = await env.DB.prepare('SELECT * FROM market_prices ORDER BY date DESC, rowid DESC LIMIT ?')
           .bind(MARKET_MAX_ENTRIES)
           .all<MarketPriceRow>();
-        const visRows = await env.DB.prepare('SELECT uid, msg_visible FROM users WHERE pending = 0')
-          .all<{ uid: string; msg_visible: number }>();
-        const visibleByUid = new Map(visRows.results.map((r) => [r.uid, Boolean(r.msg_visible)]));
+        const ownerUids = Array.from(
+          new Set(
+            priceRows.results
+              .filter((r) => !r.anonymous && r.display_name !== 'Anonymous' && Boolean(r.owner_uid))
+              .map((r) => r.owner_uid as string)
+          )
+        );
+        const visibleByUid = new Map<string, boolean>();
+        for (let i = 0; i < ownerUids.length; i += 80) {
+          const chunk = ownerUids.slice(i, i + 80);
+          const placeholders = chunk.map(() => '?').join(',');
+          const visRows = await env.DB.prepare(
+            `SELECT uid, msg_visible FROM users WHERE pending = 0 AND uid IN (${placeholders})`
+          )
+            .bind(...chunk)
+            .all<{ uid: string; msg_visible: number }>();
+          for (const r of visRows.results) {
+            visibleByUid.set(r.uid, Boolean(r.msg_visible));
+          }
+        }
 
         const prices: MarketPriceEntry[] = priceRows.results.map((r) => {
           const isAnon = Boolean(r.anonymous || r.display_name === 'Anonymous');
@@ -4860,11 +4950,17 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       if (pathname === '/api/messages/search' && request.method === 'GET') {
         const { user } = await requireSession(request, env);
         const q = String(url.searchParams.get('q') || '').trim().toLowerCase();
-        const rows = await env.DB.prepare(
-          'SELECT uid, username, role, admin, vendor_profile FROM users WHERE pending = 0 AND approved = 1 AND msg_visible = 1 AND uid != ? ORDER BY username ASC LIMIT 100'
-        )
-          .bind(user.uid)
-          .all<{ uid: string; username: string; role: string; admin: number; vendor_profile: string | null }>();
+        const rows = q
+          ? await env.DB.prepare(
+              "SELECT uid, username, role, admin, vendor_profile FROM users WHERE pending = 0 AND approved = 1 AND msg_visible = 1 AND uid != ? AND (LOWER(username) LIKE ? OR LOWER(COALESCE(vendor_profile, '')) LIKE ?) ORDER BY username ASC LIMIT 60"
+            )
+              .bind(user.uid, `%${q}%`, `%${q}%`)
+              .all<{ uid: string; username: string; role: string; admin: number; vendor_profile: string | null }>()
+          : await env.DB.prepare(
+              'SELECT uid, username, role, admin, vendor_profile FROM users WHERE pending = 0 AND approved = 1 AND msg_visible = 1 AND uid != ? ORDER BY username ASC LIMIT 30'
+            )
+              .bind(user.uid)
+              .all<{ uid: string; username: string; role: string; admin: number; vendor_profile: string | null }>();
 
         const users: SearchableUser[] = rows.results
           .filter((r) => {
@@ -5119,16 +5215,69 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/messages/threads' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
-        const usersRows = await env.DB.prepare('SELECT uid, username, admin, role, vendor_profile FROM users WHERE pending = 0')
-          .all<{ uid: string; username: string; admin: number; role: string; vendor_profile: string | null }>();
-        const usersByUid = new Map(usersRows.results.map((u) => [u.uid, u]));
-        const threadRows = await env.DB.prepare('SELECT * FROM chat_threads').all<{
+        type ThreadRow = {
           thread_id: string;
           kind: 'support' | 'peer' | 'announcement';
           participants: string;
           messages: string;
-        }>();
-        const threadsById = new Map(threadRows.results.map((t) => [t.thread_id, t]));
+          updated: string;
+        };
+        type ThreadUserMeta = {
+          uid: string;
+          username: string;
+          admin: number;
+          role: string;
+          vendor_profile: string | null;
+        };
+
+        const [annRow, supportRows, peerRows] = await Promise.all([
+          env.DB.prepare('SELECT thread_id, kind, participants, messages, updated FROM chat_threads WHERE thread_id = ?')
+            .bind(ANNOUNCEMENTS_THREAD_ID)
+            .first<ThreadRow>(),
+          user.admin
+            ? env.DB.prepare(
+                "SELECT thread_id, kind, participants, messages, updated FROM chat_threads WHERE kind = 'support' ORDER BY updated DESC LIMIT 150"
+              ).all<ThreadRow>()
+            : env.DB.prepare(
+                'SELECT thread_id, kind, participants, messages, updated FROM chat_threads WHERE thread_id = ?'
+              )
+                .bind(user.uid)
+                .all<ThreadRow>(),
+          env.DB.prepare(
+            "SELECT thread_id, kind, participants, messages, updated FROM chat_threads WHERE kind = 'peer' AND (thread_id LIKE ? OR thread_id LIKE ?) ORDER BY updated DESC LIMIT 100"
+          )
+            .bind(`peer:${user.uid}:%`, `%:${user.uid}`)
+            .all<ThreadRow>(),
+        ]);
+
+        const peerUids = new Set<string>();
+        if (user.admin) {
+          for (const tRow of supportRows.results) {
+            if (tRow.thread_id && tRow.thread_id !== user.uid) peerUids.add(tRow.thread_id);
+          }
+        }
+        for (const tRow of peerRows.results) {
+          const parts = tRow.thread_id.split(':');
+          if (parts.length !== 3 || (parts[1] !== user.uid && parts[2] !== user.uid)) continue;
+          const otherUid = parts[1] === user.uid ? parts[2] : parts[1];
+          if (otherUid) peerUids.add(otherUid);
+        }
+
+        const usersByUid = new Map<string, ThreadUserMeta>();
+        const lookupUids = Array.from(peerUids);
+        for (let i = 0; i < lookupUids.length; i += 80) {
+          const chunk = lookupUids.slice(i, i + 80);
+          const placeholders = chunk.map(() => '?').join(',');
+          const rows = await env.DB.prepare(
+            `SELECT uid, username, admin, role, vendor_profile FROM users WHERE pending = 0 AND uid IN (${placeholders})`
+          )
+            .bind(...chunk)
+            .all<ThreadUserMeta>();
+          for (const u of rows.results) {
+            usersByUid.set(u.uid, u);
+          }
+        }
+
         const threads: ChatThreadSummary[] = [];
 
         const toLastSummary = (last: ChatMessage | null): ChatThreadSummary['last'] =>
@@ -5146,7 +5295,6 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             : null;
 
         // Global Maze Announcements group chat (visible to all, admin-only write)
-        const annRow = threadsById.get(ANNOUNCEMENTS_THREAD_ID);
         const annMsgs: ChatMessage[] = annRow ? JSON.parse(annRow.messages) : [];
         const annLast = annMsgs.length ? annMsgs[annMsgs.length - 1] : null;
         const annCursor = (await kvGet(env.DB, `announce_read:${user.uid}`)) || '';
@@ -5167,19 +5315,19 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         });
 
         if (user.admin) {
-          for (const u of usersRows.results) {
-            if (u.admin) continue;
-            const tRow = threadsById.get(u.uid);
-            const msgs: ChatMessage[] = tRow ? JSON.parse(tRow.messages) : [];
+          for (const tRow of supportRows.results) {
+            const targetUser = usersByUid.get(tRow.thread_id);
+            if (!targetUser || targetUser.admin) continue;
+            const msgs: ChatMessage[] = JSON.parse(tRow.messages);
             const last = msgs.length ? msgs[msgs.length - 1] : null;
             const unread = msgs.filter((m) => isIncomingMsg('support', 'admin', m) && !m.read).length;
-            const uProf = parseVendorProfile(u.vendor_profile);
+            const uProf = parseVendorProfile(targetUser.vendor_profile);
             threads.push({
-              uid: u.uid,
-              thread_id: u.uid,
-              username: u.username,
+              uid: targetUser.uid,
+              thread_id: targetUser.uid,
+              username: targetUser.username,
               kind: 'support',
-              role: (u.role || 'consumer') as 'consumer' | 'vendor' | 'admin',
+              role: (targetUser.role || 'consumer') as 'consumer' | 'vendor' | 'admin',
               shop_name: uProf?.shop_name || undefined,
               icon: uProf?.icon || undefined,
               unread,
@@ -5187,7 +5335,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             });
           }
         } else {
-          const supRow = threadsById.get(user.uid);
+          const supRow = supportRows.results.find((r) => r.thread_id === user.uid);
           const supMsgs: ChatMessage[] = supRow ? JSON.parse(supRow.messages) : [];
           const supLast = supMsgs.length ? supMsgs[supMsgs.length - 1] : null;
           threads.push({
@@ -5203,8 +5351,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           });
         }
 
-        for (const tRow of threadRows.results) {
-          if (tRow.kind !== 'peer') continue;
+        for (const tRow of peerRows.results) {
           const parts = tRow.thread_id.split(':');
           if (parts.length !== 3 || (parts[1] !== user.uid && parts[2] !== user.uid)) continue;
           const otherUid = parts[1] === user.uid ? parts[2] : parts[1];
@@ -5252,10 +5399,35 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       if (pathname === '/api/admin/accounts' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
         if (!user.admin) return json({ error: 'Not allowed' }, 403);
+        const q = String(body.q ?? url.searchParams.get('q') ?? '').trim().toLowerCase();
+        const limitRaw = body.limit ?? url.searchParams.get('limit');
+        const offsetRaw = body.offset ?? url.searchParams.get('offset');
+        const limit = Math.min(250, Math.max(1, Number(limitRaw) || 100));
+        const offset = Math.max(0, Number(offsetRaw) || 0);
+
+        const whereClause = q
+          ? "pending = 0 AND (LOWER(username) LIKE ? OR LOWER(COALESCE(email, '')) LIKE ?)"
+          : 'pending = 0';
+        const whereBinds: unknown[] = q ? [`%${q}%`, `%${q}%`] : [];
+
+        const totalRow = await env.DB.prepare(`SELECT COUNT(*) AS cnt FROM users WHERE ${whereClause}`)
+          .bind(...whereBinds)
+          .first<{ cnt: number }>();
+        const total = Number(totalRow?.cnt || 0);
+
         const rows = await env.DB.prepare(
-          'SELECT uid, username, email, email_verified, admin, role, created FROM users WHERE pending = 0 ORDER BY admin DESC, username ASC'
-        ).all<AdminAccountSummary>();
-        return json({ accounts: rows.results });
+          `SELECT uid, username, email, email_verified, admin, role, created FROM users WHERE ${whereClause} ORDER BY admin DESC, username ASC LIMIT ? OFFSET ?`
+        )
+          .bind(...whereBinds, limit, offset)
+          .all<AdminAccountSummary>();
+
+        return json({
+          accounts: rows.results,
+          total,
+          has_more: offset + rows.results.length < total,
+          limit,
+          offset,
+        });
       }
 
       if (pathname === '/api/admin/ads' && (request.method === 'GET' || request.method === 'POST')) {
@@ -5350,7 +5522,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           body.action === 'delete' || body.action === 'purge_legacy' ? body.action : 'launch';
 
         if (action === 'purge_legacy') {
-          await purgeLegacyPitchDataEdge(env.DB);
+          await purgeLegacyPitchDataEdge(env.DB, true);
           await kvSet(env.DB, 'migration:purge_legacy_pitch_v1', '1', null);
           return json(await getTestAccountsStatusEdge(env.DB));
         }
@@ -5391,13 +5563,16 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         }
 
         // action === 'launch' (authorize or relaunch dev1–dev20)
-        await purgeLegacyPitchDataEdge(env.DB);
+        await purgeLegacyPitchDataEdge(env.DB, false);
         await kvSet(env.DB, 'migration:purge_legacy_pitch_v1', '1', null);
 
-        const existingNonTest = await env.DB.prepare(
-          "SELECT uid, username FROM users WHERE uid NOT LIKE 'test_dev_%'"
-        ).all<{ uid: string; username: string }>();
-        const conflict = existingNonTest.results.find((u) => isTestAccountUsername(u.username));
+        const specs = buildTestAccountSpecs();
+        const placeholders = specs.map(() => '?').join(',');
+        const conflict = await env.DB.prepare(
+          `SELECT uid, username FROM users WHERE uid NOT LIKE 'test_dev_%' AND LOWER(username) IN (${placeholders}) LIMIT 1`
+        )
+          .bind(...specs.map((s) => s.username.toLowerCase()))
+          .first<{ uid: string; username: string }>();
         if (conflict) {
           return json(
             {
@@ -5407,26 +5582,27 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           );
         }
 
-        const specs = buildTestAccountSpecs();
         const nowSec = Math.floor(Date.now() / 1000);
         const createdIso = todayIso(env);
 
-        const hashedCreds = await Promise.all(
-          specs.map(async (spec) => {
-            const salt = randomHex(16);
-            const hash = await hashPasswordWeb(TEST_ACCOUNT_DEFAULT_PASSWORD, salt, PBKDF2_ITERATIONS);
-            return { spec, salt, hash };
-          })
-        );
+        const hashedCreds: Array<{ spec: (typeof specs)[number]; hash: string }> = [];
+        for (let i = 0; i < specs.length; i += 4) {
+          const chunk = specs.slice(i, i + 4);
+          const batch = await Promise.all(
+            chunk.map(async (spec) => ({
+              spec,
+              hash: await hashPasswordArgon2id(TEST_ACCOUNT_DEFAULT_PASSWORD),
+            }))
+          );
+          hashedCreds.push(...batch);
+        }
 
-        const stmts: D1PreparedStatement[] = hashedCreds.map(({ spec, salt, hash }) =>
+        const stmts: D1PreparedStatement[] = hashedCreds.map(({ spec, hash }) =>
           env.DB.prepare(
-            "INSERT INTO users (uid, username, salt, iterations, hash, admin, role, msg_visible, vendor_profile, approved, email, email_verified, pending, pending_email, created, created_ts, previous_usernames, auth_provider, has_local_password) VALUES (?, ?, ?, ?, ?, 0, 'vendor', 1, ?, 1, ?, 1, 0, NULL, ?, ?, '[]', 'password', 1) ON CONFLICT(uid) DO UPDATE SET username = excluded.username, salt = excluded.salt, iterations = excluded.iterations, hash = excluded.hash, admin = 0, role = 'vendor', msg_visible = 1, vendor_profile = COALESCE(users.vendor_profile, excluded.vendor_profile), approved = 1, email = excluded.email, email_verified = 1, pending = 0, pending_email = NULL, has_local_password = 1"
+            "INSERT INTO users (uid, username, salt, iterations, hash, admin, role, msg_visible, vendor_profile, approved, email, email_verified, pending, pending_email, created, created_ts, previous_usernames, auth_provider, has_local_password) VALUES (?, ?, '', 0, ?, 0, 'vendor', 1, ?, 1, ?, 1, 0, NULL, ?, ?, '[]', 'password', 1) ON CONFLICT(uid) DO UPDATE SET username = excluded.username, salt = '', iterations = 0, hash = excluded.hash, admin = 0, role = 'vendor', msg_visible = 1, vendor_profile = COALESCE(users.vendor_profile, excluded.vendor_profile), approved = 1, email = excluded.email, email_verified = 1, pending = 0, pending_email = NULL, has_local_password = 1"
           ).bind(
             spec.uid,
             spec.username,
-            salt,
-            PBKDF2_ITERATIONS,
             hash,
             JSON.stringify(spec.vendor_profile),
             spec.email,
@@ -5457,7 +5633,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             ? withStaticProducts(decodeZ<Partial<HouseholdData>>(hRow.payload))
             : emptyHouseholdData();
           const v = await loadVendorState(env.DB, user.uid);
-          const mRows = await env.DB.prepare('SELECT id FROM market_prices').all<{ id: string }>();
+          const mPitch = await env.DB.prepare("SELECT COUNT(*) AS cnt FROM market_prices WHERE id LIKE 'pitch_%'").first<{ cnt: number }>();
           const ads = await listAllAdsEdge(env.DB);
           const staff = await listShopStaffEdge(env.DB, user.uid);
           return {
@@ -5468,7 +5644,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             business_restocks: v.restocks.filter((x) => isPitchRecordId(x.id)).length,
             business_sales: v.sales.filter((x) => isPitchRecordId(x.id)).length,
             business_staff: staff.filter((x) => isPitchRecordId(x.id)).length,
-            market_prices: mRows.results.filter((x) => isPitchRecordId(x.id)).length,
+            market_prices: Number(mPitch?.cnt || 0),
             ads: ads.filter((x) => isPitchRecordId(x.id)).length,
           };
         };
@@ -5484,7 +5660,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           );
         }
 
-        await purgeLegacyPitchDataEdge(env.DB);
+        await purgeLegacyPitchDataEdge(env.DB, true);
         await kvSet(env.DB, 'migration:purge_legacy_pitch_v1', '1', null);
         return json({ ok: true, action, counts: await countCurrent() });
       }
@@ -5632,6 +5808,13 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       return json({ error: 'Not found' }, 404);
     } catch (err) {
+      if (err instanceof Argon2BusyError) {
+        return json(
+          { error: err.message, retry_after: err.retryAfter },
+          err.status,
+          { 'Retry-After': String(err.retryAfter) }
+        );
+      }
       if (err instanceof EdgeApiError) {
         const headers: Record<string, string> = {};
         if (err.retry_after) headers['Retry-After'] = String(err.retry_after);

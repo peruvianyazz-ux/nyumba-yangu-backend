@@ -49,6 +49,10 @@ class MemoryKvClient implements KvClient {
     this.data.delete(key);
   }
 
+  async set(key: string, value: string): Promise<void> {
+    this.data.set(key, value);
+  }
+
   async setEx(key: string, value: string, _ttlSeconds: number): Promise<void> {
     this.data.set(key, value);
   }
@@ -85,8 +89,8 @@ function makeTestUser(overrides: Partial<StoredUserRecord> = {}): StoredUserReco
   };
 }
 
-test('All 15 business verticals expose tailored quick actions for Events & Transport', () => {
-  assert.equal(BUSINESS_VERTICALS.length, 15);
+test('All 16 business verticals expose tailored quick actions for Events & Transport', () => {
+  assert.equal(BUSINESS_VERTICALS.length, 16);
   for (const v of BUSINESS_VERTICALS) {
     assert.ok(Array.isArray(v.quickActions) && v.quickActions.length >= 3, `${v.id} missing quickActions`);
   }

@@ -1122,8 +1122,17 @@ export const api = {
     }>('POST', '/api/business/pos/sync', { events }, null, { 'x-store-key': posApiKey }),
 
   // Admin API (strict username + email directory ONLY; zero private inspection)
-  adminAccounts: (token: string | null) =>
-    requestJson<{ accounts: AdminAccountSummary[] }>('POST', '/api/admin/accounts', {}, token),
+  adminAccounts: (
+    token: string | null,
+    opts?: { q?: string; limit?: number; offset?: number }
+  ) =>
+    requestJson<{
+      accounts: AdminAccountSummary[];
+      total?: number;
+      has_more?: boolean;
+      limit?: number;
+      offset?: number;
+    }>('POST', '/api/admin/accounts', opts || {}, token),
 
   adminListAds: (token: string | null) =>
     requestJson<{ ads: SponsoredAd[] }>('POST', '/api/admin/ads', { action: 'list' }, token),
