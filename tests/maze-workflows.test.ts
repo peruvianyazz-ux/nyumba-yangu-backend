@@ -29,7 +29,15 @@ import {
 } from '../src/shared/kenyaLocations.ts';
 import { CURATED_KENYA_ROUTES } from '../src/shared/kenyaTransportRoutes.ts';
 import { buildPersonalPitchData } from '../src/shared/pitchSeedData.ts';
-import { normalizeMarketEntry } from '../src/shared/syncCore.ts';
+import {
+  DEFAULT_AD_POLICY,
+  DEFAULT_PRIVACY_POLICY,
+  DEFAULT_SETUP_GUIDE,
+  DEFAULT_TERMS_OF_SERVICE,
+  POLICIES_SCHEMA_REVISION,
+  mergeStoredPolicies,
+  normalizeMarketEntry,
+} from '../src/shared/syncCore.ts';
 import {
   ANNOUNCEMENTS_THREAD_ID,
   type ShoppingItem,
@@ -862,6 +870,210 @@ test('Worker concurrent sign-in succeeds for admin and dev1 without cross-reques
   assert.equal(gateSource.includes('waitQueue'), false);
 });
 
+test('Policies v2, EULA, and mergeStoredPolicies align with Email/Google verification and 16 verticals', () => {
+  assert.equal(POLICIES_SCHEMA_REVISION, 2);
+  assert.match(DEFAULT_PRIVACY_POLICY, /Email.*Google Sign-In/i);
+  assert.match(DEFAULT_PRIVACY_POLICY, /Data Protection Act/i);
+  assert.match(DEFAULT_TERMS_OF_SERVICE, /End-User License Agreement \(EULA\)/i);
+  assert.match(DEFAULT_TERMS_OF_SERVICE, /16 business categories/i);
+  assert.match(DEFAULT_AD_POLICY, /M-Pesa Express/i);
+  assert.match(DEFAULT_SETUP_GUIDE, /6-digit Email verification/i);
 
+  // Legacy stored policies without policy_revision < 2 upgrade text automatically while keeping download URL/version
+  const upgraded = mergeStoredPolicies({
+    latest_android_version: '2.5.0',
+    android_download_url: 'https://example.com/custom.apk',
+    privacy_policy: 'Very old v1 privacy policy mentioning deprecated flows.',
+    terms_of_service: 'Very old v1 terms.',
+    updated: '2025-01-01T00:00:00',
+  });
+  assert.equal(upgraded.policy_revision, 2);
+  assert.equal(upgraded.latest_android_version, '2.5.0');
+  assert.equal(upgraded.android_download_url, 'https://example.com/custom.apk');
+  assert.equal(upgraded.privacy_policy, DEFAULT_PRIVACY_POLICY);
+  assert.equal(upgraded.terms_of_service, DEFAULT_TERMS_OF_SERVICE);
 
+  // Custom v2 edits are preserved intact
+  const customV2 = mergeStoredPolicies({
+    policy_revision: 2,
+    privacy_policy: 'Custom admin v2 policy',
+    terms_of_service: 'Custom admin v2 EULA',
+  });
+  assert.equal(customV2.privacy_policy, 'Custom admin v2 policy');
+  assert.equal(customV2.terms_of_service, 'Custom admin v2 EULA');
+});
 
+test('Admin Console governance: overview stats, account filters, role/verify/suspend/delete, and content moderation', async () => {
+  const kv = new MemoryKvClient();
+  const store = new HouseholdStore(kv);
+
+  const adminUser = makeTestUser({ uid: 'adm_gov', username: 'admin', admin: true, role: 'admin' });
+  const consumerUser = makeTestUser({
+    uid: 'con_gov',
+    username: 'wambui',
+    admin: false,
+    role: 'consumer',
+    email: 'wambui@example.com',
+    email_verified: false,
+  });
+  const vendorUser = makeTestUser({
+    uid: 'ven_gov',
+    username: 'kiosk_pro',
+    admin: false,
+    role: 'vendor',
+    email: 'kiosk@example.com',
+    email_verified: true,
+    vendor_profile: {
+      shop_name: 'Kiosk Pro Mombasa',
+      county: 'Mombasa',
+      town: 'Nyali',
+      exact_location: 'Links Road',
+      contact_info: '+254711000111',
+      business_type: 'Shopping',
+    },
+  });
+
+  await kv.saveIfUnchanged(
+    USERS_KEY,
+    fingerprint(null),
+    encodePayload({ users: [adminUser, consumerUser, vendorUser] }, false)
+  );
+
+  // Seed private consumer ledger (must NEVER leak in admin endpoints), public vendor SKU, public event, market price
+  await store.syncChanges(consumerUser.uid, [
+    {
+      kind: 'purchases',
+      key: 'pur_secret_1',
+      base: null,
+      new: {
+        id: 'pur_secret_1',
+        product: 'Secret Household Item',
+        brand: 'PrivateBrand',
+        qty: 1,
+        unit: 'pc',
+        unit_price: 999,
+        store: 'Private Store',
+        date: '2026-12-02',
+        by: 'wambui',
+      },
+    },
+  ]);
+
+  await store.recordVendorRestocks(vendorUser, [
+    {
+      item_name: 'Unga Pembe 2kg',
+      brand: 'Pembe',
+      category: 'Shopping',
+      unit: '2kg',
+      qty: 20,
+      unit_cost: 145,
+      sell_price: 165,
+      add_to_skus: true,
+    },
+  ]);
+  const evt = await store.saveEvent(vendorUser, {
+    title: 'Nyali Pop-Up Fair',
+    category: 'Business & Networking',
+    county: 'Mombasa',
+    venue: 'Nyali Cinemax',
+    event_date: '2027-08-10',
+    event_time: '14:00',
+    entry_fee_kes: 0,
+    organizer_name: 'Kiosk Pro',
+    description: 'Community fair',
+  });
+  const mkt = await store.shareMarketPrice(consumerUser, {
+    product: 'Cooking Oil',
+    brand: 'Fresh Fri',
+    qty: 1,
+    unit: '1L',
+    store: 'Quickmart',
+    price: 340,
+  });
+
+  // Overview stats & privacy check
+  const overview = await store.adminOverview(adminUser);
+  assert.equal(overview.stats.users_total, 3);
+  assert.equal(overview.stats.vendors_count, 1);
+  assert.equal(overview.stats.consumers_count, 1);
+  assert.equal(overview.stats.admins_count, 1);
+  assert.equal(overview.stats.unverified_count, 1);
+  assert.equal(overview.stats.vendor_listings_count, 1);
+  assert.equal(overview.stats.events_count, 1);
+  assert.equal(overview.stats.market_prices_count, 1);
+  assert.equal(JSON.stringify(overview).includes('Secret Household Item'), false);
+
+  // Filtered directory queries
+  const unverifiedList = await store.adminAccounts(adminUser, { filter: 'unverified' });
+  assert.equal(unverifiedList.accounts.length, 1);
+  assert.equal(unverifiedList.accounts[0].uid, consumerUser.uid);
+
+  // Verify email + suspend + self-protection check
+  const verified = await store.adminManageAccount(adminUser, {
+    uid: consumerUser.uid,
+    action: 'verify_email',
+  });
+  assert.equal(verified.account?.email_verified, true);
+
+  const suspended = await store.adminManageAccount(adminUser, {
+    uid: vendorUser.uid,
+    action: 'set_approved',
+    approved: false,
+  });
+  assert.equal(suspended.account?.approved, false);
+
+  // Suspending vendor clears their public listings
+  const afterSuspend = await store.adminOverview(adminUser);
+  assert.equal(afterSuspend.stats.suspended_count, 1);
+  assert.equal(afterSuspend.stats.vendor_listings_count, 0);
+
+  // Self-suspension must throw 400
+  await assert.rejects(
+    () =>
+      store.adminManageAccount(adminUser, {
+        uid: adminUser.uid,
+        action: 'set_approved',
+        approved: false,
+      }),
+    (err: unknown) => (err as { status?: number })?.status === 400
+  );
+
+  // Event featuring & moderation deletion
+  const feat = await store.adminModerateContent(adminUser, {
+    action: 'feature_event',
+    id: evt.id,
+    is_featured: true,
+  });
+  assert.equal(feat.event?.is_featured, true);
+
+  await store.adminModerateContent(adminUser, {
+    action: 'delete_market_price',
+    id: mkt.entry.id,
+    reason: 'Duplicate price entry',
+  });
+  await store.adminModerateContent(adminUser, {
+    action: 'delete_event',
+    id: evt.id,
+  });
+
+  // Delete non-admin consumer account
+  const delRes = await store.adminManageAccount(adminUser, {
+    uid: consumerUser.uid,
+    action: 'delete_account',
+  });
+  assert.equal(delRes.deleted, consumerUser.uid);
+
+  const finalOverview = await store.adminOverview(adminUser);
+  assert.equal(finalOverview.stats.users_total, 2);
+  assert.equal(finalOverview.stats.events_count, 0);
+  assert.equal(finalOverview.stats.market_prices_count, 0);
+});
+
+test('Auth and onboarding copy uses Email/Google verification only and trims unnecessary generic retail phrase', () => {
+  const authSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/AuthScreen.tsx'), 'utf8');
+  const gridSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/BusinessTypeSelectorGrid.tsx'), 'utf8');
+  assert.equal(authSrc.includes('Verify via WhatsApp'), false);
+  assert.equal(authSrc.includes('buildWhatsappVerifyHref'), false);
+  assert.equal(gridSrc.includes('instead of generic retail'), false);
+  assert.equal(authSrc.includes('Welcome back, please login to your account'), true);
+});

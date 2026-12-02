@@ -33,10 +33,10 @@ import {
   emptyHouseholdData,
   MARKET_MAX_ENTRIES,
   MAX_ADS,
+  mergeStoredPolicies,
   normalizeAd,
   normalizeMarketEntry,
   normalizePolicies,
-  resolveLiveDownloadUrl,
   stripStaticProducts,
   withStaticProducts,
 } from '../src/shared/syncCore.ts';
@@ -44,6 +44,7 @@ import {
   ANNOUNCEMENTS_THREAD_ID,
   type ActiveSessionInfo,
   type AdminAccountSummary,
+  type AdminOverviewResponse,
   type ChatMessage,
   type ChatThreadSummary,
   type HouseholdData,
@@ -970,6 +971,10 @@ export class HouseholdStore {
       email_verified: Boolean(u.email_verified),
       admin: Boolean(u.admin),
       role: u.role || (u.admin ? 'admin' : 'consumer'),
+      approved: u.approved !== false,
+      business_type: u.vendor_profile?.business_type || null,
+      shop_name: u.vendor_profile?.shop_name || null,
+      auth_provider: u.auth_provider || 'password',
       created: u.created,
     };
   }
@@ -2826,28 +2831,15 @@ export class HouseholdStore {
 
   async getPolicies(): Promise<Policies> {
     const raw = await this.kv.get(POLICIES_KEY);
-    const doc = decodePayload<Partial<Policies>>(raw) || {};
-    const base = defaultPolicies();
-    for (const [k, v] of Object.entries(doc)) {
-      if (v !== undefined && v !== null) {
-        (base as unknown as Record<string, unknown>)[k] = v;
-      }
-    }
-    base.android_download_url = resolveLiveDownloadUrl(base.android_download_url);
-    return base;
+    const doc = decodePayload<Partial<Policies>>(raw);
+    return mergeStoredPolicies(doc);
   }
 
   async syncMeta(uid: string): Promise<{ rev: number; policies: Policies }> {
     const [revRaw, polRaw] = await this.kv.getMany([REV_KEY_PREFIX + uid, POLICIES_KEY]);
     const rev = revRaw !== null ? Number.parseInt(revRaw, 10) || 0 : 0;
-    const doc = decodePayload<Partial<Policies>>(polRaw) || {};
-    const policies = defaultPolicies();
-    for (const [k, v] of Object.entries(doc)) {
-      if (v !== undefined && v !== null) {
-        (policies as unknown as Record<string, unknown>)[k] = v;
-      }
-    }
-    policies.android_download_url = resolveLiveDownloadUrl(policies.android_download_url);
+    const doc = decodePayload<Partial<Policies>>(polRaw);
+    const policies = mergeStoredPolicies(doc);
     return { rev, policies };
   }
 
@@ -3894,10 +3886,10 @@ export class HouseholdStore {
     return doc;
   }
 
-  // ---------- Admin Accounts Directory (STRICT PRIVACY: Username + Email ONLY, Sharded & Paginated) ----------
+  // ---------- Admin Accounts Directory & Governance (STRICT PRIVACY: Zero Private Ledger Inspection) ----------
   async adminAccounts(
     admin: StoredUserRecord,
-    opts?: { q?: string; limit?: number; offset?: number }
+    opts?: { q?: string; filter?: string; limit?: number; offset?: number }
   ): Promise<{
     accounts: AdminAccountSummary[];
     total: number;
@@ -3908,6 +3900,7 @@ export class HouseholdStore {
     this.requireAdmin(admin);
     await this.ensureShardedAuth();
     const q = String(opts?.q || '').trim().toLowerCase();
+    const filter = String(opts?.filter || 'all').trim().toLowerCase();
     const limit = Math.min(250, Math.max(1, Number(opts?.limit) || 100));
     const offset = Math.max(0, Number(opts?.offset) || 0);
 
@@ -3918,12 +3911,22 @@ export class HouseholdStore {
       if (!r) continue;
       const list = decodePayload<AdminAccountSummary[]>(r) || [];
       for (const acc of list) {
+        if (filter === 'vendor' && acc.role !== 'vendor') continue;
+        if (filter === 'consumer' && (acc.role !== 'consumer' || acc.admin)) continue;
+        if (filter === 'admin' && !acc.admin) continue;
+        if (filter === 'suspended' && acc.approved !== false) continue;
+        if (filter === 'unverified' && acc.email_verified) continue;
         if (q) {
           const unameMatch = acc.username.toLowerCase().includes(q);
           const emailMatch = (acc.email || '').toLowerCase().includes(q);
-          if (!unameMatch && !emailMatch) continue;
+          const shopMatch = (acc.shop_name || '').toLowerCase().includes(q);
+          const typeMatch = (acc.business_type || '').toLowerCase().includes(q);
+          if (!unameMatch && !emailMatch && !shopMatch && !typeMatch) continue;
         }
-        matched.push(acc);
+        matched.push({
+          ...acc,
+          approved: acc.approved !== false,
+        });
       }
     }
 
@@ -3941,6 +3944,281 @@ export class HouseholdStore {
       limit,
       offset,
     };
+  }
+
+  async adminOverview(admin: StoredUserRecord): Promise<AdminOverviewResponse> {
+    this.requireAdmin(admin);
+    await this.ensureShardedAuth();
+
+    const shardKeys = Array.from({ length: ACCOUNT_SHARD_COUNT }, (_, i) => `${DIR_ACCOUNTS_SHARD_PREFIX}${i}`);
+    const [shardRaws, marketRaw, listingsRaw, eventsRaw, adsRaw] = await Promise.all([
+      this.kv.getMany(shardKeys),
+      this.kv.get(MARKET_PRICES_KEY),
+      this.kv.get(VENDOR_LISTINGS_KEY),
+      this.kv.get(EVENTS_KEY),
+      this.kv.get(MARKET_ADS_KEY),
+    ]);
+
+    let usersTotal = 0;
+    let consumersCount = 0;
+    let vendorsCount = 0;
+    let adminsCount = 0;
+    let suspendedCount = 0;
+    let unverifiedCount = 0;
+    let testAccountsActive = 0;
+
+    for (const r of shardRaws) {
+      if (!r) continue;
+      const list = decodePayload<AdminAccountSummary[]>(r) || [];
+      for (const acc of list) {
+        usersTotal += 1;
+        if (acc.admin) adminsCount += 1;
+        else if (acc.role === 'vendor') vendorsCount += 1;
+        else consumersCount += 1;
+        if (acc.approved === false) suspendedCount += 1;
+        if (!acc.email_verified) unverifiedCount += 1;
+        if (isTestAccountUid(acc.uid)) testAccountsActive += 1;
+      }
+    }
+
+    const marketEntries = (decodePayload<{ entries?: MarketPriceEntry[] }>(marketRaw)?.entries || []);
+    const vendorListings = (decodePayload<{ listings?: VendorListing[] }>(listingsRaw)?.listings || []);
+    const events = decodePayload<LocalEvent[]>(eventsRaw) || [];
+    const ads = (decodePayload<{ ads?: SponsoredAd[] }>(adsRaw)?.ads || []);
+
+    return {
+      ok: true,
+      stats: {
+        users_total: usersTotal,
+        consumers_count: consumersCount,
+        vendors_count: vendorsCount,
+        admins_count: adminsCount,
+        suspended_count: suspendedCount,
+        unverified_count: unverifiedCount,
+        market_prices_count: marketEntries.length,
+        vendor_listings_count: vendorListings.length,
+        events_count: events.length,
+        ads_total_count: ads.length,
+        ads_published_count: ads.filter((a) => isAdLive(a)).length,
+        test_accounts_active: testAccountsActive,
+      },
+      recent_market_prices: marketEntries.slice(0, 40),
+      recent_vendor_listings: vendorListings.slice(0, 40),
+      recent_events: events.slice(0, 40),
+    };
+  }
+
+  async adminManageAccount(
+    admin: StoredUserRecord,
+    payload: Record<string, unknown>
+  ): Promise<{ ok: true; account: AdminAccountSummary | null; deleted?: string }> {
+    this.requireAdmin(admin);
+    const targetUid = String(payload.uid || '').trim();
+    const action = String(payload.action || '').trim();
+    if (!targetUid) throw new ApiError(400, 'Missing target account uid');
+
+    const target = await this.userByUid(targetUid);
+    if (!target) throw new ApiError(404, 'Account not found');
+
+    if (action === 'set_approved') {
+      if (targetUid === admin.uid && payload.approved === false) {
+        throw new ApiError(400, 'You cannot suspend your own admin account.');
+      }
+      const nextApproved = Boolean(payload.approved);
+      const updated = await this.mutateUserRecord(targetUid, (u) => {
+        if (u.approved === nextApproved) return { changed: false, result: { ...u } };
+        u.approved = nextApproved;
+        return { changed: true, result: { ...u } };
+      });
+      if (!nextApproved) {
+        await this.dropTokensForUid(targetUid);
+        await this.removeVendorListingsForUid(targetUid).catch(() => undefined);
+      }
+      return { ok: true, account: this.toAccountSummary(updated) };
+    }
+
+    if (action === 'set_role') {
+      const wantAdmin = payload.admin !== undefined ? Boolean(payload.admin) : Boolean(target.admin);
+      if (targetUid === admin.uid && !wantAdmin) {
+        throw new ApiError(400, 'You cannot remove admin privileges from your own account.');
+      }
+      const nextRole =
+        wantAdmin
+          ? 'admin'
+          : payload.role === 'vendor'
+            ? 'vendor'
+            : payload.role === 'consumer'
+              ? 'consumer'
+              : target.role === 'vendor'
+                ? 'vendor'
+                : 'consumer';
+      const updated = await this.mutateUserRecord(targetUid, (u) => {
+        if (u.admin === wantAdmin && u.role === nextRole) {
+          return { changed: false, result: { ...u } };
+        }
+        u.admin = wantAdmin;
+        u.role = nextRole;
+        return { changed: true, result: { ...u } };
+      });
+      return { ok: true, account: this.toAccountSummary(updated) };
+    }
+
+    if (action === 'verify_email') {
+      if (!target.email) {
+        throw new ApiError(400, 'Account has no email address to verify.');
+      }
+      const updated = await this.mutateUserRecord(targetUid, (u) => {
+        if (u.email_verified && !u.pending) return { changed: false, result: { ...u } };
+        u.email_verified = true;
+        u.pending = false;
+        return { changed: true, result: { ...u } };
+      });
+      return { ok: true, account: this.toAccountSummary(updated) };
+    }
+
+    if (action === 'delete_account') {
+      if (targetUid === admin.uid) {
+        throw new ApiError(400, 'Use Account Settings to delete your own account.');
+      }
+      if (target.admin) {
+        throw new ApiError(400, 'Remove admin privileges before deleting another admin account.');
+      }
+      await this.dropTokensForUid(targetUid);
+      await this.kv.delete(USER_RECORD_PREFIX + targetUid).catch(() => undefined);
+      await this.syncUserDirectories(target, null).catch(() => undefined);
+      await this.removeSupportThreadIndex(targetUid).catch(() => undefined);
+      await this.removeVendorListingsForUid(targetUid).catch(() => undefined);
+
+      try {
+        const adsRaw = await this.kv.get(MARKET_ADS_KEY);
+        const adsDoc = decodePayload<{ ads?: SponsoredAd[] }>(adsRaw) || {};
+        const nextAds = (adsDoc.ads || []).filter((a) => a.owner_uid !== targetUid);
+        if (nextAds.length !== (adsDoc.ads || []).length) {
+          await this.kv.saveIfUnchanged(MARKET_ADS_KEY, fingerprint(adsRaw), encodePayload({ ads: nextAds }, true));
+          await this.kv.bump(MARKET_REV_KEY);
+        }
+        const evtRaw = await this.kv.get(EVENTS_KEY);
+        const evtList = decodePayload<LocalEvent[]>(evtRaw) || [];
+        const nextEvts = evtList.filter((e) => e.owner_uid !== targetUid);
+        if (nextEvts.length !== evtList.length) {
+          await this.kv.saveIfUnchanged(EVENTS_KEY, fingerprint(evtRaw), encodePayload(nextEvts, true));
+        }
+      } catch {
+        // non-critical cleanup
+      }
+      const files = await this.listEncryptedFiles(targetUid).catch(() => []);
+      for (const f of files) {
+        await this.deleteEncryptedFile(targetUid, f.file_id).catch(() => undefined);
+      }
+      await Promise.all(
+        [
+          DATA_KEY_PREFIX + targetUid,
+          REV_KEY_PREFIX + targetUid,
+          VAULT_KEY_PREFIX + targetUid,
+          VAULT_FILE_META_PREFIX + targetUid,
+          MSG_KEY_PREFIX + targetUid,
+          PEER_THREADS_PREFIX + targetUid,
+          ANNOUNCE_READ_PREFIX + targetUid,
+          MARK_PREFIX + targetUid,
+          VENDOR_STATE_PREFIX + targetUid,
+        ].map((k) => this.kv.delete(k).catch(() => undefined))
+      );
+      return { ok: true, account: null, deleted: targetUid };
+    }
+
+    throw new ApiError(400, 'Unknown account management action');
+  }
+
+  async adminModerateContent(
+    admin: StoredUserRecord,
+    payload: Record<string, unknown>
+  ): Promise<{ ok: true; rev?: number; event?: LocalEvent }> {
+    this.requireAdmin(admin);
+    const action = String(payload.action || '').trim();
+    const targetId = String(payload.id || '').trim();
+    const reason = String(payload.reason || '').trim().slice(0, 300) || 'Removed by Admin moderation';
+    if (!targetId) throw new ApiError(400, 'Missing target id');
+
+    if (action === 'delete_market_price') {
+      const res = await this.deleteMarketPrice(admin, targetId, reason);
+      return { ok: true, rev: res.rev };
+    }
+
+    if (action === 'delete_vendor_listing') {
+      let removed: VendorListing | null = null;
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        const raw = await this.kv.get(VENDOR_LISTINGS_KEY);
+        const doc = decodePayload<{ listings?: VendorListing[] }>(raw) || {};
+        const listings = doc.listings || [];
+        const match = listings.find((l) => l.id === targetId);
+        if (!match) throw new ApiError(404, 'Vendor listing not found');
+        removed = match;
+        const next = listings.filter((l) => l.id !== targetId);
+        try {
+          await this.kv.saveIfUnchanged(
+            VENDOR_LISTINGS_KEY,
+            fingerprint(raw),
+            encodePayload({ listings: next }, true)
+          );
+          break;
+        } catch (err) {
+          if (err instanceof ConflictError && attempt < 3) continue;
+          throw err;
+        }
+      }
+      const rev = await this.kv.bump(VENDOR_REV_KEY);
+      if (removed) {
+        const parts = removed.id.split(':');
+        const skuId = parts.length > 1 ? parts.slice(1).join(':') : '';
+        if (skuId) {
+          await this.mutateVendorState(removed.vendor_uid, (vDoc) => {
+            const sku = vDoc.skus.find((s) => s.id === skuId);
+            if (!sku) return { changed: false, result: null };
+            sku.published = false;
+            sku.updated = nowUtcIso();
+            return { changed: true, result: null };
+          }).catch(() => undefined);
+        }
+        if (removed.vendor_uid && removed.vendor_uid !== admin.uid) {
+          await this.addSystemMessage(
+            removed.vendor_uid,
+            `Moderation notice: Your public listing "${removed.product}" (${removed.shop_name}) was unpublished by Admin. Reason: ${reason}.`
+          ).catch(() => undefined);
+        }
+      }
+      return { ok: true, rev };
+    }
+
+    if (action === 'feature_event') {
+      const nextFeatured = Boolean(payload.is_featured);
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        const raw = await this.kv.get(EVENTS_KEY);
+        const list = decodePayload<LocalEvent[]>(raw) || [];
+        const target = list.find((e) => e.id === targetId);
+        if (!target) throw new ApiError(404, 'Event not found');
+        const updatedEvent: LocalEvent = {
+          ...target,
+          is_featured: nextFeatured,
+          updated: nowUtcIso(),
+        };
+        const next = list.map((e) => (e.id === targetId ? updatedEvent : e));
+        try {
+          await this.kv.saveIfUnchanged(EVENTS_KEY, fingerprint(raw), encodePayload(next, true));
+          return { ok: true, event: updatedEvent };
+        } catch (err) {
+          if (err instanceof ConflictError && attempt < 3) continue;
+          throw err;
+        }
+      }
+      throw new ApiError(409, 'Events store busy, please try again');
+    }
+
+    if (action === 'delete_event') {
+      await this.deleteEvent(admin, targetId);
+      return { ok: true };
+    }
+
+    throw new ApiError(400, 'Unknown moderation action');
   }
 
   // ---------- Maze Business / Vendor Inventory, Sales & POS Sync ----------

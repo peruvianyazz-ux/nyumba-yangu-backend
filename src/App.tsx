@@ -1621,7 +1621,7 @@ export default function App() {
                         </div>
                         <div>
                           <p className="text-xs font-bold text-slate-900">Admin Console</p>
-                          <p className="text-[11px] text-slate-500 mt-0.5">Pitch demo data &amp; migration</p>
+                          <p className="text-[11px] text-slate-500 mt-0.5">Governance, moderation &amp; policies</p>
                         </div>
                       </button>
                     )}

@@ -32,6 +32,7 @@ import {
   LISTS,
   MARKET_MAX_ENTRIES,
   MAX_ADS,
+  mergeStoredPolicies,
   normalizeAd,
   normalizeMarketEntry,
   normalizePolicies,
@@ -44,6 +45,7 @@ import {
   ANNOUNCEMENTS_THREAD_ID,
   type ActiveSessionInfo,
   type AdminAccountSummary,
+  type AdminOverviewResponse,
   type ChatMessage,
   type ChatThreadSummary,
   type HouseholdData,
@@ -1013,21 +1015,17 @@ async function verifyOtpCode(
 // ---------- Policies & Releases ----------
 async function getPolicies(db: D1Database): Promise<Policies> {
   const raw = await kvGet(db, 'policies');
-  const base = defaultPolicies();
+  let parsed: Partial<Policies> | null = null;
   if (raw) {
     try {
-      const parsed = decodeZ<Partial<Policies>>(raw);
-      for (const [k, v] of Object.entries(parsed || {})) {
-        if (v !== undefined && v !== null) {
-          (base as unknown as Record<string, unknown>)[k] = v;
-        }
-      }
+      parsed = decodeZ<Partial<Policies>>(raw);
     } catch {
-      // fallback to default
+      parsed = null;
     }
   }
-  base.android_download_url = resolveLiveDownloadUrl(base.android_download_url);
-  return base;
+  const merged = mergeStoredPolicies(parsed);
+  merged.android_download_url = resolveLiveDownloadUrl(merged.android_download_url);
+  return merged;
 }
 
 async function fetchLiveReleases(db: D1Database) {
@@ -5408,20 +5406,156 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         return json({ mark: `${uMark}:${aMark}` });
       }
 
-      // ---------- Strict Admin Directory & Moderation ----------
+      // ---------- Strict Admin Directory, Governance & Moderation ----------
+      if (pathname === '/api/admin/overview' && request.method === 'GET') {
+        const { user } = await requireSession(request, env);
+        if (!user.admin) return json({ error: 'Not allowed' }, 403);
+        await ensureExtendedTables(env.DB);
+
+        const [userCounts, mktCnt, lstCnt, evtCnt, allAds, mktRows, lstRows, evtRows] = await Promise.all([
+          env.DB.prepare(
+            "SELECT COUNT(*) AS total, SUM(CASE WHEN admin = 1 THEN 1 ELSE 0 END) AS admins, SUM(CASE WHEN admin = 0 AND role = 'vendor' THEN 1 ELSE 0 END) AS vendors, SUM(CASE WHEN admin = 0 AND role != 'vendor' THEN 1 ELSE 0 END) AS consumers, SUM(CASE WHEN approved = 0 THEN 1 ELSE 0 END) AS suspended, SUM(CASE WHEN email_verified = 0 THEN 1 ELSE 0 END) AS unverified, SUM(CASE WHEN uid LIKE 'test_dev_%' THEN 1 ELSE 0 END) AS test_active FROM users WHERE pending = 0"
+          ).first<{
+            total: number;
+            admins: number;
+            vendors: number;
+            consumers: number;
+            suspended: number;
+            unverified: number;
+            test_active: number;
+          }>(),
+          env.DB.prepare('SELECT COUNT(*) AS cnt FROM market_prices').first<{ cnt: number }>(),
+          env.DB.prepare('SELECT COUNT(*) AS cnt FROM vendor_listings').first<{ cnt: number }>(),
+          env.DB.prepare('SELECT COUNT(*) AS cnt FROM events').first<{ cnt: number }>(),
+          listAllAdsEdge(env.DB),
+          env.DB.prepare('SELECT * FROM market_prices ORDER BY date DESC, rowid DESC LIMIT 40').all<MarketPriceRow>(),
+          env.DB.prepare('SELECT * FROM vendor_listings ORDER BY updated DESC LIMIT 40').all<VendorListingRow>(),
+          env.DB.prepare('SELECT * FROM events ORDER BY is_featured DESC, event_date DESC, created DESC LIMIT 40').all<EventRow>(),
+        ]);
+
+        const recentMarketPrices: MarketPriceEntry[] = mktRows.results.map((r) => ({
+          id: r.id,
+          product: r.product,
+          brand: r.brand || '',
+          qty: r.qty,
+          unit: r.unit,
+          store: r.store,
+          price: r.price,
+          display_name: r.display_name,
+          date: r.date,
+          anonymous: Boolean(r.anonymous || r.display_name === 'Anonymous'),
+          owner_uid: r.owner_uid || undefined,
+          entry_type: r.entry_type === 'subscription' ? 'subscription' : 'purchase',
+        }));
+
+        const recentVendorListings: VendorListing[] = lstRows.results.map((r) => {
+          const bizType = r.business_type
+            ? normalizeBusinessVerticalId(r.business_type)
+            : normalizeBusinessVerticalId(r.category);
+          return {
+            id: r.id,
+            vendor_uid: r.vendor_uid,
+            vendor_username: r.vendor_username,
+            business_type: bizType,
+            shop_name: r.shop_name,
+            county: r.county,
+            town: r.town,
+            exact_location: r.exact_location,
+            contact_info: r.contact_info || undefined,
+            allow_message: Boolean(r.allow_message),
+            product: r.product,
+            brand: r.brand || undefined,
+            canonical_key:
+              (r.canonical_key || '').trim() || buildCanonicalProductKey(r.product, r.brand || undefined, r.unit),
+            specs: r.specs || undefined,
+            category: r.category,
+            unit: r.unit,
+            price: r.price,
+            units_remaining: r.units_remaining,
+            stock_display_mode: r.stock_display_mode === 'relative' ? 'relative' : 'exact',
+            updated: r.updated,
+          };
+        });
+
+        const recentEvents: LocalEvent[] = evtRows.results.map((r) => ({
+          id: r.id,
+          owner_uid: r.owner_uid,
+          owner_username: r.owner_username,
+          title: r.title,
+          category: r.category,
+          ...(r.event_type ? { event_type: r.event_type } : {}),
+          ...(r.dress_code ? { dress_code: r.dress_code } : {}),
+          county: r.county,
+          venue: r.venue,
+          event_date: r.event_date,
+          event_time: r.event_time,
+          entry_fee_kes: Number(r.entry_fee_kes) || 0,
+          total_seats: Number(r.total_seats ?? 0) || 0,
+          tickets_sold: Number(r.tickets_sold ?? 0) || 0,
+          setup_cost_kes: Number(r.setup_cost_kes ?? 0) || 0,
+          description: r.description,
+          organizer_name: r.organizer_name,
+          is_featured: Boolean(r.is_featured),
+          mpesa_receipt: r.mpesa_receipt || undefined,
+          created: r.created,
+          updated: r.updated,
+          expires_at: r.expires_at || undefined,
+        }));
+
+        const overviewPayload: AdminOverviewResponse = {
+          ok: true,
+          stats: {
+            users_total: Number(userCounts?.total || 0),
+            consumers_count: Number(userCounts?.consumers || 0),
+            vendors_count: Number(userCounts?.vendors || 0),
+            admins_count: Number(userCounts?.admins || 0),
+            suspended_count: Number(userCounts?.suspended || 0),
+            unverified_count: Number(userCounts?.unverified || 0),
+            market_prices_count: Number(mktCnt?.cnt || 0),
+            vendor_listings_count: Number(lstCnt?.cnt || 0),
+            events_count: Number(evtCnt?.cnt || 0),
+            ads_total_count: allAds.length,
+            ads_published_count: allAds.filter((a) => isAdLive(a)).length,
+            test_accounts_active: Number(userCounts?.test_active || 0),
+          },
+          recent_market_prices: recentMarketPrices,
+          recent_vendor_listings: recentVendorListings,
+          recent_events: recentEvents,
+        };
+        return json(overviewPayload);
+      }
+
       if (pathname === '/api/admin/accounts' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
         if (!user.admin) return json({ error: 'Not allowed' }, 403);
         const q = String(body.q ?? url.searchParams.get('q') ?? '').trim().toLowerCase();
+        const filter = String(body.filter ?? url.searchParams.get('filter') ?? 'all').trim().toLowerCase();
         const limitRaw = body.limit ?? url.searchParams.get('limit');
         const offsetRaw = body.offset ?? url.searchParams.get('offset');
         const limit = Math.min(250, Math.max(1, Number(limitRaw) || 100));
         const offset = Math.max(0, Number(offsetRaw) || 0);
 
-        const whereClause = q
-          ? "pending = 0 AND (LOWER(username) LIKE ? OR LOWER(COALESCE(email, '')) LIKE ?)"
-          : 'pending = 0';
-        const whereBinds: unknown[] = q ? [`%${q}%`, `%${q}%`] : [];
+        const whereParts: string[] = ['pending = 0'];
+        const whereBinds: unknown[] = [];
+        if (filter === 'vendor') {
+          whereParts.push("role = 'vendor'");
+        } else if (filter === 'consumer') {
+          whereParts.push("admin = 0 AND role != 'vendor'");
+        } else if (filter === 'admin') {
+          whereParts.push('admin = 1');
+        } else if (filter === 'suspended') {
+          whereParts.push('approved = 0');
+        } else if (filter === 'unverified') {
+          whereParts.push('email_verified = 0');
+        }
+        if (q) {
+          whereParts.push(
+            "(LOWER(username) LIKE ? OR LOWER(COALESCE(email, '')) LIKE ? OR LOWER(COALESCE(vendor_profile, '')) LIKE ?)"
+          );
+          const like = `%${q}%`;
+          whereBinds.push(like, like, like);
+        }
+        const whereClause = whereParts.join(' AND ');
 
         const totalRow = await env.DB.prepare(`SELECT COUNT(*) AS cnt FROM users WHERE ${whereClause}`)
           .bind(...whereBinds)
@@ -5429,18 +5563,259 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const total = Number(totalRow?.cnt || 0);
 
         const rows = await env.DB.prepare(
-          `SELECT uid, username, email, email_verified, admin, role, created FROM users WHERE ${whereClause} ORDER BY admin DESC, username ASC LIMIT ? OFFSET ?`
+          `SELECT uid, username, email, email_verified, admin, role, approved, vendor_profile, auth_provider, created FROM users WHERE ${whereClause} ORDER BY admin DESC, username ASC LIMIT ? OFFSET ?`
         )
           .bind(...whereBinds, limit, offset)
-          .all<AdminAccountSummary>();
+          .all<{
+            uid: string;
+            username: string;
+            email: string | null;
+            email_verified: number;
+            admin: number;
+            role: 'consumer' | 'vendor' | 'admin';
+            approved: number | null;
+            vendor_profile: string | null;
+            auth_provider?: string | null;
+            created: string;
+          }>();
+
+        const accounts: AdminAccountSummary[] = rows.results.map((r) => {
+          const prof = parseVendorProfile(r.vendor_profile);
+          return {
+            uid: r.uid,
+            username: r.username,
+            email: r.email,
+            email_verified: Boolean(r.email_verified),
+            admin: Boolean(r.admin),
+            role: r.role || (r.admin ? 'admin' : 'consumer'),
+            approved: r.approved !== 0,
+            business_type: prof?.business_type || null,
+            shop_name: prof?.shop_name || null,
+            auth_provider: r.auth_provider || undefined,
+            created: r.created,
+          };
+        });
 
         return json({
-          accounts: rows.results,
+          accounts,
           total,
-          has_more: offset + rows.results.length < total,
+          has_more: offset + accounts.length < total,
           limit,
           offset,
         });
+      }
+
+      if (pathname === '/api/admin/accounts/manage' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        if (!user.admin) return json({ error: 'Not allowed' }, 403);
+        const targetUid = String(body.uid || '').trim();
+        const action = String(body.action || '').trim();
+        if (!targetUid) return json({ error: 'Missing target account uid' }, 400);
+
+        const target = await env.DB.prepare('SELECT * FROM users WHERE uid = ?')
+          .bind(targetUid)
+          .first<DbUserRow>();
+        if (!target) return json({ error: 'Account not found' }, 404);
+
+        const toSummary = (u: DbUserRow): AdminAccountSummary => {
+          const prof = parseVendorProfile(u.vendor_profile);
+          return {
+            uid: u.uid,
+            username: u.username,
+            email: u.email,
+            email_verified: Boolean(u.email_verified),
+            admin: Boolean(u.admin),
+            role: u.role || (u.admin ? 'admin' : 'consumer'),
+            approved: u.approved !== 0,
+            business_type: prof?.business_type || null,
+            shop_name: prof?.shop_name || null,
+            auth_provider: u.auth_provider || undefined,
+            created: u.created,
+          };
+        };
+
+        if (action === 'set_approved') {
+          if (targetUid === user.uid && body.approved === false) {
+            return json({ error: 'You cannot suspend your own admin account.' }, 400);
+          }
+          const nextApproved = Boolean(body.approved);
+          await env.DB.prepare('UPDATE users SET approved = ? WHERE uid = ?')
+            .bind(nextApproved ? 1 : 0, targetUid)
+            .run();
+          if (!nextApproved) {
+            await env.DB.prepare('DELETE FROM sessions WHERE uid = ?').bind(targetUid).run();
+            await env.DB.prepare('DELETE FROM vendor_listings WHERE vendor_uid = ?').bind(targetUid).run();
+            await kvBump(env.DB, 'vendor:rev');
+          }
+          const updated = { ...target, approved: nextApproved ? 1 : 0 };
+          return json({ ok: true, account: toSummary(updated) });
+        }
+
+        if (action === 'set_role') {
+          const wantAdmin = body.admin !== undefined ? Boolean(body.admin) : Boolean(target.admin);
+          if (targetUid === user.uid && !wantAdmin) {
+            return json({ error: 'You cannot remove admin privileges from your own account.' }, 400);
+          }
+          const nextRole: 'consumer' | 'vendor' | 'admin' = wantAdmin
+            ? 'admin'
+            : body.role === 'vendor'
+              ? 'vendor'
+              : body.role === 'consumer'
+                ? 'consumer'
+                : target.role === 'vendor'
+                  ? 'vendor'
+                  : 'consumer';
+          await env.DB.prepare('UPDATE users SET admin = ?, role = ? WHERE uid = ?')
+            .bind(wantAdmin ? 1 : 0, nextRole, targetUid)
+            .run();
+          const updated: DbUserRow = { ...target, admin: wantAdmin ? 1 : 0, role: nextRole };
+          return json({ ok: true, account: toSummary(updated) });
+        }
+
+        if (action === 'verify_email') {
+          if (!target.email) {
+            return json({ error: 'Account has no email address to verify.' }, 400);
+          }
+          await env.DB.prepare('UPDATE users SET email_verified = 1, pending = 0 WHERE uid = ?')
+            .bind(targetUid)
+            .run();
+          const updated: DbUserRow = { ...target, email_verified: 1, pending: 0 };
+          return json({ ok: true, account: toSummary(updated) });
+        }
+
+        if (action === 'delete_account') {
+          if (targetUid === user.uid) {
+            return json({ error: 'Use Account Settings to delete your own account.' }, 400);
+          }
+          if (target.admin) {
+            return json({ error: 'Remove admin privileges before deleting another admin account.' }, 400);
+          }
+          await ensureExtendedTables(env.DB);
+          if (env.VAULT_R2) {
+            const fRows = await env.DB.prepare('SELECT r2_key FROM encrypted_files WHERE user_id = ?')
+              .bind(targetUid)
+              .all<{ r2_key: string }>();
+            for (const fr of fRows.results) {
+              await env.VAULT_R2.delete(fr.r2_key).catch(() => undefined);
+            }
+          }
+          for (const [sql, param] of [
+            ['DELETE FROM sessions WHERE uid = ?', targetUid],
+            ['DELETE FROM household_ledgers WHERE uid = ?', targetUid],
+            ['DELETE FROM encrypted_files WHERE user_id = ?', targetUid],
+            ['DELETE FROM encrypted_vaults WHERE user_id = ?', targetUid],
+            ['DELETE FROM vendor_states WHERE uid = ?', targetUid],
+            ['DELETE FROM vendor_listings WHERE vendor_uid = ?', targetUid],
+            ['DELETE FROM shop_staff WHERE shop_uid = ?', targetUid],
+            ['DELETE FROM ads WHERE owner_uid = ?', targetUid],
+            ['DELETE FROM sponsored_ads WHERE owner_uid = ?', targetUid],
+            ['DELETE FROM mpesa_payments WHERE owner_uid = ?', targetUid],
+            ['DELETE FROM events WHERE owner_uid = ?', targetUid],
+            ['DELETE FROM pos_keys WHERE uid = ?', targetUid],
+            ['DELETE FROM pos_sync_events WHERE uid = ?', targetUid],
+            ['DELETE FROM chat_threads WHERE thread_id = ?', targetUid],
+            ['DELETE FROM kv_store WHERE k = ?', `msgmark:${targetUid}`],
+            ['DELETE FROM kv_store WHERE k = ?', `announce_read:${targetUid}`],
+            ['DELETE FROM users WHERE uid = ?', targetUid],
+          ] as Array<[string, string]>) {
+            await env.DB.prepare(sql).bind(param).run();
+          }
+          await kvBump(env.DB, 'vendor:rev');
+          await kvBump(env.DB, 'market:rev');
+          return json({ ok: true, account: null, deleted: targetUid });
+        }
+
+        return json({ error: 'Unknown account management action' }, 400);
+      }
+
+      if (pathname === '/api/admin/moderation' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        if (!user.admin) return json({ error: 'Not allowed' }, 403);
+        await ensureExtendedTables(env.DB);
+        const action = String(body.action || '').trim();
+        const targetId = String(body.id || '').trim();
+        const reason = String(body.reason || '').trim().slice(0, 300) || 'Removed by Admin moderation';
+        if (!targetId) return json({ error: 'Missing target id' }, 400);
+
+        if (action === 'delete_market_price') {
+          return handleDeleteMarketPrice(user, targetId, reason);
+        }
+
+        if (action === 'delete_vendor_listing') {
+          const existing = await env.DB.prepare('SELECT * FROM vendor_listings WHERE id = ?')
+            .bind(targetId)
+            .first<VendorListingRow>();
+          if (!existing) return json({ error: 'Vendor listing not found' }, 404);
+          await env.DB.prepare('DELETE FROM vendor_listings WHERE id = ?').bind(targetId).run();
+          const rev = await kvBump(env.DB, 'vendor:rev');
+          const parts = existing.id.split(':');
+          const skuId = parts.length > 1 ? parts.slice(1).join(':') : '';
+          if (skuId && existing.vendor_uid) {
+            const vState = await loadVendorState(env.DB, existing.vendor_uid);
+            const sku = vState.skus.find((s) => s.id === skuId);
+            if (sku) {
+              sku.published = false;
+              sku.updated = nowUtcIso();
+              await saveVendorState(env.DB, existing.vendor_uid, vState).catch(() => undefined);
+            }
+          }
+          if (existing.vendor_uid && existing.vendor_uid !== user.uid) {
+            await addSystemMessageEdge(
+              env.DB,
+              existing.vendor_uid,
+              `Moderation notice: Your public listing "${existing.product}" (${existing.shop_name}) was unpublished by Admin. Reason: ${reason}.`
+            ).catch(() => undefined);
+          }
+          return json({ ok: true, rev });
+        }
+
+        if (action === 'feature_event') {
+          const r = await env.DB.prepare('SELECT * FROM events WHERE id = ?')
+            .bind(targetId)
+            .first<EventRow>();
+          if (!r) return json({ error: 'Event not found' }, 404);
+          const nextFeatured = Boolean(body.is_featured);
+          const stamp = nowUtcIso();
+          await env.DB.prepare('UPDATE events SET is_featured = ?, updated = ? WHERE id = ?')
+            .bind(nextFeatured ? 1 : 0, stamp, targetId)
+            .run();
+          const event: LocalEvent = {
+            id: r.id,
+            owner_uid: r.owner_uid,
+            owner_username: r.owner_username,
+            title: r.title,
+            category: r.category,
+            ...(r.event_type ? { event_type: r.event_type } : {}),
+            ...(r.dress_code ? { dress_code: r.dress_code } : {}),
+            county: r.county,
+            venue: r.venue,
+            event_date: r.event_date,
+            event_time: r.event_time,
+            entry_fee_kes: Number(r.entry_fee_kes) || 0,
+            total_seats: Number(r.total_seats ?? 0) || 0,
+            tickets_sold: Number(r.tickets_sold ?? 0) || 0,
+            setup_cost_kes: Number(r.setup_cost_kes ?? 0) || 0,
+            description: r.description,
+            organizer_name: r.organizer_name,
+            is_featured: nextFeatured,
+            mpesa_receipt: r.mpesa_receipt || undefined,
+            created: r.created,
+            updated: stamp,
+            expires_at: r.expires_at || undefined,
+          };
+          return json({ ok: true, event });
+        }
+
+        if (action === 'delete_event') {
+          const row = await env.DB.prepare('SELECT owner_uid FROM events WHERE id = ?')
+            .bind(targetId)
+            .first<{ owner_uid: string }>();
+          if (!row) return json({ error: 'Event not found' }, 404);
+          await env.DB.prepare('DELETE FROM events WHERE id = ?').bind(targetId).run();
+          return json({ ok: true, deleted: targetId });
+        }
+
+        return json({ error: 'Unknown moderation action' }, 400);
       }
 
       if (pathname === '/api/admin/ads' && (request.method === 'GET' || request.method === 'POST')) {

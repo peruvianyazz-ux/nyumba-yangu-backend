@@ -1,6 +1,7 @@
 import type {
   ActiveSessionInfo,
   AdminAccountSummary,
+  AdminOverviewResponse,
   CatalogSearchResponse,
   ChatMessage,
   ChatThreadSummary,
@@ -1124,9 +1125,12 @@ export const api = {
     }>('POST', '/api/business/pos/sync', { events }, null, { 'x-store-key': posApiKey }),
 
   // Admin API (strict username + email directory ONLY; zero private inspection)
+  adminOverview: (token: string | null) =>
+    requestJson<AdminOverviewResponse>('GET', '/api/admin/overview', undefined, token),
+
   adminAccounts: (
     token: string | null,
-    opts?: { q?: string; limit?: number; offset?: number }
+    opts?: { q?: string; filter?: string; limit?: number; offset?: number }
   ) =>
     requestJson<{
       accounts: AdminAccountSummary[];
@@ -1135,6 +1139,39 @@ export const api = {
       limit?: number;
       offset?: number;
     }>('POST', '/api/admin/accounts', opts || {}, token),
+
+  adminManageAccount: (
+    token: string | null,
+    payload: {
+      uid: string;
+      action: 'set_approved' | 'set_role' | 'verify_email' | 'delete_account';
+      approved?: boolean;
+      role?: 'consumer' | 'vendor';
+      admin?: boolean;
+    }
+  ) =>
+    requestJson<{ ok: boolean; account: AdminAccountSummary | null; deleted?: string }>(
+      'POST',
+      '/api/admin/accounts/manage',
+      payload,
+      token
+    ),
+
+  adminModerateContent: (
+    token: string | null,
+    payload: {
+      action: 'delete_market_price' | 'delete_vendor_listing' | 'feature_event' | 'delete_event';
+      id: string;
+      reason?: string;
+      is_featured?: boolean;
+    }
+  ) =>
+    requestJson<{ ok: boolean; rev?: number; event?: LocalEvent }>(
+      'POST',
+      '/api/admin/moderation',
+      payload,
+      token
+    ),
 
   adminListAds: (token: string | null) =>
     requestJson<{ ads: SponsoredAd[] }>('POST', '/api/admin/ads', { action: 'list' }, token),

@@ -1314,18 +1314,44 @@ app.post(
   })
 );
 
-// ---------- Admin Endpoints (Strictly username + email directory ONLY; zero private inspection) ----------
+// ---------- Admin Endpoints (Strictly account metadata & public moderation ONLY; zero private inspection) ----------
+app.get(
+  '/api/admin/overview',
+  wrap(async (req, res) => {
+    const { store, user } = await requireSession(req);
+    res.json(await store.adminOverview(user));
+  })
+);
+
 app.post(
   '/api/admin/accounts',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
     const qRaw = body.q ?? req.query.q;
+    const filterRaw = body.filter ?? req.query.filter;
     const limitRaw = body.limit ?? req.query.limit;
     const offsetRaw = body.offset ?? req.query.offset;
     const q = typeof qRaw === 'string' ? qRaw : undefined;
+    const filter = typeof filterRaw === 'string' ? filterRaw : undefined;
     const limit = typeof limitRaw === 'number' ? limitRaw : typeof limitRaw === 'string' ? Number.parseInt(limitRaw, 10) : undefined;
     const offset = typeof offsetRaw === 'number' ? offsetRaw : typeof offsetRaw === 'string' ? Number.parseInt(offsetRaw, 10) : undefined;
-    res.json(await store.adminAccounts(user, { q, limit, offset }));
+    res.json(await store.adminAccounts(user, { q, filter, limit, offset }));
+  })
+);
+
+app.post(
+  '/api/admin/accounts/manage',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json(await store.adminManageAccount(user, body));
+  })
+);
+
+app.post(
+  '/api/admin/moderation',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json(await store.adminModerateContent(user, body));
   })
 );
 

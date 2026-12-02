@@ -415,6 +415,7 @@ export interface Policies {
   latest_android_version: string;
   android_download_url: string;
   updated: string;
+  policy_revision?: number;
 }
 
 export interface ChatMessage {
@@ -549,7 +550,34 @@ export interface AdminAccountSummary {
   email_verified: boolean;
   admin: boolean;
   role: 'consumer' | 'vendor' | 'admin';
+  approved?: boolean;
+  business_type?: string | null;
+  shop_name?: string | null;
+  auth_provider?: string;
   created: string;
+}
+
+export interface AdminOverviewStats {
+  users_total: number;
+  consumers_count: number;
+  vendors_count: number;
+  admins_count: number;
+  suspended_count: number;
+  unverified_count: number;
+  market_prices_count: number;
+  vendor_listings_count: number;
+  events_count: number;
+  ads_total_count: number;
+  ads_published_count: number;
+  test_accounts_active: number;
+}
+
+export interface AdminOverviewResponse {
+  ok: boolean;
+  stats: AdminOverviewStats;
+  recent_market_prices: MarketPriceEntry[];
+  recent_vendor_listings: VendorListing[];
+  recent_events: LocalEvent[];
 }
 
 export interface VaultEnvelope {

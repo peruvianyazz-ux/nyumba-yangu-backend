@@ -6,10 +6,10 @@ import {
   HelpCircle,
   Lock,
   Mail,
-  MessageCircle,
   ShieldCheck,
   Smartphone,
   Store,
+  User,
 } from 'lucide-react';
 import { ApiHttpError, api } from '../lib/api.ts';
 import {
@@ -71,9 +71,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 }) => {
   const isBusiness = portal === 'vendor';
   const accentBg = isBusiness ? 'bg-[#2EAB48] hover:bg-[#248F3B]' : 'bg-[#1F5FCF] hover:bg-[#194EB0]';
-  const accentText = 'text-lime-300';
-  const accentRing = 'focus:border-lime-300/70 focus:ring-lime-300/30';
-  const accentCheckbox = 'text-emerald-500 focus:ring-lime-300';
+  const accentText = isBusiness ? 'text-lime-300' : 'text-sky-300';
+  const accentRing = isBusiness
+    ? 'focus:border-lime-300/70 focus:ring-lime-300/30'
+    : 'focus:border-sky-300/80 focus:ring-sky-300/35';
+  const accentCheckbox = isBusiness
+    ? 'text-emerald-500 focus:ring-lime-300'
+    : 'text-blue-600 focus:ring-sky-300';
 
   const [mode, setMode] = useState<AuthMode>('login');
   const [username, setUsername] = useState('');
@@ -121,9 +125,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     wrappedDekRecovery: string | null;
   } | null>(null);
 
-  // Firebase Google Sign-In & free WhatsApp verification state
-  const [whatsappVerifyOpen, setWhatsappVerifyOpen] = useState(false);
-  const [whatsappNumberInput, setWhatsappNumberInput] = useState('');
+  // Firebase Google Sign-In pending vendor profile completion state
   const [pendingFirebaseAuth, setPendingFirebaseAuth] = useState<FirebaseSignInResult | null>(null);
 
   useEffect(() => {
@@ -374,7 +376,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     }).catch((err) => console.warn('Firestore profile sync skipped:', err));
 
     setPendingFirebaseAuth(null);
-    setWhatsappVerifyOpen(false);
     onAuthenticated(session, remember, null);
   };
 
@@ -403,14 +404,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     } finally {
       setLoading(false);
     }
-  };
-
-  const whatsappSupportDigits = SUPPORT_PHONE.replace(/\D+/g, '').replace(/^0/, '254') || '254702708683';
-  const buildWhatsappVerifyHref = () => {
-    const who = username.trim() || email.trim() || whatsappNumberInput.trim() || 'New Maze Account';
-    const portalLabel = isBusiness ? 'Maze Business' : 'Maze Household';
-    const msg = `Hello Maze Support, please verify my ${portalLabel} account (${who}${whatsappNumberInput.trim() ? `, WhatsApp: ${whatsappNumberInput.trim()}` : ''}).`;
-    return `https://wa.me/${whatsappSupportDigits}?text=${encodeURIComponent(msg)}`;
   };
 
   const handleCompleteFirebaseVendor = async (e: React.FormEvent) => {
@@ -581,14 +574,22 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     }
   };
 
-  const glassInput = `w-full min-h-[44px] rounded-xl border border-white/25 bg-white/15 backdrop-blur-md px-3.5 py-2 text-sm text-white placeholder:text-white/60 focus:outline-none focus:ring-2 ${accentRing}`;
-  const glassSelect =
-    'w-full min-h-[40px] rounded-xl border border-white/25 bg-slate-900/75 px-3 text-xs text-white focus:outline-none focus:ring-2 focus:ring-lime-300/40';
-  const primaryBtn =
-    'w-full min-h-[46px] rounded-xl text-slate-950 text-sm font-bold disabled:opacity-60 transition-all shadow-[0_8px_24px_rgba(16,185,129,0.35)] hover:brightness-105 active:scale-[0.99]';
-  const primaryGradient = {
-    background: 'linear-gradient(90deg, #a3e635 0%, #10b981 100%)',
-  };
+  const glassInput = isBusiness
+    ? `w-full min-h-[44px] rounded-xl border border-white/25 bg-white/15 backdrop-blur-md px-3.5 py-2 text-sm text-white placeholder:text-white/60 focus:outline-none focus:ring-2 ${accentRing}`
+    : `w-full min-h-[46px] rounded-2xl border border-white/45 bg-white/10 backdrop-blur-md px-4 py-2.5 text-sm text-white placeholder:text-white/75 focus:outline-none focus:ring-2 ${accentRing}`;
+  const glassSelect = isBusiness
+    ? 'w-full min-h-[40px] rounded-xl border border-white/25 bg-slate-900/75 px-3 text-xs text-white focus:outline-none focus:ring-2 focus:ring-lime-300/40'
+    : 'w-full min-h-[40px] rounded-xl border border-white/35 bg-slate-900/75 px-3 text-xs text-white focus:outline-none focus:ring-2 focus:ring-sky-300/45';
+  const primaryBtn = isBusiness
+    ? 'w-full min-h-[46px] rounded-xl text-slate-950 text-sm font-bold disabled:opacity-60 transition-all shadow-[0_8px_24px_rgba(16,185,129,0.35)] hover:brightness-105 active:scale-[0.99]'
+    : 'w-full min-h-[48px] rounded-2xl text-white text-sm font-bold tracking-wide disabled:opacity-60 transition-all shadow-[0_10px_28px_rgba(37,99,235,0.42)] hover:brightness-105 active:scale-[0.99]';
+  const primaryGradient = isBusiness
+    ? {
+        background: 'linear-gradient(90deg, #a3e635 0%, #10b981 100%)',
+      }
+    : {
+        background: 'linear-gradient(90deg, #3b8ec5 0%, #2563eb 52%, #1d4ed8 100%)',
+      };
 
   return (
     <div
@@ -596,7 +597,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       style={{
         background: isBusiness
           ? 'radial-gradient(circle at 18% 18%, rgba(16, 185, 129, 0.42), transparent 46%), radial-gradient(circle at 85% 22%, rgba(163, 230, 53, 0.25), transparent 42%), linear-gradient(135deg, #062114 0%, #0d3622 52%, #07190e 100%)'
-          : 'radial-gradient(circle at 20% 20%, rgba(56, 189, 248, 0.35), transparent 45%), radial-gradient(circle at 82% 78%, rgba(16, 185, 129, 0.28), transparent 46%), linear-gradient(135deg, #091326 0%, #112a54 55%, #081224 100%)',
+          : 'radial-gradient(circle at 20% 20%, rgba(56, 189, 248, 0.36), transparent 45%), radial-gradient(circle at 82% 78%, rgba(37, 99, 235, 0.32), transparent 48%), linear-gradient(135deg, #08142b 0%, #102a56 55%, #071226 100%)',
       }}
     >
       {/* Full-Viewport Compressed WebP Landscape Backdrop + Atmospheric Overlay */}
@@ -611,7 +612,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           className={`absolute inset-0 ${
             isBusiness
               ? 'bg-gradient-to-br from-[#061f12]/72 via-[#0f3823]/56 to-[#05160c]/78'
-              : 'bg-gradient-to-br from-[#09152b]/72 via-[#102952]/56 to-[#071122]/78'
+              : 'bg-gradient-to-br from-[#08152e]/68 via-[#102b59]/50 to-[#061228]/74'
           }`}
         />
       </div>
@@ -621,31 +622,35 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         <div
           className={`w-full ${
             mode === 'signup' && accountRole === 'vendor' ? 'max-w-2xl' : 'max-w-md'
-          } transition-all duration-300 rounded-[24px] p-6 sm:p-8 text-white shadow-[0_24px_64px_rgba(2,6,23,0.55)]`}
+          } transition-all duration-300 ${
+            isBusiness ? 'rounded-[24px] p-6 sm:p-8' : 'rounded-[28px] p-7 sm:p-8'
+          } text-white shadow-[0_24px_64px_rgba(2,6,23,0.55)]`}
           style={{
-            backdropFilter: 'blur(18px) saturate(160%)',
-            WebkitBackdropFilter: 'blur(18px) saturate(160%)',
-            background: 'rgba(255, 255, 255, 0.14)',
-            border: '1px solid rgba(255, 255, 255, 0.25)',
+            backdropFilter: isBusiness ? 'blur(18px) saturate(160%)' : 'blur(22px) saturate(155%)',
+            WebkitBackdropFilter: isBusiness ? 'blur(18px) saturate(160%)' : 'blur(22px) saturate(155%)',
+            background: isBusiness ? 'rgba(255, 255, 255, 0.14)' : 'rgba(255, 255, 255, 0.15)',
+            border: isBusiness
+              ? '1px solid rgba(255, 255, 255, 0.25)'
+              : '1px solid rgba(255, 255, 255, 0.52)',
           }}
         >
           {/* Brand Header + Household / Business Portal Switcher */}
-          <div className="flex items-center justify-between gap-3 mb-5">
-            <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center justify-between gap-2 sm:gap-3 mb-5">
+            <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
               <img
                 src={isBusiness ? '/business-icon.png' : '/icon.png'}
                 alt={isBusiness ? 'Maze® Business icon' : 'Maze® icon'}
-                className="w-11 h-11 rounded-2xl border border-white/30 object-cover bg-white/90 shadow-sm shrink-0"
+                className="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl border border-white/30 object-cover bg-white/90 shadow-sm shrink-0"
                 referrerPolicy="no-referrer"
               />
               <div className="min-w-0">
-                <h1 className="text-xl font-bold tracking-tight text-white truncate">
+                <h1 className="text-lg sm:text-xl font-bold tracking-tight text-white truncate">
                   {isBusiness ? 'Maze® Business' : 'Maze®'}
                 </h1>
-                <p className="text-xs text-white/75 truncate">
+                <p className={`text-[11px] sm:text-xs text-white/80 ${isBusiness ? 'truncate' : 'whitespace-nowrap'}`}>
                   {isBusiness
                     ? 'Vendor Stock, POS & Live Shelf Prices'
-                    : 'Nyumba Yangu · Home Manager'}
+                    : 'Nyumba Yangu'}
                 </p>
               </div>
             </div>
@@ -655,9 +660,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 <button
                   type="button"
                   onClick={() => onSwitchPortal('consumer')}
-                  className={`px-3 py-1.5 rounded-full text-[11px] font-semibold transition-all ${
+                  className={`px-2.5 sm:px-3 py-1.5 rounded-full text-[11px] font-semibold transition-all ${
                     !isBusiness
-                      ? 'bg-white text-slate-950 shadow-xs'
+                      ? 'bg-sky-400 text-slate-950 shadow-xs'
                       : 'text-white/80 hover:text-white'
                   }`}
                 >
@@ -666,7 +671,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 <button
                   type="button"
                   onClick={() => onSwitchPortal('vendor')}
-                  className={`px-3 py-1.5 rounded-full text-[11px] font-semibold transition-all ${
+                  className={`px-2.5 sm:px-3 py-1.5 rounded-full text-[11px] font-semibold transition-all ${
                     isBusiness
                       ? 'bg-emerald-400 text-slate-950 shadow-xs'
                       : 'text-white/80 hover:text-white'
@@ -679,8 +684,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           </div>
 
           <div className="mb-5">
-            <h2 className="text-lg sm:text-xl font-bold text-white">
-              {mode === 'login' && `Sign in to ${isBusiness ? 'Maze® Business' : 'your account'}`}
+            <h2 className={`${!isBusiness && mode === 'login' ? 'text-2xl sm:text-[26px] tracking-tight' : 'text-lg sm:text-xl'} font-bold text-white`}>
+              {mode === 'login' && (isBusiness ? 'Sign in to Maze® Business' : 'Login')}
               {mode === 'signup' &&
                 (accountRole === 'vendor'
                   ? 'Create a Maze® Business account'
@@ -693,7 +698,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             </h2>
             <p className="text-xs sm:text-sm text-white/80 mt-1 leading-relaxed">
               {mode === 'login' &&
-                `Enter your credentials or sign in instantly with Google to access your ${isBusiness ? 'vendor POS & catalog' : 'household & market'} workspace.`}
+                (isBusiness
+                  ? 'Sign in with your account or Google to manage your business.'
+                  : 'Welcome back, please login to your account')}
               {mode === 'signup' && 'Create an account with a 6-digit email code or continue with Google.'}
               {mode === 'verify' &&
                 `Enter the 6-digit code sent to ${maskedEmail || 'your email'}. Valid for 15 minutes.`}
@@ -702,7 +709,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 'Enter your username or verified email to receive a 6-digit reset code.'}
               {mode === 'forgot_confirm' && `Enter the 6-digit code sent to ${maskedEmail || 'your email'}.`}
               {mode === 'firebase_vendor_setup' &&
-                'Pick your industry mini-app so your dashboard opens in that exact workspace, then add your Kenyan County, Town & Location.'}
+                'Select your business category and shop location.'}
             </p>
           </div>
 
@@ -716,28 +723,132 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           )}
 
           {info && (
-            <div className="mb-4 rounded-xl border border-lime-300/40 bg-emerald-950/55 backdrop-blur-md px-3.5 py-2.5 text-xs sm:text-sm text-lime-100">
+            <div
+              className={`mb-4 rounded-xl border backdrop-blur-md px-3.5 py-2.5 text-xs sm:text-sm ${
+                isBusiness
+                  ? 'border-lime-300/40 bg-emerald-950/55 text-lime-100'
+                  : 'border-sky-300/45 bg-sky-950/60 text-sky-100'
+              }`}
+            >
               {info}
             </div>
           )}
 
           {mode === 'login' && (
             <form onSubmit={handleSignIn} className="space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-white/90 mb-1.5">Username</label>
-                <input
-                  type="text"
-                  autoComplete="username"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  className={glassInput}
-                  placeholder="Your username"
-                />
-              </div>
+              {isBusiness ? (
+                <>
+                  <div>
+                    <label htmlFor="auth-username" className="block text-xs font-semibold text-white/90 mb-1.5">
+                      Username
+                    </label>
+                    <input
+                      id="auth-username"
+                      type="text"
+                      autoComplete="username"
+                      value={username}
+                      onChange={(e) => setUsername(e.target.value)}
+                      className={glassInput}
+                      placeholder="Your username"
+                    />
+                  </div>
 
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="block text-xs font-semibold text-white/90">Password</label>
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label htmlFor="auth-password" className="block text-xs font-semibold text-white/90">
+                        Password
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          clearFeedback();
+                          setResetIdentifier(username);
+                          setMode('forgot_start');
+                        }}
+                        className={`text-xs font-semibold ${accentText} hover:underline`}
+                      >
+                        Forgot password?
+                      </button>
+                    </div>
+                    <div className="relative">
+                      <input
+                        id="auth-password"
+                        type={showPass ? 'text' : 'password'}
+                        autoComplete="current-password"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        className={`${glassInput} pr-11`}
+                        placeholder="Minimum 8 characters"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPass((v) => !v)}
+                        aria-label={showPass ? 'Hide password' : 'Show password'}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 p-2 text-white/75 hover:text-white"
+                      >
+                        {showPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="relative">
+                    <label htmlFor="auth-username" className="sr-only">
+                      Username
+                    </label>
+                    <input
+                      id="auth-username"
+                      type="text"
+                      autoComplete="username"
+                      value={username}
+                      onChange={(e) => setUsername(e.target.value)}
+                      className={`${glassInput} pr-11`}
+                      placeholder="Username"
+                    />
+                    <User
+                      className="w-4 h-4 text-white/80 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                      aria-hidden="true"
+                    />
+                  </div>
+
+                  <div className="relative">
+                    <label htmlFor="auth-password" className="sr-only">
+                      Password
+                    </label>
+                    <input
+                      id="auth-password"
+                      type={showPass ? 'text' : 'password'}
+                      autoComplete="current-password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      className={`${glassInput} pr-11`}
+                      placeholder="Password"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPass((v) => !v)}
+                      aria-label={showPass ? 'Hide password' : 'Show password'}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 p-2 text-white/80 hover:text-white"
+                    >
+                      {showPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </>
+              )}
+
+              <div className="flex items-center justify-between gap-2">
+                <label className="flex items-center gap-2.5 text-xs sm:text-sm text-white/90 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={remember}
+                    onChange={(e) => setRemember(e.target.checked)}
+                    className={`h-4 w-4 rounded border-white/50 bg-white/15 ${accentCheckbox}`}
+                  />
+                  <span>{isBusiness ? 'Keep me signed in on this device' : 'Remember me'}</span>
+                </label>
+
+                {!isBusiness && (
                   <button
                     type="button"
                     onClick={() => {
@@ -749,36 +860,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   >
                     Forgot password?
                   </button>
-                </div>
-                <div className="relative">
-                  <input
-                    type={showPass ? 'text' : 'password'}
-                    autoComplete="current-password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className={`${glassInput} pr-11`}
-                    placeholder="Minimum 8 characters"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPass((v) => !v)}
-                    aria-label={showPass ? 'Hide password' : 'Show password'}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 p-2 text-white/75 hover:text-white"
-                  >
-                    {showPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
+                )}
               </div>
-
-              <label className="flex items-center gap-2.5 text-xs sm:text-sm text-white/90 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={remember}
-                  onChange={(e) => setRemember(e.target.checked)}
-                  className={`h-4 w-4 rounded border-white/40 bg-white/15 ${accentCheckbox}`}
-                />
-                <span>Keep me signed in on this device</span>
-              </label>
 
               <button
                 type="submit"
@@ -786,8 +869,26 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 style={primaryGradient}
                 className={primaryBtn}
               >
-                {loading ? 'Signing in...' : 'Sign in'}
+                {loading ? 'Signing in...' : isBusiness ? 'Sign in' : 'Login'}
               </button>
+
+              {!isBusiness && (
+                <div className="text-center text-xs sm:text-sm text-white/85">
+                  Don&apos;t have an account?{' '}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearFeedback();
+                      setPassword('');
+                      setPassword2('');
+                      setMode('signup');
+                    }}
+                    className="font-bold text-white hover:text-sky-200 hover:underline"
+                  >
+                    Sign up
+                  </button>
+                </div>
+              )}
 
               <div className="relative py-1 flex items-center gap-2 text-[11px] text-white/60">
                 <div className="flex-1 h-px bg-white/20" />
@@ -795,12 +896,12 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 <div className="flex-1 h-px bg-white/20" />
               </div>
 
-              <div className="space-y-2">
+              <div>
                 <button
                   type="button"
                   disabled={loading}
                   onClick={handleGoogleAuth}
-                  className="w-full min-h-[44px] rounded-xl border border-white/25 bg-white/95 hover:bg-white text-slate-900 text-xs sm:text-sm font-bold flex items-center justify-center gap-2.5 shadow-xs transition-all cursor-pointer disabled:opacity-60"
+                  className={`w-full min-h-[44px] ${isBusiness ? 'rounded-xl' : 'rounded-2xl'} border border-white/25 bg-white/95 hover:bg-white text-slate-900 text-xs sm:text-sm font-bold flex items-center justify-center gap-2.5 shadow-xs transition-all cursor-pointer disabled:opacity-60`}
                 >
                   <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                     <path
@@ -822,65 +923,24 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   </svg>
                   Continue with Google
                 </button>
-                <button
-                  type="button"
-                  disabled={loading}
-                  onClick={() => {
-                    clearFeedback();
-                    setWhatsappVerifyOpen((v) => !v);
-                  }}
-                  className={`w-full min-h-[40px] rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer disabled:opacity-60 ${
-                    whatsappVerifyOpen
-                      ? 'border-emerald-300/80 bg-emerald-500/25 text-white'
-                      : 'border-emerald-300/35 bg-emerald-500/15 hover:bg-emerald-500/25 text-white'
-                  }`}
-                >
-                  <MessageCircle className="w-4 h-4 text-emerald-300" />
-                  Verify via WhatsApp (Free)
-                </button>
               </div>
 
-              {whatsappVerifyOpen && (
-                <div className="rounded-2xl border border-emerald-300/35 bg-slate-950/60 p-3.5 space-y-2.5">
-                  <p className="text-xs font-semibold text-emerald-200">
-                    Free WhatsApp Verification &amp; Support
-                  </p>
-                  <p className="text-[11px] text-white/80 leading-relaxed">
-                    Paid SMS OTP is disabled. For instant access use <strong>Continue with Google</strong> or message Maze Support on WhatsApp ({SUPPORT_PHONE}) to verify your account for free.
-                  </p>
-                  <input
-                    type="tel"
-                    value={whatsappNumberInput}
-                    onChange={(e) => setWhatsappNumberInput(e.target.value)}
-                    placeholder="Your WhatsApp number (e.g. 0712345678)"
-                    className={glassInput}
-                  />
-                  <a
-                    href={buildWhatsappVerifyHref()}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="w-full min-h-[42px] px-4 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-xs font-bold flex items-center justify-center gap-2 transition-colors"
+              {isBusiness && (
+                <div className="pt-1 text-center">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearFeedback();
+                      setPassword('');
+                      setPassword2('');
+                      setMode('signup');
+                    }}
+                    className={`text-xs sm:text-sm font-semibold ${accentText} hover:underline min-h-[38px]`}
                   >
-                    <MessageCircle className="w-4 h-4" />
-                    Open WhatsApp Verification
-                  </a>
+                    New here? Create an account
+                  </button>
                 </div>
               )}
-
-              <div className="pt-1 text-center">
-                <button
-                  type="button"
-                  onClick={() => {
-                    clearFeedback();
-                    setPassword('');
-                    setPassword2('');
-                    setMode('signup');
-                  }}
-                  className={`text-xs sm:text-sm font-semibold ${accentText} hover:underline min-h-[38px]`}
-                >
-                  New here? Create an account
-                </button>
-              </div>
             </form>
           )}
 
@@ -893,7 +953,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   onClick={() => setAccountRole('consumer')}
                   className={`min-h-[42px] rounded-xl border text-xs font-semibold transition-all flex items-center justify-center gap-1.5 ${
                     accountRole === 'consumer'
-                      ? 'border-lime-300/70 bg-white/25 text-white shadow-xs'
+                      ? isBusiness
+                        ? 'border-lime-300/70 bg-white/25 text-white shadow-xs'
+                        : 'border-sky-300/80 bg-sky-500/25 text-white shadow-xs'
                       : 'border-white/20 bg-white/5 text-white/75 hover:bg-white/15'
                   }`}
                 >
@@ -949,13 +1011,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     compact
                     activeType={businessType}
                     saving={loading}
-                    title="Select Business Type (Default Interface) *"
-                    subtitle="Your business workspace opens directly in the mini-app you choose here."
+                    title="Select Business Type *"
+                    subtitle="Choose the category that best fits your business."
                     onSelect={setBusinessType}
                   />
 
                   <div className="rounded-2xl border border-white/25 bg-slate-950/35 p-3.5 space-y-3">
-                    <p className="text-xs font-bold text-lime-300">
+                    <p className={`text-xs font-bold ${accentText}`}>
                       Shop Location &amp; Store Identity (Mandatory for Vendor Prices)
                     </p>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -1130,7 +1192,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               </label>
 
               <p className="text-[11px] text-white/70 leading-relaxed">
-                Email verification uses a one-time 6-digit code. Protected in accordance with the Kenya Data Protection Act, 2019 — delete your account and cloud data anytime.
+                Verified via 6-digit email code or Google. Kenya Data Protection Act, 2019 compliant.
               </p>
 
               <button
@@ -1142,12 +1204,12 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 {loading ? 'Sending code...' : 'Create account & send code'}
               </button>
 
-              <div className="space-y-2">
+              <div>
                 <button
                   type="button"
                   disabled={loading}
                   onClick={handleGoogleAuth}
-                  className="w-full min-h-[42px] rounded-xl border border-white/25 bg-white/95 hover:bg-white text-slate-900 text-xs sm:text-sm font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                  className={`w-full min-h-[42px] ${isBusiness ? 'rounded-xl' : 'rounded-2xl'} border border-white/25 bg-white/95 hover:bg-white text-slate-900 text-xs sm:text-sm font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60`}
                 >
                   <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                     <path
@@ -1169,50 +1231,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   </svg>
                   Continue with Google
                 </button>
-                <button
-                  type="button"
-                  disabled={loading}
-                  onClick={() => {
-                    clearFeedback();
-                    setWhatsappVerifyOpen((v) => !v);
-                  }}
-                  className={`w-full min-h-[40px] rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 ${
-                    whatsappVerifyOpen
-                      ? 'border-emerald-300/80 bg-emerald-500/25 text-white'
-                      : 'border-emerald-300/35 bg-emerald-500/15 hover:bg-emerald-500/25 text-white'
-                  }`}
-                >
-                  <MessageCircle className="w-3.5 h-3.5 text-emerald-300" />
-                  Verify via WhatsApp (Free)
-                </button>
               </div>
-
-              {whatsappVerifyOpen && (
-                <div className="rounded-2xl border border-emerald-300/35 bg-slate-950/60 p-3.5 space-y-2.5">
-                  <p className="text-xs font-semibold text-emerald-200">
-                    Free WhatsApp Verification &amp; Support
-                  </p>
-                  <p className="text-[11px] text-white/80 leading-relaxed">
-                    Paid SMS OTP is disabled. Use <strong>Continue with Google</strong> or message Maze Support on WhatsApp ({SUPPORT_PHONE}) to verify your account for free.
-                  </p>
-                  <input
-                    type="tel"
-                    value={whatsappNumberInput}
-                    onChange={(e) => setWhatsappNumberInput(e.target.value)}
-                    placeholder="Your WhatsApp number (e.g. 0712345678)"
-                    className={glassInput}
-                  />
-                  <a
-                    href={buildWhatsappVerifyHref()}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="w-full min-h-[42px] px-4 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-xs font-bold flex items-center justify-center gap-2 transition-colors"
-                  >
-                    <MessageCircle className="w-4 h-4" />
-                    Open WhatsApp Verification
-                  </a>
-                </div>
-              )}
 
               <div className="pt-1 text-center">
                 <button
@@ -1372,7 +1391,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   />
                 </div>
               ) : (
-                <div className="rounded-xl border border-lime-300/35 bg-lime-300/10 px-3.5 py-2.5 text-xs text-lime-200 font-medium">
+                <div
+                  className={`rounded-xl border px-3.5 py-2.5 text-xs font-medium ${
+                    isBusiness
+                      ? 'border-lime-300/35 bg-lime-300/10 text-lime-200'
+                      : 'border-sky-300/40 bg-sky-400/15 text-sky-100'
+                  }`}
+                >
                   Email code verified. Enter your Recovery Key below to re-wrap your encrypted vault key.
                 </div>
               )}
@@ -1458,8 +1483,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 compact
                 activeType={businessType}
                 saving={loading}
-                title="Select Business Type (Default Interface) *"
-                subtitle="Your business account opens directly in this industry workspace."
+                title="Select Business Type *"
+                subtitle="Choose your business category."
                 onSelect={setBusinessType}
               />
               <div className="rounded-2xl border border-white/25 bg-slate-950/35 p-3.5 space-y-3">
@@ -1575,7 +1600,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           {/* Kenya Data Protection Act, 2019 Notice & Legal Links */}
           <div className="mt-6 pt-4 border-t border-white/20 space-y-2.5">
             <div className="flex items-start gap-2 text-[11px] text-white/80 leading-relaxed">
-              <ShieldCheck className="w-4 h-4 text-lime-300 shrink-0 mt-0.5" />
+              <ShieldCheck className={`w-4 h-4 ${accentText} shrink-0 mt-0.5`} />
               <span>
                 Kenya Data Protection Act, 2019 compliant · Compact &lt;15 MB apps synced across Web, Android &amp; Windows.
               </span>
@@ -1584,7 +1609,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               <button
                 type="button"
                 onClick={() => setLegalTab('setup')}
-                className="inline-flex items-center gap-1 text-lime-300 hover:underline font-medium min-h-[30px]"
+                className={`inline-flex items-center gap-1 ${accentText} hover:underline font-medium min-h-[30px]`}
               >
                 <HelpCircle className="w-3.5 h-3.5" />
                 Setup &amp; Apps
@@ -1603,7 +1628,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 onClick={() => setLegalTab('terms')}
                 className="hover:text-white hover:underline min-h-[30px]"
               >
-                Terms
+                Terms &amp; EULA
               </button>
               {onOpenDownloads && (
                 <>
@@ -1611,7 +1636,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   <button
                     type="button"
                     onClick={onOpenDownloads}
-                    className="inline-flex items-center gap-1 text-lime-300 font-semibold hover:underline min-h-[30px]"
+                    className={`inline-flex items-center gap-1 ${accentText} font-semibold hover:underline min-h-[30px]`}
                   >
                     <Smartphone className="w-3 h-3" />
                     .apk / .exe
@@ -1624,7 +1649,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   <button
                     type="button"
                     onClick={install}
-                    className="text-lime-300 font-semibold hover:underline min-h-[30px]"
+                    className={`${accentText} font-semibold hover:underline min-h-[30px]`}
                   >
                     Install Web App
                   </button>
@@ -1636,7 +1661,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   <button
                     type="button"
                     onClick={() => setShowIOSGuide(true)}
-                    className="text-lime-300 font-semibold hover:underline min-h-[30px]"
+                    className={`${accentText} font-semibold hover:underline min-h-[30px]`}
                   >
                     Install on iOS
                   </button>

@@ -421,7 +421,7 @@ export const BusinessTypeSelectorGrid: React.FC<BusinessTypeSelectorGridProps> =
               : 'border-amber-200 bg-amber-50 text-amber-900'
           }`}
         >
-          Tap your business category above so your account opens directly into its tailored workspace instead of generic retail.
+          Tap your business category above to open your tailored workspace.
         </div>
       )}
     </section>

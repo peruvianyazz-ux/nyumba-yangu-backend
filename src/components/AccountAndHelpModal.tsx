@@ -1,18 +1,28 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  Ban,
+  BarChart3,
+  CheckCircle2,
   Eye,
   FileText,
   KeyRound,
   Laptop,
   Lock,
   LogOut,
+  Megaphone,
   Paperclip,
   RefreshCw,
+  RotateCcw,
+  Scale,
   Shield,
+  Sparkles,
+  Star,
   Trash2,
   Upload,
   User,
+  UserCheck,
+  Wrench,
   X,
 } from 'lucide-react';
 import { api } from '../lib/api.ts';
@@ -32,6 +42,7 @@ import {
   COMPANY_ADDRESS,
   COMPANY_NAME,
   COPYRIGHT_NOTICE,
+  defaultPolicies,
   isBuiltinReleasePortalUrl,
   resolveLiveDownloadUrl,
   SUPPORT_EMAIL,
@@ -41,13 +52,16 @@ import {
   isTestAccountUid,
   type TestAccountsStatusResponse,
 } from '../shared/testAccounts.ts';
-import type {
-  ActiveSessionInfo,
-  AdminAccountSummary,
-  EncryptedFileMeta,
-  Policies,
-  SessionInfo,
-  SyncConflict,
+import {
+  ANNOUNCEMENTS_THREAD_ID,
+  type ActiveSessionInfo,
+  type AdminAccountSummary,
+  type AdminOverviewResponse,
+  type EncryptedFileMeta,
+  type Policies,
+  type SessionInfo,
+  type SponsoredAd,
+  type SyncConflict,
 } from '../shared/types.ts';
 
 interface AccountAndHelpModalProps {
@@ -118,13 +132,34 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
   const [activeSessions, setActiveSessions] = useState<ActiveSessionInfo[]>([]);
   const [loadingSessions, setLoadingSessions] = useState(false);
 
-  // Admin state (strict username + email directory ONLY)
+  // Admin Console state (strictly zero private household inspection)
+  const [adminSubTab, setAdminSubTab] = useState<'overview' | 'accounts' | 'moderation' | 'policies' | 'system'>('overview');
+  const [adminOverview, setAdminOverview] = useState<AdminOverviewResponse | null>(null);
+  const [loadingOverview, setLoadingOverview] = useState(false);
+  const [adminAds, setAdminAds] = useState<SponsoredAd[]>([]);
+  const [announcementDraft, setAnnouncementDraft] = useState('');
+  const [announcementBusy, setAnnouncementBusy] = useState(false);
+
   const [accounts, setAccounts] = useState<AdminAccountSummary[]>([]);
   const [accountsQuery, setAccountsQuery] = useState('');
+  const [accountsFilter, setAccountsFilter] = useState<'all' | 'vendor' | 'consumer' | 'admin' | 'suspended' | 'unverified'>('all');
   const [accountsTotal, setAccountsTotal] = useState<number | null>(null);
   const [accountsHasMore, setAccountsHasMore] = useState(false);
   const [loadingAccounts, setLoadingAccounts] = useState(false);
   const [loadingMoreAccounts, setLoadingMoreAccounts] = useState(false);
+  const [managingUid, setManagingUid] = useState<string | null>(null);
+  const [confirmDeleteUid, setConfirmDeleteUid] = useState<string | null>(null);
+
+  const [modSection, setModSection] = useState<'ads' | 'listings' | 'prices' | 'events'>('ads');
+  const [modReason, setModReason] = useState('');
+  const [modBusyId, setModBusyId] = useState<string | null>(null);
+  const [newAdTitle, setNewAdTitle] = useState('');
+  const [newAdSponsor, setNewAdSponsor] = useState('Maze® Official');
+  const [newAdDesc, setNewAdDesc] = useState('');
+  const [newAdLink, setNewAdLink] = useState('');
+  const [newAdSaving, setNewAdSaving] = useState(false);
+
+  const [policySubTab, setPolicySubTab] = useState<'setup' | 'privacy' | 'terms' | 'ads'>('terms');
   const [policyDraft, setPolicyDraft] = useState<Policies>(policies);
   const [testAccountsStatus, setTestAccountsStatus] = useState<TestAccountsStatusResponse | null>(null);
   const [testAccountsBusy, setTestAccountsBusy] = useState(false);
@@ -151,6 +186,26 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
   const hasLocalPassword = session.has_local_password !== false;
   const hasVault = Boolean(session.vault_envelope);
 
+  const loadAdminOverviewAndAds = async () => {
+    if (!session.admin || !session.token) return;
+    setLoadingOverview(true);
+    try {
+      const [ov, adsRes] = await Promise.all([
+        api.adminOverview(session.token),
+        api.adminListAds(session.token),
+      ]);
+      setAdminOverview(ov);
+      setAdminAds(adsRes.ads || []);
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to load admin overview',
+      });
+    } finally {
+      setLoadingOverview(false);
+    }
+  };
+
   useEffect(() => {
     if (open) {
       setTab(initialTab);
@@ -159,6 +214,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
       setFeedback(null);
       setShowDeleteConfirm(false);
       setDeletePass('');
+      setConfirmDeleteUid(null);
       setShowEnableE2eeForm(false);
       setE2eePassphrase('');
       setShowDisableE2eeForm(false);
@@ -187,7 +243,12 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
     const timer = window.setTimeout(() => {
       setLoadingAccounts(true);
       api
-        .adminAccounts(session.token, { q: accountsQuery.trim() || undefined, limit: 100, offset: 0 })
+        .adminAccounts(session.token, {
+          q: accountsQuery.trim() || undefined,
+          filter: accountsFilter,
+          limit: 100,
+          offset: 0,
+        })
         .then((res) => {
           if (cancelled) return;
           setAccounts(res.accounts || []);
@@ -209,7 +270,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [open, tab, session.admin, session.token, accountsQuery]);
+  }, [open, tab, session.admin, session.token, accountsQuery, accountsFilter]);
 
   useEffect(() => {
     if (open && tab === 'admin' && session.admin) {
@@ -217,6 +278,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
         .adminTestAccountsStatus(session.token)
         .then((res) => setTestAccountsStatus(res))
         .catch(() => null);
+      void loadAdminOverviewAndAds();
     }
   }, [open, tab, session.admin, session.token]);
 
@@ -506,8 +568,8 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
     setFeedback(null);
     setBusy(true);
     try {
-      await onSavePolicies(policyDraft);
-      setFeedback({ type: 'ok', text: 'Policies and release settings published' });
+      await onSavePolicies({ ...policyDraft, policy_revision: defaultPolicies().policy_revision });
+      setFeedback({ type: 'ok', text: 'Policies, Terms & EULA published live to all apps.' });
     } catch (err) {
       setFeedback({
         type: 'err',
@@ -518,6 +580,170 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
     }
   };
 
+  const handleBroadcastAnnouncement = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const text = announcementDraft.trim();
+    if (!text) return;
+    setFeedback(null);
+    setAnnouncementBusy(true);
+    try {
+      await api.sendMessages(
+        session.token,
+        [{ id: `ann_${Date.now().toString(36)}`, body: text, created: new Date().toISOString() }],
+        ANNOUNCEMENTS_THREAD_ID
+      );
+      setAnnouncementDraft('');
+      setFeedback({ type: 'ok', text: 'Official Maze announcement delivered to all users.' });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Could not broadcast announcement',
+      });
+    } finally {
+      setAnnouncementBusy(false);
+    }
+  };
+
+  const handleManageAccount = async (
+    uid: string,
+    action: 'set_approved' | 'set_role' | 'verify_email' | 'delete_account',
+    extra?: { approved?: boolean; role?: 'consumer' | 'vendor'; admin?: boolean }
+  ) => {
+    setFeedback(null);
+    setManagingUid(uid);
+    try {
+      const res = await api.adminManageAccount(session.token, { uid, action, ...extra });
+      setConfirmDeleteUid(null);
+      if (action === 'delete_account') {
+        setAccounts((prev) => prev.filter((a) => a.uid !== uid));
+        setAccountsTotal((t) => (typeof t === 'number' ? Math.max(0, t - 1) : t));
+        setFeedback({ type: 'ok', text: 'Account and associated public data deleted permanently.' });
+      } else if (res.account) {
+        setAccounts((prev) => prev.map((a) => (a.uid === uid ? res.account! : a)));
+        setFeedback({
+          type: 'ok',
+          text:
+            action === 'set_approved'
+              ? res.account.approved === false
+                ? `Suspended @${res.account.username} and dropped active sessions.`
+                : `Reactivated @${res.account.username}.`
+              : action === 'verify_email'
+                ? `Email verified for @${res.account.username}.`
+                : `Updated role for @${res.account.username} (${res.account.admin ? 'Admin' : res.account.role}).`,
+        });
+      }
+      await loadAdminOverviewAndAds();
+      onDataMutated?.();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Account governance action failed',
+      });
+    } finally {
+      setManagingUid(null);
+    }
+  };
+
+  const handleModerateAd = async (id: string, nextAction: 'publish' | 'suspend' | 'delete') => {
+    setFeedback(null);
+    setModBusyId(id);
+    try {
+      const res =
+        nextAction === 'delete'
+          ? await api.adminDeleteAd(session.token, id)
+          : await api.adminModerateAd(session.token, id, nextAction === 'publish' ? 'published' : 'suspended');
+      setAdminAds(res.ads || []);
+      await loadAdminOverviewAndAds();
+      onDataMutated?.();
+      setFeedback({
+        type: 'ok',
+        text:
+          nextAction === 'delete'
+            ? 'Sponsored ad removed.'
+            : nextAction === 'publish'
+              ? 'Sponsored ad published live.'
+              : 'Sponsored ad suspended.',
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Ad moderation failed',
+      });
+    } finally {
+      setModBusyId(null);
+    }
+  };
+
+  const handleCreateOfficialAd = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newAdTitle.trim() || !newAdDesc.trim()) {
+      setFeedback({ type: 'err', text: 'Enter both an ad title and description.' });
+      return;
+    }
+    setFeedback(null);
+    setNewAdSaving(true);
+    try {
+      const res = await api.adminSaveAd(session.token, {
+        title: newAdTitle.trim(),
+        sponsor: newAdSponsor.trim() || 'Maze® Official',
+        shop_name: newAdSponsor.trim() || 'Maze® Official',
+        description: newAdDesc.trim(),
+        link_url: newAdLink.trim(),
+        active: true,
+        status: 'published',
+      });
+      setAdminAds(res.ads || []);
+      setNewAdTitle('');
+      setNewAdDesc('');
+      setNewAdLink('');
+      await loadAdminOverviewAndAds();
+      onDataMutated?.();
+      setFeedback({ type: 'ok', text: 'Official ad published to Market feed.' });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Could not publish official ad',
+      });
+    } finally {
+      setNewAdSaving(false);
+    }
+  };
+
+  const handleModerateContent = async (
+    action: 'delete_market_price' | 'delete_vendor_listing' | 'feature_event' | 'delete_event',
+    id: string,
+    is_featured?: boolean
+  ) => {
+    setFeedback(null);
+    setModBusyId(id);
+    try {
+      await api.adminModerateContent(session.token, {
+        action,
+        id,
+        reason: modReason.trim() || undefined,
+        is_featured,
+      });
+      await loadAdminOverviewAndAds();
+      onDataMutated?.();
+      setFeedback({
+        type: 'ok',
+        text:
+          action === 'feature_event'
+            ? is_featured
+              ? 'Event highlighted as Featured.'
+              : 'Event unfeatured.'
+            : 'Public entry moderated and removed.',
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Content moderation failed',
+      });
+    } finally {
+      setModBusyId(null);
+    }
+  };
+
   const handleTestAccountsAction = async (action: 'launch' | 'delete' | 'purge_legacy') => {
     setFeedback(null);
     setTestAccountsBusy(true);
@@ -525,7 +751,12 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
       const res = await api.adminManageTestAccounts(session.token, action);
       setTestAccountsStatus(res);
       const refreshedAccounts = await api
-        .adminAccounts(session.token, { q: accountsQuery.trim() || undefined, limit: 100, offset: 0 })
+        .adminAccounts(session.token, {
+          q: accountsQuery.trim() || undefined,
+          filter: accountsFilter,
+          limit: 100,
+          offset: 0,
+        })
         .catch(() => null);
       if (refreshedAccounts?.accounts) {
         setAccounts(refreshedAccounts.accounts);
@@ -536,6 +767,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
         );
         setAccountsHasMore(Boolean(refreshedAccounts.has_more));
       }
+      await loadAdminOverviewAndAds();
       setFeedback({
         type: 'ok',
         text:
@@ -572,6 +804,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
         type: 'ok',
         text: `Imported ${res.imported_users} user(s), ${res.imported_ledgers} ledger(s), ${res.imported_market_prices} market price(s), ${res.imported_ads} ad(s).`,
       });
+      await loadAdminOverviewAndAds();
       onDataMutated?.();
     } catch (err) {
       setFeedback({
@@ -590,22 +823,28 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
       aria-modal="true"
       aria-label="Account, Help & Admin Console"
     >
-      <div className="w-full max-w-3xl bg-white rounded-3xl border border-slate-200 shadow-2xl flex flex-col max-h-[90vh]">
+      <div
+        className={`w-full ${
+          tab === 'admin' ? 'max-w-4xl' : 'max-w-3xl'
+        } bg-white rounded-3xl border border-slate-200 shadow-2xl flex flex-col max-h-[92vh]`}
+      >
         {/* Modal Header & Tabs */}
-        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-1.5 overflow-x-auto">
+        <div className="px-3.5 sm:px-5 py-3.5 sm:py-4 border-b border-slate-200 flex items-center justify-between gap-2 sm:gap-3 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto min-w-0">
             <button
               type="button"
               onClick={() => {
                 setFeedback(null);
                 setTab('account');
               }}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 ${
+              className={`inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 ${
                 tab === 'account' ? 'bg-[#1F5FCF] text-white' : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
-              <User className="w-3.5 h-3.5" />
-              Settings &amp; Account
+              <User className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                Settings<span className="hidden sm:inline"> &amp; Account</span>
+              </span>
             </button>
             <button
               type="button"
@@ -613,12 +852,12 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                 setFeedback(null);
                 setTab('help');
               }}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 ${
+              className={`inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 ${
                 tab === 'help' ? 'bg-[#1F5FCF] text-white' : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
-              <FileText className="w-3.5 h-3.5" />
-              Help &amp; Legal
+              <FileText className="w-3.5 h-3.5 shrink-0" />
+              <span>Help &amp; Legal</span>
             </button>
             {session.admin && (
               <button
@@ -627,12 +866,14 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                   setFeedback(null);
                   setTab('admin');
                 }}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 ${
+                className={`inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 ${
                   tab === 'admin' ? 'bg-[#1F5FCF] text-white' : 'text-slate-600 hover:bg-slate-100'
                 }`}
               >
-                <Shield className="w-3.5 h-3.5" />
-                Admin Console
+                <Shield className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  Admin<span className="hidden sm:inline"> Console</span>
+                </span>
               </button>
             )}
           </div>
@@ -1333,351 +1574,1044 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
           )}
 
           {tab === 'admin' && session.admin && (
-            <div className="space-y-6">
-              {/* Strict Privacy Directory: Username + Email ONLY */}
-              <div className="border border-slate-200 rounded-xl overflow-hidden">
-                <div className="px-4 py-3 bg-[#F5F7FA] border-b border-slate-200 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <h4 className="text-sm font-bold text-slate-900">
-                        Registered Accounts Directory ({accountsTotal ?? accounts.length})
-                      </h4>
-                      <p className="text-[11px] text-slate-500">
-                        Privacy protected: displays username, email &amp; verification status only.
-                      </p>
-                    </div>
-                    {loadingAccounts && <span className="text-xs text-slate-500">Loading...</span>}
-                  </div>
-                  <input
-                    type="search"
-                    value={accountsQuery}
-                    onChange={(e) => setAccountsQuery(e.target.value)}
-                    placeholder="Search registered accounts by username or email..."
-                    className="w-full min-h-[36px] rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs focus:outline-none focus:border-[#1F5FCF]"
-                  />
-                </div>
-                <div className="divide-y divide-slate-100 max-h-64 overflow-y-auto">
-                  {accounts.length === 0 && !loadingAccounts && (
-                    <div className="px-4 py-6 text-center text-xs text-slate-500">
-                      No matching registered accounts.
-                    </div>
-                  )}
-                  {accounts.map((acc) => (
-                    <div
-                      key={acc.uid}
-                      className="px-4 py-3 flex items-center justify-between gap-2 text-xs"
-                    >
-                      <div>
-                        <p className="font-semibold text-slate-900">
-                          {acc.username}{' '}
-                          {acc.admin && <span className="text-[#1F5FCF]">(Admin)</span>}
-                          {acc.role === 'vendor' && (
-                            <span className="text-[#15803D]">(Vendor)</span>
-                          )}
-                          {isTestAccountUid(acc.uid) && (
-                            <span className="ml-1 inline-flex items-center px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[10px] font-semibold border border-indigo-200">
-                              Test Account
-                            </span>
-                          )}
-                        </p>
-                        <p className="text-slate-500">{acc.email || 'No email'}</p>
-                      </div>
-                      <span
-                        className={`px-2 py-0.5 rounded-xl text-[11px] font-semibold ${
-                          acc.email_verified
-                            ? 'bg-emerald-50 text-[#16A34A]'
-                            : 'bg-slate-100 text-slate-600'
+            <div className="space-y-5">
+              {/* Admin Console Sub-Navigation */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200">
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                  {[
+                    { id: 'overview' as const, label: 'Overview & Broadcast', icon: BarChart3 },
+                    {
+                      id: 'accounts' as const,
+                      label: `Accounts (${adminOverview?.stats.users_total ?? accountsTotal ?? accounts.length})`,
+                      icon: UserCheck,
+                    },
+                    { id: 'moderation' as const, label: 'Moderation & Ads', icon: Sparkles },
+                    { id: 'policies' as const, label: 'Policies & EULA', icon: Scale },
+                    { id: 'system' as const, label: 'System & Test Lab', icon: Wrench },
+                  ].map((item) => {
+                    const Icon = item.icon;
+                    const active = adminSubTab === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => setAdminSubTab(item.id)}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                          active
+                            ? 'bg-slate-900 text-white'
+                            : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                         }`}
                       >
-                        {acc.email_verified ? 'Verified' : 'Unverified'}
-                      </span>
-                    </div>
-                  ))}
-                  {accountsHasMore && (
-                    <div className="px-4 py-2.5 bg-slate-50 flex items-center justify-center">
-                      <button
-                        type="button"
-                        disabled={loadingMoreAccounts}
-                        onClick={async () => {
-                          setLoadingMoreAccounts(true);
-                          try {
-                            const next = await api.adminAccounts(session.token, {
-                              q: accountsQuery.trim() || undefined,
-                              limit: 100,
-                              offset: accounts.length,
-                            });
-                            setAccounts((prev) => [...prev, ...(next.accounts || [])]);
-                            setAccountsTotal(
-                              typeof next.total === 'number'
-                                ? next.total
-                                : accounts.length + (next.accounts || []).length
-                            );
-                            setAccountsHasMore(Boolean(next.has_more));
-                          } catch (err) {
-                            setFeedback({
-                              type: 'err',
-                              text: err instanceof Error ? err.message : 'Failed to load more accounts',
-                            });
-                          } finally {
-                            setLoadingMoreAccounts(false);
-                          }
-                        }}
-                        className="px-3.5 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
-                      >
-                        {loadingMoreAccounts
-                          ? 'Loading more...'
-                          : `Load more (${accounts.length} of ${accountsTotal ?? '?'})`}
+                        <Icon className="w-3.5 h-3.5" />
+                        {item.label}
                       </button>
-                    </div>
-                  )}
+                    );
+                  })}
                 </div>
+                <button
+                  type="button"
+                  disabled={loadingOverview}
+                  onClick={() => void loadAdminOverviewAndAds()}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loadingOverview ? 'animate-spin' : ''}`} />
+                  Refresh
+                </button>
               </div>
 
-              {/* Policies & Release Version Editor */}
-              <form
-                onSubmit={handleSavePoliciesSubmit}
-                className="p-4 rounded-xl border border-slate-200 space-y-3"
-              >
-                <h4 className="text-sm font-bold text-slate-900">
-                  Release Portal &amp; Legal Policies
-                </h4>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Latest App Version
-                    </label>
-                    <input
-                      type="text"
-                      value={policyDraft.latest_android_version}
-                      onChange={(e) =>
-                        setPolicyDraft((s) => ({ ...s, latest_android_version: e.target.value }))
-                      }
-                      className="w-full min-h-[40px] rounded-xl border border-slate-300 px-3 py-1.5 text-sm font-mono"
-                    />
+              {/* SUB-TAB 1: OVERVIEW & BROADCAST */}
+              {adminSubTab === 'overview' && (
+                <div className="space-y-5">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 tabular-nums">
+                    <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                        Registered Accounts
+                      </p>
+                      <p className="mt-1 text-xl font-mono font-bold text-slate-900">
+                        {adminOverview ? Number(adminOverview.stats.users_total ?? 0).toLocaleString() : '—'}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-slate-500">
+                        {adminOverview
+                          ? `${adminOverview.stats.consumers_count} households · ${adminOverview.stats.vendors_count} vendors`
+                          : 'Loading...'}
+                      </p>
+                    </div>
+                    <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                        Account Review Queue
+                      </p>
+                      <p className="mt-1 text-xl font-mono font-bold text-slate-900">
+                        {adminOverview
+                          ? `${adminOverview.stats.suspended_count} / ${adminOverview.stats.unverified_count}`
+                          : '—'}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-slate-500">
+                        Suspended · Unverified email
+                      </p>
+                    </div>
+                    <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                        Live Marketplace
+                      </p>
+                      <p className="mt-1 text-xl font-mono font-bold text-slate-900">
+                        {adminOverview
+                          ? `${adminOverview.stats.vendor_listings_count} / ${adminOverview.stats.market_prices_count}`
+                          : '—'}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-slate-500">
+                        Vendor SKUs · Community prices
+                      </p>
+                    </div>
+                    <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                        Local Events
+                      </p>
+                      <p className="mt-1 text-xl font-mono font-bold text-slate-900">
+                        {adminOverview ? Number(adminOverview.stats.events_count ?? 0).toLocaleString() : '—'}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-slate-500">
+                        Active &amp; scheduled listings
+                      </p>
+                    </div>
+                    <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                        Sponsored Ads
+                      </p>
+                      <p className="mt-1 text-xl font-mono font-bold text-slate-900">
+                        {adminOverview
+                          ? `${adminOverview.stats.ads_published_count} / ${adminOverview.stats.ads_total_count}`
+                          : '—'}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-slate-500">
+                        Published live · Total submitted
+                      </p>
+                    </div>
+                    <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                        Test Lab (dev1–dev20)
+                      </p>
+                      <p className="mt-1 text-xl font-mono font-bold text-slate-900">
+                        {typeof testAccountsStatus?.active_count === 'number'
+                          ? `${testAccountsStatus.active_count} / ${testAccountsStatus.total_count ?? 20}`
+                          : adminOverview
+                            ? `${adminOverview.stats.test_accounts_active ?? 0} / 20`
+                            : '—'}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-slate-500">
+                        Sandbox vendor accounts
+                      </p>
+                    </div>
                   </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Download URL
-                    </label>
-                    <input
-                      type="url"
-                      value={policyDraft.android_download_url}
-                      onChange={(e) =>
-                        setPolicyDraft((s) => ({ ...s, android_download_url: e.target.value }))
-                      }
-                      className="w-full min-h-[40px] rounded-xl border border-slate-300 px-3 py-1.5 text-sm"
-                    />
-                  </div>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Setup &amp; Installation Guide
-                  </label>
-                  <textarea
-                    rows={4}
-                    value={policyDraft.setup_guide}
-                    onChange={(e) =>
-                      setPolicyDraft((s) => ({ ...s, setup_guide: e.target.value }))
-                    }
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
-                  />
-                </div>
-                <div className="flex justify-end">
-                  <button
-                    type="submit"
-                    disabled={busy}
-                    className="px-4 py-2 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] disabled:opacity-50 min-h-[40px]"
-                  >
-                    {busy ? 'Publishing...' : 'Publish Policies'}
-                  </button>
-                </div>
-              </form>
 
-              {/* Development Test Accounts (dev1–dev20) Lifecycle & Legacy Mock Purge */}
-              <div className="p-4 rounded-xl border border-indigo-200 bg-indigo-50/50 space-y-3">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div>
-                    <h4 className="text-sm font-bold text-slate-900">
-                      Development Test Accounts (dev1–dev20)
-                    </h4>
-                    <p className="text-xs text-slate-600 mt-0.5">
-                      Authorize 20 test accounts (Development 1 to Development 20; usernames{' '}
-                      <span className="font-mono font-semibold text-slate-800">dev1</span>–
-                      <span className="font-mono font-semibold text-slate-800">dev20</span>, default password{' '}
-                      <span className="font-mono font-semibold text-slate-800">
-                        {testAccountsStatus?.default_password_hint || 'development'}
-                      </span>
-                      ) to open businesses across all mini-apps including Real Estate, publish listings, events, ads &amp; community prices. Delete anytime to wipe all test accounts and their public data, then relaunch for future benchmarks or surveys.
-                    </p>
-                  </div>
-                  <span
-                    className={`px-2.5 py-1 rounded-xl text-[11px] font-bold shrink-0 ${
-                      (testAccountsStatus?.active_count || 0) > 0
-                        ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                        : 'bg-slate-100 text-slate-600 border border-slate-200'
-                    }`}
-                  >
-                    {testAccountsStatus
-                      ? `${testAccountsStatus.active_count} / ${testAccountsStatus.total_count} Active`
-                      : 'Loading...'}
-                  </span>
-                </div>
-
-                {testAccountsStatus && (
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs tabular-nums">
-                    <div className="bg-white border border-slate-200 rounded-lg px-3 py-2">
-                      <span className="text-slate-500">Test Listings</span>
-                      <p className="font-mono font-bold text-slate-900">
-                        {testAccountsStatus.data_counts.vendor_listings}
-                      </p>
-                    </div>
-                    <div className="bg-white border border-slate-200 rounded-lg px-3 py-2">
-                      <span className="text-slate-500">Market Prices</span>
-                      <p className="font-mono font-bold text-slate-900">
-                        {testAccountsStatus.data_counts.market_prices}
-                      </p>
-                    </div>
-                    <div className="bg-white border border-slate-200 rounded-lg px-3 py-2">
-                      <span className="text-slate-500">Events / Ads</span>
-                      <p className="font-mono font-bold text-slate-900">
-                        {testAccountsStatus.data_counts.events} / {testAccountsStatus.data_counts.ads}
-                      </p>
-                    </div>
-                    <div className="bg-white border border-slate-200 rounded-lg px-3 py-2">
-                      <span className="text-slate-500">Legacy Mock Data</span>
-                      <p className="font-mono font-bold text-slate-900">
-                        {testAccountsStatus.legacy_pitch_count}
-                      </p>
-                    </div>
-                  </div>
-                )}
-
-                <div className="flex flex-wrap items-center gap-2.5 pt-1">
-                  <button
-                    type="button"
-                    disabled={testAccountsBusy}
-                    onClick={() => handleTestAccountsAction('launch')}
-                    className="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700 disabled:opacity-50 min-h-[40px]"
-                  >
-                    {testAccountsBusy
-                      ? 'Working...'
-                      : (testAccountsStatus?.active_count || 0) > 0
-                        ? 'Relaunch / Sync dev1–dev20'
-                        : 'Authorize & Launch dev1–dev20'}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={testAccountsBusy || (testAccountsStatus?.active_count || 0) === 0}
-                    onClick={() => handleTestAccountsAction('delete')}
-                    className="px-4 py-2 rounded-xl border border-red-300 bg-white text-xs font-semibold text-[#D92B2B] hover:bg-red-50 disabled:opacity-50 min-h-[40px]"
-                  >
-                    Delete Test Accounts &amp; Data
-                  </button>
-                  <button
-                    type="button"
-                    disabled={testAccountsBusy}
-                    onClick={() => handleTestAccountsAction('purge_legacy')}
-                    className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 min-h-[40px]"
-                  >
-                    Purge Legacy Mock Data
-                  </button>
-                  {testAccountsStatus && (
+                  {/* Quick Jump Actions */}
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => setShowTestAccountsList((v) => !v)}
-                      className="ml-auto text-xs font-semibold text-indigo-700 hover:underline px-2 py-1"
+                      onClick={() => {
+                        setAccountsFilter('unverified');
+                        setAdminSubTab('accounts');
+                      }}
+                      className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
                     >
-                      {showTestAccountsList ? 'Hide Roster' : 'View dev1–dev20 Roster'}
+                      Review Unverified Emails ({adminOverview?.stats.unverified_count ?? 0})
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAccountsFilter('suspended');
+                        setAdminSubTab('accounts');
+                      }}
+                      className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      Suspended Accounts ({adminOverview?.stats.suspended_count ?? 0})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setModSection('ads');
+                        setAdminSubTab('moderation');
+                      }}
+                      className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      Manage Sponsored Ads ({adminAds.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAdminSubTab('policies')}
+                      className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      Edit Policies &amp; EULA
+                    </button>
+                  </div>
+
+                  {/* Official Maze Broadcast Composer */}
+                  <form
+                    onSubmit={handleBroadcastAnnouncement}
+                    className="p-4 rounded-xl border border-slate-200 space-y-3"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <h4 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                          <Megaphone className="w-4 h-4 text-[#1F5FCF]" />
+                          Official Maze Broadcast
+                        </h4>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          Publish a verified system announcement to every Household and Business inbox.
+                        </p>
+                      </div>
+                    </div>
+                    <textarea
+                      rows={3}
+                      value={announcementDraft}
+                      onChange={(e) => setAnnouncementDraft(e.target.value)}
+                      maxLength={1200}
+                      placeholder="Write a platform update, maintenance window, or new release notice..."
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:border-[#1F5FCF]"
+                    />
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-mono text-slate-400">
+                        {announcementDraft.length}/1200 chars · Zero private ledger inspection enforced
+                      </span>
+                      <button
+                        type="submit"
+                        disabled={announcementBusy || !announcementDraft.trim()}
+                        className="px-4 py-2 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] disabled:opacity-50 min-h-[38px]"
+                      >
+                        {announcementBusy ? 'Sending...' : 'Send Broadcast'}
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              )}
+
+              {/* SUB-TAB 2: ACCOUNTS DIRECTORY & GOVERNANCE */}
+              {adminSubTab === 'accounts' && (
+                <div className="border border-slate-200 rounded-xl overflow-hidden">
+                  <div className="px-4 py-3 bg-[#F5F7FA] border-b border-slate-200 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h4 className="text-sm font-bold text-slate-900">
+                          Registered Accounts Governance ({accountsTotal ?? accounts.length})
+                        </h4>
+                        <p className="text-[11px] text-slate-500">
+                          Privacy protected: manage verification, roles, and suspension without inspecting private household ledgers.
+                        </p>
+                      </div>
+                      {loadingAccounts && <span className="text-xs text-slate-500">Loading...</span>}
+                    </div>
+
+                    <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                      {(
+                        [
+                          { id: 'all', label: 'All' },
+                          { id: 'vendor', label: 'Vendors' },
+                          { id: 'consumer', label: 'Households' },
+                          { id: 'admin', label: 'Admins' },
+                          { id: 'unverified', label: 'Unverified Email' },
+                          { id: 'suspended', label: 'Suspended' },
+                        ] as const
+                      ).map((f) => (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => setAccountsFilter(f.id)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                            accountsFilter === f.id
+                              ? 'bg-[#1F5FCF] text-white'
+                              : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                          }`}
+                        >
+                          {f.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <input
+                      type="search"
+                      value={accountsQuery}
+                      onChange={(e) => setAccountsQuery(e.target.value)}
+                      placeholder="Search by username, email, shop name, or business vertical..."
+                      className="w-full min-h-[36px] rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs focus:outline-none focus:border-[#1F5FCF]"
+                    />
+                  </div>
+
+                  <div className="divide-y divide-slate-100 max-h-[26rem] overflow-y-auto">
+                    {accounts.length === 0 && !loadingAccounts && (
+                      <div className="px-4 py-8 text-center text-xs text-slate-500">
+                        No matching accounts in this filter.
+                      </div>
+                    )}
+                    {accounts.map((acc) => {
+                      const isSelf = acc.uid === session.uid;
+                      const isSuspended = acc.approved === false;
+                      const rowBusy = managingUid === acc.uid;
+                      return (
+                        <div
+                          key={acc.uid}
+                          className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                        >
+                          <div className="min-w-0 space-y-0.5">
+                            <p className="font-semibold text-slate-900 truncate">
+                              @{acc.username}{' '}
+                              <span className="font-normal text-slate-500">
+                                ·{' '}
+                                {acc.admin
+                                  ? 'Admin'
+                                  : acc.role === 'vendor'
+                                    ? `Vendor${acc.business_type ? ` (${acc.business_type})` : ''}`
+                                    : 'Household'}
+                                {acc.shop_name ? ` · ${acc.shop_name}` : ''}
+                                {isTestAccountUid(acc.uid) ? ' · Test Account' : ''}
+                              </span>
+                            </p>
+                            <p className="text-[11px] text-slate-500 truncate">
+                              {acc.email || 'No email'} ·{' '}
+                              <span className={acc.email_verified ? 'text-emerald-700 font-medium' : 'text-amber-700 font-medium'}>
+                                {acc.email_verified ? 'Verified' : 'Unverified'}
+                              </span>
+                              {acc.auth_provider === 'google' ? ' · Google Sign-In' : ''}
+                              {isSuspended ? (
+                                <span className="text-red-700 font-semibold"> · Suspended</span>
+                              ) : null}
+                            </p>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                            {!acc.email_verified && acc.email && (
+                              <button
+                                type="button"
+                                disabled={rowBusy}
+                                onClick={() => void handleManageAccount(acc.uid, 'verify_email')}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-700 text-[11px] font-semibold hover:bg-emerald-100 disabled:opacity-50"
+                              >
+                                <CheckCircle2 className="w-3 h-3" />
+                                Verify Email
+                              </button>
+                            )}
+
+                            {!isSelf && !acc.admin && (
+                              <button
+                                type="button"
+                                disabled={rowBusy}
+                                onClick={() =>
+                                  void handleManageAccount(acc.uid, 'set_role', {
+                                    role: acc.role === 'vendor' ? 'consumer' : 'vendor',
+                                    admin: false,
+                                  })
+                                }
+                                className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-slate-700 text-[11px] font-semibold hover:bg-slate-50 disabled:opacity-50"
+                              >
+                                {acc.role === 'vendor' ? 'Set Household' : 'Set Vendor'}
+                              </button>
+                            )}
+
+                            {!isSelf && (
+                              <button
+                                type="button"
+                                disabled={rowBusy}
+                                onClick={() =>
+                                  void handleManageAccount(acc.uid, 'set_role', {
+                                    admin: !acc.admin,
+                                  })
+                                }
+                                className="px-2.5 py-1 rounded-lg border border-blue-200 bg-blue-50 text-[#1F5FCF] text-[11px] font-semibold hover:bg-blue-100 disabled:opacity-50"
+                              >
+                                {acc.admin ? 'Revoke Admin' : 'Make Admin'}
+                              </button>
+                            )}
+
+                            {!isSelf && (
+                              <button
+                                type="button"
+                                disabled={rowBusy}
+                                onClick={() =>
+                                  void handleManageAccount(acc.uid, 'set_approved', {
+                                    approved: isSuspended,
+                                  })
+                                }
+                                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold disabled:opacity-50 ${
+                                  isSuspended
+                                    ? 'border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                                    : 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                                }`}
+                              >
+                                <Ban className="w-3 h-3" />
+                                {isSuspended ? 'Reactivate' : 'Suspend'}
+                              </button>
+                            )}
+
+                            {!isSelf && !acc.admin && (
+                              confirmDeleteUid === acc.uid ? (
+                                <div className="inline-flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    disabled={rowBusy}
+                                    onClick={() => void handleManageAccount(acc.uid, 'delete_account')}
+                                    className="px-2.5 py-1 rounded-lg bg-[#D92B2B] text-white text-[11px] font-semibold hover:bg-red-700 disabled:opacity-50"
+                                  >
+                                    Confirm Delete
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteUid(null)}
+                                    className="px-2 py-1 rounded-lg border border-slate-200 text-slate-600 text-[11px]"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={rowBusy}
+                                  onClick={() => setConfirmDeleteUid(acc.uid)}
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-red-200 text-[#D92B2B] text-[11px] font-semibold hover:bg-red-50 disabled:opacity-50"
+                                  title="Delete account"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              )
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+
+                    {accountsHasMore && (
+                      <div className="px-4 py-2.5 bg-slate-50 flex items-center justify-center">
+                        <button
+                          type="button"
+                          disabled={loadingMoreAccounts}
+                          onClick={async () => {
+                            setLoadingMoreAccounts(true);
+                            try {
+                              const next = await api.adminAccounts(session.token, {
+                                q: accountsQuery.trim() || undefined,
+                                filter: accountsFilter,
+                                limit: 100,
+                                offset: accounts.length,
+                              });
+                              setAccounts((prev) => [...prev, ...(next.accounts || [])]);
+                              setAccountsTotal(
+                                typeof next.total === 'number'
+                                  ? next.total
+                                  : accounts.length + (next.accounts || []).length
+                              );
+                              setAccountsHasMore(Boolean(next.has_more));
+                            } catch (err) {
+                              setFeedback({
+                                type: 'err',
+                                text: err instanceof Error ? err.message : 'Failed to load more accounts',
+                              });
+                            } finally {
+                              setLoadingMoreAccounts(false);
+                            }
+                          }}
+                          className="px-3.5 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                        >
+                          {loadingMoreAccounts
+                            ? 'Loading more...'
+                            : `Load more (${accounts.length} of ${accountsTotal ?? '?'})`}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* SUB-TAB 3: MODERATION & SPONSORED ADS */}
+              {adminSubTab === 'moderation' && (
+                <div className="space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                      {[
+                        { id: 'ads' as const, label: `Sponsored Ads (${adminAds.length})` },
+                        {
+                          id: 'listings' as const,
+                          label: `Vendor Listings (${adminOverview?.recent_vendor_listings.length ?? 0})`,
+                        },
+                        {
+                          id: 'prices' as const,
+                          label: `Market Prices (${adminOverview?.recent_market_prices.length ?? 0})`,
+                        },
+                        {
+                          id: 'events' as const,
+                          label: `Local Events (${adminOverview?.recent_events.length ?? 0})`,
+                        },
+                      ].map((sec) => (
+                        <button
+                          key={sec.id}
+                          type="button"
+                          onClick={() => setModSection(sec.id)}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 ${
+                            modSection === sec.id
+                              ? 'bg-[#1F5FCF] text-white'
+                              : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                          }`}
+                        >
+                          {sec.label}
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      type="text"
+                      value={modReason}
+                      onChange={(e) => setModReason(e.target.value)}
+                      placeholder="Optional moderation reason..."
+                      className="sm:w-60 min-h-[34px] rounded-xl border border-slate-300 px-3 py-1 text-xs focus:outline-none focus:border-[#1F5FCF]"
+                    />
+                  </div>
+
+                  {modSection === 'ads' && (
+                    <div className="space-y-4">
+                      <form
+                        onSubmit={handleCreateOfficialAd}
+                        className="p-4 rounded-xl border border-slate-200 bg-slate-50/60 space-y-2.5"
+                      >
+                        <h4 className="text-xs font-bold text-slate-900">Publish Platform Ad / Campaign</h4>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                          <input
+                            type="text"
+                            value={newAdTitle}
+                            onChange={(e) => setNewAdTitle(e.target.value)}
+                            placeholder="Campaign headline *"
+                            className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                          />
+                          <input
+                            type="text"
+                            value={newAdSponsor}
+                            onChange={(e) => setNewAdSponsor(e.target.value)}
+                            placeholder="Sponsor / Shop name"
+                            className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                          />
+                          <input
+                            type="url"
+                            value={newAdLink}
+                            onChange={(e) => setNewAdLink(e.target.value)}
+                            placeholder="Optional destination URL"
+                            className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                          />
+                        </div>
+                        <div className="flex flex-col sm:flex-row gap-2">
+                          <input
+                            type="text"
+                            value={newAdDesc}
+                            onChange={(e) => setNewAdDesc(e.target.value)}
+                            placeholder="Short campaign summary *"
+                            className="flex-1 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                          />
+                          <button
+                            type="submit"
+                            disabled={newAdSaving}
+                            className="px-4 py-1.5 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] disabled:opacity-50"
+                          >
+                            {newAdSaving ? 'Publishing...' : 'Publish Ad'}
+                          </button>
+                        </div>
+                      </form>
+
+                      <div className="border border-slate-200 rounded-xl divide-y divide-slate-100 max-h-80 overflow-y-auto">
+                        {adminAds.length === 0 ? (
+                          <p className="px-4 py-6 text-center text-xs text-slate-500">No sponsored ads found.</p>
+                        ) : (
+                          adminAds.map((ad) => {
+                            const live = ad.status === 'published' && ad.active;
+                            const rowBusy = modBusyId === ad.id;
+                            return (
+                              <div key={ad.id} className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                                <div className="min-w-0">
+                                  <p className="font-semibold text-slate-900 truncate">
+                                    {ad.title}{' '}
+                                    <span className="font-normal text-slate-500">
+                                      · {ad.shop_name || ad.sponsor} ·{' '}
+                                      <span className={live ? 'text-emerald-700 font-semibold' : 'text-amber-700 font-semibold'}>
+                                        {ad.status || (ad.active ? 'published' : 'unpaid')}
+                                      </span>
+                                    </span>
+                                  </p>
+                                  <p className="text-[11px] text-slate-500 truncate">
+                                    {ad.description}
+                                    {ad.county ? ` · ${ad.town || ''}, ${ad.county}` : ''}
+                                  </p>
+                                </div>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    disabled={rowBusy}
+                                    onClick={() => void handleModerateAd(ad.id, live ? 'suspend' : 'publish')}
+                                    className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold disabled:opacity-50 ${
+                                      live
+                                        ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                                        : 'border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                                    }`}
+                                  >
+                                    {live ? 'Suspend' : 'Publish'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={rowBusy}
+                                    onClick={() => void handleModerateAd(ad.id, 'delete')}
+                                    className="px-2 py-1 rounded-lg border border-red-200 text-[#D92B2B] text-[11px] font-semibold hover:bg-red-50 disabled:opacity-50"
+                                  >
+                                    Delete
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {modSection === 'listings' && (
+                    <div className="border border-slate-200 rounded-xl divide-y divide-slate-100 max-h-96 overflow-y-auto">
+                      {(adminOverview?.recent_vendor_listings || []).length === 0 ? (
+                        <p className="px-4 py-6 text-center text-xs text-slate-500">No live vendor listings.</p>
+                      ) : (
+                        adminOverview!.recent_vendor_listings.map((lst) => (
+                          <div key={lst.id} className="px-4 py-3 flex items-center justify-between gap-3 text-xs">
+                            <div className="min-w-0">
+                              <p className="font-semibold text-slate-900 truncate">
+                                {lst.product} · Ksh {Number(lst.price ?? 0).toLocaleString()} / {lst.unit}
+                              </p>
+                              <p className="text-[11px] text-slate-500 truncate">
+                                {lst.shop_name} (@{lst.vendor_username}) · {lst.business_type || lst.category} · {lst.town}, {lst.county}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={modBusyId === lst.id}
+                              onClick={() => void handleModerateContent('delete_vendor_listing', lst.id)}
+                              className="px-2.5 py-1 rounded-lg border border-red-200 text-[#D92B2B] text-[11px] font-semibold hover:bg-red-50 disabled:opacity-50 shrink-0"
+                            >
+                              Unpublish
+                            </button>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  )}
+
+                  {modSection === 'prices' && (
+                    <div className="border border-slate-200 rounded-xl divide-y divide-slate-100 max-h-96 overflow-y-auto">
+                      {(adminOverview?.recent_market_prices || []).length === 0 ? (
+                        <p className="px-4 py-6 text-center text-xs text-slate-500">No shared community market prices.</p>
+                      ) : (
+                        adminOverview!.recent_market_prices.map((entry) => (
+                          <div key={entry.id} className="px-4 py-3 flex items-center justify-between gap-3 text-xs">
+                            <div className="min-w-0">
+                              <p className="font-semibold text-slate-900 truncate">
+                                {entry.product}{entry.brand ? ` (${entry.brand})` : ''} · Ksh {Number(entry.price ?? 0).toLocaleString()} / {entry.qty} {entry.unit}
+                              </p>
+                              <p className="text-[11px] text-slate-500 truncate">
+                                {entry.store} · Shared by {entry.display_name} · {entry.date}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={modBusyId === entry.id}
+                              onClick={() => void handleModerateContent('delete_market_price', entry.id)}
+                              className="px-2.5 py-1 rounded-lg border border-red-200 text-[#D92B2B] text-[11px] font-semibold hover:bg-red-50 disabled:opacity-50 shrink-0"
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  )}
+
+                  {modSection === 'events' && (
+                    <div className="border border-slate-200 rounded-xl divide-y divide-slate-100 max-h-96 overflow-y-auto">
+                      {(adminOverview?.recent_events || []).length === 0 ? (
+                        <p className="px-4 py-6 text-center text-xs text-slate-500">No local events listed.</p>
+                      ) : (
+                        adminOverview!.recent_events.map((evt) => (
+                          <div key={evt.id} className="px-4 py-3 flex items-center justify-between gap-3 text-xs">
+                            <div className="min-w-0">
+                              <p className="font-semibold text-slate-900 truncate">
+                                {evt.title}{' '}
+                                <span className="font-normal text-slate-500">
+                                  · {evt.event_date} {evt.event_time} · {evt.county}
+                                  {evt.is_featured ? ' · Featured' : ''}
+                                </span>
+                              </p>
+                              <p className="text-[11px] text-slate-500 truncate">
+                                {evt.venue} · {evt.organizer_name} (@{evt.owner_username}) ·{' '}
+                                {Number(evt.entry_fee_kes ?? 0) > 0 ? `Ksh ${Number(evt.entry_fee_kes ?? 0).toLocaleString()}` : 'Free'}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                disabled={modBusyId === evt.id}
+                                onClick={() => void handleModerateContent('feature_event', evt.id, !evt.is_featured)}
+                                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold disabled:opacity-50 ${
+                                  evt.is_featured
+                                    ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                                }`}
+                              >
+                                <Star className="w-3 h-3" />
+                                {evt.is_featured ? 'Unfeature' : 'Feature'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={modBusyId === evt.id}
+                                onClick={() => void handleModerateContent('delete_event', evt.id)}
+                                className="px-2.5 py-1 rounded-lg border border-red-200 text-[#D92B2B] text-[11px] font-semibold hover:bg-red-50 disabled:opacity-50"
+                              >
+                                Delete
+                              </button>
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
                   )}
                 </div>
+              )}
 
-                {showTestAccountsList && testAccountsStatus && (
-                  <div className="mt-2 rounded-xl border border-indigo-200 bg-white divide-y divide-slate-100 max-h-60 overflow-y-auto">
-                    {testAccountsStatus.accounts.map((acc) => (
-                      <div
-                        key={acc.uid}
-                        className="px-3 py-2 flex items-center justify-between gap-2 text-xs"
+              {/* SUB-TAB 4: POLICIES, TERMS, EULA & RELEASE EDITOR */}
+              {adminSubTab === 'policies' && (
+                <form
+                  onSubmit={handleSavePoliciesSubmit}
+                  className="p-4 rounded-xl border border-slate-200 space-y-4"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-sm font-bold text-slate-900">
+                        Release Portal, Privacy Policy, Terms &amp; EULA
+                      </h4>
+                      <p className="text-[11px] text-slate-500">
+                        Updates apply across Household &amp; Business apps, login legal links, and PDF downloads.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const fresh = defaultPolicies();
+                        setPolicyDraft((prev) => ({
+                          ...fresh,
+                          latest_android_version: prev.latest_android_version || fresh.latest_android_version,
+                          android_download_url: prev.android_download_url || fresh.android_download_url,
+                        }));
+                        setFeedback({
+                          type: 'ok',
+                          text: 'Loaded latest default Privacy Policy, Terms & EULA, Advertising Policy & Setup Guide. Click Publish to push live.',
+                        });
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Reset Copy to Latest Defaults
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Latest App Version
+                      </label>
+                      <input
+                        type="text"
+                        value={policyDraft.latest_android_version}
+                        onChange={(e) =>
+                          setPolicyDraft((s) => ({ ...s, latest_android_version: e.target.value }))
+                        }
+                        className="w-full min-h-[40px] rounded-xl border border-slate-300 px-3 py-1.5 text-sm font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Download URL
+                      </label>
+                      <input
+                        type="url"
+                        value={policyDraft.android_download_url}
+                        onChange={(e) =>
+                          setPolicyDraft((s) => ({ ...s, android_download_url: e.target.value }))
+                        }
+                        className="w-full min-h-[40px] rounded-xl border border-slate-300 px-3 py-1.5 text-sm"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                    {[
+                      { id: 'terms' as const, label: 'Terms of Service & EULA' },
+                      { id: 'privacy' as const, label: 'Privacy Policy (DPA 2019)' },
+                      { id: 'ads' as const, label: 'Advertising & Verticals Policy' },
+                      { id: 'setup' as const, label: 'Setup & Install Guide' },
+                    ].map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => setPolicySubTab(p.id)}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 ${
+                          policySubTab === p.id
+                            ? 'bg-[#1F5FCF] text-white'
+                            : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                        }`}
                       >
-                        <div className="min-w-0">
-                          <p className="font-semibold text-slate-900 truncate">
-                            <span className="font-mono text-indigo-700">{acc.username}</span> ·{' '}
-                            {acc.shop_name}
-                          </p>
-                          <p className="text-[11px] text-slate-500 truncate">
-                            {acc.business_type} · {acc.town}, {acc.county}
-                          </p>
-                        </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                          <span className="text-[11px] font-mono text-slate-500">
-                            {acc.listings_count}L · {acc.market_prices_count}P · {acc.events_count}E ·{' '}
-                            {acc.ads_count}A
-                          </span>
-                          <span
-                            className={`px-2 py-0.5 rounded-lg text-[10px] font-semibold ${
-                              acc.active
-                                ? 'bg-emerald-50 text-emerald-700'
-                                : 'bg-slate-100 text-slate-500'
-                            }`}
-                          >
-                            {acc.active ? 'Active' : 'Removed'}
-                          </span>
-                        </div>
-                      </div>
+                        {p.label}
+                      </button>
                     ))}
                   </div>
-                )}
-              </div>
 
-              {/* Legacy Upstash Migration Import */}
-              <form
-                onSubmit={handleLegacyImport}
-                className="p-4 rounded-xl border border-slate-200 space-y-3"
-              >
-                <div>
-                  <h4 className="text-sm font-bold text-slate-900">
-                    Legacy Upstash Migration Import
-                  </h4>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Import accounts, household ledgers, market prices, and ads from an existing Upstash Redis REST store without disturbing Vercel.
-                  </p>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Upstash REST URL
-                    </label>
-                    <input
-                      type="url"
-                      value={legacyUrl}
-                      onChange={(e) => setLegacyUrl(e.target.value)}
-                      placeholder="https://....upstash.io"
-                      className="w-full min-h-[40px] rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-mono"
-                    />
+                  {policySubTab === 'terms' && (
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Terms of Service &amp; End-User License Agreement (EULA)
+                      </label>
+                      <textarea
+                        rows={10}
+                        value={policyDraft.terms_of_service}
+                        onChange={(e) =>
+                          setPolicyDraft((s) => ({ ...s, terms_of_service: e.target.value }))
+                        }
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs leading-relaxed"
+                      />
+                    </div>
+                  )}
+
+                  {policySubTab === 'privacy' && (
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Privacy Policy (Kenya Data Protection Act 2019)
+                      </label>
+                      <textarea
+                        rows={10}
+                        value={policyDraft.privacy_policy}
+                        onChange={(e) =>
+                          setPolicyDraft((s) => ({ ...s, privacy_policy: e.target.value }))
+                        }
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs leading-relaxed"
+                      />
+                    </div>
+                  )}
+
+                  {policySubTab === 'ads' && (
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Advertising &amp; Marketplace Content Policy
+                      </label>
+                      <textarea
+                        rows={8}
+                        value={policyDraft.ad_policy}
+                        onChange={(e) =>
+                          setPolicyDraft((s) => ({ ...s, ad_policy: e.target.value }))
+                        }
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs leading-relaxed"
+                      />
+                    </div>
+                  )}
+
+                  {policySubTab === 'setup' && (
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Setup &amp; Installation Guide
+                      </label>
+                      <textarea
+                        rows={8}
+                        value={policyDraft.setup_guide}
+                        onChange={(e) =>
+                          setPolicyDraft((s) => ({ ...s, setup_guide: e.target.value }))
+                        }
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs leading-relaxed"
+                      />
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-mono text-slate-400">
+                      Schema v{policyDraft.policy_revision ?? 2} · Last updated {policyDraft.updated || 'pending'}
+                    </span>
+                    <button
+                      type="submit"
+                      disabled={busy}
+                      className="px-4 py-2 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] disabled:opacity-50 min-h-[40px]"
+                    >
+                      {busy ? 'Publishing...' : 'Publish Policies & EULA'}
+                    </button>
                   </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Upstash REST Token
-                    </label>
-                    <input
-                      type="password"
-                      value={legacyToken}
-                      onChange={(e) => setLegacyToken(e.target.value)}
-                      placeholder="AXXX..."
-                      className="w-full min-h-[40px] rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-mono"
-                    />
+                </form>
+              )}
+
+              {/* SUB-TAB 5: SYSTEM, TEST ACCOUNTS & LEGACY MIGRATION */}
+              {adminSubTab === 'system' && (
+                <div className="space-y-5">
+                  <div className="p-4 rounded-xl border border-indigo-200 bg-indigo-50/50 space-y-3">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <h4 className="text-sm font-bold text-slate-900">
+                          Development Test Accounts (dev1–dev20)
+                        </h4>
+                        <p className="text-xs text-slate-600 mt-0.5">
+                          Authorize 20 test accounts (usernames{' '}
+                          <span className="font-mono font-semibold text-slate-800">dev1</span>–
+                          <span className="font-mono font-semibold text-slate-800">dev20</span>, default password{' '}
+                          <span className="font-mono font-semibold text-slate-800">
+                            {testAccountsStatus?.default_password_hint || 'development'}
+                          </span>
+                          ) across all 16 business mini-apps, listings, events, ads &amp; community prices. Delete anytime to wipe all test data.
+                        </p>
+                      </div>
+                      <span className="text-xs font-mono font-bold text-indigo-800 shrink-0">
+                        {testAccountsStatus
+                          ? `${testAccountsStatus.active_count} / ${testAccountsStatus.total_count} Active`
+                          : 'Loading...'}
+                      </span>
+                    </div>
+
+                    {testAccountsStatus && (
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs tabular-nums">
+                        <div className="bg-white border border-slate-200 rounded-lg px-3 py-2">
+                          <span className="text-slate-500">Test Listings</span>
+                          <p className="font-mono font-bold text-slate-900">
+                            {testAccountsStatus.data_counts.vendor_listings}
+                          </p>
+                        </div>
+                        <div className="bg-white border border-slate-200 rounded-lg px-3 py-2">
+                          <span className="text-slate-500">Market Prices</span>
+                          <p className="font-mono font-bold text-slate-900">
+                            {testAccountsStatus.data_counts.market_prices}
+                          </p>
+                        </div>
+                        <div className="bg-white border border-slate-200 rounded-lg px-3 py-2">
+                          <span className="text-slate-500">Events / Ads</span>
+                          <p className="font-mono font-bold text-slate-900">
+                            {testAccountsStatus.data_counts.events} / {testAccountsStatus.data_counts.ads}
+                          </p>
+                        </div>
+                        <div className="bg-white border border-slate-200 rounded-lg px-3 py-2">
+                          <span className="text-slate-500">Legacy Mock Data</span>
+                          <p className="font-mono font-bold text-slate-900">
+                            {testAccountsStatus.legacy_pitch_count}
+                          </p>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                      <button
+                        type="button"
+                        disabled={testAccountsBusy}
+                        onClick={() => handleTestAccountsAction('launch')}
+                        className="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700 disabled:opacity-50 min-h-[40px]"
+                      >
+                        {testAccountsBusy
+                          ? 'Working...'
+                          : (testAccountsStatus?.active_count || 0) > 0
+                            ? 'Relaunch / Sync dev1–dev20'
+                            : 'Authorize & Launch dev1–dev20'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={testAccountsBusy || (testAccountsStatus?.active_count || 0) === 0}
+                        onClick={() => handleTestAccountsAction('delete')}
+                        className="px-4 py-2 rounded-xl border border-red-300 bg-white text-xs font-semibold text-[#D92B2B] hover:bg-red-50 disabled:opacity-50 min-h-[40px]"
+                      >
+                        Delete Test Accounts &amp; Data
+                      </button>
+                      <button
+                        type="button"
+                        disabled={testAccountsBusy}
+                        onClick={() => handleTestAccountsAction('purge_legacy')}
+                        className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 min-h-[40px]"
+                      >
+                        Purge Legacy Mock Data
+                      </button>
+                      {testAccountsStatus && (
+                        <button
+                          type="button"
+                          onClick={() => setShowTestAccountsList((v) => !v)}
+                          className="ml-auto text-xs font-semibold text-indigo-700 hover:underline px-2 py-1"
+                        >
+                          {showTestAccountsList ? 'Hide Roster' : 'View dev1–dev20 Roster'}
+                        </button>
+                      )}
+                    </div>
+
+                    {showTestAccountsList && testAccountsStatus && (
+                      <div className="mt-2 rounded-xl border border-indigo-200 bg-white divide-y divide-slate-100 max-h-60 overflow-y-auto">
+                        {testAccountsStatus.accounts.map((acc) => (
+                          <div
+                            key={acc.uid}
+                            className="px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                          >
+                            <div className="min-w-0">
+                              <p className="font-semibold text-slate-900 truncate">
+                                <span className="font-mono text-indigo-700">{acc.username}</span> ·{' '}
+                                {acc.shop_name}
+                              </p>
+                              <p className="text-[11px] text-slate-500 truncate">
+                                {acc.business_type} · {acc.town}, {acc.county}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <span className="text-[11px] font-mono text-slate-500">
+                                {acc.listings_count}L · {acc.market_prices_count}P · {acc.events_count}E ·{' '}
+                                {acc.ads_count}A · {acc.active ? 'Active' : 'Removed'}
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                </div>
-                <div className="flex justify-end">
-                  <button
-                    type="submit"
-                    disabled={legacyBusy}
-                    className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-50 min-h-[40px]"
+
+                  {/* Legacy Upstash Migration Import */}
+                  <form
+                    onSubmit={handleLegacyImport}
+                    className="p-4 rounded-xl border border-slate-200 space-y-3"
                   >
-                    {legacyBusy ? 'Importing...' : 'Run Legacy Import'}
-                  </button>
+                    <div>
+                      <h4 className="text-sm font-bold text-slate-900">
+                        Legacy Upstash Migration Import
+                      </h4>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        Import accounts, household ledgers, market prices, and ads from an existing Upstash Redis REST store.
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          Upstash REST URL
+                        </label>
+                        <input
+                          type="url"
+                          value={legacyUrl}
+                          onChange={(e) => setLegacyUrl(e.target.value)}
+                          placeholder="https://....upstash.io"
+                          className="w-full min-h-[40px] rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          Upstash REST Token
+                        </label>
+                        <input
+                          type="password"
+                          value={legacyToken}
+                          onChange={(e) => setLegacyToken(e.target.value)}
+                          placeholder="AXXX..."
+                          className="w-full min-h-[40px] rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-mono"
+                        />
+                      </div>
+                    </div>
+                    <div className="flex justify-end">
+                      <button
+                        type="submit"
+                        disabled={legacyBusy}
+                        className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-50 min-h-[40px]"
+                      >
+                        {legacyBusy ? 'Importing...' : 'Run Legacy Import'}
+                      </button>
+                    </div>
+                  </form>
                 </div>
-              </form>
+              )}
             </div>
           )}
         </div>
