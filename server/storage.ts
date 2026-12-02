@@ -4649,7 +4649,17 @@ export class HouseholdStore {
     const seatsBooked = Math.max(0, Math.min(seatsTotal, Math.round(Number(payload.seats_booked ?? 0) || 0)));
     const fareKes = Math.max(0, Number(payload.fare_kes ?? 0) || 0);
     const fuelCostKes = Math.max(0, Number(payload.fuel_cost_kes ?? 0) || 0);
-    const driverCommissionKes = Math.max(0, Number(payload.driver_commission_kes ?? 0) || 0);
+    const driverCommissionMode: 'manual' | 'percent' =
+      payload.driver_commission_mode === 'percent' ? 'percent' : 'manual';
+    const driverCommissionPct =
+      driverCommissionMode === 'percent'
+        ? Math.max(0, Math.min(100, Math.round((Number(payload.driver_commission_pct ?? 0) || 0) * 100) / 100))
+        : undefined;
+    const grossTripRevenueKes = seatsBooked * fareKes;
+    const driverCommissionKes =
+      driverCommissionMode === 'percent'
+        ? Math.round(grossTripRevenueKes * (driverCommissionPct ?? 0)) / 100
+        : Math.max(0, Number(payload.driver_commission_kes ?? 0) || 0);
     const maintenanceCostKes = Math.max(0, Number(payload.maintenance_cost_kes ?? 0) || 0);
     const stageFeeKes = Math.max(0, Number(payload.stage_fee_kes ?? 0) || 0);
     const rawStatus = String(payload.status || 'boarding').trim();
@@ -4673,6 +4683,8 @@ export class HouseholdStore {
         fare_kes: fareKes,
         fuel_cost_kes: fuelCostKes,
         driver_commission_kes: driverCommissionKes,
+        driver_commission_mode: driverCommissionMode,
+        ...(driverCommissionMode === 'percent' ? { driver_commission_pct: driverCommissionPct } : {}),
         maintenance_cost_kes: maintenanceCostKes,
         stage_fee_kes: stageFeeKes,
         status,

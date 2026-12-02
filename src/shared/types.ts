@@ -284,6 +284,8 @@ export interface TransportDispatchRecord {
   fare_kes: number;
   fuel_cost_kes: number;
   driver_commission_kes: number;
+  driver_commission_mode?: 'manual' | 'percent';
+  driver_commission_pct?: number;
   maintenance_cost_kes: number;
   stage_fee_kes: number;
   status: 'boarding' | 'en_route' | 'arrived';

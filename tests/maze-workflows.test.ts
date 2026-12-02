@@ -11,7 +11,11 @@ import {
   type KvClient,
   type StoredUserRecord,
 } from '../server/storage.ts';
-import { BUSINESS_VERTICALS } from '../src/shared/businessVerticals.ts';
+import {
+  BUSINESS_VERTICALS,
+  formatCustomFieldBadges,
+  getBusinessVertical,
+} from '../src/shared/businessVerticals.ts';
 import {
   buildPurchasesFromTripCompletion,
   computeTripBudgetBreakdown,
@@ -581,5 +585,111 @@ test('Product thumbnails propagate through trip completion and market price entr
   );
   assert.equal(marketEntry.image_url, thumbUrl);
 });
+
+test('Food vertical exposes detailed cooking style and freshness dietary tags without badge truncation', () => {
+  const food = getBusinessVertical('Food');
+  const dietaryField = food.customFields.find((f) => f.key === 'dietary');
+  assert.ok(dietaryField && dietaryField.options);
+  for (const expectedTag of [
+    'Deep Fried',
+    'Wet Fry / Pan Fried',
+    'Dry Fry',
+    'Freshly Prepared / Hot',
+    'Fresh / Chilled',
+    'Halal',
+    'Fresh Pressed Juice',
+  ]) {
+    assert.equal(
+      dietaryField.options.includes(expectedTag),
+      true,
+      `Missing Food dietary option: ${expectedTag}`
+    );
+  }
+
+  const badges = formatCustomFieldBadges(
+    {
+      serves_pax: '2 People',
+      flavour_spice: 'Medium Spicy',
+      allergens: 'None / Allergen-Free',
+      prep_time: '12–18 min',
+      dietary: 'Deep Fried',
+    },
+    'Food'
+  );
+  assert.equal(badges.length, 5);
+  assert.deepEqual(badges.find((b) => b.key === 'dietary'), {
+    key: 'dietary',
+    label: 'Dietary Tag',
+    value: 'Deep Fried',
+  });
+});
+
+test('Transport dispatch supports both manual KES and percentage of trip revenue driver commissions', async () => {
+  const kv = new MemoryKvClient();
+  const store = new HouseholdStore(kv);
+  const vendorUser: StoredUserRecord = makeTestUser({
+    uid: 'usr_sacco_comm',
+    username: 'supersacco',
+    role: 'vendor',
+    vendor_profile: {
+      shop_name: 'Super Metro Express SACCO',
+      county: 'Nairobi',
+      town: 'Nairobi CBD',
+      exact_location: 'Archives Stage',
+      contact_info: '+254700000000',
+      business_type: 'Travelling & Transport',
+    },
+  });
+
+  const percentRes = await store.saveVendorDispatch(vendorUser, {
+    vehicle_plate: 'KDL 101A',
+    driver_name: 'Kamau Njoroge',
+    route: 'Nairobi CBD -> Nakuru',
+    seats_total: 14,
+    seats_booked: 10,
+    fare_kes: 500,
+    fuel_cost_kes: 1500,
+    driver_commission_mode: 'percent',
+    driver_commission_pct: 15,
+    maintenance_cost_kes: 0,
+    stage_fee_kes: 200,
+    status: 'en_route',
+  });
+  const pctDispatch = percentRes.dispatches.find((d) => d.vehicle_plate === 'KDL 101A');
+  assert.ok(pctDispatch);
+  assert.equal(pctDispatch.driver_commission_mode, 'percent');
+  assert.equal(pctDispatch.driver_commission_pct, 15);
+  assert.equal(pctDispatch.driver_commission_kes, 750);
+
+  const updatedPctRes = await store.manageVendorDispatch(vendorUser, {
+    action: 'update',
+    id: pctDispatch.id,
+    seats_booked: 14,
+  });
+  const updatedPctDispatch = updatedPctRes.dispatches.find((d) => d.id === pctDispatch.id);
+  assert.ok(updatedPctDispatch);
+  assert.equal(updatedPctDispatch.driver_commission_kes, 1050);
+
+  const manualRes = await store.saveVendorDispatch(vendorUser, {
+    vehicle_plate: 'KDM 202B',
+    driver_name: 'Peter Otieno',
+    route: 'Nairobi CBD -> Thika',
+    seats_total: 14,
+    seats_booked: 12,
+    fare_kes: 150,
+    fuel_cost_kes: 600,
+    driver_commission_mode: 'manual',
+    driver_commission_kes: 450,
+    maintenance_cost_kes: 0,
+    stage_fee_kes: 100,
+    status: 'boarding',
+  });
+  const manualDispatch = manualRes.dispatches.find((d) => d.vehicle_plate === 'KDM 202B');
+  assert.ok(manualDispatch);
+  assert.equal(manualDispatch.driver_commission_mode, 'manual');
+  assert.equal(manualDispatch.driver_commission_pct, undefined);
+  assert.equal(manualDispatch.driver_commission_kes, 450);
+});
+
 
 

@@ -357,6 +357,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     fare_kes: string;
     fuel_cost_kes: string;
     driver_commission_kes: string;
+    driver_commission_mode: 'manual' | 'percent';
+    driver_commission_pct: string;
     maintenance_cost_kes: string;
     stage_fee_kes: string;
     status: 'boarding' | 'en_route' | 'arrived';
@@ -373,6 +375,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     fare_kes: '400',
     fuel_cost_kes: '1800',
     driver_commission_kes: '800',
+    driver_commission_mode: 'manual',
+    driver_commission_pct: '15',
     maintenance_cost_kes: '0',
     stage_fee_kes: '200',
     status: 'boarding',
@@ -1098,6 +1102,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       fare_kes: '400',
       fuel_cost_kes: '1800',
       driver_commission_kes: '800',
+      driver_commission_mode: 'manual',
+      driver_commission_pct: '15',
       maintenance_cost_kes: '0',
       stage_fee_kes: '200',
       status: 'boarding',
@@ -1113,6 +1119,21 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     }
     setSaving(true);
     try {
+      const seatsTotalVal = Math.max(1, Number(dispatchForm.seats_total || 14));
+      const seatsBookedVal = Math.max(0, Math.min(seatsTotalVal, Number(dispatchForm.seats_booked || 0)));
+      const fareKesVal = Math.max(0, Number(dispatchForm.fare_kes || 0));
+      const grossTripKes = seatsBookedVal * fareKesVal;
+      const commissionMode: 'manual' | 'percent' =
+        dispatchForm.driver_commission_mode === 'percent' ? 'percent' : 'manual';
+      const commissionPct = Math.max(
+        0,
+        Math.min(100, Math.round((Number(dispatchForm.driver_commission_pct || 0) || 0) * 100) / 100)
+      );
+      const driverCommissionKes =
+        commissionMode === 'percent'
+          ? Math.round(grossTripKes * commissionPct) / 100
+          : Math.max(0, Number(dispatchForm.driver_commission_kes || 0));
+
       const payload = {
         ...(editingDispatchId ? { id: editingDispatchId } : {}),
         date: dispatchForm.date,
@@ -1121,11 +1142,13 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         vehicle_plate: dispatchForm.vehicle_plate.trim().toUpperCase(),
         driver_name: dispatchForm.driver_name.trim(),
         route: dispatchForm.route.trim(),
-        seats_total: Math.max(1, Number(dispatchForm.seats_total || 14)),
-        seats_booked: Math.max(0, Number(dispatchForm.seats_booked || 0)),
-        fare_kes: Math.max(0, Number(dispatchForm.fare_kes || 0)),
+        seats_total: seatsTotalVal,
+        seats_booked: seatsBookedVal,
+        fare_kes: fareKesVal,
         fuel_cost_kes: Math.max(0, Number(dispatchForm.fuel_cost_kes || 0)),
-        driver_commission_kes: Math.max(0, Number(dispatchForm.driver_commission_kes || 0)),
+        driver_commission_kes: driverCommissionKes,
+        driver_commission_mode: commissionMode,
+        ...(commissionMode === 'percent' ? { driver_commission_pct: commissionPct } : {}),
         maintenance_cost_kes: Math.max(0, Number(dispatchForm.maintenance_cost_kes || 0)),
         stage_fee_kes: Math.max(0, Number(dispatchForm.stage_fee_kes || 0)),
         status: dispatchForm.status,
@@ -1144,6 +1167,13 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
   const handleEditDispatch = (d: TransportDispatchRecord) => {
     setEditingDispatchId(d.id);
+    const gross = d.seats_booked * d.fare_kes;
+    const inferredPct =
+      d.driver_commission_pct !== undefined
+        ? String(d.driver_commission_pct)
+        : gross > 0
+          ? String(Math.round((d.driver_commission_kes / gross) * 10000) / 100)
+          : '15';
     setDispatchForm({
       date: d.date,
       departure_time: d.departure_time,
@@ -1156,6 +1186,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       fare_kes: String(d.fare_kes),
       fuel_cost_kes: String(d.fuel_cost_kes),
       driver_commission_kes: String(d.driver_commission_kes),
+      driver_commission_mode: d.driver_commission_mode === 'percent' ? 'percent' : 'manual',
+      driver_commission_pct: inferredPct,
       maintenance_cost_kes: String(d.maintenance_cost_kes),
       stage_fee_kes: String(d.stage_fee_kes),
       status: d.status,
@@ -3376,15 +3408,97 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 tabular-nums min-h-[38px]"
                         />
                       </div>
-                      <div>
-                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">Driver Comm.</label>
-                        <input
-                          type="number"
-                          min="0"
-                          value={dispatchForm.driver_commission_kes}
-                          onChange={(e) => setDispatchForm((f) => ({ ...f, driver_commission_kes: e.target.value }))}
-                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 tabular-nums min-h-[38px]"
-                        />
+                      <div className="sm:col-span-2">
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                          <label className="block text-[11px] font-semibold text-slate-600">
+                            Driver Commission
+                          </label>
+                          <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-[10px] font-semibold">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDispatchForm((f) => ({ ...f, driver_commission_mode: 'manual' }))
+                              }
+                              className={`px-2 py-0.5 rounded-md transition-colors ${
+                                dispatchForm.driver_commission_mode !== 'percent'
+                                  ? 'bg-white text-slate-900 shadow-xs'
+                                  : 'text-slate-600 hover:text-slate-900'
+                              }`}
+                            >
+                              Manual (KES)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDispatchForm((f) => ({ ...f, driver_commission_mode: 'percent' }))
+                              }
+                              className={`px-2 py-0.5 rounded-md transition-colors ${
+                                dispatchForm.driver_commission_mode === 'percent'
+                                  ? 'bg-white text-slate-900 shadow-xs'
+                                  : 'text-slate-600 hover:text-slate-900'
+                              }`}
+                            >
+                              % of Trip
+                            </button>
+                          </div>
+                        </div>
+                        {dispatchForm.driver_commission_mode === 'percent' ? (
+                          (() => {
+                            const seatsB = Math.max(0, Number(dispatchForm.seats_booked || 0));
+                            const fareK = Math.max(0, Number(dispatchForm.fare_kes || 0));
+                            const grossTrip = seatsB * fareK;
+                            const pctVal = Math.max(
+                              0,
+                              Math.min(100, Number(dispatchForm.driver_commission_pct || 0) || 0)
+                            );
+                            const calculatedKes = Math.round(grossTrip * pctVal) / 100;
+                            return (
+                              <div className="flex items-center gap-2">
+                                <div className="relative w-28 shrink-0">
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    max="100"
+                                    step="0.5"
+                                    aria-label="Driver commission percentage"
+                                    value={dispatchForm.driver_commission_pct}
+                                    onChange={(e) =>
+                                      setDispatchForm((f) => ({
+                                        ...f,
+                                        driver_commission_pct: e.target.value,
+                                      }))
+                                    }
+                                    className="w-full rounded-lg border border-slate-300 bg-white pl-2.5 pr-6 py-2 tabular-nums min-h-[38px]"
+                                  />
+                                  <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-400">
+                                    %
+                                  </span>
+                                </div>
+                                <div className="flex-1 rounded-lg border border-sky-200/80 bg-sky-50/70 px-2.5 py-1.5 text-[11px] text-sky-900 tabular-nums leading-tight">
+                                  <span className="font-bold">{formatMoney(calculatedKes)}</span>
+                                  <span className="text-sky-700">
+                                    {' '}
+                                    ({pctVal}% of {formatMoney(grossTrip)} trip revenue)
+                                  </span>
+                                </div>
+                              </div>
+                            );
+                          })()
+                        ) : (
+                          <input
+                            type="number"
+                            min="0"
+                            aria-label="Driver commission in KES"
+                            value={dispatchForm.driver_commission_kes}
+                            onChange={(e) =>
+                              setDispatchForm((f) => ({
+                                ...f,
+                                driver_commission_kes: e.target.value,
+                              }))
+                            }
+                            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 tabular-nums min-h-[38px]"
+                          />
+                        )}
                       </div>
                       <div>
                         <label className="block text-[11px] font-semibold text-slate-600 mb-1">Maint. / Stage Fee</label>
@@ -3456,9 +3570,14 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                 <p className="text-slate-600">
                                   Driver: <strong>{d.driver_name}</strong> · Dep {d.departure_time}
                                   {d.eta ? ` -> ETA ${d.eta}` : ''} · {d.seats_booked}/{d.seats_total} seats @ {formatMoney(d.fare_kes)}
+                                  <span className="text-slate-500"> (Gross {formatMoney(gross)})</span>
                                 </p>
                                 <p className="text-[11px] text-slate-500 tabular-nums">
-                                  Fuel {formatMoney(d.fuel_cost_kes)} · Driver {formatMoney(d.driver_commission_kes)} · Maint {formatMoney(d.maintenance_cost_kes)} · Stage {formatMoney(d.stage_fee_kes)}
+                                  Fuel {formatMoney(d.fuel_cost_kes)} · Driver {formatMoney(d.driver_commission_kes)}
+                                  {d.driver_commission_mode === 'percent' && d.driver_commission_pct !== undefined
+                                    ? ` (${d.driver_commission_pct}% of trip)`
+                                    : ''}{' '}
+                                  · Maint {formatMoney(d.maintenance_cost_kes)} · Stage {formatMoney(d.stage_fee_kes)}
                                 </p>
                               </div>
                               <div className="flex items-center gap-2">
@@ -4715,292 +4834,473 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                 liveSell > 0
                                   ? Math.round(((liveSell - liveCost) / liveSell) * 1000) / 10
                                   : 0;
+                              const desktopExpanded = Boolean(expandedDesktopSkuIds[row.id]);
+                              const activeBadges = formatCustomFieldBadges(
+                                row.custom_fields,
+                                vertical.id,
+                                6
+                              );
                               return (
-                                <tr key={row.id} className={low ? 'bg-amber-50/50' : ''}>
-                                  <td className="py-1.5 pr-2 space-y-1">
-                                    <input
-                                      type="text"
-                                      value={row.sku_code}
-                                      onChange={(e) =>
-                                        setSkuDrafts((prev) =>
-                                          prev.map((d) =>
-                                            d.id === row.id ? { ...d, sku_code: e.target.value } : d
-                                          )
-                                        )
-                                      }
-                                      placeholder={vertical.fields.codePlaceholder}
-                                      className="w-24 rounded border border-slate-300 px-1.5 py-1 bg-white font-mono"
-                                    />
-                                    {(vertical.fields.showBarcode || showRowBarcodes) && (
-                                      <div className="flex items-center gap-1">
-                                        <input
-                                          type="text"
-                                          data-barcode-scan-input="sku"
-                                          data-barcode-row-id={row.id}
-                                          value={row.barcode}
-                                          onChange={(e) =>
-                                            setSkuDrafts((prev) =>
-                                              prev.map((d) =>
-                                                d.id === row.id ? { ...d, barcode: e.target.value } : d
-                                              )
-                                            )
-                                          }
-                                          placeholder="Barcode"
-                                          className="w-24 rounded border border-slate-200 px-1.5 py-0.5 bg-white text-[10px] font-mono text-slate-600"
-                                        />
-                                        <button
-                                          type="button"
-                                          onClick={() =>
-                                            setBarcodeScannerState({
-                                              open: true,
-                                              target: 'inventory_row',
-                                              rowId: row.id,
-                                            })
-                                          }
-                                          title={vertical.fields.barcodeToggleLabel}
-                                          aria-label={`Scan barcode for ${row.name || row.sku_code}`}
-                                          style={{
-                                            background: vertical.theme.tintBgCss,
-                                            borderColor: vertical.theme.tintBorderCss,
-                                            color: vertical.theme.tintTextHex,
-                                          }}
-                                          className="p-1 rounded border hover:opacity-90"
-                                        >
-                                          <ScanBarcode className="w-3.5 h-3.5" />
-                                        </button>
-                                      </div>
-                                    )}
-                                  </td>
-                                  <td className="py-1.5 pr-2 space-y-1">
-                                    <div className="flex items-center gap-2">
-                                      <ProductThumbnail
-                                        title={row.name || 'SKU item'}
-                                        department={row.category}
-                                        size="sm"
-                                      />
+                                <React.Fragment key={row.id}>
+                                  <tr className={low ? 'bg-amber-50/50' : ''}>
+                                    <td className="py-1.5 pr-2 space-y-1">
                                       <input
                                         type="text"
-                                        value={row.name}
-                                        placeholder={vertical.fields.namePlaceholder}
+                                        value={row.sku_code}
                                         onChange={(e) =>
                                           setSkuDrafts((prev) =>
                                             prev.map((d) =>
-                                              d.id === row.id ? { ...d, name: e.target.value } : d
+                                              d.id === row.id ? { ...d, sku_code: e.target.value } : d
                                             )
                                           )
                                         }
-                                        className="w-36 xl:w-44 rounded border border-slate-300 px-2 py-1.5 bg-white font-medium"
+                                        placeholder={vertical.fields.codePlaceholder}
+                                        className="w-24 rounded border border-slate-300 px-1.5 py-1 bg-white font-mono"
                                       />
-                                    </div>
-                                    <input
-                                      type="text"
-                                      value={row.specs}
-                                      placeholder={vertical.fields.specsPlaceholder}
-                                      onChange={(e) =>
-                                        setSkuDrafts((prev) =>
-                                          prev.map((d) =>
-                                            d.id === row.id ? { ...d, specs: e.target.value } : d
+                                      {(vertical.fields.showBarcode || showRowBarcodes) && (
+                                        <div className="flex items-center gap-1">
+                                          <input
+                                            type="text"
+                                            data-barcode-scan-input="sku"
+                                            data-barcode-row-id={row.id}
+                                            value={row.barcode}
+                                            onChange={(e) =>
+                                              setSkuDrafts((prev) =>
+                                                prev.map((d) =>
+                                                  d.id === row.id ? { ...d, barcode: e.target.value } : d
+                                                )
+                                              )
+                                            }
+                                            placeholder="Barcode"
+                                            className="w-24 rounded border border-slate-200 px-1.5 py-0.5 bg-white text-[10px] font-mono text-slate-600"
+                                          />
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setBarcodeScannerState({
+                                                open: true,
+                                                target: 'inventory_row',
+                                                rowId: row.id,
+                                              })
+                                            }
+                                            title={vertical.fields.barcodeToggleLabel}
+                                            aria-label={`Scan barcode for ${row.name || row.sku_code}`}
+                                            style={{
+                                              background: vertical.theme.tintBgCss,
+                                              borderColor: vertical.theme.tintBorderCss,
+                                              color: vertical.theme.tintTextHex,
+                                            }}
+                                            className="p-1 rounded border hover:opacity-90"
+                                          >
+                                            <ScanBarcode className="w-3.5 h-3.5" />
+                                          </button>
+                                        </div>
+                                      )}
+                                    </td>
+                                    <td className="py-1.5 pr-2 space-y-1">
+                                      <div className="flex items-center gap-2">
+                                        <ProductThumbnail
+                                          title={row.name || 'SKU item'}
+                                          department={row.category}
+                                          imageUrl={row.image_url}
+                                          size="sm"
+                                        />
+                                        <input
+                                          type="text"
+                                          value={row.name}
+                                          placeholder={vertical.fields.namePlaceholder}
+                                          onChange={(e) =>
+                                            setSkuDrafts((prev) =>
+                                              prev.map((d) =>
+                                                d.id === row.id ? { ...d, name: e.target.value } : d
+                                              )
+                                            )
+                                          }
+                                          className="w-36 xl:w-44 rounded border border-slate-300 px-2 py-1.5 bg-white font-medium"
+                                        />
+                                      </div>
+                                      <input
+                                        type="text"
+                                        value={row.specs}
+                                        placeholder={vertical.fields.specsPlaceholder}
+                                        onChange={(e) =>
+                                          setSkuDrafts((prev) =>
+                                            prev.map((d) =>
+                                              d.id === row.id ? { ...d, specs: e.target.value } : d
+                                            )
                                           )
-                                        )
-                                      }
-                                      className="w-full min-w-[160px] rounded border border-slate-200 px-2 py-0.5 bg-white text-[10px] text-slate-600"
-                                    />
-                                    {row.name.trim() && (
-                                      <p
-                                        className="text-[10px] font-medium truncate max-w-[200px]"
-                                        style={{ color: vertical.theme.tintTextHex }}
-                                      >
-                                        Match: {suggestCanonicalTitle(row.name, row.brand, row.unit).suggestedTitle}
-                                      </p>
-                                    )}
-                                  </td>
-                                <td className="py-1.5 pr-2 space-y-1">
-                                  <select
-                                    value={row.category}
-                                    onChange={(e) =>
-                                      setSkuDrafts((prev) =>
-                                        prev.map((d) =>
-                                          d.id === row.id ? { ...d, category: e.target.value } : d
-                                        )
-                                      )
-                                    }
-                                    className="w-32 rounded border border-slate-300 px-1.5 py-1 bg-white"
-                                  >
-                                    {ALL_VENDOR_CATEGORIES.map((c) => (
-                                      <option key={c} value={c}>
-                                        {c}
-                                      </option>
-                                    ))}
-                                  </select>
-                                  <select
-                                    value={row.unit}
-                                    onChange={(e) =>
-                                      setSkuDrafts((prev) =>
-                                        prev.map((d) =>
-                                          d.id === row.id ? { ...d, unit: e.target.value } : d
-                                        )
-                                      )
-                                    }
-                                    className="w-32 rounded border border-slate-200 px-1.5 py-0.5 bg-white text-[11px] text-slate-600"
-                                  >
-                                    {buildVerticalUnitOptions(vertical, row.unit).map((u) => (
-                                      <option key={u} value={u}>
-                                        {u}
-                                      </option>
-                                    ))}
-                                  </select>
-                                </td>
-                                <td className="py-1.5 pr-2">
-                                  <input
-                                    type="number"
-                                    min="0"
-                                    step="any"
-                                    value={row.cost_price}
-                                    onChange={(e) =>
-                                      setSkuDrafts((prev) =>
-                                        prev.map((d) =>
-                                          d.id === row.id ? { ...d, cost_price: e.target.value } : d
-                                        )
-                                      )
-                                    }
-                                    className="w-16 rounded border border-slate-300 px-1.5 py-1.5 bg-white text-right tabular-nums"
-                                  />
-                                </td>
-                                <td className="py-1.5 pr-2">
-                                  <input
-                                    type="number"
-                                    min="0"
-                                    step="any"
-                                    value={row.sell_price}
-                                    onChange={(e) =>
-                                      setSkuDrafts((prev) =>
-                                        prev.map((d) =>
-                                          d.id === row.id ? { ...d, sell_price: e.target.value } : d
-                                        )
-                                      )
-                                    }
-                                    className="w-16 rounded border border-slate-300 px-1.5 py-1.5 bg-white text-right font-semibold tabular-nums"
-                                  />
-                                </td>
-                                <td className="py-1.5 pr-2 text-right whitespace-nowrap">
-                                  <p
-                                    className={`font-bold tabular-nums ${
-                                      liveMargin >= 15
-                                        ? 'text-[#2EAB48]'
-                                        : liveMargin > 0
-                                        ? 'text-slate-700'
-                                        : 'text-[#D92B2B]'
-                                    }`}
-                                  >
-                                    {liveMargin.toFixed(1)}% (+{formatMoney(liveSell - liveCost)})
-                                  </p>
-                                  {intel && intel.marketAvgPrice !== null ? (
-                                    <p className="text-[10px] text-slate-500">
-                                      Mkt {formatMoney(intel.marketAvgPrice)} ·{' '}
-                                      <span
-                                        className={
-                                          intel.pricePosition === 'below_market'
-                                            ? 'text-[#2EAB48] font-semibold'
-                                            : intel.pricePosition === 'above_market'
-                                            ? 'text-[#D97706] font-semibold'
-                                            : 'text-slate-600'
                                         }
-                                      >
-                                        {intel.pricePosition === 'below_market'
-                                          ? 'Cheaper'
-                                          : intel.pricePosition === 'above_market'
-                                          ? 'Higher'
-                                          : 'At Mkt'}
-                                      </span>
-                                    </p>
-                                  ) : (
-                                    <p className="text-[10px] text-slate-400">No market comp</p>
-                                  )}
-                                </td>
-                                <td className="py-1.5 pr-2 text-right">
-                                  <div className="flex items-center justify-end gap-1">
-                                    {low && (
-                                      <AlertTriangle
-                                        className="w-3.5 h-3.5 text-[#D97706]"
-                                        aria-label="Low stock"
+                                        className="w-full min-w-[160px] rounded border border-slate-200 px-2 py-0.5 bg-white text-[10px] text-slate-600"
                                       />
-                                    )}
-                                    <input
-                                      type="number"
-                                      min="0"
-                                      step="any"
-                                      value={row.units_remaining}
-                                      onChange={(e) =>
-                                        setSkuDrafts((prev) =>
-                                          prev.map((d) =>
-                                            d.id === row.id
-                                              ? { ...d, units_remaining: e.target.value }
-                                              : d
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setExpandedDesktopSkuIds((prev) => ({
+                                              ...prev,
+                                              [row.id]: !prev[row.id],
+                                            }))
+                                          }
+                                          style={{
+                                            background: desktopExpanded ? vertical.theme.tintBgCss : undefined,
+                                            borderColor: desktopExpanded ? vertical.theme.tintBorderCss : undefined,
+                                            color: desktopExpanded ? vertical.theme.tintTextHex : undefined,
+                                          }}
+                                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[10px] font-semibold text-slate-600"
+                                        >
+                                          {desktopExpanded ? (
+                                            <ChevronUp className="w-3 h-3" />
+                                          ) : (
+                                            <ChevronDown className="w-3 h-3" />
+                                          )}
+                                          Details &amp; Tags
+                                          {activeBadges.length > 0 ? ` (${activeBadges.length})` : ''}
+                                        </button>
+                                        {row.name.trim() && (
+                                          <p
+                                            className="text-[10px] font-medium truncate max-w-[180px]"
+                                            style={{ color: vertical.theme.tintTextHex }}
+                                          >
+                                            Match: {suggestCanonicalTitle(row.name, row.brand, row.unit).suggestedTitle}
+                                          </p>
+                                        )}
+                                      </div>
+                                    </td>
+                                    <td className="py-1.5 pr-2 space-y-1">
+                                      <select
+                                        value={row.category}
+                                        onChange={(e) =>
+                                          setSkuDrafts((prev) =>
+                                            prev.map((d) =>
+                                              d.id === row.id ? { ...d, category: e.target.value } : d
+                                            )
                                           )
-                                        )
-                                      }
-                                      className="w-14 rounded border border-slate-300 px-1.5 py-1 bg-white text-right tabular-nums"
-                                    />
-                                  </div>
-                                  {intel && (
-                                    <p className="text-[10px] text-slate-500 mt-0.5 whitespace-nowrap">
-                                      {formatQty(intel.sold30d)} sold/30d ·{' '}
-                                      {intel.daysOfCover !== null ? `${intel.daysOfCover}d cover` : '—'}
-                                    </p>
+                                        }
+                                        className="w-32 rounded border border-slate-300 px-1.5 py-1 bg-white"
+                                      >
+                                        {ALL_VENDOR_CATEGORIES.map((c) => (
+                                          <option key={c} value={c}>
+                                            {c}
+                                          </option>
+                                        ))}
+                                      </select>
+                                      <select
+                                        value={row.unit}
+                                        onChange={(e) =>
+                                          setSkuDrafts((prev) =>
+                                            prev.map((d) =>
+                                              d.id === row.id ? { ...d, unit: e.target.value } : d
+                                            )
+                                          )
+                                        }
+                                        className="w-32 rounded border border-slate-200 px-1.5 py-0.5 bg-white text-[11px] text-slate-600"
+                                      >
+                                        {buildVerticalUnitOptions(vertical, row.unit).map((u) => (
+                                          <option key={u} value={u}>
+                                            {u}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    </td>
+                                    <td className="py-1.5 pr-2">
+                                      <input
+                                        type="number"
+                                        min="0"
+                                        step="any"
+                                        value={row.cost_price}
+                                        onChange={(e) =>
+                                          setSkuDrafts((prev) =>
+                                            prev.map((d) =>
+                                              d.id === row.id ? { ...d, cost_price: e.target.value } : d
+                                            )
+                                          )
+                                        }
+                                        className="w-16 rounded border border-slate-300 px-1.5 py-1.5 bg-white text-right tabular-nums"
+                                      />
+                                    </td>
+                                    <td className="py-1.5 pr-2">
+                                      <input
+                                        type="number"
+                                        min="0"
+                                        step="any"
+                                        value={row.sell_price}
+                                        onChange={(e) =>
+                                          setSkuDrafts((prev) =>
+                                            prev.map((d) =>
+                                              d.id === row.id ? { ...d, sell_price: e.target.value } : d
+                                            )
+                                          )
+                                        }
+                                        className="w-16 rounded border border-slate-300 px-1.5 py-1.5 bg-white text-right font-semibold tabular-nums"
+                                      />
+                                    </td>
+                                    <td className="py-1.5 pr-2 text-right whitespace-nowrap">
+                                      <p
+                                        className={`font-bold tabular-nums ${
+                                          liveMargin >= 15
+                                            ? 'text-[#2EAB48]'
+                                            : liveMargin > 0
+                                            ? 'text-slate-700'
+                                            : 'text-[#D92B2B]'
+                                        }`}
+                                      >
+                                        {liveMargin.toFixed(1)}% (+{formatMoney(liveSell - liveCost)})
+                                      </p>
+                                      {intel && intel.marketAvgPrice !== null ? (
+                                        <p className="text-[10px] text-slate-500">
+                                          Mkt {formatMoney(intel.marketAvgPrice)} ·{' '}
+                                          <span
+                                            className={
+                                              intel.pricePosition === 'below_market'
+                                                ? 'text-[#2EAB48] font-semibold'
+                                                : intel.pricePosition === 'above_market'
+                                                ? 'text-[#D97706] font-semibold'
+                                                : 'text-slate-600'
+                                            }
+                                          >
+                                            {intel.pricePosition === 'below_market'
+                                              ? 'Cheaper'
+                                              : intel.pricePosition === 'above_market'
+                                              ? 'Higher'
+                                              : 'At Mkt'}
+                                          </span>
+                                        </p>
+                                      ) : (
+                                        <p className="text-[10px] text-slate-400">No market comp</p>
+                                      )}
+                                    </td>
+                                    <td className="py-1.5 pr-2 text-right">
+                                      <div className="flex items-center justify-end gap-1">
+                                        {low && (
+                                          <AlertTriangle
+                                            className="w-3.5 h-3.5 text-[#D97706]"
+                                            aria-label="Low stock"
+                                          />
+                                        )}
+                                        <input
+                                          type="number"
+                                          min="0"
+                                          step="any"
+                                          value={row.units_remaining}
+                                          onChange={(e) =>
+                                            setSkuDrafts((prev) =>
+                                              prev.map((d) =>
+                                                d.id === row.id
+                                                  ? { ...d, units_remaining: e.target.value }
+                                                  : d
+                                              )
+                                            )
+                                          }
+                                          className="w-14 rounded border border-slate-300 px-1.5 py-1 bg-white text-right tabular-nums"
+                                        />
+                                      </div>
+                                      {intel && (
+                                        <p className="text-[10px] text-slate-500 mt-0.5 whitespace-nowrap">
+                                          {formatQty(intel.sold30d)} sold/30d ·{' '}
+                                          {intel.daysOfCover !== null ? `${intel.daysOfCover}d cover` : '—'}
+                                        </p>
+                                      )}
+                                    </td>
+                                    <td className="py-1.5 pr-2">
+                                      <input
+                                        type="number"
+                                        min="0"
+                                        step="any"
+                                        value={row.reorder_level}
+                                        onChange={(e) =>
+                                          setSkuDrafts((prev) =>
+                                            prev.map((d) =>
+                                              d.id === row.id
+                                                ? { ...d, reorder_level: e.target.value }
+                                                : d
+                                            )
+                                          )
+                                        }
+                                        className="w-14 rounded border border-slate-300 px-1.5 py-1.5 bg-white text-right tabular-nums"
+                                      />
+                                    </td>
+                                    <td className="py-1.5 pr-1 text-center">
+                                      <input
+                                        type="checkbox"
+                                        checked={row.published}
+                                        onChange={(e) =>
+                                          setSkuDrafts((prev) =>
+                                            prev.map((d) =>
+                                              d.id === row.id
+                                                ? { ...d, published: e.target.checked }
+                                                : d
+                                            )
+                                          )
+                                        }
+                                        className="rounded border-slate-300 text-[#2EAB48]"
+                                      />
+                                    </td>
+                                    <td className="py-1.5 text-right">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          if (!row.isNew) {
+                                            setDeletedSkuIds((prev) => [...prev, row.id]);
+                                          }
+                                          setSkuDrafts((prev) => prev.filter((d) => d.id !== row.id));
+                                        }}
+                                        aria-label={`Delete ${row.name || row.sku_code}`}
+                                        className="p-1.5 text-slate-400 hover:text-[#D92B2B]"
+                                      >
+                                        <Trash2 className="w-4 h-4" />
+                                      </button>
+                                    </td>
+                                  </tr>
+                                  {desktopExpanded && (
+                                    <tr className="bg-slate-50/80">
+                                      <td colSpan={10} className="px-3 py-3 border-t border-slate-200/70">
+                                        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                                          <div>
+                                            <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                                              Brand / Maker
+                                            </label>
+                                            <input
+                                              type="text"
+                                              value={row.brand}
+                                              placeholder="Brand or house name"
+                                              onChange={(e) =>
+                                                setSkuDrafts((prev) =>
+                                                  prev.map((d) =>
+                                                    d.id === row.id ? { ...d, brand: e.target.value } : d
+                                                  )
+                                                )
+                                              }
+                                              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+                                            />
+                                          </div>
+                                          {vertical.itemModes && vertical.itemModes.length > 0 && (
+                                            <div>
+                                              <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                                                Listing Mode
+                                              </label>
+                                              <select
+                                                value={row.item_mode || vertical.itemModes[0]}
+                                                onChange={(e) =>
+                                                  setSkuDrafts((prev) =>
+                                                    prev.map((d) =>
+                                                      d.id === row.id
+                                                        ? { ...d, item_mode: e.target.value }
+                                                        : d
+                                                    )
+                                                  )
+                                                }
+                                                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-semibold"
+                                              >
+                                                {vertical.itemModes.map((modeOpt) => (
+                                                  <option key={modeOpt} value={modeOpt}>
+                                                    {modeOpt}
+                                                  </option>
+                                                ))}
+                                              </select>
+                                            </div>
+                                          )}
+                                          {getVerticalCustomFieldsForItem(
+                                            vertical,
+                                            row.item_mode || vertical.itemModes?.[0]
+                                          ).map((field) => (
+                                            <div key={field.key}>
+                                              <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                                                {field.label}
+                                              </label>
+                                              {field.type === 'select' && field.options ? (
+                                                <select
+                                                  value={row.custom_fields[field.key] || ''}
+                                                  onChange={(e) => {
+                                                    const val = e.target.value;
+                                                    setSkuDrafts((prev) =>
+                                                      prev.map((d) =>
+                                                        d.id === row.id
+                                                          ? {
+                                                              ...d,
+                                                              custom_fields: {
+                                                                ...d.custom_fields,
+                                                                [field.key]: val,
+                                                              },
+                                                            }
+                                                          : d
+                                                      )
+                                                    );
+                                                  }}
+                                                  className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5"
+                                                >
+                                                  <option value="">Select...</option>
+                                                  {field.options.map((opt) => (
+                                                    <option key={opt} value={opt}>
+                                                      {opt}
+                                                    </option>
+                                                  ))}
+                                                </select>
+                                              ) : (
+                                                <input
+                                                  type={field.type === 'number' ? 'number' : 'text'}
+                                                  value={row.custom_fields[field.key] || ''}
+                                                  placeholder={field.placeholder || field.label}
+                                                  onChange={(e) => {
+                                                    const val = e.target.value;
+                                                    setSkuDrafts((prev) =>
+                                                      prev.map((d) =>
+                                                        d.id === row.id
+                                                          ? {
+                                                              ...d,
+                                                              custom_fields: {
+                                                                ...d.custom_fields,
+                                                                [field.key]: val,
+                                                              },
+                                                            }
+                                                          : d
+                                                      )
+                                                    );
+                                                  }}
+                                                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+                                                />
+                                              )}
+                                            </div>
+                                          ))}
+                                          {vertical.allowPhotoUpload && (
+                                            <div className="flex items-end gap-2">
+                                              <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold cursor-pointer hover:bg-slate-50">
+                                                <Camera className="w-3.5 h-3.5" />
+                                                <span>{row.image_url ? 'Change Photo' : 'Upload Photo'}</span>
+                                                <input
+                                                  type="file"
+                                                  accept="image/*"
+                                                  className="hidden"
+                                                  onChange={(e) => {
+                                                    const f = e.target.files?.[0];
+                                                    if (f) void handleUploadSkuPhoto(row.id, f);
+                                                    e.target.value = '';
+                                                  }}
+                                                />
+                                              </label>
+                                              {row.image_url && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    setSkuDrafts((prev) =>
+                                                      prev.map((d) =>
+                                                        d.id === row.id ? { ...d, image_url: '' } : d
+                                                      )
+                                                    )
+                                                  }
+                                                  className="px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-[11px] font-medium text-slate-600 hover:text-[#D92B2B]"
+                                                >
+                                                  Remove Photo
+                                                </button>
+                                              )}
+                                            </div>
+                                          )}
+                                        </div>
+                                      </td>
+                                    </tr>
                                   )}
-                                </td>
-                                <td className="py-1.5 pr-2">
-                                  <input
-                                    type="number"
-                                    min="0"
-                                    step="any"
-                                    value={row.reorder_level}
-                                    onChange={(e) =>
-                                      setSkuDrafts((prev) =>
-                                        prev.map((d) =>
-                                          d.id === row.id
-                                            ? { ...d, reorder_level: e.target.value }
-                                            : d
-                                        )
-                                      )
-                                    }
-                                    className="w-14 rounded border border-slate-300 px-1.5 py-1.5 bg-white text-right tabular-nums"
-                                  />
-                                </td>
-                                <td className="py-1.5 pr-1 text-center">
-                                  <input
-                                    type="checkbox"
-                                    checked={row.published}
-                                    onChange={(e) =>
-                                      setSkuDrafts((prev) =>
-                                        prev.map((d) =>
-                                          d.id === row.id
-                                            ? { ...d, published: e.target.checked }
-                                            : d
-                                        )
-                                      )
-                                    }
-                                    className="rounded border-slate-300 text-[#2EAB48]"
-                                  />
-                                </td>
-                                <td className="py-1.5 text-right">
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      if (!row.isNew) {
-                                        setDeletedSkuIds((prev) => [...prev, row.id]);
-                                      }
-                                      setSkuDrafts((prev) => prev.filter((d) => d.id !== row.id));
-                                    }}
-                                    aria-label={`Delete ${row.name || row.sku_code}`}
-                                    className="p-1.5 text-slate-400 hover:text-[#D92B2B]"
-                                  >
-                                    <Trash2 className="w-4 h-4" />
-                                  </button>
-                                </td>
-                              </tr>
-                            );
-                          })}
+                                </React.Fragment>
+                              );
+                            })}
                           </tbody>
                         </table>
                       </div>
@@ -5738,13 +6038,38 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           const itemBadges = formatCustomFieldBadges(
                             item.custom_fields,
                             item.business_type || item.category,
-                            3
+                            6
                           );
                           return (
                           <div
                             key={item.id}
                             className="rounded-2xl border border-white/85 bg-white/78 backdrop-blur-md p-4 space-y-2 shadow-xs hover:bg-white/95 hover:border-[#2EAB48]/60 transition-all"
                           >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span
+                                  className="px-2 py-0.5 rounded-full text-[10px] font-bold border"
+                                  style={{
+                                    background: itemVertical.theme.tintBgCss,
+                                    borderColor: itemVertical.theme.tintBorderCss,
+                                    color: itemVertical.theme.tintTextHex,
+                                  }}
+                                >
+                                  {itemVertical.shortLabel}
+                                </span>
+                                {item.item_mode && (
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-700">
+                                    {item.item_mode}
+                                  </span>
+                                )}
+                              </div>
+                              <span className="text-sm font-bold text-slate-900 tabular-nums shrink-0">
+                                {formatMoney(item.price)}
+                                <span className="text-[11px] font-normal text-slate-500">
+                                  /{item.unit}
+                                </span>
+                              </span>
+                            </div>
                             <div className="flex items-start gap-3">
                               <ProductThumbnail
                                 title={item.product}
@@ -5752,46 +6077,23 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                 imageUrl={item.image_url}
                                 size="md"
                               />
-                              <div className="flex-1 min-w-0 flex items-start justify-between gap-2">
-                                <div className="min-w-0">
-                                  <div className="flex flex-wrap items-center gap-1.5 mb-1">
-                                    <span
-                                      className="px-2 py-0.5 rounded-full text-[10px] font-bold border"
-                                      style={{
-                                        background: itemVertical.theme.tintBgCss,
-                                        borderColor: itemVertical.theme.tintBorderCss,
-                                        color: itemVertical.theme.tintTextHex,
-                                      }}
-                                    >
-                                      {itemVertical.shortLabel}
-                                    </span>
-                                    {item.item_mode && (
-                                      <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-700">
-                                        {item.item_mode}
-                                      </span>
-                                    )}
-                                  </div>
-                                  <h3 className="text-sm font-bold text-slate-900 truncate">{item.product}</h3>
-                                  <div className="mt-1 flex items-center gap-1.5 min-w-0">
-                                    <StoreAvatar
-                                      icon={item.vendor_icon}
-                                      name={item.shop_name || item.vendor_username}
-                                      size="xs"
-                                      verified
-                                      role="vendor"
-                                    />
-                                    <p className="text-xs font-semibold text-[#2EAB48] truncate">
-                                      {item.shop_name || item.vendor_username}
-                                    </p>
-                                  </div>
-                                </div>
-                                <span className="text-sm font-bold text-slate-900 tabular-nums shrink-0">
-                                  {formatMoney(item.price)}
-                                  <span className="text-[11px] font-normal text-slate-500">
-                                    /{item.unit}
-                                  </span>
-                                </span>
+                              <div className="flex-1 min-w-0">
+                                <h3 className="text-sm font-bold text-slate-900 leading-snug break-words">
+                                  {item.product}
+                                </h3>
                               </div>
+                            </div>
+                            <div className="flex items-start gap-1.5">
+                              <StoreAvatar
+                                icon={item.vendor_icon}
+                                name={item.shop_name || item.vendor_username}
+                                size="xs"
+                                verified
+                                role="vendor"
+                              />
+                              <p className="text-xs font-semibold text-[#2EAB48] leading-snug break-words whitespace-normal">
+                                {item.shop_name || item.vendor_username}
+                              </p>
                             </div>
                             <p className="text-xs text-slate-600 flex items-start gap-1">
                               <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
@@ -5812,7 +6114,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                               </div>
                             )}
                             {item.specs && (
-                              <p className="text-[11px] text-slate-500 truncate">
+                              <p className="text-[11px] text-slate-500 break-words leading-snug">
                                 Specs: {item.specs}
                               </p>
                             )}

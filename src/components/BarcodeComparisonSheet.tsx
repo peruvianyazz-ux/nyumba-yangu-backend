@@ -274,7 +274,7 @@ export const BarcodeComparisonSheet: React.FC<BarcodeComparisonSheetProps> = ({
                 {storeOffers.map((offer, idx) => {
                   const { listing } = offer;
                   const vertical = getBusinessVertical(listing.business_type || listing.category);
-                  const customBadges = formatCustomFieldBadges(listing.custom_fields, vertical.id, 3);
+                  const customBadges = formatCustomFieldBadges(listing.custom_fields, vertical.id, 6);
                   const toneClasses =
                     offer.stockTone === 'ok'
                       ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
@@ -310,7 +310,7 @@ export const BarcodeComparisonSheet: React.FC<BarcodeComparisonSheetProps> = ({
                         )}
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5 flex-wrap">
-                            <p className="text-sm font-bold text-slate-900 truncate">
+                            <p className="text-sm font-bold text-slate-900 break-words whitespace-normal leading-snug">
                               {listing.shop_name}
                             </p>
                             <span

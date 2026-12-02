@@ -346,7 +346,36 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
       { key: 'flavour_spice', label: 'Flavour / Spice Level', type: 'select', options: ['Original / Savoury', 'Mild Herbs', 'Medium Spicy', 'Hot / Pilipili', 'Smoky BBQ', 'Sweet / Dessert'] },
       { key: 'allergens', label: 'Allergens', type: 'select', options: ['None / Allergen-Free', 'Dairy / Milk', 'Gluten / Wheat', 'Peanuts / Nuts', 'Eggs', 'Sesame / Soy', 'Fish / Shellfish'] },
       { key: 'prep_time', label: 'Prep Time', type: 'select', options: ['Ready Now', '5–10 min', '12–18 min', '20–30 min', 'Pre-Order 1hr'] },
-      { key: 'dietary', label: 'Dietary Tag', type: 'select', options: ['Halal', 'Standard Grill', 'Vegetarian', 'Vegan', 'Fresh Pressed Juice'] },
+      {
+        key: 'dietary',
+        label: 'Dietary Tag',
+        type: 'select',
+        options: [
+          'Freshly Prepared / Hot',
+          'Deep Fried',
+          'Wet Fry / Pan Fried',
+          'Dry Fry',
+          'Charcoal Grilled',
+          'Oven Baked / Roasted',
+          'Steamed / Boiled',
+          'Slow Cooked / Stew',
+          'Stir-Fried',
+          'Air Fried (Low Oil)',
+          'Fresh / Chilled',
+          'Fresh Pressed Juice',
+          'Smoothie / Fresh Blend',
+          'Halal',
+          'Vegetarian',
+          'Vegan / Plant-Based',
+          'Organic / Farm Fresh',
+          'High-Protein Classic',
+          'Gluten-Free',
+          'Dairy-Free',
+          'Low-Carb / Keto',
+          'Sugar-Free',
+          'Standard Grill',
+        ],
+      },
     ],
     quickActions: [
       { id: 'food_dish', label: 'Add Menu Dish', subtitle: 'Portion pax, spice & allergens', kind: 'quick_sku', accent: 'primary', prefill: { category: 'Food', unit: 'plate' } },
@@ -1491,7 +1520,7 @@ export function buildSpecsFromCustomFields(
   }
   const summary = entries
     .map(([, val]) => val.trim())
-    .slice(0, 4)
+    .slice(0, 6)
     .join(' · ');
   const extra = (fallbackSpecs || '').trim();
   if (!extra) return summary;
@@ -1503,7 +1532,7 @@ export function buildSpecsFromCustomFields(
 export function formatCustomFieldBadges(
   customFields?: Record<string, string>,
   verticalId?: string,
-  limit = 4
+  limit = 6
 ): Array<{ key: string; label: string; value: string }> {
   if (!customFields) return [];
   const vertical = verticalId ? getBusinessVertical(verticalId) : null;
