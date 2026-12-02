@@ -1262,122 +1262,108 @@ function withCors(req: Request, res: Response): Response {
 }
 
 let extendedTablesEnsured = false;
-let extendedTablesPromise: Promise<void> | null = null;
 async function ensureExtendedTables(db: D1Database): Promise<void> {
   if (extendedTablesEnsured) return;
-  if (extendedTablesPromise) return extendedTablesPromise;
-  extendedTablesPromise = (async () => {
-    try {
-      await db
-        .prepare(
-          'CREATE TABLE IF NOT EXISTS encrypted_vaults (user_id TEXT PRIMARY KEY, vault_salt TEXT NOT NULL, wrapped_dek_pw TEXT NOT NULL, wrapped_dek_recovery TEXT NOT NULL, vault_ciphertext TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1, updated_at INTEGER NOT NULL)'
-        )
-        .run();
-      await db
-        .prepare(
-          'CREATE TABLE IF NOT EXISTS encrypted_files (file_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, r2_key TEXT NOT NULL, size_bytes INTEGER NOT NULL, mime_type TEXT NOT NULL, created_at INTEGER NOT NULL)'
-        )
-        .run();
-      await db
-        .prepare(
-          'CREATE TABLE IF NOT EXISTS shop_staff (id TEXT PRIMARY KEY, shop_uid TEXT NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL DEFAULT \'cashier\', pin_salt TEXT NOT NULL, pin_hash TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, created TEXT NOT NULL)'
-        )
-        .run();
-      await db
-        .prepare(
-          'CREATE TABLE IF NOT EXISTS ads (id TEXT PRIMARY KEY, owner_uid TEXT NOT NULL, owner_username TEXT, shop_name TEXT NOT NULL, county TEXT, town TEXT, exact_location TEXT, contact_info TEXT, title TEXT NOT NULL, description TEXT NOT NULL, offer_policy TEXT, payment_method TEXT, link_url TEXT, image_url TEXT, status TEXT NOT NULL DEFAULT \'unpaid\', active INTEGER NOT NULL DEFAULT 0, amount_kes INTEGER NOT NULL DEFAULT 100, mpesa_receipt TEXT, updated TEXT NOT NULL)'
-        )
-        .run();
-      await db
-        .prepare(
-          'CREATE TABLE IF NOT EXISTS mpesa_payments (checkout_request_id TEXT PRIMARY KEY, merchant_request_id TEXT, ad_id TEXT NOT NULL, owner_uid TEXT NOT NULL, phone TEXT NOT NULL, amount INTEGER NOT NULL, status TEXT NOT NULL DEFAULT \'pending\', mpesa_receipt TEXT, result_code INTEGER, result_desc TEXT, created TEXT NOT NULL, updated TEXT NOT NULL)'
-        )
-        .run();
-      await db
-        .prepare(
-          'CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, owner_uid TEXT NOT NULL, owner_username TEXT NOT NULL, title TEXT NOT NULL, category TEXT NOT NULL, county TEXT NOT NULL, venue TEXT NOT NULL, event_date TEXT NOT NULL, event_time TEXT NOT NULL DEFAULT \'10:00\', entry_fee_kes INTEGER NOT NULL DEFAULT 0, description TEXT NOT NULL DEFAULT \'\', organizer_name TEXT NOT NULL, is_featured INTEGER NOT NULL DEFAULT 0, mpesa_receipt TEXT, created TEXT NOT NULL, updated TEXT NOT NULL, expires_at TEXT)'
-        )
-        .run();
-      await db
-        .prepare(
-          'CREATE TABLE IF NOT EXISTS canonical_catalog (id TEXT PRIMARY KEY, name TEXT NOT NULL, canonical_key TEXT NOT NULL, department TEXT NOT NULL, category TEXT NOT NULL, brand TEXT, unit TEXT NOT NULL DEFAULT \'unit(s)\', specs TEXT, ref_price REAL NOT NULL DEFAULT 0, barcode TEXT, store_hint TEXT, county TEXT, search_text TEXT DEFAULT \'\')'
-        )
-        .run();
-      await db
-        .prepare(
-          'CREATE TABLE IF NOT EXISTS transport_routes (id TEXT PRIMARY KEY, origin_county TEXT NOT NULL, origin_town TEXT NOT NULL, destination_county TEXT NOT NULL, destination_town TEXT NOT NULL, mode TEXT NOT NULL, operator_hint TEXT, distance_km REAL NOT NULL DEFAULT 0, est_duration_min INTEGER NOT NULL DEFAULT 0, fare_min_kes REAL NOT NULL DEFAULT 0, fare_max_kes REAL NOT NULL DEFAULT 0, fare_typical_kes REAL NOT NULL DEFAULT 0, notes TEXT)'
-        )
-        .run();
-      const alterColumns = [
-        'ALTER TABLE users ADD COLUMN firebase_uid TEXT',
-        'ALTER TABLE users ADD COLUMN phone_number TEXT',
-        "ALTER TABLE users ADD COLUMN auth_provider TEXT NOT NULL DEFAULT 'password'",
-        'ALTER TABLE users ADD COLUMN has_local_password INTEGER NOT NULL DEFAULT 1',
-        'ALTER TABLE events ADD COLUMN event_type TEXT',
-        'ALTER TABLE events ADD COLUMN dress_code TEXT',
-        'ALTER TABLE events ADD COLUMN total_seats INTEGER NOT NULL DEFAULT 0',
-        'ALTER TABLE events ADD COLUMN tickets_sold INTEGER NOT NULL DEFAULT 0',
-        'ALTER TABLE events ADD COLUMN setup_cost_kes INTEGER NOT NULL DEFAULT 0',
-        'ALTER TABLE events ADD COLUMN linked_sku_id TEXT',
-        'ALTER TABLE vendor_listings ADD COLUMN barcode TEXT',
-        'ALTER TABLE vendor_listings ADD COLUMN canonical_key TEXT',
-        'ALTER TABLE vendor_listings ADD COLUMN specs TEXT',
-        'ALTER TABLE vendor_listings ADD COLUMN vendor_icon TEXT',
-        'ALTER TABLE vendor_listings ADD COLUMN initial_stock REAL',
-        'ALTER TABLE vendor_listings ADD COLUMN stock_display_mode TEXT',
-        'ALTER TABLE vendor_listings ADD COLUMN business_type TEXT',
-        'ALTER TABLE vendor_listings ADD COLUMN item_mode TEXT',
-        'ALTER TABLE vendor_listings ADD COLUMN custom_fields TEXT',
-        'ALTER TABLE vendor_listings ADD COLUMN image_url TEXT',
-      ];
-      for (const sql of alterColumns) {
-        try {
-          await db.prepare(sql).run();
-        } catch {
-          // column already exists
-        }
-      }
-      const indexDdls = [
-        'CREATE INDEX IF NOT EXISTS idx_users_firebase_uid ON users (firebase_uid)',
-        'CREATE INDEX IF NOT EXISTS idx_users_phone ON users (phone_number)',
-        'CREATE INDEX IF NOT EXISTS idx_users_pending_admin ON users (pending, admin, approved)',
-        'CREATE INDEX IF NOT EXISTS idx_users_email_verified ON users (email, email_verified)',
-        'CREATE INDEX IF NOT EXISTS idx_users_msg_visible ON users (pending, approved, msg_visible, username)',
-        'CREATE INDEX IF NOT EXISTS idx_sessions_uid ON sessions (uid, expires)',
-        'CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions (expires)',
-        'CREATE INDEX IF NOT EXISTS idx_chat_threads_kind_updated ON chat_threads (kind, updated DESC)',
-        'CREATE INDEX IF NOT EXISTS idx_events_date_feat ON events (event_date, is_featured DESC)',
-        'CREATE INDEX IF NOT EXISTS idx_market_prices_date ON market_prices (date DESC)',
-        'CREATE INDEX IF NOT EXISTS idx_vendor_listings_btype ON vendor_listings (business_type, price ASC)',
-        'CREATE INDEX IF NOT EXISTS idx_encrypted_files_user ON encrypted_files (user_id, created_at DESC)',
-        'CREATE INDEX IF NOT EXISTS idx_vendor_listings_canonical_price ON vendor_listings (canonical_key, price ASC)',
-        'CREATE INDEX IF NOT EXISTS idx_vendor_listings_cat_loc_price ON vendor_listings (category, county, town, price ASC)',
-        'CREATE INDEX IF NOT EXISTS idx_vendor_listings_vendor ON vendor_listings (vendor_uid)',
-        'CREATE INDEX IF NOT EXISTS idx_canonical_catalog_key ON canonical_catalog (canonical_key)',
-        'CREATE INDEX IF NOT EXISTS idx_canonical_catalog_dept_price ON canonical_catalog (department, ref_price ASC)',
-        'CREATE INDEX IF NOT EXISTS idx_canonical_catalog_barcode ON canonical_catalog (barcode)',
-        'CREATE INDEX IF NOT EXISTS idx_transport_routes_corridor ON transport_routes (origin_county, origin_town, destination_county, destination_town)',
-        'CREATE INDEX IF NOT EXISTS idx_transport_routes_dest ON transport_routes (destination_county, destination_town, mode)',
-      ];
-      for (const sql of indexDdls) {
-        try {
-          await db.prepare(sql).run();
-        } catch {
-          // index already exists
-        }
-      }
-      const purgedFlag = await kvGet(db, 'migration:purge_legacy_pitch_v1');
-      if (purgedFlag !== '1') {
-        await purgeLegacyPitchDataEdge(db, false);
-        await kvSet(db, 'migration:purge_legacy_pitch_v1', '1', null);
-      }
+
+  try {
+    const schemaMarker = await kvGet(db, 'schema:extended_v3');
+    if (schemaMarker === '1') {
       extendedTablesEnsured = true;
-    } catch (err) {
-      extendedTablesPromise = null;
-      throw err;
+      return;
     }
-  })();
-  return extendedTablesPromise;
+  } catch {
+    // Database may not have kv_store yet on first boot; proceed with idempotent DDLs
+  }
+
+  const createTableDdls = [
+    'CREATE TABLE IF NOT EXISTS encrypted_vaults (user_id TEXT PRIMARY KEY, vault_salt TEXT NOT NULL, wrapped_dek_pw TEXT NOT NULL, wrapped_dek_recovery TEXT NOT NULL, vault_ciphertext TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1, updated_at INTEGER NOT NULL)',
+    'CREATE TABLE IF NOT EXISTS encrypted_files (file_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, r2_key TEXT NOT NULL, size_bytes INTEGER NOT NULL, mime_type TEXT NOT NULL, created_at INTEGER NOT NULL)',
+    "CREATE TABLE IF NOT EXISTS shop_staff (id TEXT PRIMARY KEY, shop_uid TEXT NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'cashier', pin_salt TEXT NOT NULL, pin_hash TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, created TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS ads (id TEXT PRIMARY KEY, owner_uid TEXT NOT NULL, owner_username TEXT, shop_name TEXT NOT NULL, county TEXT, town TEXT, exact_location TEXT, contact_info TEXT, title TEXT NOT NULL, description TEXT NOT NULL, offer_policy TEXT, payment_method TEXT, link_url TEXT, image_url TEXT, status TEXT NOT NULL DEFAULT 'unpaid', active INTEGER NOT NULL DEFAULT 0, amount_kes INTEGER NOT NULL DEFAULT 100, mpesa_receipt TEXT, updated TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS mpesa_payments (checkout_request_id TEXT PRIMARY KEY, merchant_request_id TEXT, ad_id TEXT NOT NULL, owner_uid TEXT NOT NULL, phone TEXT NOT NULL, amount INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'pending', mpesa_receipt TEXT, result_code INTEGER, result_desc TEXT, created TEXT NOT NULL, updated TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, owner_uid TEXT NOT NULL, owner_username TEXT NOT NULL, title TEXT NOT NULL, category TEXT NOT NULL, county TEXT NOT NULL, venue TEXT NOT NULL, event_date TEXT NOT NULL, event_time TEXT NOT NULL DEFAULT '10:00', entry_fee_kes INTEGER NOT NULL DEFAULT 0, description TEXT NOT NULL DEFAULT '', organizer_name TEXT NOT NULL, is_featured INTEGER NOT NULL DEFAULT 0, mpesa_receipt TEXT, created TEXT NOT NULL, updated TEXT NOT NULL, expires_at TEXT)",
+    "CREATE TABLE IF NOT EXISTS canonical_catalog (id TEXT PRIMARY KEY, name TEXT NOT NULL, canonical_key TEXT NOT NULL, department TEXT NOT NULL, category TEXT NOT NULL, brand TEXT, unit TEXT NOT NULL DEFAULT 'unit(s)', specs TEXT, ref_price REAL NOT NULL DEFAULT 0, barcode TEXT, store_hint TEXT, county TEXT, search_text TEXT DEFAULT '')",
+    'CREATE TABLE IF NOT EXISTS transport_routes (id TEXT PRIMARY KEY, origin_county TEXT NOT NULL, origin_town TEXT NOT NULL, destination_county TEXT NOT NULL, destination_town TEXT NOT NULL, mode TEXT NOT NULL, operator_hint TEXT, distance_km REAL NOT NULL DEFAULT 0, est_duration_min INTEGER NOT NULL DEFAULT 0, fare_min_kes REAL NOT NULL DEFAULT 0, fare_max_kes REAL NOT NULL DEFAULT 0, fare_typical_kes REAL NOT NULL DEFAULT 0, notes TEXT)',
+  ];
+  if (typeof db.batch === 'function') {
+    await db.batch(createTableDdls.map((sql) => db.prepare(sql)));
+  } else {
+    for (const sql of createTableDdls) {
+      await db.prepare(sql).run();
+    }
+  }
+
+  const alterColumns = [
+    'ALTER TABLE users ADD COLUMN firebase_uid TEXT',
+    'ALTER TABLE users ADD COLUMN phone_number TEXT',
+    "ALTER TABLE users ADD COLUMN auth_provider TEXT NOT NULL DEFAULT 'password'",
+    'ALTER TABLE users ADD COLUMN has_local_password INTEGER NOT NULL DEFAULT 1',
+    'ALTER TABLE events ADD COLUMN event_type TEXT',
+    'ALTER TABLE events ADD COLUMN dress_code TEXT',
+    'ALTER TABLE events ADD COLUMN total_seats INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE events ADD COLUMN tickets_sold INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE events ADD COLUMN setup_cost_kes INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE events ADD COLUMN linked_sku_id TEXT',
+    'ALTER TABLE vendor_listings ADD COLUMN barcode TEXT',
+    'ALTER TABLE vendor_listings ADD COLUMN canonical_key TEXT',
+    'ALTER TABLE vendor_listings ADD COLUMN specs TEXT',
+    'ALTER TABLE vendor_listings ADD COLUMN vendor_icon TEXT',
+    'ALTER TABLE vendor_listings ADD COLUMN initial_stock REAL',
+    'ALTER TABLE vendor_listings ADD COLUMN stock_display_mode TEXT',
+    'ALTER TABLE vendor_listings ADD COLUMN business_type TEXT',
+    'ALTER TABLE vendor_listings ADD COLUMN item_mode TEXT',
+    'ALTER TABLE vendor_listings ADD COLUMN custom_fields TEXT',
+    'ALTER TABLE vendor_listings ADD COLUMN image_url TEXT',
+  ];
+  for (const sql of alterColumns) {
+    try {
+      await db.prepare(sql).run();
+    } catch {
+      // column already exists
+    }
+  }
+
+  const indexDdls = [
+    'CREATE INDEX IF NOT EXISTS idx_users_firebase_uid ON users (firebase_uid)',
+    'CREATE INDEX IF NOT EXISTS idx_users_phone ON users (phone_number)',
+    'CREATE INDEX IF NOT EXISTS idx_users_pending_admin ON users (pending, admin, approved)',
+    'CREATE INDEX IF NOT EXISTS idx_users_email_verified ON users (email, email_verified)',
+    'CREATE INDEX IF NOT EXISTS idx_users_msg_visible ON users (pending, approved, msg_visible, username)',
+    'CREATE INDEX IF NOT EXISTS idx_sessions_uid ON sessions (uid, expires)',
+    'CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions (expires)',
+    'CREATE INDEX IF NOT EXISTS idx_chat_threads_kind_updated ON chat_threads (kind, updated DESC)',
+    'CREATE INDEX IF NOT EXISTS idx_events_date_feat ON events (event_date, is_featured DESC)',
+    'CREATE INDEX IF NOT EXISTS idx_market_prices_date ON market_prices (date DESC)',
+    'CREATE INDEX IF NOT EXISTS idx_vendor_listings_btype ON vendor_listings (business_type, price ASC)',
+    'CREATE INDEX IF NOT EXISTS idx_encrypted_files_user ON encrypted_files (user_id, created_at DESC)',
+    'CREATE INDEX IF NOT EXISTS idx_vendor_listings_canonical_price ON vendor_listings (canonical_key, price ASC)',
+    'CREATE INDEX IF NOT EXISTS idx_vendor_listings_cat_loc_price ON vendor_listings (category, county, town, price ASC)',
+    'CREATE INDEX IF NOT EXISTS idx_vendor_listings_vendor ON vendor_listings (vendor_uid)',
+    'CREATE INDEX IF NOT EXISTS idx_canonical_catalog_key ON canonical_catalog (canonical_key)',
+    'CREATE INDEX IF NOT EXISTS idx_canonical_catalog_dept_price ON canonical_catalog (department, ref_price ASC)',
+    'CREATE INDEX IF NOT EXISTS idx_canonical_catalog_barcode ON canonical_catalog (barcode)',
+    'CREATE INDEX IF NOT EXISTS idx_transport_routes_corridor ON transport_routes (origin_county, origin_town, destination_county, destination_town)',
+    'CREATE INDEX IF NOT EXISTS idx_transport_routes_dest ON transport_routes (destination_county, destination_town, mode)',
+  ];
+  for (const sql of indexDdls) {
+    try {
+      await db.prepare(sql).run();
+    } catch {
+      // index already exists
+    }
+  }
+
+  const purgedFlag = await kvGet(db, 'migration:purge_legacy_pitch_v1');
+  if (purgedFlag !== '1') {
+    await purgeLegacyPitchDataEdge(db, false);
+    await kvSet(db, 'migration:purge_legacy_pitch_v1', '1', null);
+  }
+  try {
+    await kvSet(db, 'schema:extended_v3', '1', null);
+  } catch {
+    // Non-fatal if kv_store write fails during bootstrap
+  }
+  extendedTablesEnsured = true;
 }
 
 async function hasActiveVerifiedAdminEdge(db: D1Database): Promise<boolean> {
@@ -2084,7 +2070,6 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/auth/firebase' && request.method === 'POST') {
-        await ensureExtendedTables(env.DB);
         const idToken = String(body.id_token || '').trim();
         if (!idToken) return json({ error: 'Missing Firebase ID token' }, 400);
 

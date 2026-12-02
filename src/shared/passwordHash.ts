@@ -34,30 +34,62 @@ export class Argon2BusyError extends Error {
   }
 }
 
-let activeCount = 0;
-const waitQueue: Array<() => void> = [];
+const ACTIVE_SLOT_TTL_MS = 30_000;
+const WAITER_SLOT_TTL_MS = 2_000;
+const MAX_ARGON2_WAIT_MS = 20_000;
+const ARGON2_POLL_MS = 12;
+
+const activeSlots = new Map<symbol, number>();
+const waiterSlots = new Map<symbol, number>();
+
+function pruneExpiredSlots(now: number): void {
+  for (const [token, expiresAt] of activeSlots) {
+    if (expiresAt <= now) activeSlots.delete(token);
+  }
+  for (const [token, expiresAt] of waiterSlots) {
+    if (expiresAt <= now) waiterSlots.delete(token);
+  }
+}
 
 async function withArgon2Gate<T>(task: () => Promise<T>): Promise<T> {
-  if (activeCount >= MAX_CONCURRENT_ARGON2) {
-    if (waitQueue.length >= MAX_ARGON2_QUEUE) {
+  const slotToken = Symbol('argon2_slot');
+  let now = Date.now();
+  pruneExpiredSlots(now);
+
+  if (activeSlots.size >= MAX_CONCURRENT_ARGON2) {
+    if (waiterSlots.size >= MAX_ARGON2_QUEUE) {
       throw new Argon2BusyError();
     }
-    await new Promise<void>((resolve) => {
-      waitQueue.push(resolve);
-    });
+    const waitStart = now;
+    waiterSlots.set(slotToken, now + WAITER_SLOT_TTL_MS);
+    try {
+      while (activeSlots.size >= MAX_CONCURRENT_ARGON2) {
+        if (Date.now() - waitStart >= MAX_ARGON2_WAIT_MS) {
+          throw new Argon2BusyError();
+        }
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, ARGON2_POLL_MS);
+        });
+        now = Date.now();
+        pruneExpiredSlots(now);
+        waiterSlots.set(slotToken, now + WAITER_SLOT_TTL_MS);
+      }
+    } finally {
+      waiterSlots.delete(slotToken);
+    }
   }
-  activeCount += 1;
+
+  activeSlots.set(slotToken, Date.now() + ACTIVE_SLOT_TTL_MS);
   try {
     return await task();
   } finally {
-    activeCount -= 1;
-    const next = waitQueue.shift();
-    if (next) next();
+    activeSlots.delete(slotToken);
   }
 }
 
 export function getArgon2GateStats(): { active: number; queued: number } {
-  return { active: activeCount, queued: waitQueue.length };
+  pruneExpiredSlots(Date.now());
+  return { active: activeSlots.size, queued: waiterSlots.size };
 }
 
 const B64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';

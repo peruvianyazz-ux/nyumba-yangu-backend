@@ -36,6 +36,9 @@ import {
   type ShoppingTrip,
   type VendorListing,
 } from '../src/shared/types.ts';
+import { hashPasswordArgon2id } from '../src/shared/passwordHash.ts';
+import { TEST_ACCOUNT_DEFAULT_PASSWORD, buildTestAccountSpecs } from '../src/shared/testAccounts.ts';
+import workerApp from '../worker/index.ts';
 
 class MemoryKvClient implements KvClient {
   isRemote = false;
@@ -690,6 +693,175 @@ test('Transport dispatch supports both manual KES and percentage of trip revenue
   assert.equal(manualDispatch.driver_commission_pct, undefined);
   assert.equal(manualDispatch.driver_commission_kes, 450);
 });
+
+test('Worker concurrent sign-in succeeds for admin and dev1 without cross-request promise settlement', async () => {
+  const kv = new Map<string, { v: string; expires_at: number | null }>();
+  const users = new Map<string, Record<string, unknown>>();
+  const sessions = new Map<string, Record<string, unknown>>();
+
+  const adminHash = await hashPasswordArgon2id('AdminWorkerPass#2026', { m: 1024, t: 1, p: 1 });
+  const dev1Spec = buildTestAccountSpecs()[0];
+  const dev1Hash = await hashPasswordArgon2id(TEST_ACCOUNT_DEFAULT_PASSWORD, { m: 1024, t: 1, p: 1 });
+
+  users.set('admin', {
+    uid: 'usr_admin_1',
+    username: 'admin',
+    salt: '',
+    iterations: 0,
+    hash: adminHash,
+    admin: 1,
+    role: 'admin',
+    msg_visible: 0,
+    vendor_profile: null,
+    approved: 1,
+    email: 'admin@maze.test',
+    email_verified: 1,
+    pending: 0,
+    pending_email: null,
+    created: '2026-12-01',
+    created_ts: 1764547200,
+    previous_usernames: '[]',
+    firebase_uid: null,
+    phone_number: null,
+    auth_provider: 'password',
+    has_local_password: 1,
+  });
+  users.set(dev1Spec.username.toLowerCase(), {
+    uid: dev1Spec.uid,
+    username: dev1Spec.username,
+    salt: '',
+    iterations: 0,
+    hash: dev1Hash,
+    admin: 0,
+    role: 'vendor',
+    msg_visible: 1,
+    vendor_profile: JSON.stringify(dev1Spec.vendor_profile),
+    approved: 1,
+    email: dev1Spec.email,
+    email_verified: 1,
+    pending: 0,
+    pending_email: null,
+    created: '2026-12-01',
+    created_ts: 1764547200,
+    previous_usernames: '[]',
+    firebase_uid: null,
+    phone_number: null,
+    auth_provider: 'password',
+    has_local_password: 1,
+  });
+
+  let failFirstDdl = true;
+
+  const makeStmt = (sql: string, params: unknown[] = []) => ({
+    bind(...nextParams: unknown[]) {
+      return makeStmt(sql, nextParams);
+    },
+    async first<T = Record<string, unknown>>(): Promise<T | null> {
+      if (sql.includes('FROM kv_store WHERE k = ?')) {
+        const row = kv.get(String(params[0] || ''));
+        return (row ? { v: row.v, expires_at: row.expires_at } : null) as T | null;
+      }
+      if (sql.includes('SELECT * FROM users WHERE username = ?')) {
+        const u = users.get(String(params[0] || '').trim().toLowerCase()) || null;
+        return u as T | null;
+      }
+      if (sql.includes('FROM encrypted_vaults WHERE user_id = ?')) {
+        return null;
+      }
+      return null;
+    },
+    async all<T = Record<string, unknown>>() {
+      return { results: [] as T[] };
+    },
+    async run() {
+      if (failFirstDdl && sql.startsWith('CREATE TABLE IF NOT EXISTS')) {
+        failFirstDdl = false;
+        throw new Error('Simulated ended/dropped initial request during schema ensure');
+      }
+      if (sql.startsWith('INSERT OR REPLACE INTO kv_store')) {
+        kv.set(String(params[0] || ''), {
+          v: String(params[1] || ''),
+          expires_at: typeof params[2] === 'number' ? params[2] : null,
+        });
+      } else if (sql.startsWith('DELETE FROM kv_store WHERE k = ?')) {
+        kv.delete(String(params[0] || ''));
+      } else if (sql.startsWith('INSERT INTO sessions')) {
+        sessions.set(String(params[0] || ''), {
+          digest: params[0],
+          id: params[1],
+          uid: params[2],
+          expires: params[3],
+        });
+      } else if (sql.startsWith('DELETE FROM sessions')) {
+        // no-op in test
+      }
+      return { success: true, meta: { changes: 1 } };
+    },
+  });
+
+  const mockDb = {
+    prepare(sql: string) {
+      return makeStmt(sql);
+    },
+    async batch(statements: Array<ReturnType<typeof makeStmt>>) {
+      const results = [];
+      for (const st of statements) {
+        results.push(await st.run());
+      }
+      return results;
+    },
+  };
+
+  const env = { DB: mockDb } as unknown as Parameters<typeof workerApp.fetch>[1];
+
+  // First request fails mid-DDL without poisoning module-level shared promises for subsequent requests
+  const failedInitResp = await workerApp.fetch(new Request('https://example.workers.dev/api/policies'), env);
+  assert.equal(failedInitResp.status, 500);
+  assert.equal(kv.get('schema:extended_v3'), undefined);
+
+  // Burst concurrent sign-ins for admin and dev1 must all resolve independently
+  const [adminRes, dev1Res, policiesRes] = await Promise.all([
+    workerApp.fetch(
+      new Request('https://example.workers.dev/api/sign-in', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'admin', password: 'AdminWorkerPass#2026' }),
+      }),
+      env
+    ),
+    workerApp.fetch(
+      new Request('https://example.workers.dev/api/sign-in', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: dev1Spec.username, password: TEST_ACCOUNT_DEFAULT_PASSWORD }),
+      }),
+      env
+    ),
+    workerApp.fetch(new Request('https://example.workers.dev/api/policies'), env),
+  ]);
+
+  assert.equal(adminRes.status, 200);
+  const adminJson = (await adminRes.json()) as { username?: string; admin?: boolean; token?: string };
+  assert.equal(adminJson.username, 'admin');
+  assert.equal(adminJson.admin, true);
+  assert.ok(adminJson.token);
+
+  assert.equal(dev1Res.status, 200);
+  const dev1Json = (await dev1Res.json()) as { username?: string; role?: string; token?: string };
+  assert.equal(dev1Json.username, dev1Spec.username);
+  assert.equal(dev1Json.role, 'vendor');
+  assert.ok(dev1Json.token);
+
+  assert.equal(policiesRes.status, 200);
+  assert.equal(kv.get('schema:extended_v3')?.v, '1');
+
+  // Guard against re-introducing cross-request promise caches in Worker code
+  const workerSource = fs.readFileSync(path.join(process.cwd(), 'worker/index.ts'), 'utf8');
+  const gateSource = fs.readFileSync(path.join(process.cwd(), 'src/shared/passwordHash.ts'), 'utf8');
+  assert.equal(workerSource.includes('extendedTablesPromise'), false);
+  assert.equal(gateSource.includes('waitQueue'), false);
+});
+
 
 
 

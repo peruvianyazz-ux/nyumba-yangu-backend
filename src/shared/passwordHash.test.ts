@@ -91,11 +91,16 @@ test('Legacy PBKDF2-SHA256 hashes verify and flag transparent migration to Argon
   assert.deepEqual(badRes, { ok: false, needsUpgrade: false });
 });
 
-test('Bounded Argon2id concurrency gate processes bursts safely without leaks', async () => {
-  const hashes = await Promise.all(
-    Array.from({ length: 8 }, (_, idx) => hashPasswordArgon2id(`burst-password-${idx}`))
+test('Bounded Argon2id concurrency gate processes bursts safely without leaks or cross-request callbacks', async () => {
+  const ops = Array.from({ length: 10 }, (_, idx) =>
+    hashPasswordArgon2id(`burst-password-${idx}`, { m: 1024, t: 1, p: 1 }).then(async (phc) => {
+      const check = await verifyPasswordHash(`burst-password-${idx}`, { hash: phc }, legacyPbkdf2Hex);
+      assert.equal(check.ok, true);
+      return phc;
+    })
   );
-  assert.equal(hashes.length, 8);
+  const hashes = await Promise.all(ops);
+  assert.equal(hashes.length, 10);
   hashes.forEach((h) => assert.equal(isArgon2Hash(h), true));
   await dummyPasswordCheck();
   assert.deepEqual(getArgon2GateStats(), { active: 0, queued: 0 });
