@@ -23,6 +23,7 @@ import {
 } from '../shared/summaryCore.ts';
 import { SUBSCRIPTION_FREQUENCIES, UNITS } from '../shared/syncCore.ts';
 import type { HouseholdData, Purchase, SubscriptionRecord } from '../shared/types.ts';
+import { CONSUMER_GALLERY_BANNERS } from '../lib/visualAssets.ts';
 import { ProductSearchPicker } from './ProductSearchPicker.tsx';
 import { ProductThumbnail } from './ProductThumbnail.tsx';
 
@@ -443,136 +444,177 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
   const showDepletedInput = tracksDepletion(data.products, modal.product);
 
   return (
-    <div className="bento-glass p-4 sm:p-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h2 className="text-lg font-bold text-slate-900">Purchases &amp; Subscriptions</h2>
-          <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
-            {filteredPurchases.length} purchases · {filteredSubscriptions.length} subscriptions · Total{' '}
-            {formatMoney(totalShown)}
-          </p>
-        </div>
-        {!readOnly && (
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setRecordMenuOpen((v) => !v)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] min-h-[42px] whitespace-nowrap shrink-0"
-            >
-              <Plus className="w-4 h-4" />
-              Record
-              <ChevronDown className="w-3.5 h-3.5" />
-            </button>
-            {recordMenuOpen && (
-              <div className="absolute right-0 mt-1.5 w-52 bg-white border border-slate-200 rounded-xl shadow-lg py-1 z-30">
+    <div className="space-y-5">
+      {/* Vibrant Spend & Receipt Studio Editorial Hero */}
+      <div className="relative overflow-hidden rounded-3xl border border-blue-400/25 bg-[#0F172A] shadow-md shadow-[#1F5FCF]/10">
+        <img
+          src={CONSUMER_GALLERY_BANNERS.cartAisle}
+          alt="Supermarket trolley with groceries, eggs, and household essentials"
+          className="absolute inset-0 h-full w-full object-cover object-center opacity-80"
+          referrerPolicy="no-referrer"
+        />
+        <div className="absolute inset-0 bg-gradient-to-r from-[#0F172A]/95 via-[#152B56]/86 to-[#1E3A8A]/45" />
+
+        <div className="relative z-10 p-4 sm:p-6 flex flex-col gap-4">
+          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-sky-300">
+                Receipts &amp; Spend Studio
+              </p>
+              <h2 className="mt-1 text-lg sm:text-xl font-extrabold text-white tracking-tight">
+                Purchases &amp; Subscriptions
+              </h2>
+              <p className="mt-0.5 text-xs text-blue-100/90 tabular-nums">
+                {filteredPurchases.length} purchases · {filteredSubscriptions.length} subscriptions · Filtered Total{' '}
+                {formatMoney(totalShown)}
+              </p>
+            </div>
+
+            {!readOnly && (
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={openNewPurchaseModal}
-                  className="w-full text-left px-3.5 py-2.5 text-xs font-semibold text-slate-800 hover:bg-blue-50 flex items-center gap-2"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] shadow-sm border border-blue-300/40 min-h-[40px] whitespace-nowrap shrink-0"
                 >
-                  <Plus className="w-3.5 h-3.5 text-[#1F5FCF]" />
+                  <Plus className="w-3.5 h-3.5" />
                   Record Purchase
                 </button>
                 <button
                   type="button"
                   onClick={openNewSubModal}
-                  className="w-full text-left px-3.5 py-2.5 text-xs font-semibold text-slate-800 hover:bg-emerald-50 flex items-center gap-2 border-t border-slate-100"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-white/30 bg-white/95 text-[#1F5FCF] text-xs font-semibold hover:bg-white shadow-sm min-h-[40px] whitespace-nowrap shrink-0"
                 >
-                  <CreditCard className="w-3.5 h-3.5 text-[#16A34A]" />
+                  <CreditCard className="w-3.5 h-3.5" />
                   Record Subscription
                 </button>
+                <div className="relative hidden sm:block">
+                  <button
+                    type="button"
+                    onClick={() => setRecordMenuOpen((v) => !v)}
+                    aria-label="More record options"
+                    className="inline-flex items-center gap-1 px-3.5 py-2 rounded-full border border-white/25 bg-white/15 text-white text-xs font-semibold hover:bg-white/25 backdrop-blur-md min-h-[40px]"
+                  >
+                    Quick Menu
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  </button>
+                  {recordMenuOpen && (
+                    <div className="absolute right-0 mt-1.5 w-52 bg-white border border-slate-200 rounded-2xl shadow-xl py-1 z-30">
+                      <button
+                        type="button"
+                        onClick={openNewPurchaseModal}
+                        className="w-full text-left px-3.5 py-2.5 text-xs font-semibold text-slate-800 hover:bg-blue-50 flex items-center gap-2"
+                      >
+                        <Plus className="w-3.5 h-3.5 text-[#1F5FCF]" />
+                        Record Purchase
+                      </button>
+                      <button
+                        type="button"
+                        onClick={openNewSubModal}
+                        className="w-full text-left px-3.5 py-2.5 text-xs font-semibold text-slate-800 hover:bg-emerald-50 flex items-center gap-2 border-t border-slate-100"
+                      >
+                        <CreditCard className="w-3.5 h-3.5 text-[#16A34A]" />
+                        Record Subscription
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
             )}
           </div>
-        )}
-      </div>
-
-      {/* 3-Tile Multi-Tonal Summary Strip */}
-      <div className="mt-4 maze-bento-grid">
-        <div className="rounded-xl bg-gradient-to-br from-[#0F172A] via-[#152B56] to-[#1B428A] text-white p-3.5 shadow-sm">
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-blue-200">
-            Filtered Spend
-          </p>
-          <p className="mt-1 text-lg font-bold font-mono tabular-nums">{formatMoney(totalShown)}</p>
-        </div>
-        <div className="rounded-xl bg-[#EEF4FC] border border-[#C9DCF8] p-3.5">
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-[#1F5FCF]">
-            Purchases Logged
-          </p>
-          <p className="mt-1 text-lg font-bold text-slate-900 font-mono tabular-nums">
-            {filteredPurchases.length}
-          </p>
-        </div>
-        <div className="rounded-xl bg-[#ECF9F0] border border-[#BCE6C6] p-3.5">
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-[#248F3B]">
-            Recurring Subscriptions
-          </p>
-          <p className="mt-1 text-lg font-bold text-slate-900 font-mono tabular-nums">
-            {filteredSubscriptions.length}
-          </p>
         </div>
       </div>
 
-      {/* Filters */}
-      <div className="mt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {(
-            [
-              { id: 'all' as const, label: 'All Entries' },
-              { id: 'purchases' as const, label: 'Purchases' },
-              { id: 'subscriptions' as const, label: 'Subscriptions' },
-            ] as const
-          ).map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              onClick={() => setEntryFilter(f.id)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-semibold ${
-                entryFilter === f.id
-                  ? 'bg-[#1F5FCF] text-white'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-              }`}
-            >
-              {f.label}
-            </button>
-          ))}
-          <span className="text-slate-300 mx-1 hidden sm:inline">|</span>
-          {PERIODS.map((p) => (
-            <button
-              key={p}
-              type="button"
-              onClick={() => setPeriod(p)}
-              className={`px-2.5 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
-                period === p
-                  ? 'bg-slate-900 text-white'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-              }`}
-            >
-              {p}
-            </button>
-          ))}
+      {/* Main Frosted Glass Ledger Surface */}
+      <div className="bento-glass p-4 sm:p-6">
+        {/* 3-Tile Multi-Tonal Apple-Glass Summary Strip */}
+        <div className="maze-bento-grid">
+          <div className="rounded-2xl bg-gradient-to-br from-[#0F172A] via-[#152B56] to-[#1B428A] text-white p-4 shadow-md shadow-[#1F5FCF]/15 border border-blue-400/20">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-sky-200">
+              Filtered Spend
+            </p>
+            <p className="mt-1.5 text-xl font-extrabold font-mono tabular-nums">
+              {formatMoney(totalShown)}
+            </p>
+          </div>
+          <div className="rounded-2xl bg-[#EEF4FC]/95 border border-[#C9DCF8] p-4 shadow-xs">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-[#1F5FCF]">
+              Purchases Logged
+            </p>
+            <p className="mt-1.5 text-xl font-extrabold text-slate-900 font-mono tabular-nums">
+              {filteredPurchases.length}
+            </p>
+          </div>
+          <div className="rounded-2xl bg-[#ECF9F0]/95 border border-[#BCE6C6] p-4 shadow-xs">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-[#248F3B]">
+              Recurring Subscriptions
+            </p>
+            <p className="mt-1.5 text-xl font-extrabold text-slate-900 font-mono tabular-nums">
+              {filteredSubscriptions.length}
+            </p>
+          </div>
         </div>
 
-        <div className="relative sm:w-72">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Filter purchases or subscriptions..."
-            className="w-full min-h-[40px] rounded-xl border border-slate-300 pl-9 pr-8 py-1.5 text-sm focus:border-[#1F5FCF] focus:outline-none"
-          />
-          {search && (
-            <button
-              type="button"
-              onClick={() => setSearch('')}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          )}
+        {/* Apple-Bubble Filters */}
+        <div className="mt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                { id: 'all' as const, label: 'All Entries' },
+                { id: 'purchases' as const, label: 'Purchases' },
+                { id: 'subscriptions' as const, label: 'Subscriptions' },
+              ] as const
+            ).map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setEntryFilter(f.id)}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-all ${
+                  entryFilter === f.id
+                    ? 'bg-[#1F5FCF] border-[#1F5FCF] text-white shadow-xs'
+                    : 'bg-white/80 border-slate-200/80 text-slate-700 hover:bg-white'
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+            <span className="text-slate-300 mx-1 hidden sm:inline">|</span>
+            {PERIODS.map((p) => (
+              <button
+                key={p}
+                type="button"
+                onClick={() => setPeriod(p)}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border whitespace-nowrap shrink-0 transition-all ${
+                  period === p
+                    ? 'bg-[#0F172A] border-[#0F172A] text-white shadow-xs'
+                    : 'bg-white/80 border-slate-200/80 text-slate-700 hover:bg-white'
+                }`}
+              >
+                {p}
+              </button>
+            ))}
+          </div>
+
+          <div className="relative sm:w-72">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Filter purchases or subscriptions..."
+              className="w-full min-h-[42px] rounded-full border border-slate-200/90 bg-white/85 backdrop-blur-md pl-10 pr-8 py-1.5 text-sm shadow-xs focus:border-[#1F5FCF] focus:outline-none"
+            />
+            {search && (
+              <button
+                type="button"
+                onClick={() => setSearch('')}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
         </div>
-      </div>
 
       {/* Subscriptions Section */}
       {filteredSubscriptions.length > 0 && (
@@ -789,6 +831,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
             );
           })
         )}
+      </div>
       </div>
 
       {/* Add / Edit Purchase Modal */}

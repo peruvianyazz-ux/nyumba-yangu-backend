@@ -35,6 +35,7 @@ import { EventsSection } from './EventsSection.tsx';
 import { ProductSearchPicker } from './ProductSearchPicker.tsx';
 import { ProductThumbnail } from './ProductThumbnail.tsx';
 import {
+  CONSUMER_GALLERY_BANNERS,
   SHOWCASE_CATEGORY_TILES,
   VISUAL_BANNERS,
 } from '../lib/visualAssets.ts';
@@ -762,46 +763,60 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               panelTab === 'products' ? 'lg:col-span-12' : 'lg:col-span-5'
             } bento-glass p-4 sm:p-5 flex flex-col`}
           >
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="text-base font-bold text-slate-900">Product Catalog</h2>
-                <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
-                  {filteredProducts.length} of {data.products.length} items · Active date:{' '}
-                  {formatDisplayDate(selectedIso)}
-                </p>
-              </div>
-              {/* Inline date picker inside Products so mobile/Android users never have to go back to Calendar */}
-              <div className="flex items-center gap-2">
-                <label className="text-[11px] font-semibold text-slate-500">
-                  Date:
-                  <input
-                    type="date"
-                    aria-label="Product action date"
-                    value={selectedIso}
-                    onChange={(e) => setDateFromIso(e.target.value)}
-                    className="ml-1.5 min-h-[36px] rounded-xl border border-slate-300 px-2 py-1 text-xs font-mono text-slate-800"
-                  />
-                </label>
-                {!readOnly && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setProductModal({
-                        open: true,
-                        editingName: null,
-                        name: '',
-                        brand: '',
-                        category: allCategories.find((c) => c !== 'All') || 'Pantry & Kitchen',
-                        cadence: allCadences[0] || 'Monthly',
-                        error: '',
-                      })
-                    }
-                    className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] whitespace-nowrap shrink-0 min-h-[36px]"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    New Product
-                  </button>
-                )}
+            {/* Vibrant Grocery Aisle Showcase Header */}
+            <div className="relative overflow-hidden rounded-2xl bg-[#0F172A] text-white p-4 shadow-sm border border-blue-400/20">
+              <img
+                src={CONSUMER_GALLERY_BANNERS.freshGroceryAisles}
+                alt="Fresh grocery aisles and organized household shelves"
+                className="absolute inset-0 w-full h-full object-cover object-center opacity-75"
+                referrerPolicy="no-referrer"
+              />
+              <div className="absolute inset-0 bg-gradient-to-r from-[#0F172A]/95 via-[#152B56]/86 to-[#1E3A8A]/45" />
+              <div className="relative z-10 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-sky-300">
+                    Pantry Aisles &amp; Stock
+                  </p>
+                  <h2 className="text-base sm:text-lg font-extrabold text-white tracking-tight mt-0.5">
+                    Product Catalog
+                  </h2>
+                  <p className="text-xs text-blue-100/90 mt-0.5 tabular-nums">
+                    {filteredProducts.length} of {data.products.length} items · Active date:{' '}
+                    {formatDisplayDate(selectedIso)}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="inline-flex items-center gap-1.5 rounded-full bg-white/15 border border-white/25 backdrop-blur-md px-3 py-1 text-[11px] font-semibold text-white">
+                    <span>Date:</span>
+                    <input
+                      type="date"
+                      aria-label="Product action date"
+                      value={selectedIso}
+                      onChange={(e) => setDateFromIso(e.target.value)}
+                      className="bg-transparent text-xs font-mono text-white focus:outline-none [color-scheme:dark]"
+                    />
+                  </label>
+                  {!readOnly && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setProductModal({
+                          open: true,
+                          editingName: null,
+                          name: '',
+                          brand: '',
+                          category: allCategories.find((c) => c !== 'All') || 'Pantry & Kitchen',
+                          cadence: allCadences[0] || 'Monthly',
+                          error: '',
+                        })
+                      }
+                      className="inline-flex items-center gap-1 px-3.5 py-2 rounded-full bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] whitespace-nowrap shrink-0 min-h-[36px] shadow-sm border border-blue-300/40"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      New Product
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -846,20 +861,20 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             </div>
 
             <div className="mt-3 relative">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search products or brand..."
-                className="w-full min-h-[40px] rounded-xl border border-slate-300 pl-9 pr-8 py-1.5 text-sm focus:border-[#1F5FCF] focus:outline-none focus:ring-2 focus:ring-[#1F5FCF]/20"
+                className="w-full min-h-[42px] rounded-full border border-slate-200/90 bg-white/85 backdrop-blur-md pl-10 pr-8 py-1.5 text-sm shadow-xs focus:border-[#1F5FCF] focus:outline-none focus:ring-2 focus:ring-[#1F5FCF]/20"
               />
               {search && (
                 <button
                   type="button"
                   onClick={() => setSearch('')}
                   aria-label="Clear search"
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -872,10 +887,10 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   key={cat}
                   type="button"
                   onClick={() => setCategory(cat)}
-                  className={`px-2.5 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 transition-all border ${
                     category === cat
-                      ? 'bg-slate-900 text-white'
-                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      ? 'bg-[#0F172A] border-[#0F172A] text-white shadow-xs'
+                      : 'bg-white/80 backdrop-blur-sm border-slate-200/80 text-slate-700 hover:bg-white hover:border-slate-300'
                   }`}
                 >
                   {cat}
@@ -885,7 +900,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowNewCategoryInput((v) => !v)}
-                  className="px-2.5 py-1.5 rounded-xl border border-dashed border-slate-300 text-xs font-semibold text-[#1F5FCF] hover:bg-blue-50"
+                  className="px-3.5 py-1.5 rounded-full border border-dashed border-blue-300 bg-blue-50/70 text-xs font-semibold text-[#1F5FCF] hover:bg-blue-100/70"
                 >
                   + New Category
                 </button>

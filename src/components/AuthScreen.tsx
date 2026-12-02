@@ -37,7 +37,9 @@ import {
   SUPPORT_PHONE,
 } from '../shared/syncCore.ts';
 import type { Policies, SessionInfo, VendorProfile } from '../shared/types.ts';
+import type { BusinessVerticalId } from '../shared/businessVerticals.ts';
 import { usePWAInstall } from '../hooks/usePWAInstall.ts';
+import { BusinessTypeSelectorGrid } from './BusinessTypeSelectorGrid.tsx';
 import { RecoveryKeyModal } from './RecoveryKeyModal.tsx';
 import { StoreIconPicker } from './StoreIconPicker.tsx';
 import authBgBusiness from '../assets/images/auth_bg_business.webp';
@@ -94,6 +96,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [accountRole, setAccountRole] = useState<'consumer' | 'vendor'>(
     isBusiness ? 'vendor' : 'consumer'
   );
+  const [businessType, setBusinessType] = useState<BusinessVerticalId | ''>('');
   const [shopName, setShopName] = useState('');
   const [county, setCounty] = useState('Nairobi');
   const [town, setTown] = useState('Nairobi CBD');
@@ -212,6 +215,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     }
     let vendorProfile: VendorProfile | null = null;
     if (accountRole === 'vendor') {
+      if (!businessType) {
+        setError('Please select your Business Type from the mini-app categories');
+        return;
+      }
       if (!county || !town.trim() || !exactLocation.trim()) {
         setError('Vendors must provide County, Town, and Exact Shop/Pick-up Location');
         return;
@@ -223,6 +230,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         exact_location: exactLocation.trim(),
         contact_info: contactInfo.trim() || undefined,
         icon: vendorIcon || undefined,
+        business_type: businessType,
       };
     }
 
@@ -335,7 +343,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     const desiredRole: 'consumer' | 'vendor' =
       mode === 'signup' ? accountRole : isBusiness ? 'vendor' : 'consumer';
     let vendorPayload = vendorProfileOverride || null;
-    if (!vendorPayload && desiredRole === 'vendor' && county && town.trim() && exactLocation.trim()) {
+    if (!vendorPayload && desiredRole === 'vendor' && businessType && county && town.trim() && exactLocation.trim()) {
       vendorPayload = {
         shop_name: shopName.trim() || fbRes.displayName || 'My Shop',
         county,
@@ -343,6 +351,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         exact_location: exactLocation.trim(),
         contact_info: contactInfo.trim() || fbRes.phoneNumber || fbRes.email || undefined,
         icon: vendorIcon || undefined,
+        business_type: businessType,
       };
     }
 
@@ -384,7 +393,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         if (err instanceof ApiHttpError && err.code === 'vendor_profile_required') {
           setPendingFirebaseAuth(fbRes);
           setMode('firebase_vendor_setup');
-          setInfo('Complete your shop location below to finish creating your Maze® Business account.');
+          setInfo('Select your Business Type and complete your shop location to finish setting up Maze® Business.');
           return;
         }
         throw err;
@@ -411,6 +420,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       setMode('login');
       return;
     }
+    if (!businessType) {
+      setError('Please select your Business Type from the mini-app categories');
+      return;
+    }
     if (!county || !town.trim() || !exactLocation.trim()) {
       setError('Select County, Town, and Exact Shop/Pick-up Location');
       return;
@@ -428,6 +441,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           pendingFirebaseAuth.email ||
           undefined,
         icon: vendorIcon || undefined,
+        business_type: businessType,
       };
       await finishFirebaseExchange(pendingFirebaseAuth, vendorProfile);
     } catch (err) {
@@ -675,7 +689,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               {mode === 'set_email' && 'Add your email address'}
               {mode === 'forgot_start' && 'Reset your password'}
               {mode === 'forgot_confirm' && 'Enter reset code & new password'}
-              {mode === 'firebase_vendor_setup' && 'Complete shop location'}
+              {mode === 'firebase_vendor_setup' && 'Choose business type & shop location'}
             </h2>
             <p className="text-xs sm:text-sm text-white/80 mt-1 leading-relaxed">
               {mode === 'login' &&
@@ -688,7 +702,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 'Enter your username or verified email to receive a 6-digit reset code.'}
               {mode === 'forgot_confirm' && `Enter the 6-digit code sent to ${maskedEmail || 'your email'}.`}
               {mode === 'firebase_vendor_setup' &&
-                'Vendors appear on the public marketplace once County, Town & Exact Location are added.'}
+                'Pick your industry mini-app so your dashboard opens in that exact workspace, then add your Kenyan County, Town & Location.'}
             </p>
           </div>
 
@@ -929,10 +943,21 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               </div>
 
               {accountRole === 'vendor' && (
-                <div className="rounded-2xl border border-white/25 bg-slate-950/35 p-3.5 space-y-3">
-                  <p className="text-xs font-bold text-lime-300">
-                    Shop Location &amp; Store Identity (Mandatory for Vendor Prices)
-                  </p>
+                <div className="space-y-3">
+                  <BusinessTypeSelectorGrid
+                    variant="dark"
+                    compact
+                    activeType={businessType}
+                    saving={loading}
+                    title="Select Business Type (Default Interface) *"
+                    subtitle="Your business workspace opens directly in the mini-app you choose here."
+                    onSelect={setBusinessType}
+                  />
+
+                  <div className="rounded-2xl border border-white/25 bg-slate-950/35 p-3.5 space-y-3">
+                    <p className="text-xs font-bold text-lime-300">
+                      Shop Location &amp; Store Identity (Mandatory for Vendor Prices)
+                    </p>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <div>
                       <label className="block text-xs font-medium text-white/85 mb-1">
@@ -1020,6 +1045,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                       compact
                     />
                   </div>
+                </div>
                 </div>
               )}
 
@@ -1427,6 +1453,15 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
           {mode === 'firebase_vendor_setup' && (
             <form onSubmit={handleCompleteFirebaseVendor} className="space-y-4">
+              <BusinessTypeSelectorGrid
+                variant="dark"
+                compact
+                activeType={businessType}
+                saving={loading}
+                title="Select Business Type (Default Interface) *"
+                subtitle="Your business account opens directly in this industry workspace."
+                onSelect={setBusinessType}
+              />
               <div className="rounded-2xl border border-white/25 bg-slate-950/35 p-3.5 space-y-3">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div>

@@ -568,6 +568,22 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     setShowRowBarcodes(vertical.fields.showBarcode);
   }, [vertical.fields.showBarcode]);
 
+  useEffect(() => {
+    setRestockRows((prev) =>
+      prev.map((r) =>
+        !r.sku_id && !r.item_name.trim()
+          ? {
+              ...r,
+              category: vertical.id,
+              unit: vertical.fields.defaultUnit,
+              add_to_skus: vertical.fields.purchaseDefaultAddToSkus !== false,
+              expense_mode: defaultExpenseModeForVertical(vertical),
+            }
+          : r
+      )
+    );
+  }, [vertical]);
+
   const handleSaveLocation = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!profile.county.trim() || !profile.town.trim() || !profile.exact_location.trim()) {
@@ -2539,19 +2555,66 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     [restockRows]
   );
 
+  const navLabels = useMemo(() => {
+    switch (vertical.id) {
+      case 'Travelling & Transport':
+        return {
+          purchases: 'Fleet & Fuel',
+          inventory: 'Routes & Fares',
+          sales: 'Ticketing',
+          market: 'Live Routes',
+        };
+      case 'Events & Planners':
+        return {
+          purchases: 'Crew & Setup',
+          inventory: 'Events & Hire',
+          sales: 'Ticket Gate',
+          market: 'Events Market',
+        };
+      case 'Services':
+        return {
+          purchases: 'Supplies',
+          inventory: 'Service Menu',
+          sales: 'Chair POS',
+          market: 'Service Market',
+        };
+      case 'Food':
+        return {
+          purchases: 'Ingredients',
+          inventory: 'Menu Board',
+          sales: 'Order POS',
+          market: 'Food Market',
+        };
+      case 'Groceries':
+        return {
+          purchases: 'Farm Intake',
+          inventory: 'Produce Stock',
+          sales: 'Stall POS',
+          market: 'Fresh Market',
+        };
+      default:
+        return {
+          purchases: 'Purchases',
+          inventory: 'Inventory',
+          sales: 'Quick POS',
+          market: 'Vendor Market',
+        };
+    }
+  }, [vertical.id]);
+
   const DESKTOP_NAV_ITEMS: Array<{ id: BizTab; label: string; icon: React.ReactNode }> = [
-    { id: 'purchases', label: 'Purchases', icon: <Receipt className="w-4 h-4" /> },
-    { id: 'inventory', label: 'Inventory', icon: <Package className="w-4 h-4" /> },
-    { id: 'sales', label: 'Quick POS', icon: <ShoppingBag className="w-4 h-4" /> },
-    { id: 'market', label: 'Vendor Market', icon: <Store className="w-4 h-4" /> },
+    { id: 'purchases', label: navLabels.purchases, icon: <Receipt className="w-4 h-4" /> },
+    { id: 'inventory', label: navLabels.inventory, icon: <Package className="w-4 h-4" /> },
+    { id: 'sales', label: navLabels.sales, icon: <ShoppingBag className="w-4 h-4" /> },
+    { id: 'market', label: navLabels.market, icon: <Store className="w-4 h-4" /> },
     { id: 'summary', label: 'Summary', icon: <BarChart3 className="w-4 h-4" /> },
     { id: 'more', label: 'More', icon: <LayoutGrid className="w-4 h-4" /> },
   ];
 
   const MOBILE_NAV_ITEMS: Array<{ id: BizTab; label: string; icon: React.ReactNode }> = [
-    { id: 'purchases', label: 'Purchases', icon: <Receipt className="w-4 h-4" /> },
-    { id: 'inventory', label: 'Inventory', icon: <Package className="w-4 h-4" /> },
-    { id: 'sales', label: 'Quick POS', icon: <ShoppingBag className="w-4 h-4" /> },
+    { id: 'purchases', label: navLabels.purchases, icon: <Receipt className="w-4 h-4" /> },
+    { id: 'inventory', label: navLabels.inventory, icon: <Package className="w-4 h-4" /> },
+    { id: 'sales', label: navLabels.sales, icon: <ShoppingBag className="w-4 h-4" /> },
     { id: 'market', label: 'Market', icon: <Store className="w-4 h-4" /> },
     { id: 'more', label: 'More', icon: <LayoutGrid className="w-4 h-4" /> },
   ];
@@ -2953,6 +3016,17 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           </div>
         ) : (
           <>
+            {/* Legacy account onboarding: prompt business type if none saved yet */}
+            {!isCashierLocked && !profile.business_type && (
+              <BusinessTypeSelectorGrid
+                activeType=""
+                saving={saving}
+                title="Choose Your Default Business Type"
+                subtitle="Pick your industry mini-app so your account defaults directly to its dedicated interface."
+                onSelect={handleSelectBusinessType}
+              />
+            )}
+
             {/* Storefront & Category Showcase Hero (hidden in Cashier Lock Mode for fast till focus) */}
             {!isCashierLocked && (tab === 'inventory' || tab === 'purchases' || tab === 'sales') && (
               <div
@@ -3020,7 +3094,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         className="w-3.5 h-3.5"
                         style={{ color: tab === 'sales' ? '#ffffff' : vertical.theme.primaryHex }}
                       />
-                      Quick POS
+                      {navLabels.sales}
                     </button>
                     <button
                       type="button"
@@ -3040,7 +3114,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       }`}
                     >
                       <Receipt className="w-3.5 h-3.5" />
-                      Restock Batch
+                      {navLabels.purchases}
                     </button>
                     <button
                       type="button"
@@ -3048,7 +3122,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-white/25 bg-white/15 text-white text-xs font-semibold hover:bg-white/25 backdrop-blur-sm min-h-[38px] transition-colors"
                     >
                       <Store className="w-3.5 h-3.5" />
-                      Vendor Market
+                      {navLabels.market}
                     </button>
                   </div>
                 </div>

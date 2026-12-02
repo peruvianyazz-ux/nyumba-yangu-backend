@@ -518,9 +518,9 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
               }}
               title="Open Maze Support & Assistant"
               aria-label="Open Maze Support"
-              className="pointer-events-auto p-1 rounded-full bg-white/10 border border-white/20 backdrop-blur-md hover:scale-105 transition-transform shadow-lg"
+              className="pointer-events-auto p-0.5 rounded-full bg-black/80 border border-sky-400/35 backdrop-blur-md hover:scale-105 transition-transform shadow-lg"
             >
-              <EnergyOrb size="sm" />
+              <EnergyOrb size="sm" active={sending || loading} />
             </button>
             <button
               type="button"
@@ -559,21 +559,25 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                 <ArrowLeft className="w-5 h-5" />
               </button>
 
-              <StoreAvatar
-                icon={
-                  isAnnouncements
-                    ? 'icon:maze-announcements'
-                    : activeThreadSummary?.icon ||
-                      (!isPeerThread && !isAdmin ? 'icon:maze-support' : undefined)
-                }
-                name={headerTitle}
-                size="chat"
-                verified={activeThreadSummary?.role === 'vendor' || (!isPeerThread && !isAdmin)}
-                role={
-                  activeThreadSummary?.role ||
-                  (isAnnouncements || (!isPeerThread && !isAdmin) ? 'admin' : 'consumer')
-                }
-              />
+              {!isAnnouncements && !isPeerThread && !isAdmin ? (
+                <EnergyOrb size="sm" active={sending || loading || Boolean(draft.trim())} />
+              ) : (
+                <StoreAvatar
+                  icon={
+                    isAnnouncements
+                      ? 'icon:maze-announcements'
+                      : activeThreadSummary?.icon ||
+                        (!isPeerThread && !isAdmin ? 'icon:maze-support' : undefined)
+                  }
+                  name={headerTitle}
+                  size="chat"
+                  verified={activeThreadSummary?.role === 'vendor' || (!isPeerThread && !isAdmin)}
+                  role={
+                    activeThreadSummary?.role ||
+                    (isAnnouncements || (!isPeerThread && !isAdmin) ? 'admin' : 'consumer')
+                  }
+                />
+              )}
 
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
@@ -698,8 +702,12 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
           <div className="relative z-10 flex-1 overflow-y-auto p-4 sm:p-5 space-y-3.5">
             {combined.length === 0 ? (
               <div className="h-full flex flex-col items-center justify-center text-center px-4 py-8">
-                {/* 3D Translucent Glowing Energy Sphere centered over current chat background */}
-                <EnergyOrb size="lg" className="mb-5" />
+                {/* Live 3D Dotted Particle Wave Energy Sphere */}
+                <EnergyOrb
+                  size="lg"
+                  active={sending || loading || Boolean(draft.trim())}
+                  className="mb-5"
+                />
 
                 <h4 className="text-xl sm:text-2xl font-bold tracking-tight text-white">
                   {isAnnouncements

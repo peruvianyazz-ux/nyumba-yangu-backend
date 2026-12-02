@@ -31,6 +31,7 @@ import { SupportChatModal } from './components/SupportChatModal.tsx';
 import { VaultUnlockModal } from './components/VaultUnlockModal.tsx';
 import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall.ts';
 import { ApiHttpError, api } from './lib/api.ts';
+import { CONSUMER_GALLERY_BANNERS } from './lib/visualAssets.ts';
 import {
   clearDecryptedFileCacheForUser,
   createClientVaultBundle,
@@ -1241,41 +1242,56 @@ export default function App() {
             {activeTab === 'more' && (
               <div className="space-y-6">
                 {/* Profile Hero Banner */}
-                <div className="bg-gradient-to-br from-[#0F172A] via-[#152B56] to-[#1B428A] text-white rounded-3xl p-5 sm:p-6 shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  <div className="flex items-center gap-4 min-w-0">
-                    <div className="w-13 h-13 rounded-2xl bg-white/15 border border-white/25 text-white flex items-center justify-center text-base font-bold shrink-0">
-                      {session.username.slice(0, 2).toUpperCase()}
+                <div className="relative rounded-3xl overflow-hidden shadow-md min-h-[154px] flex items-center">
+                  <img
+                    src={CONSUMER_GALLERY_BANNERS.sunlitPromenade}
+                    alt="Household hub and account overview"
+                    className="absolute inset-0 w-full h-full object-cover object-center"
+                    referrerPolicy="no-referrer"
+                  />
+                  <div
+                    aria-hidden="true"
+                    className="absolute inset-0 bg-gradient-to-r from-[#0F172A]/95 via-[#152B56]/85 to-[#1E3A8A]/45"
+                  />
+                  <div className="relative z-10 w-full p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-white">
+                    <div className="flex items-center gap-4 min-w-0">
+                      <div className="w-13 h-13 rounded-2xl bg-white/15 backdrop-blur-md border border-white/30 text-white flex items-center justify-center text-base font-bold shrink-0 shadow-inner">
+                        {session.username.slice(0, 2).toUpperCase()}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-sky-300">
+                          Household Profile &amp; Controls
+                        </p>
+                        <h2 className="text-base sm:text-lg font-bold text-white truncate mt-0.5">
+                          {session.username}
+                        </h2>
+                        <p className="text-xs text-blue-100/90 mt-0.5 truncate">
+                          {session.admin
+                            ? 'Administrator'
+                            : session.role === 'vendor'
+                              ? 'Household & Business Account'
+                              : 'Household Member'}{' '}
+                          · {session.email || 'Verified account'}
+                        </p>
+                        <p className="text-xs text-blue-200/90 mt-1 tabular-nums">
+                          {pendingCount > 0
+                            ? `${pendingCount} pending change(s)`
+                            : 'Cloud ledger synced'}
+                          {cache.lastSynced
+                            ? ` · ${new Date(cache.lastSynced).toLocaleTimeString()}`
+                            : ''}
+                        </p>
+                      </div>
                     </div>
-                    <div className="min-w-0">
-                      <h2 className="text-base sm:text-lg font-bold text-white truncate">
-                        {session.username}
-                      </h2>
-                      <p className="text-xs text-blue-100/90 mt-0.5 truncate">
-                        {session.admin
-                          ? 'Administrator'
-                          : session.role === 'vendor'
-                            ? 'Household & Business Account'
-                            : 'Household Member'}{' '}
-                        · {session.email || 'Verified account'}
-                      </p>
-                      <p className="text-xs text-blue-200/90 mt-1 tabular-nums">
-                        {pendingCount > 0
-                          ? `${pendingCount} pending change(s)`
-                          : 'Cloud ledger synced'}
-                        {cache.lastSynced
-                          ? ` · ${new Date(cache.lastSynced).toLocaleTimeString()}`
-                          : ''}
-                      </p>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setAccountModal({ open: true, tab: 'account' })}
+                      className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full bg-white/95 hover:bg-white text-slate-900 text-xs font-bold min-h-[44px] self-start sm:self-center shrink-0 shadow-md transition-colors"
+                    >
+                      Account Settings
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setAccountModal({ open: true, tab: 'account' })}
-                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-white text-slate-900 text-xs font-semibold hover:bg-blue-50 min-h-[44px] self-start sm:self-center shrink-0 shadow-xs transition-colors"
-                  >
-                    Account Settings
-                    <ChevronRight className="w-4 h-4" />
-                  </button>
                 </div>
 
                 {/* Quick Actions (Fluid Bento) */}

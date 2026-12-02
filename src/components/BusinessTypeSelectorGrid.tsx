@@ -7,12 +7,16 @@ import {
 } from '../shared/businessVerticals.ts';
 
 interface BusinessTypeSelectorGridProps {
-  activeType: BusinessVerticalId;
+  activeType: BusinessVerticalId | '' | null | undefined;
   saving?: boolean;
+  variant?: 'light' | 'dark';
+  compact?: boolean;
+  title?: string;
+  subtitle?: string;
   onSelect: (nextType: BusinessVerticalId) => void;
 }
 
-const VerticalIllustration: React.FC<{ id: BusinessVerticalId; accentHex: string }> = ({
+export const VerticalIllustration: React.FC<{ id: BusinessVerticalId; accentHex: string }> = ({
   id,
   accentHex,
 }) => {
@@ -180,11 +184,17 @@ const VerticalIllustration: React.FC<{ id: BusinessVerticalId; accentHex: string
 export const BusinessTypeSelectorGrid: React.FC<BusinessTypeSelectorGridProps> = ({
   activeType,
   saving,
+  variant = 'light',
+  compact = false,
+  title,
+  subtitle,
   onSelect,
 }) => {
   const [expanded, setExpanded] = useState(true);
-  const activeVertical =
-    BUSINESS_VERTICALS.find((v) => v.id === activeType) || BUSINESS_VERTICALS[0];
+  const isDark = variant === 'dark';
+  const activeVertical = activeType
+    ? BUSINESS_VERTICALS.find((v) => v.id === activeType) || null
+    : null;
 
   const visibleList: readonly BusinessVerticalConfig[] = expanded
     ? BUSINESS_VERTICALS
@@ -193,39 +203,70 @@ export const BusinessTypeSelectorGrid: React.FC<BusinessTypeSelectorGridProps> =
   return (
     <section
       aria-label="Select business type mini-app"
-      className="bento-glass p-4 sm:p-5 space-y-4"
-      style={{
-        borderColor: activeVertical.theme.tintBorderCss,
-      }}
+      className={
+        isDark
+          ? `rounded-2xl border border-white/25 bg-slate-950/45 backdrop-blur-md ${compact ? 'p-3 sm:p-3.5 space-y-3' : 'p-4 space-y-3.5'}`
+          : 'bento-glass p-4 sm:p-5 space-y-4'
+      }
+      style={
+        !isDark && activeVertical
+          ? { borderColor: activeVertical.theme.tintBorderCss }
+          : undefined
+      }
     >
       {/* Header matching the clean Quick Actions card structure in our Apple-glass style */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <div className="flex items-center gap-2">
-            <h3 className="text-sm sm:text-base font-bold text-slate-900 tracking-tight">
-              Select Business Type
-            </h3>
-            <span
-              className="px-2.5 py-0.5 rounded-full text-[11px] font-bold border"
-              style={{
-                background: activeVertical.theme.tintBgCss,
-                borderColor: activeVertical.theme.tintBorderCss,
-                color: activeVertical.theme.tintTextHex,
-              }}
+          <div className="flex items-center gap-2 flex-wrap">
+            <h3
+              className={`font-bold tracking-tight ${
+                compact ? 'text-xs sm:text-sm' : 'text-sm sm:text-base'
+              } ${isDark ? 'text-white' : 'text-slate-900'}`}
             >
-              {activeVertical.gridLabel}
-            </span>
+              {title || 'Select Business Type'}
+            </h3>
+            {activeVertical ? (
+              <span
+                className="px-2.5 py-0.5 rounded-full text-[11px] font-bold border"
+                style={{
+                  background: activeVertical.theme.tintBgCss,
+                  borderColor: activeVertical.theme.tintBorderCss,
+                  color: activeVertical.theme.tintTextHex,
+                }}
+              >
+                {activeVertical.gridLabel}
+              </span>
+            ) : (
+              <span
+                className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
+                  isDark
+                    ? 'bg-amber-400/20 border-amber-300/45 text-amber-200'
+                    : 'bg-amber-50 border-amber-200 text-amber-800'
+                }`}
+              >
+                Required
+              </span>
+            )}
           </div>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Open your industry mini-app with tailored inventory fields, units &amp; theme while keeping every feature.
+          <p
+            className={`mt-0.5 ${compact ? 'text-[11px]' : 'text-xs'} ${
+              isDark ? 'text-white/75' : 'text-slate-500'
+            }`}
+          >
+            {subtitle ||
+              'Open your industry mini-app with tailored inventory fields, units & theme while keeping every feature.'}
           </p>
         </div>
 
         <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
-          className="inline-flex items-center gap-1 text-xs font-semibold hover:opacity-80 transition-opacity shrink-0 px-2.5 py-1.5 rounded-full bg-white/80 border border-white shadow-xs"
-          style={{ color: activeVertical.theme.primaryHex }}
+          className={`inline-flex items-center gap-1 text-xs font-semibold hover:opacity-85 transition-opacity shrink-0 px-2.5 py-1.5 rounded-full border ${
+            isDark
+              ? 'bg-white/12 border-white/25 text-lime-300'
+              : 'bg-white/80 border-white shadow-xs'
+          }`}
+          style={!isDark && activeVertical ? { color: activeVertical.theme.primaryHex } : undefined}
         >
           <span>{expanded ? 'Show top 8' : `View all (${BUSINESS_VERTICALS.length})`}</span>
           <ChevronRight
@@ -234,10 +275,16 @@ export const BusinessTypeSelectorGrid: React.FC<BusinessTypeSelectorGridProps> =
         </button>
       </div>
 
-      {/* 4-column Circular Apple-Bubble Action Grid */}
-      <div className="grid grid-cols-4 sm:grid-cols-4 md:grid-cols-5 gap-x-2 gap-y-4">
+      {/* Apple-Bubble Circular Action Grid */}
+      <div
+        className={`grid ${
+          compact
+            ? 'grid-cols-3 sm:grid-cols-5 gap-x-2 gap-y-3'
+            : 'grid-cols-4 sm:grid-cols-4 md:grid-cols-5 gap-x-2 gap-y-4'
+        }`}
+      >
         {visibleList.map((vertical) => {
-          const isActive = vertical.id === activeVertical.id;
+          const isActive = activeVertical?.id === vertical.id;
           return (
             <button
               key={vertical.id}
@@ -245,11 +292,13 @@ export const BusinessTypeSelectorGrid: React.FC<BusinessTypeSelectorGridProps> =
               disabled={saving}
               onClick={() => onSelect(vertical.id)}
               aria-pressed={isActive}
-              aria-label={`Open ${vertical.shortLabel} mini-app`}
+              aria-label={`Select ${vertical.shortLabel} mini-app`}
               className="group flex flex-col items-center text-center gap-1.5 focus:outline-none disabled:opacity-60"
             >
               <div
-                className={`relative w-13 h-13 sm:w-14 sm:h-14 rounded-full flex items-center justify-center transition-all duration-150 ${
+                className={`relative ${
+                  compact ? 'w-11 h-11 sm:w-12 sm:h-12' : 'w-13 h-13 sm:w-14 sm:h-14'
+                } rounded-full flex items-center justify-center transition-all duration-150 ${
                   isActive
                     ? 'scale-105'
                     : 'group-hover:-translate-y-0.5 group-hover:scale-[1.03]'
@@ -257,15 +306,17 @@ export const BusinessTypeSelectorGrid: React.FC<BusinessTypeSelectorGridProps> =
                 style={{
                   background: isActive
                     ? vertical.theme.tintBgCss
-                    : 'rgba(255, 255, 255, 0.88)',
+                    : isDark
+                      ? 'rgba(255, 255, 255, 0.94)'
+                      : 'rgba(255, 255, 255, 0.88)',
                   backdropFilter: 'blur(14px)',
                   WebkitBackdropFilter: 'blur(14px)',
                   border: isActive
-                    ? `2px solid ${vertical.theme.primaryHex}`
+                    ? `2.5px solid ${vertical.theme.primaryHex}`
                     : `1.5px solid ${vertical.theme.tintBorderCss}`,
                   boxShadow: isActive
                     ? vertical.theme.activeShadowCss
-                    : '0 4px 12px rgba(15, 23, 42, 0.06)',
+                    : '0 4px 12px rgba(15, 23, 42, 0.08)',
                 }}
               >
                 <VerticalIllustration id={vertical.id} accentHex={vertical.theme.primaryHex} />
@@ -280,8 +331,16 @@ export const BusinessTypeSelectorGrid: React.FC<BusinessTypeSelectorGridProps> =
               </div>
 
               <span
-                className={`text-[11px] sm:text-xs leading-tight max-w-[82px] line-clamp-2 ${
-                  isActive ? 'font-bold text-slate-950' : 'font-semibold text-slate-700'
+                className={`${
+                  compact ? 'text-[10.5px]' : 'text-[11px] sm:text-xs'
+                } leading-tight max-w-[82px] line-clamp-2 ${
+                  isDark
+                    ? isActive
+                      ? 'font-bold text-lime-300'
+                      : 'font-medium text-white/90'
+                    : isActive
+                      ? 'font-bold text-slate-950'
+                      : 'font-semibold text-slate-700'
                 }`}
               >
                 {vertical.gridLabel}
@@ -292,31 +351,70 @@ export const BusinessTypeSelectorGrid: React.FC<BusinessTypeSelectorGridProps> =
       </div>
 
       {/* High-Resolution Industry Visual Showcase Strip */}
-      <div className="rounded-2xl border border-white/80 bg-white/75 backdrop-blur-md p-2.5 sm:p-3 flex items-center gap-3">
-        <img
-          src={activeVertical.heroImage}
-          alt={activeVertical.heroAlt}
-          className="w-16 h-12 sm:w-20 sm:h-14 rounded-xl object-cover border border-white shadow-xs shrink-0"
-          referrerPolicy="no-referrer"
-        />
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-xs font-bold text-slate-900 truncate">
-              Active Workspace: {activeVertical.appTitle}
-            </span>
-            <span className="text-[10px] font-semibold text-slate-500">
-              · {activeVertical.businessSubtitle}
-            </span>
+      {activeVertical ? (
+        <div
+          className={`rounded-2xl border p-2.5 sm:p-3 flex items-center gap-3 ${
+            isDark
+              ? 'border-white/25 bg-white/10 backdrop-blur-md text-white'
+              : 'border-white/80 bg-white/75 backdrop-blur-md'
+          }`}
+        >
+          <img
+            src={activeVertical.heroImage}
+            alt={activeVertical.heroAlt}
+            className="w-16 h-12 sm:w-20 sm:h-14 rounded-xl object-cover border border-white/60 shadow-xs shrink-0"
+            referrerPolicy="no-referrer"
+          />
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span
+                className={`text-xs font-bold truncate ${
+                  isDark ? 'text-white' : 'text-slate-900'
+                }`}
+              >
+                Default Workspace: {activeVertical.appTitle}
+              </span>
+              <span
+                className={`text-[10px] font-semibold ${
+                  isDark ? 'text-lime-200' : 'text-slate-500'
+                }`}
+              >
+                · {activeVertical.businessSubtitle}
+              </span>
+            </div>
+            <p
+              className={`text-[11px] line-clamp-1 mt-0.5 ${
+                isDark ? 'text-white/80' : 'text-slate-600'
+              }`}
+            >
+              Tailored for{' '}
+              <strong className={isDark ? 'text-white' : 'text-slate-800'}>
+                {activeVertical.fields.nameLabel}
+              </strong>
+              ,{' '}
+              <strong className={isDark ? 'text-white' : 'text-slate-800'}>
+                {activeVertical.fields.priceLabel}
+              </strong>{' '}
+              &amp;{' '}
+              <strong className={isDark ? 'text-white' : 'text-slate-800'}>
+                {activeVertical.fields.stockLabel}
+              </strong>{' '}
+              ({activeVertical.fields.defaultUnit}).
+            </p>
           </div>
-          <p className="text-[11px] text-slate-600 line-clamp-1 mt-0.5">
-            Fields adapted for{' '}
-            <strong className="text-slate-800">{activeVertical.fields.nameLabel}</strong>,{' '}
-            <strong className="text-slate-800">{activeVertical.fields.priceLabel}</strong> &amp;{' '}
-            <strong className="text-slate-800">{activeVertical.fields.stockLabel}</strong> (unit:{' '}
-            {activeVertical.fields.defaultUnit}).
-          </p>
         </div>
-      </div>
+      ) : (
+        <div
+          className={`rounded-xl border px-3 py-2 text-xs ${
+            isDark
+              ? 'border-amber-300/35 bg-amber-500/15 text-amber-100'
+              : 'border-amber-200 bg-amber-50 text-amber-900'
+          }`}
+        >
+          Tap your business category above so your account opens directly into its tailored workspace instead of generic retail.
+        </div>
+      )}
     </section>
   );
 };
+

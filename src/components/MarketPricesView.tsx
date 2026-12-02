@@ -69,7 +69,7 @@ import { ProductSearchPicker } from './ProductSearchPicker.tsx';
 import { ProductThumbnail } from './ProductThumbnail.tsx';
 import { SponsoredAdBanner } from './SponsoredAdBanner.tsx';
 import { StoreAvatar } from './StoreIconPicker.tsx';
-import heroFreshMarket from '../assets/images/hero_fresh_market_1796047339987.jpg';
+import { CONSUMER_GALLERY_BANNERS } from '../lib/visualAssets.ts';
 
 type MarketSubTab = 'market' | 'share' | 'vendors';
 const CATALOG_PAGE_SIZE = 40;
@@ -803,53 +803,74 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
 
   return (
     <div className="space-y-6 overflow-x-clip min-w-0">
-      {/* Editorial Fresh Market Hero Banner (adapts image cleanly when a department is focused) */}
+      {/* Vibrant Community Market Studio Hero Banner (adapts image + dark scrim cleanly per department) */}
       {(() => {
         const activeDeptCfg = department !== 'All' ? getBusinessVertical(department) : null;
         return (
-          <div className="relative rounded-3xl overflow-hidden border border-slate-200 bg-white shadow-xs min-h-[164px] flex items-center">
+          <div className="relative rounded-3xl overflow-hidden shadow-md min-h-[188px] flex items-center">
             <img
-              src={activeDeptCfg ? activeDeptCfg.heroImage : heroFreshMarket}
+              src={activeDeptCfg ? activeDeptCfg.heroImage : CONSUMER_GALLERY_BANNERS.mallInterior}
               alt={
                 activeDeptCfg
                   ? activeDeptCfg.heroAlt
-                  : 'Fresh Kenyan household groceries and produce basket'
+                  : 'Modern Kenyan retail mall and live vendor shelves'
               }
-              className="absolute inset-0 w-full h-full object-cover object-right transition-opacity duration-300"
+              className="absolute inset-0 w-full h-full object-cover object-center transition-opacity duration-300"
               referrerPolicy="no-referrer"
             />
-            <div className="absolute inset-0 bg-gradient-to-r from-white via-white/95 sm:via-white/90 to-white/25" />
-            <div className="relative z-10 p-5 sm:p-7 max-w-xl space-y-2.5">
+            <div
+              aria-hidden="true"
+              className={
+                activeDeptCfg
+                  ? 'absolute inset-0'
+                  : 'absolute inset-0 bg-gradient-to-r from-[#0F172A]/95 via-[#152B56]/86 to-[#1E3A8A]/45'
+              }
+              style={
+                activeDeptCfg
+                  ? { background: activeDeptCfg.theme.heroOverlayGradient }
+                  : undefined
+              }
+            />
+            <div className="relative z-10 p-5 sm:p-7 max-w-2xl space-y-2.5">
               <p
-                className="text-xs font-bold uppercase tracking-wider"
-                style={{ color: activeDeptCfg ? activeDeptCfg.theme.primaryHex : '#1F5FCF' }}
+                className="text-[11px] font-bold uppercase tracking-[0.14em]"
+                style={{
+                  color: activeDeptCfg ? activeDeptCfg.theme.heroTaglineColorHex : '#7DD3FC',
+                }}
               >
                 {activeDeptCfg
                   ? `${activeDeptCfg.shortLabel} · Kenyan Market Directory`
                   : 'Live Kenyan Market Intelligence'}
               </p>
-              <h2 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight leading-snug">
+              <h2 className="text-xl sm:text-2xl font-bold text-white tracking-tight leading-snug">
                 {activeDeptCfg
                   ? activeDeptCfg.heroHeadline
                   : 'Compare neighborhood store shelves & crowd-verified prices.'}
               </h2>
-              <p className="text-xs sm:text-sm text-slate-600 tabular-nums">
+              <p className="text-xs sm:text-sm text-white/85 tabular-nums">
                 {prices.length} community price listings &amp; {vendorListings.length} verified vendor SKUs updated in real time.
               </p>
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 <button
                   type="button"
                   onClick={() => setSubTab('vendors')}
-                  className="px-4 py-2 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-semibold shadow-xs min-h-[40px] transition-colors"
+                  className="px-4 py-2.5 rounded-full bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-bold shadow-md min-h-[42px] transition-colors"
                 >
                   Browse Vendor Shelves
                 </button>
                 <button
                   type="button"
                   onClick={() => setSubTab('share')}
-                  className="px-4 py-2 rounded-xl border border-slate-300 bg-white/95 hover:bg-slate-50 text-slate-800 text-xs font-semibold min-h-[40px] transition-colors"
+                  className="px-4 py-2.5 rounded-full bg-white/95 hover:bg-white text-slate-900 text-xs font-bold shadow-sm min-h-[42px] transition-colors"
                 >
                   Share a Price
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSubTab('market')}
+                  className="px-4 py-2.5 rounded-full bg-white/15 hover:bg-white/25 border border-white/25 text-white text-xs font-semibold backdrop-blur-md min-h-[42px] transition-colors"
+                >
+                  Market Prices
                 </button>
               </div>
             </div>

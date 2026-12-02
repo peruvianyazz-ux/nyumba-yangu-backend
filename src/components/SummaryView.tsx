@@ -23,6 +23,7 @@ import {
 import type { HouseholdData, SponsoredAd } from '../shared/types.ts';
 import { SponsoredAdBanner } from './SponsoredAdBanner.tsx';
 import { ProductThumbnail } from './ProductThumbnail.tsx';
+import { CONSUMER_GALLERY_BANNERS } from '../lib/visualAssets.ts';
 
 interface SummaryViewProps {
   data: HouseholdData;
@@ -69,6 +70,52 @@ export const SummaryView: React.FC<SummaryViewProps> = ({
 
   return (
     <div className="space-y-6">
+      {/* Spend Analytics & Statements Studio Hero */}
+      <div className="relative rounded-3xl overflow-hidden shadow-md min-h-[172px] flex items-center">
+        <img
+          src={CONSUMER_GALLERY_BANNERS.boutiqueBags}
+          alt="Household spending insights and A4 statement studio"
+          className="absolute inset-0 w-full h-full object-cover object-center"
+          referrerPolicy="no-referrer"
+        />
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 bg-gradient-to-r from-[#0F172A]/95 via-[#152B56]/86 to-[#1E3A8A]/45"
+        />
+        <div className="relative z-10 w-full p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="max-w-xl">
+            <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-sky-300">
+              Spend Analytics &amp; Statements Studio
+            </p>
+            <h2 className="mt-1 text-xl sm:text-2xl font-bold text-white tracking-tight">
+              Monthly Spend: {formatMoney(summary.month_spent)}
+            </h2>
+            <p className="mt-1 text-xs sm:text-sm text-white/85 tabular-nums">
+              All-time {formatMoney(summary.total_spent)} · {summary.purchases} purchases ·{' '}
+              {summary.subscriptions_paid_count} paid renewals
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleExportPdf}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full bg-[#1F5FCF] hover:bg-[#194EB0] text-white text-xs font-bold min-h-[42px] shadow-md transition-colors whitespace-nowrap"
+            >
+              <FileDown className="w-4 h-4" />
+              Download A4 PDF
+            </button>
+            <button
+              type="button"
+              onClick={handlePrintPdf}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full bg-white/95 hover:bg-white text-slate-900 text-xs font-bold min-h-[42px] shadow-sm transition-colors whitespace-nowrap"
+            >
+              <Printer className="w-4 h-4 text-[#1F5FCF]" />
+              Print / Android PDF
+            </button>
+          </div>
+        </div>
+      </div>
+
       {/* KPI Cards (including Subscriptions Paid) */}
       <div className="maze-bento-grid-sm">
         <div className="bg-gradient-to-br from-[#0F172A] via-[#152B56] to-[#1B428A] text-white rounded-2xl p-4 sm:p-5 shadow-md shadow-[#1F5FCF]/15">
@@ -264,7 +311,7 @@ export const SummaryView: React.FC<SummaryViewProps> = ({
                   setStartIso('');
                   setEndIso('');
                 }}
-                className="min-h-[42px] px-3 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                className="min-h-[42px] px-4 rounded-full border border-slate-300 bg-white/85 text-xs font-semibold text-slate-700 hover:bg-white"
               >
                 All Dates
               </button>
@@ -272,7 +319,7 @@ export const SummaryView: React.FC<SummaryViewProps> = ({
             <button
               type="button"
               onClick={handleExportPdf}
-              className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#1F5FCF] text-white text-xs sm:text-sm font-semibold hover:bg-[#194EB0] whitespace-nowrap shrink-0"
+              className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#1F5FCF] text-white text-xs sm:text-sm font-semibold hover:bg-[#194EB0] whitespace-nowrap shrink-0 shadow-xs"
             >
               <FileDown className="w-4 h-4" />
               Download A4 PDF
@@ -280,7 +327,7 @@ export const SummaryView: React.FC<SummaryViewProps> = ({
             <button
               type="button"
               onClick={handlePrintPdf}
-              className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-slate-300 bg-white text-slate-800 text-xs sm:text-sm font-semibold hover:bg-slate-50 whitespace-nowrap shrink-0"
+              className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 rounded-full border border-slate-300 bg-white text-slate-800 text-xs sm:text-sm font-semibold hover:bg-slate-50 whitespace-nowrap shrink-0 shadow-xs"
             >
               <Printer className="w-4 h-4" />
               Print / Android PDF
