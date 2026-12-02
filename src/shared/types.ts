@@ -32,6 +32,7 @@ export interface Product {
   category: string;
   cadence: string;
   brand?: string;
+  image_url?: string;
 }
 
 export interface Purchase {
@@ -46,6 +47,7 @@ export interface Purchase {
   depleted: string;
   note: string;
   by: string;
+  image_url?: string;
 }
 
 export interface SubscriptionRecord {
@@ -83,6 +85,7 @@ export interface ShoppingItem {
   preferred_shop?: string;
   vendor_listing_id?: string;
   specs_note?: string;
+  image_url?: string;
 }
 
 export type TransportMode =
@@ -171,6 +174,7 @@ export interface MarketPriceEntry {
   is_mine?: boolean;
   allow_message?: boolean;
   entry_type?: 'purchase' | 'subscription';
+  image_url?: string;
 }
 
 export type StockDisplayMode = 'exact' | 'relative';

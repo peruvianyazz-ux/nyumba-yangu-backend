@@ -676,6 +676,7 @@ export const api = {
       anonymous: boolean;
       date?: string;
       entry_type?: 'purchase' | 'subscription';
+      image_url?: string;
     }
   ) =>
     requestJson<{ ok: boolean; entry: MarketPriceEntry; rev: number }>(
@@ -697,6 +698,7 @@ export const api = {
       price: number;
       anonymous: boolean;
       date?: string;
+      image_url?: string;
     }
   ) =>
     requestJson<{ entry: MarketPriceEntry; rev: number }>(

@@ -45,6 +45,7 @@ interface BarcodeComparisonSheetProps {
       preferred_shop?: string;
       vendor_listing_id?: string;
       specs_note?: string;
+      image_url?: string;
     }
   ) => void;
   onMessageUser?: (targetUid: string, targetUsername: string, topic?: string) => void;
@@ -103,6 +104,8 @@ export const BarcodeComparisonSheet: React.FC<BarcodeComparisonSheetProps> = ({
           crowdOffers[0]?.entry.price ||
           0;
     const specsNote = listingOverride?.specs || canonicalHeader.specs;
+    const primaryThumb = storeOffers.find((o) => Boolean(o.listing.image_url))?.listing.image_url;
+    const itemImageUrl = listingOverride?.image_url || primaryThumb;
     onAddToTrip(effectiveTripId, {
       product: canonicalHeader.title,
       brand: canonicalHeader.brand || undefined,
@@ -112,6 +115,7 @@ export const BarcodeComparisonSheet: React.FC<BarcodeComparisonSheetProps> = ({
       ...(listingOverride?.shop_name ? { preferred_shop: listingOverride.shop_name } : {}),
       ...(listingOverride?.id ? { vendor_listing_id: listingOverride.id } : {}),
       ...(specsNote ? { specs_note: specsNote } : {}),
+      ...(itemImageUrl ? { image_url: itemImageUrl } : {}),
     });
     setAddedFeedback(
       listingOverride?.shop_name
@@ -121,7 +125,12 @@ export const BarcodeComparisonSheet: React.FC<BarcodeComparisonSheetProps> = ({
     setTimeout(() => setAddedFeedback(null), 2600);
   };
 
-  const primaryListingImageUrl = storeOffers.find((o) => Boolean(o.listing.image_url))?.listing.image_url;
+  const primaryListingImageUrl =
+    storeOffers.find((o) => Boolean(o.listing.image_url))?.listing.image_url ||
+    crowdOffers.find((o) => Boolean(o.entry.image_url))?.entry.image_url ||
+    householdProducts.find(
+      (p) => p.name.trim().toLowerCase() === canonicalHeader.title.trim().toLowerCase() && p.image_url
+    )?.image_url;
 
   return (
     <div

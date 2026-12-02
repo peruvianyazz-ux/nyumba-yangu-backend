@@ -33,7 +33,7 @@ import type {
 } from '../shared/types.ts';
 import { EventsSection } from './EventsSection.tsx';
 import { ProductSearchPicker } from './ProductSearchPicker.tsx';
-import { ProductThumbnail } from './ProductThumbnail.tsx';
+import { ProductThumbnail, resolveProductThumbnailUrl } from './ProductThumbnail.tsx';
 import {
   CONSUMER_GALLERY_BANNERS,
   SHOWCASE_CATEGORY_TILES,
@@ -53,7 +53,7 @@ interface CalendarViewProps {
   userAdmin?: boolean;
   onEventsUpdated?: (next: LocalEvent[]) => void;
   onUpdateData: (updater: (prev: HouseholdData) => HouseholdData) => void;
-  onQuickAddShopping: (productName: string, brand?: string) => void;
+  onQuickAddShopping: (productName: string, brand?: string, imageUrl?: string) => void;
   onShareMarketPrice: (payload: {
     product: string;
     brand?: string;
@@ -64,6 +64,7 @@ interface CalendarViewProps {
     anonymous: boolean;
     date?: string;
     entry_type?: 'purchase' | 'subscription';
+    image_url?: string;
   }) => Promise<void>;
 }
 
@@ -118,6 +119,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     brand: string;
     category: string;
     cadence: string;
+    image_url: string;
     error: string;
   }>({
     open: false,
@@ -126,6 +128,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     brand: '',
     category: 'Pantry & Kitchen',
     cadence: 'Monthly',
+    image_url: '',
     error: '',
   });
 
@@ -133,6 +136,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     open: boolean;
     product: string;
     brand: string;
+    image_url: string;
     bought: string;
     qty: string;
     unit: string;
@@ -146,6 +150,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     open: false,
     product: '',
     brand: '',
+    image_url: '',
     bought: todayIsoDate(),
     qty: '1',
     unit: 'unit(s)',
@@ -432,11 +437,23 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     setShowNewCadenceInput(false);
   };
 
-  const openPurchaseModal = (prod?: string, brand?: string) => {
+  const openPurchaseModal = (prod?: string, brand?: string, imageUrl?: string) => {
+    const targetName = prod || activeProduct?.name || '';
+    const targetBrand = brand || activeProduct?.brand || '';
+    const resolvedThumb =
+      imageUrl ??
+      resolveProductThumbnailUrl({
+        product: targetName,
+        brand: targetBrand,
+        imageUrl: activeProduct?.name === targetName ? activeProduct?.image_url : undefined,
+        products: data.products,
+        purchases: data.purchases,
+      });
     setPurchaseModal({
       open: true,
-      product: prod || activeProduct?.name || '',
-      brand: brand || activeProduct?.brand || '',
+      product: targetName,
+      brand: targetBrand,
+      image_url: resolvedThumb || '',
       bought: selectedIso,
       qty: '1',
       unit: 'unit(s)',
@@ -501,10 +518,18 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
       return;
     }
     setPurchaseModal((s) => ({ ...s, saving: true, error: '' }));
+    const resolvedThumb = resolveProductThumbnailUrl({
+      product,
+      brand,
+      imageUrl: purchaseModal.image_url,
+      products: data.products,
+      purchases: data.purchases,
+    });
     const record: Purchase = {
       id: Math.random().toString(36).slice(2, 12),
       product,
       ...(brand ? { brand } : {}),
+      ...(resolvedThumb ? { image_url: resolvedThumb } : {}),
       bought: purchaseModal.bought || selectedIso,
       qty,
       unit: purchaseModal.unit,
@@ -526,6 +551,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
         anonymous: purchaseModal.shareChoice === 'anonymous',
         date: record.bought,
         entry_type: 'purchase',
+        ...(resolvedThumb ? { image_url: resolvedThumb } : {}),
       }).catch(() => undefined);
     }
     setPurchaseModal((s) => ({ ...s, open: false, saving: false }));
@@ -609,11 +635,16 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
       return;
     }
 
+    const existingProd = productModal.editingName
+      ? data.products.find((p) => p.name === productModal.editingName)
+      : undefined;
+    const preservedThumb = productModal.image_url || existingProd?.image_url || '';
     const updatedProd: Product = {
       name: cleanName,
       category: productModal.category,
       cadence: productModal.cadence,
       ...(cleanBrand ? { brand: cleanBrand } : {}),
+      ...(preservedThumb ? { image_url: preservedThumb } : {}),
     };
 
     onUpdateData((prev) => {
@@ -730,6 +761,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     brand: '',
                     category: allCategories.find((c) => c !== 'All') || 'Pantry & Kitchen',
                     cadence: allCadences[0] || 'Monthly',
+                    image_url: '',
                     error: '',
                   })
                 }
@@ -755,7 +787,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           onEventsUpdated={(next) => onEventsUpdated?.(next)}
         />
       ) : (
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start lg:items-stretch">
         {/* Product Catalog */}
         {showProductsSection && (
           <section
@@ -807,6 +839,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                           brand: '',
                           category: allCategories.find((c) => c !== 'All') || 'Pantry & Kitchen',
                           cadence: allCadences[0] || 'Monthly',
+                          image_url: '',
                           error: '',
                         })
                       }
@@ -847,6 +880,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     <ProductThumbnail
                       title={tile.sampleProduct}
                       department={tile.categoryFilter}
+                      imageUrl={resolveProductThumbnailUrl({
+                        product: tile.sampleProduct,
+                        products: data.products,
+                        purchases: data.purchases,
+                      })}
                       size="sm"
                     />
                     <div className="min-w-0">
@@ -926,13 +964,22 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               </div>
             )}
 
-            {activeProduct && activeStats && (
+            {activeProduct && activeStats && (() => {
+              const activeThumb = resolveProductThumbnailUrl({
+                product: activeProduct.name,
+                brand: activeProduct.brand,
+                imageUrl: activeProduct.image_url,
+                products: data.products,
+                purchases: data.purchases,
+              });
+              return (
               <div className="mt-3 p-3.5 rounded-xl bg-gradient-to-br from-[#F5F8FE] to-white border border-blue-200/80 shadow-xs">
                 <div className="flex items-start justify-between gap-2.5">
                   <div className="flex items-center gap-3 min-w-0">
                     <ProductThumbnail
                       title={activeProduct.name}
                       department={activeProduct.category}
+                      imageUrl={activeThumb}
                       size="card"
                     />
                     <div className="min-w-0">
@@ -954,6 +1001,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                           brand: activeProduct.brand || '',
                           category: activeProduct.category,
                           cadence: activeProduct.cadence,
+                          image_url: activeProduct.image_url || '',
                           error: '',
                         })
                       }
@@ -978,14 +1026,18 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   <div className="mt-3 flex flex-wrap gap-2">
                     <button
                       type="button"
-                      onClick={() => openPurchaseModal(activeProduct.name, activeProduct.brand)}
+                      onClick={() =>
+                        openPurchaseModal(activeProduct.name, activeProduct.brand, activeThumb)
+                      }
                       className="px-3 py-1.5 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0]"
                     >
                       Record Purchase ({formatDisplayDate(selectedIso)})
                     </button>
                     <button
                       type="button"
-                      onClick={() => onQuickAddShopping(activeProduct.name, activeProduct.brand)}
+                      onClick={() =>
+                        onQuickAddShopping(activeProduct.name, activeProduct.brand, activeThumb)
+                      }
                       className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50"
                     >
                       <ShoppingBag className="w-3.5 h-3.5" />
@@ -994,9 +1046,10 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   </div>
                 )}
               </div>
-            )}
+              );
+            })()}
 
-            <div className="mt-3 border-t border-slate-100 divide-y divide-slate-100 max-h-[430px] overflow-y-auto pr-1">
+            <div className="mt-3 border-t border-slate-100 divide-y divide-slate-100 flex-1 min-h-[260px] max-h-[540px] overflow-y-auto pr-1">
               {filteredProducts.length === 0 ? (
                 <p className="py-8 text-center text-sm text-slate-500">
                   No matching products found.
@@ -1004,6 +1057,13 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               ) : (
                 filteredProducts.map((p) => {
                   const isSelected = p.name === selectedProduct;
+                  const rowThumb = resolveProductThumbnailUrl({
+                    product: p.name,
+                    brand: p.brand,
+                    imageUrl: p.image_url,
+                    products: data.products,
+                    purchases: data.purchases,
+                  });
                   return (
                     <button
                       key={p.name}
@@ -1016,6 +1076,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       <ProductThumbnail
                         title={p.name}
                         department={p.category}
+                        imageUrl={rowThumb}
                         size="sm"
                       />
                       <div className="min-w-0 flex-1">
@@ -1037,15 +1098,9 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           </section>
         )}
 
-        {/* Calendar + Shopping Habits */}
-        {(showCalendarSection || showHabitsSection) && (
-          <div
-            className={`${
-              panelTab === 'habits' ? 'lg:col-span-12' : 'lg:col-span-7'
-            } space-y-6`}
-          >
-            {showCalendarSection && (
-              <section className="bento-glass p-4 sm:p-5">
+        {/* Calendar Card (Top Right alongside Product Catalog) */}
+        {showCalendarSection && (
+          <section className="lg:col-span-7 bento-glass p-4 sm:p-5 flex flex-col">
                 <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                   <div>
                     <h2 className="text-base font-bold text-slate-900">
@@ -1235,13 +1290,25 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     <div className="space-y-2 text-xs">
                       {selectedDayInfo.purchases.map((p) => {
                         const matchedCat = data.products.find((pr) => pr.name === p.product)?.category;
+                        const dayThumb = resolveProductThumbnailUrl({
+                          product: p.product,
+                          brand: p.brand,
+                          imageUrl: p.image_url,
+                          products: data.products,
+                          purchases: data.purchases,
+                        });
                         return (
                           <div
                             key={`b-${p.id}`}
                             className="flex items-center justify-between gap-2 py-1.5 px-3 rounded-xl bg-white/75 border border-white/80"
                           >
                             <div className="flex items-center gap-2 min-w-0">
-                              <ProductThumbnail title={p.product} department={matchedCat} size="sm" />
+                              <ProductThumbnail
+                                title={p.product}
+                                department={matchedCat}
+                                imageUrl={dayThumb}
+                                size="sm"
+                              />
                               <span className="font-medium text-slate-800 truncate">
                                 Bought: {p.product}
                                 {p.brand ? ` (${p.brand})` : ''}
@@ -1269,13 +1336,25 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       ))}
                       {selectedDayInfo.depletions.map((p) => {
                         const matchedCat = data.products.find((pr) => pr.name === p.product)?.category;
+                        const depleteThumb = resolveProductThumbnailUrl({
+                          product: p.product,
+                          brand: p.brand,
+                          imageUrl: p.image_url,
+                          products: data.products,
+                          purchases: data.purchases,
+                        });
                         return (
                           <div
                             key={`d-${p.id}`}
                             className="flex items-center justify-between gap-2 py-1.5 px-3 rounded-xl bg-red-50/75 text-[#D92B2B]"
                           >
                             <div className="flex items-center gap-2 min-w-0">
-                              <ProductThumbnail title={p.product} department={matchedCat} size="sm" />
+                              <ProductThumbnail
+                                title={p.product}
+                                department={matchedCat}
+                                imageUrl={depleteThumb}
+                                size="sm"
+                              />
                               <span className="font-medium truncate">
                                 Depleted: {p.product}
                                 {p.brand ? ` (${p.brand})` : ''}
@@ -1300,9 +1379,9 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               </section>
             )}
 
-            {/* Shopping Habits Tracker */}
-            {showHabitsSection && (
-              <section className="bento-glass p-4 sm:p-5">
+        {/* Shopping Habits Tracker — spans symmetrically below Product Catalog & Calendar on desktop */}
+        {showHabitsSection && (
+          <section className="lg:col-span-12 bento-glass p-4 sm:p-5">
                 <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
                   <div>
                     <h2 className="text-base font-bold text-slate-900">Shopping Habits</h2>
@@ -1361,7 +1440,13 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   )}
                 </div>
 
-                <div className="divide-y divide-slate-100">
+                <div
+                  className={
+                    filteredHabits.length === 0
+                      ? ''
+                      : 'grid grid-cols-1 md:grid-cols-2 gap-x-6 divide-y divide-slate-100 md:divide-y-0'
+                  }
+                >
                   {filteredHabits.length === 0 ? (
                     <p className="py-5 text-center text-xs text-slate-500">
                       No matching habits found.
@@ -1373,7 +1458,10 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       const pct = Math.min(100, Math.round((daysTicked.length / daysInMonth) * 100));
 
                       return (
-                        <div key={habit} className="py-2.5 flex items-center justify-between gap-3">
+                        <div
+                          key={habit}
+                          className="py-2.5 flex items-center justify-between gap-3 md:border-b md:border-slate-100"
+                        >
                           <button
                             type="button"
                             disabled={readOnly}
@@ -1442,8 +1530,6 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 )}
               </section>
             )}
-          </div>
-        )}
       </div>
       )}
 
@@ -1642,6 +1728,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       ...s,
                       product: name,
                       brand: match ? match.brand || s.brand : s.brand,
+                      image_url: match ? match.image_url || s.image_url : s.image_url,
                     }))
                   }
                 />

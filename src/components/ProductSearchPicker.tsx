@@ -200,7 +200,12 @@ export const ProductSearchPicker: React.FC<ProductSearchPickerProps> = ({
                   }`}
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <ProductThumbnail title={prod.name} department={prod.category} size="sm" />
+                    <ProductThumbnail
+                      title={prod.name}
+                      department={prod.category}
+                      imageUrl={prod.image_url}
+                      size="sm"
+                    />
                     <div className="min-w-0">
                       <p className="text-sm font-medium text-slate-900 truncate">
                         {prod.name}

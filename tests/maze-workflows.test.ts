@@ -21,8 +21,11 @@ import { searchKenyaCatalog500k } from '../src/shared/kenyaCatalog500k.ts';
 import {
   findNearestKenyanLocation,
   locationMatchScore,
+  searchKenyaTowns,
 } from '../src/shared/kenyaLocations.ts';
 import { CURATED_KENYA_ROUTES } from '../src/shared/kenyaTransportRoutes.ts';
+import { buildPersonalPitchData } from '../src/shared/pitchSeedData.ts';
+import { normalizeMarketEntry } from '../src/shared/syncCore.ts';
 import {
   ANNOUNCEMENTS_THREAD_ID,
   type ShoppingItem,
@@ -503,4 +506,80 @@ test('Trip budget includes fare accurately and trip completion auto-logs checked
   );
   assert.equal(completion.itemsSubtotalKes, 1150);
 });
+
+test('Expanded Kenyan town search supports 100-town cap and new Kenyan estates & centers', () => {
+  const allSample = searchKenyaTowns('');
+  assert.ok(allSample.length > 25, `Expected >25 towns, got ${allSample.length}`);
+  assert.ok(searchKenyaTowns('Ruaka').some((t) => t.town === 'Ruaka' && t.county === 'Kiambu'));
+  assert.ok(searchKenyaTowns('Juja').some((t) => t.town === 'Juja' && t.county === 'Kiambu'));
+  assert.ok(searchKenyaTowns('Diani').some((t) => t.town === 'Diani' && t.county === 'Kwale'));
+  assert.ok(searchKenyaTowns('Lavington').some((t) => t.town === 'Lavington' && t.county === 'Nairobi'));
+
+  const ruakaGeo = findNearestKenyanLocation(-1.204, 36.779);
+  assert.equal(ruakaGeo.county, 'Kiambu');
+  assert.equal(ruakaGeo.town, 'Ruaka');
+});
+
+test('Initial consumer purchases never appear depleted by default', () => {
+  const seed = buildPersonalPitchData('wanjiku');
+  assert.ok(seed.purchases.length > 0);
+  assert.equal(
+    seed.purchases.some((p) => Boolean(p.depleted)),
+    false
+  );
+});
+
+test('Product thumbnails propagate through trip completion and market price entries', () => {
+  const thumbUrl = '/r2/uploads/vendor-rice-thumb.webp';
+  const trip: ShoppingTrip = {
+    id: 'trip_thumb_1',
+    title: 'Thumbnail Trip',
+    date: '2026-12-02',
+    notes: '',
+    done: false,
+    by: 'wanjiku',
+  };
+  const item: ShoppingItem = {
+    id: 'item_thumb_1',
+    product: 'Mwea Pishori Rice 2kg',
+    qty: 1,
+    unit: '2kg',
+    est_price: 420,
+    trip_id: 'trip_thumb_1',
+    picked: false,
+    by: 'wanjiku',
+    preferred_shop: 'Naivas Westlands',
+    image_url: thumbUrl,
+  };
+  const completion = buildPurchasesFromTripCompletion({
+    trip,
+    entries: [{ item, bought: true, qty: 1, unitPrice: 420, store: 'Naivas Westlands' }],
+    allShoppingItems: [item],
+    boughtDate: '2026-12-02',
+    fallbackStore: 'Naivas Westlands',
+    username: 'wanjiku',
+    includeFareEntry: false,
+    fareAmountKes: 0,
+    idFactory: () => 'pur_thumb_1',
+  });
+  assert.equal(completion.loggedPurchases[0].image_url, thumbUrl);
+
+  const marketEntry = normalizeMarketEntry(
+    {
+      product: 'Mwea Pishori Rice 2kg',
+      brand: 'Pearl',
+      store: 'Naivas Westlands',
+      qty: 1,
+      unit: '2kg',
+      price: 420,
+      image_url: thumbUrl,
+    },
+    'wanjiku',
+    'mp_thumb_1',
+    '2026-12-02',
+    'usr_wanjiku'
+  );
+  assert.equal(marketEntry.image_url, thumbUrl);
+});
+
 

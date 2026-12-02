@@ -25,7 +25,7 @@ import { SUBSCRIPTION_FREQUENCIES, UNITS } from '../shared/syncCore.ts';
 import type { HouseholdData, Purchase, SubscriptionRecord } from '../shared/types.ts';
 import { CONSUMER_GALLERY_BANNERS } from '../lib/visualAssets.ts';
 import { ProductSearchPicker } from './ProductSearchPicker.tsx';
-import { ProductThumbnail } from './ProductThumbnail.tsx';
+import { ProductThumbnail, resolveProductThumbnailUrl } from './ProductThumbnail.tsx';
 
 export interface PurchasePrefill {
   product: string;
@@ -52,6 +52,7 @@ interface PurchasesViewProps {
     anonymous: boolean;
     date?: string;
     entry_type?: 'purchase' | 'subscription';
+    image_url?: string;
   }) => Promise<void>;
 }
 
@@ -76,6 +77,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
     editingId: string | null;
     product: string;
     brand: string;
+    image_url: string;
     bought: string;
     qty: string;
     unit: string;
@@ -91,6 +93,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
     editingId: null,
     product: '',
     brand: '',
+    image_url: '',
     bought: todayIsoDate(),
     qty: '1',
     unit: 'unit(s)',
@@ -135,6 +138,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
     open: boolean;
     product: string;
     brand?: string;
+    image_url?: string;
     qty: number;
     unit: string;
     store: string;
@@ -153,6 +157,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
         editingId: null,
         product: prefill.product || data.products[0]?.name || '',
         brand: prefill.brand || catProd?.brand || '',
+        image_url: catProd?.image_url || '',
         bought: prefill.date || todayIsoDate(),
         qty: '1',
         unit: 'unit(s)',
@@ -228,6 +233,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
       editingId: null,
       product: '',
       brand: '',
+      image_url: '',
       bought: todayIsoDate(),
       qty: '1',
       unit: 'unit(s)',
@@ -266,6 +272,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
       editingId: p.id,
       product: p.product,
       brand: p.brand || '',
+      image_url: p.image_url || '',
       bought: p.bought || todayIsoDate(),
       qty: String(p.qty ?? 1),
       unit: p.unit || 'unit(s)',
@@ -324,10 +331,19 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
 
     setModal((s) => ({ ...s, saving: true, error: '' }));
 
+    const resolvedThumb = resolveProductThumbnailUrl({
+      product,
+      brand,
+      imageUrl: modal.image_url,
+      products: data.products,
+      purchases: data.purchases,
+    });
+
     const record: Purchase = {
       id: modal.editingId || Math.random().toString(36).slice(2, 12),
       product,
       ...(brand ? { brand } : {}),
+      ...(resolvedThumb ? { image_url: resolvedThumb } : {}),
       bought: modal.bought,
       qty,
       unit: modal.unit,
@@ -356,6 +372,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
         anonymous: modal.shareChoice === 'anonymous',
         date: modal.bought || todayIsoDate(),
         entry_type: 'purchase',
+        ...(resolvedThumb ? { image_url: resolvedThumb } : {}),
       }).catch(() => undefined);
     }
 
@@ -723,6 +740,13 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
             const life = lifespanDays(data.products, p);
             const canDeplete = tracksDepletion(data.products, p.product);
             const matchedCat = data.products.find((pr) => pr.name === p.product)?.category;
+            const rowThumb = resolveProductThumbnailUrl({
+              product: p.product,
+              brand: p.brand,
+              imageUrl: p.image_url,
+              products: data.products,
+              purchases: data.purchases,
+            });
 
             return (
               <div
@@ -733,6 +757,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                   <ProductThumbnail
                     title={p.product}
                     department={matchedCat}
+                    imageUrl={rowThumb}
                     size="sm"
                     className="mt-0.5"
                   />
@@ -781,6 +806,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                               open: true,
                               product: p.product,
                               brand: p.brand,
+                              image_url: rowThumb || undefined,
                               qty: p.qty,
                               unit: p.unit || 'unit(s)',
                               store: p.store,
@@ -801,11 +827,11 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                         <button
                           type="button"
                           onClick={() => markDepletedToday(p)}
-                          title="Mark depleted today"
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-red-200 bg-red-50 text-xs font-medium text-[#D92B2B] hover:bg-red-100 min-h-[36px]"
+                          title="Mark depleted when this item runs out"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-medium text-slate-600 hover:border-red-200 hover:bg-red-50 hover:text-[#D92B2B] transition-colors min-h-[36px]"
                         >
                           <CheckCircle2 className="w-3.5 h-3.5" />
-                          Depleted
+                          Mark Depleted
                         </button>
                       )}
                       <button
@@ -872,6 +898,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                       ...s,
                       product: name,
                       brand: match ? match.brand || s.brand : s.brand,
+                      image_url: match ? match.image_url || s.image_url : s.image_url,
                       depleted: tracksDepletion(data.products, name) ? s.depleted : '',
                     }))
                   }
@@ -1276,6 +1303,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                     anonymous: quickShareModal.anonymous,
                     date: quickShareModal.date,
                     entry_type: quickShareModal.entryType,
+                    ...(quickShareModal.image_url ? { image_url: quickShareModal.image_url } : {}),
                   }).catch(() => undefined);
                   setQuickShareModal(null);
                 }}

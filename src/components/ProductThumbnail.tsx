@@ -799,11 +799,64 @@ export function isCustomVendorUploadUrl(url?: string | null): boolean {
   if (!url || typeof url !== 'string') return false;
   const trimmed = url.trim();
   if (!trimmed) return false;
-  if (/^data:image\//i.test(trimmed)) return true;
-  if (/^\/r2\/custom-/i.test(trimmed) || /^https?:\/\/[^/]+\/r2\/custom-/i.test(trimmed)) {
+  if (/^data:image\/(webp|jpeg|jpg|png|gif);base64,/i.test(trimmed)) return true;
+  if (/^\/(r2|assets)\//i.test(trimmed)) return true;
+  if (/^https?:\/\/\S+$/i.test(trimmed) && !/\.svg(\?|$)/i.test(trimmed)) {
     return true;
   }
   return false;
+}
+
+export function resolveProductThumbnailUrl(opts: {
+  product?: string | null;
+  brand?: string | null;
+  imageUrl?: string | null;
+  vendorListingId?: string | null;
+  products?: Array<{ name: string; brand?: string; image_url?: string }>;
+  purchases?: Array<{ product: string; brand?: string; image_url?: string }>;
+  vendorListings?: Array<{ id?: string; product: string; brand?: string; image_url?: string }>;
+  marketPrices?: Array<{ product: string; brand?: string; image_url?: string }>;
+}): string | undefined {
+  if (isCustomVendorUploadUrl(opts.imageUrl)) {
+    return opts.imageUrl!.trim();
+  }
+  if (opts.vendorListingId && opts.vendorListings?.length) {
+    const byId = opts.vendorListings.find(
+      (v) => v.id === opts.vendorListingId && isCustomVendorUploadUrl(v.image_url)
+    );
+    if (byId?.image_url) return byId.image_url.trim();
+  }
+  const normProd = String(opts.product || '').trim().toLowerCase();
+  if (!normProd) return undefined;
+  const normBrand = String(opts.brand || '').trim().toLowerCase();
+
+  const findInList = (
+    list?: Array<{ name?: string; product?: string; brand?: string; image_url?: string }>
+  ): string | undefined => {
+    if (!list || list.length === 0) return undefined;
+    if (normBrand) {
+      const exact = list.find(
+        (item) =>
+          (item.name || item.product || '').trim().toLowerCase() === normProd &&
+          (item.brand || '').trim().toLowerCase() === normBrand &&
+          isCustomVendorUploadUrl(item.image_url)
+      );
+      if (exact?.image_url) return exact.image_url.trim();
+    }
+    const byName = list.find(
+      (item) =>
+        (item.name || item.product || '').trim().toLowerCase() === normProd &&
+        isCustomVendorUploadUrl(item.image_url)
+    );
+    return byName?.image_url?.trim();
+  };
+
+  return (
+    findInList(opts.vendorListings) ||
+    findInList(opts.products) ||
+    findInList(opts.marketPrices) ||
+    findInList(opts.purchases)
+  );
 }
 
 export const ProductThumbnail: React.FC<ProductThumbnailProps> = ({

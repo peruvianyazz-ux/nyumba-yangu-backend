@@ -13,10 +13,14 @@ export function sanitizeProductPhotoDataUrl(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined;
   const trimmed = raw.trim();
   if (!trimmed) return undefined;
-  if (/^\/r2\/custom-/i.test(trimmed) || /^https?:\/\/[^/]+\/r2\/custom-/i.test(trimmed)) {
+  if (/^\/(r2|assets)\//i.test(trimmed)) {
     return trimmed.slice(0, 512);
   }
-  if (!/^data:image\/(webp|jpeg|jpg|png);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+  if (/^https?:\/\/\S+$/i.test(trimmed)) {
+    if (/\.svg(\?|$)/i.test(trimmed)) return undefined;
+    return trimmed.slice(0, 512);
+  }
+  if (!/^data:image\/(webp|jpeg|jpg|png|gif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
     return undefined;
   }
   if (trimmed.length > MAX_PRODUCT_PHOTO_DATA_URL_CHARS) {

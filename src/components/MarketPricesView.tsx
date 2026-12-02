@@ -41,7 +41,7 @@ import {
 } from '../shared/kenyaCatalog500k.ts';
 import {
   KENYA_COUNTIES,
-  findNearestKenyanLocation,
+  detectBrowserKenyanLocation,
   locationMatchScore,
   townsForCounty,
   type ConsumerLocationPreference,
@@ -73,7 +73,7 @@ import { BarcodeScannerModal } from './BarcodeScannerModal.tsx';
 import { CategoryPickerButton } from './CategoryPickerButton.tsx';
 import { EventsSection } from './EventsSection.tsx';
 import { ProductSearchPicker } from './ProductSearchPicker.tsx';
-import { ProductThumbnail } from './ProductThumbnail.tsx';
+import { ProductThumbnail, resolveProductThumbnailUrl } from './ProductThumbnail.tsx';
 import { SponsoredAdBanner } from './SponsoredAdBanner.tsx';
 import { StoreAvatar } from './StoreIconPicker.tsx';
 import { CONSUMER_GALLERY_BANNERS } from '../lib/visualAssets.ts';
@@ -110,6 +110,7 @@ interface MarketPricesViewProps {
       specs_note?: string;
       destination_county?: string;
       destination_town?: string;
+      image_url?: string;
     }
   ) => void;
   onSharePrice: (payload: {
@@ -122,6 +123,7 @@ interface MarketPricesViewProps {
     anonymous: boolean;
     date?: string;
     entry_type?: 'purchase' | 'subscription';
+    image_url?: string;
   }) => Promise<void>;
   onUpdatePrice?: (payload: {
     id: string;
@@ -133,10 +135,16 @@ interface MarketPricesViewProps {
     price: number;
     anonymous: boolean;
     date?: string;
+    image_url?: string;
   }) => Promise<void>;
   onDeletePrice: (id: string, reason?: string) => Promise<void>;
   onReportPrice?: (id: string, reason: string) => Promise<void>;
-  onMessageUser?: (targetUid: string, targetUsername: string, topic?: string) => void;
+  onMessageUser?: (
+    targetUid: string,
+    targetUsername: string,
+    topic?: string,
+    meta?: { shop_name?: string; icon?: string; role?: 'consumer' | 'vendor' | 'admin' }
+  ) => void;
   onSaveAd: (ad: Record<string, unknown>) => Promise<void>;
   onToggleAd: (id: string) => Promise<void>;
   onModerateAd?: (id: string, status: SponsoredAdStatus) => Promise<void>;
@@ -184,7 +192,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
   onModerateAd,
   onDeleteAd,
 }) => {
-  const [subTab, setSubTab] = useState<MarketSubTab>('market');
+  const [subTab, setSubTab] = useState<MarketSubTab>('vendors');
   const [search, setSearch] = useState('');
   const [department, setDepartment] = useState<MarketplaceDepartment>('All');
   const [crowdOnly, setCrowdOnly] = useState(false);
@@ -250,37 +258,34 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
     }
   }, [consumerLocation]);
 
-  const handleUseGpsLocation = () => {
+  const handleUseGpsLocation = async () => {
     setGpsError('');
-    if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      setGpsError('Device location is not supported in this browser. Select County & Town manually.');
-      setManualLocOpen(true);
-      return;
-    }
     setGpsLoading(true);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const nearest = findNearestKenyanLocation(pos.coords.latitude, pos.coords.longitude);
-        const pref: ConsumerLocationPreference = {
-          county: nearest.county,
-          town: nearest.town,
-          source: 'gps',
-          updatedAt: new Date().toISOString(),
-          lat: pos.coords.latitude,
-          lng: pos.coords.longitude,
-        };
-        onChangeConsumerLocation?.(pref);
-        setLocScope('near_me');
-        setManualLocOpen(false);
-        setGpsLoading(false);
-      },
-      () => {
-        setGpsLoading(false);
-        setGpsError('Location permission denied or unavailable. Choose your County & Town manually.');
-        setManualLocOpen(true);
-      },
-      { enableHighAccuracy: false, timeout: 8000, maximumAge: 300_000 }
-    );
+    try {
+      const detected = await detectBrowserKenyanLocation();
+      const pref: ConsumerLocationPreference = {
+        county: detected.county,
+        town: detected.town,
+        source: 'gps',
+        updatedAt: new Date().toISOString(),
+        lat: detected.lat,
+        lng: detected.lng,
+      };
+      onChangeConsumerLocation?.(pref);
+      setRouteOriginCounty(detected.county);
+      setRouteOriginTown(detected.town);
+      setLocScope('near_me');
+      setManualLocOpen(false);
+    } catch (err) {
+      setGpsError(
+        err instanceof Error
+          ? err.message
+          : 'Location permission denied or unavailable. Choose your County & Town manually.'
+      );
+      setManualLocOpen(true);
+    } finally {
+      setGpsLoading(false);
+    }
   };
 
   const handleSaveManualLocation = () => {
@@ -309,6 +314,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
       specs_note?: string;
       destination_county?: string;
       destination_town?: string;
+      image_url?: string;
     }
   ) => {
     if (!onAddToTrip) return;
@@ -372,6 +378,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
           store: '',
           price: i.est_price || 0,
           date: todayIsoDate(),
+          image_url: i.image_url || '',
         })),
     [plannerItems]
   );
@@ -388,6 +395,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
         store: p.store || '',
         price: p.unit_price || 0,
         date: p.bought || todayIsoDate(),
+        image_url: p.image_url || '',
       })),
     [purchases]
   );
@@ -412,6 +420,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
     price: '',
     anonymous: false,
     date: todayIsoDate(),
+    image_url: '',
     error: '',
     saving: false,
     success: '',
@@ -429,6 +438,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
     price: string;
     anonymous: boolean;
     date: string;
+    image_url: string;
     saving: boolean;
     error: string;
   } | null>(null);
@@ -539,6 +549,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
     ref_price: number | null;
     store_hint: string;
     is_new?: boolean;
+    image_url?: string;
   };
 
   const departmentCounts = useMemo(() => {
@@ -578,6 +589,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
           ref_price: null,
           store_hint: p.category || 'Kenyan Retail',
           is_new: false,
+          ...(p.image_url ? { image_url: p.image_url } : {}),
         });
         if (list.length >= 8) break;
       }
@@ -739,6 +751,15 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
     try {
       for (const item of chosen) {
         const storeVal = (candidateStores[item.key] ?? item.store).trim();
+        const thumb = resolveProductThumbnailUrl({
+          product: item.product,
+          brand: item.brand,
+          imageUrl: item.image_url,
+          vendorListings,
+          products,
+          marketPrices: prices,
+          purchases,
+        });
         await onSharePrice({
           product: item.product,
           brand: item.brand,
@@ -749,6 +770,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
           anonymous: bulkShareAnonymous,
           date: item.date,
           entry_type: 'purchase',
+          ...(thumb ? { image_url: thumb } : {}),
         });
         okCount += 1;
       }
@@ -787,6 +809,15 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
       return;
     }
 
+    const thumb = resolveProductThumbnailUrl({
+      product,
+      brand,
+      imageUrl: shareForm.image_url,
+      vendorListings,
+      products,
+      marketPrices: prices,
+      purchases,
+    });
     setShareForm((s) => ({ ...s, saving: true, error: '', success: '' }));
     try {
       await onSharePrice({
@@ -798,6 +829,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
         price,
         anonymous: shareForm.anonymous,
         date: shareForm.date || todayIsoDate(),
+        ...(thumb ? { image_url: thumb } : {}),
       });
       setShareForm({
         product: '',
@@ -808,6 +840,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
         price: '',
         anonymous: false,
         date: todayIsoDate(),
+        image_url: '',
         error: '',
         saving: false,
         success: 'Price shared to Community Marketplace!',
@@ -862,6 +895,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
         price,
         anonymous: editPriceEntry.anonymous,
         date: editPriceEntry.date || todayIsoDate(),
+        ...(editPriceEntry.image_url ? { image_url: editPriceEntry.image_url } : {}),
       });
       setEditPriceEntry(null);
     } catch (err) {
@@ -1082,9 +1116,9 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
             <div className="flex flex-wrap items-center gap-2">
               {(
                 [
+                  { id: 'vendors' as const, label: 'Vendor Prices' },
                   { id: 'market' as const, label: 'Market Prices' },
                   { id: 'share' as const, label: 'Share Prices' },
-                  { id: 'vendors' as const, label: 'Vendor Prices' },
                 ] as const
               ).map((btn) => {
                 const active = subTab === btn.id;
@@ -1419,11 +1453,22 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                       <Bus className="w-4 h-4 text-[#1F5FCF]" />
                       Kenyan Route &amp; Fare Estimator (Check Cash Needed Before Travel)
                     </h3>
-                    <span className="text-[11px] font-semibold text-sky-800 tabular-nums">
-                      ~{routeFareEstimate.distanceKm} km · Typical One-Way:{' '}
-                      <strong className="text-[#1F5FCF]">{formatKes(routeFareEstimate.oneWayFareKes)}</strong>{' '}
-                      (Range {formatKes(routeFareEstimate.fareMinKes)}–{formatKes(routeFareEstimate.fareMaxKes)})
-                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleUseGpsLocation}
+                        disabled={gpsLoading}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white border border-sky-200 text-[11px] font-semibold text-[#1F5FCF] hover:bg-sky-50 disabled:opacity-60"
+                      >
+                        <Navigation className="w-3 h-3" />
+                        {gpsLoading ? 'Locating...' : 'Use GPS'}
+                      </button>
+                      <span className="text-[11px] font-semibold text-sky-800 tabular-nums">
+                        ~{routeFareEstimate.distanceKm} km · Typical One-Way:{' '}
+                        <strong className="text-[#1F5FCF]">{formatKes(routeFareEstimate.oneWayFareKes)}</strong>{' '}
+                        (Range {formatKes(routeFareEstimate.fareMinKes)}–{formatKes(routeFareEstimate.fareMaxKes)})
+                      </span>
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
@@ -1568,6 +1613,16 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                           const departureTime = String(op.custom_fields?.departure_time || '').trim();
                           const stage = String(op.custom_fields?.boarding_stage || '').trim();
                           const seatsLeft = Math.max(0, Number(op.units_remaining || 0));
+                          const opThumb = resolveProductThumbnailUrl({
+                            product: op.product,
+                            brand: op.brand,
+                            imageUrl: op.image_url,
+                            vendorListingId: op.id,
+                            vendorListings,
+                            products,
+                            marketPrices: prices,
+                            purchases,
+                          });
                           return (
                             <div
                               key={op.id}
@@ -1575,13 +1630,21 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                             >
                               <div className="space-y-1">
                                 <div className="flex items-start justify-between gap-2">
-                                  <div className="min-w-0">
-                                    <p className="text-xs font-extrabold text-slate-900 truncate">
-                                      {saccoName}
-                                    </p>
-                                    <p className="text-[11px] font-semibold text-sky-800 truncate">
-                                      {routeCorridor}
-                                    </p>
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <ProductThumbnail
+                                      title={saccoName}
+                                      department="Travelling & Transport"
+                                      imageUrl={opThumb}
+                                      size="sm"
+                                    />
+                                    <div className="min-w-0">
+                                      <p className="text-xs font-extrabold text-slate-900 truncate">
+                                        {saccoName}
+                                      </p>
+                                      <p className="text-[11px] font-semibold text-sky-800 truncate">
+                                        {routeCorridor}
+                                      </p>
+                                    </div>
                                   </div>
                                   <span className="font-mono text-xs font-extrabold text-[#0284C7] tabular-nums shrink-0">
                                     {formatKes(op.price)}
@@ -1625,6 +1688,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                         vendor_listing_id: op.id,
                                         destination_county: op.county,
                                         destination_town: op.town,
+                                        ...(opThumb ? { image_url: opThumb } : {}),
                                         ...(estDuration ? { specs_note: `Est. ${estDuration}` } : {}),
                                       })
                                     }
@@ -1645,14 +1709,19 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                 ) : (
                                   <span />
                                 )}
-                                {op.allow_message && onMessageUser && (
+                                {op.allow_message !== false && op.vendor_uid !== userUid && onMessageUser && (
                                   <button
                                     type="button"
                                     onClick={() =>
                                       onMessageUser(
                                         op.vendor_uid,
                                         op.vendor_username,
-                                        `Route inquiry (${saccoName}): ${routeCorridor}`
+                                        `Route inquiry (${saccoName}): ${routeCorridor}`,
+                                        {
+                                          shop_name: op.shop_name,
+                                          icon: op.vendor_icon,
+                                          role: 'vendor',
+                                        }
                                       )
                                     }
                                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#2EAB48] text-white text-[11px] font-semibold hover:bg-[#248F3B]"
@@ -1686,6 +1755,15 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                       const visual = getProductVisual(entry.product, matchedCat);
                       const canManageEntry = Boolean(entry.is_mine || isAdmin);
                       const isEditingThis = editPriceEntry?.id === entry.id;
+                      const entryThumb = resolveProductThumbnailUrl({
+                        product: entry.product,
+                        brand: entry.brand,
+                        imageUrl: entry.image_url,
+                        vendorListings,
+                        products,
+                        marketPrices: prices,
+                        purchases,
+                      });
                       return (
                         <div
                           key={entry.id}
@@ -1702,6 +1780,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                               <ProductThumbnail
                                 title={entry.product}
                                 department={matchedCat}
+                                imageUrl={entryThumb}
                                 size="md"
                               />
                               <div className="min-w-0 flex-1">
@@ -1755,6 +1834,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                         est_price: entry.price,
                                         qty: Math.max(1, Number(entry.qty) || 1),
                                         preferred_shop: entry.store,
+                                        ...(entryThumb ? { image_url: entryThumb } : {}),
                                       })
                                     }
                                     title="Add to Shopping Trip in Planner"
@@ -1776,8 +1856,9 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
 
                                 {!entry.anonymous &&
                                   !entry.is_mine &&
-                                  entry.allow_message &&
+                                  entry.allow_message !== false &&
                                   entry.owner_uid &&
+                                  entry.owner_uid !== userUid &&
                                   onMessageUser && (
                                     <button
                                       type="button"
@@ -1785,7 +1866,8 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                         onMessageUser(
                                           entry.owner_uid!,
                                           entry.display_name,
-                                          `Market inquiry: ${entry.product} at ${entry.store}`
+                                          `Market inquiry: ${entry.product} at ${entry.store}`,
+                                          { role: 'consumer' }
                                         )
                                       }
                                       className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-blue-200 bg-blue-50/90 text-xs font-semibold text-[#1F5FCF] hover:bg-blue-100 min-h-[34px]"
@@ -1812,6 +1894,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                               price: String(entry.price),
                                               anonymous: Boolean(entry.anonymous),
                                               date: entry.date || todayIsoDate(),
+                                              image_url: entry.image_url || '',
                                               saving: false,
                                               error: '',
                                             }
@@ -2040,6 +2123,15 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                     <div className="maze-bento-grid">
                       {paginatedCatalogRows.map((item) => {
                         const visual = getProductVisual(item.name, item.department);
+                        const itemThumb = resolveProductThumbnailUrl({
+                          product: item.name,
+                          brand: item.brand,
+                          imageUrl: item.image_url,
+                          vendorListings,
+                          products,
+                          marketPrices: prices,
+                          purchases,
+                        });
                         return (
                           <div
                             key={item.id}
@@ -2055,6 +2147,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                               <ProductThumbnail
                                 title={item.name}
                                 department={item.department}
+                                imageUrl={itemThumb}
                                 size="md"
                               />
                               <div className="min-w-0 flex-1">
@@ -2107,6 +2200,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                         unit: item.unit || 'unit(s)',
                                         est_price: item.ref_price ?? 0,
                                         qty: 1,
+                                        ...(itemThumb ? { image_url: itemThumb } : {}),
                                         ...(item.specs ? { specs_note: item.specs } : {}),
                                       })
                                     }
@@ -2149,6 +2243,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                       unit: item.unit || 'unit(s)',
                                       store: item.store_hint || '',
                                       price: item.ref_price !== null ? String(item.ref_price) : '',
+                                      image_url: itemThumb || '',
                                       error: '',
                                       success: '',
                                     }));
@@ -2260,6 +2355,15 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                   {shareCandidates.map((c) => {
                     const checked = selectedCandidateKeys.has(c.key);
                     const storeVal = candidateStores[c.key] ?? c.store;
+                    const candThumb = resolveProductThumbnailUrl({
+                      product: c.product,
+                      brand: c.brand,
+                      imageUrl: c.image_url,
+                      vendorListings,
+                      products,
+                      marketPrices: prices,
+                      purchases,
+                    });
                     return (
                       <div
                         key={c.key}
@@ -2276,6 +2380,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                             <ProductThumbnail
                               title={c.product}
                               department={productCatMap.get(c.product.toLowerCase())}
+                              imageUrl={candThumb}
                               size="sm"
                             />
                             <div className="min-w-0">
@@ -2377,6 +2482,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                       ...s,
                       product: name,
                       brand: match ? match.brand || s.brand : s.brand,
+                      image_url: match ? match.image_url || s.image_url : s.image_url,
                     }))
                   }
                 />
@@ -2528,6 +2634,16 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                 {filteredVendors.map((v) => {
                   const vertical = getBusinessVertical(v.business_type || v.category);
                   const customBadges = formatCustomFieldBadges(v.custom_fields, vertical.id, 4);
+                  const vendorThumb = resolveProductThumbnailUrl({
+                    product: v.product,
+                    brand: v.brand,
+                    imageUrl: v.image_url,
+                    vendorListingId: v.id,
+                    vendorListings,
+                    products,
+                    marketPrices: prices,
+                    purchases,
+                  });
                   return (
                     <div
                       key={v.id}
@@ -2562,7 +2678,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                           <ProductThumbnail
                             title={v.product}
                             department={vertical.id}
-                            imageUrl={v.image_url}
+                            imageUrl={vendorThumb}
                             size="lg"
                           />
                           <div className="flex-1 min-w-0 flex items-start justify-between gap-2">
@@ -2653,6 +2769,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                   vendor_listing_id: v.id,
                                   destination_county: v.county,
                                   destination_town: v.town,
+                                  ...(vendorThumb ? { image_url: vendorThumb } : {}),
                                   ...(v.specs ? { specs_note: v.specs } : {}),
                                 })
                               }
@@ -2671,14 +2788,19 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                               )}
                             </button>
                           )}
-                          {v.allow_message && onMessageUser && (
+                          {(v.allow_message !== false) && v.vendor_uid !== userUid && onMessageUser && (
                             <button
                               type="button"
                               onClick={() =>
                                 onMessageUser(
                                   v.vendor_uid,
                                   v.vendor_username,
-                                  `Vendor inquiry (${v.shop_name}): ${v.product}`
+                                  `Vendor inquiry (${v.shop_name}): ${v.product}`,
+                                  {
+                                    shop_name: v.shop_name,
+                                    icon: v.vendor_icon,
+                                    role: 'vendor',
+                                  }
                                 )
                               }
                               className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#2EAB48] text-white text-xs font-semibold hover:bg-[#248F3B] shadow-xs"

@@ -1,4 +1,5 @@
 import { DEFAULT_PRODUCTS, defaultProductDicts } from './catalog.ts';
+import { sanitizeProductPhotoDataUrl } from '../lib/imageCompression.ts';
 import type {
   HouseholdData,
   MarketPriceEntry,
@@ -570,6 +571,7 @@ export function normalizeMarketEntry(
   const entryDate = String(payload.date || todayIso).trim().slice(0, 10) || todayIso;
   const entryType = payload.entry_type === 'subscription' ? 'subscription' : 'purchase';
 
+  const imageUrl = sanitizeProductPhotoDataUrl(payload.image_url);
   const entry: MarketPriceEntry = {
     id: entryId,
     product,
@@ -582,6 +584,7 @@ export function normalizeMarketEntry(
     date: entryDate,
     anonymous,
     entry_type: entryType,
+    ...(imageUrl ? { image_url: imageUrl } : {}),
   };
   if (ownerUid) {
     entry.owner_uid = ownerUid;

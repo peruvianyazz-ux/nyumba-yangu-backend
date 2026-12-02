@@ -2469,13 +2469,16 @@ export class HouseholdStore {
         target.msg_visible = payload.msg_visible;
         changed = true;
       }
-      if (payload.enable_vendor && target.role === 'consumer' && !target.admin) {
+      if ((payload.enable_vendor || nextProfile) && target.role === 'consumer' && !target.admin) {
         target.role = 'vendor';
         if (payload.msg_visible === undefined) target.msg_visible = true;
         changed = true;
       }
       if (nextProfile !== undefined) {
         target.vendor_profile = nextProfile;
+        if (payload.msg_visible === undefined && target.msg_visible !== false) {
+          target.msg_visible = true;
+        }
         changed = true;
       }
       return { changed, result: { ...target } };
@@ -2912,6 +2915,7 @@ export class HouseholdStore {
       owner_uid: !isAnon ? entry.owner_uid : undefined,
       allow_message: allowMsg,
       entry_type: entry.entry_type || 'purchase',
+      ...(entry.image_url ? { image_url: entry.image_url } : {}),
     };
   }
 
@@ -4061,7 +4065,7 @@ export class HouseholdStore {
                 town: profile!.town,
                 exact_location: profile!.exact_location,
                 contact_info: sku.contact_info || profile!.contact_info || undefined,
-                allow_message: Boolean(user.msg_visible),
+                allow_message: user.msg_visible !== false,
                 product: sku.name,
                 brand: sku.brand || undefined,
                 ...(sku.barcode ? { barcode: sku.barcode } : {}),
@@ -5653,8 +5657,9 @@ export class HouseholdStore {
       if (!other || other.pending) throw new ApiError(404, 'User not found');
 
       const canonicalId = makePeerThreadId(u1, u2);
-      // Require recipient to be searchable unless an existing thread already exists
-      if (!other.msg_visible) {
+      // Require recipient to be searchable or an active storefront vendor unless an existing thread already exists
+      const isVendorRecipient = other.role === 'vendor' || Boolean(other.vendor_profile?.shop_name);
+      if (!other.msg_visible && !isVendorRecipient) {
         const existingRaw = await this.kv.get(this.threadKey(canonicalId));
         if (!existingRaw) {
           throw new ApiError(403, 'This user is not accepting direct message requests');

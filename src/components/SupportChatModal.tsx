@@ -212,14 +212,24 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
   const [searchingUsers, setSearchingUsers] = useState(false);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const wasOpenRef = useRef(false);
+  const lastDmKeyRef = useRef('');
 
   const theme = CHAT_THEMES[appMode];
   const combined = [...messages, ...queuedMessages];
 
-  // On modal open: if triggered with a specific topic/peer DM, jump straight to chat pane on mobile;
+  // On modal open or direct DM target change: if triggered with a specific topic/peer DM,
+  // jump straight to chat pane on mobile and prefill the product inquiry draft;
   // otherwise when multiple chats exist, start on the WhatsApp-style Chats list view on mobile.
   useEffect(() => {
-    if (open && !wasOpenRef.current) {
+    if (!open) {
+      wasOpenRef.current = false;
+      lastDmKeyRef.current = '';
+      return;
+    }
+    const dmKey = `${activeThreadId}::${initialTopic || ''}`;
+    const isFreshOpen = !wasOpenRef.current;
+    const isNewDmTarget = Boolean(initialTopic) && dmKey !== lastDmKeyRef.current;
+    if (isFreshOpen || isNewDmTarget) {
       if (initialTopic) {
         setDraft(initialTopic);
         setMobilePane('chat');
@@ -227,9 +237,10 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
         setMobilePane(threads.length > 1 ? 'list' : 'chat');
       }
       setInboxMode('threads');
+      lastDmKeyRef.current = dmKey;
     }
-    wasOpenRef.current = open;
-  }, [open, initialTopic, threads.length]);
+    wasOpenRef.current = true;
+  }, [open, initialTopic, activeThreadId, threads.length]);
 
   useEffect(() => {
     if (open && mobilePane === 'chat') {
@@ -726,7 +737,9 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                     ? isAdmin
                       ? 'Broadcast updates, promos, or system alerts below. Every consumer and business user on Maze receives them here.'
                       : 'Important updates, maintenance alerts, and official news from Maze Admin will appear right here.'
-                    : `Send a message to ${activeThreadSummary?.shop_name || activeThreadSummary?.username || 'Maze Support'} below, or tap Find User / Store to start chatting with multiple stores & members.`}
+                    : isPeerThread && !activeThreadSummary
+                      ? 'Send your message below to start the direct chat with this vendor or member.'
+                      : `Send a message to ${activeThreadSummary?.shop_name || activeThreadSummary?.username || 'Maze Support'} below, or tap Find User / Store to start chatting with multiple stores & members.`}
                 </p>
               </div>
             ) : (

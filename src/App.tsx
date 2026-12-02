@@ -77,6 +77,7 @@ import {
 import {
   ANNOUNCEMENTS_THREAD_ID,
   type ChatMessage,
+  type ChatThreadSummary,
   type HouseholdData,
   type LocalEvent,
   type Policies,
@@ -134,6 +135,7 @@ export default function App() {
   const [chatOpen, setChatOpen] = useState(false);
   const [activeThreadId, setActiveThreadId] = useState('');
   const [chatInitialTopic, setChatInitialTopic] = useState('');
+  const [pendingPeerThreads, setPendingPeerThreads] = useState<Record<string, ChatThreadSummary>>({});
   const [hasUnreadChat, setHasUnreadChat] = useState(false);
   const [accountModal, setAccountModal] = useState<{
     open: boolean;
@@ -541,6 +543,40 @@ export default function App() {
         await api.markChatRead(s.token, chosenTid).catch(() => null);
         const markRes = await api.getChatMark(s.token).catch(() => ({ mark: '' }));
 
+        if (chosenTid.startsWith('peer:') && !threads.some((t) => t.thread_id === chosenTid)) {
+          const peerRes = threadRes as {
+            username?: string;
+            shop_name?: string;
+            icon?: string;
+            role?: 'consumer' | 'vendor' | 'admin';
+          };
+          const otherUid =
+            chosenTid
+              .slice(5)
+              .split(':')
+              .find((id) => id && id !== s.uid) || '';
+          if (otherUid && (peerRes.username || peerRes.shop_name)) {
+            setPendingPeerThreads((cur) => ({
+              ...cur,
+              [chosenTid]: {
+                uid: otherUid,
+                thread_id: chosenTid,
+                username: peerRes.username || cur[chosenTid]?.username || 'member',
+                kind: 'peer',
+                unread: 0,
+                last: cur[chosenTid]?.last || null,
+                role: peerRes.role || cur[chosenTid]?.role || (peerRes.shop_name ? 'vendor' : 'consumer'),
+                ...(peerRes.shop_name || cur[chosenTid]?.shop_name
+                  ? { shop_name: peerRes.shop_name || cur[chosenTid]?.shop_name }
+                  : {}),
+                ...(peerRes.icon || cur[chosenTid]?.icon
+                  ? { icon: peerRes.icon || cur[chosenTid]?.icon }
+                  : {}),
+              },
+            }));
+          }
+        }
+
         updateCache((cur) => ({
           ...cur,
           chatThreads: threads,
@@ -715,6 +751,7 @@ export default function App() {
       anonymous: boolean;
       date?: string;
       entry_type?: 'purchase' | 'subscription';
+      image_url?: string;
     }) => {
       const s = sessionRef.current;
       if (!s) return;
@@ -751,6 +788,7 @@ export default function App() {
       price: number;
       anonymous: boolean;
       date?: string;
+      image_url?: string;
     }) => {
       const s = sessionRef.current;
       if (!s) return;
@@ -777,17 +815,50 @@ export default function App() {
   );
 
   const handleOpenDirectChat = useCallback(
-    (targetUid: string, targetUsername: string, topic?: string) => {
+    (
+      targetUid: string,
+      targetUsername: string,
+      topic?: string,
+      meta?: { shop_name?: string; icon?: string; role?: 'consumer' | 'vendor' | 'admin' }
+    ) => {
       const s = sessionRef.current;
       if (!s) return;
+      if (!targetUid || targetUid === s.uid) {
+        notify('This is your own listing');
+        return;
+      }
       const tid = canonicalPeerThreadId(s.uid, targetUid);
+      const matchedVendor = cacheRef.current.vendorListings.find((v) => v.vendor_uid === targetUid);
+      const resolvedShop = meta?.shop_name || matchedVendor?.shop_name;
+      const resolvedIcon = meta?.icon || matchedVendor?.vendor_icon;
+      const resolvedRole = meta?.role || (matchedVendor ? 'vendor' : 'consumer');
+      setPendingPeerThreads((cur) => ({
+        ...cur,
+        [tid]: {
+          uid: targetUid,
+          thread_id: tid,
+          username: targetUsername || matchedVendor?.vendor_username || 'vendor',
+          kind: 'peer',
+          unread: 0,
+          last: cur[tid]?.last || null,
+          role: resolvedRole,
+          ...(resolvedShop ? { shop_name: resolvedShop } : {}),
+          ...(resolvedIcon ? { icon: resolvedIcon } : {}),
+        },
+      }));
       setActiveThreadId(tid);
       setChatInitialTopic(topic || `Message to @${targetUsername}`);
       setChatOpen(true);
       refreshChat(tid);
     },
-    [refreshChat]
+    [notify, refreshChat]
   );
+
+  const mergedChatThreads = useMemo(() => {
+    const existingIds = new Set(cache.chatThreads.map((t) => t.thread_id));
+    const extras = Object.values(pendingPeerThreads).filter((t) => !existingIds.has(t.thread_id));
+    return extras.length > 0 ? [...extras, ...cache.chatThreads] : cache.chatThreads;
+  }, [cache.chatThreads, pendingPeerThreads]);
 
   const handleSendChat = useCallback(
     async (body: string) => {
@@ -1136,7 +1207,7 @@ export default function App() {
                 userAdmin={session.admin}
                 onEventsUpdated={setEvents}
                 onUpdateData={handleUpdateData}
-                onQuickAddShopping={(productName, brand) => {
+                onQuickAddShopping={(productName, brand, imageUrl) => {
                   handleUpdateData((prev) => ({
                     ...prev,
                     shopping_items: [
@@ -1145,6 +1216,7 @@ export default function App() {
                         id: makeId(),
                         product: productName,
                         ...(brand ? { brand } : {}),
+                        ...(imageUrl ? { image_url: imageUrl } : {}),
                         qty: 1,
                         unit: 'unit(s)',
                         est_price: 0,
@@ -1290,6 +1362,7 @@ export default function App() {
                           ...(item.preferred_shop ? { preferred_shop: item.preferred_shop } : {}),
                           ...(item.vendor_listing_id ? { vendor_listing_id: item.vendor_listing_id } : {}),
                           ...(item.specs_note ? { specs_note: item.specs_note } : {}),
+                          ...(item.image_url ? { image_url: item.image_url } : {}),
                         },
                       ],
                     };
@@ -1584,7 +1657,7 @@ export default function App() {
         myUid={session.uid}
         isAdmin={session.admin}
         appMode={portal === 'vendor' ? 'business' : 'consumer'}
-        threads={cache.chatThreads}
+        threads={mergedChatThreads}
         activeThreadId={currentThreadId}
         messages={cache.chatMessages[currentThreadId] || []}
         queuedMessages={cache.chatQueued[currentThreadId] || []}

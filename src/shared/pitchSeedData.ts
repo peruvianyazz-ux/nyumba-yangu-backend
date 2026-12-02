@@ -427,7 +427,7 @@ export function buildPersonalPitchData(username: string): HouseholdData {
   const purchases: Purchase[] = VENDOR_CATALOG_ITEMS.slice(0, 50).map((item, idx) => {
     const daysAgo = idx % 44;
     const qty = idx % 3 === 0 ? 2 : 1;
-    const depleted = idx % 5 === 4 ? daysAgoIso(Math.max(0, daysAgo - 2)) : '';
+    const depleted = '';
     return {
       id: `pitch_p_${String(idx + 1).padStart(3, '0')}`,
       product: DEFAULT_PRODUCTS[idx % DEFAULT_PRODUCTS.length][0],

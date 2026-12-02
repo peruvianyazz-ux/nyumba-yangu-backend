@@ -756,6 +756,7 @@ export function buildPurchasesFromTripCompletion(params: {
       depleted: '',
       note: `Trip: ${params.trip.title}`,
       by: params.username,
+      ...(row.item.image_url ? { image_url: row.item.image_url } : {}),
     });
   }
 
