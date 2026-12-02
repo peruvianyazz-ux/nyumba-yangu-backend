@@ -20,6 +20,8 @@ database_id = "05123ace-cc87-4b64-864a-cb6286bdc55b"
 [vars]
 APP_NAME = "Maze® — Nyumba Yangu"
 APP_TIMEZONE = "Africa/Nairobi"
+FIREBASE_AUTH_DOMAIN = "maze-nyumba-yangu.firebaseapp.com"
+FIREBASE_PROJECT_ID = "maze-nyumba-yangu"
 # Configure secret vars in Cloudflare Dashboard or via:
 # wrangler secret put BREVO_API_KEY
 # wrangler secret put SMTP_FROM
