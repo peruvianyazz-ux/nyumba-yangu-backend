@@ -71,9 +71,24 @@ import {
   todayIsoDate,
 } from '../shared/summaryCore.ts';
 import { CATEGORIES, UNITS } from '../shared/syncCore.ts';
+import {
+  BUSINESS_VERTICALS,
+  buildSpecsFromCustomFields,
+  buildVerticalUnitOptions,
+  formatCustomFieldBadges,
+  getBusinessVertical,
+  getVerticalCustomFieldsForItem,
+  normalizeBusinessVerticalId,
+  type BusinessVerticalConfig,
+  type BusinessVerticalId,
+} from '../shared/businessVerticals.ts';
 
 const ALL_VENDOR_CATEGORIES = Array.from(
-  new Set([...CATEGORIES.filter((c) => c !== 'All'), ...FIFTEEN_DEPARTMENTS])
+  new Set([
+    ...BUSINESS_VERTICALS.map((v) => v.id),
+    ...CATEGORIES.filter((c) => c !== 'All'),
+    ...FIFTEEN_DEPARTMENTS,
+  ])
 );
 import type {
   EventCategory,
@@ -95,16 +110,6 @@ import type {
   VendorStaffMember,
   VerticalQuickAction,
 } from '../shared/types.ts';
-import {
-  buildSpecsFromCustomFields,
-  buildVerticalUnitOptions,
-  formatCustomFieldBadges,
-  getBusinessVertical,
-  getVerticalCustomFieldsForItem,
-  normalizeBusinessVerticalId,
-  type BusinessVerticalConfig,
-  type BusinessVerticalId,
-} from '../shared/businessVerticals.ts';
 import { BarcodeScannerModal } from './BarcodeScannerModal.tsx';
 import { BusinessTypeSelectorGrid } from './BusinessTypeSelectorGrid.tsx';
 import {

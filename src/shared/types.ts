@@ -478,6 +478,7 @@ export type MarketplaceDepartment =
   | 'Food'
   | 'Groceries'
   | 'Services'
+  | 'Real Estate'
   // Legacy department names preserved for compatibility
   | 'Hardware & Construction'
   | 'Clothes & Fashion'

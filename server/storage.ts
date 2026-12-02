@@ -10,11 +10,15 @@ import {
 import { verifyFirebaseIdToken } from '../src/shared/firebaseVerify.ts';
 import { sanitizeCustomFields, sanitizeProductPhotoDataUrl } from '../src/lib/imageCompression.ts';
 import { isValidKenyanCounty } from '../src/shared/kenyaLocations.ts';
+import { isPitchRecordId } from '../src/shared/pitchSeedData.ts';
 import {
-  buildBusinessPitchData,
-  buildPersonalPitchData,
-  isPitchRecordId,
-} from '../src/shared/pitchSeedData.ts';
+  buildTestAccountSpecs,
+  isTestAccountUid,
+  isTestAccountUsername,
+  TEST_ACCOUNT_COUNT,
+  TEST_ACCOUNT_DEFAULT_PASSWORD,
+  type TestAccountsStatusResponse,
+} from '../src/shared/testAccounts.ts';
 import { isAdLive } from '../src/shared/summaryCore.ts';
 import {
   applyChanges,
@@ -89,6 +93,7 @@ export const VENDOR_LISTINGS_KEY = `${KEY_PREFIX}vendor:listings`;
 export const VENDOR_REV_KEY = `${KEY_PREFIX}vendor:rev`;
 export const POS_KEY_HASH_PREFIX = `${KEY_PREFIX}vendor:poskey:`;
 export const POLICIES_KEY = `${KEY_PREFIX}app:policies`;
+export const LEGACY_PITCH_PURGE_KEY = `${KEY_PREFIX}migration:purge_legacy_pitch_v1`;
 export const MAX_ENCRYPTED_BLOB_WIRE_BYTES = 2 * 1024 * 1024 + 4096;
 const FILE_ID_RE = /^[A-Za-z0-9_-]{12,64}$/;
 
@@ -498,6 +503,26 @@ export function hashPassword(password: string, saltHex: string, iterations = PBK
     .toString('hex');
 }
 
+export function hashPasswordAsync(
+  password: string,
+  saltHex: string,
+  iterations = PBKDF2_ITERATIONS
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    crypto.pbkdf2(
+      Buffer.from(password, 'utf8'),
+      Buffer.from(saltHex, 'hex'),
+      iterations,
+      32,
+      'sha256',
+      (err, derived) => {
+        if (err) reject(err);
+        else resolve(derived.toString('hex'));
+      }
+    );
+  });
+}
+
 export function tokenDigest(token: string): string {
   return crypto.createHash('sha256').update(token, 'utf8').digest('hex');
 }
@@ -590,6 +615,8 @@ export function makePeerThreadId(uidA: string, uidB: string): string {
 export class HouseholdStore {
   kv: KvClient;
   vaultFilesDir: string;
+  private legacyPitchPurged = false;
+  private legacyPitchPurgePromise: Promise<void> | null = null;
 
   constructor(kv: KvClient, vaultFilesDir?: string) {
     this.kv = kv;
@@ -604,6 +631,214 @@ export class HouseholdStore {
     }
     const baseDir = process.env.HOUSEHOLD_DATA_DIR || path.join(process.cwd(), '.maze-local-kv');
     return new HouseholdStore(remote || new LocalKvClient(baseDir), path.join(baseDir, 'vault_files'));
+  }
+
+  private hasActiveVerifiedAdmin(doc: AuthDocument): boolean {
+    return doc.users.some((u) => Boolean(u.admin) && !u.pending && !isTestAccountUid(u.uid));
+  }
+
+  private async ensureLegacyPitchPurged(): Promise<void> {
+    if (this.legacyPitchPurged) return;
+    if (!this.legacyPitchPurgePromise) {
+      this.legacyPitchPurgePromise = (async () => {
+        try {
+          const done = await this.kv.get(LEGACY_PITCH_PURGE_KEY);
+          if (!done) {
+            await this.purgeLegacyPitchData();
+            await this.kv.setEx(LEGACY_PITCH_PURGE_KEY, nowUtcIso(), 86_400 * 365 * 5);
+          }
+          this.legacyPitchPurged = true;
+        } finally {
+          this.legacyPitchPurgePromise = null;
+        }
+      })();
+    }
+    await this.legacyPitchPurgePromise;
+  }
+
+  private isLegacyPitchListingId(id: string): boolean {
+    const clean = String(id || '');
+    if (isPitchRecordId(clean)) return true;
+    const idx = clean.indexOf(':');
+    return idx >= 0 && isPitchRecordId(clean.slice(idx + 1));
+  }
+
+  async purgeLegacyPitchData(): Promise<{
+    market_prices: number;
+    ads: number;
+    vendor_listings: number;
+    events: number;
+    users_cleaned: number;
+  }> {
+    let removedMarket = 0;
+    let removedAds = 0;
+    let removedListings = 0;
+    let removedEvents = 0;
+    let usersCleaned = 0;
+
+    // 1. Clean Market Prices
+    try {
+      const mktRaw = await this.kv.get(MARKET_PRICES_KEY);
+      const mktDoc = decodePayload<{ entries?: MarketPriceEntry[] }>(mktRaw) || {};
+      const entries = mktDoc.entries || [];
+      const kept = entries.filter((e) => !isPitchRecordId(e.id));
+      removedMarket = entries.length - kept.length;
+      if (removedMarket > 0) {
+        await this.kv.saveIfUnchanged(MARKET_PRICES_KEY, fingerprint(mktRaw), encodePayload({ entries: kept }, true));
+        await this.kv.bump(MARKET_REV_KEY);
+      }
+    } catch {
+      // ignore concurrent write
+    }
+
+    // 2. Clean Sponsored Ads
+    try {
+      const adsRaw = await this.kv.get(MARKET_ADS_KEY);
+      const adsDoc = decodePayload<{ ads?: SponsoredAd[] }>(adsRaw) || {};
+      const ads = adsDoc.ads || [];
+      const kept = ads.filter((a) => !isPitchRecordId(a.id));
+      removedAds = ads.length - kept.length;
+      if (removedAds > 0) {
+        await this.kv.saveIfUnchanged(MARKET_ADS_KEY, fingerprint(adsRaw), encodePayload({ ads: kept }, true));
+        await this.kv.bump(MARKET_REV_KEY);
+      }
+    } catch {
+      // ignore
+    }
+
+    // 3. Clean Vendor Listings
+    try {
+      const listRaw = await this.kv.get(VENDOR_LISTINGS_KEY);
+      const listDoc = decodePayload<{ listings?: VendorListing[] }>(listRaw) || {};
+      const listings = listDoc.listings || [];
+      const kept = listings.filter((l) => !this.isLegacyPitchListingId(l.id));
+      removedListings = listings.length - kept.length;
+      if (removedListings > 0) {
+        await this.kv.saveIfUnchanged(
+          VENDOR_LISTINGS_KEY,
+          fingerprint(listRaw),
+          encodePayload({ listings: kept }, true)
+        );
+        await this.kv.bump(VENDOR_REV_KEY);
+        this.cachedVendorFeedRev = null;
+        this.cachedVendorListings = [];
+      }
+    } catch {
+      // ignore
+    }
+
+    // 4. Clean Events
+    try {
+      const evtRaw = await this.kv.get(EVENTS_KEY);
+      const evtList = decodePayload<LocalEvent[]>(evtRaw) || [];
+      const kept = evtList.filter((e) => !isPitchRecordId(e.id));
+      removedEvents = evtList.length - kept.length;
+      if (removedEvents > 0) {
+        await this.kv.saveIfUnchanged(EVENTS_KEY, fingerprint(evtRaw), encodePayload(kept, true));
+      }
+    } catch {
+      // ignore
+    }
+
+    // 5. Clean per-user household & vendor state pitch_* records (read USERS_KEY directly to avoid recursion)
+    try {
+      const usersRaw = await this.kv.get(USERS_KEY);
+      const authDoc = this.withAuthDefaults(decodePayload<Partial<AuthDocument>>(usersRaw));
+      for (const u of authDoc.users) {
+        let touchedUser = false;
+        const dataKey = DATA_KEY_PREFIX + u.uid;
+        const dRaw = await this.kv.get(dataKey);
+        if (dRaw) {
+          const curH = decodePayload<Partial<HouseholdData>>(dRaw);
+          if (curH) {
+            const hPurchases = Array.isArray(curH.purchases) ? curH.purchases : [];
+            const hSubs = Array.isArray(curH.subscriptions) ? curH.subscriptions : [];
+            const hPlans = Array.isArray(curH.plans) ? curH.plans : [];
+            const hShop = Array.isArray(curH.shopping_items) ? curH.shopping_items : [];
+            const hTrips = Array.isArray(curH.trips) ? curH.trips : [];
+            const nextPurchases = hPurchases.filter((x) => !isPitchRecordId(x.id));
+            const nextSubs = hSubs.filter((x) => !isPitchRecordId(x.id));
+            const nextPlans = hPlans.filter((x) => !isPitchRecordId(x.id));
+            const nextShop = hShop.filter((x) => !isPitchRecordId(x.id));
+            const nextTrips = hTrips.filter((x) => !isPitchRecordId(x.id));
+            if (
+              nextPurchases.length !== hPurchases.length ||
+              nextSubs.length !== hSubs.length ||
+              nextPlans.length !== hPlans.length ||
+              nextShop.length !== hShop.length ||
+              nextTrips.length !== hTrips.length
+            ) {
+              const cleanedH = stripStaticProducts({
+                ...emptyHouseholdData(),
+                ...curH,
+                purchases: nextPurchases,
+                subscriptions: nextSubs,
+                plans: nextPlans,
+                shopping_items: nextShop,
+                trips: nextTrips,
+              } as HouseholdData);
+              await this.kv.saveIfUnchanged(dataKey, fingerprint(dRaw), encodePayload(cleanedH, true));
+              await this.kv.bump(REV_KEY_PREFIX + u.uid);
+              touchedUser = true;
+            }
+          }
+        }
+
+        const vKey = VENDOR_STATE_PREFIX + u.uid;
+        const vRaw = await this.kv.get(vKey);
+        if (vRaw) {
+          const vDoc = decodePayload<Partial<VendorStateDocument>>(vRaw);
+          if (vDoc) {
+            const skus = Array.isArray(vDoc.skus) ? vDoc.skus : [];
+            const restocks = Array.isArray(vDoc.restocks) ? vDoc.restocks : [];
+            const sales = Array.isArray(vDoc.sales) ? vDoc.sales : [];
+            const dispatches = Array.isArray(vDoc.dispatches) ? vDoc.dispatches : [];
+            const staff = Array.isArray(vDoc.staff) ? vDoc.staff : [];
+            const nextSkus = skus.filter((x) => !isPitchRecordId(x.id));
+            const nextRestocks = restocks.filter((x) => !isPitchRecordId(x.id));
+            const nextSales = sales.filter((x) => !isPitchRecordId(x.id));
+            const nextDispatches = dispatches.filter((x) => !isPitchRecordId(x.id));
+            const nextStaff = staff.filter((x) => !isPitchRecordId(x.id));
+            if (
+              nextSkus.length !== skus.length ||
+              nextRestocks.length !== restocks.length ||
+              nextSales.length !== sales.length ||
+              nextDispatches.length !== dispatches.length ||
+              nextStaff.length !== staff.length
+            ) {
+              await this.kv.saveIfUnchanged(
+                vKey,
+                fingerprint(vRaw),
+                encodePayload(
+                  {
+                    ...vDoc,
+                    skus: nextSkus,
+                    restocks: nextRestocks,
+                    sales: nextSales,
+                    dispatches: nextDispatches,
+                    staff: nextStaff,
+                  },
+                  true
+                )
+              );
+              touchedUser = true;
+            }
+          }
+        }
+
+        if (touchedUser) usersCleaned += 1;
+      }
+    } catch {
+      // ignore
+    }
+
+    return {
+      market_prices: removedMarket,
+      ads: removedAds,
+      vendor_listings: removedListings,
+      events: removedEvents,
+      users_cleaned: usersCleaned,
+    };
   }
 
   private withAuthDefaults(rawDoc: Partial<AuthDocument> | null): AuthDocument {
@@ -649,6 +884,7 @@ export class HouseholdStore {
   }
 
   private async loadAuth(): Promise<{ raw: string | null; doc: AuthDocument }> {
+    await this.ensureLegacyPitchPurged();
     const raw = await this.kv.get(USERS_KEY);
     const decoded = decodePayload<Partial<AuthDocument>>(raw);
     return { raw, doc: this.withAuthDefaults(decoded) };
@@ -974,6 +1210,11 @@ export class HouseholdStore {
           target.auth_provider = claims.provider;
           changed = true;
         }
+        if (!isTestAccountUid(target.uid) && !this.hasActiveVerifiedAdmin(d) && !target.admin) {
+          target.admin = true;
+          target.role = 'admin';
+          changed = true;
+        }
         return { changed, result: target };
       });
       const token = await this.createToken(updatedUser.username, deviceLabel);
@@ -1022,8 +1263,10 @@ export class HouseholdStore {
 
       const salt = crypto.randomBytes(16).toString('hex');
       const randomPass = crypto.randomBytes(32).toString('hex');
-      const isFirst = d.users.length === 0;
       const nowSec = Math.floor(Date.now() / 1000);
+      const cutoff = nowSec - PENDING_SECONDS;
+      d.users = d.users.filter((u) => !(u.pending && (u.created_ts || 0) < cutoff));
+      const isFirst = !this.hasActiveVerifiedAdmin(d);
       const newUser: StoredUserRecord = {
         uid: crypto.randomBytes(10).toString('hex'),
         username: candidate,
@@ -1207,7 +1450,7 @@ export class HouseholdStore {
         throw new ApiError(400, 'That email is already registered');
       }
       const salt = crypto.randomBytes(16).toString('hex');
-      const isFirst = doc.users.length === 0;
+      const isFirst = !this.hasActiveVerifiedAdmin(doc);
       const newUser: StoredUserRecord = {
         uid: crypto.randomBytes(10).toString('hex'),
         username,
@@ -1302,6 +1545,15 @@ export class HouseholdStore {
       target.email_verified = true;
       target.pending = false;
       target.pending_email = null;
+      if (!isTestAccountUid(target.uid) && !this.hasActiveVerifiedAdmin(d)) {
+        target.admin = true;
+        target.role = 'admin';
+      } else if (target.admin && this.hasActiveVerifiedAdmin(d) && d.users.some((u) => u !== target && u.admin && !u.pending && !isTestAccountUid(u.uid))) {
+        target.admin = false;
+        if (target.role === 'admin') {
+          target.role = target.vendor_profile ? 'vendor' : 'consumer';
+        }
+      }
       return { changed: true, result: target };
     });
     const token = await this.createToken(confirmed.username, deviceLabel);
@@ -1576,7 +1828,7 @@ export class HouseholdStore {
     await this.mutateAuth((doc) => {
       const target = this.findUser(doc, user.username);
       if (!target) throw new ApiError(404, 'Account not found');
-      if (target.admin && doc.users.some((u) => u !== target && !u.pending)) {
+      if (target.admin && doc.users.some((u) => u !== target && !u.pending && !isTestAccountUid(u.uid))) {
         throw new ApiError(400, 'Remove other accounts before deleting the admin account');
       }
       doc.users = doc.users.filter((u) => u !== target);
@@ -1966,6 +2218,7 @@ export class HouseholdStore {
   }
 
   async marketFeed(user: StoredUserRecord, clientRev: number | null = null, includeAllAds = false) {
+    await this.ensureLegacyPitchPurged();
     const [revRaw, pricesRaw, adsRaw] = await this.kv.getMany([
       MARKET_REV_KEY,
       MARKET_PRICES_KEY,
@@ -2507,6 +2760,7 @@ export class HouseholdStore {
   }
 
   async listEvents(countyFilter?: string): Promise<LocalEvent[]> {
+    await this.ensureLegacyPitchPurged();
     const raw = await this.kv.get(EVENTS_KEY);
     const all = decodePayload<LocalEvent[]>(raw) || [];
     const today = this.todayNairobiIso();
@@ -3126,6 +3380,7 @@ export class HouseholdStore {
       offset?: number;
     }
   ) {
+    await this.ensureLegacyPitchPurged();
     const q = (filter?.q || '').trim().toLowerCase();
     const canonicalKey = (filter?.canonicalKey || '').trim();
     const category = (filter?.category || '').trim().toLowerCase();
@@ -3824,168 +4079,420 @@ export class HouseholdStore {
     }
 
     if (action === 'inject') {
-      const personalPitch = buildPersonalPitchData(user.username);
-      const bizPitch = buildBusinessPitchData();
-      const stamp = nowUtcIso();
-
-      // Ensure vendor profile exists on Admin account so public Vendor Prices reflect SKUs
-      if (!user.vendor_profile?.county || !user.vendor_profile?.town || !user.vendor_profile?.exact_location) {
-        await this.updateProfileSettings(user, {
-          msg_visible: true,
-          vendor_profile: bizPitch.vendorProfile,
-        });
-        user.vendor_profile = bizPitch.vendorProfile;
-        user.msg_visible = true;
-      } else if (!user.vendor_profile.stock_display_mode && bizPitch.vendorProfile.stock_display_mode) {
-        const nextProfile = {
-          ...user.vendor_profile,
-          stock_display_mode: bizPitch.vendorProfile.stock_display_mode,
-        };
-        await this.updateProfileSettings(user, {
-          vendor_profile: nextProfile,
-        });
-        user.vendor_profile = nextProfile;
-      }
-
-      // Personal Household merge (keep user's real records, replace/prepend pitch_* records)
-      const curHousehold = await this.dataForUid(user.uid);
-      const mergedHousehold: HouseholdData = {
-        ...curHousehold,
-        custom_categories: Array.from(
-          new Set([...(curHousehold.custom_categories || []), ...(personalPitch.custom_categories || [])])
-        ),
-        custom_cadences: Array.from(
-          new Set([...(curHousehold.custom_cadences || []), ...(personalPitch.custom_cadences || [])])
-        ),
-        months: { ...curHousehold.months, ...personalPitch.months },
-        purchases: [
-          ...personalPitch.purchases,
-          ...curHousehold.purchases.filter((p) => !isPitchRecordId(p.id)),
-        ],
-        subscriptions: [
-          ...(personalPitch.subscriptions || []),
-          ...(curHousehold.subscriptions || []).filter((s) => !isPitchRecordId(s.id)),
-        ],
-        plans: [
-          ...(personalPitch.plans || []),
-          ...(curHousehold.plans || []).filter((pl) => !isPitchRecordId(pl.id)),
-        ],
-        shopping_items: [
-          ...personalPitch.shopping_items,
-          ...curHousehold.shopping_items.filter((i) => !isPitchRecordId(i.id)),
-        ],
-        trips: [
-          ...personalPitch.trips,
-          ...curHousehold.trips.filter((t) => !isPitchRecordId(t.id)),
-        ],
-      };
-      const dataKey = DATA_KEY_PREFIX + user.uid;
-      const curRaw = await this.kv.get(dataKey);
-      await this.kv.saveIfUnchanged(
-        dataKey,
-        fingerprint(curRaw),
-        encodePayload(stripStaticProducts(mergedHousehold), true)
+      throw new ApiError(
+        410,
+        'Legacy pitch demo seeding has been retired. Use Admin > Development Test Accounts (dev1-dev20) instead.'
       );
-      await this.kv.bump(REV_KEY_PREFIX + user.uid);
-
-      // Business SKUs, Restocks, Sales, Dispatches & Staff
-      const nextVendor = await this.mutateVendorState(user.uid, (doc) => {
-        doc.skus = [...bizPitch.skus, ...doc.skus.filter((s) => !isPitchRecordId(s.id))];
-        doc.restocks = [...bizPitch.restocks, ...doc.restocks.filter((r) => !isPitchRecordId(r.id))];
-        doc.sales = [...bizPitch.sales, ...doc.sales.filter((s) => !isPitchRecordId(s.id))];
-        doc.dispatches = [
-          ...(bizPitch.dispatches || []),
-          ...(doc.dispatches || []).filter((d) => !isPitchRecordId(d.id)),
-        ];
-        const seededStaff: StoredStaffRecord[] = bizPitch.defaultStaffPresets.map((sp) => {
-          const salt = crypto.randomBytes(8).toString('hex');
-          return {
-            id: sp.id,
-            shop_uid: user.uid,
-            name: sp.name,
-            role: sp.role,
-            active: true,
-            created: stamp,
-            pin_salt: salt,
-            pin_hash: hashStaffPin(sp.pin, salt),
-          };
-        });
-        doc.staff = [...seededStaff, ...(doc.staff || []).filter((st) => !isPitchRecordId(st.id))];
-        return { changed: true, result: doc };
-      });
-      await this.rebuildPublicVendorListings(user, nextVendor.skus);
-
-      // Market prices
-      const mktRaw = await this.kv.get(MARKET_PRICES_KEY);
-      const mktDoc = decodePayload<{ entries?: MarketPriceEntry[] }>(mktRaw) || {};
-      const mktEntries: MarketPriceEntry[] = [
-        ...bizPitch.marketPrices.map((m) => ({
-          ...m,
-          owner_uid: user.uid,
-          display_name: m.anonymous ? 'Anonymous' : user.username,
-          allow_message: false,
-        })),
-        ...(mktDoc.entries || []).filter((e) => !isPitchRecordId(e.id)),
-      ].slice(0, MARKET_MAX_ENTRIES);
-      await this.kv.saveIfUnchanged(
-        MARKET_PRICES_KEY,
-        fingerprint(mktRaw),
-        encodePayload({ entries: mktEntries }, true)
-      );
-
-      // Ads
-      await this.mutateAds(user, (ads) => {
-        const seededAds: SponsoredAd[] = bizPitch.ads.map((a) => ({
-          ...a,
-          owner_uid: user.uid,
-          owner_username: user.username,
-          updated: stamp.slice(0, 19),
-        }));
-        return [...seededAds, ...ads.filter((a) => !isPitchRecordId(a.id))];
-      });
-
-      return { ok: true, action, counts: await countCurrent() };
     }
 
-    // action === 'clear' -> remove ONLY pitch_* records safely
-    const curHousehold = await this.dataForUid(user.uid);
-    const cleanedHousehold: HouseholdData = {
-      ...curHousehold,
-      purchases: curHousehold.purchases.filter((p) => !isPitchRecordId(p.id)),
-      subscriptions: (curHousehold.subscriptions || []).filter((s) => !isPitchRecordId(s.id)),
-      plans: (curHousehold.plans || []).filter((pl) => !isPitchRecordId(pl.id)),
-      shopping_items: curHousehold.shopping_items.filter((i) => !isPitchRecordId(i.id)),
-      trips: curHousehold.trips.filter((t) => !isPitchRecordId(t.id)),
-    };
-    const dataKey = DATA_KEY_PREFIX + user.uid;
-    const curRaw = await this.kv.get(dataKey);
-    await this.kv.saveIfUnchanged(
-      dataKey,
-      fingerprint(curRaw),
-      encodePayload(stripStaticProducts(cleanedHousehold), true)
-    );
-    await this.kv.bump(REV_KEY_PREFIX + user.uid);
-
-    const cleanedVendor = await this.mutateVendorState(user.uid, (doc) => {
-      doc.skus = doc.skus.filter((s) => !isPitchRecordId(s.id));
-      doc.restocks = doc.restocks.filter((r) => !isPitchRecordId(r.id));
-      doc.sales = doc.sales.filter((s) => !isPitchRecordId(s.id));
-      doc.dispatches = (doc.dispatches || []).filter((d) => !isPitchRecordId(d.id));
-      doc.staff = (doc.staff || []).filter((st) => !isPitchRecordId(st.id));
-      return { changed: true, result: doc };
-    });
-    await this.rebuildPublicVendorListings(user, cleanedVendor.skus);
-
-    const mktRaw = await this.kv.get(MARKET_PRICES_KEY);
-    const mktDoc = decodePayload<{ entries?: MarketPriceEntry[] }>(mktRaw) || {};
-    await this.kv.saveIfUnchanged(
-      MARKET_PRICES_KEY,
-      fingerprint(mktRaw),
-      encodePayload({ entries: (mktDoc.entries || []).filter((e) => !isPitchRecordId(e.id)) }, true)
-    );
-
-    await this.mutateAds(user, (ads) => ads.filter((a) => !isPitchRecordId(a.id)));
+    // action === 'clear' -> purge all legacy pitch_* records globally
+    await this.purgeLegacyPitchData();
+    await this.kv.setEx(LEGACY_PITCH_PURGE_KEY, nowUtcIso(), 86_400 * 365 * 5);
+    this.legacyPitchPurged = true;
     return { ok: true, action, counts: await countCurrent() };
+  }
+
+  async adminGetTestAccounts(user: StoredUserRecord): Promise<TestAccountsStatusResponse> {
+    this.requireAdmin(user);
+    const { doc } = await this.loadAuth();
+    const userMap = new Map(doc.users.filter((u) => isTestAccountUid(u.uid)).map((u) => [u.uid, u]));
+
+    const [listingsRaw, mktRaw, eventsRaw, adsRaw] = await this.kv.getMany([
+      VENDOR_LISTINGS_KEY,
+      MARKET_PRICES_KEY,
+      EVENTS_KEY,
+      MARKET_ADS_KEY,
+    ]);
+    const listings = decodePayload<{ listings?: VendorListing[] }>(listingsRaw)?.listings || [];
+    const prices = decodePayload<{ entries?: MarketPriceEntry[] }>(mktRaw)?.entries || [];
+    const events = decodePayload<LocalEvent[]>(eventsRaw) || [];
+    const ads = decodePayload<{ ads?: SponsoredAd[] }>(adsRaw)?.ads || [];
+
+    const listMap = new Map<string, number>();
+    let legacyListingCount = 0;
+    for (const l of listings) {
+      if (isTestAccountUid(l.vendor_uid)) {
+        listMap.set(l.vendor_uid, (listMap.get(l.vendor_uid) || 0) + 1);
+      }
+      if (this.isLegacyPitchListingId(l.id)) legacyListingCount += 1;
+    }
+
+    const priceMap = new Map<string, number>();
+    let legacyPriceCount = 0;
+    for (const p of prices) {
+      if (p.owner_uid && isTestAccountUid(p.owner_uid)) {
+        priceMap.set(p.owner_uid, (priceMap.get(p.owner_uid) || 0) + 1);
+      }
+      if (isPitchRecordId(p.id)) legacyPriceCount += 1;
+    }
+
+    const eventMap = new Map<string, number>();
+    for (const ev of events) {
+      if (ev.owner_uid && isTestAccountUid(ev.owner_uid)) {
+        eventMap.set(ev.owner_uid, (eventMap.get(ev.owner_uid) || 0) + 1);
+      }
+    }
+
+    const adMap = new Map<string, number>();
+    let legacyAdCount = 0;
+    for (const ad of ads) {
+      if (ad.owner_uid && isTestAccountUid(ad.owner_uid)) {
+        adMap.set(ad.owner_uid, (adMap.get(ad.owner_uid) || 0) + 1);
+      }
+      if (isPitchRecordId(ad.id)) legacyAdCount += 1;
+    }
+
+    let activeCount = 0;
+    let totalListings = 0;
+    let totalPrices = 0;
+    let totalEvents = 0;
+    let totalAds = 0;
+
+    const accounts = buildTestAccountSpecs().map((spec) => {
+      const u = userMap.get(spec.uid);
+      const prof = u?.vendor_profile || spec.vendor_profile;
+      const active = Boolean(u && !u.pending && u.approved !== false);
+      if (active) activeCount += 1;
+      const listings_count = listMap.get(spec.uid) || 0;
+      const market_prices_count = priceMap.get(spec.uid) || 0;
+      const events_count = eventMap.get(spec.uid) || 0;
+      const ads_count = adMap.get(spec.uid) || 0;
+      totalListings += listings_count;
+      totalPrices += market_prices_count;
+      totalEvents += events_count;
+      totalAds += ads_count;
+      return {
+        index: spec.index,
+        uid: spec.uid,
+        username: u?.username || spec.username,
+        label: spec.label,
+        active,
+        role: (u?.role || spec.role) as 'consumer' | 'vendor' | 'admin',
+        business_type: prof.business_type || spec.vendor_profile.business_type,
+        shop_name: prof.shop_name || spec.vendor_profile.shop_name,
+        county: prof.county || spec.vendor_profile.county,
+        town: prof.town || spec.vendor_profile.town,
+        listings_count,
+        market_prices_count,
+        events_count,
+        ads_count,
+      };
+    });
+
+    return {
+      ok: true,
+      active_count: activeCount,
+      total_count: TEST_ACCOUNT_COUNT,
+      default_password_hint: TEST_ACCOUNT_DEFAULT_PASSWORD,
+      accounts,
+      data_counts: {
+        vendor_listings: totalListings,
+        market_prices: totalPrices,
+        events: totalEvents,
+        ads: totalAds,
+      },
+      legacy_pitch_count: legacyListingCount + legacyPriceCount + legacyAdCount,
+    };
+  }
+
+  async adminManageTestAccounts(
+    user: StoredUserRecord,
+    actionRaw: string
+  ): Promise<TestAccountsStatusResponse> {
+    this.requireAdmin(user);
+    const action = actionRaw === 'delete' || actionRaw === 'purge_legacy' ? actionRaw : 'launch';
+
+    if (action === 'purge_legacy') {
+      await this.purgeLegacyPitchData();
+      await this.kv.setEx(LEGACY_PITCH_PURGE_KEY, nowUtcIso(), 86_400 * 365 * 5);
+      this.legacyPitchPurged = true;
+      return this.adminGetTestAccounts(user);
+    }
+
+    if (action === 'delete') {
+      const specs = buildTestAccountSpecs();
+      const targetUids = new Set<string>(specs.map((s) => s.uid));
+
+      await this.mutateAuth((doc) => {
+        let changed = false;
+        for (const u of doc.users) {
+          if (isTestAccountUid(u.uid)) {
+            targetUids.add(u.uid);
+          }
+        }
+        const deletedNames = new Set(
+          doc.users.filter((u) => targetUids.has(u.uid)).map((u) => u.username.toLowerCase())
+        );
+        const before = doc.users.length;
+        doc.users = doc.users.filter((u) => !targetUids.has(u.uid));
+        if (doc.users.length !== before) changed = true;
+        for (const [digest, entry] of Object.entries(doc.tokens)) {
+          if (deletedNames.has(entry.user.toLowerCase())) {
+            delete doc.tokens[digest];
+            changed = true;
+          }
+        }
+        return { changed, result: undefined };
+      });
+
+      const uidList = Array.from(targetUids);
+
+      // Remove public listings from deleted test accounts
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        const raw = await this.kv.get(VENDOR_LISTINGS_KEY);
+        const doc = decodePayload<{ listings?: VendorListing[] }>(raw) || {};
+        const list = doc.listings || [];
+        const kept = list.filter((l) => !targetUids.has(l.vendor_uid) && !isTestAccountUid(l.vendor_uid));
+        if (kept.length === list.length) break;
+        try {
+          await this.kv.saveIfUnchanged(
+            VENDOR_LISTINGS_KEY,
+            fingerprint(raw),
+            encodePayload({ listings: kept }, true)
+          );
+          await this.kv.bump(VENDOR_REV_KEY);
+          this.cachedVendorFeedRev = null;
+          this.cachedVendorListings = [];
+          break;
+        } catch (err) {
+          if (err instanceof ConflictError && attempt < 3) continue;
+          break;
+        }
+      }
+
+      // Remove market prices owned by test accounts
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        const raw = await this.kv.get(MARKET_PRICES_KEY);
+        const doc = decodePayload<{ entries?: MarketPriceEntry[] }>(raw) || {};
+        const list = doc.entries || [];
+        const kept = list.filter(
+          (e) => !(e.owner_uid && (targetUids.has(e.owner_uid) || isTestAccountUid(e.owner_uid)))
+        );
+        if (kept.length === list.length) break;
+        try {
+          await this.kv.saveIfUnchanged(
+            MARKET_PRICES_KEY,
+            fingerprint(raw),
+            encodePayload({ entries: kept }, true)
+          );
+          await this.kv.bump(MARKET_REV_KEY);
+          break;
+        } catch (err) {
+          if (err instanceof ConflictError && attempt < 3) continue;
+          break;
+        }
+      }
+
+      // Remove sponsored ads owned by test accounts
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        const raw = await this.kv.get(MARKET_ADS_KEY);
+        const doc = decodePayload<{ ads?: SponsoredAd[] }>(raw) || {};
+        const list = doc.ads || [];
+        const kept = list.filter(
+          (a) => !(a.owner_uid && (targetUids.has(a.owner_uid) || isTestAccountUid(a.owner_uid)))
+        );
+        if (kept.length === list.length) break;
+        try {
+          await this.kv.saveIfUnchanged(
+            MARKET_ADS_KEY,
+            fingerprint(raw),
+            encodePayload({ ads: kept }, true)
+          );
+          await this.kv.bump(MARKET_REV_KEY);
+          break;
+        } catch (err) {
+          if (err instanceof ConflictError && attempt < 3) continue;
+          break;
+        }
+      }
+
+      // Remove M-Pesa payment logs owned by test accounts
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        const raw = await this.kv.get(MPESA_PAYMENTS_KEY);
+        const list = decodePayload<MpesaPaymentRecord[]>(raw) || [];
+        const kept = list.filter(
+          (p) => !(p.owner_uid && (targetUids.has(p.owner_uid) || isTestAccountUid(p.owner_uid)))
+        );
+        if (kept.length === list.length) break;
+        try {
+          await this.kv.saveIfUnchanged(MPESA_PAYMENTS_KEY, fingerprint(raw), encodePayload(kept, true));
+          break;
+        } catch (err) {
+          if (err instanceof ConflictError && attempt < 3) continue;
+          break;
+        }
+      }
+
+      // Remove events owned by test accounts
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        const raw = await this.kv.get(EVENTS_KEY);
+        const list = decodePayload<LocalEvent[]>(raw) || [];
+        const kept = list.filter(
+          (e) => !(e.owner_uid && (targetUids.has(e.owner_uid) || isTestAccountUid(e.owner_uid)))
+        );
+        if (kept.length === list.length) break;
+        try {
+          await this.kv.saveIfUnchanged(EVENTS_KEY, fingerprint(raw), encodePayload(kept, true));
+          break;
+        } catch (err) {
+          if (err instanceof ConflictError && attempt < 3) continue;
+          break;
+        }
+      }
+
+      // Remove per-uid state, vaults, files, POS keys, peer threads & support threads
+      await Promise.all(
+        uidList.map(async (uid) => {
+          const peerListRaw = await this.kv.get(PEER_THREADS_PREFIX + uid).catch(() => null);
+          const peerList = decodePayload<string[]>(peerListRaw) || [];
+          for (const peerTid of peerList) {
+            await this.kv.delete(MSG_KEY_PREFIX + peerTid).catch(() => undefined);
+            const parts = peerTid.split(':');
+            if (parts.length === 3) {
+              const otherUid = parts[1] === uid ? parts[2] : parts[1];
+              if (otherUid && !targetUids.has(otherUid)) {
+                const otherRaw = await this.kv.get(PEER_THREADS_PREFIX + otherUid).catch(() => null);
+                const otherList = decodePayload<string[]>(otherRaw) || [];
+                const filtered = otherList.filter((id) => id !== peerTid);
+                if (filtered.length !== otherList.length) {
+                  await this.kv
+                    .saveIfUnchanged(
+                      PEER_THREADS_PREFIX + otherUid,
+                      fingerprint(otherRaw),
+                      encodePayload(filtered, false)
+                    )
+                    .catch(() => undefined);
+                }
+              }
+            }
+          }
+
+          const vState = await this.loadVendorState(uid).catch(() => null);
+          if (vState?.pos_key_hash) {
+            await this.kv.delete(POS_KEY_HASH_PREFIX + vState.pos_key_hash).catch(() => undefined);
+          }
+
+          const files = await this.listEncryptedFiles(uid).catch(() => []);
+          for (const f of files) {
+            await this.deleteEncryptedFile(uid, f.file_id).catch(() => undefined);
+          }
+
+          await Promise.all(
+            [
+              DATA_KEY_PREFIX + uid,
+              REV_KEY_PREFIX + uid,
+              VAULT_KEY_PREFIX + uid,
+              VAULT_FILE_META_PREFIX + uid,
+              RESET_PROOF_PREFIX + uid,
+              MSG_KEY_PREFIX + uid,
+              PEER_THREADS_PREFIX + uid,
+              ANNOUNCE_READ_PREFIX + uid,
+              MARK_PREFIX + uid,
+              VENDOR_STATE_PREFIX + uid,
+              `${CODE_KEY_PREFIX}${uid}:code`,
+              `${CODE_KEY_PREFIX}${uid}:tries`,
+              `${CODE_KEY_PREFIX}${uid}:cool`,
+              `${CODE_KEY_PREFIX}${uid}:sends`,
+              `${RESET_KEY_PREFIX}${uid}:code`,
+              `${RESET_KEY_PREFIX}${uid}:tries`,
+              `${RESET_KEY_PREFIX}${uid}:cool`,
+              `${RESET_KEY_PREFIX}${uid}:sends`,
+            ].map((k) => this.kv.delete(k).catch(() => undefined))
+          );
+        })
+      );
+
+      await this.kv.bump(MARK_KEY);
+      return this.adminGetTestAccounts(user);
+    }
+
+    // action === 'launch' -> authorize or relaunch dev1..dev20
+    await this.purgeLegacyPitchData();
+    await this.kv.setEx(LEGACY_PITCH_PURGE_KEY, nowUtcIso(), 86_400 * 365 * 5);
+    this.legacyPitchPurged = true;
+
+    const specs = buildTestAccountSpecs();
+    const { doc: curDoc } = await this.loadAuth();
+    const conflict = curDoc.users.find(
+      (u) => !isTestAccountUid(u.uid) && isTestAccountUsername(u.username)
+    );
+    if (conflict) {
+      throw new ApiError(409, `Username "${conflict.username}" is already in use by a non-test account.`);
+    }
+
+    const hashedSpecs = await Promise.all(
+      specs.map(async (spec) => {
+        const salt = crypto.randomBytes(16).toString('hex');
+        const hash = await hashPasswordAsync(TEST_ACCOUNT_DEFAULT_PASSWORD, salt, PBKDF2_ITERATIONS);
+        return { spec, salt, hash };
+      })
+    );
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const createdIso = todayIso();
+
+    await this.mutateAuth((doc) => {
+      const innerConflict = doc.users.find(
+        (u) => !isTestAccountUid(u.uid) && isTestAccountUsername(u.username)
+      );
+      if (innerConflict) {
+        throw new ApiError(
+          409,
+          `Username "${innerConflict.username}" is already in use by a non-test account.`
+        );
+      }
+
+      for (const { spec, salt, hash } of hashedSpecs) {
+        const existingIdx = doc.users.findIndex((u) => u.uid === spec.uid);
+        if (existingIdx >= 0) {
+          const prev = doc.users[existingIdx];
+          doc.users[existingIdx] = {
+            ...prev,
+            username: spec.username,
+            salt,
+            iterations: PBKDF2_ITERATIONS,
+            hash,
+            admin: false,
+            role: 'vendor',
+            msg_visible: true,
+            vendor_profile: prev.vendor_profile || spec.vendor_profile,
+            approved: true,
+            email: spec.email,
+            email_verified: true,
+            pending: false,
+            pending_email: null,
+            auth_provider: 'password',
+            has_local_password: true,
+          };
+        } else {
+          doc.users.push({
+            uid: spec.uid,
+            username: spec.username,
+            salt,
+            iterations: PBKDF2_ITERATIONS,
+            hash,
+            admin: false,
+            role: 'vendor',
+            msg_visible: true,
+            vendor_profile: spec.vendor_profile,
+            approved: true,
+            email: spec.email,
+            email_verified: true,
+            pending: false,
+            pending_email: null,
+            created: createdIso,
+            created_ts: nowSec,
+            previous_usernames: [],
+            auth_provider: 'password',
+            has_local_password: true,
+          });
+        }
+      }
+      return { changed: true, result: undefined };
+    });
+
+    await this.kv.bump(VENDOR_REV_KEY);
+    return this.adminGetTestAccounts(user);
   }
 
   async adminImportLegacy(user: StoredUserRecord, upstashUrlRaw: string, upstashTokenRaw: string) {

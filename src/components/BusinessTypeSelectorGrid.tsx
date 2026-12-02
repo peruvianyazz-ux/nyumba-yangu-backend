@@ -178,6 +178,16 @@ export const VerticalIllustration: React.FC<{ id: BusinessVerticalId; accentHex:
           <path d="M18.8 6.2a4.5 4.5 0 0 0-5.7 5.7L6.3 18.7a2 2 0 1 0 2.8 2.8l6.8-6.8a4.5 4.5 0 0 0 5.7-5.7l-2.6 2.6-2.8-2.8 2.6-2.6Z" />
         </svg>
       );
+    case 'Real Estate':
+      // Apartment / house keys & roofline
+      return (
+        <svg {...props}>
+          <path d="M4.5 13 14 5.5 23.5 13" />
+          <path d="M7.5 11.5V22h13V11.5" />
+          <rect x="12" y="15.5" width="4" height="6.5" rx="1" fill={accentHex} fillOpacity="0.2" />
+          <path d="M10.5 12.5h2M15.5 12.5h2" />
+        </svg>
+      );
   }
 };
 

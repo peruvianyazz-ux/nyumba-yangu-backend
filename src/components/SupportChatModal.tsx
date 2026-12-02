@@ -513,8 +513,15 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
             <button
               type="button"
               onClick={() => {
+                const unreadSupport = isAdmin
+                  ? threads.find((t) => t.kind === 'support' && t.unread > 0)
+                  : undefined;
                 const supportThread = threads.find((t) => t.kind === 'support');
-                handleOpenThread(supportThread?.thread_id || myUid);
+                handleOpenThread(
+                  unreadSupport?.thread_id ||
+                    supportThread?.thread_id ||
+                    (isAdmin ? ANNOUNCEMENTS_THREAD_ID : myUid)
+                );
               }}
               title="Open Maze Support & Assistant"
               aria-label="Open Maze Support"

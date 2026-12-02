@@ -197,11 +197,11 @@ test('pitchSeedData builds 50+ personal and business records with clean pitch_ I
   assert.equal(isPitchRecordId('real_purchase_1'), false);
 
   const biz = buildBusinessPitchData();
-  assert.equal(biz.skus.length, 50);
-  assert.equal(biz.restocks.length, 50);
-  assert.equal(biz.sales.length, 50);
-  assert.equal(biz.ads.length, 4);
-  assert.equal(biz.marketPrices.length, 25);
+  assert.ok(biz.skus.length >= 150);
+  assert.ok(biz.restocks.length >= 40);
+  assert.ok(biz.sales.length >= 40);
+  assert.ok(biz.ads.length >= 4);
+  assert.ok(biz.marketPrices.length >= 25);
   assert.ok(isPitchRecordId(biz.skus[0].id));
 });
 

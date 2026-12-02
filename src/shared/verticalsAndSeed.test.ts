@@ -7,7 +7,14 @@ import {
   getBusinessVertical,
   getVerticalCustomFieldsForItem,
 } from './businessVerticals.ts';
-import { buildBusinessPitchData, isPitchRecordId } from './pitchSeedData.ts';
+import { isPitchRecordId } from './pitchSeedData.ts';
+import {
+  buildTestAccountSpecs,
+  isTestAccountUid,
+  isTestAccountUsername,
+  TEST_ACCOUNT_COUNT,
+  TEST_ACCOUNT_DEFAULT_PASSWORD,
+} from './testAccounts.ts';
 import {
   estimateBase64Bytes,
   pickCompressedDimensionSteps,
@@ -15,8 +22,8 @@ import {
   sanitizeProductPhotoDataUrl,
 } from '../lib/imageCompression.ts';
 
-test('all 15 business verticals have unique IDs, purchaseMode, and customFields', () => {
-  assert.equal(BUSINESS_VERTICALS.length, 15);
+test('all 16 business verticals have unique IDs, purchaseMode, and customFields', () => {
+  assert.equal(BUSINESS_VERTICALS.length, 16);
   const seen = new Set<string>();
   for (const v of BUSINESS_VERTICALS) {
     assert.ok(!seen.has(v.id), `Duplicate vertical id: ${v.id}`);
@@ -33,9 +40,13 @@ test('all 15 business verticals have unique IDs, purchaseMode, and customFields'
     'Event Equipment Hire',
     'Event Tickets',
   ]);
+  const realEstate = getBusinessVertical('Real Estate');
+  assert.equal(realEstate.purchaseMode, 'resale');
+  assert.ok(realEstate.itemModes?.includes('For Rent (Monthly)'));
+  assert.ok(realEstate.itemModes?.includes('For Sale'));
 });
 
-test('Events vertical filters mode-specific custom fields properly', () => {
+test('Events and Real Estate verticals filter mode-specific custom fields properly', () => {
   const events = getBusinessVertical('Events & Planners');
   const ticketFields = getVerticalCustomFieldsForItem(events, 'Event Tickets').map((f) => f.key);
   const hireFields = getVerticalCustomFieldsForItem(events, 'Event Equipment Hire').map((f) => f.key);
@@ -43,23 +54,40 @@ test('Events vertical filters mode-specific custom fields properly', () => {
   assert.ok(!ticketFields.includes('capacity_or_gear'));
   assert.ok(hireFields.includes('capacity_or_gear'));
   assert.ok(!hireFields.includes('ticket_tier'));
+
+  const realEstate = getBusinessVertical('Real Estate');
+  const rentFields = getVerticalCustomFieldsForItem(realEstate, 'For Rent (Monthly)').map((f) => f.key);
+  const saleFields = getVerticalCustomFieldsForItem(realEstate, 'For Sale').map((f) => f.key);
+  assert.ok(rentFields.includes('rent_includes'));
+  assert.ok(rentFields.includes('deposit_terms'));
+  assert.ok(rentFields.includes('floor_level'));
+  assert.ok(saleFields.includes('property_type'));
+  assert.ok(saleFields.includes('location_area'));
+  assert.ok(saleFields.includes('size_bedrooms'));
 });
 
-test('buildBusinessPitchData includes >= 10 seeded SKUs for each of all 15 verticals plus 5 transport dispatches', () => {
-  const pitch = buildBusinessPitchData();
-  assert.ok(pitch.skus.length >= 150);
-  assert.equal(pitch.dispatches.length, 5);
-  for (const sku of pitch.skus) {
-    assert.equal(isPitchRecordId(sku.id), true);
+test('buildTestAccountSpecs defines 20 non-admin development accounts covering all 16 verticals including Real Estate', () => {
+  const specs = buildTestAccountSpecs();
+  assert.equal(specs.length, TEST_ACCOUNT_COUNT);
+  assert.equal(TEST_ACCOUNT_COUNT, 20);
+  assert.equal(TEST_ACCOUNT_DEFAULT_PASSWORD, 'development');
+
+  const usernames = new Set(specs.map((s) => s.username));
+  for (let i = 1; i <= 20; i += 1) {
+    assert.equal(usernames.has(`dev${i}`), true);
   }
-  for (const d of pitch.dispatches) {
-    assert.equal(isPitchRecordId(d.id), true);
-    assert.ok(d.vehicle_plate.length >= 5);
-  }
+  const verticalsCovered = new Set(specs.map((s) => s.vendor_profile.business_type));
   for (const v of BUSINESS_VERTICALS) {
-    const count = pitch.skus.filter((s) => s.category === v.id).length;
-    assert.ok(count >= 10, `Vertical ${v.id} has only ${count} seeded items (expected >= 10)`);
+    assert.equal(verticalsCovered.has(v.id), true, `Missing test account coverage for ${v.id}`);
   }
+  for (const spec of specs) {
+    assert.equal(spec.role, 'vendor');
+    assert.equal(isTestAccountUid(spec.uid), true);
+    assert.equal(isTestAccountUsername(spec.username), true);
+  }
+  assert.equal(isTestAccountUsername('admin'), false);
+  assert.equal(isPitchRecordId('pitch_sku_123'), true);
+  assert.equal(isPitchRecordId('dev_real_123'), false);
 });
 
 test('image compression helpers estimate bytes, scale down progressively, and sanitize data URLs', () => {

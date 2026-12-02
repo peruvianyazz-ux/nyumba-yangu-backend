@@ -9,11 +9,15 @@ import { sanitizeCustomFields, sanitizeProductPhotoDataUrl } from '../src/lib/im
 import { getCatalogUniverseStats, searchKenyaCatalog500k } from '../src/shared/kenyaCatalog500k.ts';
 import { isValidKenyanCounty } from '../src/shared/kenyaLocations.ts';
 import { estimateKenyaCorridorFare, searchKenyaRoutes } from '../src/shared/kenyaTransportRoutes.ts';
+import { isPitchRecordId } from '../src/shared/pitchSeedData.ts';
 import {
-  buildBusinessPitchData,
-  buildPersonalPitchData,
-  isPitchRecordId,
-} from '../src/shared/pitchSeedData.ts';
+  buildTestAccountSpecs,
+  isTestAccountUid,
+  isTestAccountUsername,
+  TEST_ACCOUNT_COUNT,
+  TEST_ACCOUNT_DEFAULT_PASSWORD,
+  type TestAccountsStatusResponse,
+} from '../src/shared/testAccounts.ts';
 import { isAdLive } from '../src/shared/summaryCore.ts';
 import {
   applyChanges,
@@ -1291,7 +1295,191 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
       // index already exists
     }
   }
+  const purgedFlag = await kvGet(db, 'migration:purge_legacy_pitch_v1');
+  if (purgedFlag !== '1') {
+    await purgeLegacyPitchDataEdge(db);
+    await kvSet(db, 'migration:purge_legacy_pitch_v1', '1', null);
+  }
   extendedTablesEnsured = true;
+}
+
+async function hasActiveVerifiedAdminEdge(db: D1Database): Promise<boolean> {
+  const row = await db
+    .prepare("SELECT uid FROM users WHERE admin = 1 AND pending = 0 AND uid NOT LIKE 'test_dev_%' LIMIT 1")
+    .first<{ uid: string }>();
+  return Boolean(row?.uid);
+}
+
+async function pruneExpiredPendingUsersEdge(db: D1Database, nowSec: number): Promise<void> {
+  const cutoff = nowSec - PENDING_SECONDS;
+  await db
+    .prepare('DELETE FROM encrypted_vaults WHERE user_id IN (SELECT uid FROM users WHERE pending = 1 AND created_ts < ?)')
+    .bind(cutoff)
+    .run();
+  await db
+    .prepare('DELETE FROM users WHERE pending = 1 AND created_ts < ?')
+    .bind(cutoff)
+    .run();
+}
+
+async function purgeLegacyPitchDataEdge(db: D1Database): Promise<number> {
+  let removed = 0;
+  for (const sql of [
+    "DELETE FROM market_prices WHERE id LIKE 'pitch_%'",
+    "DELETE FROM ads WHERE id LIKE 'pitch_%'",
+    "DELETE FROM sponsored_ads WHERE id LIKE 'pitch_%'",
+    "DELETE FROM vendor_listings WHERE id LIKE '%:pitch_%' OR vendor_uid LIKE 'pitch_%'",
+    "DELETE FROM shop_staff WHERE id LIKE 'pitch_%'",
+    "DELETE FROM events WHERE id LIKE 'pitch_%'",
+  ]) {
+    try {
+      const res = await db.prepare(sql).run();
+      removed += Number(res.meta?.changes || 0);
+    } catch {
+      // table may not have rows
+    }
+  }
+  try {
+    const hRows = await db.prepare('SELECT uid, payload, rev FROM household_ledgers').all<{ uid: string; payload: string; rev: number }>();
+    const stamp = nowUtcIso();
+    for (const row of hRows.results) {
+      const h = withStaticProducts(decodeZ<Partial<HouseholdData>>(row.payload));
+      const nextPurchases = h.purchases.filter((p) => !isPitchRecordId(p.id));
+      const nextSubs = (h.subscriptions || []).filter((s) => !isPitchRecordId(s.id));
+      const nextPlans = (h.plans || []).filter((pl) => !isPitchRecordId(pl.id));
+      const nextItems = h.shopping_items.filter((i) => !isPitchRecordId(i.id));
+      const nextTrips = h.trips.filter((t) => !isPitchRecordId(t.id));
+      const diff =
+        (h.purchases.length - nextPurchases.length) +
+        ((h.subscriptions || []).length - nextSubs.length) +
+        ((h.plans || []).length - nextPlans.length) +
+        (h.shopping_items.length - nextItems.length) +
+        (h.trips.length - nextTrips.length);
+      if (diff > 0) {
+        removed += diff;
+        const cleaned: HouseholdData = {
+          ...h,
+          purchases: nextPurchases,
+          subscriptions: nextSubs,
+          plans: nextPlans,
+          shopping_items: nextItems,
+          trips: nextTrips,
+        };
+        await db
+          .prepare('INSERT OR REPLACE INTO household_ledgers (uid, payload, rev, updated) VALUES (?, ?, ?, ?)')
+          .bind(row.uid, encodeZ(stripStaticProducts(cleaned)), (row.rev || 0) + 1, stamp)
+          .run();
+      }
+    }
+  } catch {
+    // ignore ledger parse issues
+  }
+  try {
+    const vRows = await db.prepare('SELECT uid, payload FROM vendor_states').all<{ uid: string; payload: string }>();
+    for (const row of vRows.results) {
+      const vState = await loadVendorState(db, row.uid);
+      const nextSkus = vState.skus.filter((s) => !isPitchRecordId(s.id));
+      const nextRestocks = vState.restocks.filter((r) => !isPitchRecordId(r.id));
+      const nextSales = vState.sales.filter((s) => !isPitchRecordId(s.id));
+      const nextDispatches = (vState.dispatches || []).filter((d) => !isPitchRecordId(d.id));
+      const diff =
+        (vState.skus.length - nextSkus.length) +
+        (vState.restocks.length - nextRestocks.length) +
+        (vState.sales.length - nextSales.length) +
+        ((vState.dispatches || []).length - nextDispatches.length);
+      if (diff > 0) {
+        removed += diff;
+        await saveVendorState(db, row.uid, {
+          ...vState,
+          skus: nextSkus,
+          restocks: nextRestocks,
+          sales: nextSales,
+          dispatches: nextDispatches,
+        });
+        const owner = await db.prepare('SELECT * FROM users WHERE uid = ?').bind(row.uid).first<DbUserRow>();
+        if (owner) await rebuildVendorListings(db, owner, nextSkus);
+      }
+    }
+  } catch {
+    // ignore vendor state parse issues
+  }
+  await kvBump(db, 'market:rev');
+  await kvBump(db, 'vendor:rev');
+  return removed;
+}
+
+async function getTestAccountsStatusEdge(db: D1Database): Promise<TestAccountsStatusResponse> {
+  const specs = buildTestAccountSpecs();
+  const [userRows, listingCounts, priceCounts, eventCounts, adCounts, pitchMkt, pitchAds, pitchListings] =
+    await Promise.all([
+      db.prepare("SELECT * FROM users WHERE uid LIKE 'test_dev_%'").all<DbUserRow>(),
+      db.prepare("SELECT vendor_uid AS uid, COUNT(*) AS cnt FROM vendor_listings WHERE vendor_uid LIKE 'test_dev_%' GROUP BY vendor_uid").all<{ uid: string; cnt: number }>(),
+      db.prepare("SELECT owner_uid AS uid, COUNT(*) AS cnt FROM market_prices WHERE owner_uid LIKE 'test_dev_%' GROUP BY owner_uid").all<{ uid: string; cnt: number }>(),
+      db.prepare("SELECT owner_uid AS uid, COUNT(*) AS cnt FROM events WHERE owner_uid LIKE 'test_dev_%' GROUP BY owner_uid").all<{ uid: string; cnt: number }>(),
+      db.prepare("SELECT owner_uid AS uid, COUNT(*) AS cnt FROM ads WHERE owner_uid LIKE 'test_dev_%' GROUP BY owner_uid").all<{ uid: string; cnt: number }>(),
+      db.prepare("SELECT COUNT(*) AS cnt FROM market_prices WHERE id LIKE 'pitch_%'").first<{ cnt: number }>(),
+      db.prepare("SELECT COUNT(*) AS cnt FROM ads WHERE id LIKE 'pitch_%'").first<{ cnt: number }>(),
+      db.prepare("SELECT COUNT(*) AS cnt FROM vendor_listings WHERE id LIKE '%:pitch_%'").first<{ cnt: number }>(),
+    ]);
+
+  const userMap = new Map(userRows.results.map((u) => [u.uid, u]));
+  const listMap = new Map(listingCounts.results.map((r) => [r.uid, Number(r.cnt || 0)]));
+  const priceMap = new Map(priceCounts.results.map((r) => [r.uid, Number(r.cnt || 0)]));
+  const eventMap = new Map(eventCounts.results.map((r) => [r.uid, Number(r.cnt || 0)]));
+  const adMap = new Map(adCounts.results.map((r) => [r.uid, Number(r.cnt || 0)]));
+
+  let activeCount = 0;
+  let totalListings = 0;
+  let totalMarketPrices = 0;
+  let totalEvents = 0;
+  let totalAds = 0;
+
+  const accounts = specs.map((spec) => {
+    const u = userMap.get(spec.uid);
+    const prof = u ? parseVendorProfile(u.vendor_profile) : spec.vendor_profile;
+    const active = Boolean(u && !u.pending && u.approved !== 0);
+    if (active) activeCount += 1;
+    const listings_count = listMap.get(spec.uid) || 0;
+    const market_prices_count = priceMap.get(spec.uid) || 0;
+    const events_count = eventMap.get(spec.uid) || 0;
+    const ads_count = adMap.get(spec.uid) || 0;
+    totalListings += listings_count;
+    totalMarketPrices += market_prices_count;
+    totalEvents += events_count;
+    totalAds += ads_count;
+    return {
+      index: spec.index,
+      uid: spec.uid,
+      username: u?.username || spec.username,
+      label: spec.label,
+      active,
+      role: (u?.role || spec.role) as 'consumer' | 'vendor' | 'admin',
+      business_type: prof?.business_type || spec.vendor_profile.business_type,
+      shop_name: prof?.shop_name || spec.vendor_profile.shop_name,
+      county: prof?.county || spec.vendor_profile.county,
+      town: prof?.town || spec.vendor_profile.town,
+      listings_count,
+      market_prices_count,
+      events_count,
+      ads_count,
+    };
+  });
+
+  return {
+    ok: true,
+    active_count: activeCount,
+    total_count: TEST_ACCOUNT_COUNT,
+    default_password_hint: TEST_ACCOUNT_DEFAULT_PASSWORD,
+    accounts,
+    data_counts: {
+      vendor_listings: totalListings,
+      market_prices: totalMarketPrices,
+      events: totalEvents,
+      ads: totalAds,
+    },
+    legacy_pitch_count:
+      Number(pitchMkt?.cnt || 0) + Number(pitchAds?.cnt || 0) + Number(pitchListings?.cnt || 0),
+  };
 }
 
 function normalizeKenyaMsisdn(raw: unknown): string {
@@ -1901,13 +2089,13 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           candidate = `Maze_${randomHex(4)}`;
         }
 
-        const countRow = await env.DB.prepare('SELECT COUNT(*) AS cnt FROM users').first<{ cnt: number }>();
-        const isFirst = !countRow || countRow.cnt === 0;
+        const nowSec = Math.floor(Date.now() / 1000);
+        await pruneExpiredPendingUsersEdge(env.DB, nowSec);
+        const isFirst = !(await hasActiveVerifiedAdminEdge(env.DB));
         const uid = randomHex(10);
         const salt = randomHex(16);
         const dummyPass = randomHex(32);
         const hash = await hashPasswordWeb(dummyPass, salt, PBKDF2_ITERATIONS);
-        const nowSec = Math.floor(Date.now() / 1000);
         const emailVerifiedInt = Boolean(cleanEmail && claims.email_verified) || claims.provider === 'phone' ? 1 : 0;
 
         await env.DB.prepare(
@@ -2000,8 +2188,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           .first();
         if (existingEmail) return json({ error: 'That email is already registered' }, 400);
 
-        const countRow = await env.DB.prepare('SELECT COUNT(*) AS cnt FROM users').first<{ cnt: number }>();
-        const isFirst = !countRow || countRow.cnt === 0;
+        const isFirst = !(await hasActiveVerifiedAdminEdge(env.DB));
         const uid = randomHex(10);
         const salt = randomHex(16);
         const hash = await hashPasswordWeb(password, salt, PBKDF2_ITERATIONS);
@@ -2106,10 +2293,11 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           .first();
         if (taken) return json({ error: 'That email is already registered' }, 400);
 
+        const promoteAdmin = !(await hasActiveVerifiedAdminEdge(env.DB)) && !isTestAccountUid(user.uid);
         await env.DB.prepare(
-          'UPDATE users SET email = ?, email_verified = 1, pending = 0, pending_email = NULL WHERE uid = ?'
+          'UPDATE users SET email = ?, email_verified = 1, pending = 0, pending_email = NULL, admin = CASE WHEN ? = 1 THEN 1 ELSE admin END, role = CASE WHEN ? = 1 THEN \'admin\' ELSE role END WHERE uid = ?'
         )
-          .bind(user.pending_email, user.uid)
+          .bind(user.pending_email, promoteAdmin ? 1 : 0, promoteAdmin ? 1 : 0, user.uid)
           .run();
 
         const token = await createSession(request, env.DB, user.uid);
@@ -5151,6 +5339,111 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         return json({ ad: nextAd, ads: await listAllAdsEdge(env.DB), rev });
       }
 
+      if (pathname === '/api/admin/test-accounts' && (request.method === 'GET' || request.method === 'POST')) {
+        const { user } = await requireSession(request, env, body);
+        if (!user.admin) return json({ error: 'Not allowed' }, 403);
+        if (request.method === 'GET') {
+          return json(await getTestAccountsStatusEdge(env.DB));
+        }
+
+        const action =
+          body.action === 'delete' || body.action === 'purge_legacy' ? body.action : 'launch';
+
+        if (action === 'purge_legacy') {
+          await purgeLegacyPitchDataEdge(env.DB);
+          await kvSet(env.DB, 'migration:purge_legacy_pitch_v1', '1', null);
+          return json(await getTestAccountsStatusEdge(env.DB));
+        }
+
+        if (action === 'delete') {
+          if (env.VAULT_R2) {
+            const fRows = await env.DB.prepare("SELECT r2_key FROM encrypted_files WHERE user_id LIKE 'test_dev_%'")
+              .all<{ r2_key: string }>();
+            for (const fr of fRows.results) {
+              await env.VAULT_R2.delete(fr.r2_key).catch(() => undefined);
+            }
+          }
+          for (const sql of [
+            "DELETE FROM sessions WHERE uid LIKE 'test_dev_%'",
+            "DELETE FROM household_ledgers WHERE uid LIKE 'test_dev_%'",
+            "DELETE FROM encrypted_files WHERE user_id LIKE 'test_dev_%'",
+            "DELETE FROM encrypted_vaults WHERE user_id LIKE 'test_dev_%'",
+            "DELETE FROM vendor_states WHERE uid LIKE 'test_dev_%'",
+            "DELETE FROM vendor_listings WHERE vendor_uid LIKE 'test_dev_%'",
+            "DELETE FROM shop_staff WHERE shop_uid LIKE 'test_dev_%'",
+            "DELETE FROM market_prices WHERE owner_uid LIKE 'test_dev_%'",
+            "DELETE FROM ads WHERE owner_uid LIKE 'test_dev_%'",
+            "DELETE FROM sponsored_ads WHERE owner_uid LIKE 'test_dev_%'",
+            "DELETE FROM mpesa_payments WHERE owner_uid LIKE 'test_dev_%'",
+            "DELETE FROM events WHERE owner_uid LIKE 'test_dev_%'",
+            "DELETE FROM pos_keys WHERE uid LIKE 'test_dev_%'",
+            "DELETE FROM pos_sync_events WHERE uid LIKE 'test_dev_%'",
+            "DELETE FROM chat_threads WHERE thread_id LIKE 'test_dev_%' OR thread_id LIKE 'peer:test_dev_%' OR thread_id LIKE '%:test_dev_%'",
+            "DELETE FROM kv_store WHERE k LIKE 'msgmark:test_dev_%' OR k LIKE 'announce_read:test_dev_%' OR k LIKE 'otp:test_dev_%' OR k LIKE 'reset:test_dev_%'",
+            "DELETE FROM users WHERE uid LIKE 'test_dev_%'",
+          ]) {
+            await env.DB.prepare(sql).run();
+          }
+          await kvBump(env.DB, 'market:rev');
+          await kvBump(env.DB, 'vendor:rev');
+          await kvBump(env.DB, 'msgmark:global');
+          return json(await getTestAccountsStatusEdge(env.DB));
+        }
+
+        // action === 'launch' (authorize or relaunch dev1–dev20)
+        await purgeLegacyPitchDataEdge(env.DB);
+        await kvSet(env.DB, 'migration:purge_legacy_pitch_v1', '1', null);
+
+        const existingNonTest = await env.DB.prepare(
+          "SELECT uid, username FROM users WHERE uid NOT LIKE 'test_dev_%'"
+        ).all<{ uid: string; username: string }>();
+        const conflict = existingNonTest.results.find((u) => isTestAccountUsername(u.username));
+        if (conflict) {
+          return json(
+            {
+              error: `Username "${conflict.username}" is already in use by a non-test account.`,
+            },
+            409
+          );
+        }
+
+        const specs = buildTestAccountSpecs();
+        const nowSec = Math.floor(Date.now() / 1000);
+        const createdIso = todayIso(env);
+
+        const hashedCreds = await Promise.all(
+          specs.map(async (spec) => {
+            const salt = randomHex(16);
+            const hash = await hashPasswordWeb(TEST_ACCOUNT_DEFAULT_PASSWORD, salt, PBKDF2_ITERATIONS);
+            return { spec, salt, hash };
+          })
+        );
+
+        const stmts: D1PreparedStatement[] = hashedCreds.map(({ spec, salt, hash }) =>
+          env.DB.prepare(
+            "INSERT INTO users (uid, username, salt, iterations, hash, admin, role, msg_visible, vendor_profile, approved, email, email_verified, pending, pending_email, created, created_ts, previous_usernames, auth_provider, has_local_password) VALUES (?, ?, ?, ?, ?, 0, 'vendor', 1, ?, 1, ?, 1, 0, NULL, ?, ?, '[]', 'password', 1) ON CONFLICT(uid) DO UPDATE SET username = excluded.username, salt = excluded.salt, iterations = excluded.iterations, hash = excluded.hash, admin = 0, role = 'vendor', msg_visible = 1, vendor_profile = COALESCE(users.vendor_profile, excluded.vendor_profile), approved = 1, email = excluded.email, email_verified = 1, pending = 0, pending_email = NULL, has_local_password = 1"
+          ).bind(
+            spec.uid,
+            spec.username,
+            salt,
+            PBKDF2_ITERATIONS,
+            hash,
+            JSON.stringify(spec.vendor_profile),
+            spec.email,
+            createdIso,
+            nowSec
+          )
+        );
+
+        if (typeof env.DB.batch === 'function') {
+          await env.DB.batch(stmts);
+        } else {
+          for (const st of stmts) await st.run();
+        }
+        await kvBump(env.DB, 'vendor:rev');
+        return json(await getTestAccountsStatusEdge(env.DB));
+      }
+
       if (pathname === '/api/admin/demo-seed' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
         if (!user.admin) return json({ error: 'Not allowed' }, 403);
@@ -5184,144 +5477,15 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           return json({ ok: true, action, counts: await countCurrent() });
         }
 
-        const stamp = nowUtcIso();
-        const hRow = await env.DB.prepare('SELECT payload, rev FROM household_ledgers WHERE uid = ?')
-          .bind(user.uid)
-          .first<{ payload: string; rev: number }>();
-        const curHousehold: HouseholdData = hRow
-          ? withStaticProducts(decodeZ<Partial<HouseholdData>>(hRow.payload))
-          : emptyHouseholdData();
-        const curRev = hRow?.rev ?? 0;
-
         if (action === 'inject') {
-          const personalPitch = buildPersonalPitchData(user.username);
-          const bizPitch = buildBusinessPitchData();
-          const curProfile = parseVendorProfile(user.vendor_profile);
-          if (!curProfile?.county || !curProfile?.town || !curProfile?.exact_location) {
-            user.vendor_profile = JSON.stringify(bizPitch.vendorProfile);
-            user.msg_visible = 1;
-            await env.DB.prepare('UPDATE users SET vendor_profile = ?, msg_visible = 1 WHERE uid = ?')
-              .bind(user.vendor_profile, user.uid)
-              .run();
-          } else if (!curProfile.stock_display_mode && bizPitch.vendorProfile.stock_display_mode) {
-            const nextProfile = {
-              ...curProfile,
-              stock_display_mode: bizPitch.vendorProfile.stock_display_mode,
-            };
-            user.vendor_profile = JSON.stringify(nextProfile);
-            await env.DB.prepare('UPDATE users SET vendor_profile = ? WHERE uid = ?')
-              .bind(user.vendor_profile, user.uid)
-              .run();
-          }
-
-          const mergedHousehold: HouseholdData = {
-            ...curHousehold,
-            custom_categories: Array.from(
-              new Set([...(curHousehold.custom_categories || []), ...(personalPitch.custom_categories || [])])
-            ),
-            custom_cadences: Array.from(
-              new Set([...(curHousehold.custom_cadences || []), ...(personalPitch.custom_cadences || [])])
-            ),
-            months: { ...curHousehold.months, ...personalPitch.months },
-            purchases: [
-              ...personalPitch.purchases,
-              ...curHousehold.purchases.filter((p) => !isPitchRecordId(p.id)),
-            ],
-            subscriptions: [
-              ...(personalPitch.subscriptions || []),
-              ...(curHousehold.subscriptions || []).filter((s) => !isPitchRecordId(s.id)),
-            ],
-            plans: [
-              ...(personalPitch.plans || []),
-              ...(curHousehold.plans || []).filter((pl) => !isPitchRecordId(pl.id)),
-            ],
-            shopping_items: [
-              ...personalPitch.shopping_items,
-              ...curHousehold.shopping_items.filter((i) => !isPitchRecordId(i.id)),
-            ],
-            trips: [
-              ...personalPitch.trips,
-              ...curHousehold.trips.filter((t) => !isPitchRecordId(t.id)),
-            ],
-          };
-          await env.DB.prepare('INSERT OR REPLACE INTO household_ledgers (uid, payload, rev, updated) VALUES (?, ?, ?, ?)')
-            .bind(user.uid, encodeZ(stripStaticProducts(mergedHousehold)), curRev + 1, stamp)
-            .run();
-
-          const vState = await loadVendorState(env.DB, user.uid);
-          vState.skus = [...bizPitch.skus, ...vState.skus.filter((s) => !isPitchRecordId(s.id))];
-          vState.restocks = [...bizPitch.restocks, ...vState.restocks.filter((r) => !isPitchRecordId(r.id))];
-          vState.sales = [...bizPitch.sales, ...vState.sales.filter((s) => !isPitchRecordId(s.id))];
-          await saveVendorState(env.DB, user.uid, vState);
-          await rebuildVendorListings(env.DB, user, vState.skus);
-
-          for (const sp of bizPitch.defaultStaffPresets) {
-            const salt = randomHex(8);
-            const pinHash = await hashStaffPinEdge(sp.pin, salt);
-            await env.DB.prepare(
-              'INSERT OR REPLACE INTO shop_staff (id, shop_uid, name, role, pin_salt, pin_hash, active, created) VALUES (?, ?, ?, ?, ?, ?, 1, ?)'
-            )
-              .bind(sp.id, user.uid, sp.name, sp.role, salt, pinHash, stamp)
-              .run();
-          }
-
-          for (const m of bizPitch.marketPrices) {
-            await env.DB.prepare(
-              'INSERT OR REPLACE INTO market_prices (id, owner_uid, product, brand, qty, unit, store, price, display_name, date, anonymous, entry_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-            )
-              .bind(
-                m.id,
-                user.uid,
-                m.product,
-                m.brand,
-                m.qty,
-                m.unit,
-                m.store,
-                m.price,
-                m.anonymous ? 'Anonymous' : user.username,
-                m.date,
-                m.anonymous ? 1 : 0,
-                m.entry_type
-              )
-              .run();
-          }
-          for (const a of bizPitch.ads) {
-            await upsertExtendedAdEdge(env.DB, {
-              ...a,
-              owner_uid: user.uid,
-              owner_username: user.username,
-              updated: stamp.slice(0, 19),
-            });
-          }
-          await kvBump(env.DB, 'market:rev');
-          return json({ ok: true, action, counts: await countCurrent() });
+          return json(
+            { error: 'Legacy pitch demo seeding has been retired. Use Admin > Development Test Accounts (dev1–dev20) instead.' },
+            410
+          );
         }
 
-        // clear ONLY pitch_* records
-        const cleanedHousehold: HouseholdData = {
-          ...curHousehold,
-          purchases: curHousehold.purchases.filter((p) => !isPitchRecordId(p.id)),
-          subscriptions: (curHousehold.subscriptions || []).filter((s) => !isPitchRecordId(s.id)),
-          plans: (curHousehold.plans || []).filter((pl) => !isPitchRecordId(pl.id)),
-          shopping_items: curHousehold.shopping_items.filter((i) => !isPitchRecordId(i.id)),
-          trips: curHousehold.trips.filter((t) => !isPitchRecordId(t.id)),
-        };
-        await env.DB.prepare('INSERT OR REPLACE INTO household_ledgers (uid, payload, rev, updated) VALUES (?, ?, ?, ?)')
-          .bind(user.uid, encodeZ(stripStaticProducts(cleanedHousehold)), curRev + 1, stamp)
-          .run();
-
-        const vState = await loadVendorState(env.DB, user.uid);
-        vState.skus = vState.skus.filter((s) => !isPitchRecordId(s.id));
-        vState.restocks = vState.restocks.filter((r) => !isPitchRecordId(r.id));
-        vState.sales = vState.sales.filter((s) => !isPitchRecordId(s.id));
-        await saveVendorState(env.DB, user.uid, vState);
-        await rebuildVendorListings(env.DB, user, vState.skus);
-
-        await env.DB.prepare("DELETE FROM shop_staff WHERE shop_uid = ? AND id LIKE 'pitch_%'").bind(user.uid).run();
-        await env.DB.prepare("DELETE FROM market_prices WHERE id LIKE 'pitch_%'").run();
-        await env.DB.prepare("DELETE FROM ads WHERE id LIKE 'pitch_%'").run();
-        await env.DB.prepare("DELETE FROM sponsored_ads WHERE id LIKE 'pitch_%'").run();
-        await kvBump(env.DB, 'market:rev');
+        await purgeLegacyPitchDataEdge(env.DB);
+        await kvSet(env.DB, 'migration:purge_legacy_pitch_v1', '1', null);
         return json({ ok: true, action, counts: await countCurrent() });
       }
 

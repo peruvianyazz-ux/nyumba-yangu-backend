@@ -1226,6 +1226,176 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
       unitOptions: ['unit(s)', 'pair', 'set', 'kg', 'L'],
     },
   },
+  {
+    id: 'Real Estate',
+    shortLabel: 'Real Estate & Property',
+    gridLabel: 'Real Estate',
+    businessSubtitle: 'Apartments, Houses & Plots',
+    appTitle: 'Maze® Real Estate',
+    heroEyebrow: 'Rentals, Property Sales & Lettings Desk',
+    heroHeadline: 'List monthly rentals, deposits, included utilities, houses & plots with clarity.',
+    moreTagline: 'Live Property & Rental Sync',
+    moreHeadline: 'Keep rent schedules, unit availability, and viewing leads aligned across Kenya.',
+    heroImage: '/assets/aistudio/WhatsApp_Image_2026-12-01_at_16.50.49__3__7197fbea.jpeg',
+    heroAlt: 'Bright modern furnished apartment bedroom with clean finishes',
+    galleryImages: [
+      '/assets/aistudio/WhatsApp_Image_2026-12-01_at_16.50.49__3__7197fbea.jpeg',
+    ],
+    purchaseMode: 'resale',
+    allowPhotoUpload: true,
+    itemModes: [
+      'For Rent (Monthly)',
+      'For Sale',
+      'Short Stay / Furnished',
+      'Commercial / Office',
+      'Land & Plot',
+    ],
+    customFields: [
+      {
+        key: 'property_type',
+        label: 'Apartment / Property Type',
+        type: 'select',
+        options: [
+          'Bedsitter',
+          'Studio / Loft',
+          '1 Bedroom Apartment',
+          '2 Bedroom Apartment',
+          '3+ Bedroom Apartment',
+          'Maisonette / Townhouse',
+          'Villa / Standalone',
+          'Shop / Office Space',
+          'Residential / Commercial Plot',
+        ],
+      },
+      {
+        key: 'location_area',
+        label: 'Location / Estate & Road',
+        type: 'text',
+        placeholder: 'e.g. Kilimani · Argwings Kodhek Rd',
+      },
+      {
+        key: 'floor_level',
+        label: 'Floor Level',
+        type: 'select',
+        options: [
+          'Ground Floor',
+          '1st Floor',
+          '2nd Floor',
+          '3rd–5th Floor',
+          '6th+ Floor (Lift)',
+          'Standalone / Maisonette',
+          'Open Land / Plot',
+        ],
+      },
+      {
+        key: 'deposit_terms',
+        label: 'Deposit Required',
+        type: 'text',
+        placeholder: 'e.g. 1 Month Rent + Ksh 5,000 Water Deposit',
+      },
+      {
+        key: 'rent_includes',
+        label: 'What Rent / Price Includes',
+        type: 'text',
+        placeholder: 'e.g. Water, Wi-Fi, 24/7 Security, Garbage, Parking',
+      },
+      {
+        key: 'size_bedrooms',
+        label: 'Size / Bedrooms & Finish',
+        type: 'text',
+        placeholder: 'e.g. 2 Bed · Master Ensuite · 1,100 sq ft',
+      },
+    ],
+    quickActions: [
+      {
+        id: 're_add_rental',
+        label: 'Add Rental Unit',
+        subtitle: 'Rent, deposit, floor & inclusions',
+        kind: 'quick_sku',
+        accent: 'primary',
+        prefill: {
+          category: 'Real Estate',
+          unit: 'month',
+          item_mode: 'For Rent (Monthly)',
+        },
+      },
+      {
+        id: 're_add_sale',
+        label: 'List Property For Sale',
+        subtitle: 'Houses, apartments & land plots',
+        kind: 'quick_sku',
+        accent: 'amber',
+        prefill: {
+          category: 'Real Estate',
+          unit: 'property',
+          item_mode: 'For Sale',
+        },
+      },
+      {
+        id: 're_collect',
+        label: 'Collect Rent / Deposit',
+        subtitle: 'Record rent or booking M-Pesa payment',
+        kind: 'pos_checkout',
+        accent: 'slate',
+      },
+      {
+        id: 're_upkeep',
+        label: 'Log Caretaking / Repairs',
+        subtitle: 'Maintenance, paint & utility bills',
+        kind: 'quick_expense',
+        accent: 'slate',
+        prefill: {
+          category: 'Real Estate',
+          unit: 'unit(s)',
+          expense_mode: 'service_consumable',
+        },
+      },
+    ],
+    theme: {
+      primaryHex: '#4F46E5',
+      primaryHoverHex: '#4338CA',
+      gradientCss: 'linear-gradient(135deg, #4F46E5 0%, #6366F1 100%)',
+      activeShadowCss: '0 4px 14px rgba(79, 70, 229, 0.34)',
+      tintBgCss: 'rgba(238, 242, 255, 0.92)',
+      tintBorderCss: '#C7D2FE',
+      tintTextHex: '#3730A3',
+      heroDarkHex: '#1E1B4B',
+      heroOverlayGradient:
+        'linear-gradient(90deg, rgba(30,27,75,0.94) 0%, rgba(55,48,163,0.82) 55%, rgba(99,102,241,0.28) 100%)',
+      heroTaglineColorHex: '#C7D2FE',
+    },
+    fields: {
+      codeLabel: 'Unit / Plot Code',
+      codePlaceholder: 'APT-B4',
+      showBarcode: false,
+      barcodeToggleLabel: 'Attach Title / Plot Ref',
+      nameLabel: 'Property / Unit Title',
+      namePlaceholder: 'e.g. 2 Bedroom Apartment · Kilimani Heights Unit 4B',
+      specsLabel: 'Property Summary & Viewing Hours',
+      specsPlaceholder: 'e.g. Balcony, borehole water, DSTV ready, daily viewings 9AM–5PM',
+      specSuggestions: ['Deposit Terms', 'Water & Wi-Fi', 'Parking & Security'],
+      costLabel: 'Upkeep / Acquisition Cost',
+      priceLabel: 'Monthly Rent / Sale Price (KES)',
+      stockLabel: 'Available Units / Plots',
+      alertLabel: 'Vacancy Alert',
+      publishLabel: 'Publish Property',
+      addButtonLabel: 'Add Property Listing',
+      emptyStateCopy:
+        'No rental units or properties listed yet. Add apartments for rent, houses for sale, commercial spaces, or plots with deposit & included utilities.',
+      inventoryHeading: 'Active Rentals, Houses & Plots Desk',
+      inventorySubheading:
+        'Publish apartment type, location, floor level, deposit terms, and what rent includes (water, Wi-Fi, security, parking).',
+      posHeading: 'Rent, Deposit & Booking Desk',
+      posSubheading: 'Record monthly rent, security deposits, short-stay nights, or plot booking fees.',
+      restockHeading: 'Property Maintenance, Repairs & Caretaking Log',
+      restockSubheading: 'Track plumbing, painting, security, and agent expenses without mixing into property stock.',
+      purchaseSupplierLabel: 'Contractor / Caretaker / Utility',
+      purchaseItemLabel: 'Maintenance / Property Expense',
+      purchaseDefaultAddToSkus: false,
+      defaultUnit: 'month',
+      unitOptions: ['month', 'night', 'year', 'sqft', 'acre', 'plot', 'property', 'unit(s)'],
+    },
+  },
 ] as const;
 
 const VERTICAL_MAP: ReadonlyMap<string, BusinessVerticalConfig> = new Map(
@@ -1257,6 +1427,18 @@ export function normalizeBusinessVerticalId(raw?: unknown): BusinessVerticalId {
   if (lower.includes('furn')) return 'Furniture';
   if (lower.includes('school') || lower.includes('book')) return 'School';
   if (lower.includes('tool') || lower.includes('util')) return 'Utilities & Tools';
+  if (
+    lower.includes('real estate') ||
+    lower.includes('property') ||
+    lower.includes('apartment') ||
+    lower.includes('bedsitter') ||
+    lower.includes('maisonette') ||
+    lower.includes('letting') ||
+    lower.includes('housing') ||
+    lower.includes('plot')
+  ) {
+    return 'Real Estate';
+  }
   return DEFAULT_BUSINESS_VERTICAL;
 }
 

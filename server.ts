@@ -1370,6 +1370,22 @@ app.post(
   })
 );
 
+app.get(
+  '/api/admin/test-accounts',
+  wrap(async (req, res) => {
+    const { store, user } = await requireSession(req);
+    res.json(await store.adminGetTestAccounts(user));
+  })
+);
+
+app.post(
+  '/api/admin/test-accounts',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json(await store.adminManageTestAccounts(user, String(body.action || 'launch')));
+  })
+);
+
 app.post(
   '/api/admin/import-legacy',
   wrap(async (req, res) => {

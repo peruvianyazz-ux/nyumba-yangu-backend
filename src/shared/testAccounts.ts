@@ -1,0 +1,251 @@
+import type { BusinessVerticalId } from './businessVerticals.ts';
+import type { VendorProfile } from './types.ts';
+
+export const TEST_ACCOUNT_UID_PREFIX = 'test_dev_';
+export const TEST_ACCOUNT_DEFAULT_PASSWORD = 'development';
+export const TEST_ACCOUNT_COUNT = 20;
+
+export function isTestAccountUid(uid?: string | null): boolean {
+  return typeof uid === 'string' && uid.startsWith(TEST_ACCOUNT_UID_PREFIX);
+}
+
+export function isTestAccountUsername(username?: string | null): boolean {
+  return /^dev([1-9]|1\d|20)$/i.test(String(username || '').trim());
+}
+
+export interface TestAccountSpec {
+  index: number;
+  uid: string;
+  username: string;
+  label: string;
+  email: string;
+  role: 'vendor';
+  vendor_profile: VendorProfile;
+}
+
+export interface TestAccountPublicStatus {
+  index: number;
+  uid: string;
+  username: string;
+  label: string;
+  active: boolean;
+  role: 'consumer' | 'vendor' | 'admin';
+  business_type?: string | null;
+  shop_name?: string | null;
+  county?: string | null;
+  town?: string | null;
+  listings_count: number;
+  market_prices_count: number;
+  events_count: number;
+  ads_count: number;
+}
+
+export interface TestAccountsStatusResponse {
+  ok: boolean;
+  active_count: number;
+  total_count: number;
+  default_password_hint: string;
+  accounts: TestAccountPublicStatus[];
+  data_counts: {
+    vendor_listings: number;
+    market_prices: number;
+    events: number;
+    ads: number;
+  };
+  legacy_pitch_count: number;
+}
+
+const TEST_ACCOUNT_BLUEPRINTS: ReadonlyArray<{
+  business_type: BusinessVerticalId;
+  shop_name: string;
+  county: string;
+  town: string;
+  exact_location: string;
+  icon: string;
+}> = [
+  {
+    business_type: 'Shopping',
+    shop_name: 'Dev 1 Kilimani Minimart',
+    county: 'Nairobi',
+    town: 'Kilimani',
+    exact_location: 'Argwings Kodhek Rd, Block A',
+    icon: 'icon:mart-bag',
+  },
+  {
+    business_type: 'Real Estate',
+    shop_name: 'Dev 2 Kileleshwa Homes & Lettings',
+    county: 'Nairobi',
+    town: 'Kileleshwa',
+    exact_location: 'Oloitoktok Rd, Suites 4',
+    icon: 'icon:real-estate',
+  },
+  {
+    business_type: 'Groceries',
+    shop_name: 'Dev 3 Wakulima Fresh Greens',
+    county: 'Nairobi',
+    town: 'Nairobi CBD',
+    exact_location: 'Haile Selassie Ave, Stall 12',
+    icon: 'icon:fruit-stand',
+  },
+  {
+    business_type: 'Food',
+    shop_name: 'Dev 4 Westlands Grill & Kitchen',
+    county: 'Nairobi',
+    town: 'Westlands',
+    exact_location: 'Mpaka Rd, Ground Floor',
+    icon: 'icon:chef-hat',
+  },
+  {
+    business_type: 'Travelling & Transport',
+    shop_name: 'Dev 5 Rift Express SACCO',
+    county: 'Nakuru',
+    town: 'Nakuru Town',
+    exact_location: 'Kenyatta Ave Main Stage',
+    icon: 'icon:delivery-bike',
+  },
+  {
+    business_type: 'Events & Planners',
+    shop_name: 'Dev 6 Mombasa Coastal Events',
+    county: 'Mombasa',
+    town: 'Nyali',
+    exact_location: 'Links Rd, Pavilion 2',
+    icon: 'icon:laundry-sparkle',
+  },
+  {
+    business_type: 'Building & Construction',
+    shop_name: 'Dev 7 Thika Road Timber & Cement',
+    county: 'Kiambu',
+    town: 'Thika',
+    exact_location: 'Garissa Rd Yard 9',
+    icon: 'icon:hardware-hammer',
+  },
+  {
+    business_type: 'Electronics',
+    shop_name: 'Dev 8 Luthor Tech & Phones',
+    county: 'Nairobi',
+    town: 'Nairobi CBD',
+    exact_location: 'Luthuli Ave, Shop 18',
+    icon: 'icon:electronics',
+  },
+  {
+    business_type: 'Clothes & Shoes',
+    shop_name: 'Dev 9 Kisumu Kicks & Apparel',
+    county: 'Kisumu',
+    town: 'Kisumu CBD',
+    exact_location: 'Oginga Odinga St, Stall 7',
+    icon: 'icon:sneaker',
+  },
+  {
+    business_type: 'Fashion',
+    shop_name: 'Dev 10 Eldoret Scents & Watches',
+    county: 'Uasin Gishu',
+    town: 'Eldoret',
+    exact_location: 'Uganda Rd, Arcade 3',
+    icon: 'icon:fashion-hanger',
+  },
+  {
+    business_type: 'Services',
+    shop_name: 'Dev 11 Ruaka Grooming & Salon',
+    county: 'Kiambu',
+    town: 'Ruaka',
+    exact_location: 'Limuru Rd, Suite 2B',
+    icon: 'icon:tailor-scissors',
+  },
+  {
+    business_type: 'Furniture',
+    shop_name: 'Dev 12 Ngong Road Furniture Hub',
+    county: 'Nairobi',
+    town: 'Karen',
+    exact_location: 'Ngong Rd Showroom 5',
+    icon: 'icon:home-bedding',
+  },
+  {
+    business_type: 'Home Accessories',
+    shop_name: 'Dev 13 Eastleigh Duvets & Linen',
+    county: 'Nairobi',
+    town: 'Eastleigh',
+    exact_location: '1st Avenue Mall, Shop 24',
+    icon: 'icon:home-bedding',
+  },
+  {
+    business_type: 'Kitchen',
+    shop_name: 'Dev 14 Kamukunji Cookware Depot',
+    county: 'Nairobi',
+    town: 'Kamukunji',
+    exact_location: 'Workshop Lane, Bay 6',
+    icon: 'icon:dining-plate',
+  },
+  {
+    business_type: 'School',
+    shop_name: 'Dev 15 Machakos Bookshop & CBC',
+    county: 'Machakos',
+    town: 'Machakos Town',
+    exact_location: 'Mbolu Malu Rd, Shop 3',
+    icon: 'icon:bookshop',
+  },
+  {
+    business_type: 'Utilities & Tools',
+    shop_name: 'Dev 16 Kisii Solar & Power Tools',
+    county: 'Kisii',
+    town: 'Kisii Town',
+    exact_location: 'Hospital Rd, Depot 1',
+    icon: 'icon:solar-energy',
+  },
+  {
+    business_type: 'Real Estate',
+    shop_name: 'Dev 17 Syokimau Apartments & Plots',
+    county: 'Machakos',
+    town: 'Syokimau',
+    exact_location: 'Mombasa Rd, Gateway Plaza',
+    icon: 'icon:real-estate',
+  },
+  {
+    business_type: 'Shopping',
+    shop_name: 'Dev 18 Nanyuki Central Provision',
+    county: 'Laikipia',
+    town: 'Nanyuki',
+    exact_location: 'Kenyatta Hwy, Plot 11',
+    icon: 'icon:general-store',
+  },
+  {
+    business_type: 'Food',
+    shop_name: 'Dev 19 Naivasha Lakeside Bites',
+    county: 'Nakuru',
+    town: 'Naivasha',
+    exact_location: 'Moi Ave, Corner Cafe',
+    icon: 'icon:burger',
+  },
+  {
+    business_type: 'Services',
+    shop_name: 'Dev 20 Kakamega Express Repairs',
+    county: 'Kakamega',
+    town: 'Kakamega Town',
+    exact_location: 'Canon Awori St, Stall 10',
+    icon: 'icon:wrench-tools',
+  },
+];
+
+export function buildTestAccountSpecs(): TestAccountSpec[] {
+  return TEST_ACCOUNT_BLUEPRINTS.map((bp, idx) => {
+    const index = idx + 1;
+    const padded = String(index).padStart(2, '0');
+    return {
+      index,
+      uid: `${TEST_ACCOUNT_UID_PREFIX}${padded}`,
+      username: `dev${index}`,
+      label: `Development ${index}`,
+      email: `dev${index}@test.maze.local`,
+      role: 'vendor',
+      vendor_profile: {
+        business_type: bp.business_type,
+        shop_name: bp.shop_name,
+        county: bp.county,
+        town: bp.town,
+        exact_location: bp.exact_location,
+        contact_info: `0700000${padded}`,
+        icon: bp.icon,
+        stock_display_mode: 'exact',
+      },
+    };
+  });
+}

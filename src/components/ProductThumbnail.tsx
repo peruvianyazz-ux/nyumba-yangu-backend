@@ -772,6 +772,17 @@ function renderInlineProductSvg(iconKey: ProductIconKey, px: number): React.Reac
         </svg>
       );
 
+    case 'real_estate_home':
+      return (
+        <svg {...common}>
+          <path d="M10 30L32 12l22 18" fill="#4F46E5" stroke="#312E81" strokeWidth="2.5" strokeLinejoin="round" />
+          <path d="M16 28v24h32V28" fill="#EEF2FF" stroke="#312E81" strokeWidth="2.4" strokeLinejoin="round" />
+          <rect x="27" y="37" width="10" height="15" rx="1.5" fill="#6366F1" stroke="#312E81" strokeWidth="1.8" />
+          <rect x="20" y="30" width="7" height="6" rx="1" fill="#C7D2FE" stroke="#4338CA" strokeWidth="1.5" />
+          <rect x="37" y="30" width="7" height="6" rx="1" fill="#C7D2FE" stroke="#4338CA" strokeWidth="1.5" />
+        </svg>
+      );
+
     case 'basket':
     default:
       return (

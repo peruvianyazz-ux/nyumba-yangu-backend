@@ -24,7 +24,8 @@ export type MarketplaceDepartment =
   | 'Kitchen'
   | 'Food'
   | 'Groceries'
-  | 'Services';
+  | 'Services'
+  | 'Real Estate';
 
 export const MARKETPLACE_DEPARTMENTS: ReadonlyArray<{
   id: MarketplaceDepartment;
@@ -35,6 +36,7 @@ export const MARKETPLACE_DEPARTMENTS: ReadonlyArray<{
     id: dept,
     label: dept,
   })),
+  { id: 'Real Estate', label: 'Real Estate' },
 ];
 
 export function mapRawDepartment(
@@ -91,8 +93,20 @@ export function mapRawDepartment(
   if (dept === 'services' || /salon|barber|repair|laundry service/.test(dept)) {
     return 'Services';
   }
+  if (dept === 'real estate' || /real estate|property|lettings|apartments|rentals/.test(dept)) {
+    return 'Real Estate';
+  }
 
-  // 2. Travel & Transport
+  // 2. Real Estate & Property
+  if (
+    /\b(bedsitter|studio apartment|1 bedroom|2 bedroom|3 bedroom|maisonette|townhouse|villa|duplex|penthouse|short stay|furnished apartment|office space|plot for sale|house for rent|house for sale|land for sale|real estate|monthly rent)\b/i.test(
+      raw
+    )
+  ) {
+    return 'Real Estate';
+  }
+
+  // 3. Travel & Transport
   if (/\b(matatu|boda|tuktuk|tuk-tuk|sgr|madaraka express|shuttle|stage fare|bus fare|coach|express fare)\b/i.test(raw)) {
     return 'Travelling & Transport';
   }

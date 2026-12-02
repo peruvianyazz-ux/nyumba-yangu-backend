@@ -29,6 +29,7 @@ import type {
   VendorStaffRole,
   VaultEnvelope,
 } from '../shared/types.ts';
+import type { TestAccountsStatusResponse } from '../shared/testAccounts.ts';
 import { decodeZ, encodeZ } from './compress.ts';
 import { stripStaticProducts, withStaticProducts } from '../shared/syncCore.ts';
 
@@ -1156,6 +1157,20 @@ export const api = {
       'POST',
       '/api/admin/ads',
       { action: 'delete', id },
+      token
+    ),
+
+  adminTestAccountsStatus: (token: string | null) =>
+    requestJson<TestAccountsStatusResponse>('GET', '/api/admin/test-accounts', undefined, token),
+
+  adminManageTestAccounts: (
+    token: string | null,
+    action: 'launch' | 'delete' | 'purge_legacy'
+  ) =>
+    requestJson<TestAccountsStatusResponse>(
+      'POST',
+      '/api/admin/test-accounts',
+      { action },
       token
     ),
 

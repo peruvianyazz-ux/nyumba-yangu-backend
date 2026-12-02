@@ -34,7 +34,6 @@ import {
 import { UNITS } from '../shared/syncCore.ts';
 import { api } from '../lib/api.ts';
 import {
-  FIFTEEN_DEPARTMENTS,
   getCatalogUniverseStats,
   searchKenyaCatalog500k,
 } from '../shared/kenyaCatalog500k.ts';
@@ -59,7 +58,7 @@ import {
   useExtraKenyanCatalog,
   type MarketplaceDepartment,
 } from '../lib/extraCatalog.ts';
-import { formatCustomFieldBadges, getBusinessVertical } from '../shared/businessVerticals.ts';
+import { BUSINESS_VERTICALS, formatCustomFieldBadges, getBusinessVertical } from '../shared/businessVerticals.ts';
 import { getProductVisual } from '../lib/productVisuals.ts';
 import { BarcodeComparisonSheet } from './BarcodeComparisonSheet.tsx';
 import { BarcodeScannerModal } from './BarcodeScannerModal.tsx';
@@ -397,9 +396,9 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
 
   const departmentCounts = useMemo(() => {
     const counts = { All: universeStats.total + prices.length } as Record<MarketplaceDepartment, number>;
-    for (const dept of FIFTEEN_DEPARTMENTS) {
-      const k = dept as MarketplaceDepartment;
-      counts[k] = (catalogSearchRes.department_counts?.[dept] ?? universeStats.departmentCounts[dept] ?? 0);
+    for (const v of BUSINESS_VERTICALS) {
+      const k = v.id as MarketplaceDepartment;
+      counts[k] = (catalogSearchRes.department_counts?.[v.id] ?? universeStats.departmentCounts[v.id] ?? 0);
     }
     for (const p of prices) {
       const dept = mapRawDepartment(productCatMap.get(p.product.toLowerCase()), p.product);
@@ -905,7 +904,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
               </h2>
               <p className="text-xs text-slate-600 mt-0.5 tabular-nums">
                 Crowd-shared prices ({prices.length}) · Kenyan catalog (
-                {(catalogSearchRes.catalog_universe_total || universeStats.total).toLocaleString()}+ items across 15 departments) · Live vendor shelves ({vendorListings.length})
+                {(catalogSearchRes.catalog_universe_total || universeStats.total).toLocaleString()}+ items across {BUSINESS_VERTICALS.length} departments) · Live vendor shelves ({vendorListings.length})
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">

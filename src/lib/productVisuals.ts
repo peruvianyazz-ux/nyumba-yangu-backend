@@ -76,6 +76,7 @@ export type ProductIconKey =
   | 'service_scissors'
   | 'school_book'
   | 'watch_jewel'
+  | 'real_estate_home'
   | 'basket';
 
 export interface ProductVisualSpec {
@@ -149,6 +150,10 @@ const DEPARTMENT_STYLES: Record<
   Services: {
     frameClass: 'bg-gradient-to-br from-cyan-50/95 via-indigo-50/90 to-white border-cyan-200/80 shadow-xs',
     badgeClass: 'bg-cyan-500/12 text-cyan-900 border-cyan-200/70',
+  },
+  'Real Estate': {
+    frameClass: 'bg-gradient-to-br from-indigo-50/95 via-violet-50/90 to-white border-indigo-200/80 shadow-xs',
+    badgeClass: 'bg-indigo-500/12 text-indigo-900 border-indigo-200/70',
   },
 };
 
@@ -936,6 +941,12 @@ const KEYWORD_RULES: KeywordVisualRule[] = [
     label: 'Cooking Gas & Fuel',
     department: 'Utilities & Tools',
   },
+  {
+    pattern: /\b(apartments?|bedsitter|maisonette|townhouse|villa|duplex|penthouse|short\s*stay|office\s*space|plot\s*for\s*sale|house\s*for\s*(rent|sale)|land\s*for\s*sale|real\s*estate|studio\s*flat)\b/i,
+    iconKey: 'real_estate_home',
+    label: 'Real Estate & Property',
+    department: 'Real Estate',
+  },
 ];
 
 const DEPARTMENT_FALLBACK_ICON: Record<DepartmentTone, { iconKey: ProductIconKey; label: string }> = {
@@ -954,6 +965,7 @@ const DEPARTMENT_FALLBACK_ICON: Record<DepartmentTone, { iconKey: ProductIconKey
   Food: { iconKey: 'burger', label: 'Ready Food' },
   Groceries: { iconKey: 'greens', label: 'Fresh Produce' },
   Services: { iconKey: 'service_scissors', label: 'Local Services' },
+  'Real Estate': { iconKey: 'real_estate_home', label: 'Real Estate & Property' },
 };
 
 export function getProductVisual(

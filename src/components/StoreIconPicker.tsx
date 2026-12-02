@@ -6,6 +6,7 @@ import {
   Bike,
   BookOpen,
   Boxes,
+  Building2,
   Calculator,
   ChefHat,
   Coffee,
@@ -237,6 +238,12 @@ export const STORE_ICON_PRESETS: StoreIconPreset[] = [
     label: 'Sound & Gadgets',
     gradient: 'from-purple-600 to-indigo-900',
     renderIcon: (cls) => <Headphones className={cls} />,
+  },
+  {
+    id: 'icon:real-estate',
+    label: 'Real Estate & Homes',
+    gradient: 'from-indigo-600 to-violet-800',
+    renderIcon: (cls) => <Building2 className={cls} />,
   },
 ];
 

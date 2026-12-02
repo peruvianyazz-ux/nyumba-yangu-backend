@@ -106,7 +106,7 @@ export const CategoryPickerButton: React.FC<CategoryPickerButtonProps> = ({
           <div
             ref={panelRef}
             role="listbox"
-            aria-label="All 15 marketplace categories"
+            aria-label={`All ${BUSINESS_VERTICALS.length} marketplace categories`}
             className="fixed z-[90] rounded-3xl p-3 shadow-[0_20px_50px_rgba(15,23,42,0.22)] border border-slate-200/90 box-border"
             style={{
               left: `${coords.left}px`,
@@ -120,7 +120,7 @@ export const CategoryPickerButton: React.FC<CategoryPickerButtonProps> = ({
           >
             <div className="flex items-center justify-between gap-2 px-1 pb-2 border-b border-slate-200/80 mb-2">
               <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600 truncate">
-                15 Kenyan Categories
+                {BUSINESS_VERTICALS.length} Kenyan Categories
               </span>
               <span className="text-[11px] font-semibold text-slate-500 tabular-nums shrink-0">
                 {Math.max(1075, departmentCounts.All).toLocaleString()}+ items

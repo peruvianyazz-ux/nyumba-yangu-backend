@@ -37,6 +37,10 @@ import {
   SUPPORT_EMAIL,
   SUPPORT_PHONE,
 } from '../shared/syncCore.ts';
+import {
+  isTestAccountUid,
+  type TestAccountsStatusResponse,
+} from '../shared/testAccounts.ts';
 import type {
   ActiveSessionInfo,
   AdminAccountSummary,
@@ -118,19 +122,9 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
   const [accounts, setAccounts] = useState<AdminAccountSummary[]>([]);
   const [loadingAccounts, setLoadingAccounts] = useState(false);
   const [policyDraft, setPolicyDraft] = useState<Policies>(policies);
-  const [demoCounts, setDemoCounts] = useState<{
-    personal_purchases: number;
-    personal_subscriptions: number;
-    personal_plans: number;
-    business_skus: number;
-    business_restocks: number;
-    business_sales: number;
-    business_staff: number;
-    business_dispatches?: number;
-    market_prices: number;
-    ads: number;
-  } | null>(null);
-  const [demoBusy, setDemoBusy] = useState(false);
+  const [testAccountsStatus, setTestAccountsStatus] = useState<TestAccountsStatusResponse | null>(null);
+  const [testAccountsBusy, setTestAccountsBusy] = useState(false);
+  const [showTestAccountsList, setShowTestAccountsList] = useState(false);
   const [legacyUrl, setLegacyUrl] = useState('');
   const [legacyToken, setLegacyToken] = useState('');
   const [legacyBusy, setLegacyBusy] = useState(false);
@@ -197,8 +191,8 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
         )
         .finally(() => setLoadingAccounts(false));
       api
-        .adminDemoSeed(session.token, 'status')
-        .then((res) => setDemoCounts(res.counts))
+        .adminTestAccountsStatus(session.token)
+        .then((res) => setTestAccountsStatus(res))
         .catch(() => null);
     }
   }, [open, tab, session.admin, session.token]);
@@ -501,27 +495,33 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
     }
   };
 
-  const handleDemoSeedAction = async (action: 'inject' | 'clear') => {
+  const handleTestAccountsAction = async (action: 'launch' | 'delete' | 'purge_legacy') => {
     setFeedback(null);
-    setDemoBusy(true);
+    setTestAccountsBusy(true);
     try {
-      const res = await api.adminDemoSeed(session.token, action);
-      setDemoCounts(res.counts);
+      const res = await api.adminManageTestAccounts(session.token, action);
+      setTestAccountsStatus(res);
+      const refreshedAccounts = await api.adminAccounts(session.token).catch(() => null);
+      if (refreshedAccounts?.accounts) {
+        setAccounts(refreshedAccounts.accounts);
+      }
       setFeedback({
         type: 'ok',
         text:
-          action === 'inject'
-            ? 'Injected 150+ editable pitch demo records across all 15 business mini-apps, Personal & Market.'
-            : 'Cleared all pitch demo records (real user data untouched).',
+          action === 'launch'
+            ? `Authorized ${res.active_count}/${res.total_count} development test accounts (dev1–dev20, password: "${res.default_password_hint}") across all business mini-apps.`
+            : action === 'delete'
+              ? 'Deleted all development test accounts (dev1–dev20) and removed all their public/private test data.'
+              : 'Purged all legacy pitch demo records from public and account stores.',
       });
       onDataMutated?.();
     } catch (err) {
       setFeedback({
         type: 'err',
-        text: err instanceof Error ? err.message : 'Could not update demo dataset',
+        text: err instanceof Error ? err.message : 'Could not update test accounts',
       });
     } finally {
-      setDemoBusy(false);
+      setTestAccountsBusy(false);
     }
   };
 
@@ -1329,6 +1329,11 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                           {acc.role === 'vendor' && (
                             <span className="text-[#15803D]">(Vendor)</span>
                           )}
+                          {isTestAccountUid(acc.uid) && (
+                            <span className="ml-1 inline-flex items-center px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[10px] font-semibold border border-indigo-200">
+                              Test Account
+                            </span>
+                          )}
                         </p>
                         <p className="text-slate-500">{acc.email || 'No email'}</p>
                       </div>
@@ -1406,39 +1411,60 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                 </div>
               </form>
 
-              {/* Native 15-Vertical Pitch Demo Data Manager */}
-              <div className="p-4 rounded-xl border border-[#BCE6C6] bg-[#ECF9F0]/60 space-y-3">
+              {/* Development Test Accounts (dev1–dev20) Lifecycle & Legacy Mock Purge */}
+              <div className="p-4 rounded-xl border border-indigo-200 bg-indigo-50/50 space-y-3">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
                     <h4 className="text-sm font-bold text-slate-900">
-                      Pitch Demo Dataset (150+ Editable Records · 15 Mini-Apps)
+                      Development Test Accounts (dev1–dev20)
                     </h4>
                     <p className="text-xs text-slate-600 mt-0.5">
-                      Injects 10 custom-tailored SKUs for every one of the 15 business mini-apps plus SACCO fleet dispatches, purchases, subscriptions, plans, restocks, sales, staff (Till PINs 1234 &amp; 2580), community prices, and vendor ads. Edit/delete any record individually or clear all in one click.
+                      Authorize 20 test accounts (Development 1 to Development 20; usernames{' '}
+                      <span className="font-mono font-semibold text-slate-800">dev1</span>–
+                      <span className="font-mono font-semibold text-slate-800">dev20</span>, default password{' '}
+                      <span className="font-mono font-semibold text-slate-800">
+                        {testAccountsStatus?.default_password_hint || 'development'}
+                      </span>
+                      ) to open businesses across all mini-apps including Real Estate, publish listings, events, ads &amp; community prices. Delete anytime to wipe all test accounts and their public data, then relaunch for future benchmarks or surveys.
                     </p>
                   </div>
+                  <span
+                    className={`px-2.5 py-1 rounded-xl text-[11px] font-bold shrink-0 ${
+                      (testAccountsStatus?.active_count || 0) > 0
+                        ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                        : 'bg-slate-100 text-slate-600 border border-slate-200'
+                    }`}
+                  >
+                    {testAccountsStatus
+                      ? `${testAccountsStatus.active_count} / ${testAccountsStatus.total_count} Active`
+                      : 'Loading...'}
+                  </span>
                 </div>
 
-                {demoCounts && (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs tabular-nums">
+                {testAccountsStatus && (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs tabular-nums">
                     <div className="bg-white border border-slate-200 rounded-lg px-3 py-2">
-                      <span className="text-slate-500">Purchases / Subs / Plans</span>
+                      <span className="text-slate-500">Test Listings</span>
                       <p className="font-mono font-bold text-slate-900">
-                        {demoCounts.personal_purchases} / {demoCounts.personal_subscriptions} /{' '}
-                        {demoCounts.personal_plans}
+                        {testAccountsStatus.data_counts.vendor_listings}
                       </p>
                     </div>
                     <div className="bg-white border border-slate-200 rounded-lg px-3 py-2">
-                      <span className="text-slate-500">SKUs / Restocks / Sales / Trips</span>
+                      <span className="text-slate-500">Market Prices</span>
                       <p className="font-mono font-bold text-slate-900">
-                        {demoCounts.business_skus} / {demoCounts.business_restocks} /{' '}
-                        {demoCounts.business_sales} / {demoCounts.business_dispatches ?? 0}
+                        {testAccountsStatus.data_counts.market_prices}
                       </p>
                     </div>
-                    <div className="bg-white border border-slate-200 rounded-lg px-3 py-2 col-span-2 sm:col-span-1">
-                      <span className="text-slate-500">Staff / Market / Ads</span>
+                    <div className="bg-white border border-slate-200 rounded-lg px-3 py-2">
+                      <span className="text-slate-500">Events / Ads</span>
                       <p className="font-mono font-bold text-slate-900">
-                        {demoCounts.business_staff} / {demoCounts.market_prices} / {demoCounts.ads}
+                        {testAccountsStatus.data_counts.events} / {testAccountsStatus.data_counts.ads}
+                      </p>
+                    </div>
+                    <div className="bg-white border border-slate-200 rounded-lg px-3 py-2">
+                      <span className="text-slate-500">Legacy Mock Data</span>
+                      <p className="font-mono font-bold text-slate-900">
+                        {testAccountsStatus.legacy_pitch_count}
                       </p>
                     </div>
                   </div>
@@ -1447,21 +1473,78 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                 <div className="flex flex-wrap items-center gap-2.5 pt-1">
                   <button
                     type="button"
-                    disabled={demoBusy}
-                    onClick={() => handleDemoSeedAction('inject')}
-                    className="px-4 py-2 rounded-xl bg-[#2EAB48] text-white text-xs font-semibold hover:bg-[#248F3B] disabled:opacity-50 min-h-[40px]"
+                    disabled={testAccountsBusy}
+                    onClick={() => handleTestAccountsAction('launch')}
+                    className="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700 disabled:opacity-50 min-h-[40px]"
                   >
-                    {demoBusy ? 'Working...' : 'Inject 150+ Demo Records'}
+                    {testAccountsBusy
+                      ? 'Working...'
+                      : (testAccountsStatus?.active_count || 0) > 0
+                        ? 'Relaunch / Sync dev1–dev20'
+                        : 'Authorize & Launch dev1–dev20'}
                   </button>
                   <button
                     type="button"
-                    disabled={demoBusy}
-                    onClick={() => handleDemoSeedAction('clear')}
+                    disabled={testAccountsBusy || (testAccountsStatus?.active_count || 0) === 0}
+                    onClick={() => handleTestAccountsAction('delete')}
                     className="px-4 py-2 rounded-xl border border-red-300 bg-white text-xs font-semibold text-[#D92B2B] hover:bg-red-50 disabled:opacity-50 min-h-[40px]"
                   >
-                    Clear Pitch Demo Records
+                    Delete Test Accounts &amp; Data
                   </button>
+                  <button
+                    type="button"
+                    disabled={testAccountsBusy}
+                    onClick={() => handleTestAccountsAction('purge_legacy')}
+                    className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 min-h-[40px]"
+                  >
+                    Purge Legacy Mock Data
+                  </button>
+                  {testAccountsStatus && (
+                    <button
+                      type="button"
+                      onClick={() => setShowTestAccountsList((v) => !v)}
+                      className="ml-auto text-xs font-semibold text-indigo-700 hover:underline px-2 py-1"
+                    >
+                      {showTestAccountsList ? 'Hide Roster' : 'View dev1–dev20 Roster'}
+                    </button>
+                  )}
                 </div>
+
+                {showTestAccountsList && testAccountsStatus && (
+                  <div className="mt-2 rounded-xl border border-indigo-200 bg-white divide-y divide-slate-100 max-h-60 overflow-y-auto">
+                    {testAccountsStatus.accounts.map((acc) => (
+                      <div
+                        key={acc.uid}
+                        className="px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-semibold text-slate-900 truncate">
+                            <span className="font-mono text-indigo-700">{acc.username}</span> ·{' '}
+                            {acc.shop_name}
+                          </p>
+                          <p className="text-[11px] text-slate-500 truncate">
+                            {acc.business_type} · {acc.town}, {acc.county}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="text-[11px] font-mono text-slate-500">
+                            {acc.listings_count}L · {acc.market_prices_count}P · {acc.events_count}E ·{' '}
+                            {acc.ads_count}A
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-lg text-[10px] font-semibold ${
+                              acc.active
+                                ? 'bg-emerald-50 text-emerald-700'
+                                : 'bg-slate-100 text-slate-500'
+                            }`}
+                          >
+                            {acc.active ? 'Active' : 'Removed'}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {/* Legacy Upstash Migration Import */}

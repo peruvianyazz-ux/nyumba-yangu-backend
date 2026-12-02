@@ -502,8 +502,17 @@ export default function App() {
 
         const threadsRes = await api.listThreads(s.token).catch(() => ({ threads: [] }));
         const threads = threadsRes.threads || [];
-        const chosenTid =
-          targetThreadOverride || activeThreadId || threads[0]?.thread_id || s.uid;
+        let chosenTid =
+          targetThreadOverride ||
+          activeThreadId ||
+          threads[0]?.thread_id ||
+          (s.admin ? ANNOUNCEMENTS_THREAD_ID : s.uid);
+        if (s.admin && chosenTid === s.uid) {
+          chosenTid =
+            threads.find((t) => t.kind === 'support' && t.unread > 0)?.thread_id ||
+            threads.find((t) => t.kind === 'support')?.thread_id ||
+            ANNOUNCEMENTS_THREAD_ID;
+        }
         setActiveThreadId(chosenTid);
 
         const threadRes = await api.getThread(s.token, chosenTid);
@@ -572,7 +581,7 @@ export default function App() {
           const loaded = loadAccountCache(sess.uid);
           setCache(loaded);
           setSession(sess);
-          setActiveThreadId(sess.uid);
+          setActiveThreadId(sess.admin ? ANNOUNCEMENTS_THREAD_ID : sess.uid);
           if (sess.vault_envelope) {
             setShowVaultUnlock(true);
           }
@@ -646,7 +655,7 @@ export default function App() {
     const loaded = loadAccountCache(sess.uid);
     setCache(loaded);
     setSession(sess);
-    setActiveThreadId(sess.uid);
+    setActiveThreadId(sess.admin ? ANNOUNCEMENTS_THREAD_ID : sess.uid);
     setActiveTab('calendar');
     lastPushedVaultHashRef.current = '';
     if (dek) {
@@ -751,7 +760,7 @@ export default function App() {
     async (body: string) => {
       const s = sessionRef.current;
       if (!s) return;
-      const targetTid = activeThreadId || s.uid;
+      const targetTid = activeThreadId || (s.admin ? ANNOUNCEMENTS_THREAD_ID : s.uid);
       if (targetTid === ANNOUNCEMENTS_THREAD_ID && !s.admin) {
         notify('Only Maze Admin can post announcements');
         return;
@@ -843,7 +852,7 @@ export default function App() {
     );
   }
 
-  const currentThreadId = activeThreadId || session.uid;
+  const currentThreadId = activeThreadId || (session.admin ? ANNOUNCEMENTS_THREAD_ID : session.uid);
   const hasNewUpdate = isNewerVersion(policies.latest_android_version, APP_VERSION);
 
   const DESKTOP_NAV_ITEMS: Array<{ id: MainTab; label: string; icon: React.ReactNode }> = [
