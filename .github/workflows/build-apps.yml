@@ -128,10 +128,10 @@ jobs:
         shell: bash
         run: |
           rm -f package-lock.json
-          npm install --include=optional --legacy-peer-deps --no-audit --no-fund
+          npm install --include=optional --legacy-peer-deps --no-audit --no-fund --fetch-retries=5 --fetch-retry-mintimeout=5000
           ROLLDOWN_WIN_VER=$(node -e "const p=require('./node_modules/rolldown/package.json'); console.log(p.optionalDependencies?.['@rolldown/binding-win32-x64-msvc'] || p.version)")
-          npm install --no-save --include=optional --legacy-peer-deps --no-audit --no-fund \
-            electron electron-builder "@rolldown/binding-win32-x64-msvc@${ROLLDOWN_WIN_VER}"
+          npm install --no-save --include=optional --legacy-peer-deps --no-audit --no-fund --fetch-retries=5 --fetch-retry-mintimeout=5000 \
+            electron@45.6.0 electron-builder@26.18.0 "@rolldown/binding-win32-x64-msvc@${ROLLDOWN_WIN_VER}"
           node -e "require('@rolldown/binding-win32-x64-msvc'); console.log('Verified @rolldown/binding-win32-x64-msvc')"
 
       - name: Build Dual Windows Installers (Consumer & Business)
@@ -172,7 +172,7 @@ jobs:
               }
             "
             rm -rf release-desktop/win-unpacked
-            npx electron-builder --config "$CFG" --win nsis --publish never
+            npx --no-install electron-builder --config "$CFG" --win nsis --publish never
             ls -lh "$OUT_EXE"
           }
 
