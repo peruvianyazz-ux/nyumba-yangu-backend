@@ -1,10 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, Plus, Search, X } from 'lucide-react';
-import type { Product } from '../shared/types.ts';
-import { ProductThumbnail } from './ProductThumbnail.tsx';
+import type { MarketPriceEntry, Product, Purchase, VendorListing } from '../shared/types.ts';
+import { ProductThumbnail, resolveProductThumbnailUrl } from './ProductThumbnail.tsx';
 
 interface ProductSearchPickerProps {
   products: Product[];
+  purchases?: Purchase[];
+  vendorListings?: VendorListing[];
+  marketPrices?: MarketPriceEntry[];
   value: string;
   onChange: (productName: string, matched?: Product) => void;
   placeholder?: string;
@@ -14,6 +17,9 @@ interface ProductSearchPickerProps {
 
 export const ProductSearchPicker: React.FC<ProductSearchPickerProps> = ({
   products,
+  purchases = [],
+  vendorListings = [],
+  marketPrices = [],
   value,
   onChange,
   placeholder = 'Search 500+ products by name, brand, or category...',
@@ -65,9 +71,26 @@ export const ProductSearchPicker: React.FC<ProductSearchPickerProps> = ({
     return products.find((p) => p.name.toLowerCase() === q);
   }, [products, query]);
 
+  const resolveMatchedProduct = (prod?: Product): Product | undefined => {
+    if (!prod) return undefined;
+    const resolvedThumb = resolveProductThumbnailUrl({
+      product: prod.name,
+      brand: prod.brand,
+      imageUrl: prod.image_url,
+      products,
+      purchases,
+      vendorListings,
+      marketPrices,
+    });
+    if (resolvedThumb && resolvedThumb !== prod.image_url) {
+      return { ...prod, image_url: resolvedThumb };
+    }
+    return prod;
+  };
+
   const selectProduct = (prod: Product) => {
     setQuery(prod.name);
-    onChange(prod.name, prod);
+    onChange(prod.name, resolveMatchedProduct(prod));
     setOpen(false);
   };
 
@@ -75,7 +98,7 @@ export const ProductSearchPicker: React.FC<ProductSearchPickerProps> = ({
     const trimmed = query.trim();
     if (!trimmed) return;
     const match = products.find((p) => p.name.toLowerCase() === trimmed.toLowerCase());
-    onChange(match ? match.name : trimmed, match);
+    onChange(match ? match.name : trimmed, resolveMatchedProduct(match));
     setOpen(false);
   };
 
@@ -127,7 +150,7 @@ export const ProductSearchPicker: React.FC<ProductSearchPickerProps> = ({
             const matched = products.find(
               (p) => p.name.toLowerCase() === nextVal.trim().toLowerCase()
             );
-            onChange(nextVal, matched);
+            onChange(nextVal, resolveMatchedProduct(matched));
           }}
           onKeyDown={handleKeyDown}
           placeholder={placeholder}
@@ -203,7 +226,15 @@ export const ProductSearchPicker: React.FC<ProductSearchPickerProps> = ({
                     <ProductThumbnail
                       title={prod.name}
                       department={prod.category}
-                      imageUrl={prod.image_url}
+                      imageUrl={resolveProductThumbnailUrl({
+                        product: prod.name,
+                        brand: prod.brand,
+                        imageUrl: prod.image_url,
+                        products,
+                        purchases,
+                        vendorListings,
+                        marketPrices,
+                      })}
                       size="sm"
                     />
                     <div className="min-w-0">

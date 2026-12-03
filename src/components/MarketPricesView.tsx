@@ -73,7 +73,7 @@ import { BarcodeScannerModal } from './BarcodeScannerModal.tsx';
 import { CategoryPickerButton } from './CategoryPickerButton.tsx';
 import { EventsSection } from './EventsSection.tsx';
 import { ProductSearchPicker } from './ProductSearchPicker.tsx';
-import { ProductThumbnail, resolveProductThumbnailUrl } from './ProductThumbnail.tsx';
+import { ProductPhotoField, ProductThumbnail, resolveProductThumbnailUrl } from './ProductThumbnail.tsx';
 import { SponsoredAdBanner } from './SponsoredAdBanner.tsx';
 import { StoreAvatar } from './StoreIconPicker.tsx';
 import { CONSUMER_GALLERY_BANNERS } from '../lib/visualAssets.ts';
@@ -609,6 +609,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
         ref_price: typeof item.ref_price === 'number' ? item.ref_price : null,
         store_hint: item.store_hint || 'Kenyan Market',
         is_new: true,
+        ...(item.image_url ? { image_url: item.image_url } : {}),
       });
     }
     return list;
@@ -754,11 +755,13 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
         const thumb = resolveProductThumbnailUrl({
           product: item.product,
           brand: item.brand,
+          unit: item.unit,
           imageUrl: item.image_url,
           vendorListings,
           products,
           marketPrices: prices,
           purchases,
+          extraCatalog,
         });
         await onSharePrice({
           product: item.product,
@@ -812,11 +815,13 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
     const thumb = resolveProductThumbnailUrl({
       product,
       brand,
+      unit: shareForm.unit,
       imageUrl: shareForm.image_url,
       vendorListings,
       products,
       marketPrices: prices,
       purchases,
+      extraCatalog,
     });
     setShareForm((s) => ({ ...s, saving: true, error: '', success: '' }));
     try {
@@ -895,7 +900,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
         price,
         anonymous: editPriceEntry.anonymous,
         date: editPriceEntry.date || todayIsoDate(),
-        ...(editPriceEntry.image_url ? { image_url: editPriceEntry.image_url } : {}),
+        image_url: editPriceEntry.image_url || '',
       });
       setEditPriceEntry(null);
     } catch (err) {
@@ -1758,11 +1763,13 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                       const entryThumb = resolveProductThumbnailUrl({
                         product: entry.product,
                         brand: entry.brand,
+                        unit: entry.unit,
                         imageUrl: entry.image_url,
                         vendorListings,
                         products,
                         marketPrices: prices,
                         purchases,
+                        extraCatalog,
                       });
                       return (
                         <div
@@ -2057,6 +2064,20 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                 placeholder="Price (KES)"
                                 className="sm:col-span-1 min-h-[36px] rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-mono"
                               />
+                              <div className="sm:col-span-6">
+                                <ProductPhotoField
+                                  title={editPriceEntry.product || 'Market Item'}
+                                  department={productCatMap.get(editPriceEntry.product.trim().toLowerCase())}
+                                  imageUrl={editPriceEntry.image_url}
+                                  resolvedFallbackUrl={entryThumb}
+                                  onChange={(url) =>
+                                    setEditPriceEntry((s) => (s ? { ...s, image_url: url } : s))
+                                  }
+                                  onError={(msg) =>
+                                    setEditPriceEntry((s) => (s ? { ...s, error: msg } : s))
+                                  }
+                                />
+                              </div>
                               <div className="sm:col-span-6 flex flex-wrap items-center justify-between gap-2">
                                 <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer">
                                   <input
@@ -2126,11 +2147,13 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                         const itemThumb = resolveProductThumbnailUrl({
                           product: item.name,
                           brand: item.brand,
+                          unit: item.unit,
                           imageUrl: item.image_url,
                           vendorListings,
                           products,
                           marketPrices: prices,
                           purchases,
+                          extraCatalog,
                         });
                         return (
                           <div
@@ -2358,11 +2381,13 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                     const candThumb = resolveProductThumbnailUrl({
                       product: c.product,
                       brand: c.brand,
+                      unit: c.unit,
                       imageUrl: c.image_url,
                       vendorListings,
                       products,
                       marketPrices: prices,
                       purchases,
+                      extraCatalog,
                     });
                     return (
                       <div
@@ -2475,6 +2500,9 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Product</label>
                 <ProductSearchPicker
                   products={products}
+                  purchases={purchases}
+                  vendorListings={vendorListings}
+                  marketPrices={prices}
                   value={shareForm.product}
                   required
                   onChange={(name, match) =>
@@ -2487,6 +2515,24 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                   }
                 />
               </div>
+
+              <ProductPhotoField
+                title={shareForm.product || 'Market Item'}
+                department={productCatMap.get(shareForm.product.trim().toLowerCase())}
+                imageUrl={shareForm.image_url}
+                resolvedFallbackUrl={resolveProductThumbnailUrl({
+                  product: shareForm.product,
+                  brand: shareForm.brand,
+                  unit: shareForm.unit,
+                  vendorListings,
+                  products,
+                  marketPrices: prices,
+                  purchases,
+                  extraCatalog,
+                })}
+                onChange={(url) => setShareForm((s) => ({ ...s, image_url: url }))}
+                onError={(msg) => setShareForm((s) => ({ ...s, error: msg }))}
+              />
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
@@ -2637,12 +2683,16 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                   const vendorThumb = resolveProductThumbnailUrl({
                     product: v.product,
                     brand: v.brand,
+                    unit: v.unit,
+                    barcode: v.barcode,
+                    canonicalKey: v.canonical_key,
                     imageUrl: v.image_url,
                     vendorListingId: v.id,
                     vendorListings,
                     products,
                     marketPrices: prices,
                     purchases,
+                    extraCatalog,
                   });
                   return (
                     <div

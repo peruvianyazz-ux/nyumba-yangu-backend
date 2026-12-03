@@ -187,7 +187,8 @@ function isUnmodifiedDefaultProduct(p: Product): boolean {
   const def = DEFAULT_MAP.get(String(p.name || '').toLowerCase());
   if (!def) return false;
   const brand = String(p.brand || '').trim();
-  return !brand && def.name === p.name && def.category === p.category && def.cadence === p.cadence;
+  const thumb = String(p.image_url || '').trim();
+  return !brand && !thumb && def.name === p.name && def.category === p.category && def.cadence === p.cadence;
 }
 
 export function stripStaticProducts(data: HouseholdData): HouseholdData {

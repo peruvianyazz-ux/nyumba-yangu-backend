@@ -328,6 +328,7 @@ export interface VendorSale {
   receipt_no?: string;
   sku_id: string;
   sku_name: string;
+  image_url?: string;
   qty: number;
   unit_price: number;
   cost_price: number;

@@ -55,7 +55,7 @@ import { BarcodeComparisonSheet } from './BarcodeComparisonSheet.tsx';
 import { BarcodeScannerModal } from './BarcodeScannerModal.tsx';
 import { EventsSection } from './EventsSection.tsx';
 import { ProductSearchPicker } from './ProductSearchPicker.tsx';
-import { ProductThumbnail, resolveProductThumbnailUrl } from './ProductThumbnail.tsx';
+import { ProductPhotoField, ProductThumbnail, resolveProductThumbnailUrl } from './ProductThumbnail.tsx';
 import { CONSUMER_GALLERY_BANNERS } from '../lib/visualAssets.ts';
 
 type PlannerTab = 'all' | 'items' | 'trips' | 'suggestions' | 'plans' | 'events';
@@ -454,11 +454,25 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
         fareAmountKes,
       });
       resultLogged = res.loggedPurchases;
+      const thumbByName = new Map<string, string>();
+      for (const lp of res.loggedPurchases) {
+        if (lp.image_url && !lp.product.startsWith('Trip Transport Fare')) {
+          thumbByName.set(lp.product.trim().toLowerCase(), lp.image_url);
+        }
+      }
       return {
         ...prev,
         trips: prev.trips.map((t) => (t.id === trip.id ? { ...t, done: true } : t)),
         shopping_items: res.remainingShoppingItems,
         purchases: [...res.loggedPurchases, ...prev.purchases],
+        ...(thumbByName.size > 0
+          ? {
+              products: prev.products.map((pr) => {
+                const matched = !pr.image_url ? thumbByName.get(pr.name.trim().toLowerCase()) : undefined;
+                return matched ? { ...pr, image_url: matched } : pr;
+              }),
+            }
+          : {}),
       };
     });
 
@@ -586,6 +600,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
     const resolvedThumb = resolveProductThumbnailUrl({
       product,
       brand: itemForm.brand.trim() || undefined,
+      unit: itemForm.unit,
       imageUrl: itemForm.image_url,
       vendorListings,
       products: data.products,
@@ -604,7 +619,19 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
       picked: false,
       by: username,
     };
-    onUpdateData((prev) => ({ ...prev, shopping_items: [item, ...prev.shopping_items] }));
+    onUpdateData((prev) => ({
+      ...prev,
+      shopping_items: [item, ...prev.shopping_items],
+      ...(resolvedThumb
+        ? {
+            products: prev.products.map((pr) =>
+              pr.name.toLowerCase() === product.toLowerCase() && !pr.image_url
+                ? { ...pr, image_url: resolvedThumb }
+                : pr
+            ),
+          }
+        : {}),
+    }));
     setItemForm({
       open: false,
       product: '',
@@ -1459,6 +1486,17 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
         trips={data.trips}
         onClose={() => setRadarState({ open: false })}
         onAddToTrip={(tripId, item) => {
+          const fallbackThumb = resolveProductThumbnailUrl({
+            product: item.product,
+            brand: item.brand,
+            unit: item.unit,
+            imageUrl: item.image_url,
+            vendorListingId: item.vendor_listing_id,
+            vendorListings,
+            products: data.products,
+            marketPrices,
+            purchases: data.purchases,
+          });
           onUpdateData((prev) => ({
             ...prev,
             shopping_items: [
@@ -1476,7 +1514,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                 ...(item.preferred_shop ? { preferred_shop: item.preferred_shop } : {}),
                 ...(item.vendor_listing_id ? { vendor_listing_id: item.vendor_listing_id } : {}),
                 ...(item.specs_note ? { specs_note: item.specs_note } : {}),
-                ...(item.image_url ? { image_url: item.image_url } : {}),
+                ...(fallbackThumb ? { image_url: fallbackThumb } : {}),
               },
             ],
           }));
@@ -1806,7 +1844,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4">
           <form
             onSubmit={handleAddItem}
-            className="w-full max-w-md bg-white rounded-2xl border border-slate-200 p-5 space-y-4"
+            className="w-full max-w-md bg-white rounded-2xl border border-slate-200 p-5 space-y-4 max-h-[92vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold text-slate-900">Add Product to Shop</h3>
@@ -1822,6 +1860,9 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
               <label className="block text-xs font-semibold text-slate-700 mb-1">Product</label>
               <ProductSearchPicker
                 products={data.products}
+                purchases={data.purchases}
+                vendorListings={vendorListings}
+                marketPrices={marketPrices}
                 value={itemForm.product}
                 required
                 onChange={(name, match) =>
@@ -1846,6 +1887,25 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                 className="w-full min-h-[42px] rounded-xl border border-slate-300 px-3 py-2 text-sm"
               />
             </div>
+            <ProductPhotoField
+              title={itemForm.product || 'Shopping Item'}
+              department={
+                data.products.find(
+                  (pr) => pr.name.toLowerCase() === itemForm.product.trim().toLowerCase()
+                )?.category
+              }
+              imageUrl={itemForm.image_url}
+              resolvedFallbackUrl={resolveProductThumbnailUrl({
+                product: itemForm.product,
+                brand: itemForm.brand,
+                unit: itemForm.unit,
+                vendorListings,
+                products: data.products,
+                marketPrices,
+                purchases: data.purchases,
+              })}
+              onChange={(url) => setItemForm((s) => ({ ...s, image_url: url }))}
+            />
             <div className="grid grid-cols-3 gap-2">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Qty</label>

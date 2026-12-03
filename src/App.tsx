@@ -26,6 +26,7 @@ import { DownloadsView } from './components/DownloadsView.tsx';
 import { MarketPricesView } from './components/MarketPricesView.tsx';
 import { PlannerView } from './components/PlannerView.tsx';
 import { PurchasesView, type PurchasePrefill } from './components/PurchasesView.tsx';
+import { resolveProductThumbnailUrl } from './components/ProductThumbnail.tsx';
 import { SummaryView } from './components/SummaryView.tsx';
 import { SupportChatModal } from './components/SupportChatModal.tsx';
 import { VaultUnlockModal } from './components/VaultUnlockModal.tsx';
@@ -1208,6 +1209,8 @@ export default function App() {
                 username={session.username}
                 readOnly={false}
                 events={events}
+                vendorListings={cache.vendorListings}
+                marketPrices={cache.marketPrices}
                 token={session.token}
                 userUid={session.uid}
                 userAdmin={session.admin}
@@ -1215,24 +1218,35 @@ export default function App() {
                 onEventsUpdated={setEvents}
                 onUpdateData={handleUpdateData}
                 onQuickAddShopping={(productName, brand, imageUrl) => {
-                  handleUpdateData((prev) => ({
-                    ...prev,
-                    shopping_items: [
-                      ...prev.shopping_items,
-                      {
-                        id: makeId(),
-                        product: productName,
-                        ...(brand ? { brand } : {}),
-                        ...(imageUrl ? { image_url: imageUrl } : {}),
-                        qty: 1,
-                        unit: 'unit(s)',
-                        est_price: 0,
-                        trip_id: null,
-                        picked: false,
-                        by: session.username,
-                      },
-                    ],
-                  }));
+                  handleUpdateData((prev) => {
+                    const resolvedImageUrl = resolveProductThumbnailUrl({
+                      product: productName,
+                      brand,
+                      imageUrl,
+                      vendorListings: cacheRef.current.vendorListings,
+                      products: prev.products,
+                      marketPrices: cacheRef.current.marketPrices,
+                      purchases: prev.purchases,
+                    });
+                    return {
+                      ...prev,
+                      shopping_items: [
+                        ...prev.shopping_items,
+                        {
+                          id: makeId(),
+                          product: productName,
+                          ...(brand ? { brand } : {}),
+                          ...(resolvedImageUrl ? { image_url: resolvedImageUrl } : {}),
+                          qty: 1,
+                          unit: 'unit(s)',
+                          est_price: 0,
+                          trip_id: null,
+                          picked: false,
+                          by: session.username,
+                        },
+                      ],
+                    };
+                  });
                   notify(`Added "${productName}" to Planner checklist`);
                 }}
                 onShareMarketPrice={handleShareMarketPrice}
@@ -1244,6 +1258,8 @@ export default function App() {
                 data={cache.local}
                 username={session.username}
                 readOnly={false}
+                vendorListings={cache.vendorListings}
+                marketPrices={cache.marketPrices}
                 prefill={purchasePrefill}
                 onClearPrefill={() => setPurchasePrefill(null)}
                 onUpdateData={handleUpdateData}
@@ -1275,6 +1291,8 @@ export default function App() {
                 data={cache.local}
                 username={session.username}
                 ads={cache.marketAds}
+                vendorListings={cache.vendorListings}
+                marketPrices={cache.marketPrices}
                 onMessageUser={handleOpenDirectChat}
                 onNotify={(msg) => notify(msg)}
               />
@@ -1350,6 +1368,17 @@ export default function App() {
                         };
                     const resolvedTrip = matchedTrip || createdTrip!;
                     const nextTrips = createdTrip ? [createdTrip, ...prev.trips] : prev.trips;
+                    const resolvedImageUrl = resolveProductThumbnailUrl({
+                      product: item.product,
+                      brand: item.brand,
+                      unit: item.unit,
+                      imageUrl: item.image_url,
+                      vendorListingId: item.vendor_listing_id,
+                      vendorListings: cacheRef.current.vendorListings,
+                      products: prev.products,
+                      marketPrices: cacheRef.current.marketPrices,
+                      purchases: prev.purchases,
+                    });
 
                     return {
                       ...prev,
@@ -1369,7 +1398,7 @@ export default function App() {
                           ...(item.preferred_shop ? { preferred_shop: item.preferred_shop } : {}),
                           ...(item.vendor_listing_id ? { vendor_listing_id: item.vendor_listing_id } : {}),
                           ...(item.specs_note ? { specs_note: item.specs_note } : {}),
-                          ...(item.image_url ? { image_url: item.image_url } : {}),
+                          ...(resolvedImageUrl ? { image_url: resolvedImageUrl } : {}),
                         },
                       ],
                     };

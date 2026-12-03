@@ -2398,6 +2398,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
             unit: sku?.unit || 'unit',
             unitPrice: row.unit_price,
             lineTotal: row.total,
+            imageUrl: row.image_url || sku?.image_url,
             taxTyCd: row.tax_ty_cd,
             taxableAmount: row.taxable_amount,
             taxAmount: row.tax_amount,
@@ -2573,6 +2574,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           unit: sku?.unit || 'unit',
           unitPrice,
           lineTotal: taxCalc.totAmt,
+          imageUrl: sku?.image_url,
           taxTyCd: taxCalc.taxTyCd,
           taxableAmount: taxCalc.taxblAmt,
           taxAmount: taxCalc.taxAmt,
@@ -6211,13 +6213,21 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                 }}
                                 className="w-full px-3 py-2 text-left hover:bg-slate-50 flex items-center justify-between gap-2 text-xs"
                               >
-                                <div className="min-w-0">
-                                  <p className="font-bold text-slate-900 truncate">{match.name}</p>
-                                  <p className="text-[11px] text-slate-500 font-mono truncate">
-                                    Ref: {match.sku_code}
-                                    {match.barcode ? ` · EAN: ${match.barcode}` : ''} ·{' '}
-                                    {formatQty(match.units_remaining)} left
-                                  </p>
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <ProductThumbnail
+                                    title={match.name}
+                                    department={match.category}
+                                    imageUrl={match.image_url}
+                                    size="sm"
+                                  />
+                                  <div className="min-w-0">
+                                    <p className="font-bold text-slate-900 truncate">{match.name}</p>
+                                    <p className="text-[11px] text-slate-500 font-mono truncate">
+                                      Ref: {match.sku_code}
+                                      {match.barcode ? ` · EAN: ${match.barcode}` : ''} ·{' '}
+                                      {formatQty(match.units_remaining)} left
+                                    </p>
+                                  </div>
                                 </div>
                                 <span className="font-bold text-[#2EAB48] shrink-0 tabular-nums">
                                   {formatMoney(match.sell_price)} +
@@ -6305,33 +6315,41 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     </span>
                                   )}
                                 </label>
-                                <select
-                                  value={row.sku_id}
-                                  onChange={(e) => {
-                                    const sid = e.target.value;
-                                    const found = skus.find((s) => s.id === sid);
-                                    setSaleRows((prev) =>
-                                      prev.map((r) =>
-                                        r.localId === row.localId
-                                          ? {
-                                              ...r,
-                                              sku_id: sid,
-                                              unit_price: found ? String(found.sell_price) : '0',
-                                            }
-                                          : r
-                                      )
-                                    );
-                                  }}
-                                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs min-h-[38px]"
-                                >
-                                  <option value="">Select product...</option>
-                                  {skus.map((s) => (
-                                    <option key={s.id} value={s.id}>
-                                      {s.name} ({s.sku_code}) — Stock: {s.units_remaining} @{' '}
-                                      {formatMoney(s.sell_price)}
-                                    </option>
-                                  ))}
-                                </select>
+                                <div className="flex items-center gap-2">
+                                  <ProductThumbnail
+                                    title={rowSku?.name || 'Item'}
+                                    department={rowSku?.category}
+                                    imageUrl={rowSku?.image_url}
+                                    size="sm"
+                                  />
+                                  <select
+                                    value={row.sku_id}
+                                    onChange={(e) => {
+                                      const sid = e.target.value;
+                                      const found = skus.find((s) => s.id === sid);
+                                      setSaleRows((prev) =>
+                                        prev.map((r) =>
+                                          r.localId === row.localId
+                                            ? {
+                                                ...r,
+                                                sku_id: sid,
+                                                unit_price: found ? String(found.sell_price) : '0',
+                                              }
+                                            : r
+                                        )
+                                      );
+                                    }}
+                                    className="w-full min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs min-h-[38px]"
+                                  >
+                                    <option value="">Select product...</option>
+                                    {skus.map((s) => (
+                                      <option key={s.id} value={s.id}>
+                                        {s.name} ({s.sku_code}) — Stock: {s.units_remaining} @{' '}
+                                        {formatMoney(s.sell_price)}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
                               </div>
 
                               <div className="md:col-span-2">
@@ -6771,7 +6789,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   <ProductThumbnail
                                     title={s.sku_name}
                                     department={saleDept}
-                                    imageUrl={linkedSaleSku?.image_url}
+                                    imageUrl={s.image_url || linkedSaleSku?.image_url}
                                     size="sm"
                                   />
                                   <div className="min-w-0">
@@ -6898,7 +6916,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                       <ProductThumbnail
                                         title={s.sku_name}
                                         department={saleDept}
-                                        imageUrl={linkedSaleSku?.image_url}
+                                        imageUrl={s.image_url || linkedSaleSku?.image_url}
                                         size="sm"
                                       />
                                       <div>
@@ -7722,6 +7740,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     data={householdData}
                     username={session.username}
                     ads={ads}
+                    vendorListings={vendorListings}
+                    marketPrices={marketPrices}
                     onNotify={(msg) => onNotify(msg)}
                     onMessageUser={(uid, username, topic) => onOpenChat({ uid, username, topic })}
                   />

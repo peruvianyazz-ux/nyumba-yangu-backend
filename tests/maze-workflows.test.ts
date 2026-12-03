@@ -35,9 +35,13 @@ import {
   DEFAULT_SETUP_GUIDE,
   DEFAULT_TERMS_OF_SERVICE,
   POLICIES_SCHEMA_REVISION,
+  emptyHouseholdData,
   mergeStoredPolicies,
   normalizeMarketEntry,
+  stripStaticProducts,
+  withStaticProducts,
 } from '../src/shared/syncCore.ts';
+import { resolveProductThumbnailUrl } from '../src/components/ProductThumbnail.tsx';
 import {
   ANNOUNCEMENTS_THREAD_ID,
   type ShoppingItem,
@@ -825,7 +829,7 @@ test('Worker concurrent sign-in succeeds for admin and dev1 without cross-reques
   // First request fails mid-DDL without poisoning module-level shared promises for subsequent requests
   const failedInitResp = await workerApp.fetch(new Request('https://example.workers.dev/api/policies'), env);
   assert.equal(failedInitResp.status, 500);
-  assert.equal(kv.get('schema:extended_v4'), undefined);
+  assert.equal(kv.get('schema:extended_v5'), undefined);
 
   // Burst concurrent sign-ins for admin and dev1 must all resolve independently
   const [adminRes, dev1Res, policiesRes] = await Promise.all([
@@ -861,7 +865,7 @@ test('Worker concurrent sign-in succeeds for admin and dev1 without cross-reques
   assert.ok(dev1Json.token);
 
   assert.equal(policiesRes.status, 200);
-  assert.equal(kv.get('schema:extended_v4')?.v, '1');
+  assert.equal(kv.get('schema:extended_v5')?.v, '1');
 
   // Guard against re-introducing cross-request promise caches in Worker code
   const workerSource = fs.readFileSync(path.join(process.cwd(), 'worker/index.ts'), 'utf8');
@@ -1260,4 +1264,141 @@ test('Business POS multi-item cart queuing, 7-channel payments, KRA eTIMS VSCU/O
     (err: unknown) => (err as { status?: number })?.status === 409
   );
 });
+
+test('Item thumbnails survive consumer household sync, resolve across sources, and carry into POS sales & credit notes', async () => {
+  const customThumb = 'data:image/webp;base64,UklGRhIAAABXRUJQVlA4TAYAAAAvAAAAAAfQ//73v/+BiOh/AAA=';
+  const vendorThumb = 'data:image/webp;base64,UklGRhQAAABXRUJQVlA4TAcAAAAvAAAAAAfQ//73v/+BiOh/AAAB';
+  const barcodeThumb = 'data:image/webp;base64,UklGRhYAAABXRUJQVlA4TAkAAAAvAAAAAAfQ//73v/+BiOh/AAAC';
+
+  // 1. Default catalog product with an attached image_url must NOT be stripped on sync
+  const baseData = withStaticProducts(emptyHouseholdData());
+  baseData.products = baseData.products.map((p) =>
+    p.name === 'White Maize Flour (Unga)' ? { ...p, image_url: customThumb } : p
+  );
+  const stripped = stripStaticProducts(baseData);
+  const ungaAfterStrip = stripped.products.find((p) => p.name === 'White Maize Flour (Unga)');
+  assert.ok(ungaAfterStrip, 'Default product with thumbnail should survive stripStaticProducts');
+  assert.equal(ungaAfterStrip?.image_url, customThumb);
+  assert.equal(
+    stripped.products.some((p) => p.name === 'Basmati Rice'),
+    false,
+    'Unmodified default product without thumbnail should still be stripped'
+  );
+
+  const restored = withStaticProducts(stripped);
+  const ungaAfterRestore = restored.products.find((p) => p.name === 'White Maize Flour (Unga)');
+  assert.equal(ungaAfterRestore?.image_url, customThumb);
+
+  // 2. resolveProductThumbnailUrl matches across direct URL, vendorListingId, barcode, canonical key, and extraCatalog
+  assert.equal(
+    resolveProductThumbnailUrl({
+      product: 'White Sugar',
+      imageUrl: customThumb,
+    }),
+    customThumb
+  );
+
+  assert.equal(
+    resolveProductThumbnailUrl({
+      product: 'Generic Name',
+      vendorListingId: 'lst_1',
+      vendorListings: [
+        { id: 'lst_1', product: 'Brookside Fresh Milk', unit: '500ml', image_url: vendorThumb },
+      ],
+    }),
+    vendorThumb
+  );
+
+  assert.equal(
+    resolveProductThumbnailUrl({
+      product: 'Unknown Scan',
+      barcode: '6161100123456',
+      extraCatalog: [
+        {
+          name: 'Kabras Sugar 2kg',
+          brand: 'Kabras',
+          unit: '2kg',
+          barcode: '6161100123456',
+          image_url: barcodeThumb,
+        },
+      ],
+    }),
+    barcodeThumb
+  );
+
+  assert.equal(
+    resolveProductThumbnailUrl({
+      product: 'Kabras Sugar',
+      brand: 'Kabras',
+      unit: '2kg',
+      marketPrices: [
+        { product: 'Kabras Sugar', brand: 'Kabras', unit: '2kg', image_url: customThumb },
+      ],
+    }),
+    customThumb
+  );
+
+  // 3. Business POS recordVendorSales and issueEtimsCreditNote carry sku.image_url onto VendorSale records
+  const kv = new MemoryKvClient();
+  const store = new HouseholdStore(kv);
+  const vendorUser: StoredUserRecord = makeTestUser({
+    uid: 'usr_thumb_vendor',
+    username: 'thumbshop',
+    role: 'vendor',
+    vendor_profile: {
+      shop_name: 'Thumb Mart',
+      county: 'Nairobi',
+      town: 'Kilimani',
+      exact_location: 'Argwings Kodhek Rd',
+      contact_info: '+254711000111',
+      business_type: 'Supermarkets & Mini-Marts',
+    },
+  });
+
+  const savedSkus = await store.bulkSaveVendorSkus(
+    vendorUser,
+    [
+      {
+        sku_code: 'MILK-500',
+        name: 'Fresh Milk 500ml',
+        brand: 'Brookside',
+        category: 'Supermarkets & Mini-Marts',
+        unit: '500ml',
+        cost_price: 50,
+        sell_price: 65,
+        units_remaining: 20,
+        reorder_level: 5,
+        published: true,
+        image_url: vendorThumb,
+      },
+    ],
+    []
+  );
+  const milkSku = savedSkus.skus[0];
+  assert.equal(milkSku.image_url, vendorThumb);
+
+  const saleRes = await store.recordVendorSales(
+    vendorUser,
+    [
+      {
+        receipt_id: 'rcpt_thumb_1',
+        receipt_no: 'MZ-THM01',
+        sku_id: milkSku.id,
+        qty: 2,
+        unit_price: 65,
+        payment_method: 'cash',
+      },
+    ],
+    '2026-12-03'
+  );
+  assert.equal(saleRes.sales[0].image_url, vendorThumb);
+
+  const cnRes = await store.issueEtimsCreditNote(vendorUser, {
+    receipt_id: 'rcpt_thumb_1',
+    reason: 'Damaged carton',
+  });
+  const cnSale = cnRes.sales.find((s) => s.receipt_id === cnRes.credit_note_receipt_id);
+  assert.equal(cnSale?.image_url, vendorThumb);
+});
+
 

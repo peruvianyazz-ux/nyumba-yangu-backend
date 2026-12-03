@@ -19,7 +19,7 @@ import type {
   VendorListing,
 } from '../shared/types.ts';
 import { formatCustomFieldBadges, getBusinessVertical } from '../shared/businessVerticals.ts';
-import { ProductThumbnail } from './ProductThumbnail.tsx';
+import { ProductThumbnail, resolveProductThumbnailUrl } from './ProductThumbnail.tsx';
 import { StoreAvatar } from './StoreIconPicker.tsx';
 
 interface BarcodeComparisonSheetProps {
@@ -94,6 +94,22 @@ export const BarcodeComparisonSheet: React.FC<BarcodeComparisonSheetProps> = ({
       ? selectedTripId
       : activeTrips[0]?.id || trips[0]?.id || '';
 
+  const primaryListingImageUrl =
+    storeOffers.find((o) => Boolean(o.listing.image_url))?.listing.image_url ||
+    crowdOffers.find((o) => Boolean(o.entry.image_url))?.entry.image_url ||
+    catalogMatches.find((c) => Boolean(c.image_url))?.image_url ||
+    resolveProductThumbnailUrl({
+      product: canonicalHeader.title,
+      brand: canonicalHeader.brand,
+      unit: canonicalHeader.unit,
+      barcode: canonicalHeader.barcode,
+      canonicalKey: canonicalHeader.canonicalKey,
+      vendorListings,
+      marketPrices,
+      products: householdProducts,
+      extraCatalog,
+    });
+
   const triggerAddToTrip = (priceOverride?: number, listingOverride?: VendorListing) => {
     if (!onAddToTrip) return;
     const estPrice =
@@ -104,8 +120,7 @@ export const BarcodeComparisonSheet: React.FC<BarcodeComparisonSheetProps> = ({
           crowdOffers[0]?.entry.price ||
           0;
     const specsNote = listingOverride?.specs || canonicalHeader.specs;
-    const primaryThumb = storeOffers.find((o) => Boolean(o.listing.image_url))?.listing.image_url;
-    const itemImageUrl = listingOverride?.image_url || primaryThumb;
+    const itemImageUrl = listingOverride?.image_url || primaryListingImageUrl;
     onAddToTrip(effectiveTripId, {
       product: canonicalHeader.title,
       brand: canonicalHeader.brand || undefined,
@@ -124,13 +139,6 @@ export const BarcodeComparisonSheet: React.FC<BarcodeComparisonSheetProps> = ({
     );
     setTimeout(() => setAddedFeedback(null), 2600);
   };
-
-  const primaryListingImageUrl =
-    storeOffers.find((o) => Boolean(o.listing.image_url))?.listing.image_url ||
-    crowdOffers.find((o) => Boolean(o.entry.image_url))?.entry.image_url ||
-    householdProducts.find(
-      (p) => p.name.trim().toLowerCase() === canonicalHeader.title.trim().toLowerCase() && p.image_url
-    )?.image_url;
 
   return (
     <div
@@ -292,24 +300,21 @@ export const BarcodeComparisonSheet: React.FC<BarcodeComparisonSheetProps> = ({
                       }`}
                     >
                       <div className="flex items-center gap-3 min-w-0">
-                        {listing.image_url ? (
-                          <ProductThumbnail
-                            title={listing.product}
-                            department={vertical.id}
-                            imageUrl={listing.image_url}
-                            size="sm"
-                          />
-                        ) : (
-                          <StoreAvatar
-                            icon={listing.vendor_icon}
-                            name={listing.shop_name}
-                            role="vendor"
-                            size="sm"
-                            verified
-                          />
-                        )}
+                        <ProductThumbnail
+                          title={listing.product}
+                          department={vertical.id}
+                          imageUrl={listing.image_url || primaryListingImageUrl}
+                          size="sm"
+                        />
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5 flex-wrap">
+                            <StoreAvatar
+                              icon={listing.vendor_icon}
+                              name={listing.shop_name}
+                              role="vendor"
+                              size="xs"
+                              verified
+                            />
                             <p className="text-sm font-bold text-slate-900 break-words whitespace-normal leading-snug">
                               {listing.shop_name}
                             </p>
@@ -426,22 +431,43 @@ export const BarcodeComparisonSheet: React.FC<BarcodeComparisonSheetProps> = ({
                 Community Crowd Reports ({crowdOffers.length})
               </h4>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {crowdOffers.slice(0, 6).map(({ entry }) => (
-                  <div
-                    key={entry.id}
-                    className="rounded-xl border border-slate-200/90 bg-white/85 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs"
-                  >
-                    <div className="min-w-0">
-                      <p className="font-semibold text-slate-900 truncate">{entry.store}</p>
-                      <p className="text-[11px] text-slate-500 truncate">
-                        {entry.product} · {entry.date}
-                      </p>
+                {crowdOffers.slice(0, 6).map(({ entry }) => {
+                  const entryThumb = resolveProductThumbnailUrl({
+                    product: entry.product,
+                    brand: entry.brand,
+                    unit: String(entry.unit || ''),
+                    barcode: entry.barcode,
+                    imageUrl: entry.image_url || primaryListingImageUrl,
+                    vendorListings,
+                    marketPrices,
+                    products: householdProducts,
+                    extraCatalog,
+                  });
+                  return (
+                    <div
+                      key={entry.id}
+                      className="rounded-xl border border-slate-200/90 bg-white/85 px-3 py-2.5 flex items-center justify-between gap-2.5 text-xs"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <ProductThumbnail
+                          title={entry.product}
+                          department={canonicalHeader.department}
+                          imageUrl={entryThumb}
+                          size="sm"
+                        />
+                        <div className="min-w-0">
+                          <p className="font-semibold text-slate-900 truncate">{entry.store}</p>
+                          <p className="text-[11px] text-slate-500 truncate">
+                            {entry.product} · {entry.date}
+                          </p>
+                        </div>
+                      </div>
+                      <span className="font-bold text-slate-900 tabular-nums shrink-0">
+                        {formatKes(entry.price)}
+                      </span>
                     </div>
-                    <span className="font-bold text-slate-900 tabular-nums shrink-0">
-                      {formatKes(entry.price)}
-                    </span>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}
@@ -452,20 +478,42 @@ export const BarcodeComparisonSheet: React.FC<BarcodeComparisonSheetProps> = ({
                 Kenyan Retail Reference Guide
               </h4>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {catalogMatches.slice(0, 4).map((item) => (
-                  <div
-                    key={item.id}
-                    className="rounded-xl border border-slate-200 bg-white/85 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs"
-                  >
-                    <div className="min-w-0">
-                      <p className="font-semibold text-slate-900 truncate">{item.name}</p>
-                      <p className="text-[11px] text-slate-500 truncate">{item.store_hint}</p>
+                {catalogMatches.slice(0, 4).map((item) => {
+                  const catalogThumb = resolveProductThumbnailUrl({
+                    product: item.name,
+                    brand: item.brand,
+                    unit: item.unit,
+                    barcode: item.barcode,
+                    canonicalKey: item.canonical_key,
+                    imageUrl: item.image_url || primaryListingImageUrl,
+                    vendorListings,
+                    marketPrices,
+                    products: householdProducts,
+                    extraCatalog,
+                  });
+                  return (
+                    <div
+                      key={item.id}
+                      className="rounded-xl border border-slate-200 bg-white/85 px-3 py-2.5 flex items-center justify-between gap-2.5 text-xs"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <ProductThumbnail
+                          title={item.name}
+                          department={item.department}
+                          imageUrl={catalogThumb}
+                          size="sm"
+                        />
+                        <div className="min-w-0">
+                          <p className="font-semibold text-slate-900 truncate">{item.name}</p>
+                          <p className="text-[11px] text-slate-500 truncate">{item.store_hint}</p>
+                        </div>
+                      </div>
+                      <span className="font-bold text-slate-900 tabular-nums shrink-0">
+                        ~{formatKes(item.ref_price)}
+                      </span>
                     </div>
-                    <span className="font-bold text-slate-900 tabular-nums shrink-0">
-                      ~{formatKes(item.ref_price)}
-                    </span>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}

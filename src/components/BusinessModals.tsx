@@ -23,6 +23,7 @@ import {
   isValidKraPin,
 } from '../shared/etims.ts';
 import { formatDisplayDate, formatMoney, formatQty } from '../shared/summaryCore.ts';
+import { ProductThumbnail } from './ProductThumbnail.tsx';
 import type {
   BusinessTaxRegime,
   EtimsIntegrationMode,
@@ -111,6 +112,7 @@ export interface PosReceiptData {
     unit: string;
     unitPrice: number;
     lineTotal: number;
+    imageUrl?: string;
     taxTyCd?: KraTaxTypeCode;
     taxableAmount?: number;
     taxAmount?: number;
@@ -268,19 +270,26 @@ export const PosReceiptModal: React.FC<{
 
             <div className="space-y-1.5">
               {receipt.lines.map((line, i) => (
-                <div key={`${line.name}-${i}`} className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="font-semibold text-slate-900 truncate">
-                      {line.name}{' '}
-                      {line.taxTyCd && (
-                        <span className="text-[10px] font-bold text-slate-500">
-                          [{line.taxTyCd}]
-                        </span>
-                      )}
-                    </p>
-                    <p className="text-[11px] text-slate-500">
-                      {formatQty(line.qty)} {line.unit} × {formatMoney(line.unitPrice)}
-                    </p>
+                <div key={`${line.name}-${i}`} className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <ProductThumbnail
+                      title={line.name}
+                      imageUrl={line.imageUrl}
+                      size="sm"
+                    />
+                    <div className="min-w-0">
+                      <p className="font-semibold text-slate-900 truncate">
+                        {line.name}{' '}
+                        {line.taxTyCd && (
+                          <span className="text-[10px] font-bold text-slate-500">
+                            [{line.taxTyCd}]
+                          </span>
+                        )}
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        {formatQty(line.qty)} {line.unit} × {formatMoney(line.unitPrice)}
+                      </p>
+                    </div>
                   </div>
                   <span className="font-semibold text-slate-900 shrink-0 tabular-nums">
                     {formatMoney(line.lineTotal)}

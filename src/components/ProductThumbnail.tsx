@@ -1,5 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { Camera, Trash2 } from 'lucide-react';
+import { compressProductPhotoHd } from '../lib/imageCompression.ts';
 import { getProductVisual, type ProductIconKey } from '../lib/productVisuals.ts';
+import { buildCanonicalProductKey, normalizeBarcode } from '../shared/canonicalProduct.ts';
 
 interface ProductThumbnailProps {
   title: string;
@@ -807,15 +810,45 @@ export function isCustomVendorUploadUrl(url?: string | null): boolean {
   return false;
 }
 
+export interface ThumbnailLookupItem {
+  id?: string;
+  name?: string;
+  product?: string;
+  brand?: string;
+  unit?: string;
+  barcode?: string;
+  canonical_key?: string;
+  image_url?: string;
+}
+
 export function resolveProductThumbnailUrl(opts: {
   product?: string | null;
   brand?: string | null;
+  unit?: string | null;
+  barcode?: string | null;
+  canonicalKey?: string | null;
   imageUrl?: string | null;
   vendorListingId?: string | null;
-  products?: Array<{ name: string; brand?: string; image_url?: string }>;
-  purchases?: Array<{ product: string; brand?: string; image_url?: string }>;
-  vendorListings?: Array<{ id?: string; product: string; brand?: string; image_url?: string }>;
-  marketPrices?: Array<{ product: string; brand?: string; image_url?: string }>;
+  products?: Array<{ name: string; brand?: string; unit?: string; barcode?: string; image_url?: string }>;
+  purchases?: Array<{ product: string; brand?: string; unit?: string; barcode?: string; image_url?: string }>;
+  vendorListings?: Array<{
+    id?: string;
+    product: string;
+    brand?: string;
+    unit?: string;
+    barcode?: string;
+    canonical_key?: string;
+    image_url?: string;
+  }>;
+  marketPrices?: Array<{ product: string; brand?: string; unit?: string; barcode?: string; image_url?: string }>;
+  extraCatalog?: Array<{
+    name: string;
+    brand?: string;
+    unit?: string;
+    barcode?: string;
+    canonical_key?: string;
+    image_url?: string;
+  }>;
 }): string | undefined {
   if (isCustomVendorUploadUrl(opts.imageUrl)) {
     return opts.imageUrl!.trim();
@@ -826,37 +859,80 @@ export function resolveProductThumbnailUrl(opts: {
     );
     if (byId?.image_url) return byId.image_url.trim();
   }
-  const normProd = String(opts.product || '').trim().toLowerCase();
-  if (!normProd) return undefined;
-  const normBrand = String(opts.brand || '').trim().toLowerCase();
 
-  const findInList = (
-    list?: Array<{ name?: string; product?: string; brand?: string; image_url?: string }>
-  ): string | undefined => {
-    if (!list || list.length === 0) return undefined;
-    if (normBrand) {
-      const exact = list.find(
+  const cleanBarcode = normalizeBarcode(opts.barcode);
+  const normProd = String(opts.product || '').trim().toLowerCase();
+  const normBrand = String(opts.brand || '').trim().toLowerCase();
+  if (!normProd && !cleanBarcode && !opts.canonicalKey) return undefined;
+
+  const lists: Array<ThumbnailLookupItem[] | undefined> = [
+    opts.vendorListings,
+    opts.products,
+    opts.marketPrices,
+    opts.purchases,
+    opts.extraCatalog,
+  ];
+
+  if (cleanBarcode) {
+    for (const list of lists) {
+      if (!list || list.length === 0) continue;
+      const byBarcode = list.find(
+        (item) => normalizeBarcode(item.barcode) === cleanBarcode && isCustomVendorUploadUrl(item.image_url)
+      );
+      if (byBarcode?.image_url) return byBarcode.image_url.trim();
+    }
+  }
+
+  if (normProd) {
+    for (const list of lists) {
+      if (!list || list.length === 0) continue;
+      if (normBrand) {
+        const exactWithBrand = list.find(
+          (item) =>
+            (item.name || item.product || '').trim().toLowerCase() === normProd &&
+            (item.brand || '').trim().toLowerCase() === normBrand &&
+            isCustomVendorUploadUrl(item.image_url)
+        );
+        if (exactWithBrand?.image_url) return exactWithBrand.image_url.trim();
+      }
+      const byName = list.find(
         (item) =>
           (item.name || item.product || '').trim().toLowerCase() === normProd &&
-          (item.brand || '').trim().toLowerCase() === normBrand &&
           isCustomVendorUploadUrl(item.image_url)
       );
-      if (exact?.image_url) return exact.image_url.trim();
+      if (byName?.image_url) return byName.image_url.trim();
     }
-    const byName = list.find(
-      (item) =>
-        (item.name || item.product || '').trim().toLowerCase() === normProd &&
-        isCustomVendorUploadUrl(item.image_url)
-    );
-    return byName?.image_url?.trim();
-  };
+  }
 
-  return (
-    findInList(opts.vendorListings) ||
-    findInList(opts.products) ||
-    findInList(opts.marketPrices) ||
-    findInList(opts.purchases)
-  );
+  const targetFullKey =
+    String(opts.canonicalKey || '').trim() ||
+    (normProd ? buildCanonicalProductKey(normProd, normBrand || undefined, opts.unit || undefined) : '');
+  const targetNameKey = normProd ? buildCanonicalProductKey(normProd, undefined, opts.unit || undefined) : '';
+
+  if (targetFullKey || targetNameKey) {
+    for (const list of lists) {
+      if (!list || list.length === 0) continue;
+      for (const item of list) {
+        if (!isCustomVendorUploadUrl(item.image_url)) continue;
+        const itemTitle = (item.name || item.product || '').trim();
+        if (!itemTitle) continue;
+        const itemKey =
+          (item.canonical_key || '').trim() ||
+          buildCanonicalProductKey(itemTitle, item.brand || undefined, item.unit || undefined);
+        if (targetFullKey && itemKey && itemKey === targetFullKey) {
+          return item.image_url!.trim();
+        }
+        const itemNameKey = buildCanonicalProductKey(itemTitle, undefined, item.unit || undefined);
+        if (targetNameKey && itemNameKey && itemNameKey === targetNameKey) {
+          if (!normBrand || !item.brand || item.brand.trim().toLowerCase() === normBrand) {
+            return item.image_url!.trim();
+          }
+        }
+      }
+    }
+  }
+
+  return undefined;
 }
 
 export const ProductThumbnail: React.FC<ProductThumbnailProps> = ({
@@ -867,6 +943,11 @@ export const ProductThumbnail: React.FC<ProductThumbnailProps> = ({
   className = '',
 }) => {
   const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [imageUrl]);
+
   const visual = getProductVisual(title, department);
   const dims = SIZE_CLASSES[size];
 
@@ -893,3 +974,95 @@ export const ProductThumbnail: React.FC<ProductThumbnailProps> = ({
     </div>
   );
 };
+
+export const ProductPhotoField: React.FC<{
+  title: string;
+  department?: string | null;
+  imageUrl?: string | null;
+  resolvedFallbackUrl?: string | null;
+  onChange: (nextUrl: string) => void;
+  onError?: (msg: string) => void;
+  label?: string;
+}> = ({
+  title,
+  department,
+  imageUrl,
+  resolvedFallbackUrl,
+  onChange,
+  onError,
+  label = 'Item Thumbnail Photo (Optional)',
+}) => {
+  const [busy, setBusy] = useState(false);
+  const [localError, setLocalError] = useState<string | null>(null);
+  const activeUrl = (imageUrl || '').trim() || (resolvedFallbackUrl || '').trim() || undefined;
+  const hasCustom = Boolean((imageUrl || '').trim() && isCustomVendorUploadUrl(imageUrl));
+
+  const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setBusy(true);
+    setLocalError(null);
+    try {
+      const compressed = await compressProductPhotoHd(file);
+      onChange(compressed.dataUrl);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not process selected photo.';
+      setLocalError(msg);
+      onError?.(msg);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="rounded-xl border border-slate-200 bg-slate-50/75 px-3 py-2.5 flex items-center justify-between gap-3">
+      <div className="flex items-center gap-2.5 min-w-0">
+        <ProductThumbnail
+          title={title || 'Item'}
+          department={department}
+          imageUrl={activeUrl}
+          size="md"
+        />
+        <div className="min-w-0">
+          <p className="text-xs font-semibold text-slate-800 truncate">{label}</p>
+          <p className="text-[11px] text-slate-500 truncate">
+            {hasCustom
+              ? 'Custom thumbnail attached (carried everywhere with this item)'
+              : activeUrl
+                ? 'Matched photo from catalog / store'
+                : 'Auto icon shown until you attach a photo'}
+          </p>
+          {localError && <p className="text-[11px] text-[#D92B2B] mt-0.5">{localError}</p>}
+        </div>
+      </div>
+      <div className="flex items-center gap-1.5 shrink-0">
+        <label
+          className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-[11px] font-semibold text-slate-700 cursor-pointer ${
+            busy ? 'opacity-50 pointer-events-none' : ''
+          }`}
+        >
+          <Camera className="w-3.5 h-3.5 text-[#1F5FCF]" />
+          <span>{busy ? 'Compressing...' : hasCustom ? 'Change' : 'Photo'}</span>
+          <input
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/*"
+            onChange={(e) => void handleFile(e)}
+            className="hidden"
+          />
+        </label>
+        {hasCustom && (
+          <button
+            type="button"
+            onClick={() => onChange('')}
+            aria-label="Remove item photo"
+            className="p-1.5 rounded-lg border border-slate-300 bg-white text-slate-500 hover:text-[#D92B2B]"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+          </button>
+        )}
+      </div>
+    </div>
+  );
+};
+

@@ -20,7 +20,7 @@ import {
   summarizeHousehold,
   todayIsoDate,
 } from '../shared/summaryCore.ts';
-import type { HouseholdData, SponsoredAd } from '../shared/types.ts';
+import type { HouseholdData, MarketPriceEntry, SponsoredAd, VendorListing } from '../shared/types.ts';
 import { SponsoredAdBanner } from './SponsoredAdBanner.tsx';
 import { ProductThumbnail, resolveProductThumbnailUrl } from './ProductThumbnail.tsx';
 import { CONSUMER_GALLERY_BANNERS } from '../lib/visualAssets.ts';
@@ -29,6 +29,8 @@ interface SummaryViewProps {
   data: HouseholdData;
   username: string;
   ads: SponsoredAd[];
+  vendorListings?: VendorListing[];
+  marketPrices?: MarketPriceEntry[];
   onMessageUser?: (targetUid: string, targetUsername: string, topic?: string) => void;
   onNotify?: (msg: string) => void;
 }
@@ -37,6 +39,8 @@ export const SummaryView: React.FC<SummaryViewProps> = ({
   data,
   username,
   ads,
+  vendorListings = [],
+  marketPrices = [],
   onMessageUser,
   onNotify,
 }) => {
@@ -217,14 +221,35 @@ export const SummaryView: React.FC<SummaryViewProps> = ({
               <p className="text-slate-500">No purchases logged.</p>
             ) : (
               <ul className="space-y-1.5">
-                {daily.purchases.map((p) => (
-                  <li key={p.id} className="flex items-center justify-between gap-2">
-                    <span className="truncate text-slate-700">{p.product}</span>
-                    <span className="font-mono font-semibold text-slate-900 shrink-0">
-                      {formatMoney((p.qty || 0) * (p.unit_price || 0))}
-                    </span>
-                  </li>
-                ))}
+                {daily.purchases.map((p) => {
+                  const matchedCat = data.products.find((pr) => pr.name === p.product)?.category;
+                  const rowThumb = resolveProductThumbnailUrl({
+                    product: p.product,
+                    brand: p.brand,
+                    unit: p.unit,
+                    imageUrl: p.image_url,
+                    products: data.products,
+                    purchases: data.purchases,
+                    vendorListings,
+                    marketPrices,
+                  });
+                  return (
+                    <li key={p.id} className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <ProductThumbnail
+                          title={p.product}
+                          department={matchedCat}
+                          imageUrl={rowThumb}
+                          size="sm"
+                        />
+                        <span className="truncate text-slate-700">{p.product}</span>
+                      </div>
+                      <span className="font-mono font-semibold text-slate-900 shrink-0">
+                        {formatMoney((p.qty || 0) * (p.unit_price || 0))}
+                      </span>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </div>
@@ -369,6 +394,8 @@ export const SummaryView: React.FC<SummaryViewProps> = ({
                   product: item.product,
                   products: data.products,
                   purchases: data.purchases,
+                  vendorListings,
+                  marketPrices,
                 });
                 return (
                   <div key={item.product} className="flex items-center gap-3">

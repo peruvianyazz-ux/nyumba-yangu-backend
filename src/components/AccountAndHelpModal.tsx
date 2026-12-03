@@ -36,6 +36,7 @@ import {
   putCachedDecryptedFile,
 } from '../lib/crypto.ts';
 import { downloadTextPdf } from '../lib/pdfGenerator.ts';
+import { ProductThumbnail } from './ProductThumbnail.tsx';
 import { RecoveryKeyModal } from './RecoveryKeyModal.tsx';
 import {
   APP_VERSION,
@@ -2170,13 +2171,21 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                       ) : (
                         adminOverview!.recent_vendor_listings.map((lst) => (
                           <div key={lst.id} className="px-4 py-3 flex items-center justify-between gap-3 text-xs">
-                            <div className="min-w-0">
-                              <p className="font-semibold text-slate-900 truncate">
-                                {lst.product} · Ksh {Number(lst.price ?? 0).toLocaleString()} / {lst.unit}
-                              </p>
-                              <p className="text-[11px] text-slate-500 truncate">
-                                {lst.shop_name} (@{lst.vendor_username}) · {lst.business_type || lst.category} · {lst.town}, {lst.county}
-                              </p>
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <ProductThumbnail
+                                title={lst.product}
+                                department={lst.business_type || lst.category}
+                                imageUrl={lst.image_url}
+                                size="sm"
+                              />
+                              <div className="min-w-0">
+                                <p className="font-semibold text-slate-900 truncate">
+                                  {lst.product} · Ksh {Number(lst.price ?? 0).toLocaleString()} / {lst.unit}
+                                </p>
+                                <p className="text-[11px] text-slate-500 truncate">
+                                  {lst.shop_name} (@{lst.vendor_username}) · {lst.business_type || lst.category} · {lst.town}, {lst.county}
+                                </p>
+                              </div>
                             </div>
                             <button
                               type="button"
@@ -2199,13 +2208,20 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                       ) : (
                         adminOverview!.recent_market_prices.map((entry) => (
                           <div key={entry.id} className="px-4 py-3 flex items-center justify-between gap-3 text-xs">
-                            <div className="min-w-0">
-                              <p className="font-semibold text-slate-900 truncate">
-                                {entry.product}{entry.brand ? ` (${entry.brand})` : ''} · Ksh {Number(entry.price ?? 0).toLocaleString()} / {entry.qty} {entry.unit}
-                              </p>
-                              <p className="text-[11px] text-slate-500 truncate">
-                                {entry.store} · Shared by {entry.display_name} · {entry.date}
-                              </p>
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <ProductThumbnail
+                                title={entry.product}
+                                imageUrl={entry.image_url}
+                                size="sm"
+                              />
+                              <div className="min-w-0">
+                                <p className="font-semibold text-slate-900 truncate">
+                                  {entry.product}{entry.brand ? ` (${entry.brand})` : ''} · Ksh {Number(entry.price ?? 0).toLocaleString()} / {entry.qty} {entry.unit}
+                                </p>
+                                <p className="text-[11px] text-slate-500 truncate">
+                                  {entry.store} · Shared by {entry.display_name} · {entry.date}
+                                </p>
+                              </div>
                             </div>
                             <button
                               type="button"

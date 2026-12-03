@@ -32,13 +32,15 @@ import { CADENCES, CATEGORIES, SUBSCRIPTION_FREQUENCIES, UNITS } from '../shared
 import type {
   HouseholdData,
   LocalEvent,
+  MarketPriceEntry,
   Product,
   Purchase,
   SubscriptionRecord,
+  VendorListing,
 } from '../shared/types.ts';
 import { EventsSection } from './EventsSection.tsx';
 import { ProductSearchPicker } from './ProductSearchPicker.tsx';
-import { ProductThumbnail, resolveProductThumbnailUrl } from './ProductThumbnail.tsx';
+import { ProductPhotoField, ProductThumbnail, resolveProductThumbnailUrl } from './ProductThumbnail.tsx';
 import {
   CONSUMER_GALLERY_BANNERS,
   SHOWCASE_CATEGORY_TILES,
@@ -53,6 +55,8 @@ interface CalendarViewProps {
   username: string;
   readOnly?: boolean;
   events?: LocalEvent[];
+  vendorListings?: VendorListing[];
+  marketPrices?: MarketPriceEntry[];
   token?: string | null;
   userUid?: string;
   userAdmin?: boolean;
@@ -103,6 +107,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   username,
   readOnly = false,
   events = [],
+  vendorListings = [],
+  marketPrices = [],
   token = null,
   userUid,
   userAdmin = false,
@@ -448,6 +454,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
         imageUrl: activeProduct?.name === targetName ? activeProduct?.image_url : undefined,
         products: data.products,
         purchases: data.purchases,
+        vendorListings,
+        marketPrices,
       });
     setPurchaseModal({
       open: true,
@@ -521,9 +529,12 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     const resolvedThumb = resolveProductThumbnailUrl({
       product,
       brand,
+      unit: purchaseModal.unit,
       imageUrl: purchaseModal.image_url,
       products: data.products,
       purchases: data.purchases,
+      vendorListings,
+      marketPrices,
     });
     const record: Purchase = {
       id: Math.random().toString(36).slice(2, 12),
@@ -539,7 +550,17 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
       note: purchaseModal.note.trim(),
       by: username,
     };
-    onUpdateData((prev) => ({ ...prev, purchases: [record, ...prev.purchases] }));
+    onUpdateData((prev) => ({
+      ...prev,
+      purchases: [record, ...prev.purchases],
+      products: resolvedThumb
+        ? prev.products.map((pr) =>
+            pr.name.toLowerCase() === product.toLowerCase() && !pr.image_url
+              ? { ...pr, image_url: resolvedThumb }
+              : pr
+          )
+        : prev.products,
+    }));
     if (purchaseModal.shareChoice !== 'private' && store) {
       await onShareMarketPrice({
         product,
@@ -635,23 +656,50 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
       return;
     }
 
-    const existingProd = productModal.editingName
-      ? data.products.find((p) => p.name === productModal.editingName)
-      : undefined;
-    const preservedThumb = productModal.image_url || existingProd?.image_url || '';
+    const explicitThumb = productModal.image_url.trim();
+    const resolvedThumb =
+      explicitThumb ||
+      (!productModal.editingName
+        ? resolveProductThumbnailUrl({
+            product: cleanName,
+            brand: cleanBrand,
+            products: data.products,
+            purchases: data.purchases,
+            vendorListings,
+            marketPrices,
+          }) || ''
+        : '');
     const updatedProd: Product = {
       name: cleanName,
       category: productModal.category,
       cadence: productModal.cadence,
       ...(cleanBrand ? { brand: cleanBrand } : {}),
-      ...(preservedThumb ? { image_url: preservedThumb } : {}),
+      ...(resolvedThumb ? { image_url: resolvedThumb } : {}),
     };
 
     onUpdateData((prev) => {
       const products = productModal.editingName
         ? prev.products.map((p) => (p.name === productModal.editingName ? updatedProd : p))
         : [updatedProd, ...prev.products];
-      return { ...prev, products };
+      const matchKey = (productModal.editingName || cleanName).toLowerCase();
+      return {
+        ...prev,
+        products,
+        purchases: resolvedThumb
+          ? prev.purchases.map((pur) =>
+              pur.product.toLowerCase() === matchKey && !pur.image_url
+                ? { ...pur, image_url: resolvedThumb }
+                : pur
+            )
+          : prev.purchases,
+        shopping_items: resolvedThumb
+          ? prev.shopping_items.map((it) =>
+              it.product.toLowerCase() === matchKey && !it.image_url
+                ? { ...it, image_url: resolvedThumb }
+                : it
+            )
+          : prev.shopping_items,
+      };
     });
     setSelectedProduct(cleanName);
     setProductModal((s) => ({ ...s, open: false }));
@@ -887,6 +935,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                         product: tile.sampleProduct,
                         products: data.products,
                         purchases: data.purchases,
+                        vendorListings,
+                        marketPrices,
                       })}
                       size="sm"
                     />
@@ -974,6 +1024,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 imageUrl: activeProduct.image_url,
                 products: data.products,
                 purchases: data.purchases,
+                vendorListings,
+                marketPrices,
               });
               return (
               <div className="mt-3 p-3.5 rounded-xl bg-gradient-to-br from-[#F5F8FE] to-white border border-blue-200/80 shadow-xs">
@@ -1066,6 +1118,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     imageUrl: p.image_url,
                     products: data.products,
                     purchases: data.purchases,
+                    vendorListings,
+                    marketPrices,
                   });
                   return (
                     <button
@@ -1444,9 +1498,12 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     const dayThumb = resolveProductThumbnailUrl({
                       product: p.product,
                       brand: p.brand,
+                      unit: p.unit,
                       imageUrl: p.image_url,
                       products: data.products,
                       purchases: data.purchases,
+                      vendorListings,
+                      marketPrices,
                     });
                     return (
                       <div
@@ -1481,9 +1538,12 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     const depleteThumb = resolveProductThumbnailUrl({
                       product: p.product,
                       brand: p.brand,
+                      unit: p.unit,
                       imageUrl: p.image_url,
                       products: data.products,
                       purchases: data.purchases,
+                      vendorListings,
+                      marketPrices,
                     });
                     return (
                       <div
@@ -1872,6 +1932,22 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               </div>
             </div>
 
+            <ProductPhotoField
+              title={productModal.name || 'Item'}
+              department={productModal.category}
+              imageUrl={productModal.image_url}
+              resolvedFallbackUrl={resolveProductThumbnailUrl({
+                product: productModal.name,
+                brand: productModal.brand,
+                products: data.products,
+                purchases: data.purchases,
+                vendorListings,
+                marketPrices,
+              })}
+              onChange={(nextUrl) => setProductModal((s) => ({ ...s, image_url: nextUrl }))}
+              onError={(msg) => setProductModal((s) => ({ ...s, error: msg }))}
+            />
+
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
@@ -1918,6 +1994,9 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Product</label>
                 <ProductSearchPicker
                   products={data.products}
+                  purchases={data.purchases}
+                  vendorListings={vendorListings}
+                  marketPrices={marketPrices}
                   value={purchaseModal.product}
                   required
                   onChange={(name, match) =>
@@ -1930,6 +2009,22 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   }
                 />
               </div>
+              <ProductPhotoField
+                title={purchaseModal.product || 'Purchase Item'}
+                department={data.products.find((pr) => pr.name === purchaseModal.product)?.category}
+                imageUrl={purchaseModal.image_url}
+                resolvedFallbackUrl={resolveProductThumbnailUrl({
+                  product: purchaseModal.product,
+                  brand: purchaseModal.brand,
+                  unit: purchaseModal.unit,
+                  products: data.products,
+                  purchases: data.purchases,
+                  vendorListings,
+                  marketPrices,
+                })}
+                onChange={(nextUrl) => setPurchaseModal((s) => ({ ...s, image_url: nextUrl }))}
+                onError={(msg) => setPurchaseModal((s) => ({ ...s, error: msg }))}
+              />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Brand</label>
@@ -2270,17 +2365,44 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     Select Active Purchase
                   </label>
-                  <select
-                    value={depleteModal.purchaseId}
-                    onChange={(e) => setDepleteModal((s) => ({ ...s, purchaseId: e.target.value }))}
-                    className="w-full min-h-[42px] rounded-xl border border-slate-300 px-3 text-sm bg-white"
-                  >
-                    {openPurchasesForDeplete.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.product} {p.brand ? `(${p.brand})` : ''} — Bought {p.bought}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="flex items-center gap-2.5">
+                    {(() => {
+                      const selPurchase = openPurchasesForDeplete.find(
+                        (p) => p.id === depleteModal.purchaseId
+                      );
+                      if (!selPurchase) return null;
+                      const selCat = data.products.find((pr) => pr.name === selPurchase.product)?.category;
+                      const selThumb = resolveProductThumbnailUrl({
+                        product: selPurchase.product,
+                        brand: selPurchase.brand,
+                        unit: selPurchase.unit,
+                        imageUrl: selPurchase.image_url,
+                        products: data.products,
+                        purchases: data.purchases,
+                        vendorListings,
+                        marketPrices,
+                      });
+                      return (
+                        <ProductThumbnail
+                          title={selPurchase.product}
+                          department={selCat}
+                          imageUrl={selThumb}
+                          size="sm"
+                        />
+                      );
+                    })()}
+                    <select
+                      value={depleteModal.purchaseId}
+                      onChange={(e) => setDepleteModal((s) => ({ ...s, purchaseId: e.target.value }))}
+                      className="flex-1 min-h-[42px] rounded-xl border border-slate-300 px-3 text-sm bg-white"
+                    >
+                      {openPurchasesForDeplete.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.product} {p.brand ? `(${p.brand})` : ''} — Bought {p.bought}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">

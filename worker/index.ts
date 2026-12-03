@@ -260,6 +260,7 @@ interface MarketPriceRow {
   date: string;
   anonymous: number;
   entry_type: string | null;
+  image_url?: string | null;
 }
 
 interface SponsoredAdRow {
@@ -1369,7 +1370,7 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
   if (extendedTablesEnsured) return;
 
   try {
-    const schemaMarker = await kvGet(db, 'schema:extended_v4');
+    const schemaMarker = await kvGet(db, 'schema:extended_v5');
     if (schemaMarker === '1') {
       extendedTablesEnsured = true;
       return;
@@ -1419,6 +1420,7 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
     'ALTER TABLE vendor_listings ADD COLUMN item_mode TEXT',
     'ALTER TABLE vendor_listings ADD COLUMN custom_fields TEXT',
     'ALTER TABLE vendor_listings ADD COLUMN image_url TEXT',
+    'ALTER TABLE market_prices ADD COLUMN image_url TEXT',
   ];
   for (const sql of alterColumns) {
     try {
@@ -1466,7 +1468,7 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
     await kvSet(db, 'migration:purge_legacy_pitch_v1', '1', null);
   }
   try {
-    await kvSet(db, 'schema:extended_v4', '1', null);
+    await kvSet(db, 'schema:extended_v5', '1', null);
   } catch {
     // Non-fatal if kv_store write fails during bootstrap
   }
@@ -3129,6 +3131,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             owner_uid: !isAnon ? r.owner_uid || undefined : undefined,
             allow_message: allowMsg,
             entry_type: r.entry_type === 'subscription' ? 'subscription' : 'purchase',
+            ...(r.image_url ? { image_url: r.image_url } : {}),
           };
         });
 
@@ -3206,7 +3209,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           return json({ error: err instanceof Error ? err.message : 'Invalid price entry' }, 400);
         }
         await env.DB.prepare(
-          'INSERT INTO market_prices (id, owner_uid, product, brand, qty, unit, store, price, display_name, date, anonymous, entry_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+          'INSERT INTO market_prices (id, owner_uid, product, brand, qty, unit, store, price, display_name, date, anonymous, entry_type, image_url) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         )
           .bind(
             entry.id,
@@ -3220,7 +3223,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             entry.display_name,
             entry.date,
             entry.anonymous ? 1 : 0,
-            entry.entry_type || 'purchase'
+            entry.entry_type || 'purchase',
+            entry.image_url || null
           )
           .run();
         const rev = await kvBump(env.DB, 'market:rev');
@@ -3230,6 +3234,81 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             ...entry,
             is_mine: true,
             owner_uid: entry.anonymous ? undefined : user.uid,
+            allow_message: false,
+          },
+          rev,
+        });
+      }
+
+      if (pathname === '/api/market/prices/update' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        const targetId = String(body.id || '').trim();
+        if (!targetId) return json({ error: 'Missing price id' }, 400);
+        const found = await env.DB.prepare('SELECT * FROM market_prices WHERE id = ?')
+          .bind(targetId)
+          .first<MarketPriceRow>();
+        if (!found) return json({ error: 'Market price entry not found' }, 404);
+        const canEdit =
+          Boolean(user.admin) ||
+          (found.owner_uid
+            ? found.owner_uid === user.uid
+            : !found.anonymous && found.display_name.toLowerCase() === user.username.toLowerCase());
+        if (!canEdit) {
+          return json({ error: 'You can only edit market prices you shared.' }, 403);
+        }
+
+        const nextAnon =
+          body.anonymous !== undefined ? Boolean(body.anonymous) : Boolean(found.anonymous);
+        const ownerDisplayName =
+          found.display_name && found.display_name !== 'Anonymous'
+            ? found.display_name
+            : user.username;
+        let updated: MarketPriceEntry;
+        try {
+          updated = normalizeMarketEntry(
+            {
+              ...found,
+              ...body,
+              anonymous: nextAnon,
+            },
+            ownerDisplayName,
+            found.id,
+            found.date,
+            found.owner_uid || user.uid
+          );
+        } catch (err) {
+          return json({ error: err instanceof Error ? err.message : 'Invalid market price entry' }, 400);
+        }
+
+        await env.DB.prepare(
+          'UPDATE market_prices SET product = ?, brand = ?, qty = ?, unit = ?, store = ?, price = ?, display_name = ?, date = ?, anonymous = ?, entry_type = ?, image_url = ? WHERE id = ?'
+        )
+          .bind(
+            updated.product,
+            updated.brand || '',
+            updated.qty,
+            updated.unit,
+            updated.store,
+            updated.price,
+            updated.display_name,
+            updated.date,
+            updated.anonymous ? 1 : 0,
+            updated.entry_type || 'purchase',
+            updated.image_url || null,
+            found.id
+          )
+          .run();
+        const rev = await kvBump(env.DB, 'market:rev');
+        const isAnon = Boolean(updated.anonymous || updated.display_name === 'Anonymous');
+        const isMine = updated.owner_uid
+          ? updated.owner_uid === user.uid
+          : !isAnon && updated.display_name.toLowerCase() === user.username.toLowerCase();
+        return json({
+          ok: true,
+          entry: {
+            ...updated,
+            is_mine: isMine,
+            owner_uid: !isAnon ? updated.owner_uid || undefined : undefined,
             allow_message: false,
           },
           rev,
@@ -4374,6 +4453,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             receipt_no: batchReceiptNo,
             sku_id: sku.id,
             sku_name: sku.name,
+            ...(sku.image_url ? { image_url: sku.image_url } : {}),
             qty,
             unit_price: unitPrice,
             cost_price: sku.cost_price,
@@ -5662,6 +5742,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             receipt_no: cnReceiptNo,
             sku_id: orig.sku_id,
             sku_name: orig.sku_name,
+            ...(orig.image_url || sku?.image_url ? { image_url: orig.image_url || sku?.image_url } : {}),
             qty: absQty,
             unit_price: absPrice,
             cost_price: orig.cost_price,
@@ -6379,6 +6460,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           anonymous: Boolean(r.anonymous || r.display_name === 'Anonymous'),
           owner_uid: r.owner_uid || undefined,
           entry_type: r.entry_type === 'subscription' ? 'subscription' : 'purchase',
+          ...(r.image_url ? { image_url: r.image_url } : {}),
         }));
 
         const recentVendorListings: VendorListing[] = lstRows.results.map((r) => {
@@ -6401,6 +6483,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             canonical_key:
               (r.canonical_key || '').trim() || buildCanonicalProductKey(r.product, r.brand || undefined, r.unit),
             specs: r.specs || undefined,
+            ...(r.image_url ? { image_url: r.image_url } : {}),
             category: r.category,
             unit: r.unit,
             price: r.price,
@@ -7064,7 +7147,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             const exists = await env.DB.prepare('SELECT id FROM market_prices WHERE id = ?').bind(e.id).first();
             if (exists) continue;
             await env.DB.prepare(
-              'INSERT INTO market_prices (id, owner_uid, product, brand, qty, unit, store, price, display_name, date, anonymous, entry_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+              'INSERT INTO market_prices (id, owner_uid, product, brand, qty, unit, store, price, display_name, date, anonymous, entry_type, image_url) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
             )
               .bind(
                 e.id,
@@ -7078,7 +7161,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                 e.display_name,
                 e.date,
                 e.anonymous ? 1 : 0,
-                e.entry_type || 'purchase'
+                e.entry_type || 'purchase',
+                sanitizeProductPhotoDataUrl(e.image_url) || null
               )
               .run();
             importedMarket += 1;
