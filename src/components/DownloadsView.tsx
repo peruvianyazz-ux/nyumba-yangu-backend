@@ -10,7 +10,7 @@ import {
   MessageCircle,
   Smartphone,
 } from 'lucide-react';
-import { api, type ReleasesInfo } from '../lib/api.ts';
+import { api, resolveApiUrl, type ReleasesInfo } from '../lib/api.ts';
 import { VISUAL_BANNERS } from '../lib/visualAssets.ts';
 import { usePWAInstall } from '../hooks/usePWAInstall.ts';
 import {
@@ -132,7 +132,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
           </button>
 
           <a
-            href="/Maze_User_Benefits_and_Features_Guide.pdf"
+            href={resolveApiUrl('/Maze_User_Benefits_and_Features_Guide.pdf')}
             target="_blank"
             rel="noopener noreferrer"
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white/80 backdrop-blur-md border border-white/90 text-xs font-semibold text-[#1F5FCF] hover:bg-white shadow-xs min-h-[40px]"

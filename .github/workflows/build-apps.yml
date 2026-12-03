@@ -48,7 +48,9 @@ jobs:
 
             echo "=== Building Android APK for flavor: $FLAVOR ==="
             VITE_APP_FLAVOR="$FLAVOR" npm run build
-            rm -rf dist/src/assets
+            rm -rf dist/src/assets dist/icons dist/sw.js dist/manifest.json dist/business-manifest.json \
+              dist/apple-touch-icon.png dist/business-apple-touch-icon.png dist/splash.png dist/splash-android.png \
+              dist/Maze_User_Benefits_and_Features_Guide.pdf
             node -e "
               const fs = require('fs');
               const path = require('path');
@@ -101,7 +103,7 @@ jobs:
           }
 
           build_flavor_apk "consumer" "maze.apk" "public/icon.png"
-          build_flavor_apk "business" "maze-business.apk" "public/business-icon.png"
+          build_flavor_apk "business" "maze-business.apk" "public/icons/business-icon-192.png"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -125,17 +127,18 @@ jobs:
       - name: Install Dependencies & Electron Builder
         shell: bash
         run: |
-          if [ -f package-lock.json ]; then
-            npm ci --legacy-peer-deps --no-audit --no-fund || npm install --legacy-peer-deps --no-audit --no-fund
-          else
-            npm install --legacy-peer-deps --no-audit --no-fund
-          fi
-          npm install --no-save --legacy-peer-deps --no-audit --no-fund electron electron-builder
+          rm -f package-lock.json
+          npm install --include=optional --legacy-peer-deps --no-audit --no-fund
+          ROLLDOWN_WIN_VER=$(node -e "const p=require('./node_modules/rolldown/package.json'); console.log(p.optionalDependencies?.['@rolldown/binding-win32-x64-msvc'] || p.version)")
+          npm install --no-save --include=optional --legacy-peer-deps --no-audit --no-fund \
+            electron electron-builder "@rolldown/binding-win32-x64-msvc@${ROLLDOWN_WIN_VER}"
+          node -e "require('@rolldown/binding-win32-x64-msvc'); console.log('Verified @rolldown/binding-win32-x64-msvc')"
 
       - name: Build Dual Windows Installers (Consumer & Business)
         shell: bash
         env:
           VITE_API_BASE_URL: https://nyumba-yangu-backend.peruvianyazz.workers.dev
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: |
           build_flavor_exe() {
             FLAVOR="$1"
@@ -144,7 +147,9 @@ jobs:
 
             echo "=== Building Windows EXE for flavor: $FLAVOR ==="
             VITE_APP_FLAVOR="$FLAVOR" npm run build
-            rm -rf dist/src/assets
+            rm -rf dist/src/assets dist/icons dist/sw.js dist/manifest.json dist/business-manifest.json \
+              dist/apple-touch-icon.png dist/business-apple-touch-icon.png dist/splash.png dist/splash-android.png \
+              dist/Maze_User_Benefits_and_Features_Guide.pdf
             node -e "
               const fs = require('fs');
               const path = require('path');
@@ -166,6 +171,7 @@ jobs:
                 }
               }
             "
+            rm -rf release-desktop/win-unpacked
             npx electron-builder --config "$CFG" --win nsis
             ls -lh "$OUT_EXE"
           }

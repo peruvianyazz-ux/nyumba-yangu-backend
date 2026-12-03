@@ -9,11 +9,13 @@
   "directories": {
     "output": "release-desktop"
   },
+  "npmRebuild": false,
   "files": [
     "dist/**/*",
     "desktop/electron-main.cjs",
     "public/business-icon.png",
-    "public/icon.png"
+    "public/icon.png",
+    "!node_modules/**/*"
   ],
   "win": {
     "target": ["nsis"],

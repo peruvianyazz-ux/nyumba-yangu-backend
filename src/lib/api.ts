@@ -58,7 +58,12 @@ const SERVER_OVERRIDE_KEY = 'maze_server_url';
 export function isNativeShell(): boolean {
   if (typeof window === 'undefined') return false;
   const proto = window.location.protocol;
-  if (proto === 'capacitor:' || proto === 'ionic:' || proto === 'file:') return true;
+  if (proto === 'capacitor:' || proto === 'ionic:' || proto === 'file:' || proto === 'maze:') {
+    return true;
+  }
+  if (typeof navigator !== 'undefined' && /Electron/i.test(navigator.userAgent || '')) {
+    return true;
+  }
   if (
     window.location.hostname === 'localhost' &&
     !window.location.port &&
@@ -1249,6 +1254,8 @@ export const api = {
       payment_method?: string;
       link_url?: string;
       image_url?: string;
+      ad_tier?: AdTierId;
+      amount_kes?: number;
     }
   ) =>
     requestJson<{ ad: SponsoredAd; rev: number }>('POST', '/api/business/ads', payload, token),

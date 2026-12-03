@@ -17,6 +17,7 @@ import {
   CreditCard,
   Database,
   Download,
+  ExternalLink,
   FileDown,
   FileText,
   Flame,
@@ -57,7 +58,13 @@ import {
   X,
   CalendarDays,
 } from 'lucide-react';
-import { ApiHttpError, api, clearCatalogCache } from '../lib/api.ts';
+import {
+  ApiHttpError,
+  DEFAULT_CLOUDFLARE_API_URL,
+  api,
+  clearCatalogCache,
+  getApiBaseUrl,
+} from '../lib/api.ts';
 import { getAppPlatform } from '../lib/appPlatform.ts';
 import { useExtraKenyanCatalog } from '../lib/extraCatalog.ts';
 import { compressProductPhotoHd } from '../lib/imageCompression.ts';
@@ -460,6 +467,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     rowId?: string;
   }>({ open: false, target: 'pos' });
   const appPlatform = useMemo(() => getAppPlatform(), []);
+  const isStoreApp = appPlatform === 'android_twa' || appPlatform === 'windows';
+  const webDashboardUrl = useMemo(
+    () => `${getApiBaseUrl() || DEFAULT_CLOUDFLARE_API_URL}/business`,
+    []
+  );
   const { items: extraCatalog } = useExtraKenyanCatalog();
   const [salePaymentMethod, setSalePaymentMethod] = useState<SalePaymentMethod>('cash');
   const [salePaymentProvider, setSalePaymentProvider] = useState('');
@@ -3176,8 +3188,44 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       return;
     }
 
-    if (!editingAdId && appPlatform === 'android_twa') {
-      onNotify('Manage ad boosts & billing on your Maze® Web Dashboard', 'err');
+    if (!editingAdId && isStoreApp) {
+      setSaving(true);
+      setAdStatusNotice(null);
+      try {
+        const selectedTierSpec = getAdTierSpec(existingDraft?.ad_tier || adTier);
+        const res = await api.submitVendorAd(session.token, {
+          title: titleVal,
+          description: descVal,
+          offer_policy: existingDraft ? existingDraft.offer_policy : adPolicy.trim(),
+          payment_method: existingDraft ? existingDraft.payment_method : adPayMethod.trim(),
+          link_url: existingDraft ? existingDraft.link_url : adLink.trim(),
+          image_url: existingDraft ? existingDraft.image_url : adImage.trim(),
+          ad_tier: existingDraft?.ad_tier || adTier,
+          amount_kes: selectedTierSpec.amount_kes,
+        });
+        setVendorAds((prev) => [res.ad, ...prev.filter((a) => a.id !== res.ad.id)]);
+        if (!existingDraft) {
+          setAdTitle('');
+          setAdDesc('');
+          setAdPolicy('');
+          setAdPayMethod('');
+          setAdLink('');
+          setAdImage('');
+        }
+        setAdStatusNotice({
+          tone: 'ok',
+          text: `Ad draft saved (${selectedTierSpec.label}). Open your Maze® Web Dashboard in a browser to pay and publish it live.`,
+        });
+        onNotify('Ad draft saved — publish from the Maze® Web Dashboard');
+      } catch (err) {
+        setAdStatusNotice({
+          tone: 'err',
+          text: err instanceof Error ? err.message : 'Failed to save ad draft',
+        });
+        onNotify(err instanceof Error ? err.message : 'Failed to save ad draft', 'err');
+      } finally {
+        setSaving(false);
+      }
       return;
     }
 
@@ -7773,8 +7821,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         <h3 className="text-base font-bold text-slate-900">
                           {editingAdId
                             ? 'Edit Store Promotion'
-                            : appPlatform === 'android_twa'
-                            ? 'Store Promotions & Offers'
+                            : isStoreApp
+                            ? 'Draft Store Promotion'
                             : 'Promote Shop via M-Pesa Express'}
                         </h3>
                       </div>
@@ -7791,8 +7839,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     <p className="text-xs text-slate-500">
                       {editingAdId
                         ? 'Update headline, policy, accepted payment, or poster image for your existing promotion.'
-                        : appPlatform === 'android_twa'
-                        ? 'View and edit your store promotions here. Publishing new ad boosts is managed on the web dashboard.'
+                        : isStoreApp
+                        ? 'Draft and edit your store promotions here. Publishing & payment happen on the Maze® Web Dashboard.'
                         : 'Pick a promotion tier and pay via Safaricom M-Pesa STK Push to boost your shop across Kenyan Market & Offers.'}
                     </p>
 
@@ -7806,21 +7854,44 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                             : 'bg-red-50 border-red-200 text-[#D92B2B]'
                         }`}
                       >
-                        {adStatusNotice.text}
+                        <p>{adStatusNotice.text}</p>
+                        {isStoreApp && adStatusNotice.tone === 'ok' && (
+                          <a
+                            href={webDashboardUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#2EAB48] hover:bg-[#248F3B] text-white text-[11px] font-bold"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            Open Web Dashboard to Publish
+                          </a>
+                        )}
                       </div>
                     )}
 
-                    {appPlatform === 'android_twa' && !editingAdId ? (
-                      <div className="rounded-xl border border-slate-200 bg-slate-50/90 px-4 py-3.5 text-xs text-slate-700 space-y-1">
-                        <p className="font-bold text-slate-900">
-                          Manage ad boosts &amp; billing on your Maze® Web Dashboard
-                        </p>
-                        <p className="text-[11px] text-slate-600">
-                          Google Play Store builds keep billing on your companion web dashboard. You can still edit or pause active promotions below.
-                        </p>
+                    {isStoreApp && !editingAdId && (
+                      <div className="rounded-xl border border-slate-200 bg-slate-50/90 px-3.5 py-3 text-xs text-slate-700 flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <p className="font-bold text-slate-900">
+                            Draft here, pay &amp; publish on the Web App
+                          </p>
+                          <p className="text-[11px] text-slate-600">
+                            To avoid Play Store and Microsoft Store billing fees, ad billing is completed on your Maze® Web Dashboard.
+                          </p>
+                        </div>
+                        <a
+                          href={webDashboardUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#BCE6C6] bg-[#ECF9F0] text-[#248F3B] text-[11px] font-bold hover:bg-[#DDF5E4] shrink-0"
+                        >
+                          <ExternalLink className="w-3 h-3" />
+                          Web Dashboard
+                        </a>
                       </div>
-                    ) : (
-                      <form onSubmit={(e) => handlePayPublishAd(e)} className="space-y-2.5">
+                    )}
+
+                    <form onSubmit={(e) => handlePayPublishAd(e)} className="space-y-2.5">
                         {!editingAdId && (
                           <div className="space-y-1.5">
                             <span className="block text-[11px] font-semibold text-slate-700">
@@ -7922,7 +7993,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           />
                         </div>
 
-                        {!editingAdId && (
+                        {!editingAdId && !isStoreApp && (
                           <div>
                             <label className="block text-[11px] font-semibold text-slate-700 mb-1">
                               M-Pesa Phone Number (for STK Prompt)
@@ -7948,6 +8019,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                               <Save className="w-4 h-4" />
                               {saving ? 'Saving...' : 'Save Promotion Changes'}
                             </>
+                          ) : isStoreApp ? (
+                            <>
+                              <Save className="w-4 h-4" />
+                              {saving ? 'Saving Draft...' : 'Save Ad Draft'}
+                            </>
                           ) : (
                             <>
                               <Smartphone className="w-4 h-4" />
@@ -7958,7 +8034,6 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           )}
                         </button>
                       </form>
-                    )}
 
                     {vendorAds.length > 0 && (
                       <div className="pt-3 border-t border-slate-200 space-y-2.5">
@@ -8019,7 +8094,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   Check Status
                                 </button>
                               )}
-                              {ad.status === 'unpaid' && mpesaPhone.trim() && appPlatform !== 'android_twa' && (
+                              {ad.status === 'unpaid' && mpesaPhone.trim() && !isStoreApp && (
                                 <button
                                   type="button"
                                   disabled={saving}
@@ -8028,6 +8103,17 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                 >
                                   Retry STK Pay
                                 </button>
+                              )}
+                              {ad.status === 'unpaid' && isStoreApp && (
+                                <a
+                                  href={webDashboardUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#2EAB48] hover:bg-[#248F3B] text-white text-[11px] font-semibold"
+                                >
+                                  <ExternalLink className="w-3 h-3" />
+                                  Pay &amp; Publish on Web
+                                </a>
                               )}
                               <button
                                 type="button"
@@ -8751,7 +8837,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         onClick={() => setTab('market')}
                         className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white/95 hover:bg-slate-50 text-slate-800 text-xs font-semibold transition-colors"
                       >
-                        {appPlatform === 'android_twa' ? 'Store Offers' : 'Promote via M-Pesa'}
+                        {isStoreApp ? 'Store Offers & Drafts' : 'Promote via M-Pesa'}
                       </button>
                     </div>
                   </div>
