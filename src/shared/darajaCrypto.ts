@@ -2,6 +2,7 @@ import { xchacha20poly1305 } from '@noble/ciphers/chacha.js';
 import { bytesToUtf8, managedNonce, randomBytes, utf8ToBytes } from '@noble/ciphers/utils.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import type {
+  C2bPoolTransaction,
   DarajaEnv,
   DarajaShortcodeType,
   MerchantDarajaConfig,
@@ -126,12 +127,18 @@ export function sanitizePublicDarajaConfig(
   const configured = Boolean(shortcode && hasKey && hasSecret && hasPasskey);
   const webhookToken = String(stored?.webhook_token || '').trim().slice(0, 64);
   const callbackPath = webhookToken ? `/api/mpesa/shop-callback/${webhookToken}` : '';
+  const c2bPath = webhookToken ? `/api/mpesa/c2b/${webhookToken}` : '';
   const cleanBase = String(baseUrl || '').replace(/\/+$/, '');
   const callbackUrl = callbackPath
     ? cleanBase
       ? `${cleanBase}${callbackPath}`
       : callbackPath
     : stored?.callback_url;
+  const c2bConfirmationUrl = c2bPath
+    ? cleanBase
+      ? `${cleanBase}${c2bPath}`
+      : c2bPath
+    : stored?.c2b_confirmation_url;
 
   return {
     enabled,
@@ -156,6 +163,7 @@ export function sanitizePublicDarajaConfig(
         : {}),
     ...(webhookToken ? { webhook_token: webhookToken } : {}),
     ...(callbackUrl ? { callback_url: callbackUrl } : {}),
+    ...(c2bConfirmationUrl ? { c2b_confirmation_url: c2bConfirmationUrl } : {}),
     ...(stored?.static_qr_image_url ? { static_qr_image_url: stored.static_qr_image_url } : {}),
     updated: stored?.updated || '',
   };
@@ -196,6 +204,109 @@ export function buildDarajaPassword(
   return utf8ToB64(`${shortcode.trim()}${passkey.trim()}${timestamp.trim()}`);
 }
 
+function tlv(id: string, value: string): string {
+  const len = String(value.length).padStart(2, '0');
+  return `${id}${len}${value}`;
+}
+
+export function computeEmvCrc16Ccitt(payloadWithCrcTag: string): string {
+  let crc = 0xffff;
+  const bytes = utf8ToBytes(payloadWithCrcTag);
+  for (let i = 0; i < bytes.length; i += 1) {
+    crc ^= bytes[i] << 8;
+    for (let j = 0; j < 8; j += 1) {
+      if ((crc & 0x8000) !== 0) {
+        crc = ((crc << 1) ^ 0x1021) & 0xffff;
+      } else {
+        crc = (crc << 1) & 0xffff;
+      }
+    }
+  }
+  return crc.toString(16).toUpperCase().padStart(4, '0');
+}
+
+export function buildCbkKeQrPayload(params: {
+  shortcode: string;
+  shortcodeType: DarajaShortcodeType;
+  shopName?: string;
+  city?: string;
+  amount?: number;
+  reference?: string;
+}): string {
+  const cleanCode = String(params.shortcode || '').replace(/\s+/g, '').slice(0, 24) || '000000';
+  const cleanAmount = Math.max(0, Math.round(Number(params.amount || 0) * 100) / 100);
+  const cleanRef = String(params.reference || '')
+    .replace(/[^A-Za-z0-9._ -]/g, '')
+    .trim()
+    .slice(0, 20);
+  const cleanName = String(params.shopName || 'Maze Shop')
+    .replace(/[^A-Za-z0-9 ._-]/g, '')
+    .trim()
+    .slice(0, 25) || 'Maze Shop';
+  const cleanCity = String(params.city || 'Nairobi')
+    .replace(/[^A-Za-z0-9 ._-]/g, '')
+    .trim()
+    .slice(0, 15) || 'Nairobi';
+  const channelCode =
+    params.shortcodeType === 'till' ? 'BG' : params.shortcodeType === 'paybill' ? 'PB' : 'SM';
+
+  const merchantAcctInfo = [
+    tlv('00', 'ke.go.cbk.qr'),
+    tlv('01', channelCode),
+    tlv('02', cleanCode),
+    ...(cleanRef ? [tlv('03', cleanRef)] : []),
+  ].join('');
+
+  const additionalData = cleanRef ? tlv('62', tlv('01', cleanRef)) : '';
+  const body = [
+    tlv('00', '01'),
+    tlv('01', cleanAmount > 0 ? '12' : '11'),
+    tlv('28', merchantAcctInfo),
+    tlv('52', '5411'),
+    tlv('53', '404'),
+    ...(cleanAmount > 0 ? [tlv('54', cleanAmount % 1 === 0 ? String(cleanAmount) : cleanAmount.toFixed(2))] : []),
+    tlv('58', 'KE'),
+    tlv('59', cleanName),
+    tlv('60', cleanCity),
+    additionalData,
+  ].join('');
+
+  const withCrcPrefix = `${body}6304`;
+  return `${withCrcPrefix}${computeEmvCrc16Ccitt(withCrcPrefix)}`;
+}
+
+export function parseDarajaC2bWebhook(
+  body: Record<string, unknown>,
+  nowIso: string
+): C2bPoolTransaction | null {
+  const transId = String(body.TransID || body.trans_id || '').trim().toUpperCase().slice(0, 40);
+  const amount = Math.round(Number(body.TransAmount ?? body.amount ?? 0) * 100) / 100;
+  if (!transId || !Number.isFinite(amount) || amount <= 0) {
+    return null;
+  }
+  const shortCode = String(body.BusinessShortCode || body.short_code || '').trim().slice(0, 24);
+  const billRef = String(body.BillRefNumber || body.bill_ref || '').trim().slice(0, 48) || undefined;
+  const msisdn = String(body.MSISDN || body.msisdn || '').trim().slice(0, 48) || undefined;
+  const payerName = [body.FirstName, body.MiddleName, body.LastName]
+    .map((x) => String(x || '').trim())
+    .filter(Boolean)
+    .join(' ')
+    .slice(0, 60) || (typeof body.payer_name === 'string' ? body.payer_name.trim().slice(0, 60) : undefined);
+  const transTime = String(body.TransTime || body.trans_time || '').trim().slice(0, 24) || undefined;
+
+  return {
+    trans_id: transId,
+    short_code: shortCode,
+    amount,
+    ...(billRef ? { bill_ref: billRef } : {}),
+    ...(payerName ? { payer_name: payerName } : {}),
+    ...(msisdn ? { msisdn } : {}),
+    ...(transTime ? { trans_time: transTime } : {}),
+    status: 'UNCLAIMED',
+    received_at: nowIso,
+  };
+}
+
 export function buildStaticMpesaQrPayload(params: {
   shortcode: string;
   shortcodeType: DarajaShortcodeType;
@@ -216,16 +327,17 @@ export function buildStaticMpesaQrPayload(params: {
     pochi: 'Pochi la Biashara / Send Money',
   };
 
-  const qrPayload =
-    params.shortcodeType === 'till'
-      ? `MPESA|BG|TILL:${cleanCode}|AMT:${cleanAmount || ''}|REF:${cleanRef}`
-      : params.shortcodeType === 'paybill'
-        ? `MPESA|PB|PAYBILL:${cleanCode}|ACC:${cleanRef}|AMT:${cleanAmount || ''}`
-        : `MPESA|SM|PHONE:${cleanCode}|AMT:${cleanAmount || ''}|REF:${cleanRef}`;
+  const qrPayload = buildCbkKeQrPayload({
+    shortcode: cleanCode,
+    shortcodeType: params.shortcodeType,
+    shopName: params.shopName,
+    amount: cleanAmount,
+    reference: cleanRef,
+  });
 
   const instructions =
     params.shortcodeType === 'till'
-      ? `M-Pesa -> Lipa na M-Pesa -> Buy Goods & Services -> Till ${cleanCode}${cleanAmount > 0 ? ` -> KES ${cleanAmount.toLocaleString()}` : ''}`
+      ? `M-Pesa -> Lipa na M-Pesa -> Buy Goods & Services -> Till ${cleanCode}${cleanAmount > 0 ? ` -> KES ${cleanAmount.toLocaleString()}` : ''} (CBK KE-QR Offline/Static — verify customer enters exact amount)`
       : params.shortcodeType === 'paybill'
         ? `M-Pesa -> Lipa na M-Pesa -> Paybill ${cleanCode} -> Account "${cleanRef || 'Shop'}"${cleanAmount > 0 ? ` -> KES ${cleanAmount.toLocaleString()}` : ''}`
         : `M-Pesa -> Pochi la Biashara / Send Money -> ${cleanCode}${cleanAmount > 0 ? ` -> KES ${cleanAmount.toLocaleString()}` : ''}`;
@@ -469,6 +581,7 @@ export async function generateTenantDynamicQr(params: {
   uid: string;
   env: DarajaEnv;
   shortcode: string;
+  storeShortcode?: string;
   shortcodeType: DarajaShortcodeType;
   consumerKey?: string;
   consumerSecret?: string;
@@ -496,6 +609,10 @@ export async function generateTenantDynamicQr(params: {
     });
     const trxCode =
       params.shortcodeType === 'till' ? 'BG' : params.shortcodeType === 'paybill' ? 'PB' : 'SM';
+    const cpi =
+      params.shortcodeType === 'till' && String(params.storeShortcode || '').trim()
+        ? String(params.storeShortcode).trim()
+        : params.shortcode.trim();
     const resp = await fetch(`${darajaBaseUrl(params.env)}/mpesa/qrcode/v1/generate`, {
       method: 'POST',
       headers: {
@@ -507,7 +624,7 @@ export async function generateTenantDynamicQr(params: {
         RefNo: (params.reference || 'POS').slice(0, 20),
         Amount: Math.max(1, Math.round(params.amount || 1)),
         TrxCode: trxCode,
-        CPI: params.shortcode,
+        CPI: cpi,
         Size: '300',
       }),
     });
@@ -520,7 +637,8 @@ export async function generateTenantDynamicQr(params: {
       return {
         ...fallback,
         mode: 'dynamic',
-        qr_code_base64: `data:image/png;base64,${cleanB64}`,
+        qr_code_base64: cleanB64,
+        instructions: `Safaricom Dynamic M-Pesa QR (${trxCode} · ${cpi}): Pre-filled KES ${Math.max(1, Math.round(params.amount || 1)).toLocaleString()}`,
       };
     }
     return fallback;

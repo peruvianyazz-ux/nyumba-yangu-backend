@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { searchKenyaCatalog500k } from './src/shared/kenyaCatalog500k.ts';
 import { estimateKenyaCorridorFare, searchKenyaRoutes } from './src/shared/kenyaTransportRoutes.ts';
@@ -1312,9 +1313,45 @@ app.post(
   })
 );
 
-// Per-merchant isolated Daraja callback webhook (token maps strictly to 1 business UID)
+app.get(
+  '/api/business/mpesa/unclaimed',
+  wrap(async (req, res) => {
+    const { store, user } = await requireSession(req);
+    const includeClaimed = req.query.all === '1' || req.query.all === 'true';
+    res.json(await store.getShopUnclaimedMpesaC2b(user, includeClaimed));
+  })
+);
+
+app.post(
+  '/api/business/mpesa/c2b-simulate',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json(await store.simulateSandboxC2bPayment(user, body));
+  })
+);
+
+app.get(
+  '/api/business/reports/z-report',
+  wrap(async (req, res) => {
+    const { store, user } = await requireSession(req);
+    const start = typeof req.query.start === 'string' ? req.query.start.slice(0, 10) : undefined;
+    const end = typeof req.query.end === 'string' ? req.query.end.slice(0, 10) : undefined;
+    res.json(await store.getShopZReport(user, start, end));
+  })
+);
+
+// Per-merchant isolated Daraja callback webhook (token maps strictly to 1 business UID; handles STK + C2B)
 app.post(
   '/api/mpesa/shop-callback/:token',
+  wrap(async (req, res) => {
+    const store = getStore();
+    const body = (req.body || {}) as Record<string, unknown>;
+    res.json(await store.handleTenantDarajaCallback(String(req.params.token || ''), body));
+  })
+);
+
+app.post(
+  '/api/mpesa/c2b/:token',
   wrap(async (req, res) => {
     const store = getStore();
     const body = (req.body || {}) as Record<string, unknown>;
@@ -1803,11 +1840,17 @@ app.get(
 
 // ---------- Dev & Production Static Hosting ----------
 async function bootstrapLocalServer(): Promise<void> {
+  const httpServer = http.createServer(app);
   if (process.env.NODE_ENV !== 'production') {
     const viteModule = 'vite';
     const { createServer: createViteServer } = await import(viteModule);
+    const disableHmr = process.env.DISABLE_HMR === 'true';
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: !disableHmr,
+        ws: disableHmr ? false : { server: httpServer },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -1826,7 +1869,7 @@ async function bootstrapLocalServer(): Promise<void> {
       process.env.NODE_ENV === 'production'
         ? Number.parseInt(process.env.PORT || '3000', 10) || 3000
         : 3000;
-    app.listen(port, '0.0.0.0', () => {
+    httpServer.listen(port, '0.0.0.0', () => {
       console.log(`Maze® server running at http://0.0.0.0:${port}`);
     });
   }

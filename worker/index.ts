@@ -28,7 +28,7 @@ import {
   makeSafeFallbackUsername,
   validateUsernamePolicy,
 } from '../src/shared/usernamePolicy.ts';
-import { isAdLive, sortLiveAds } from '../src/shared/summaryCore.ts';
+import { isAdLive, sortLiveAds, summarizeBusiness, summarizeShiftPayments } from '../src/shared/summaryCore.ts';
 import {
   applyChanges,
   defaultPolicies,
@@ -56,12 +56,15 @@ import {
   isValidKraPin,
   mapPaymentMethodToKraCode,
   normalizeKraTaxType,
+  resolveSplitPrimaryKraCode,
   roundHalfUp2,
 } from '../src/shared/etims.ts';
 import {
   decryptEtimsCmcKey,
   encryptEtimsCmcKey,
+  findDuplicatePaymentReference,
   maskEtimsCmcKey,
+  sanitizeCaptureMode,
   sanitizePublicEtimsConfig,
   sanitizeSalePaymentMethod,
   transmitOscuSalesReceipt,
@@ -72,6 +75,7 @@ import {
   generateTenantDynamicQr,
   initiateTenantStkPush,
   normalizeKenyaPhone as normalizeDarajaPhone,
+  parseDarajaC2bWebhook,
   queryTenantStkStatus,
   sanitizeDarajaEnv,
   sanitizePublicDarajaConfig,
@@ -94,6 +98,7 @@ import {
   type ActiveSessionInfo,
   type AdminAccountSummary,
   type AdminOverviewResponse,
+  type C2bPoolTransaction,
   type ChatMessage,
   type ChatThreadSummary,
   type DarajaEnv,
@@ -111,6 +116,7 @@ import {
   type PosConnectorStatus,
   type PosStkPaymentAttempt,
   type PosSyncEvent,
+  type SaleCaptureMode,
   type SalePaymentMethod,
   type SearchableUser,
   type SponsoredAd,
@@ -283,6 +289,7 @@ interface VendorStateDoc {
   daraja_config?: MerchantDarajaConfig | null;
   daraja_secrets_enc?: string | null;
   pos_stk_attempts?: PosStkPaymentAttempt[];
+  mpesa_c2b_pool?: C2bPoolTransaction[];
   card_ecr_config?: MerchantCardEcrConfig | null;
   card_secrets_enc?: string | null;
   pos_card_attempts?: UnifiedCardPaymentResult[];
@@ -4371,6 +4378,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           etims_queue: state.etims_queue || [],
           daraja_config,
           pos_stk_attempts: (state.pos_stk_attempts || []).slice(0, 30),
+          mpesa_c2b_pool: (state.mpesa_c2b_pool || []).slice(0, 40),
           card_ecr_config,
           pos_card_attempts: (state.pos_card_attempts || []).slice(0, 30),
         });
@@ -4680,15 +4688,45 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           Boolean(state.etims_cmc_enc),
           state.etims_cmc_masked || undefined
         );
+
+        let requestedReceiptId = '';
+        for (const raw of itemsRaw) {
+          if (raw && typeof raw === 'object') {
+            const rid = (raw as Record<string, unknown>).receipt_id;
+            if (typeof rid === 'string' && rid.trim()) {
+              requestedReceiptId = rid.trim().slice(0, 48);
+              break;
+            }
+          }
+        }
+        if (requestedReceiptId && state.sales.some((s) => s.receipt_id === requestedReceiptId)) {
+          return json({
+            skus: state.skus,
+            sales: state.sales,
+            receipt_id: requestedReceiptId,
+            etims_config: cfg,
+            etims_queue: state.etims_queue || [],
+            mpesa_c2b_pool: (state.mpesa_c2b_pool || []).slice(0, 40),
+            idempotent_replay: true,
+          });
+        }
+
         const added: VendorSale[] = [];
         const etimsLines: Array<{ sku: VendorSku; qty: number; unitPrice: number; taxTyCd: KraTaxTypeCode }> = [];
-        let batchReceiptId = `rcpt_${randomHex(5)}`;
+        let batchReceiptId = requestedReceiptId || `rcpt_${randomHex(5)}`;
         let batchReceiptNo = `MZ-${cleanDate.replace(/-/g, '')}-${randomHex(2).toUpperCase()}`;
         let batchPm: SalePaymentMethod = 'cash';
         let batchCustName: string | undefined;
         let batchCustPin: string | undefined;
         let batchCashierName: string | undefined;
+        let batchPaymentRef: string | undefined;
+        let batchC2bTransId: string | undefined;
         let shouldAutoFiscalize = false;
+        let sumSplitCash = 0;
+        let sumSplitMpesa = 0;
+        let sumSplitCard = 0;
+        let sumSplitWallet = 0;
+        let sumSplitBank = 0;
 
         for (const raw of itemsRaw) {
           if (!raw || typeof raw !== 'object') continue;
@@ -4745,7 +4783,48 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           }
 
           const paymentProvider = String(r.payment_provider || '').trim().slice(0, 48) || undefined;
-          const paymentReference = String(r.payment_reference || '').trim().slice(0, 64) || undefined;
+          const paymentReference = String(r.payment_reference || '').trim().toUpperCase().slice(0, 64) || undefined;
+          const c2bTransId = String(r.c2b_trans_id || '').trim().toUpperCase().slice(0, 40) || undefined;
+          const captureMode: SaleCaptureMode = sanitizeCaptureMode(r.capture_mode, 'MANUAL');
+          if (paymentReference) batchPaymentRef = paymentReference;
+          if (c2bTransId) batchC2bTransId = c2bTransId;
+
+          const cashAmt =
+            r.cash_amount !== undefined && Number.isFinite(Number(r.cash_amount))
+              ? Number(r.cash_amount)
+              : pm === 'cash'
+                ? total
+                : 0;
+          const mpesaAmt =
+            r.mpesa_amount !== undefined && Number.isFinite(Number(r.mpesa_amount))
+              ? Number(r.mpesa_amount)
+              : pm === 'mpesa'
+                ? total
+                : 0;
+          const cardAmt =
+            r.card_amount !== undefined && Number.isFinite(Number(r.card_amount))
+              ? Number(r.card_amount)
+              : pm === 'card'
+                ? total
+                : 0;
+          const walletAmt =
+            r.wallet_amount !== undefined && Number.isFinite(Number(r.wallet_amount))
+              ? Number(r.wallet_amount)
+              : pm === 'wallet_qr'
+                ? total
+                : 0;
+          const bankAmt =
+            r.bank_amount !== undefined && Number.isFinite(Number(r.bank_amount))
+              ? Number(r.bank_amount)
+              : pm === 'bank_transfer'
+                ? total
+                : 0;
+
+          sumSplitCash += cashAmt;
+          sumSplitMpesa += mpesaAmt;
+          sumSplitCard += cardAmt;
+          sumSplitWallet += walletAmt;
+          sumSplitBank += bankAmt;
 
           added.push({
             id: randomHex(5),
@@ -4763,36 +4842,13 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             date: String(r.date || cleanDate).slice(0, 10),
             note: String(r.note || '').trim().slice(0, 160) || undefined,
             payment_method: pm,
-            cash_amount:
-              r.cash_amount !== undefined && Number.isFinite(Number(r.cash_amount))
-                ? Number(r.cash_amount)
-                : pm === 'cash'
-                  ? total
-                  : 0,
-            mpesa_amount:
-              r.mpesa_amount !== undefined && Number.isFinite(Number(r.mpesa_amount))
-                ? Number(r.mpesa_amount)
-                : pm === 'mpesa'
-                  ? total
-                  : 0,
-            card_amount:
-              r.card_amount !== undefined && Number.isFinite(Number(r.card_amount))
-                ? Number(r.card_amount)
-                : pm === 'card'
-                  ? total
-                  : 0,
-            wallet_amount:
-              r.wallet_amount !== undefined && Number.isFinite(Number(r.wallet_amount))
-                ? Number(r.wallet_amount)
-                : pm === 'wallet_qr'
-                  ? total
-                  : 0,
-            bank_amount:
-              r.bank_amount !== undefined && Number.isFinite(Number(r.bank_amount))
-                ? Number(r.bank_amount)
-                : pm === 'bank_transfer'
-                  ? total
-                  : 0,
+            capture_mode: captureMode,
+            ...(c2bTransId ? { c2b_trans_id: c2bTransId } : {}),
+            cash_amount: cashAmt,
+            mpesa_amount: mpesaAmt,
+            card_amount: cardAmt,
+            wallet_amount: walletAmt,
+            bank_amount: bankAmt,
             ...(paymentProvider ? { payment_provider: paymentProvider } : {}),
             ...(paymentReference ? { payment_reference: paymentReference } : {}),
             customer_name: custName,
@@ -4807,11 +4863,61 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           });
         }
 
+        const lockRef = batchC2bTransId || batchPaymentRef;
+        if (lockRef && (batchPm === 'mpesa' || batchPm === 'wallet_qr' || batchPm === 'card' || batchPm === 'split')) {
+          const claimedC2b = (state.mpesa_c2b_pool || []).find(
+            (tx) => tx.trans_id === lockRef && tx.status === 'CLAIMED' && tx.claimed_receipt_id !== batchReceiptId
+          );
+          if (claimedC2b) {
+            return json(
+              {
+                error: `Transaction ${lockRef} was already claimed by receipt ${claimedC2b.claimed_receipt_id || 'earlier checkout'}.`,
+              },
+              409
+            );
+          }
+          const dupSale = findDuplicatePaymentReference(state.sales, lockRef, batchReceiptId);
+          if (dupSale) {
+            return json(
+              {
+                error: `Payment reference ${lockRef} has already been recorded on receipt ${dupSale.receipt_no || dupSale.receipt_id || dupSale.id}.`,
+              },
+              409
+            );
+          }
+        }
+
+        const c2bNeedle = batchC2bTransId || batchPaymentRef;
+        if (c2bNeedle && Array.isArray(state.mpesa_c2b_pool)) {
+          const poolTx = state.mpesa_c2b_pool.find(
+            (tx) => tx.trans_id === c2bNeedle && tx.status === 'UNCLAIMED'
+          );
+          if (poolTx) {
+            poolTx.status = 'CLAIMED';
+            poolTx.claimed_receipt_id = batchReceiptId;
+            poolTx.claimed_sale_id = added[0]?.id;
+            for (const s of added) {
+              if (!s.c2b_trans_id) s.c2b_trans_id = poolTx.trans_id;
+            }
+          }
+        }
+
         let pendingQueueItem: EtimsQueueItem | null = null;
         if (shouldAutoFiscalize && cfg.mode !== 'disabled' && cfg.tin) {
           const nextInvcNo = await nextEtimsInvcNoEdge(env.DB, user.uid, cfg.last_invc_no);
           cfg.last_invc_no = nextInvcNo;
           state.etims_config = cfg;
+
+          const resolvedPmtTyCd =
+            batchPm === 'split'
+              ? resolveSplitPrimaryKraCode({
+                  cash: sumSplitCash,
+                  mpesa: sumSplitMpesa,
+                  card: sumSplitCard,
+                  wallet: sumSplitWallet,
+                  bank: sumSplitBank,
+                })
+              : mapPaymentMethodToKraCode(batchPm);
 
           const { payload: etimsPayload, totals: etimsTotals } = buildSaveTrnsSalesOsdcPayload({
             tin: cfg.tin,
@@ -4826,6 +4932,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             taxInclusive: cfg.prices_tax_inclusive,
             lines: etimsLines,
           });
+          etimsPayload.pmtTyCd = resolvedPmtTyCd;
+
           const initMeta: EtimsReceiptMetadata = {
             receipt_id: batchReceiptId,
             receipt_no: batchReceiptNo,
@@ -4836,7 +4944,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             bhf_id: cfg.bhf_id,
             invc_no: nextInvcNo,
             rcpt_ty_cd: 'S',
-            pmt_ty_cd: mapPaymentMethodToKraCode(batchPm),
+            pmt_ty_cd: resolvedPmtTyCd,
             tot_taxbl_amt: etimsTotals.totTaxblAmt,
             tot_tax_amt: etimsTotals.totTaxAmt,
             tot_amt: etimsTotals.totAmt,
@@ -4922,6 +5030,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             state.etims_cmc_masked || undefined
           ),
           etims_queue: state.etims_queue || [],
+          mpesa_c2b_pool: (state.mpesa_c2b_pool || []).slice(0, 40),
         });
       }
 
@@ -5808,6 +5917,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           uid: user.uid,
           env: darajaEnv,
           shortcode,
+          storeShortcode: state.daraja_config?.store_shortcode,
           shortcodeType,
           consumerKey: secrets?.consumer_key,
           consumerSecret: secrets?.consumer_secret,
@@ -5818,9 +5928,104 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         return json({ ok: true, qr });
       }
 
-      if (pathname.startsWith('/api/mpesa/shop-callback/') && request.method === 'POST') {
+      if (pathname === '/api/business/mpesa/unclaimed' && request.method === 'GET') {
+        const { user } = await requireSession(request, env);
+        if (user.role !== 'vendor' && !user.admin) {
+          return json({ error: 'Vendor account required' }, 403);
+        }
+        const includeClaimed =
+          url.searchParams.get('all') === '1' || url.searchParams.get('all') === 'true';
+        const state = await loadVendorState(env.DB, user.uid);
+        const pool = state.mpesa_c2b_pool || [];
+        return json({
+          transactions: includeClaimed
+            ? pool.slice(0, 50)
+            : pool.filter((x) => x.status === 'UNCLAIMED').slice(0, 40),
+        });
+      }
+
+      if (pathname === '/api/business/mpesa/c2b-simulate' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        if (user.role !== 'vendor' && !user.admin) {
+          return json({ error: 'Vendor account required' }, 403);
+        }
+        const state = await loadVendorState(env.DB, user.uid);
+        if (state.daraja_config?.env === 'production') {
+          return json({ error: 'C2B sandbox simulation is disabled in Production mode.' }, 403);
+        }
+        const amount = Math.round(Number(body.amount || 0) * 100) / 100;
+        if (!Number.isFinite(amount) || amount <= 0) {
+          return json({ error: 'Enter a positive KES amount' }, 400);
+        }
+        const profile = parseVendorProfile(user.vendor_profile);
+        const shortCode = state.daraja_config?.shortcode || profile?.mpesa_till_or_paybill || '174379';
+        const transId = String(body.trans_id || `SIM${randomHex(4).toUpperCase()}`).slice(0, 14);
+        const tx = parseDarajaC2bWebhook(
+          {
+            TransID: transId,
+            TransAmount: amount,
+            BusinessShortCode: shortCode,
+            BillRefNumber: String(body.bill_ref || '').trim().slice(0, 40),
+            FirstName: String(body.payer_name || 'Walk-in Test Customer').trim().slice(0, 60),
+            MSISDN: '254712345678',
+          },
+          nowUtcIso()
+        );
+        if (!tx) return json({ error: 'Invalid simulation payload' }, 400);
+        const pool = [...(state.mpesa_c2b_pool || [])];
+        if (!pool.some((x) => x.trans_id === tx.trans_id)) {
+          state.mpesa_c2b_pool = [tx, ...pool].slice(0, 100);
+          await saveVendorState(env.DB, user.uid, state);
+        }
+        return json({ ok: true, transaction: tx });
+      }
+
+      if (pathname === '/api/business/reports/z-report' && request.method === 'GET') {
+        const { user } = await requireSession(request, env);
+        if (user.role !== 'vendor' && !user.admin) {
+          return json({ error: 'Vendor account required' }, 403);
+        }
+        const startIso = String(url.searchParams.get('start') || '').trim().slice(0, 10) || undefined;
+        const endIso = String(url.searchParams.get('end') || '').trim().slice(0, 10) || undefined;
+        const state = await loadVendorState(env.DB, user.uid);
+        const cfg = sanitizePublicEtimsConfig(
+          state.etims_config,
+          Boolean(state.etims_cmc_enc),
+          state.etims_cmc_masked || undefined
+        );
+        const filteredSales = state.sales.filter((s) => {
+          const d = s.date || '';
+          if (startIso && d < startIso) return false;
+          if (endIso && d > endIso) return false;
+          return true;
+        });
+        const filteredRestocks = state.restocks.filter((r) => {
+          const d = r.date || '';
+          if (startIso && d < startIso) return false;
+          if (endIso && d > endIso) return false;
+          return true;
+        });
+        return json({
+          ok: true,
+          start: startIso || null,
+          end: endIso || null,
+          shift: summarizeShiftPayments(filteredSales),
+          summary: summarizeBusiness(state.skus, filteredRestocks, filteredSales, new Date(), {
+            etimsConfig: cfg,
+          }),
+          unclaimed_c2b_count: (state.mpesa_c2b_pool || []).filter((x) => x.status === 'UNCLAIMED').length,
+        });
+      }
+
+      if (
+        (pathname.startsWith('/api/mpesa/shop-callback/') ||
+          pathname.startsWith('/api/mpesa/c2b/')) &&
+        request.method === 'POST'
+      ) {
         const cleanToken = decodeURIComponent(
-          pathname.slice('/api/mpesa/shop-callback/'.length)
+          pathname.startsWith('/api/mpesa/c2b/')
+            ? pathname.slice('/api/mpesa/c2b/'.length)
+            : pathname.slice('/api/mpesa/shop-callback/'.length)
         ).trim();
         if (!cleanToken) return json({ ResultCode: 0, ResultDesc: 'Accepted' });
         const merchantUid = await kvGet(env.DB, `daraja_wh:${cleanToken}`);
@@ -5833,28 +6038,51 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           CallbackMetadata?: { Item?: Array<{ Name?: string; Value?: unknown }> };
         };
         const checkoutId = String(stk.CheckoutRequestID || '').trim();
-        if (!checkoutId) return json({ ResultCode: 0, ResultDesc: 'Accepted' });
-
-        const resultCode = Number(stk.ResultCode ?? -1);
-        const resultDesc = String(stk.ResultDesc || '').slice(0, 200);
-        const metaItems = stk.CallbackMetadata?.Item || [];
-        const receiptItem = metaItems.find((i) => i.Name === 'MpesaReceiptNumber');
-        const mpesaReceipt = receiptItem?.Value
-          ? String(receiptItem.Value).slice(0, 60)
-          : undefined;
         const stamp = nowUtcIso();
 
-        const state = await loadVendorState(env.DB, merchantUid);
-        const target = (state.pos_stk_attempts || []).find(
-          (a) => a.checkout_request_id === checkoutId && a.owner_uid === merchantUid
-        );
-        if (target) {
-          target.status = resultCode === 0 ? 'completed' : 'failed';
-          target.result_code = resultCode;
-          target.result_desc = resultDesc;
-          if (mpesaReceipt) target.mpesa_receipt = mpesaReceipt;
-          target.updated = stamp;
-          await saveVendorState(env.DB, merchantUid, state);
+        if (checkoutId) {
+          const resultCode = Number(stk.ResultCode ?? -1);
+          const resultDesc = String(stk.ResultDesc || '').slice(0, 200);
+          const metaItems = stk.CallbackMetadata?.Item || [];
+          const receiptItem = metaItems.find((i) => i.Name === 'MpesaReceiptNumber');
+          const mpesaReceipt = receiptItem?.Value
+            ? String(receiptItem.Value).slice(0, 60)
+            : undefined;
+
+          const state = await loadVendorState(env.DB, merchantUid);
+          const target = (state.pos_stk_attempts || []).find(
+            (a) => a.checkout_request_id === checkoutId && a.owner_uid === merchantUid
+          );
+          if (target) {
+            target.status = resultCode === 0 ? 'completed' : 'failed';
+            target.result_code = resultCode;
+            target.result_desc = resultDesc;
+            if (mpesaReceipt) target.mpesa_receipt = mpesaReceipt;
+            target.updated = stamp;
+            await saveVendorState(env.DB, merchantUid, state);
+          }
+          return json({ ResultCode: 0, ResultDesc: 'Accepted' });
+        }
+
+        const c2bTx = parseDarajaC2bWebhook(body, stamp);
+        if (c2bTx) {
+          const state = await loadVendorState(env.DB, merchantUid);
+          const pool = [...(state.mpesa_c2b_pool || [])];
+          if (!pool.some((x) => x.trans_id === c2bTx.trans_id)) {
+            const alreadyRecorded = state.sales.find(
+              (s) =>
+                s.rcpt_ty_cd !== 'R' &&
+                ((s.payment_reference || '').toUpperCase() === c2bTx.trans_id ||
+                  (s.c2b_trans_id || '').toUpperCase() === c2bTx.trans_id)
+            );
+            if (alreadyRecorded) {
+              c2bTx.status = 'CLAIMED';
+              c2bTx.claimed_receipt_id = alreadyRecorded.receipt_id;
+              c2bTx.claimed_sale_id = alreadyRecorded.id;
+            }
+            state.mpesa_c2b_pool = [c2bTx, ...pool].slice(0, 100);
+            await saveVendorState(env.DB, merchantUid, state);
+          }
         }
 
         return json({ ResultCode: 0, ResultDesc: 'Accepted' });

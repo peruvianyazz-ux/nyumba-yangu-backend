@@ -12,15 +12,24 @@ import {
   effectiveTaxTypeForSku,
   isValidKraPin,
   mapPaymentMethodToKraCode,
+  resolveSplitPrimaryKraCode,
   roundHalfUp2,
 } from './etims.ts';
 import {
   decryptEtimsCmcKey,
   encryptEtimsCmcKey,
+  findDuplicatePaymentReference,
   maskEtimsCmcKey,
+  sanitizeCaptureMode,
   sanitizePublicEtimsConfig,
   sanitizeSalePaymentMethod,
 } from './etimsCrypto.ts';
+import {
+  buildCbkKeQrPayload,
+  buildStaticMpesaQrPayload,
+  computeEmvCrc16Ccitt,
+  parseDarajaC2bWebhook,
+} from './darajaCrypto.ts';
 import { summarizeBusiness, summarizeShiftPayments } from './summaryCore.ts';
 import type {
   VendorRestockPurchase,
@@ -111,10 +120,15 @@ test('KRA PIN validation, QR URL builder, and OSCU saveTrnsSalesOsdc / saveItem 
   assert.equal(mapPaymentMethodToKraCode('cash'), '01');
   assert.equal(mapPaymentMethodToKraCode('credit'), '02');
   assert.equal(mapPaymentMethodToKraCode('card'), '04');
-  assert.equal(mapPaymentMethodToKraCode('wallet_qr'), '04');
+  assert.equal(mapPaymentMethodToKraCode('wallet_qr'), '05');
   assert.equal(mapPaymentMethodToKraCode('bank_transfer'), '04');
   assert.equal(mapPaymentMethodToKraCode('mpesa'), '05');
   assert.equal(mapPaymentMethodToKraCode('split'), '06');
+  assert.equal(resolveSplitPrimaryKraCode({ mpesa: 600, wallet: 100 }), '05');
+  assert.equal(resolveSplitPrimaryKraCode({ card: 900, bank: 100 }), '04');
+  assert.equal(resolveSplitPrimaryKraCode({ cash: 500 }), '01');
+  assert.equal(resolveSplitPrimaryKraCode({ mpesa: 600, cash: 200 }), '06');
+  assert.equal(resolveSplitPrimaryKraCode({}), '06');
 
   const sku: VendorSku = {
     id: 'sku_unga',
@@ -342,14 +356,18 @@ test('summarizeBusiness and summarizeShiftPayments calculate VAT payable, TOT, l
     },
   ];
 
-  // Shift summary across channels + credit note deduction
+  // Shift summary across channels + credit note deduction + Z-Report audit breakdown
   const shift = summarizeShiftPayments(sales);
   assert.equal(shift.cardTotal, 5800);
   assert.equal(shift.walletQrTotal, 500);
   assert.equal(shift.bankTransferTotal, 0); // 1160 sale3 - 1160 cn1
-  assert.equal(shift.kraBankCard04, 6300); // 5800 + 500 + 1160 - 1160
+  assert.equal(shift.kraMobileMoney05, 500); // wallet_qr maps to KRA 05
+  assert.equal(shift.kraBankCard04, 5800); // 5800 + 1160 - 1160
   assert.equal(shift.creditNotesTotal, 1160);
   assert.equal(shift.totalRevenue, 6300);
+  assert.equal(shift.manualAuditTotal, 6300);
+  assert.equal(shift.autoVerifiedTotal, 0);
+  assert.ok((shift.breakdown || []).length >= 2);
 
   // VAT-registered summary
   const vatSummary = summarizeBusiness(skus, restocks, sales, new Date(2026, 11, 3), {
@@ -377,3 +395,101 @@ test('summarizeBusiness and summarizeShiftPayments calculate VAT payable, TOT, l
   assert.equal(totSummary.tax.net_vat_payable, 0);
   assert.equal(totSummary.tax.turnover_tax_payable, roundHalfUp2(6300 * 0.015));
 });
+
+test('CBK KE-QR EMVCo payload generation, Daraja C2B parsing, duplicate ref lock, and Z-Report capture modes', () => {
+  const qrString = buildCbkKeQrPayload({
+    shortcode: '554433',
+    shortcodeType: 'till',
+    shopName: 'Kileleshwa Mart',
+    city: 'Nairobi',
+    amount: 450,
+    reference: 'INV-901',
+  });
+  assert.ok(qrString.startsWith('000201'));
+  assert.ok(qrString.includes('5303404')); // ISO 4217 KES
+  assert.ok(qrString.includes('5802KE'));
+  assert.ok(qrString.includes('ke.go.cbk.qr'));
+  assert.ok(qrString.includes('5403450'));
+  const crcIndex = qrString.lastIndexOf('6304');
+  assert.ok(crcIndex > 0);
+  assert.equal(qrString.slice(crcIndex + 4), computeEmvCrc16Ccitt(qrString.slice(0, crcIndex + 4)));
+
+  const staticQr = buildStaticMpesaQrPayload({
+    shortcode: '174379',
+    shortcodeType: 'paybill',
+    shopName: 'Test Shop',
+    amount: 120,
+    reference: 'POS-1',
+  });
+  assert.equal(staticQr.mode, 'static');
+  assert.ok(staticQr.qr_payload.includes('ke.go.cbk.qr'));
+
+  const parsedC2b = parseDarajaC2bWebhook(
+    {
+      TransID: 'slk82a91q2',
+      TransAmount: '750.00',
+      BusinessShortCode: '174379',
+      BillRefNumber: 'INV-42',
+      FirstName: 'Amina',
+      LastName: 'Ochieng',
+      MSISDN: '254712345678',
+    },
+    '2026-12-03T12:00:00Z'
+  );
+  assert.ok(parsedC2b);
+  assert.equal(parsedC2b.trans_id, 'SLK82A91Q2');
+  assert.equal(parsedC2b.amount, 750);
+  assert.equal(parsedC2b.status, 'UNCLAIMED');
+  assert.equal(parsedC2b.payer_name, 'Amina Ochieng');
+
+  const existingSales: VendorSale[] = [
+    {
+      id: 's_1',
+      receipt_id: 'rcpt_a',
+      sku_id: 'sku_1',
+      sku_name: 'Milk',
+      qty: 1,
+      unit_price: 750,
+      cost_price: 500,
+      total: 750,
+      profit: 250,
+      channel: 'pos',
+      date: '2026-12-03',
+      payment_method: 'mpesa',
+      payment_provider: 'M-Pesa C2B Verified',
+      payment_reference: 'SLK82A91Q2',
+      capture_mode: 'DARAJA_AUTO',
+      c2b_trans_id: 'SLK82A91Q2',
+      rcpt_ty_cd: 'S',
+    },
+    {
+      id: 's_2',
+      receipt_id: 'rcpt_b',
+      sku_id: 'sku_2',
+      sku_name: 'Bread',
+      qty: 1,
+      unit_price: 100,
+      cost_price: 80,
+      total: 100,
+      profit: 20,
+      channel: 'manual',
+      date: '2026-12-03',
+      payment_method: 'cash',
+      capture_mode: 'OFFLINE_MANUAL',
+      rcpt_ty_cd: 'S',
+    },
+  ];
+
+  // Duplicate reference check blocks a second receipt, ignores same receipt idempotently
+  assert.ok(findDuplicatePaymentReference(existingSales, 'slk82a91q2', 'rcpt_new'));
+  assert.equal(findDuplicatePaymentReference(existingSales, 'slk82a91q2', 'rcpt_a'), undefined);
+  assert.equal(sanitizeCaptureMode('DARAJA_AUTO'), 'DARAJA_AUTO');
+  assert.equal(sanitizeCaptureMode('INVALID_MODE', 'MANUAL'), 'MANUAL');
+
+  const zSummary = summarizeShiftPayments(existingSales);
+  assert.equal(zSummary.autoVerifiedTotal, 750);
+  assert.equal(zSummary.offlineManualTotal, 100);
+  assert.equal(zSummary.manualAuditTotal, 0);
+  assert.equal((zSummary.breakdown || []).length, 2);
+});
+

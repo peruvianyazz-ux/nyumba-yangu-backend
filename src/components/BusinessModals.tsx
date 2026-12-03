@@ -25,12 +25,14 @@ import {
   ETIMS_TAX_TYPE_LABELS,
   isValidKraPin,
 } from '../shared/etims.ts';
+import { buildCbkKeQrPayload } from '../shared/darajaCrypto.ts';
 import {
   CARD_SCHEMES,
   KENYA_PDQ_ACQUIRERS,
   defaultCardTerminals,
 } from '../shared/cardEcr.ts';
 import { formatDisplayDate, formatMoney, formatQty } from '../shared/summaryCore.ts';
+import { printThermalReceiptDocument } from '../lib/pdfGenerator.ts';
 import { ProductThumbnail } from './ProductThumbnail.tsx';
 import type {
   BusinessTaxRegime,
@@ -46,6 +48,7 @@ import type {
   KraTaxTypeCode,
   MerchantCardEcrConfig,
   MerchantDarajaConfig,
+  SaleCaptureMode,
   SalePaymentMethod,
   VendorRestockPurchase,
   VendorSale,
@@ -105,6 +108,7 @@ export interface PosReceiptData {
   location: string;
   cashierName: string;
   paymentMethod: SalePaymentMethod;
+  captureMode?: SaleCaptureMode;
   paymentProvider?: string;
   paymentReference?: string;
   customerName?: string;
@@ -134,6 +138,14 @@ export interface PosReceiptData {
   }>;
 }
 
+function escapeReceiptHtml(text: unknown): string {
+  return String(text ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
 export const PosReceiptModal: React.FC<{
   receipt: PosReceiptData | null;
   saving?: boolean;
@@ -153,12 +165,14 @@ export const PosReceiptModal: React.FC<{
 }) => {
   const [creditReason, setCreditReason] = useState('');
   const [confirmCredit, setConfirmCredit] = useState(false);
+  const [thermalWidth, setThermalWidth] = useState<80 | 58>(80);
 
   if (!receipt) return null;
 
   const isCreditNote = receipt.rcptTyCd === 'R' || receipt.etims?.rcpt_ty_cd === 'R';
   const isFiscalized =
     receipt.etims?.status === 'fiscalized' || receipt.etims?.status === 'vscu_signed';
+  const isProvisionalOffline = Boolean(receipt.etims?.queued_offline);
   const canFiscalize =
     Boolean(onFiscalize) &&
     Boolean(receipt.receiptId) &&
@@ -169,10 +183,10 @@ export const PosReceiptModal: React.FC<{
     Boolean(onIssueCreditNote) && Boolean(receipt.receiptId) && !isCreditNote;
 
   const changeDue =
-    receipt.paymentMethod === 'cash' &&
+    (receipt.paymentMethod === 'cash' || receipt.paymentMethod === 'split') &&
     typeof receipt.tenderedCash === 'number' &&
     receipt.tenderedCash > receipt.total
-      ? receipt.tenderedCash - receipt.total
+      ? Math.round((receipt.tenderedCash - receipt.total) * 100) / 100
       : 0;
 
   const paymentMeta =
@@ -187,6 +201,32 @@ export const PosReceiptModal: React.FC<{
       ? receipt.taxAmount
       : receipt.lines.reduce((acc, l) => acc + (l.taxAmount ?? 0), 0);
 
+  const bandSummary = (['B', 'E', 'A', 'C', 'D'] as KraTaxTypeCode[])
+    .map((band) => {
+      const matching = receipt.lines.filter((l) => (l.taxTyCd || 'B') === band);
+      const base = matching.reduce((acc, l) => acc + Number(l.taxableAmount ?? l.lineTotal ?? 0), 0);
+      const tax = matching.reduce((acc, l) => acc + Number(l.taxAmount ?? 0), 0);
+      return {
+        band,
+        label: ETIMS_TAX_TYPE_LABELS[band]?.shortLabel || band,
+        base: Math.round(base * 100) / 100,
+        tax: Math.round(tax * 100) / 100,
+        count: matching.length,
+      };
+    })
+    .filter((b) => b.count > 0 && (b.base !== 0 || b.tax !== 0));
+
+  const splitBreakdownLines =
+    receipt.paymentMethod === 'split'
+      ? [
+          ...(receipt.cashAmount ? [{ label: 'Cash (01)', amount: receipt.cashAmount }] : []),
+          ...(receipt.mpesaAmount ? [{ label: 'M-Pesa (05)', amount: receipt.mpesaAmount }] : []),
+          ...(receipt.cardAmount ? [{ label: 'Bank Card (04)', amount: receipt.cardAmount }] : []),
+          ...(receipt.walletAmount ? [{ label: 'Wallet/QR (05)', amount: receipt.walletAmount }] : []),
+          ...(receipt.bankAmount ? [{ label: 'Bank Transfer (04)', amount: receipt.bankAmount }] : []),
+        ]
+      : [];
+
   const buildPlainText = () => {
     const lines = [
       receipt.shopName,
@@ -194,9 +234,11 @@ export const PosReceiptModal: React.FC<{
       receipt.location,
       `${isCreditNote ? 'CREDIT NOTE' : 'Receipt'}: ${receipt.receiptNo} | Date: ${receipt.date}`,
       `Cashier: ${receipt.cashierName}`,
+      ...(isProvisionalOffline ? ['*** PROVISIONAL RECEIPT (QUEUED OFFLINE) ***'] : []),
       `Payment: ${paymentMeta.label} (${paymentMeta.kraLabel})${
         receipt.paymentProvider ? ` · ${receipt.paymentProvider}` : ''
       }${receipt.paymentReference ? ` · Ref: ${receipt.paymentReference}` : ''}`,
+      ...splitBreakdownLines.map((s) => `  - ${s.label}: ${formatMoney(s.amount)}`),
       ...(receipt.customerName ? [`Customer: ${receipt.customerName}`] : []),
       ...(receipt.customerKraPin ? [`Buyer KRA PIN: ${receipt.customerKraPin}`] : []),
       '--------------------------------',
@@ -205,6 +247,9 @@ export const PosReceiptModal: React.FC<{
           `${l.name}${l.taxTyCd ? ` [${l.taxTyCd}]` : ''} x${formatQty(l.qty)} ${l.unit} @ ${formatMoney(l.unitPrice)} = ${formatMoney(l.lineTotal)}`
       ),
       '--------------------------------',
+      ...bandSummary.map(
+        (b) => `Band ${b.band} (${b.label}): Base ${formatMoney(b.base)} | VAT ${formatMoney(b.tax)}`
+      ),
       ...(totalTax !== 0
         ? [
             `Taxable Amt: ${formatMoney(totalTaxable)}`,
@@ -216,11 +261,108 @@ export const PosReceiptModal: React.FC<{
         ? [`Tendered: ${formatMoney(receipt.tenderedCash || 0)} | Change: ${formatMoney(changeDue)}`]
         : []),
       ...(receipt.etims?.cu_invc_no ? [`KRA CU Inv: ${receipt.etims.cu_invc_no}`] : []),
+      ...(receipt.etims?.sdc_id ? [`KRA SDC ID: ${receipt.etims.sdc_id}`] : []),
       ...(receipt.etims?.rcpt_sign ? [`KRA Sign: ${receipt.etims.rcpt_sign}`] : []),
       ...(receipt.etims?.qr_url ? [`Verify: ${receipt.etims.qr_url}`] : []),
       'Thank you for shopping with us!',
     ];
     return lines.join('\n');
+  };
+
+  const handlePrintThermal = () => {
+    const fontSize = thermalWidth === 58 ? '10px' : '11px';
+    const qrTarget = receipt.etims?.qr_url || receipt.paymentQrPayload || '';
+    const qrSvg = qrTarget ? buildQrSvgData(qrTarget) : null;
+    const qrSizePx = thermalWidth === 58 ? 88 : 112;
+    const qrCaption = receipt.etims?.qr_url ? 'Scan to Verify KRA eTIMS' : 'Scan to Pay QR';
+
+    const html = `<div style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#0f172a;font-size:${fontSize};line-height:1.35">
+      ${
+        isProvisionalOffline
+          ? `<div style="text-align:center;border:1px solid #b45309;padding:3px;margin-bottom:5px;font-weight:800">PROVISIONAL RECEIPT (OFFLINE QUEUED)</div>`
+          : ''
+      }
+      ${
+        isCreditNote
+          ? `<div style="text-align:center;border:1px solid #b45309;padding:3px;margin-bottom:5px;font-weight:800">CREDIT NOTE (rcptTyCd: R)</div>`
+          : ''
+      }
+      <div style="text-align:center;border-bottom:1px dashed #334155;padding-bottom:6px;margin-bottom:6px">
+        <div style="font-size:${thermalWidth === 58 ? '12px' : '14px'};font-weight:800">${escapeReceiptHtml(receipt.shopName)}</div>
+        ${receipt.kraPin ? `<div>KRA PIN: ${escapeReceiptHtml(receipt.kraPin)}</div>` : ''}
+        ${receipt.location ? `<div style="font-size:9px;color:#475569">${escapeReceiptHtml(receipt.location)}</div>` : ''}
+        <div style="margin-top:3px">${escapeReceiptHtml(receipt.receiptNo)} · ${escapeReceiptHtml(formatDisplayDate(receipt.date))}</div>
+        <div>Cashier: ${escapeReceiptHtml(receipt.cashierName)}</div>
+      </div>
+      <div style="border-bottom:1px dashed #334155;padding-bottom:6px;margin-bottom:6px">
+        ${receipt.lines
+          .map(
+            (l) => `<div style="margin-bottom:4px">
+              <div style="font-weight:700">${escapeReceiptHtml(l.name)}${l.taxTyCd ? ` [${escapeReceiptHtml(l.taxTyCd)}]` : ''}</div>
+              <div style="display:flex;justify-content:space-between">
+                <span>${escapeReceiptHtml(formatQty(l.qty))} ${escapeReceiptHtml(l.unit)} x ${escapeReceiptHtml(formatMoney(l.unitPrice))}</span>
+                <strong>${escapeReceiptHtml(formatMoney(l.lineTotal))}</strong>
+              </div>
+            </div>`
+          )
+          .join('')}
+      </div>
+      <div style="border-bottom:1px dashed #334155;padding-bottom:6px;margin-bottom:6px">
+        ${bandSummary
+          .map(
+            (b) => `<div style="display:flex;justify-content:space-between;font-size:9px">
+              <span>${escapeReceiptHtml(b.band)} (${escapeReceiptHtml(b.label)})</span>
+              <span>${escapeReceiptHtml(formatMoney(b.base))} / VAT ${escapeReceiptHtml(formatMoney(b.tax))}</span>
+            </div>`
+          )
+          .join('')}
+        ${
+          totalTax !== 0
+            ? `<div style="display:flex;justify-content:space-between;margin-top:2px"><span>Taxable (Ex-VAT)</span><span>${escapeReceiptHtml(formatMoney(totalTaxable))}</span></div>
+               <div style="display:flex;justify-content:space-between"><span>Output VAT</span><span>${escapeReceiptHtml(formatMoney(totalTax))}</span></div>`
+            : ''
+        }
+        <div style="display:flex;justify-content:space-between;font-size:${thermalWidth === 58 ? '12px' : '13px'};font-weight:800;margin-top:3px">
+          <span>TOTAL</span>
+          <span>${escapeReceiptHtml(formatMoney(receipt.total))}</span>
+        </div>
+        <div style="display:flex;justify-content:space-between;margin-top:3px"><span>Method</span><strong>${escapeReceiptHtml(paymentMeta.label)} (${escapeReceiptHtml(paymentMeta.kraCode)})</strong></div>
+        ${receipt.paymentProvider ? `<div style="display:flex;justify-content:space-between"><span>Channel</span><span>${escapeReceiptHtml(receipt.paymentProvider)}</span></div>` : ''}
+        ${receipt.paymentReference ? `<div style="display:flex;justify-content:space-between"><span>Ref / Auth</span><strong>${escapeReceiptHtml(receipt.paymentReference)}</strong></div>` : ''}
+        ${splitBreakdownLines
+          .map(
+            (s) => `<div style="display:flex;justify-content:space-between;font-size:9px"><span>${escapeReceiptHtml(s.label)}</span><span>${escapeReceiptHtml(formatMoney(s.amount))}</span></div>`
+          )
+          .join('')}
+        ${changeDue > 0 ? `<div style="display:flex;justify-content:space-between;font-weight:700"><span>Change Due</span><span>${escapeReceiptHtml(formatMoney(changeDue))}</span></div>` : ''}
+        ${receipt.customerName ? `<div style="display:flex;justify-content:space-between"><span>Customer</span><span>${escapeReceiptHtml(receipt.customerName)}</span></div>` : ''}
+        ${receipt.customerKraPin ? `<div style="display:flex;justify-content:space-between"><span>Buyer PIN</span><span>${escapeReceiptHtml(receipt.customerKraPin)}</span></div>` : ''}
+      </div>
+      ${
+        receipt.etims && receipt.etims.mode !== 'disabled'
+          ? `<div style="border-bottom:1px dashed #334155;padding-bottom:6px;margin-bottom:6px;font-size:9px">
+              <div style="font-weight:700">KRA eTIMS (${escapeReceiptHtml(receipt.etims.mode.toUpperCase())})</div>
+              ${receipt.etims.cu_invc_no ? `<div>CU Inv No: ${escapeReceiptHtml(receipt.etims.cu_invc_no)}</div>` : ''}
+              ${receipt.etims.sdc_id ? `<div>SDC ID: ${escapeReceiptHtml(receipt.etims.sdc_id)}</div>` : ''}
+              ${receipt.etims.intrl_data ? `<div style="word-break:break-all">Intrl: ${escapeReceiptHtml(receipt.etims.intrl_data)}</div>` : ''}
+              ${receipt.etims.rcpt_sign ? `<div style="word-break:break-all">Sign: ${escapeReceiptHtml(receipt.etims.rcpt_sign)}</div>` : ''}
+            </div>`
+          : ''
+      }
+      ${
+        qrSvg
+          ? `<div style="text-align:center;margin:6px 0">
+              <svg width="${qrSizePx}" height="${qrSizePx}" viewBox="-2 -2 ${qrSvg.size + 4} ${qrSvg.size + 4}" xmlns="http://www.w3.org/2000/svg" style="display:inline-block;background:#fff">
+                <rect x="-2" y="-2" width="${qrSvg.size + 4}" height="${qrSvg.size + 4}" fill="#ffffff"/>
+                <path d="${qrSvg.path}" fill="#0f172a"/>
+              </svg>
+              <div style="font-size:9px">${escapeReceiptHtml(qrCaption)}</div>
+            </div>`
+          : ''
+      }
+      <div style="text-align:center;margin-top:6px;font-size:9px">Thank you for shopping with us!</div>
+    </div>`;
+    printThermalReceiptDocument(`${receipt.receiptNo} (${thermalWidth}mm)`, html, thermalWidth);
   };
 
   return (
@@ -265,6 +407,11 @@ export const PosReceiptModal: React.FC<{
 
         <div className="p-5 overflow-y-auto space-y-3 text-xs font-mono bg-[#F5F7FA]">
           <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-2.5">
+            {isProvisionalOffline && (
+              <div className="rounded-lg bg-amber-50 border border-amber-300 px-3 py-1.5 text-[11px] font-bold text-[#B45309] text-center">
+                PROVISIONAL RECEIPT — QUEUED OFFLINE FOR eTIMS SYNC
+              </div>
+            )}
             {isCreditNote && (
               <div className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-1.5 text-[11px] font-bold text-[#B45309] text-center">
                 CREDIT NOTE (rcptTyCd: R){' '}
@@ -314,9 +461,19 @@ export const PosReceiptModal: React.FC<{
             </div>
 
             <div className="border-t border-dashed border-slate-300 pt-2.5 space-y-1">
+              {bandSummary.map((b) => (
+                <div key={b.band} className="flex justify-between text-[10px] text-slate-500">
+                  <span>
+                    Tax Band {b.band} ({b.label})
+                  </span>
+                  <span className="tabular-nums">
+                    {formatMoney(b.base)} · VAT {formatMoney(b.tax)}
+                  </span>
+                </div>
+              ))}
               {(totalTax !== 0 || receipt.lines.some((l) => l.taxTyCd === 'B' || l.taxTyCd === 'E')) && (
                 <>
-                  <div className="flex justify-between text-[11px] text-slate-600">
+                  <div className="flex justify-between text-[11px] text-slate-600 pt-0.5">
                     <span>Taxable Base (Ex-VAT)</span>
                     <span className="tabular-nums">{formatMoney(totalTaxable)}</span>
                   </div>
@@ -336,6 +493,12 @@ export const PosReceiptModal: React.FC<{
                   {paymentMeta.label} ({paymentMeta.kraCode})
                 </span>
               </div>
+              {receipt.captureMode && (
+                <div className="flex justify-between text-[10px] text-slate-500">
+                  <span>Audit Capture</span>
+                  <span className="font-semibold">{receipt.captureMode}</span>
+                </div>
+              )}
               {receipt.paymentProvider && (
                 <div className="flex justify-between text-[11px] text-slate-600">
                   <span>Provider / Channel</span>
@@ -348,20 +511,14 @@ export const PosReceiptModal: React.FC<{
                   <span className="font-semibold">{receipt.paymentReference}</span>
                 </div>
               )}
-              {receipt.paymentMethod === 'split' && (
-                <div className="flex justify-between text-[11px] text-slate-600">
-                  <span>Split Tender</span>
-                  <span className="text-right">
-                    {[
-                      receipt.cashAmount ? `Cash ${formatMoney(receipt.cashAmount)}` : '',
-                      receipt.mpesaAmount ? `M-Pesa ${formatMoney(receipt.mpesaAmount)}` : '',
-                      receipt.cardAmount ? `Card ${formatMoney(receipt.cardAmount)}` : '',
-                      receipt.walletAmount ? `Wallet ${formatMoney(receipt.walletAmount)}` : '',
-                      receipt.bankAmount ? `Bank ${formatMoney(receipt.bankAmount)}` : '',
-                    ]
-                      .filter(Boolean)
-                      .join(' · ') || 'Mixed'}
-                  </span>
+              {splitBreakdownLines.length > 0 && (
+                <div className="border-t border-dotted border-slate-200 pt-1 space-y-0.5">
+                  {splitBreakdownLines.map((s) => (
+                    <div key={s.label} className="flex justify-between text-[11px] text-slate-600">
+                      <span>Split · {s.label}</span>
+                      <span className="tabular-nums">{formatMoney(s.amount)}</span>
+                    </div>
+                  ))}
                 </div>
               )}
               {receipt.customerName && (
@@ -508,13 +665,33 @@ export const PosReceiptModal: React.FC<{
             <Copy className="w-3.5 h-3.5" />
             Copy Text
           </button>
+          <div className="inline-flex rounded-xl border border-slate-300 overflow-hidden text-[11px] font-bold">
+            <button
+              type="button"
+              onClick={() => setThermalWidth(80)}
+              className={`px-2.5 py-1.5 ${
+                thermalWidth === 80 ? 'bg-slate-900 text-white' : 'bg-white text-slate-700'
+              }`}
+            >
+              80mm
+            </button>
+            <button
+              type="button"
+              onClick={() => setThermalWidth(58)}
+              className={`px-2.5 py-1.5 ${
+                thermalWidth === 58 ? 'bg-slate-900 text-white' : 'bg-white text-slate-700'
+              }`}
+            >
+              58mm
+            </button>
+          </div>
           <button
             type="button"
-            onClick={() => window.print()}
+            onClick={handlePrintThermal}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[38px]"
           >
             <Printer className="w-3.5 h-3.5" />
-            Print
+            Print ({thermalWidth}mm)
           </button>
           <button
             type="button"
@@ -1948,9 +2125,19 @@ export const DarajaSetupWizardModal: React.FC<DarajaSetupWizardModalProps> = ({
     (config.webhook_token && typeof window !== 'undefined'
       ? `${window.location.origin}/api/mpesa/shop-callback/${config.webhook_token}`
       : '');
+  const c2bConfirmationUrl =
+    config.c2b_confirmation_url ||
+    (config.webhook_token && typeof window !== 'undefined'
+      ? `${window.location.origin}/api/mpesa/c2b/${config.webhook_token}`
+      : '');
 
   const localQrPreview = shortcode.trim()
-    ? `MPESA:${shortcodeType.toUpperCase()}:${shortcode.trim()}|SHOP:${shopName.slice(0, 24)}`
+    ? buildCbkKeQrPayload({
+        shortcode: shortcode.trim(),
+        shortcodeType,
+        shopName: shopName || 'Maze Shop',
+        reference: accountRefPrefix.trim() || undefined,
+      })
     : '';
 
   const handleUploadQrImage = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -2104,7 +2291,7 @@ export const DarajaSetupWizardModal: React.FC<DarajaSetupWizardModalProps> = ({
                 <label className="block font-semibold text-slate-700 mb-1">
                   Store / Head Office Shortcode{' '}
                   <span className="font-normal text-slate-500">
-                    (optional — required for Buy Goods Till STK if different from Till number)
+                    (optional — required for Buy Goods Till STK &amp; Dynamic QR CPI if different from Till number)
                   </span>
                 </label>
                 <input
@@ -2277,27 +2464,54 @@ export const DarajaSetupWizardModal: React.FC<DarajaSetupWizardModalProps> = ({
               </div>
             </div>
 
-            {callbackUrl && (
-              <div className="rounded-lg bg-white border border-slate-200 p-2.5 space-y-1">
-                <p className="text-[11px] font-bold text-slate-700">
-                  Your Shop&apos;s Unique Safaricom Callback URL
-                </p>
-                <div className="flex items-center gap-2">
-                  <code className="flex-1 text-[10px] bg-slate-100 px-2 py-1 rounded break-all select-all">
-                    {callbackUrl}
-                  </code>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigator.clipboard?.writeText(callbackUrl);
-                      onNotify('Shop Daraja callback URL copied');
-                    }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 text-[11px] font-semibold shrink-0"
-                  >
-                    <Copy className="w-3 h-3" />
-                    Copy
-                  </button>
-                </div>
+            {(callbackUrl || c2bConfirmationUrl) && (
+              <div className="rounded-lg bg-white border border-slate-200 p-2.5 space-y-2">
+                {callbackUrl && (
+                  <div className="space-y-1">
+                    <p className="text-[11px] font-bold text-slate-700">
+                      Your Shop&apos;s Unique Safaricom STK Callback URL
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <code className="flex-1 text-[10px] bg-slate-100 px-2 py-1 rounded break-all select-all">
+                        {callbackUrl}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(callbackUrl);
+                          onNotify('Shop Daraja STK callback URL copied');
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 text-[11px] font-semibold shrink-0"
+                      >
+                        <Copy className="w-3 h-3" />
+                        Copy
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {c2bConfirmationUrl && (
+                  <div className="space-y-1 pt-1 border-t border-slate-100">
+                    <p className="text-[11px] font-bold text-slate-700">
+                      C2B Till / Paybill Confirmation &amp; Validation URL (Auto-Verify Incoming QR/M-Pesa)
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <code className="flex-1 text-[10px] bg-slate-100 px-2 py-1 rounded break-all select-all">
+                        {c2bConfirmationUrl}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(c2bConfirmationUrl);
+                          onNotify('Shop Daraja C2B confirmation URL copied');
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 text-[11px] font-semibold shrink-0"
+                      >
+                        <Copy className="w-3 h-3" />
+                        Copy
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
@@ -2868,4 +3082,172 @@ export const CardEcrSetupModal: React.FC<CardEcrSetupModalProps> = ({
     </div>
   );
 };
+
+export const CustomerQrDisplayModal: React.FC<{
+  open: boolean;
+  shopName: string;
+  shortcode?: string;
+  shortcodeType?: DarajaShortcodeType;
+  amount: number;
+  providerLabel: string;
+  reference?: string;
+  qrCodeBase64?: string;
+  staticQrImageUrl?: string;
+  qrPayload: string;
+  isOnline: boolean;
+  verifiedTx?: { transId: string; amount: number; payer?: string } | null;
+  onClose: () => void;
+  onRefreshCheck?: () => void;
+  onNotify: (msg: string) => void;
+}> = ({
+  open,
+  shopName,
+  shortcode,
+  shortcodeType = 'till',
+  amount,
+  providerLabel,
+  reference,
+  qrCodeBase64,
+  staticQrImageUrl,
+  qrPayload,
+  isOnline,
+  verifiedTx,
+  onClose,
+  onRefreshCheck,
+  onNotify,
+}) => {
+  if (!open) return null;
+
+  const isPaid = Boolean(verifiedTx);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Customer Scan-to-Pay Display"
+    >
+      <div className="bg-white rounded-3xl border border-slate-200 max-w-md w-full p-6 space-y-4 shadow-2xl text-center">
+        <div className="flex items-start justify-between gap-2 text-left">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
+              {providerLabel || 'CBK KE-QR / M-Pesa'}
+            </p>
+            <h3 className="text-xl font-extrabold text-slate-900 leading-tight">{shopName}</h3>
+            {shortcode && (
+              <p className="text-xs font-mono text-slate-600 mt-0.5">
+                {shortcodeType.toUpperCase()} No: <strong>{shortcode}</strong>
+                {reference ? ` · Ref: ${reference}` : ''}
+              </p>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close customer QR display"
+            className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <div className="rounded-2xl bg-[#ECF9F0] border border-[#BCE6C6] py-3 px-4">
+          <p className="text-[11px] font-bold uppercase tracking-wide text-[#248F3B]">
+            Amount Due
+          </p>
+          <p className="text-3xl font-black text-slate-900 tabular-nums mt-0.5">
+            {formatMoney(amount)}
+          </p>
+        </div>
+
+        {!isOnline && (
+          <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-900 font-medium">
+            Offline mode: Static CBK KE-QR shown — customer may need to confirm KES {formatMoney(amount)} in their wallet app.
+          </div>
+        )}
+
+        <div className="flex flex-col items-center justify-center py-2">
+          {qrCodeBase64 ? (
+            <img
+              src={
+                qrCodeBase64.startsWith('data:')
+                  ? qrCodeBase64
+                  : `data:image/png;base64,${qrCodeBase64}`
+              }
+              alt="Dynamic Safaricom Scan-to-Pay QR"
+              className="w-60 h-60 rounded-2xl border-2 border-slate-200 bg-white p-2"
+            />
+          ) : staticQrImageUrl ? (
+            <img
+              src={staticQrImageUrl}
+              alt="Shop Lipa na M-Pesa QR Poster"
+              className="w-60 h-60 rounded-2xl border-2 border-slate-200 bg-white object-contain p-1"
+            />
+          ) : (
+            <QrSvgGraphic value={qrPayload} label="Customer Scan-to-Pay QR" sizePx={240} />
+          )}
+        </div>
+
+        <div
+          className={`rounded-xl border px-3 py-2.5 text-xs font-bold flex items-center justify-center gap-2 ${
+            isPaid
+              ? 'border-[#BCE6C6] bg-[#ECF9F0] text-[#248F3B]'
+              : 'border-slate-200 bg-slate-50 text-slate-700'
+          }`}
+        >
+          {isPaid ? (
+            <>
+              <Check className="w-4 h-4" />
+              <span>
+                PAID — Ref {verifiedTx?.transId} ({formatMoney(verifiedTx?.amount || amount)})
+                {verifiedTx?.payer ? ` · ${verifiedTx.payer}` : ''}
+              </span>
+            </>
+          ) : (
+            <>
+              <RefreshCw className={`w-4 h-4 ${isOnline ? 'animate-spin' : ''}`} />
+              <span>
+                {isOnline
+                  ? 'Waiting for M-Pesa / C2B payment confirmation...'
+                  : 'Scan QR and read back customer SMS confirmation'}
+              </span>
+            </>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+          {onRefreshCheck && isOnline && !isPaid && (
+            <button
+              type="button"
+              onClick={onRefreshCheck}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              Check Incoming Now
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              navigator.clipboard?.writeText(qrPayload);
+              onNotify('CBK KE-QR payload copied');
+            }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <Copy className="w-3.5 h-3.5" />
+            Copy QR Code
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-5 py-2 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-bold"
+          >
+            {isPaid ? 'Done' : 'Back to POS'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 

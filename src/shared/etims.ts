@@ -30,7 +30,7 @@ export const ETIMS_PAYMENT_LABELS: Record<SalePaymentMethod, { method: SalePayme
   cash: { method: 'cash', label: 'Cash', kraCode: '01', kraLabel: '01 · Cash' },
   mpesa: { method: 'mpesa', label: 'M-Pesa', kraCode: '05', kraLabel: '05 · Mobile Money' },
   card: { method: 'card', label: 'Bank Card', kraCode: '04', kraLabel: '04 · Debit/Credit Card' },
-  wallet_qr: { method: 'wallet_qr', label: 'Wallet / QR', kraCode: '04', kraLabel: '04 · Wallet & QR' },
+  wallet_qr: { method: 'wallet_qr', label: 'Wallet / QR', kraCode: '05', kraLabel: '05 · Mobile Money / QR' },
   bank_transfer: { method: 'bank_transfer', label: 'Bank Transfer', kraCode: '04', kraLabel: '04 · Bank / EFT' },
   split: { method: 'split', label: 'Split', kraCode: '06', kraLabel: '06 · Mixed Tender' },
   credit: { method: 'credit', label: 'Credit', kraCode: '02', kraLabel: '02 · Credit' },
@@ -260,10 +260,10 @@ export function mapPaymentMethodToKraCode(method?: SalePaymentMethod | string): 
     case 'credit':
       return '02';
     case 'card':
-    case 'wallet_qr':
     case 'bank_transfer':
       return '04';
     case 'mpesa':
+    case 'wallet_qr':
       return '05';
     case 'split':
       return '06';
@@ -271,6 +271,24 @@ export function mapPaymentMethodToKraCode(method?: SalePaymentMethod | string): 
     default:
       return '01';
   }
+}
+
+export function resolveSplitPrimaryKraCode(tenders: {
+  cash?: number;
+  mpesa?: number;
+  card?: number;
+  wallet?: number;
+  bank?: number;
+}): KraPaymentTypeCode {
+  const rawBuckets: Array<{ code: KraPaymentTypeCode; amt: number }> = [
+    { code: '01', amt: Math.max(0, Number(tenders.cash || 0)) },
+    { code: '05', amt: Math.max(0, Number(tenders.mpesa || 0)) + Math.max(0, Number(tenders.wallet || 0)) },
+    { code: '04', amt: Math.max(0, Number(tenders.card || 0)) + Math.max(0, Number(tenders.bank || 0)) },
+  ];
+  const buckets = rawBuckets.filter((b) => b.amt > 0.009);
+  if (buckets.length === 1) return buckets[0].code;
+  if (buckets.length > 1) return '06';
+  return '06';
 }
 
 export function mapUnitToKraQtyUnitCd(unit?: string): string {

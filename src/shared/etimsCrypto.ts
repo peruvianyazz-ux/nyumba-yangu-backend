@@ -8,7 +8,9 @@ import {
 import type {
   EtimsReceiptMetadata,
   EtimsVendorConfig,
+  SaleCaptureMode,
   SalePaymentMethod,
+  VendorSale,
 } from './types.ts';
 
 const CIPHER = managedNonce(xchacha20poly1305);
@@ -90,6 +92,36 @@ export function sanitizeSalePaymentMethod(raw: unknown, fallback: SalePaymentMet
     default:
       return fallback;
   }
+}
+
+export function sanitizeCaptureMode(raw: unknown, fallback: SaleCaptureMode = 'MANUAL'): SaleCaptureMode {
+  switch (raw) {
+    case 'MANUAL':
+    case 'DARAJA_AUTO':
+    case 'ECR_CLOUD':
+    case 'ECR_LOCAL':
+    case 'OFFLINE_MANUAL':
+      return raw;
+    default:
+      return fallback;
+  }
+}
+
+export function findDuplicatePaymentReference(
+  sales: VendorSale[],
+  paymentReference: string | undefined,
+  excludeReceiptId: string
+): VendorSale | undefined {
+  const norm = String(paymentReference || '').trim().toUpperCase();
+  if (norm.length < 4) return undefined;
+  return sales.find((s) => {
+    if (s.rcpt_ty_cd === 'R') return false;
+    const rcptKey = s.receipt_id || s.id;
+    if (rcptKey === excludeReceiptId) return false;
+    const existingRef = String(s.payment_reference || '').trim().toUpperCase();
+    const existingC2b = String(s.c2b_trans_id || '').trim().toUpperCase();
+    return existingRef === norm || (existingC2b.length >= 4 && existingC2b === norm);
+  });
 }
 
 export function sanitizePublicEtimsConfig(

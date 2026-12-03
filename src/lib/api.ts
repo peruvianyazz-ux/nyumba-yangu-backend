@@ -5,6 +5,7 @@ import type {
   AdminOverviewResponse,
   BusinessDemandAnalytics,
   BusinessTaxRegime,
+  C2bPoolTransaction,
   CardTerminalProfile,
   CatalogSearchResponse,
   ChatMessage,
@@ -30,9 +31,11 @@ import type {
   PosConnectorStatus,
   PosStkPaymentAttempt,
   PriceVisibilityMode,
+  SaleCaptureMode,
   SalePaymentMethod,
   SearchableUser,
   SessionInfo,
+  ShiftPaymentSummary,
   SponsoredAd,
   SponsoredAdStatus,
   SyncConflict,
@@ -51,6 +54,7 @@ import type {
   VerifiedCatalogRecord,
   VaultEnvelope,
 } from '../shared/types.ts';
+import type { summarizeBusiness } from '../shared/summaryCore.ts';
 import type { TestAccountsStatusResponse } from '../shared/testAccounts.ts';
 import { decodeZ, encodeZ } from './compress.ts';
 import { stripStaticProducts, withStaticProducts } from '../shared/syncCore.ts';
@@ -976,6 +980,7 @@ export const api = {
       etims_queue?: EtimsQueueItem[];
       daraja_config?: MerchantDarajaConfig;
       pos_stk_attempts?: PosStkPaymentAttempt[];
+      mpesa_c2b_pool?: C2bPoolTransaction[];
       card_ecr_config?: MerchantCardEcrConfig;
       pos_card_attempts?: UnifiedCardPaymentResult[];
       demand_analytics?: BusinessDemandAnalytics;
@@ -1055,6 +1060,8 @@ export const api = {
       unit_price?: number;
       note?: string;
       payment_method?: SalePaymentMethod;
+      capture_mode?: SaleCaptureMode;
+      c2b_trans_id?: string;
       cash_amount?: number;
       mpesa_amount?: number;
       card_amount?: number;
@@ -1078,6 +1085,8 @@ export const api = {
       receipt_id?: string;
       etims_config?: EtimsVendorConfig;
       etims_queue?: EtimsQueueItem[];
+      mpesa_c2b_pool?: C2bPoolTransaction[];
+      idempotent_replay?: boolean;
     }>('POST', '/api/business/sales', { items, date }, token),
 
   manageVendorSale: (
@@ -1381,6 +1390,40 @@ export const api = {
       payload,
       token
     ),
+
+  getUnclaimedMpesaC2b: (token: string | null, includeClaimed = false) =>
+    requestJson<{ transactions: C2bPoolTransaction[] }>(
+      'GET',
+      `/api/business/mpesa/unclaimed${includeClaimed ? '?all=1' : ''}`,
+      undefined,
+      token
+    ),
+
+  simulateSandboxC2b: (
+    token: string | null,
+    payload: { amount: number; bill_ref?: string; payer_name?: string; trans_id?: string }
+  ) =>
+    requestJson<{ ok: boolean; transaction: C2bPoolTransaction }>(
+      'POST',
+      '/api/business/mpesa/c2b-simulate',
+      payload,
+      token
+    ),
+
+  getShopZReport: (token: string | null, start?: string, end?: string) => {
+    const qs = new URLSearchParams();
+    if (start) qs.set('start', start);
+    if (end) qs.set('end', end);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return requestJson<{
+      ok: boolean;
+      start: string | null;
+      end: string | null;
+      shift: ShiftPaymentSummary;
+      summary: ReturnType<typeof summarizeBusiness>;
+      unclaimed_c2b_count: number;
+    }>('GET', `/api/business/reports/z-report${suffix}`, undefined, token);
+  },
 
   getMerchantCardEcrConfig: (token: string | null) =>
     requestJson<{ config: MerchantCardEcrConfig }>(

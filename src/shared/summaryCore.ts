@@ -1,6 +1,7 @@
 import {
   calculateEtimsLineTax,
   effectiveTaxTypeForSku,
+  mapPaymentMethodToKraCode,
   roundHalfUp2,
 } from './etims.ts';
 import { CADENCE_DAYS, NO_DEPLETE_CATEGORIES, NO_DEPLETE_NAMES } from './syncCore.ts';
@@ -12,13 +13,16 @@ import type {
   EventBusinessSummary,
   ExtraCatalogItem,
   HouseholdData,
+  KraPaymentTypeCode,
   KraTaxTypeCode,
   LocalEvent,
   MarketPriceEntry,
   PersonalPlan,
   Product,
   Purchase,
+  SaleCaptureMode,
   ShiftPaymentSummary,
+  ShiftZReportChannelRow,
   SkuIntelligence,
   SponsoredAd,
   StatementResult,
@@ -888,6 +892,22 @@ export function summarizeShiftPayments(sales: VendorSale[]): ShiftPaymentSummary
   let kraMobileMoney05 = 0;
   let kraMixed06 = 0;
 
+  let autoVerifiedTotal = 0;
+  let manualAuditTotal = 0;
+  let offlineManualTotal = 0;
+
+  const breakdownMap = new Map<
+    string,
+    {
+      payment_method: VendorSale['payment_method'] & string;
+      provider: string;
+      capture_mode: SaleCaptureMode;
+      kra_code: KraPaymentTypeCode;
+      receiptKeys: Set<string>;
+      total_amount: number;
+    }
+  >();
+
   for (const s of sales) {
     const isCreditNote = s.rcpt_ty_cd === 'R';
     const sign = isCreditNote ? -1 : 1;
@@ -900,6 +920,47 @@ export function summarizeShiftPayments(sales: VendorSale[]): ShiftPaymentSummary
     totalRevenue += rev;
 
     const method = s.payment_method || (s.channel === 'pos' ? 'mpesa' : 'cash');
+    const captureMode: SaleCaptureMode =
+      s.capture_mode ||
+      (s.etims?.queued_offline ? 'OFFLINE_MANUAL' : 'MANUAL');
+
+    if (captureMode === 'DARAJA_AUTO' || captureMode === 'ECR_CLOUD' || captureMode === 'ECR_LOCAL') {
+      autoVerifiedTotal += rev;
+    } else if (captureMode === 'OFFLINE_MANUAL') {
+      offlineManualTotal += rev;
+    } else {
+      manualAuditTotal += rev;
+    }
+
+    const provider =
+      (s.payment_provider || '').trim() ||
+      (method === 'cash'
+        ? 'Cash Drawer'
+        : method === 'mpesa'
+          ? 'M-Pesa'
+          : method === 'wallet_qr'
+            ? 'Wallet / QR'
+            : method === 'card'
+              ? 'Bank PDQ'
+              : method === 'bank_transfer'
+                ? 'Bank / PesaLink'
+                : method === 'credit'
+                  ? 'Credit Ledger'
+                  : 'Split Tender');
+    const kraCode = mapPaymentMethodToKraCode(method);
+    const bKey = `${method}|${provider}|${captureMode}`;
+    const existingRow = breakdownMap.get(bKey) || {
+      payment_method: method,
+      provider,
+      capture_mode: captureMode,
+      kra_code: kraCode,
+      receiptKeys: new Set<string>(),
+      total_amount: 0,
+    };
+    existingRow.receiptKeys.add(s.receipt_id || s.id);
+    existingRow.total_amount += rev;
+    breakdownMap.set(bKey, existingRow);
+
     if (method === 'mpesa') {
       mpesaTotal += rev;
       kraMobileMoney05 += rev;
@@ -908,7 +969,7 @@ export function summarizeShiftPayments(sales: VendorSale[]): ShiftPaymentSummary
       kraBankCard04 += rev;
     } else if (method === 'wallet_qr') {
       walletQrTotal += rev;
-      kraBankCard04 += rev;
+      kraMobileMoney05 += rev;
     } else if (method === 'bank_transfer') {
       bankTransferTotal += rev;
       kraBankCard04 += rev;
@@ -940,6 +1001,18 @@ export function summarizeShiftPayments(sales: VendorSale[]): ShiftPaymentSummary
     }
   }
 
+  const breakdown: ShiftZReportChannelRow[] = Array.from(breakdownMap.entries())
+    .map(([key, row]) => ({
+      key,
+      payment_method: row.payment_method,
+      provider: row.provider,
+      capture_mode: row.capture_mode,
+      kra_code: row.kra_code,
+      tx_count: row.receiptKeys.size,
+      total_amount: roundHalfUp2(row.total_amount),
+    }))
+    .sort((a, b) => Math.abs(b.total_amount) - Math.abs(a.total_amount));
+
   return {
     cashTotal: roundHalfUp2(cashTotal),
     mpesaTotal: roundHalfUp2(mpesaTotal),
@@ -957,6 +1030,10 @@ export function summarizeShiftPayments(sales: VendorSale[]): ShiftPaymentSummary
     kraBankCard04: roundHalfUp2(kraBankCard04),
     kraMobileMoney05: roundHalfUp2(kraMobileMoney05),
     kraMixed06: roundHalfUp2(kraMixed06),
+    autoVerifiedTotal: roundHalfUp2(autoVerifiedTotal),
+    manualAuditTotal: roundHalfUp2(manualAuditTotal),
+    offlineManualTotal: roundHalfUp2(offlineManualTotal),
+    breakdown,
   };
 }
 

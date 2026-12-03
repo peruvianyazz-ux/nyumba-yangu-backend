@@ -26,6 +26,7 @@ import {
   LayoutGrid,
   Lock,
   MapPin,
+  Maximize2,
   Megaphone,
   MessageCircle,
   MessageSquare,
@@ -78,7 +79,11 @@ import {
   playPosScanBeep,
   useHardwareBarcodeScanner,
 } from '../hooks/useHardwareBarcodeScanner.ts';
-import { downloadBusinessSummaryPdf, printBusinessSheet } from '../lib/pdfGenerator.ts';
+import {
+  downloadBusinessSummaryPdf,
+  printBusinessSheet,
+  printZReportThermal,
+} from '../lib/pdfGenerator.ts';
 import { StoreAvatar, StoreIconPicker } from './StoreIconPicker.tsx';
 import { KENYA_COUNTIES } from '../shared/kenyaLocations.ts';
 import { compareCatalogAndVendorPrices, normalizeBarcode, suggestCanonicalTitle } from '../shared/canonicalProduct.ts';
@@ -134,9 +139,11 @@ import {
   normalizeUnifiedCardResult,
   validateLocalBridgeUrl,
 } from '../shared/cardEcr.ts';
+import { buildCbkKeQrPayload } from '../shared/darajaCrypto.ts';
 import type {
   AdTierId,
   BusinessDemandAnalytics,
+  C2bPoolTransaction,
   CardTerminalMode,
   CardTerminalProfile,
   CloudEcrProviderId,
@@ -156,6 +163,7 @@ import type {
   PosConnectorStatus,
   PosStkPaymentAttempt,
   PriceVisibilityMode,
+  SaleCaptureMode,
   SalePaymentMethod,
   SessionInfo,
   SponsoredAd,
@@ -177,6 +185,7 @@ import { BusinessTypeSelectorGrid } from './BusinessTypeSelectorGrid.tsx';
 import { PartnerBriefModal } from './PartnerBriefModal.tsx';
 import {
   CardEcrSetupModal,
+  CustomerQrDisplayModal,
   DarajaSetupWizardModal,
   EditRestockModal,
   EditSaleModal,
@@ -525,6 +534,17 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const stkPollTimerRef = useRef<number | null>(null);
   const [posQrResult, setPosQrResult] = useState<MerchantQrResult | null>(null);
   const [qrLoading, setQrLoading] = useState(false);
+  const [qrDisplayModalOpen, setQrDisplayModalOpen] = useState(false);
+  const [walletProviderPreset, setWalletProviderPreset] = useState<
+    'M-Pesa QR' | 'Airtel Money' | 'Pesapal / Bank QR' | 'T-Kash'
+  >('M-Pesa QR');
+  const [unclaimedC2bPool, setUnclaimedC2bPool] = useState<C2bPoolTransaction[]>([]);
+  const [c2bVerifiedLock, setC2bVerifiedLock] = useState<{
+    transId: string;
+    amount: number;
+    payer?: string;
+  } | null>(null);
+  const [c2bSimulating, setC2bSimulating] = useState(false);
 
   // Multi-Tenant Kenyan Card & PDQ Terminal Architecture (Modes A / B / C)
   const [cardEcrConfig, setCardEcrConfig] = useState<MerchantCardEcrConfig>(() => {
@@ -552,6 +572,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const [cardEcrModeOverride, setCardEcrModeOverride] = useState<'manual' | null>(null);
   const cardRrnInputRef = useRef<HTMLInputElement | null>(null);
   const cardEcrPollTimerRef = useRef<number | null>(null);
+  const autoSyncInFlightRef = useRef(false);
 
   const [offlinePosBatches, setOfflinePosBatches] = useState<OfflinePosBatch[]>(() =>
     loadOfflinePosSalesQueue(session.uid)
@@ -702,6 +723,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       if (bizRes.pos_stk_attempts && bizRes.pos_stk_attempts.length > 0) {
         setStkAttempt(bizRes.pos_stk_attempts[0]);
       }
+      setUnclaimedC2bPool(
+        (bizRes.mpesa_c2b_pool || []).filter((tx) => tx.status === 'UNCLAIMED')
+      );
       if (bizRes.card_ecr_config) {
         setCardEcrConfig(bizRes.card_ecr_config);
         const activeTerms = (bizRes.card_ecr_config.terminals || []).filter(
@@ -2482,12 +2506,128 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       onNotify(
         res.qr.mode === 'dynamic'
           ? 'Generated dynamic Safaricom M-Pesa QR'
-          : 'Generated shop Scan-to-Pay M-Pesa QR'
+          : 'Generated shop Scan-to-Pay CBK KE-QR'
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Unable to generate M-Pesa QR', 'err');
     } finally {
       setQrLoading(false);
+    }
+  };
+
+  const saleCartSummary = useMemo(() => {
+    const valid = saleRows.filter((r) => r.sku_id && Number(r.qty) > 0);
+    const calcs = valid.map((r) => {
+      const sku = skus.find((s) => s.id === r.sku_id);
+      const unitPrice =
+        r.unit_price !== '' ? Math.max(0, Number(r.unit_price)) : Number(sku?.sell_price || 0);
+      const taxTyCd = effectiveTaxTypeForSku(
+        sku,
+        etimsConfig.tax_regime,
+        etimsConfig.default_tax_ty_cd
+      );
+      return calculateEtimsLineTax({
+        qty: Math.max(0, Number(r.qty || 0)),
+        unitPrice,
+        taxTyCd,
+        taxInclusive: etimsConfig.prices_tax_inclusive !== false,
+      });
+    });
+    return {
+      itemCount: valid.length,
+      totals: calculateEtimsReceiptTotals(calcs),
+    };
+  }, [etimsConfig.default_tax_ty_cd, etimsConfig.prices_tax_inclusive, etimsConfig.tax_regime, saleRows, skus]);
+
+  const saleDraftTotal = saleCartSummary.totals.totAmt;
+
+  const applyC2bPaymentToCheckout = useCallback(
+    (tx: C2bPoolTransaction, autoMatched = false) => {
+      const targetTotal = Math.round(saleDraftTotal * 100) / 100;
+      const payerLabel = tx.payer_name || tx.msisdn || undefined;
+      setC2bVerifiedLock({ transId: tx.trans_id, amount: tx.amount, payer: payerLabel });
+      setSalePaymentReference(tx.trans_id);
+
+      if (targetTotal > 0 && tx.amount < targetTotal - 0.5) {
+        const remaining = Math.max(0, Math.round((targetTotal - tx.amount) * 100) / 100);
+        setSalePaymentMethod('split');
+        setSalePaymentProvider('M-Pesa C2B + Split');
+        setSplitMpesa(String(tx.amount));
+        const otherSum =
+          Math.max(0, Number(splitCard || 0)) +
+          Math.max(0, Number(splitWallet || 0)) +
+          Math.max(0, Number(splitBank || 0));
+        if (otherSum <= 0) {
+          setSplitCash(String(remaining));
+        }
+        onNotify(
+          `Matched KES ${formatMoney(tx.amount)} (${tx.trans_id}) — switched to Split for remaining ${formatMoney(remaining)}.`
+        );
+      } else {
+        setSalePaymentProvider((prev) =>
+          prev && salePaymentMethod === 'wallet_qr' ? `${prev} (C2B Verified)` : 'M-Pesa C2B Verified'
+        );
+        if (salePaymentMethod === 'split') {
+          setSplitMpesa(String(tx.amount));
+        }
+        if (autoMatched) {
+          playPosScanBeep();
+        }
+        onNotify(
+          `M-Pesa payment verified${payerLabel ? ` from ${payerLabel}` : ''} (${tx.trans_id} · ${formatMoney(tx.amount)})`
+        );
+      }
+    },
+    [onNotify, saleDraftTotal, salePaymentMethod, splitBank, splitCard, splitWallet]
+  );
+
+  const fetchUnclaimedC2bPool = useCallback(
+    async (allowAutoMatch = false) => {
+      if (!isOnline) return;
+      try {
+        const res = await api.getUnclaimedMpesaC2b(session.token);
+        const rows = (res.transactions || []).filter((tx) => tx.status === 'UNCLAIMED');
+        setUnclaimedC2bPool(rows);
+        if (allowAutoMatch && !c2bVerifiedLock && saleDraftTotal > 0) {
+          const refHint = salePaymentReference.trim().toUpperCase();
+          const nowMs = Date.now();
+          const match = rows.find((tx) => {
+            if (Math.abs(tx.amount - saleDraftTotal) > 0.5) return false;
+            if (refHint && tx.bill_ref && tx.bill_ref.toUpperCase() === refHint) return true;
+            const ageMs = nowMs - new Date(tx.received_at).getTime();
+            return ageMs >= 0 && ageMs <= 90_000;
+          });
+          if (match) {
+            applyC2bPaymentToCheckout(match, true);
+          }
+        }
+      } catch {
+        // ignore transient polling failure
+      }
+    },
+    [applyC2bPaymentToCheckout, c2bVerifiedLock, isOnline, saleDraftTotal, salePaymentReference, session.token]
+  );
+
+  const handleSimulateSandboxC2b = async (amountOverride?: number) => {
+    const amt = Math.round((amountOverride ?? saleDraftTotal) * 100) / 100;
+    if (amt <= 0) {
+      onNotify('Add items to cart first to simulate a C2B payment.', 'err');
+      return;
+    }
+    setC2bSimulating(true);
+    try {
+      const res = await api.simulateSandboxC2b(session.token, {
+        amount: amt,
+        bill_ref: salePaymentReference.trim() || `POS-${Date.now().toString(36).slice(-4).toUpperCase()}`,
+      });
+      await fetchUnclaimedC2bPool(false);
+      if (res.transaction) {
+        applyC2bPaymentToCheckout(res.transaction, true);
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to simulate C2B payment', 'err');
+    } finally {
+      setC2bSimulating(false);
     }
   };
 
@@ -2641,81 +2781,117 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     }
   };
 
-  const handleSyncOfflinePosBatches = async () => {
-    if (offlinePosBatches.length === 0) return;
-    setSaving(true);
-    const remaining: OfflinePosBatch[] = [];
-    let syncedCount = 0;
-    try {
-      for (const batch of offlinePosBatches) {
-        try {
-          const res = await api.recordVendorSales(
-            session.token,
-            batch.items as Parameters<typeof api.recordVendorSales>[1],
-            batch.date
-          );
-          const updatedSkus = res.skus || [];
-          setSkus(updatedSkus);
-          setSkuDrafts(updatedSkus.map(toSkuDraft));
-          setSales(res.sales || []);
-          if (res.etims_config) setEtimsConfig(res.etims_config);
-          if (res.etims_queue) setEtimsQueue(res.etims_queue);
-          syncedCount += 1;
-        } catch {
-          remaining.push(batch);
+  const handleSyncOfflinePosBatches = useCallback(
+    async (silent = false) => {
+      if (offlinePosBatches.length === 0) return;
+      if (!silent) setSaving(true);
+      const remaining: OfflinePosBatch[] = [];
+      let syncedCount = 0;
+      try {
+        for (const batch of offlinePosBatches) {
+          try {
+            const stampedItems = batch.items.map((item) => ({
+              ...item,
+              capture_mode: (item.capture_mode as SaleCaptureMode | undefined) || 'OFFLINE_MANUAL',
+            }));
+            const res = await api.recordVendorSales(
+              session.token,
+              stampedItems as Parameters<typeof api.recordVendorSales>[1],
+              batch.date
+            );
+            const updatedSkus = res.skus || [];
+            setSkus(updatedSkus);
+            setSkuDrafts(updatedSkus.map(toSkuDraft));
+            setSales(res.sales || []);
+            if (res.etims_config) setEtimsConfig(res.etims_config);
+            if (res.etims_queue) setEtimsQueue(res.etims_queue);
+            syncedCount += 1;
+          } catch {
+            remaining.push(batch);
+          }
         }
+        setOfflinePosBatches(remaining);
+        saveOfflinePosSalesQueue(session.uid, remaining);
+        if (syncedCount > 0) {
+          await onRefreshVendorMarket();
+          onNotify(`Synced ${syncedCount} offline POS checkout(s) to server`);
+        } else if (!silent) {
+          onNotify('Could not sync offline checkouts yet — check connection.', 'err');
+        }
+      } finally {
+        if (!silent) setSaving(false);
       }
-      setOfflinePosBatches(remaining);
-      saveOfflinePosSalesQueue(session.uid, remaining);
-      if (syncedCount > 0) {
-        await onRefreshVendorMarket();
-        onNotify(`Synced ${syncedCount} offline POS checkout(s) to server`);
-      } else {
-        onNotify('Could not sync offline checkouts yet — check connection.', 'err');
-      }
-    } finally {
-      setSaving(false);
+    },
+    [offlinePosBatches, onNotify, onRefreshVendorMarket, session.token, session.uid]
+  );
+
+  // Background C2B pool polling when QR / M-Pesa checkout is active
+  useEffect(() => {
+    if (
+      !isOnline ||
+      saleDraftTotal <= 0 ||
+      c2bVerifiedLock ||
+      (salePaymentMethod !== 'wallet_qr' && salePaymentMethod !== 'mpesa' && !qrDisplayModalOpen)
+    ) {
+      return;
     }
-  };
+    void fetchUnclaimedC2bPool(true);
+    const timer = window.setInterval(() => {
+      void fetchUnclaimedC2bPool(true);
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, [c2bVerifiedLock, fetchUnclaimedC2bPool, isOnline, qrDisplayModalOpen, saleDraftTotal, salePaymentMethod]);
+
+  // Automatic background offline POS sync when connection returns
+  useEffect(() => {
+    if (!isOnline || offlinePosBatches.length === 0 || autoSyncInFlightRef.current) return;
+    autoSyncInFlightRef.current = true;
+    void handleSyncOfflinePosBatches(true).finally(() => {
+      autoSyncInFlightRef.current = false;
+    });
+  }, [handleSyncOfflinePosBatches, isOnline, offlinePosBatches.length]);
+
+  useEffect(() => {
+    const onBrowserOnline = () => {
+      if (offlinePosBatches.length > 0 && !autoSyncInFlightRef.current) {
+        autoSyncInFlightRef.current = true;
+        void handleSyncOfflinePosBatches(true).finally(() => {
+          autoSyncInFlightRef.current = false;
+        });
+      }
+    };
+    window.addEventListener('online', onBrowserOnline);
+    return () => window.removeEventListener('online', onBrowserOnline);
+  }, [handleSyncOfflinePosBatches, offlinePosBatches.length]);
 
   // Multi-item Sale handler (Combined 1-Receipt Checkout + 7 Kenya Payment Channels + Offline Queue)
-  const saleCartSummary = useMemo(() => {
-    const valid = saleRows.filter((r) => r.sku_id && Number(r.qty) > 0);
-    const calcs = valid.map((r) => {
-      const sku = skus.find((s) => s.id === r.sku_id);
-      const unitPrice =
-        r.unit_price !== '' ? Math.max(0, Number(r.unit_price)) : Number(sku?.sell_price || 0);
-      const taxTyCd = effectiveTaxTypeForSku(
-        sku,
-        etimsConfig.tax_regime,
-        etimsConfig.default_tax_ty_cd
-      );
-      return calculateEtimsLineTax({
-        qty: Math.max(0, Number(r.qty || 0)),
-        unitPrice,
-        taxTyCd,
-        taxInclusive: etimsConfig.prices_tax_inclusive !== false,
-      });
-    });
-    return {
-      itemCount: valid.length,
-      totals: calculateEtimsReceiptTotals(calcs),
-    };
-  }, [etimsConfig.default_tax_ty_cd, etimsConfig.prices_tax_inclusive, etimsConfig.tax_regime, saleRows, skus]);
-
-  const saleDraftTotal = saleCartSummary.totals.totAmt;
 
   const buildPaymentQrPayload = useCallback(
     (amount: number, refHint?: string) => {
-      const till = profile.mpesa_till_or_paybill?.trim() || profile.contact_info?.trim() || '';
-      const shop = (profile.shop_name || session.username).slice(0, 32);
-      const amt = Math.round(amount * 100) / 100;
-      if (till) {
-        return `PAY:${shop}|TILL:${till}|AMT:KES ${amt}${refHint ? `|REF:${refHint}` : ''}`;
-      }
-      return `MAZE-PAY|MERCHANT:${shop}|AMT:KES ${amt}`;
+      const till =
+        darajaConfig.shortcode?.trim() ||
+        profile.mpesa_till_or_paybill?.trim() ||
+        profile.contact_info?.trim() ||
+        '000000';
+      return buildCbkKeQrPayload({
+        shortcode: till,
+        shortcodeType: darajaConfig.shortcode_type || 'till',
+        shopName: profile.shop_name || session.username,
+        city: profile.town || profile.county || 'Nairobi',
+        amount,
+        reference: refHint,
+      });
     },
-    [profile.contact_info, profile.mpesa_till_or_paybill, profile.shop_name, session.username]
+    [
+      darajaConfig.shortcode,
+      darajaConfig.shortcode_type,
+      profile.contact_info,
+      profile.county,
+      profile.mpesa_till_or_paybill,
+      profile.shop_name,
+      profile.town,
+      session.username,
+    ]
   );
 
   const openReceiptForSale = useCallback(
@@ -2752,6 +2928,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           .join(', '),
         cashierName: primary.cashier_name || session.username,
         paymentMethod: payMethod,
+        captureMode: primary.capture_mode,
         paymentProvider: primary.payment_provider,
         paymentReference: primary.payment_reference,
         customerName: primary.customer_name,
@@ -2847,20 +3024,65 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       parsedSplitCash + parsedSplitMpesa + parsedSplitCard + parsedSplitWallet + parsedSplitBank;
     const effectiveSplitMpesa =
       splitEnteredSum <= 0 ? totalCart : parsedSplitMpesa;
-    const effectiveSplitSum =
-      parsedSplitCash + effectiveSplitMpesa + parsedSplitCard + parsedSplitWallet + parsedSplitBank;
+    const nonCashSplitSum =
+      effectiveSplitMpesa + parsedSplitCard + parsedSplitWallet + parsedSplitBank;
+    const effectiveSplitSum = parsedSplitCash + nonCashSplitSum;
 
-    if (salePaymentMethod === 'split' && Math.abs(effectiveSplitSum - totalCart) > 2) {
-      onNotify(
-        `Split tender portions (${formatMoney(effectiveSplitSum)}) should match Cart Total (${formatMoney(totalCart)}).`,
-        'err'
-      );
-      return;
+    if (salePaymentMethod === 'split') {
+      if (nonCashSplitSum > totalCart + 2) {
+        onNotify(
+          `Non-cash split tenders (${formatMoney(nonCashSplitSum)}) cannot exceed Cart Total (${formatMoney(totalCart)}).`,
+          'err'
+        );
+        return;
+      }
+      if (effectiveSplitSum < totalCart - 2) {
+        onNotify(
+          `Split tender portions (${formatMoney(effectiveSplitSum)}) are less than Cart Total (${formatMoney(totalCart)}).`,
+          'err'
+        );
+        return;
+      }
+      if (parsedSplitCash === 0 && effectiveSplitSum > totalCart + 2) {
+        onNotify(
+          `Split tender portions (${formatMoney(effectiveSplitSum)}) should match Cart Total (${formatMoney(totalCart)}).`,
+          'err'
+        );
+        return;
+      }
     }
+
+    const appliedSplitCash =
+      salePaymentMethod === 'split'
+        ? Math.max(0, Math.min(parsedSplitCash, Math.round((totalCart - nonCashSplitSum) * 100) / 100))
+        : 0;
+    const splitCashChangeDue =
+      salePaymentMethod === 'split' && parsedSplitCash > appliedSplitCash
+        ? Math.round((parsedSplitCash - appliedSplitCash) * 100) / 100
+        : 0;
 
     const cashierName = activeCashier ? activeCashier.name : session.username;
     const cleanProvider = (overrides?.paymentProvider ?? salePaymentProvider).trim() || undefined;
-    const cleanRef = (overrides?.paymentReference ?? salePaymentReference).trim() || undefined;
+    const cleanRef = (overrides?.paymentReference ?? salePaymentReference).trim().toUpperCase() || undefined;
+
+    const resolvedCaptureMode: SaleCaptureMode = !isOnline
+      ? 'OFFLINE_MANUAL'
+      : (salePaymentMethod === 'mpesa' ||
+            salePaymentMethod === 'wallet_qr' ||
+            salePaymentMethod === 'split') &&
+          (c2bVerifiedLock ||
+            (stkAttempt?.status === 'completed' &&
+              Boolean(stkAttempt.mpesa_receipt) &&
+              stkAttempt.mpesa_receipt?.toUpperCase() === cleanRef))
+        ? 'DARAJA_AUTO'
+        : (salePaymentMethod === 'card' || salePaymentMethod === 'split') &&
+            cardEcrAttempt?.status === 'APPROVED'
+          ? cardEcrAttempt.mode === 'ECR_CLOUD'
+            ? 'ECR_CLOUD'
+            : cardEcrAttempt.mode === 'ECR_LOCAL'
+              ? 'ECR_LOCAL'
+              : 'MANUAL'
+          : 'MANUAL';
 
     const cleaned = lineSpecs.map(({ r, unitPrice, taxTyCd, taxCalc }) => {
       const ratio = totalCart > 0 ? taxCalc.totAmt / totalCart : 1 / lineSpecs.length;
@@ -2872,12 +3094,14 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         unit_price: unitPrice,
         note: r.note.trim(),
         payment_method: salePaymentMethod,
+        capture_mode: resolvedCaptureMode,
+        ...(c2bVerifiedLock ? { c2b_trans_id: c2bVerifiedLock.transId } : {}),
         ...(cleanProvider ? { payment_provider: cleanProvider } : {}),
         ...(cleanRef ? { payment_reference: cleanRef } : {}),
         ...(cleanBuyerPin ? { customer_kra_pin: cleanBuyerPin } : {}),
         ...(salePaymentMethod === 'split'
           ? {
-              cash_amount: Math.round(parsedSplitCash * ratio * 100) / 100,
+              cash_amount: Math.round(appliedSplitCash * ratio * 100) / 100,
               mpesa_amount: Math.round(effectiveSplitMpesa * ratio * 100) / 100,
               card_amount: Math.round(parsedSplitCard * ratio * 100) / 100,
               wallet_amount: Math.round(parsedSplitWallet * ratio * 100) / 100,
@@ -2914,6 +3138,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       setCardLast4('');
       setCardEcrAttempt(null);
       setCardEcrModeOverride(null);
+      setC2bVerifiedLock(null);
+      setQrDisplayModalOpen(false);
     };
 
     const showLocalReceipt = (etimsMeta?: VendorSale['etims']) => {
@@ -2933,18 +3159,23 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           .join(', '),
         cashierName,
         paymentMethod: salePaymentMethod,
+        captureMode: resolvedCaptureMode,
         paymentProvider: cleanProvider,
         paymentReference: cleanRef,
         customerName:
           salePaymentMethod === 'credit' ? creditCustomer.trim() || 'Walk-in Credit' : undefined,
         customerKraPin: cleanBuyerPin || undefined,
-        cashAmount: salePaymentMethod === 'split' ? parsedSplitCash : undefined,
+        cashAmount: salePaymentMethod === 'split' ? appliedSplitCash : undefined,
         mpesaAmount: salePaymentMethod === 'split' ? effectiveSplitMpesa : undefined,
         cardAmount: salePaymentMethod === 'split' ? parsedSplitCard : undefined,
         walletAmount: salePaymentMethod === 'split' ? parsedSplitWallet : undefined,
         bankAmount: salePaymentMethod === 'split' ? parsedSplitBank : undefined,
         tenderedCash:
-          salePaymentMethod === 'cash' && tenderedCash ? Number(tenderedCash) : undefined,
+          salePaymentMethod === 'cash' && tenderedCash
+            ? Number(tenderedCash)
+            : salePaymentMethod === 'split' && splitCashChangeDue > 0
+              ? Math.round((totalCart + splitCashChangeDue) * 100) / 100
+              : undefined,
         total: totalCart,
         taxableAmount: totSummary.totTaxblAmt,
         taxAmount: totSummary.totTaxAmt,
@@ -2986,7 +3217,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         pmt_ty_cd: ETIMS_PAYMENT_LABELS[salePaymentMethod].kraCode,
         status: etimsConfig.mode === 'vscu' ? 'vscu_queued' : 'pending_oscu',
         queued_offline: true,
-        error_message: 'Saved offline on device — click Sync Offline Checkouts when back online.',
+        error_message: 'Saved offline on device — auto-syncs when back online.',
       });
       resetCartInputs();
       onNotify(`Offline mode: Queued ${cleaned.length} item(s) under 1 receipt (${receiptNo})`);
@@ -3021,6 +3252,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       setSales(updatedSales);
       setEtimsConfig(latestConfig);
       setEtimsQueue(latestQueue);
+      if (c2bVerifiedLock) {
+        setUnclaimedC2bPool((prev) =>
+          prev.filter((tx) => tx.trans_id !== c2bVerifiedLock.transId)
+        );
+      }
 
       const savedReceiptLines = updatedSales.filter((s) => s.receipt_id === receiptId);
       if (savedReceiptLines.length > 0) {
@@ -3039,16 +3275,29 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       if (err instanceof ApiHttpError) {
         onNotify(err.message, 'err');
       } else {
+        const offlineCleaned = cleaned.map((item) => ({
+          ...item,
+          capture_mode: 'OFFLINE_MANUAL' as SaleCaptureMode,
+        }));
         const queuedBatch: OfflinePosBatch = {
           id: receiptId,
           date: saleDate,
-          items: cleaned as Array<Record<string, unknown>>,
+          items: offlineCleaned as Array<Record<string, unknown>>,
           created_at: new Date().toISOString(),
         };
         const nextQueue = [queuedBatch, ...offlinePosBatches];
         setOfflinePosBatches(nextQueue);
         saveOfflinePosSalesQueue(session.uid, nextQueue);
-        showLocalReceipt();
+        showLocalReceipt({
+          receipt_id: receiptId,
+          receipt_no: receiptNo,
+          mode: etimsConfig.mode,
+          rcpt_ty_cd: 'S',
+          pmt_ty_cd: ETIMS_PAYMENT_LABELS[salePaymentMethod].kraCode,
+          status: etimsConfig.mode === 'vscu' ? 'vscu_queued' : 'pending_oscu',
+          queued_offline: true,
+          error_message: 'Network unavailable — checkout saved offline and queued for sync.',
+        });
         resetCartInputs();
         onNotify('Network unavailable — checkout saved offline and queued for sync');
       }
@@ -7271,6 +7520,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     if (m.id === 'card') {
                                       setCardEcrModeOverride(null);
                                     }
+                                    if (m.id === 'wallet_qr' && !salePaymentProvider.trim()) {
+                                      setSalePaymentProvider(walletProviderPreset);
+                                    }
                                   }}
                                   style={
                                     salePaymentMethod === m.id
@@ -7330,13 +7582,37 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   placeholder="Channel (e.g. Till / Paybill / M-Pesa Express)"
                                   className="rounded-lg border border-slate-300 bg-white px-3 py-1.5"
                                 />
-                                <input
-                                  type="text"
-                                  value={salePaymentReference}
-                                  onChange={(e) => setSalePaymentReference(e.target.value.toUpperCase())}
-                                  placeholder="M-Pesa Receipt Code (e.g. SLK82A91Q2)"
-                                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono uppercase"
-                                />
+                                <div className="flex items-center gap-1.5">
+                                  <input
+                                    type="text"
+                                    readOnly={Boolean(c2bVerifiedLock)}
+                                    value={salePaymentReference}
+                                    onChange={(e) =>
+                                      setSalePaymentReference(e.target.value.toUpperCase())
+                                    }
+                                    placeholder="M-Pesa Receipt Code (e.g. SLK82A91Q2)"
+                                    className={`flex-1 rounded-lg border px-3 py-1.5 font-mono uppercase ${
+                                      c2bVerifiedLock
+                                        ? 'border-[#BCE6C6] bg-[#ECF9F0] text-[#248F3B] font-bold'
+                                        : 'border-slate-300 bg-white'
+                                    }`}
+                                  />
+                                  {c2bVerifiedLock ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => setC2bVerifiedLock(null)}
+                                      className="px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-[11px] font-semibold text-slate-600"
+                                    >
+                                      Unlock
+                                    </button>
+                                  ) : (
+                                    /^[A-Z0-9]{10}$/.test(salePaymentReference.trim()) && (
+                                      <span className="px-2 py-1 rounded-md bg-[#ECF9F0] border border-[#BCE6C6] text-[#248F3B] text-[10px] font-bold shrink-0">
+                                        10-Char OK
+                                      </span>
+                                    )
+                                  )}
+                                </div>
                               </div>
 
                               <div className="rounded-xl border border-[#BCE6C6] bg-[#ECF9F0]/75 p-2.5 space-y-2">
@@ -7409,6 +7685,55 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                         Check Status
                                       </button>
                                     )}
+                                  </div>
+                                )}
+
+                                {(unclaimedC2bPool.length > 0 || (darajaConfig.env === 'sandbox' && isOnline)) && (
+                                  <div className="rounded-lg bg-white border border-slate-200 p-2 space-y-1.5">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <span className="text-[11px] font-bold text-slate-700">
+                                        Incoming Till / Paybill Payments ({unclaimedC2bPool.length} Unclaimed)
+                                      </span>
+                                      <div className="flex items-center gap-1.5">
+                                        {isOnline && (
+                                          <button
+                                            type="button"
+                                            onClick={() => void fetchUnclaimedC2bPool(false)}
+                                            className="px-2 py-0.5 rounded border border-slate-300 text-[10px] font-semibold text-slate-600"
+                                          >
+                                            Refresh Pool
+                                          </button>
+                                        )}
+                                        {darajaConfig.env === 'sandbox' && isOnline && saleDraftTotal > 0 && (
+                                          <button
+                                            type="button"
+                                            disabled={c2bSimulating}
+                                            onClick={() => void handleSimulateSandboxC2b(saleDraftTotal)}
+                                            className="px-2 py-0.5 rounded border border-[#BCE6C6] bg-[#ECF9F0] text-[#248F3B] text-[10px] font-bold"
+                                          >
+                                            {c2bSimulating ? 'Simulating...' : 'Simulate C2B (Sandbox)'}
+                                          </button>
+                                        )}
+                                      </div>
+                                    </div>
+                                    {unclaimedC2bPool.slice(0, 4).map((tx) => (
+                                      <div
+                                        key={tx.trans_id}
+                                        className="flex items-center justify-between gap-2 text-[11px] border-t border-slate-100 pt-1"
+                                      >
+                                        <span className="truncate font-mono text-slate-700">
+                                          <strong>{formatMoney(tx.amount)}</strong> · {tx.trans_id}
+                                          {tx.payer_name || tx.msisdn ? ` · ${tx.payer_name || tx.msisdn}` : ''}
+                                        </span>
+                                        <button
+                                          type="button"
+                                          onClick={() => applyC2bPaymentToCheckout(tx)}
+                                          className="px-2 py-0.5 rounded bg-[#2EAB48] text-white text-[10px] font-bold shrink-0"
+                                        >
+                                          Use
+                                        </button>
+                                      </div>
+                                    ))}
                                   </div>
                                 )}
                               </div>
@@ -7676,73 +8001,187 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           )}
 
                           {salePaymentMethod === 'wallet_qr' && (
-                            <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3 text-xs">
-                              {posQrResult?.qr_code_base64 ? (
-                                <img
-                                  src={`data:image/png;base64,${posQrResult.qr_code_base64}`}
-                                  alt="Safaricom Dynamic M-Pesa QR"
-                                  className="w-24 h-24 rounded-xl border border-slate-200 bg-white p-1"
-                                />
-                              ) : darajaConfig.static_qr_image_url ? (
-                                <img
-                                  src={darajaConfig.static_qr_image_url}
-                                  alt="Shop Lipa na M-Pesa QR Poster"
-                                  className="w-24 h-24 rounded-xl border border-slate-200 bg-white object-contain"
-                                />
-                              ) : (
-                                saleDraftTotal > 0 && (
-                                  <QrSvgGraphic
-                                    value={
-                                      posQrResult?.qr_payload ||
-                                      buildPaymentQrPayload(saleDraftTotal, salePaymentReference)
-                                    }
-                                    label="Customer Scan-to-Pay QR"
-                                    sizePx={88}
-                                  />
-                                )
+                            <div className="space-y-2.5 text-xs">
+                              {!isOnline && (
+                                <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-[11px] text-amber-900 font-medium">
+                                  Offline mode: Static CBK KE-QR shown — customer must confirm exact KES {formatMoney(saleDraftTotal)} in their wallet app before you complete the sale.
+                                </div>
                               )}
-                              <div className="flex-1 w-full grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                <input
-                                  type="text"
-                                  value={salePaymentProvider}
-                                  onChange={(e) => setSalePaymentProvider(e.target.value)}
-                                  placeholder="Wallet / QR (M-Pesa QR, Airtel Money, Pesapal QR)"
-                                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5"
-                                />
-                                <input
-                                  type="text"
-                                  value={salePaymentReference}
-                                  onChange={(e) => setSalePaymentReference(e.target.value.toUpperCase())}
-                                  placeholder="Wallet / QR Txn Reference"
-                                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono uppercase"
-                                />
-                                <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2">
-                                  <p className="text-[11px] text-slate-500">
-                                    {posQrResult?.instructions ||
-                                      (darajaConfig.shortcode || profile.mpesa_till_or_paybill
-                                        ? `Customer QR encodes ${darajaConfig.shortcode_type?.toUpperCase() || 'Till'}: ${darajaConfig.shortcode || profile.mpesa_till_or_paybill}`
-                                        : 'Set your Shop Till / Paybill in M-Pesa Daraja Setup to embed it directly.')}
-                                  </p>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {(['M-Pesa QR', 'Airtel Money', 'Pesapal / Bank QR', 'T-Kash'] as const).map(
+                                  (preset) => (
+                                    <button
+                                      key={preset}
+                                      type="button"
+                                      onClick={() => {
+                                        setWalletProviderPreset(preset);
+                                        setSalePaymentProvider(preset);
+                                      }}
+                                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold ${
+                                        walletProviderPreset === preset ||
+                                        salePaymentProvider.startsWith(preset)
+                                          ? 'border-indigo-400 bg-indigo-50 text-indigo-800'
+                                          : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                                      }`}
+                                    >
+                                      {preset}
+                                    </button>
+                                  )
+                                )}
+                              </div>
+                              <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3">
+                                {posQrResult?.qr_code_base64 ? (
+                                  <img
+                                    src={
+                                      posQrResult.qr_code_base64.startsWith('data:')
+                                        ? posQrResult.qr_code_base64
+                                        : `data:image/png;base64,${posQrResult.qr_code_base64}`
+                                    }
+                                    alt="Safaricom Dynamic M-Pesa QR"
+                                    className="w-24 h-24 rounded-xl border border-slate-200 bg-white p-1"
+                                  />
+                                ) : darajaConfig.static_qr_image_url ? (
+                                  <img
+                                    src={darajaConfig.static_qr_image_url}
+                                    alt="Shop Lipa na M-Pesa QR Poster"
+                                    className="w-24 h-24 rounded-xl border border-slate-200 bg-white object-contain"
+                                  />
+                                ) : (
+                                  saleDraftTotal > 0 && (
+                                    <QrSvgGraphic
+                                      value={
+                                        posQrResult?.qr_payload ||
+                                        buildPaymentQrPayload(saleDraftTotal, salePaymentReference)
+                                      }
+                                      label="Customer CBK KE-QR Scan-to-Pay"
+                                      sizePx={88}
+                                    />
+                                  )
+                                )}
+                                <div className="flex-1 w-full grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                  <input
+                                    type="text"
+                                    value={salePaymentProvider}
+                                    onChange={(e) => setSalePaymentProvider(e.target.value)}
+                                    placeholder="Wallet / QR (M-Pesa QR, Airtel Money, Pesapal QR)"
+                                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5"
+                                  />
                                   <div className="flex items-center gap-1.5">
-                                    <button
-                                      type="button"
-                                      disabled={qrLoading}
-                                      onClick={() => handleGeneratePosQr(saleDraftTotal)}
-                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#2EAB48] text-white text-[11px] font-semibold hover:bg-[#248F3B] disabled:opacity-50"
-                                    >
-                                      <QrCode className="w-3 h-3" />
-                                      {qrLoading ? 'Generating...' : 'Live M-Pesa QR'}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => setDarajaModalOpen(true)}
-                                      className="px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-[11px] font-semibold text-slate-700"
-                                    >
-                                      M-Pesa QR Setup
-                                    </button>
+                                    <input
+                                      type="text"
+                                      readOnly={Boolean(c2bVerifiedLock)}
+                                      value={salePaymentReference}
+                                      onChange={(e) =>
+                                        setSalePaymentReference(e.target.value.toUpperCase())
+                                      }
+                                      placeholder="Wallet / QR Txn Reference (e.g. SLK82A91Q2)"
+                                      className={`flex-1 rounded-lg border px-3 py-1.5 font-mono uppercase ${
+                                        c2bVerifiedLock
+                                          ? 'border-[#BCE6C6] bg-[#ECF9F0] text-[#248F3B] font-bold'
+                                          : 'border-slate-300 bg-white'
+                                      }`}
+                                    />
+                                    {c2bVerifiedLock ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => setC2bVerifiedLock(null)}
+                                        className="px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-[11px] font-semibold text-slate-600"
+                                      >
+                                        Unlock
+                                      </button>
+                                    ) : (
+                                      /^[A-Z0-9]{10}$/.test(salePaymentReference.trim()) && (
+                                        <span className="px-2 py-1 rounded-md bg-[#ECF9F0] border border-[#BCE6C6] text-[#248F3B] text-[10px] font-bold shrink-0">
+                                          10-Char OK
+                                        </span>
+                                      )
+                                    )}
+                                  </div>
+                                  <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2">
+                                    <p className="text-[11px] text-slate-500">
+                                      {posQrResult?.instructions ||
+                                        (darajaConfig.shortcode || profile.mpesa_till_or_paybill
+                                          ? `CBK KE-QR encodes ${darajaConfig.shortcode_type?.toUpperCase() || 'Till'}: ${darajaConfig.shortcode || profile.mpesa_till_or_paybill}`
+                                          : 'Set your Shop Till / Paybill in M-Pesa Daraja Setup to embed it directly.')}
+                                    </p>
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        disabled={saleDraftTotal <= 0}
+                                        onClick={() => setQrDisplayModalOpen(true)}
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-800 text-[11px] font-bold hover:bg-indigo-100 disabled:opacity-50"
+                                      >
+                                        <Maximize2 className="w-3 h-3" />
+                                        Customer QR
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={qrLoading || !isOnline}
+                                        onClick={() => handleGeneratePosQr(saleDraftTotal)}
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#2EAB48] text-white text-[11px] font-semibold hover:bg-[#248F3B] disabled:opacity-50"
+                                      >
+                                        <QrCode className="w-3 h-3" />
+                                        {qrLoading ? 'Generating...' : 'Live M-Pesa QR'}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setDarajaModalOpen(true)}
+                                        className="px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-[11px] font-semibold text-slate-700"
+                                      >
+                                        M-Pesa QR Setup
+                                      </button>
+                                    </div>
                                   </div>
                                 </div>
                               </div>
+                              {(unclaimedC2bPool.length > 0 || (darajaConfig.env === 'sandbox' && isOnline)) && (
+                                <div className="rounded-lg bg-white border border-slate-200 p-2 space-y-1.5">
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <span className="text-[11px] font-bold text-slate-700">
+                                      Incoming C2B / QR Payments ({unclaimedC2bPool.length} Unclaimed)
+                                    </span>
+                                    <div className="flex items-center gap-1.5">
+                                      {isOnline && (
+                                        <button
+                                          type="button"
+                                          onClick={() => void fetchUnclaimedC2bPool(false)}
+                                          className="px-2 py-0.5 rounded border border-slate-300 text-[10px] font-semibold text-slate-600"
+                                        >
+                                          Refresh Pool
+                                        </button>
+                                      )}
+                                      {darajaConfig.env === 'sandbox' && isOnline && saleDraftTotal > 0 && (
+                                        <button
+                                          type="button"
+                                          disabled={c2bSimulating}
+                                          onClick={() => void handleSimulateSandboxC2b(saleDraftTotal)}
+                                          className="px-2 py-0.5 rounded border border-[#BCE6C6] bg-[#ECF9F0] text-[#248F3B] text-[10px] font-bold"
+                                        >
+                                          {c2bSimulating ? 'Simulating...' : 'Simulate C2B (Sandbox)'}
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+                                  {unclaimedC2bPool.slice(0, 4).map((tx) => (
+                                    <div
+                                      key={tx.trans_id}
+                                      className="flex items-center justify-between gap-2 text-[11px] border-t border-slate-100 pt-1"
+                                    >
+                                      <span className="truncate font-mono text-slate-700">
+                                        <strong>{formatMoney(tx.amount)}</strong> · {tx.trans_id}
+                                        {tx.payer_name || tx.msisdn ? ` · ${tx.payer_name || tx.msisdn}` : ''}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => applyC2bPaymentToCheckout(tx)}
+                                        className="px-2 py-0.5 rounded bg-[#2EAB48] text-white text-[10px] font-bold shrink-0"
+                                      >
+                                        Use
+                                      </button>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
                             </div>
                           )}
 
@@ -7769,92 +8208,166 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                             </div>
                           )}
 
-                          {salePaymentMethod === 'split' && (
-                            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
-                              <div>
-                                <label className="block font-semibold text-slate-700 mb-1">
-                                  Cash (KES)
-                                </label>
-                                <input
-                                  type="number"
-                                  min="0"
-                                  step="any"
-                                  value={splitCash}
-                                  onChange={(e) => {
-                                    const val = e.target.value;
-                                    setSplitCash(val);
-                                    const others =
-                                      Number(splitCard || 0) +
-                                      Number(splitWallet || 0) +
-                                      Number(splitBank || 0);
-                                    const rem = Math.max(
-                                      0,
-                                      Math.round((saleDraftTotal - Number(val || 0) - others) * 100) / 100
-                                    );
-                                    setSplitMpesa(String(rem));
-                                  }}
-                                  placeholder="0"
-                                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono"
-                                />
+                          {salePaymentMethod === 'split' && (() => {
+                            const sCash = Math.max(0, Number(splitCash || 0));
+                            const sMpesa = Math.max(0, Number(splitMpesa || 0));
+                            const sCard = Math.max(0, Number(splitCard || 0));
+                            const sWallet = Math.max(0, Number(splitWallet || 0));
+                            const sBank = Math.max(0, Number(splitBank || 0));
+                            const nonCashTotal = sMpesa + sCard + sWallet + sBank;
+                            const totalEntered = sCash + nonCashTotal;
+                            const splitBalanceRem = Math.round((saleDraftTotal - nonCashTotal - sCash) * 100) / 100;
+                            const splitChange =
+                              sCash > 0 && nonCashTotal <= saleDraftTotal + 0.01 && totalEntered > saleDraftTotal
+                                ? Math.round((totalEntered - saleDraftTotal) * 100) / 100
+                                : 0;
+                            return (
+                              <div className="space-y-2.5 text-xs">
+                                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                                  <div>
+                                    <label className="block font-semibold text-slate-700 mb-1">
+                                      Cash (KES)
+                                    </label>
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      step="any"
+                                      value={splitCash}
+                                      onChange={(e) => {
+                                        const val = e.target.value;
+                                        setSplitCash(val);
+                                        if (!c2bVerifiedLock) {
+                                          const others =
+                                            Number(splitCard || 0) +
+                                            Number(splitWallet || 0) +
+                                            Number(splitBank || 0);
+                                          const rem = Math.max(
+                                            0,
+                                            Math.round((saleDraftTotal - Number(val || 0) - others) * 100) / 100
+                                          );
+                                          setSplitMpesa(String(rem));
+                                        }
+                                      }}
+                                      placeholder="0"
+                                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono"
+                                    />
+                                  </div>
+                                  <div>
+                                    <div className="flex items-center justify-between mb-1">
+                                      <label className="font-semibold text-slate-700">M-Pesa (KES)</label>
+                                      {c2bVerifiedLock && (
+                                        <button
+                                          type="button"
+                                          onClick={() => setC2bVerifiedLock(null)}
+                                          className="text-[10px] font-bold text-[#248F3B] underline"
+                                        >
+                                          Unlock
+                                        </button>
+                                      )}
+                                    </div>
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      step="any"
+                                      readOnly={Boolean(c2bVerifiedLock)}
+                                      value={splitMpesa}
+                                      onChange={(e) => setSplitMpesa(e.target.value)}
+                                      placeholder={String(Math.round(saleDraftTotal))}
+                                      className={`w-full rounded-lg border px-2.5 py-1.5 font-mono ${
+                                        c2bVerifiedLock
+                                          ? 'border-[#BCE6C6] bg-[#ECF9F0] text-[#248F3B] font-bold'
+                                          : 'border-slate-300 bg-white'
+                                      }`}
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block font-semibold text-slate-700 mb-1">
+                                      Card (KES)
+                                    </label>
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      step="any"
+                                      value={splitCard}
+                                      onChange={(e) => setSplitCard(e.target.value)}
+                                      placeholder="0"
+                                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block font-semibold text-slate-700 mb-1">
+                                      Wallet/QR
+                                    </label>
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      step="any"
+                                      value={splitWallet}
+                                      onChange={(e) => setSplitWallet(e.target.value)}
+                                      placeholder="0"
+                                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block font-semibold text-slate-700 mb-1">
+                                      Bank Transfer
+                                    </label>
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      step="any"
+                                      value={splitBank}
+                                      onChange={(e) => setSplitBank(e.target.value)}
+                                      placeholder="0"
+                                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono"
+                                    />
+                                  </div>
+                                </div>
+
+                                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    {c2bVerifiedLock && (
+                                      <span className="px-2 py-0.5 rounded-md bg-[#ECF9F0] border border-[#BCE6C6] text-[#248F3B] font-bold">
+                                        Locked M-Pesa: {c2bVerifiedLock.transId} ({formatMoney(c2bVerifiedLock.amount)})
+                                      </span>
+                                    )}
+                                    {nonCashTotal > saleDraftTotal + 2 && (
+                                      <span className="text-[#D92B2B] font-bold">
+                                        Non-cash tenders exceed Cart Total
+                                      </span>
+                                    )}
+                                    {splitBalanceRem > 0.5 && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setSplitCash(
+                                            String(Math.round((sCash + splitBalanceRem) * 100) / 100)
+                                          )
+                                        }
+                                        className="px-2 py-0.5 rounded-md border border-slate-300 bg-white font-semibold text-slate-700 hover:bg-slate-50"
+                                      >
+                                        Fill Remaining {formatMoney(splitBalanceRem)} in Cash
+                                      </button>
+                                    )}
+                                    {splitChange > 0 && (
+                                      <span className="font-bold font-mono text-[#248F3B]">
+                                        Cash Change Due: {formatMoney(splitChange)}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <input
+                                    type="text"
+                                    value={salePaymentReference}
+                                    onChange={(e) =>
+                                      setSalePaymentReference(e.target.value.toUpperCase())
+                                    }
+                                    placeholder="Split M-Pesa / Card RRN Reference"
+                                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-mono uppercase min-w-[200px]"
+                                  />
+                                </div>
                               </div>
-                              <div>
-                                <label className="block font-semibold text-slate-700 mb-1">
-                                  M-Pesa (KES)
-                                </label>
-                                <input
-                                  type="number"
-                                  min="0"
-                                  step="any"
-                                  value={splitMpesa}
-                                  onChange={(e) => setSplitMpesa(e.target.value)}
-                                  placeholder={String(Math.round(saleDraftTotal))}
-                                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono"
-                                />
-                              </div>
-                              <div>
-                                <label className="block font-semibold text-slate-700 mb-1">
-                                  Card (KES)
-                                </label>
-                                <input
-                                  type="number"
-                                  min="0"
-                                  step="any"
-                                  value={splitCard}
-                                  onChange={(e) => setSplitCard(e.target.value)}
-                                  placeholder="0"
-                                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono"
-                                />
-                              </div>
-                              <div>
-                                <label className="block font-semibold text-slate-700 mb-1">
-                                  Wallet/QR
-                                </label>
-                                <input
-                                  type="number"
-                                  min="0"
-                                  step="any"
-                                  value={splitWallet}
-                                  onChange={(e) => setSplitWallet(e.target.value)}
-                                  placeholder="0"
-                                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono"
-                                />
-                              </div>
-                              <div>
-                                <label className="block font-semibold text-slate-700 mb-1">
-                                  Bank Transfer
-                                </label>
-                                <input
-                                  type="number"
-                                  min="0"
-                                  step="any"
-                                  value={splitBank}
-                                  onChange={(e) => setSplitBank(e.target.value)}
-                                  placeholder="0"
-                                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono"
-                                />
-                              </div>
-                            </div>
-                          )}
+                            );
+                          })()}
 
                           {salePaymentMethod === 'credit' && (
                             <div className="flex flex-wrap items-center gap-3 text-xs">
@@ -8984,17 +9497,35 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       </div>
                     </div>
 
-                    {/* Shift Payment Breakdown (7 Kenya Channels + KRA pmtTyCd) */}
-                    <div className="bento-glass p-5 space-y-3">
+                    {/* Shift Payment Breakdown (7 Kenya Channels + KRA pmtTyCd + Z-Report Audit) */}
+                    <div className="bento-glass p-5 space-y-4">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <h3 className="text-base font-bold text-slate-900">
-                          Shift Settlement Across All Payment Channels
-                        </h3>
-                        <span className="text-[11px] text-slate-500 font-mono">
-                          KRA pmtTyCd · 01 Cash: {formatMoney(shiftSummary.kraCash01)} · 05 M-Pesa:{' '}
-                          {formatMoney(shiftSummary.kraMobileMoney05)} · 04 Card/Bank/QR:{' '}
-                          {formatMoney(shiftSummary.kraBankCard04)}
-                        </span>
+                        <div>
+                          <h3 className="text-base font-bold text-slate-900">
+                            Shift Settlement &amp; Z-Report Reconciliation
+                          </h3>
+                          <span className="text-[11px] text-slate-500 font-mono">
+                            KRA pmtTyCd · 01 Cash: {formatMoney(shiftSummary.kraCash01)} · 05 M-Pesa/QR:{' '}
+                            {formatMoney(shiftSummary.kraMobileMoney05)} · 04 Card/Bank:{' '}
+                            {formatMoney(shiftSummary.kraBankCard04)}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            printZReportThermal(
+                              profile.shop_name || session.username,
+                              etimsConfig.tin || profile.kra_pin || undefined,
+                              shiftSummary,
+                              `${sumStart || 'All'} to ${sumEnd || 'All'}`,
+                              80
+                            )
+                          }
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          <Printer className="w-3.5 h-3.5" />
+                          Print Z-Report (80mm)
+                        </button>
                       </div>
                       <div className="maze-bento-grid">
                         <div className="rounded-xl border border-slate-200 bg-[#F5F7FA] p-3.5">
@@ -9016,7 +9547,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           </p>
                         </div>
                         <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 p-3.5">
-                          <p className="text-xs font-semibold text-indigo-800">Wallets &amp; QR (04)</p>
+                          <p className="text-xs font-semibold text-indigo-800">Wallets &amp; QR (05)</p>
                           <p className="text-lg font-bold text-indigo-900 mt-1 tabular-nums">
                             {formatMoney(shiftSummary.walletQrTotal)}
                           </p>
@@ -9042,6 +9573,80 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           </p>
                         </div>
                       </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1 text-xs">
+                        <div className="rounded-xl border border-[#BCE6C6] bg-[#ECF9F0]/80 p-3">
+                          <p className="font-semibold text-[#248F3B]">
+                            Auto-Verified Digital (STK / C2B / ECR)
+                          </p>
+                          <p className="text-base font-bold text-slate-900 mt-0.5 tabular-nums">
+                            {formatMoney(shiftSummary.autoVerifiedTotal ?? 0)}
+                          </p>
+                        </div>
+                        <div className="rounded-xl border border-slate-200 bg-white p-3">
+                          <p className="font-semibold text-slate-600">
+                            Manual Cashier Entry (Cash &amp; Slips)
+                          </p>
+                          <p className="text-base font-bold text-slate-900 mt-0.5 tabular-nums">
+                            {formatMoney(shiftSummary.manualAuditTotal ?? 0)}
+                          </p>
+                        </div>
+                        <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3">
+                          <p className="font-semibold text-[#B45309]">
+                            Offline Queued / Fallback
+                          </p>
+                          <p className="text-base font-bold text-slate-900 mt-0.5 tabular-nums">
+                            {formatMoney(shiftSummary.offlineManualTotal ?? 0)}
+                          </p>
+                        </div>
+                      </div>
+
+                      {(shiftSummary.breakdown || []).length > 0 && (
+                        <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+                          <table className="w-full text-left text-xs">
+                            <thead className="bg-slate-50 text-[11px] uppercase text-slate-500 border-b border-slate-200">
+                              <tr>
+                                <th className="px-3 py-2">Channel</th>
+                                <th className="px-3 py-2">Provider</th>
+                                <th className="px-3 py-2">Verification Mode</th>
+                                <th className="px-3 py-2">KRA Code</th>
+                                <th className="px-3 py-2 text-right">Receipts</th>
+                                <th className="px-3 py-2 text-right">Total KES</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                              {(shiftSummary.breakdown || []).map((row, idx) => (
+                                <tr key={`${row.payment_method}-${row.provider}-${row.capture_mode}-${idx}`}>
+                                  <td className="px-3 py-2 font-semibold uppercase text-slate-800">
+                                    {row.payment_method.replace('_', ' ')}
+                                  </td>
+                                  <td className="px-3 py-2 text-slate-600">{row.provider}</td>
+                                  <td className="px-3 py-2">
+                                    <span
+                                      className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                                        row.capture_mode === 'DARAJA_AUTO' ||
+                                        row.capture_mode === 'ECR_CLOUD' ||
+                                        row.capture_mode === 'ECR_LOCAL'
+                                          ? 'bg-[#ECF9F0] text-[#248F3B]'
+                                          : row.capture_mode === 'OFFLINE_MANUAL'
+                                            ? 'bg-amber-50 text-[#B45309]'
+                                            : 'bg-slate-100 text-slate-700'
+                                      }`}
+                                    >
+                                      {row.capture_mode}
+                                    </span>
+                                  </td>
+                                  <td className="px-3 py-2 font-mono text-slate-600">{row.kra_code}</td>
+                                  <td className="px-3 py-2 text-right tabular-nums">{row.tx_count}</td>
+                                  <td className="px-3 py-2 text-right font-bold tabular-nums text-slate-900">
+                                    {formatMoney(row.total_amount)}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
                     </div>
 
                     <div className="bento-glass p-5 space-y-3">
@@ -9739,6 +10344,27 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         saving={saving}
         onClose={() => setDarajaModalOpen(false)}
         onSaveConfig={handleSaveDarajaConfig}
+        onNotify={onNotify}
+      />
+
+      <CustomerQrDisplayModal
+        open={qrDisplayModalOpen}
+        shopName={profile.shop_name || session.username}
+        shortcode={darajaConfig.shortcode || profile.mpesa_till_or_paybill}
+        shortcodeType={darajaConfig.shortcode_type}
+        amount={saleDraftTotal}
+        providerLabel={salePaymentProvider || walletProviderPreset}
+        reference={salePaymentReference.trim() || undefined}
+        qrCodeBase64={posQrResult?.qr_code_base64}
+        staticQrImageUrl={darajaConfig.static_qr_image_url}
+        qrPayload={
+          posQrResult?.qr_payload ||
+          buildPaymentQrPayload(saleDraftTotal, salePaymentReference)
+        }
+        isOnline={isOnline}
+        verifiedTx={c2bVerifiedLock}
+        onClose={() => setQrDisplayModalOpen(false)}
+        onRefreshCheck={() => void fetchUnclaimedC2bPool(true)}
         onNotify={onNotify}
       />
 

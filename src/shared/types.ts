@@ -380,6 +380,13 @@ export type SalePaymentMethod =
   | 'credit'
   | 'split';
 
+export type SaleCaptureMode =
+  | 'MANUAL'
+  | 'DARAJA_AUTO'
+  | 'ECR_CLOUD'
+  | 'ECR_LOCAL'
+  | 'OFFLINE_MANUAL';
+
 export interface VendorSale {
   id: string;
   receipt_id?: string;
@@ -396,6 +403,8 @@ export interface VendorSale {
   date: string;
   note?: string;
   payment_method?: SalePaymentMethod;
+  capture_mode?: SaleCaptureMode;
+  c2b_trans_id?: string;
   cash_amount?: number;
   mpesa_amount?: number;
   card_amount?: number;
@@ -504,8 +513,23 @@ export interface MerchantDarajaConfig {
   passkey_masked?: string;
   webhook_token?: string;
   callback_url?: string;
+  c2b_confirmation_url?: string;
   static_qr_image_url?: string;
   updated?: string;
+}
+
+export interface C2bPoolTransaction {
+  trans_id: string;
+  short_code: string;
+  amount: number;
+  bill_ref?: string;
+  payer_name?: string;
+  msisdn?: string;
+  trans_time?: string;
+  status: 'UNCLAIMED' | 'CLAIMED';
+  claimed_sale_id?: string;
+  claimed_receipt_id?: string;
+  received_at: string;
 }
 
 export interface PosStkPaymentAttempt {
@@ -705,6 +729,16 @@ export interface SkuIntelligence {
   reorderCapitalNeeded: number;
 }
 
+export interface ShiftZReportChannelRow {
+  key: string;
+  payment_method: SalePaymentMethod;
+  provider: string;
+  capture_mode: SaleCaptureMode;
+  kra_code: KraPaymentTypeCode;
+  tx_count: number;
+  total_amount: number;
+}
+
 export interface ShiftPaymentSummary {
   cashTotal: number;
   mpesaTotal: number;
@@ -722,6 +756,10 @@ export interface ShiftPaymentSummary {
   kraBankCard04: number;
   kraMobileMoney05: number;
   kraMixed06: number;
+  autoVerifiedTotal?: number;
+  manualAuditTotal?: number;
+  offlineManualTotal?: number;
+  breakdown?: ShiftZReportChannelRow[];
 }
 
 export interface BusinessTaxBreakdownSummary {
