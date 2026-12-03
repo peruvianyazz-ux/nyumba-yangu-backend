@@ -66,6 +66,7 @@ import {
   getApiBaseUrl,
 } from '../lib/api.ts';
 import { getAppPlatform } from '../lib/appPlatform.ts';
+import { IS_UNIFIED_FLAVOR } from '../lib/appFlavor.ts';
 import { useExtraKenyanCatalog } from '../lib/extraCatalog.ts';
 import { compressProductPhotoHd } from '../lib/imageCompression.ts';
 import {
@@ -187,7 +188,7 @@ interface BusinessAppProps {
   ads: SponsoredAd[];
   unreadChat: boolean;
   isOnline: boolean;
-  onSwitchToHousehold: () => void;
+  onSwitchToHousehold?: () => void;
   onUpdateSessionProfile: (next: Partial<SessionInfo>) => void;
   onRefreshVendorMarket: () => Promise<void>;
   onOpenChat: (target?: { uid: string; username: string; topic?: string }) => void;
@@ -3665,15 +3666,17 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   {unreadChat && <span className="w-2 h-2 rounded-full bg-[#D92B2B] shrink-0" />}
                 </button>
 
-                <button
-                  type="button"
-                  onClick={onSwitchToHousehold}
-                  title="Switch to Maze® Household"
-                  className="hidden sm:inline-flex maze-action-pill items-center rounded-full border border-blue-200/80 bg-blue-50/75 backdrop-blur-md font-semibold text-[#1F5FCF] hover:bg-blue-100/85 hover:-translate-y-px min-h-[36px] transition-all shadow-xs"
-                >
-                  <Home className="w-3.5 h-3.5 text-[#1F5FCF] shrink-0" />
-                  <span className="hidden xl:inline">Household</span>
-                </button>
+                {IS_UNIFIED_FLAVOR && onSwitchToHousehold && (
+                  <button
+                    type="button"
+                    onClick={onSwitchToHousehold}
+                    title="Switch to Maze® Household"
+                    className="hidden sm:inline-flex maze-action-pill items-center rounded-full border border-blue-200/80 bg-blue-50/75 backdrop-blur-md font-semibold text-[#1F5FCF] hover:bg-blue-100/85 hover:-translate-y-px min-h-[36px] transition-all shadow-xs"
+                  >
+                    <Home className="w-3.5 h-3.5 text-[#1F5FCF] shrink-0" />
+                    <span className="hidden xl:inline">Household</span>
+                  </button>
+                )}
 
                 <button
                   type="button"
@@ -3727,14 +3730,16 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           </span>
           {!isCashierLocked && (
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={onSwitchToHousehold}
-                className="sm:hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-[11px] font-semibold text-slate-700"
-              >
-                <ArrowLeftRight className="w-3 h-3" />
-                Household App
-              </button>
+              {IS_UNIFIED_FLAVOR && onSwitchToHousehold && (
+                <button
+                  type="button"
+                  onClick={onSwitchToHousehold}
+                  className="sm:hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-[11px] font-semibold text-slate-700"
+                >
+                  <ArrowLeftRight className="w-3 h-3" />
+                  Household App
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setTab('more')}
@@ -8137,30 +8142,36 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
             {tab === 'summary' && !isCashierLocked && (
               <div className="space-y-5">
                 <div className="flex flex-wrap items-center justify-between gap-3 bento-glass p-4">
-                  <div className="inline-flex border border-slate-300 overflow-hidden rounded-xl">
-                    <button
-                      type="button"
-                      onClick={() => setSummaryMode('business')}
-                      className={`px-4 py-2 text-xs font-semibold min-h-[38px] ${
-                        summaryMode === 'business'
-                          ? 'bg-[#2EAB48] text-white'
-                          : 'bg-white text-slate-700 hover:bg-slate-50'
-                      }`}
-                    >
+                  {IS_UNIFIED_FLAVOR ? (
+                    <div className="inline-flex border border-slate-300 overflow-hidden rounded-xl">
+                      <button
+                        type="button"
+                        onClick={() => setSummaryMode('business')}
+                        className={`px-4 py-2 text-xs font-semibold min-h-[38px] ${
+                          summaryMode === 'business'
+                            ? 'bg-[#2EAB48] text-white'
+                            : 'bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        Business P&amp;L &amp; Shift Summary
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSummaryMode('household')}
+                        className={`px-4 py-2 text-xs font-semibold min-h-[38px] ${
+                          summaryMode === 'household'
+                            ? 'bg-[#1F5FCF] text-white'
+                            : 'bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        Household &amp; Subscriptions Summary
+                      </button>
+                    </div>
+                  ) : (
+                    <h2 className="text-sm font-bold text-slate-900">
                       Business P&amp;L &amp; Shift Summary
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setSummaryMode('household')}
-                      className={`px-4 py-2 text-xs font-semibold min-h-[38px] ${
-                        summaryMode === 'household'
-                          ? 'bg-[#1F5FCF] text-white'
-                          : 'bg-white text-slate-700 hover:bg-slate-50'
-                      }`}
-                    >
-                      Household &amp; Subscriptions Summary
-                    </button>
-                  </div>
+                    </h2>
+                  )}
 
                   {summaryMode === 'business' && (
                     <div className="flex flex-wrap items-center gap-2">
@@ -8874,23 +8885,25 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       </div>
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={onSwitchToHousehold}
-                      className="bento-glass hover:border-[#1F5FCF] p-4 flex items-center gap-3 text-left hover:shadow-md transition-all"
-                    >
-                      <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-200 text-[#1F5FCF] flex items-center justify-center shrink-0">
-                        <Home className="w-5 h-5 text-[#1F5FCF]" />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-sm font-bold text-slate-900">
-                          Switch to Household App
-                        </p>
-                        <p className="text-xs text-slate-500">
-                          Manage personal purchases, habits, plans &amp; subscriptions
-                        </p>
-                      </div>
-                    </button>
+                    {IS_UNIFIED_FLAVOR && onSwitchToHousehold && (
+                      <button
+                        type="button"
+                        onClick={onSwitchToHousehold}
+                        className="bento-glass hover:border-[#1F5FCF] p-4 flex items-center gap-3 text-left hover:shadow-md transition-all"
+                      >
+                        <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-200 text-[#1F5FCF] flex items-center justify-center shrink-0">
+                          <Home className="w-5 h-5 text-[#1F5FCF]" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold text-slate-900">
+                            Switch to Household App
+                          </p>
+                          <p className="text-xs text-slate-500">
+                            Manage personal purchases, habits, plans &amp; subscriptions
+                          </p>
+                        </div>
+                      </button>
+                    )}
                   </div>
                 </section>
 

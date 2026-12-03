@@ -20,7 +20,6 @@ import {
 } from 'lucide-react';
 import { AccountAndHelpModal } from './components/AccountAndHelpModal.tsx';
 import { AuthScreen } from './components/AuthScreen.tsx';
-import { BusinessApp } from './components/BusinessApp.tsx';
 import { CalendarView } from './components/CalendarView.tsx';
 import { DownloadsView } from './components/DownloadsView.tsx';
 import { MarketPricesView } from './components/MarketPricesView.tsx';
@@ -46,7 +45,17 @@ import { firebaseSignOut, testConnection } from './lib/firebase.ts';
 import {
   IS_BUSINESS_FLAVOR,
   IS_CONSUMER_FLAVOR,
+  IS_UNIFIED_FLAVOR,
 } from './lib/appFlavor.ts';
+
+const BusinessApp = React.lazy(() =>
+  import('./components/BusinessApp.tsx').then((m) => ({ default: m.BusinessApp }))
+);
+const BusinessAccountGate = React.lazy(() =>
+  import('./components/BusinessAccountGate.tsx').then((m) => ({
+    default: m.BusinessAccountGate,
+  }))
+);
 import {
   clearAccountCache,
   emptyAccountCache,
@@ -191,7 +200,13 @@ export default function App() {
   useEffect(() => {
     const onPopState = () => {
       setShowDownloads(isDownloadPath(window.location.pathname));
-      setPortal(isBusinessPath(window.location.pathname) ? 'vendor' : 'consumer');
+      if (IS_BUSINESS_FLAVOR) {
+        setPortal('vendor');
+      } else if (IS_CONSUMER_FLAVOR) {
+        setPortal('consumer');
+      } else {
+        setPortal(isBusinessPath(window.location.pathname) ? 'vendor' : 'consumer');
+      }
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -227,10 +242,15 @@ export default function App() {
   }, [portal, showDownloads]);
 
   const navigatePortal = useCallback((next: PortalKind) => {
-    setPortal(next);
+    const resolved: PortalKind = IS_BUSINESS_FLAVOR
+      ? 'vendor'
+      : IS_CONSUMER_FLAVOR
+        ? 'consumer'
+        : next;
+    setPortal(resolved);
     setShowDownloads(false);
-    if (typeof window !== 'undefined') {
-      const targetPath = next === 'vendor' ? '/business' : '/';
+    if (typeof window !== 'undefined' && IS_UNIFIED_FLAVOR) {
+      const targetPath = resolved === 'vendor' ? '/business' : '/';
       if (window.location.pathname !== targetPath) {
         window.history.pushState({}, '', targetPath);
       }
@@ -275,6 +295,7 @@ export default function App() {
   // Sync household data via Zero-Knowledge E2EE vault (with SHA-256 coalescing) or legacy delta fallback
   const syncNow = useCallback(
     async (silent = false) => {
+      if (IS_BUSINESS_FLAVOR) return;
       const s = sessionRef.current;
       if (!s || syncingRef.current || !navigator.onLine) return;
       syncingRef.current = true;
@@ -962,7 +983,7 @@ export default function App() {
     return (
       <AuthScreen
         portal={portal}
-        onSwitchPortal={navigatePortal}
+        onSwitchPortal={IS_UNIFIED_FLAVOR ? navigatePortal : undefined}
         onAuthenticated={handleAuthenticated}
         initialPolicies={policies}
         onOpenDownloads={openDownloads}
@@ -993,31 +1014,69 @@ export default function App() {
   return (
     <>
       {portal === 'vendor' ? (
-        <BusinessApp
-          session={session}
-          householdData={cache.local}
-          marketPrices={cache.marketPrices}
-          vendorListings={cache.vendorListings}
-          ads={cache.marketAds}
-          unreadChat={hasUnreadChat}
-          isOnline={isOnline}
-          onSwitchToHousehold={() => navigatePortal('consumer')}
-          onUpdateSessionProfile={(next) =>
-            setSession((cur) => (cur ? { ...cur, ...next } : cur))
+        <React.Suspense
+          fallback={
+            <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-[#D5F2DF] via-[#E8F7EE] to-[#E1F3E8]">
+              <div className="text-center space-y-2">
+                <img
+                  src="/business-icon.png"
+                  alt="Maze® Business"
+                  className="w-12 h-12 rounded-2xl mx-auto border border-emerald-200 object-cover bg-white"
+                  referrerPolicy="no-referrer"
+                />
+                <p className="text-sm font-semibold text-slate-700">Loading Maze® Business...</p>
+              </div>
+            </div>
           }
-          onRefreshVendorMarket={refreshVendorMarketOnly}
-          onOpenChat={(target) => {
-            if (target) {
-              handleOpenDirectChat(target.uid, target.username, target.topic);
-            } else {
-              setChatInitialTopic('');
-              setChatOpen(true);
-              refreshChat();
-            }
-          }}
-          onOpenAccount={(tab) => setAccountModal({ open: true, tab: tab || 'account' })}
-          onNotify={notify}
-        />
+        >
+          {IS_BUSINESS_FLAVOR && session.role !== 'vendor' && !session.admin ? (
+            <BusinessAccountGate
+              session={session}
+              onUpgraded={(nextRole, nextProfile) =>
+                setSession((cur) =>
+                  cur ? { ...cur, role: nextRole, vendor_profile: nextProfile, msg_visible: true } : cur
+                )
+              }
+              onSignOut={async () => {
+                const uid = session.uid;
+                await api.signOut(session.token).catch(() => null);
+                await firebaseSignOut();
+                await clearDecryptedFileCacheForUser(uid).catch(() => undefined);
+                lockAndWipeDek();
+                setConsumerLocation(null);
+                setSession(null);
+                setAccountModal({ open: false, tab: 'account' });
+              }}
+              onNotify={notify}
+            />
+          ) : (
+            <BusinessApp
+              session={session}
+              householdData={cache.local}
+              marketPrices={cache.marketPrices}
+              vendorListings={cache.vendorListings}
+              ads={cache.marketAds}
+              unreadChat={hasUnreadChat}
+              isOnline={isOnline}
+              onSwitchToHousehold={IS_UNIFIED_FLAVOR ? () => navigatePortal('consumer') : undefined}
+              onUpdateSessionProfile={(next) =>
+                setSession((cur) => (cur ? { ...cur, ...next } : cur))
+              }
+              onRefreshVendorMarket={refreshVendorMarketOnly}
+              onOpenChat={(target) => {
+                if (target) {
+                  handleOpenDirectChat(target.uid, target.username, target.topic);
+                } else {
+                  setChatInitialTopic('');
+                  setChatOpen(true);
+                  refreshChat();
+                }
+              }}
+              onOpenAccount={(tab) => setAccountModal({ open: true, tab: tab || 'account' })}
+              onNotify={notify}
+            />
+          )}
+        </React.Suspense>
       ) : (
         <div className="warm-bento-canvas min-h-screen text-[#0F172A] flex flex-col pb-[calc(5.75rem+env(safe-area-inset-bottom,0px))] lg:pb-8">
           {/* Top Bar with Translucent Glass 3-Zone Adaptive Navigation Dock */}
@@ -1093,15 +1152,17 @@ export default function App() {
                   </span>
                 )}
 
-                <button
-                  type="button"
-                  onClick={() => navigatePortal('vendor')}
-                  title="Switch to Maze® Business"
-                  className="hidden sm:inline-flex maze-action-pill items-center rounded-full border border-emerald-300/70 bg-emerald-50/75 backdrop-blur-md font-semibold text-[#248F3B] hover:bg-emerald-100/85 hover:-translate-y-px min-h-[36px] transition-all shadow-xs"
-                >
-                  <Briefcase className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
-                  <span>Business</span>
-                </button>
+                {IS_UNIFIED_FLAVOR && (
+                  <button
+                    type="button"
+                    onClick={() => navigatePortal('vendor')}
+                    title="Switch to Maze® Business"
+                    className="hidden sm:inline-flex maze-action-pill items-center rounded-full border border-emerald-300/70 bg-emerald-50/75 backdrop-blur-md font-semibold text-[#248F3B] hover:bg-emerald-100/85 hover:-translate-y-px min-h-[36px] transition-all shadow-xs"
+                  >
+                    <Briefcase className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+                    <span>Business</span>
+                  </button>
+                )}
 
                 <button
                   type="button"
@@ -1519,31 +1580,33 @@ export default function App() {
                 <section className="space-y-3">
                   <h3 className="text-sm font-bold text-slate-900">Quick Actions</h3>
                   <div className="maze-bento-grid">
-                    <button
-                      type="button"
-                      onClick={() => navigatePortal('vendor')}
-                      className="text-left bento-glass border-[#BCE6C6] hover:border-[#2EAB48] p-4 sm:p-5 flex items-center justify-between gap-3 hover:shadow-md transition-all"
-                    >
-                      <div className="flex items-center gap-3.5 min-w-0">
-                        <div className="w-11 h-11 rounded-xl bg-[#ECF9F0] border border-[#BCE6C6] flex items-center justify-center shrink-0">
-                          <img
-                            src="/business-icon.png"
-                            alt="Maze Business"
-                            className="w-7 h-7 object-contain"
-                            referrerPolicy="no-referrer"
-                          />
+                    {IS_UNIFIED_FLAVOR && (
+                      <button
+                        type="button"
+                        onClick={() => navigatePortal('vendor')}
+                        className="text-left bento-glass border-[#BCE6C6] hover:border-[#2EAB48] p-4 sm:p-5 flex items-center justify-between gap-3 hover:shadow-md transition-all"
+                      >
+                        <div className="flex items-center gap-3.5 min-w-0">
+                          <div className="w-11 h-11 rounded-xl bg-[#ECF9F0] border border-[#BCE6C6] flex items-center justify-center shrink-0">
+                            <img
+                              src="/business-icon.png"
+                              alt="Maze Business"
+                              className="w-7 h-7 object-contain"
+                              referrerPolicy="no-referrer"
+                            />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-sm font-bold text-slate-900">
+                              Switch to Maze® Business
+                            </p>
+                            <p className="text-xs text-slate-500 mt-0.5">
+                              Open Quick POS, cashier PINs, stock &amp; M-Pesa ads
+                            </p>
+                          </div>
                         </div>
-                        <div className="min-w-0">
-                          <p className="text-sm font-bold text-slate-900">
-                            Switch to Maze® Business
-                          </p>
-                          <p className="text-xs text-slate-500 mt-0.5">
-                            Open Quick POS, cashier PINs, stock &amp; M-Pesa ads
-                          </p>
-                        </div>
-                      </div>
-                      <ChevronRight className="w-4 h-4 text-[#2EAB48] shrink-0" />
-                    </button>
+                        <ChevronRight className="w-4 h-4 text-[#2EAB48] shrink-0" />
+                      </button>
+                    )}
 
                     <button
                       type="button"

@@ -13,6 +13,11 @@ import {
 } from 'lucide-react';
 import { ApiHttpError, api } from '../lib/api.ts';
 import {
+  IS_BUSINESS_FLAVOR,
+  IS_CONSUMER_FLAVOR,
+  IS_UNIFIED_FLAVOR,
+} from '../lib/appFlavor.ts';
+import {
   preloadFirebase,
   signInWithGooglePopup,
   syncFirebaseUserDoc,
@@ -100,7 +105,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [showIOSGuide, setShowIOSGuide] = useState(false);
 
   const [accountRole, setAccountRole] = useState<'consumer' | 'vendor'>(
-    isBusiness ? 'vendor' : 'consumer'
+    IS_BUSINESS_FLAVOR ? 'vendor' : IS_CONSUMER_FLAVOR ? 'consumer' : isBusiness ? 'vendor' : 'consumer'
   );
   const [businessType, setBusinessType] = useState<BusinessVerticalId | ''>('');
   const [shopName, setShopName] = useState('');
@@ -135,7 +140,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   }, []);
 
   useEffect(() => {
-    setAccountRole(isBusiness ? 'vendor' : 'consumer');
+    setAccountRole(
+      IS_BUSINESS_FLAVOR ? 'vendor' : IS_CONSUMER_FLAVOR ? 'consumer' : isBusiness ? 'vendor' : 'consumer'
+    );
   }, [isBusiness]);
 
   useEffect(() => {
@@ -347,8 +354,15 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     fbRes: FirebaseSignInResult,
     vendorProfileOverride?: VendorProfile | null
   ) => {
-    const desiredRole: 'consumer' | 'vendor' =
-      mode === 'signup' ? accountRole : isBusiness ? 'vendor' : 'consumer';
+    const desiredRole: 'consumer' | 'vendor' = IS_BUSINESS_FLAVOR
+      ? 'vendor'
+      : IS_CONSUMER_FLAVOR
+        ? 'consumer'
+        : mode === 'signup'
+          ? accountRole
+          : isBusiness
+            ? 'vendor'
+            : 'consumer';
     let vendorPayload = vendorProfileOverride || null;
     if (!vendorPayload && desiredRole === 'vendor' && businessType && county && town.trim() && exactLocation.trim()) {
       vendorPayload = {
@@ -951,35 +965,37 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
           {mode === 'signup' && (
             <form onSubmit={handleSignup} className="space-y-4">
-              {/* Account type selector */}
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setAccountRole('consumer')}
-                  className={`min-h-[42px] rounded-xl border text-xs font-semibold transition-all flex items-center justify-center gap-1.5 ${
-                    accountRole === 'consumer'
-                      ? isBusiness
-                        ? 'border-lime-300/70 bg-white/25 text-white shadow-xs'
-                        : 'border-sky-300/80 bg-sky-500/25 text-white shadow-xs'
-                      : 'border-white/20 bg-white/5 text-white/75 hover:bg-white/15'
-                  }`}
-                >
-                  <BookOpen className="w-3.5 h-3.5" />
-                  Household Member
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setAccountRole('vendor')}
-                  className={`min-h-[42px] rounded-xl border text-xs font-semibold transition-all flex items-center justify-center gap-1.5 ${
-                    accountRole === 'vendor'
-                      ? 'border-lime-300/70 bg-emerald-500/35 text-white shadow-xs'
-                      : 'border-white/20 bg-white/5 text-white/75 hover:bg-white/15'
-                  }`}
-                >
-                  <Store className="w-3.5 h-3.5" />
-                  Business Vendor
-                </button>
-              </div>
+              {/* Account type selector (only shown in unified web app) */}
+              {IS_UNIFIED_FLAVOR && (
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setAccountRole('consumer')}
+                    className={`min-h-[42px] rounded-xl border text-xs font-semibold transition-all flex items-center justify-center gap-1.5 ${
+                      accountRole === 'consumer'
+                        ? isBusiness
+                          ? 'border-lime-300/70 bg-white/25 text-white shadow-xs'
+                          : 'border-sky-300/80 bg-sky-500/25 text-white shadow-xs'
+                        : 'border-white/20 bg-white/5 text-white/75 hover:bg-white/15'
+                    }`}
+                  >
+                    <BookOpen className="w-3.5 h-3.5" />
+                    Household Member
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAccountRole('vendor')}
+                    className={`min-h-[42px] rounded-xl border text-xs font-semibold transition-all flex items-center justify-center gap-1.5 ${
+                      accountRole === 'vendor'
+                        ? 'border-lime-300/70 bg-emerald-500/35 text-white shadow-xs'
+                        : 'border-white/20 bg-white/5 text-white/75 hover:bg-white/15'
+                    }`}
+                  >
+                    <Store className="w-3.5 h-3.5" />
+                    Business Vendor
+                  </button>
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
