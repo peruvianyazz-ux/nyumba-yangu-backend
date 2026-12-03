@@ -1,9 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   AlertTriangle,
   Check,
   Copy,
+  CreditCard,
   FileWarning,
   KeyRound,
   Lock,
@@ -24,10 +25,18 @@ import {
   ETIMS_TAX_TYPE_LABELS,
   isValidKraPin,
 } from '../shared/etims.ts';
+import {
+  CARD_SCHEMES,
+  KENYA_PDQ_ACQUIRERS,
+  defaultCardTerminals,
+} from '../shared/cardEcr.ts';
 import { formatDisplayDate, formatMoney, formatQty } from '../shared/summaryCore.ts';
 import { ProductThumbnail } from './ProductThumbnail.tsx';
 import type {
   BusinessTaxRegime,
+  CardTerminalMode,
+  CardTerminalProfile,
+  CloudEcrProviderId,
   DarajaEnv,
   DarajaShortcodeType,
   EtimsIntegrationMode,
@@ -35,6 +44,7 @@ import type {
   EtimsReceiptMetadata,
   EtimsVendorConfig,
   KraTaxTypeCode,
+  MerchantCardEcrConfig,
   MerchantDarajaConfig,
   SalePaymentMethod,
   VendorRestockPurchase,
@@ -2328,6 +2338,529 @@ export const DarajaSetupWizardModal: React.FC<DarajaSetupWizardModalProps> = ({
             >
               <Check className="w-3.5 h-3.5" />
               {saving ? 'Saving...' : 'Save M-Pesa Settings'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+};
+
+export interface CardEcrSetupModalProps {
+  open: boolean;
+  config: MerchantCardEcrConfig;
+  saving: boolean;
+  onClose: () => void;
+  onSaveConfig: (payload: {
+    default_terminal_id?: string;
+    terminals?: CardTerminalProfile[];
+    cloud_provider?: CloudEcrProviderId;
+    cloud_env?: DarajaEnv;
+    cloud_endpoint_url?: string;
+    local_bridge_url?: string;
+    auto_complete_on_approval?: boolean;
+    api_key?: string;
+    api_secret?: string;
+    clear_credentials?: boolean;
+  }) => Promise<void>;
+  onNotify: (msg: string) => void;
+}
+
+export const CardEcrSetupModal: React.FC<CardEcrSetupModalProps> = ({
+  open,
+  config,
+  saving,
+  onClose,
+  onSaveConfig,
+  onNotify,
+}) => {
+  const [terminals, setTerminals] = useState<CardTerminalProfile[]>(() =>
+    config.terminals && config.terminals.length > 0 ? config.terminals : defaultCardTerminals()
+  );
+  const [defaultTerminalId, setDefaultTerminalId] = useState<string>(
+    config.default_terminal_id || config.terminals?.[0]?.id || 'term_kcb_manual'
+  );
+  const [cloudProvider, setCloudProvider] = useState<CloudEcrProviderId>(
+    config.cloud_provider || 'pesapal_sabi'
+  );
+  const [cloudEnv, setCloudEnv] = useState<DarajaEnv>(config.cloud_env || 'sandbox');
+  const [cloudEndpointUrl, setCloudEndpointUrl] = useState<string>(config.cloud_endpoint_url || '');
+  const [localBridgeUrl, setLocalBridgeUrl] = useState<string>(
+    config.local_bridge_url || 'http://127.0.0.1:9191/ecr/charge'
+  );
+  const [autoComplete, setAutoComplete] = useState<boolean>(
+    Boolean(config.auto_complete_on_approval)
+  );
+  const [apiKey, setApiKey] = useState<string>('');
+  const [apiSecret, setApiSecret] = useState<string>('');
+  const [errMsg, setErrMsg] = useState<string>('');
+
+  useEffect(() => {
+    if (!open) return;
+    setTerminals(
+      config.terminals && config.terminals.length > 0 ? config.terminals : defaultCardTerminals()
+    );
+    setDefaultTerminalId(
+      config.default_terminal_id || config.terminals?.[0]?.id || 'term_kcb_manual'
+    );
+    setCloudProvider(config.cloud_provider || 'pesapal_sabi');
+    setCloudEnv(config.cloud_env || 'sandbox');
+    setCloudEndpointUrl(config.cloud_endpoint_url || '');
+    setLocalBridgeUrl(config.local_bridge_url || 'http://127.0.0.1:9191/ecr/charge');
+    setAutoComplete(Boolean(config.auto_complete_on_approval));
+    setApiKey('');
+    setApiSecret('');
+    setErrMsg('');
+  }, [open, config]);
+
+  if (!open) return null;
+
+  const callbackUrl = config.callback_url || '';
+
+  const addTerminal = () => {
+    const idx = terminals.length + 1;
+    const id = `term_${Date.now().toString(36)}_${idx}`;
+    setTerminals((prev) => [
+      ...prev,
+      {
+        id,
+        label: `Counter ${idx} - PDQ`,
+        mode: 'manual',
+        acquirer_bank: 'KCB PDQ',
+        default_scheme: 'Visa',
+        active: true,
+      },
+    ]);
+  };
+
+  const updateTerminal = (id: string, patch: Partial<CardTerminalProfile>) => {
+    setTerminals((prev) => prev.map((t) => (t.id === id ? { ...t, ...patch } : t)));
+  };
+
+  const removeTerminal = (id: string) => {
+    if (terminals.length <= 1) return;
+    setTerminals((prev) => {
+      const next = prev.filter((t) => t.id !== id);
+      if (defaultTerminalId === id && next[0]) {
+        setDefaultTerminalId(next[0].id);
+      }
+      return next;
+    });
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrMsg('');
+    const cleanedTerminals = terminals
+      .map((t) => ({
+        ...t,
+        label: t.label.trim() || t.acquirer_bank || 'PDQ Terminal',
+        acquirer_bank: t.acquirer_bank.trim() || 'KCB PDQ',
+      }))
+      .filter((t) => Boolean(t.label));
+    if (cleanedTerminals.length === 0) {
+      setErrMsg('Add at least one PDQ terminal profile for this shop.');
+      return;
+    }
+    try {
+      await onSaveConfig({
+        default_terminal_id: defaultTerminalId || cleanedTerminals[0].id,
+        terminals: cleanedTerminals,
+        cloud_provider: cloudProvider,
+        cloud_env: cloudEnv,
+        cloud_endpoint_url: cloudEndpointUrl.trim(),
+        local_bridge_url: localBridgeUrl.trim(),
+        auto_complete_on_approval: autoComplete,
+        ...(apiKey.trim() ? { api_key: apiKey.trim() } : {}),
+        ...(apiSecret.trim() ? { api_secret: apiSecret.trim() } : {}),
+      });
+      setApiKey('');
+      setApiSecret('');
+      onNotify('Card & PDQ terminal settings saved');
+      onClose();
+    } catch (err) {
+      setErrMsg(err instanceof Error ? err.message : 'Unable to save Card & PDQ settings');
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+      <div className="bg-white rounded-2xl border border-slate-200 max-w-2xl w-full shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
+        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-2">
+          <div>
+            <h3 className="font-bold text-slate-900 text-base flex items-center gap-2">
+              <CreditCard className="w-4 h-4 text-[#0284C7]" />
+              Shop Card &amp; PDQ Terminal Setup (Modes A / B / C)
+            </h3>
+            <p className="text-[11px] text-slate-500">
+              Bank PDQ settlements go directly to your merchant account. All modes reconcile to KRA eTIMS Code 04 (Card).
+            </p>
+          </div>
+          <button type="button" onClick={onClose} className="p-1.5 rounded-lg hover:bg-slate-100">
+            <X className="w-4 h-4 text-slate-500" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSave} className="p-5 space-y-4 overflow-y-auto text-xs">
+          {errMsg && (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-[#D92B2B]">
+              {errMsg}
+            </div>
+          )}
+
+          {/* Section 1: Accepted Shop PDQ Terminals */}
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="font-bold text-slate-900">
+                  Step 1 — Accepted Counter PDQ Terminals (Mode A, B, or C)
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  Configure the KCB, Equity, Absa, NCBA, Co-op, Pesapal Sabi, or DPO PDQ terminals at your counters.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={addTerminal}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-sky-200 bg-white text-sky-700 font-semibold hover:bg-sky-50"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Add PDQ
+              </button>
+            </div>
+
+            <div className="space-y-2.5">
+              {terminals.map((term) => {
+                const isDefault = defaultTerminalId === term.id;
+                return (
+                  <div
+                    key={term.id}
+                    className={`rounded-xl border p-3 bg-white space-y-2 ${
+                      isDefault ? 'border-sky-300 ring-1 ring-sky-200' : 'border-slate-200'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-3">
+                        <label className="inline-flex items-center gap-1.5 font-semibold text-slate-700 cursor-pointer">
+                          <input
+                            type="radio"
+                            name="defaultCardTerminal"
+                            checked={isDefault}
+                            onChange={() => setDefaultTerminalId(term.id)}
+                          />
+                          Default
+                        </label>
+                        <label className="inline-flex items-center gap-1.5 text-slate-600 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={term.active !== false}
+                            onChange={(e) => updateTerminal(term.id, { active: e.target.checked })}
+                          />
+                          Active
+                        </label>
+                      </div>
+                      {terminals.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => removeTerminal(term.id)}
+                          className="inline-flex items-center gap-1 text-[11px] text-[#D92B2B] hover:underline"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          Remove
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                      <div>
+                        <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                          Counter Label
+                        </label>
+                        <input
+                          type="text"
+                          value={term.label}
+                          onChange={(e) => updateTerminal(term.id, { label: e.target.value })}
+                          placeholder="Counter 1 - Equity PDQ"
+                          className="w-full rounded-lg border border-slate-300 px-2 py-1.5"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                          Integration Mode
+                        </label>
+                        <select
+                          value={term.mode}
+                          onChange={(e) =>
+                            updateTerminal(term.id, { mode: e.target.value as CardTerminalMode })
+                          }
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 font-semibold"
+                        >
+                          <option value="manual">Mode A — Standalone PDQ</option>
+                          <option value="ecr_cloud">Mode B — Cloud-Push ECR</option>
+                          <option value="ecr_local">Mode C — Local LAN / USB</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                          Acquirer / Bank
+                        </label>
+                        <select
+                          value={term.acquirer_bank}
+                          onChange={(e) =>
+                            updateTerminal(term.id, { acquirer_bank: e.target.value })
+                          }
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5"
+                        >
+                          {KENYA_PDQ_ACQUIRERS.map((bank) => (
+                            <option key={bank} value={bank}>
+                              {bank}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                          Default Scheme
+                        </label>
+                        <select
+                          value={term.default_scheme || 'Visa'}
+                          onChange={(e) =>
+                            updateTerminal(term.id, { default_scheme: e.target.value })
+                          }
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5"
+                        >
+                          {CARD_SCHEMES.map((scheme) => (
+                            <option key={scheme} value={scheme}>
+                              {scheme}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                          Terminal ID / Serial (Optional)
+                        </label>
+                        <input
+                          type="text"
+                          value={term.terminal_serial || ''}
+                          onChange={(e) =>
+                            updateTerminal(term.id, { terminal_serial: e.target.value })
+                          }
+                          placeholder="e.g. TID-882104 / Sabi SN"
+                          className="w-full rounded-lg border border-slate-300 px-2 py-1.5 font-mono"
+                        />
+                      </div>
+                      {term.mode === 'ecr_local' && (
+                        <div>
+                          <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                            Override Local Bridge URL (Optional)
+                          </label>
+                          <input
+                            type="text"
+                            value={term.local_bridge_url || ''}
+                            onChange={(e) =>
+                              updateTerminal(term.id, { local_bridge_url: e.target.value })
+                            }
+                            placeholder="http://127.0.0.1:9191/ecr/charge"
+                            className="w-full rounded-lg border border-slate-300 px-2 py-1.5 font-mono"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Section 2: Mode B Cloud-Push ECR (Encrypted Tenant Vault) */}
+          <div className="rounded-xl border border-sky-200 bg-sky-50/50 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="font-bold text-slate-900 flex items-center gap-1.5">
+                  <Lock className="w-3.5 h-3.5 text-sky-700" />
+                  Step 2 — Mode B Cloud-Push ECR Vault (Optional)
+                </p>
+                <p className="text-[11px] text-slate-600">
+                  Push the KES cart amount straight from Maze POS to a smart terminal (e.g. Pesapal Sabi / DPO). API keys are encrypted at rest with XChaCha20-Poly1305.
+                </p>
+              </div>
+              <label className="inline-flex items-center gap-2 font-semibold text-slate-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={autoComplete}
+                  onChange={(e) => setAutoComplete(e.target.checked)}
+                />
+                Auto-complete sale on ECR approval
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Cloud ECR Provider</label>
+                <select
+                  value={cloudProvider}
+                  onChange={(e) => setCloudProvider(e.target.value as CloudEcrProviderId)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-semibold"
+                >
+                  <option value="pesapal_sabi">Pesapal Sabi / API 3.0</option>
+                  <option value="dpo_pay">DPO Pay / Custom Gateway</option>
+                  <option value="cellulant">Cellulant Tingg</option>
+                  <option value="custom_cloud_ecr">Custom HTTPS Cloud ECR Middleware</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Cloud ECR Environment</label>
+                <select
+                  value={cloudEnv}
+                  onChange={(e) => setCloudEnv(e.target.value as DarajaEnv)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-semibold"
+                >
+                  <option value="sandbox">Sandbox (Includes Test Simulator Tap)</option>
+                  <option value="production">Production (Live Smart PDQ)</option>
+                </select>
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Custom HTTPS Cloud ECR Endpoint URL{' '}
+                  <span className="font-normal text-slate-500">
+                    (Optional — required for DPO / Cellulant / Bank Middleware; Pesapal Sabi works with API keys alone)
+                  </span>
+                </label>
+                <input
+                  type="url"
+                  value={cloudEndpointUrl}
+                  onChange={(e) => setCloudEndpointUrl(e.target.value)}
+                  placeholder="https://ecr.yourgateway.co.ke/api/v1/terminal/charge"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-mono"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  API / Consumer Key{' '}
+                  {config.has_api_key && (
+                    <span className="text-[#248F3B] font-mono">
+                      (Saved {config.api_key_masked || '••••'})
+                    </span>
+                  )}
+                </label>
+                <input
+                  type="password"
+                  autoComplete="off"
+                  value={apiKey}
+                  onChange={(e) => setApiKey(e.target.value)}
+                  placeholder={config.has_api_key ? 'Leave blank to keep saved Key' : 'Paste API / Consumer Key'}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-mono"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  API / Consumer Secret{' '}
+                  {config.has_api_secret && <span className="text-[#248F3B] font-mono">(Saved)</span>}
+                </label>
+                <input
+                  type="password"
+                  autoComplete="off"
+                  value={apiSecret}
+                  onChange={(e) => setApiSecret(e.target.value)}
+                  placeholder={config.has_api_secret ? 'Leave blank to keep saved Secret' : 'Paste API / Consumer Secret'}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-mono"
+                />
+              </div>
+            </div>
+
+            {callbackUrl && (
+              <div className="rounded-lg bg-white border border-slate-200 p-2.5 space-y-1">
+                <p className="text-[11px] font-bold text-slate-700">
+                  Shop&apos;s Unique Card ECR Webhook Callback URL
+                </p>
+                <div className="flex items-center gap-2">
+                  <code className="flex-1 text-[10px] bg-slate-100 px-2 py-1 rounded break-all select-all">
+                    {callbackUrl}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(callbackUrl);
+                      onNotify('Shop Card ECR webhook URL copied');
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 text-[11px] font-semibold shrink-0"
+                  >
+                    <Copy className="w-3 h-3" />
+                    Copy
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {(config.has_api_key || config.has_api_secret) && (
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={async () => {
+                    await onSaveConfig({
+                      clear_credentials: true,
+                      default_terminal_id: defaultTerminalId,
+                      terminals,
+                      cloud_provider: cloudProvider,
+                      cloud_env: cloudEnv,
+                    });
+                    onNotify('Encrypted Cloud ECR keys cleared');
+                  }}
+                  className="px-3 py-1.5 rounded-lg border border-red-200 bg-white text-[#D92B2B] text-[11px] font-semibold hover:bg-red-50"
+                >
+                  Clear Encrypted Cloud ECR Keys
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Section 3: Mode C Local Hardware Bridge (LAN / USB Serial) */}
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-2">
+            <p className="font-bold text-slate-900">
+              Step 3 — Mode C Local USB / LAN PDQ Bridge (Supermarket Tills)
+            </p>
+            <p className="text-[11px] text-slate-600">
+              For wired PAX/Ingenico/Verifone bank terminals running a local ECR daemon on the counter PC or Electron POS, enter the localhost bridge URL (strictly restricted to <code className="bg-slate-200 px-1 rounded">127.0.0.1</code> / <code className="bg-slate-200 px-1 rounded">localhost</code>).
+            </p>
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">Local Hardware Bridge URL</label>
+              <input
+                type="text"
+                value={localBridgeUrl}
+                onChange={(e) => setLocalBridgeUrl(e.target.value)}
+                placeholder="http://127.0.0.1:9191/ecr/charge"
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-mono"
+              />
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-semibold"
+            >
+              <Check className="w-3.5 h-3.5" />
+              {saving ? 'Saving...' : 'Save Card & PDQ Settings'}
             </button>
           </div>
         </form>

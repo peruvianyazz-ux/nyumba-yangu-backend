@@ -1323,6 +1323,51 @@ app.post(
 );
 
 app.get(
+  '/api/business/card/config',
+  wrap(async (req, res) => {
+    const { store, user } = await requireSession(req);
+    res.json({ config: await store.getMerchantCardEcrConfig(user, resolveRequestBaseUrl(req)) });
+  })
+);
+
+app.post(
+  '/api/business/card/config',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json({
+      ok: true,
+      config: await store.saveMerchantCardEcrConfig(user, body, resolveRequestBaseUrl(req)),
+    });
+  })
+);
+
+app.post(
+  '/api/business/card/ecr-push',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json(await store.initiateShopCardEcrCharge(user, body, resolveRequestBaseUrl(req)));
+  })
+);
+
+app.get(
+  '/api/business/card/ecr-status/:attemptId',
+  wrap(async (req, res) => {
+    const { store, user } = await requireSession(req);
+    res.json(await store.getShopCardEcrStatus(user, String(req.params.attemptId || '')));
+  })
+);
+
+// Per-merchant isolated Cloud Card ECR webhook callback (token maps strictly to 1 business UID)
+app.post(
+  '/api/card/ecr-callback/:token',
+  wrap(async (req, res) => {
+    const store = getStore();
+    const body = (req.body || {}) as Record<string, unknown>;
+    res.json(await store.handleTenantCardEcrCallback(String(req.params.token || ''), body));
+  })
+);
+
+app.get(
   '/api/business/pos/status',
   wrap(async (req, res) => {
     const { store, user } = await requireSession(req);

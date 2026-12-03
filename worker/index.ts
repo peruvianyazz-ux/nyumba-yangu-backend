@@ -78,12 +78,25 @@ import {
   sanitizeShortcodeType,
 } from '../src/shared/darajaCrypto.ts';
 import {
+  decryptCardSecrets,
+  defaultCardTerminals,
+  encryptCardSecrets,
+  initiateCloudEcrCharge,
+  normalizeUnifiedCardResult,
+  sanitizeCloudEcrProvider,
+  sanitizePublicCardEcrConfig,
+  sanitizeTerminalList,
+  validateCloudEcrEndpointUrl,
+  validateLocalBridgeUrl,
+} from '../src/shared/cardEcr.ts';
+import {
   ANNOUNCEMENTS_THREAD_ID,
   type ActiveSessionInfo,
   type AdminAccountSummary,
   type AdminOverviewResponse,
   type ChatMessage,
   type ChatThreadSummary,
+  type DarajaEnv,
   type EtimsQueueItem,
   type EtimsReceiptMetadata,
   type EtimsVendorConfig,
@@ -91,6 +104,7 @@ import {
   type KraTaxTypeCode,
   type LocalEvent,
   type MarketPriceEntry,
+  type MerchantCardEcrConfig,
   type MerchantDarajaConfig,
   type MpesaPaymentRecord,
   type Policies,
@@ -103,6 +117,7 @@ import {
   type SponsoredAdStatus,
   type SyncChange,
   type TransportDispatchRecord,
+  type UnifiedCardPaymentResult,
   type VendorExpenseMode,
   type VendorListing,
   type VendorProfile,
@@ -164,6 +179,7 @@ export interface Env {
   FIREBASE_API_KEY?: string;
   FIREBASE_AUTH_DOMAIN?: string;
   FIREBASE_PROJECT_ID?: string;
+  CARD_ECR_KEK_SECRET?: string;
   DARAJA_KEK_SECRET?: string;
   ETIMS_KEK_SECRET?: string;
   KRA_ETIMS_ENV?: string;
@@ -267,6 +283,9 @@ interface VendorStateDoc {
   daraja_config?: MerchantDarajaConfig | null;
   daraja_secrets_enc?: string | null;
   pos_stk_attempts?: PosStkPaymentAttempt[];
+  card_ecr_config?: MerchantCardEcrConfig | null;
+  card_secrets_enc?: string | null;
+  pos_card_attempts?: UnifiedCardPaymentResult[];
 }
 
 interface MarketPriceRow {
@@ -1376,6 +1395,9 @@ async function loadVendorState(db: D1Database, uid: string): Promise<VendorState
       daraja_config: null,
       daraja_secrets_enc: null,
       pos_stk_attempts: [],
+      card_ecr_config: null,
+      card_secrets_enc: null,
+      pos_card_attempts: [],
     };
   }
   try {
@@ -1400,6 +1422,9 @@ async function loadVendorState(db: D1Database, uid: string): Promise<VendorState
       daraja_config: doc.daraja_config || null,
       daraja_secrets_enc: doc.daraja_secrets_enc || null,
       pos_stk_attempts: Array.isArray(doc.pos_stk_attempts) ? doc.pos_stk_attempts : [],
+      card_ecr_config: doc.card_ecr_config || null,
+      card_secrets_enc: doc.card_secrets_enc || null,
+      pos_card_attempts: Array.isArray(doc.pos_card_attempts) ? doc.pos_card_attempts : [],
     };
   } catch {
     return {
@@ -1418,6 +1443,9 @@ async function loadVendorState(db: D1Database, uid: string): Promise<VendorState
       daraja_config: null,
       daraja_secrets_enc: null,
       pos_stk_attempts: [],
+      card_ecr_config: null,
+      card_secrets_enc: null,
+      pos_card_attempts: [],
     };
   }
 }
@@ -1432,6 +1460,7 @@ async function saveVendorState(db: D1Database, uid: string, doc: VendorStateDoc)
     pos_events: doc.pos_events.slice(0, MAX_POS_EVENTS),
     etims_queue: (doc.etims_queue || []).slice(0, 400),
     pos_stk_attempts: (doc.pos_stk_attempts || []).slice(0, 100),
+    pos_card_attempts: (doc.pos_card_attempts || []).slice(0, 100),
   };
   await db
     .prepare('INSERT OR REPLACE INTO vendor_states (uid, payload, updated) VALUES (?, ?, ?)')
@@ -1884,6 +1913,22 @@ async function resolveWorkerDarajaKekSecret(env: Env): Promise<string> {
   const configured = String(env.DARAJA_KEK_SECRET || env.ETIMS_KEK_SECRET || '').trim();
   if (configured) return configured;
   const kvKey = 'sys:daraja_kek';
+  const existing = await kvGet(env.DB, kvKey);
+  if (existing) return existing;
+  const generated = randomHex(32);
+  await env.DB
+    .prepare('INSERT OR IGNORE INTO kv_store (k, v, expires_at) VALUES (?, ?, NULL)')
+    .bind(kvKey, generated)
+    .run();
+  return (await kvGet(env.DB, kvKey)) || generated;
+}
+
+async function resolveWorkerCardKekSecret(env: Env): Promise<string> {
+  const configured = String(
+    env.CARD_ECR_KEK_SECRET || env.DARAJA_KEK_SECRET || env.ETIMS_KEK_SECRET || ''
+  ).trim();
+  if (configured) return configured;
+  const kvKey = 'sys:card_ecr_kek';
   const existing = await kvGet(env.DB, kvKey);
   if (existing) return existing;
   const generated = randomHex(32);
@@ -4294,6 +4339,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           state.etims_cmc_masked || undefined
         );
         const profile = parseVendorProfile(user.vendor_profile);
+        const baseUrl = resolveWorkerBaseUrl(request);
         const darajaKek = await resolveWorkerDarajaKekSecret(env);
         const darajaSecrets = decryptDarajaSecrets(state.daraja_secrets_enc, darajaKek);
         const daraja_config = sanitizePublicDarajaConfig(
@@ -4302,7 +4348,14 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               ? { shortcode: profile.mpesa_till_or_paybill, shortcode_type: 'till' }
               : null),
           darajaSecrets,
-          resolveWorkerBaseUrl(request)
+          baseUrl
+        );
+        const cardKek = await resolveWorkerCardKekSecret(env);
+        const cardSecrets = decryptCardSecrets(state.card_secrets_enc, cardKek);
+        const card_ecr_config = sanitizePublicCardEcrConfig(
+          state.card_ecr_config || { terminals: defaultCardTerminals() },
+          cardSecrets,
+          baseUrl
         );
         return json({
           profile,
@@ -4318,6 +4371,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           etims_queue: state.etims_queue || [],
           daraja_config,
           pos_stk_attempts: (state.pos_stk_attempts || []).slice(0, 30),
+          card_ecr_config,
+          pos_card_attempts: (state.pos_card_attempts || []).slice(0, 30),
         });
       }
 
@@ -5803,6 +5858,261 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         }
 
         return json({ ResultCode: 0, ResultDesc: 'Accepted' });
+      }
+
+      // ---------- Multi-Tenant Kenyan Card & PDQ ECR Routes ----------
+      if (pathname === '/api/business/card/config' && request.method === 'GET') {
+        const { user } = await requireSession(request, env);
+        if (user.role !== 'vendor' && !user.admin) {
+          return json({ error: 'Vendor account required' }, 403);
+        }
+        const state = await loadVendorState(env.DB, user.uid);
+        const cardKek = await resolveWorkerCardKekSecret(env);
+        const secrets = decryptCardSecrets(state.card_secrets_enc, cardKek);
+        const config = sanitizePublicCardEcrConfig(
+          state.card_ecr_config || { terminals: defaultCardTerminals() },
+          secrets,
+          resolveWorkerBaseUrl(request)
+        );
+        return json({ config });
+      }
+
+      if (pathname === '/api/business/card/config' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        if (user.role !== 'vendor' && !user.admin) {
+          return json({ error: 'Vendor account required' }, 403);
+        }
+        const cloudProvider = sanitizeCloudEcrProvider(body.cloud_provider);
+        const cloudEnv: DarajaEnv = body.cloud_env === 'production' ? 'production' : 'sandbox';
+        const terminals =
+          body.terminals !== undefined ? sanitizeTerminalList(body.terminals) : undefined;
+        let cloudEndpointUrl: string | undefined;
+        if (body.cloud_endpoint_url !== undefined) {
+          try {
+            cloudEndpointUrl = validateCloudEcrEndpointUrl(body.cloud_endpoint_url);
+          } catch (err) {
+            return json(
+              { error: err instanceof Error ? err.message : 'Invalid Cloud ECR URL' },
+              400
+            );
+          }
+        }
+        let localBridgeUrl: string | undefined;
+        if (body.local_bridge_url !== undefined) {
+          try {
+            localBridgeUrl = validateLocalBridgeUrl(body.local_bridge_url);
+          } catch (err) {
+            return json(
+              { error: err instanceof Error ? err.message : 'Invalid Local Bridge URL' },
+              400
+            );
+          }
+        }
+
+        const clearCreds = body.clear_credentials === true;
+        const stamp = nowUtcIso();
+        const baseUrl = resolveWorkerBaseUrl(request);
+        const cardKek = await resolveWorkerCardKekSecret(env);
+        const state = await loadVendorState(env.DB, user.uid);
+        const existingSecrets = clearCreds
+          ? null
+          : decryptCardSecrets(state.card_secrets_enc, cardKek);
+        const nextApiKey = clearCreds
+          ? ''
+          : typeof body.api_key === 'string' && body.api_key.trim()
+            ? body.api_key.trim()
+            : existingSecrets?.api_key || '';
+        const nextApiSecret = clearCreds
+          ? ''
+          : typeof body.api_secret === 'string' && body.api_secret.trim()
+            ? body.api_secret.trim()
+            : existingSecrets?.api_secret || '';
+        const mergedSecrets = { api_key: nextApiKey, api_secret: nextApiSecret };
+        const enc = encryptCardSecrets(mergedSecrets, cardKek);
+        const webhookToken = state.card_ecr_config?.webhook_token || randomHex(16);
+
+        const publicCfg = sanitizePublicCardEcrConfig(
+          {
+            default_terminal_id:
+              typeof body.default_terminal_id === 'string'
+                ? body.default_terminal_id
+                : state.card_ecr_config?.default_terminal_id,
+            terminals:
+              terminals !== undefined
+                ? terminals
+                : state.card_ecr_config?.terminals || defaultCardTerminals(),
+            cloud_provider: cloudProvider,
+            cloud_env: cloudEnv,
+            cloud_endpoint_url:
+              cloudEndpointUrl !== undefined
+                ? cloudEndpointUrl
+                : state.card_ecr_config?.cloud_endpoint_url,
+            local_bridge_url:
+              localBridgeUrl !== undefined
+                ? localBridgeUrl
+                : state.card_ecr_config?.local_bridge_url,
+            auto_complete_on_approval:
+              body.auto_complete_on_approval !== undefined
+                ? Boolean(body.auto_complete_on_approval)
+                : Boolean(state.card_ecr_config?.auto_complete_on_approval),
+            webhook_token: webhookToken,
+            updated: stamp,
+          },
+          mergedSecrets,
+          baseUrl
+        );
+
+        state.card_ecr_config = publicCfg;
+        state.card_secrets_enc = enc || null;
+        await saveVendorState(env.DB, user.uid, state);
+        if (webhookToken) {
+          await kvSet(env.DB, `card_ecr_wh:${webhookToken}`, user.uid, 86_400 * 365 * 5);
+        }
+
+        return json({ ok: true, config: publicCfg });
+      }
+
+      if (pathname === '/api/business/card/ecr-push' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        if (user.role !== 'vendor' && !user.admin) {
+          return json({ error: 'Vendor account required' }, 403);
+        }
+        const amount = Math.round(Number(body.amount || 0) * 100) / 100;
+        if (!Number.isFinite(amount) || amount < 1 || amount > 5_000_000) {
+          return json({ error: 'Enter a valid card amount (KES 1 to 5,000,000)' }, 400);
+        }
+
+        const baseUrl = resolveWorkerBaseUrl(request);
+        const cardKek = await resolveWorkerCardKekSecret(env);
+        const state = await loadVendorState(env.DB, user.uid);
+        const secrets = decryptCardSecrets(state.card_secrets_enc, cardKek);
+        const cfg = sanitizePublicCardEcrConfig(
+          state.card_ecr_config || { terminals: defaultCardTerminals() },
+          secrets,
+          baseUrl
+        );
+
+        const terminalId = String(body.terminal_id || cfg.default_terminal_id || '').trim();
+        const terminal =
+          cfg.terminals.find((t) => t.id === terminalId) ||
+          cfg.terminals.find((t) => t.mode === 'ecr_cloud') ||
+          cfg.terminals[0];
+
+        let webhookToken = cfg.webhook_token || '';
+        if (!webhookToken) {
+          webhookToken = randomHex(16);
+          if (!state.card_ecr_config) state.card_ecr_config = cfg;
+          state.card_ecr_config.webhook_token = webhookToken;
+          await saveVendorState(env.DB, user.uid, state);
+        }
+        await kvSet(env.DB, `card_ecr_wh:${webhookToken}`, user.uid, 86_400 * 365 * 5);
+
+        const callbackUrl =
+          cfg.callback_url && /^https?:\/\//i.test(cfg.callback_url)
+            ? cfg.callback_url
+            : baseUrl
+              ? `${baseUrl.replace(/\/+$/, '')}/api/card/ecr-callback/${webhookToken}`
+              : '';
+
+        const attemptId = `ecr_${Date.now().toString(36)}_${randomHex(5)}`;
+        const reference =
+          String(body.reference || `CARD-${Date.now().toString().slice(-4)}`)
+            .replace(/[^A-Za-z0-9._-]/g, '')
+            .slice(0, 24) || 'CARDPOS';
+
+        let result: UnifiedCardPaymentResult;
+        try {
+          result = await initiateCloudEcrCharge({
+            attemptId,
+            provider: terminal?.cloud_provider || cfg.cloud_provider,
+            env: cfg.cloud_env,
+            endpointUrl: cfg.cloud_endpoint_url,
+            apiKey: secrets?.api_key,
+            apiSecret: secrets?.api_secret,
+            amount,
+            reference,
+            callbackUrl,
+            terminal,
+            sandboxSimulate: body.sandbox_simulate === true,
+          });
+        } catch (err) {
+          return json(
+            {
+              error:
+                err instanceof Error ? err.message : 'Unable to push amount to Cloud ECR PDQ terminal',
+              code: 'shop_card_ecr_failed',
+            },
+            400
+          );
+        }
+
+        const storedAttempt: UnifiedCardPaymentResult = {
+          ...result,
+          owner_uid: user.uid,
+        };
+        state.pos_card_attempts = [storedAttempt, ...(state.pos_card_attempts || [])].slice(0, 100);
+        await saveVendorState(env.DB, user.uid, state);
+
+        return json({ ok: true, result: storedAttempt });
+      }
+
+      if (pathname.startsWith('/api/business/card/ecr-status/') && request.method === 'GET') {
+        const { user } = await requireSession(request, env);
+        if (user.role !== 'vendor' && !user.admin) {
+          return json({ error: 'Vendor account required' }, 403);
+        }
+        const cleanId = decodeURIComponent(
+          pathname.slice('/api/business/card/ecr-status/'.length)
+        ).trim();
+        if (!cleanId) return json({ error: 'Missing ECR attempt ID' }, 400);
+
+        const state = await loadVendorState(env.DB, user.uid);
+        const attempt = (state.pos_card_attempts || []).find((a) => a.attempt_id === cleanId);
+        if (!attempt) {
+          return json({ error: 'Card ECR attempt not found for this shop' }, 404);
+        }
+        return json({ ok: true, result: attempt });
+      }
+
+      if (pathname.startsWith('/api/card/ecr-callback/') && request.method === 'POST') {
+        const cleanToken = decodeURIComponent(
+          pathname.slice('/api/card/ecr-callback/'.length)
+        ).trim();
+        if (!cleanToken) return json({ ok: true });
+        const merchantUid = await kvGet(env.DB, `card_ecr_wh:${cleanToken}`);
+        if (!merchantUid) return json({ ok: true });
+
+        const attemptId = String(
+          body.attempt_id || body.OrderTrackingId || body.order_tracking_id || ''
+        ).trim();
+        if (!attemptId) return json({ ok: true });
+
+        const state = await loadVendorState(env.DB, merchantUid);
+        const target = (state.pos_card_attempts || []).find(
+          (a) => a.attempt_id === attemptId && a.owner_uid === merchantUid
+        );
+        if (target) {
+          const normalized = normalizeUnifiedCardResult(body, {
+            attemptId: target.attempt_id,
+            mode: target.mode,
+            amount: target.amount,
+            acquirerBank: target.acquirerBank,
+            cardScheme: target.cardScheme,
+            terminalId: target.terminalId,
+            terminalLabel: target.terminalLabel,
+          });
+          target.status = normalized.status;
+          if (normalized.rrn) target.rrn = normalized.rrn;
+          if (normalized.authCode) target.authCode = normalized.authCode;
+          if (normalized.cardScheme) target.cardScheme = normalized.cardScheme;
+          if (normalized.maskedPan) target.maskedPan = normalized.maskedPan;
+          if (normalized.last4) target.last4 = normalized.last4;
+          if (normalized.acquirerBank) target.acquirerBank = normalized.acquirerBank;
+          if (normalized.statusMessage) target.statusMessage = normalized.statusMessage;
+          target.updated = nowUtcIso();
+          await saveVendorState(env.DB, merchantUid, state);
+        }
+        return json({ ok: true });
       }
 
       if (pathname === '/api/business/pos/status' && request.method === 'GET') {

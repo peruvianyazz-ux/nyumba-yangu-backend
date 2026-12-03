@@ -5,9 +5,11 @@ import type {
   AdminOverviewResponse,
   BusinessDemandAnalytics,
   BusinessTaxRegime,
+  CardTerminalProfile,
   CatalogSearchResponse,
   ChatMessage,
   ChatThreadSummary,
+  CloudEcrProviderId,
   DarajaEnv,
   DarajaShortcodeType,
   EncryptedFileMeta,
@@ -20,6 +22,7 @@ import type {
   KraTaxTypeCode,
   LocalEvent,
   MarketPriceEntry,
+  MerchantCardEcrConfig,
   MerchantDarajaConfig,
   MerchantQrResult,
   MpesaPaymentRecord,
@@ -35,6 +38,7 @@ import type {
   SyncConflict,
   TransportDispatchRecord,
   TransportRoute,
+  UnifiedCardPaymentResult,
   VendorExpenseMode,
   VendorListing,
   VendorProfile,
@@ -972,6 +976,8 @@ export const api = {
       etims_queue?: EtimsQueueItem[];
       daraja_config?: MerchantDarajaConfig;
       pos_stk_attempts?: PosStkPaymentAttempt[];
+      card_ecr_config?: MerchantCardEcrConfig;
+      pos_card_attempts?: UnifiedCardPaymentResult[];
       demand_analytics?: BusinessDemandAnalytics;
     }>('GET', '/api/business/state', undefined, token),
 
@@ -1373,6 +1379,60 @@ export const api = {
       'POST',
       '/api/business/mpesa/qr',
       payload,
+      token
+    ),
+
+  getMerchantCardEcrConfig: (token: string | null) =>
+    requestJson<{ config: MerchantCardEcrConfig }>(
+      'GET',
+      '/api/business/card/config',
+      undefined,
+      token
+    ),
+
+  saveMerchantCardEcrConfig: (
+    token: string | null,
+    payload: {
+      default_terminal_id?: string;
+      terminals?: CardTerminalProfile[];
+      cloud_provider?: CloudEcrProviderId;
+      cloud_env?: DarajaEnv;
+      cloud_endpoint_url?: string;
+      local_bridge_url?: string;
+      auto_complete_on_approval?: boolean;
+      api_key?: string;
+      api_secret?: string;
+      clear_credentials?: boolean;
+    }
+  ) =>
+    requestJson<{ ok: boolean; config: MerchantCardEcrConfig }>(
+      'POST',
+      '/api/business/card/config',
+      payload,
+      token
+    ),
+
+  initiateShopCardEcrPush: (
+    token: string | null,
+    payload: {
+      amount: number;
+      terminal_id?: string;
+      reference?: string;
+      sandbox_simulate?: boolean;
+    }
+  ) =>
+    requestJson<{ ok: boolean; result: UnifiedCardPaymentResult }>(
+      'POST',
+      '/api/business/card/ecr-push',
+      payload,
+      token
+    ),
+
+  getShopCardEcrStatus: (token: string | null, attemptId: string) =>
+    requestJson<{ ok: boolean; result: UnifiedCardPaymentResult }>(
+      'GET',
+      `/api/business/card/ecr-status/${encodeURIComponent(attemptId)}`,
+      undefined,
       token
     ),
 

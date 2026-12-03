@@ -58,13 +58,24 @@ import {
   encryptDarajaSecrets,
   initiateTenantStkPush,
 } from '../src/shared/darajaCrypto.ts';
+import {
+  decryptCardSecrets,
+  encryptCardSecrets,
+  formatCardPaymentProvider,
+  formatCardPaymentReference,
+  normalizeUnifiedCardResult,
+  validateCloudEcrEndpointUrl,
+  validateLocalBridgeUrl,
+} from '../src/shared/cardEcr.ts';
 import { resolveProductThumbnailUrl } from '../src/components/ProductThumbnail.tsx';
 import {
   ANNOUNCEMENTS_THREAD_ID,
+  type MerchantCardEcrConfig,
   type MerchantDarajaConfig,
   type ShoppingItem,
   type ShoppingTrip,
   type SponsoredAd,
+  type UnifiedCardPaymentResult,
   type VendorListing,
 } from '../src/shared/types.ts';
 import { hashPasswordArgon2id } from '../src/shared/passwordHash.ts';
@@ -2256,6 +2267,382 @@ test('initiateTenantStkPush maps sandbox 174379 to CustomerPayBillOnline and use
     globalThis.fetch = origFetch;
   }
 });
+
+test('Card & PDQ ECR helpers enforce SSRF rules, localhost bridge isolation, encryption, and unified KRA 04 output', () => {
+  // 1. SSRF checks for Cloud ECR endpoints (Mode B)
+  assert.throws(() => validateCloudEcrEndpointUrl('http://ecr.example.com/charge'));
+  assert.throws(() => validateCloudEcrEndpointUrl('https://127.0.0.1:8080/charge'));
+  assert.throws(() => validateCloudEcrEndpointUrl('https://169.254.169.254/latest/meta-data'));
+  assert.throws(() => validateCloudEcrEndpointUrl('https://192.168.1.55/ecr'));
+  assert.equal(
+    validateCloudEcrEndpointUrl('https://ecr.pesapal-partner.co.ke/api/charge/'),
+    'https://ecr.pesapal-partner.co.ke/api/charge'
+  );
+
+  // 2. Local hardware bridge restricted strictly to localhost / 127.0.0.1 (Mode C)
+  assert.equal(
+    validateLocalBridgeUrl('http://127.0.0.1:9191/ecr/charge'),
+    'http://127.0.0.1:9191/ecr/charge'
+  );
+  assert.equal(
+    validateLocalBridgeUrl('ws://localhost:9191/ecr'),
+    'ws://localhost:9191/ecr'
+  );
+  assert.throws(() => validateLocalBridgeUrl('http://192.168.1.10:9191/ecr/charge'));
+  assert.throws(() => validateLocalBridgeUrl('https://remote-host.example.com/ecr'));
+
+  // 3. XChaCha20-Poly1305 encryption for Cloud ECR credentials
+  const cipher = encryptCardSecrets(
+    { api_key: 'PESA_KEY_ABC123', api_secret: 'PESA_SEC_XYZ987' },
+    'test-kek-secret'
+  );
+  assert.ok(cipher.startsWith('card_v1:'));
+  assert.equal(cipher.includes('PESA_KEY_ABC123'), false);
+  assert.equal(cipher.includes('PESA_SEC_XYZ987'), false);
+  const plain = decryptCardSecrets(cipher, 'test-kek-secret');
+  assert.deepEqual(plain, { api_key: 'PESA_KEY_ABC123', api_secret: 'PESA_SEC_XYZ987' });
+
+  // 4. Unified Card Payment contract -> KRA 04 + formatted POS receipt strings
+  const unified = normalizeUnifiedCardResult(
+    {
+      status: 'COMPLETED',
+      confirmation_code: '633700192831',
+      auth_code: '892104',
+      card_scheme: 'Mastercard',
+      masked_pan: '512345******4321',
+    },
+    {
+      attemptId: 'ecr_test_1',
+      mode: 'ECR_CLOUD',
+      amount: 1450,
+      acquirerBank: 'Equity PDQ',
+      terminalId: 'term_1',
+      terminalLabel: 'Counter 1 - Equity PDQ',
+    }
+  );
+  assert.equal(unified.status, 'APPROVED');
+  assert.equal(unified.kraPaymentCode, '04');
+  assert.equal(unified.last4, '4321');
+  assert.equal(
+    formatCardPaymentProvider(unified.acquirerBank, unified.cardScheme),
+    'Equity PDQ · Mastercard'
+  );
+  assert.equal(
+    formatCardPaymentReference(unified.rrn, unified.last4),
+    '633700192831 •4321'
+  );
+});
+
+test('Cloudflare Worker handles /api/business/card/config, ecr-push, ecr-status, /api/business/state, and isolated ECR callbacks', async () => {
+  const kv = new Map<string, { v: string; expires_at: number | null }>();
+  const users = new Map<string, Record<string, unknown>>();
+  const sessions = new Map<string, Record<string, unknown>>();
+  const vendorStates = new Map<string, { payload: string; updated: string }>();
+
+  const vendorSpec = buildTestAccountSpecs()[0];
+  const vendorHash = await hashPasswordArgon2id(TEST_ACCOUNT_DEFAULT_PASSWORD, { m: 1024, t: 1, p: 1 });
+  users.set(vendorSpec.uid, {
+    uid: vendorSpec.uid,
+    username: vendorSpec.username,
+    salt: '',
+    iterations: 0,
+    hash: vendorHash,
+    admin: 0,
+    role: 'vendor',
+    msg_visible: 1,
+    vendor_profile: JSON.stringify(vendorSpec.vendor_profile),
+    approved: 1,
+    email: vendorSpec.email,
+    email_verified: 1,
+    pending: 0,
+    pending_email: null,
+    created: '2026-12-01',
+    created_ts: 1764547200,
+    previous_usernames: '[]',
+    firebase_uid: null,
+    phone_number: null,
+    auth_provider: 'password',
+    has_local_password: 1,
+  });
+
+  const makeStmt = (sql: string, params: unknown[] = []) => ({
+    bind(...nextParams: unknown[]) {
+      return makeStmt(sql, nextParams);
+    },
+    async first<T = Record<string, unknown>>(): Promise<T | null> {
+      if (sql.includes('FROM kv_store WHERE k = ?')) {
+        const row = kv.get(String(params[0] || ''));
+        return (row ? { v: row.v, expires_at: row.expires_at } : null) as T | null;
+      }
+      if (sql.includes('SELECT * FROM users WHERE username = ?')) {
+        const needle = String(params[0] || '').trim().toLowerCase();
+        for (const u of users.values()) {
+          if (String(u.username || '').toLowerCase() === needle) return u as T;
+        }
+        return null;
+      }
+      if (sql.includes('FROM sessions s JOIN users u ON s.uid = u.uid')) {
+        const digest = String(params[0] || '');
+        const sess = sessions.get(digest);
+        if (!sess) return null;
+        return (users.get(String(sess.uid || '')) || null) as T | null;
+      }
+      if (sql.includes('SELECT payload FROM vendor_states WHERE uid = ?')) {
+        const row = vendorStates.get(String(params[0] || ''));
+        return (row ? { payload: row.payload } : null) as T | null;
+      }
+      return null;
+    },
+    async all<T = Record<string, unknown>>() {
+      return { results: [] as T[] };
+    },
+    async run() {
+      if (sql.startsWith('INSERT OR REPLACE INTO kv_store')) {
+        kv.set(String(params[0] || ''), {
+          v: String(params[1] || ''),
+          expires_at: typeof params[2] === 'number' ? params[2] : null,
+        });
+      } else if (sql.startsWith('INSERT OR IGNORE INTO kv_store')) {
+        const key = String(params[0] || '');
+        if (!kv.has(key)) {
+          kv.set(key, { v: String(params[1] || ''), expires_at: null });
+        }
+      } else if (sql.startsWith('DELETE FROM kv_store WHERE k = ?')) {
+        kv.delete(String(params[0] || ''));
+      } else if (sql.startsWith('INSERT INTO sessions')) {
+        sessions.set(String(params[0] || ''), {
+          digest: params[0],
+          id: params[1],
+          uid: params[2],
+          expires: params[3],
+        });
+      } else if (sql.startsWith('INSERT OR REPLACE INTO vendor_states')) {
+        vendorStates.set(String(params[0] || ''), {
+          payload: String(params[1] || ''),
+          updated: String(params[2] || ''),
+        });
+      }
+      return { success: true, meta: { changes: 1 } };
+    },
+  });
+
+  const env = {
+    DB: {
+      prepare(sql: string) {
+        return makeStmt(sql);
+      },
+      async batch(statements: Array<ReturnType<typeof makeStmt>>) {
+        const out = [];
+        for (const st of statements) out.push(await st.run());
+        return out;
+      },
+    },
+  } as unknown as Parameters<typeof workerApp.fetch>[1];
+
+  const signInRes = await workerApp.fetch(
+    new Request('https://nyumba-yangu-backend.peruvianyazz.workers.dev/api/sign-in', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: vendorSpec.username,
+        password: TEST_ACCOUNT_DEFAULT_PASSWORD,
+      }),
+    }),
+    env
+  );
+  const { token } = (await signInRes.json()) as { token: string };
+  assert.ok(token);
+
+  // Reject SSRF Cloud ECR endpoint URL with HTTP 400
+  const ssrfRes = await workerApp.fetch(
+    new Request('https://nyumba-yangu-backend.peruvianyazz.workers.dev/api/business/card/config', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        cloud_endpoint_url: 'http://169.254.169.254/latest/meta-data',
+      }),
+    }),
+    env
+  );
+  assert.equal(ssrfRes.status, 400);
+
+  // Save valid multi-mode terminal list + encrypted Cloud ECR credentials
+  const saveRes = await workerApp.fetch(
+    new Request('https://nyumba-yangu-backend.peruvianyazz.workers.dev/api/business/card/config', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        default_terminal_id: 'term_sabi_1',
+        terminals: [
+          {
+            id: 'term_sabi_1',
+            label: 'Counter 1 - Pesapal Sabi',
+            mode: 'ecr_cloud',
+            acquirer_bank: 'Pesapal Sabi',
+            default_scheme: 'Visa',
+            cloud_provider: 'pesapal_sabi',
+            active: true,
+          },
+          {
+            id: 'term_equity_1',
+            label: 'Counter 2 - Equity PDQ',
+            mode: 'manual',
+            acquirer_bank: 'Equity PDQ',
+            default_scheme: 'Mastercard',
+            active: true,
+          },
+        ],
+        cloud_provider: 'custom_cloud_ecr',
+        cloud_env: 'sandbox',
+        cloud_endpoint_url: 'https://ecr.gateway.co.ke/api/v1/charge',
+        local_bridge_url: 'http://127.0.0.1:9191/ecr/charge',
+        auto_complete_on_approval: true,
+        api_key: 'CARD_API_KEY_SECRET_001',
+        api_secret: 'CARD_API_SEC_SECRET_999',
+      }),
+    }),
+    env
+  );
+  assert.equal(saveRes.status, 200);
+  const saveBody = (await saveRes.json()) as { ok: boolean; config: MerchantCardEcrConfig };
+  assert.equal(saveBody.ok, true);
+  assert.equal(saveBody.config.has_api_key, true);
+  assert.equal(saveBody.config.has_api_secret, true);
+  assert.equal(saveBody.config.auto_complete_on_approval, true);
+  assert.equal(saveBody.config.terminals.length, 2);
+  assert.ok(saveBody.config.callback_url?.includes('/api/card/ecr-callback/'));
+  const serialized = JSON.stringify(saveBody);
+  assert.equal(serialized.includes('CARD_API_KEY_SECRET_001'), false);
+  assert.equal(serialized.includes('CARD_API_SEC_SECRET_999'), false);
+
+  // /api/business/state surfaces card_ecr_config
+  const stateRes = await workerApp.fetch(
+    new Request('https://nyumba-yangu-backend.peruvianyazz.workers.dev/api/business/state', {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${token}` },
+    }),
+    env
+  );
+  assert.equal(stateRes.status, 200);
+  const stateBody = (await stateRes.json()) as { card_ecr_config?: MerchantCardEcrConfig };
+  assert.equal(stateBody.card_ecr_config?.default_terminal_id, 'term_sabi_1');
+
+  // Sandbox ECR simulated tap push
+  const simRes = await workerApp.fetch(
+    new Request('https://nyumba-yangu-backend.peruvianyazz.workers.dev/api/business/card/ecr-push', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        amount: 2400,
+        terminal_id: 'term_sabi_1',
+        sandbox_simulate: true,
+      }),
+    }),
+    env
+  );
+  assert.equal(simRes.status, 200);
+  const simBody = (await simRes.json()) as { ok: boolean; result: UnifiedCardPaymentResult };
+  assert.equal(simBody.result.status, 'APPROVED');
+  assert.equal(simBody.result.kraPaymentCode, '04');
+  assert.equal(simBody.result.amount, 2400);
+
+  // Pending Cloud ECR push + Webhook callback settlement
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async () =>
+    new Response(
+      JSON.stringify({
+        attempt_id: 'ecr_pending_custom_1',
+        status: 'PENDING',
+        message: 'Awaiting card tap',
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    )) as typeof fetch;
+  let pendingAttemptId = '';
+  try {
+    const pushRes = await workerApp.fetch(
+      new Request('https://nyumba-yangu-backend.peruvianyazz.workers.dev/api/business/card/ecr-push', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          amount: 1200,
+          terminal_id: 'term_sabi_1',
+        }),
+      }),
+      env
+    );
+    assert.equal(pushRes.status, 200);
+    const pushBody = (await pushRes.json()) as { ok: boolean; result: UnifiedCardPaymentResult };
+    assert.equal(pushBody.result.status, 'PENDING');
+    pendingAttemptId = pushBody.result.attempt_id;
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+
+  // Wrong callback token does not affect the attempt
+  await workerApp.fetch(
+    new Request('https://nyumba-yangu-backend.peruvianyazz.workers.dev/api/card/ecr-callback/wrong_token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        attempt_id: pendingAttemptId,
+        status: 'APPROVED',
+        rrn: 'SPOOF999',
+      }),
+    }),
+    env
+  );
+  const checkAfterWrong = await workerApp.fetch(
+    new Request(
+      `https://nyumba-yangu-backend.peruvianyazz.workers.dev/api/business/card/ecr-status/${encodeURIComponent(pendingAttemptId)}`,
+      { method: 'GET', headers: { Authorization: `Bearer ${token}` } }
+    ),
+    env
+  );
+  const wrongBody = (await checkAfterWrong.json()) as { result: UnifiedCardPaymentResult };
+  assert.equal(wrongBody.result.status, 'PENDING');
+
+  // Authentic webhook settles attempt with RRN + Last4 + Card Scheme
+  await workerApp.fetch(
+    new Request(saveBody.config.callback_url!, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        attempt_id: pendingAttemptId,
+        status: 'APPROVED',
+        rrn: '633788899900',
+        auth_code: '445566',
+        card_scheme: 'Visa',
+        masked_pan: '411111******1111',
+      }),
+    }),
+    env
+  );
+  const checkValid = await workerApp.fetch(
+    new Request(
+      `https://nyumba-yangu-backend.peruvianyazz.workers.dev/api/business/card/ecr-status/${encodeURIComponent(pendingAttemptId)}`,
+      { method: 'GET', headers: { Authorization: `Bearer ${token}` } }
+    ),
+    env
+  );
+  const validBody = (await checkValid.json()) as { result: UnifiedCardPaymentResult };
+  assert.equal(validBody.result.status, 'APPROVED');
+  assert.equal(validBody.result.rrn, '633788899900');
+  assert.equal(validBody.result.authCode, '445566');
+  assert.equal(validBody.result.last4, '1111');
+});
+
 
 
 

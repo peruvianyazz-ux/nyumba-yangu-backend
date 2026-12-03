@@ -125,9 +125,21 @@ const ALL_VENDOR_CATEGORIES = Array.from(
     ...CATALOG_DEPARTMENTS,
   ])
 );
+import {
+  CARD_SCHEMES,
+  KENYA_PDQ_ACQUIRERS,
+  defaultCardTerminals,
+  formatCardPaymentProvider,
+  formatCardPaymentReference,
+  normalizeUnifiedCardResult,
+  validateLocalBridgeUrl,
+} from '../shared/cardEcr.ts';
 import type {
   AdTierId,
   BusinessDemandAnalytics,
+  CardTerminalMode,
+  CardTerminalProfile,
+  CloudEcrProviderId,
   DarajaEnv,
   DarajaShortcodeType,
   ErpConnectorType,
@@ -138,6 +150,7 @@ import type {
   KraTaxTypeCode,
   LocalEvent,
   MarketPriceEntry,
+  MerchantCardEcrConfig,
   MerchantDarajaConfig,
   MerchantQrResult,
   PosConnectorStatus,
@@ -148,6 +161,7 @@ import type {
   SponsoredAd,
   StockDisplayMode,
   TransportDispatchRecord,
+  UnifiedCardPaymentResult,
   VendorExpenseMode,
   VendorListing,
   VendorProfile,
@@ -162,6 +176,7 @@ import { BarcodeScannerModal } from './BarcodeScannerModal.tsx';
 import { BusinessTypeSelectorGrid } from './BusinessTypeSelectorGrid.tsx';
 import { PartnerBriefModal } from './PartnerBriefModal.tsx';
 import {
+  CardEcrSetupModal,
   DarajaSetupWizardModal,
   EditRestockModal,
   EditSaleModal,
@@ -510,6 +525,34 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const stkPollTimerRef = useRef<number | null>(null);
   const [posQrResult, setPosQrResult] = useState<MerchantQrResult | null>(null);
   const [qrLoading, setQrLoading] = useState(false);
+
+  // Multi-Tenant Kenyan Card & PDQ Terminal Architecture (Modes A / B / C)
+  const [cardEcrConfig, setCardEcrConfig] = useState<MerchantCardEcrConfig>(() => {
+    const defaults = defaultCardTerminals();
+    return {
+      default_terminal_id: defaults[0].id,
+      terminals: defaults,
+      cloud_provider: 'pesapal_sabi',
+      cloud_env: 'sandbox',
+      auto_complete_on_approval: false,
+      has_api_key: false,
+      has_api_secret: false,
+    };
+  });
+  const [cardEcrModalOpen, setCardEcrModalOpen] = useState(false);
+  const [selectedCardTerminalId, setSelectedCardTerminalId] = useState<string>(
+    () => defaultCardTerminals()[0].id
+  );
+  const [cardAcquirer, setCardAcquirer] = useState<string>('KCB PDQ');
+  const [cardScheme, setCardScheme] = useState<string>('Visa');
+  const [cardRrn, setCardRrn] = useState<string>('');
+  const [cardLast4, setCardLast4] = useState<string>('');
+  const [cardEcrLoading, setCardEcrLoading] = useState(false);
+  const [cardEcrAttempt, setCardEcrAttempt] = useState<UnifiedCardPaymentResult | null>(null);
+  const [cardEcrModeOverride, setCardEcrModeOverride] = useState<'manual' | null>(null);
+  const cardRrnInputRef = useRef<HTMLInputElement | null>(null);
+  const cardEcrPollTimerRef = useRef<number | null>(null);
+
   const [offlinePosBatches, setOfflinePosBatches] = useState<OfflinePosBatch[]>(() =>
     loadOfflinePosSalesQueue(session.uid)
   );
@@ -659,6 +702,20 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       if (bizRes.pos_stk_attempts && bizRes.pos_stk_attempts.length > 0) {
         setStkAttempt(bizRes.pos_stk_attempts[0]);
       }
+      if (bizRes.card_ecr_config) {
+        setCardEcrConfig(bizRes.card_ecr_config);
+        const activeTerms = (bizRes.card_ecr_config.terminals || []).filter(
+          (t) => t.active !== false
+        );
+        const defTerm =
+          activeTerms.find((t) => t.id === bizRes.card_ecr_config?.default_terminal_id) ||
+          activeTerms[0];
+        if (defTerm) {
+          setSelectedCardTerminalId(defTerm.id);
+          setCardAcquirer(defTerm.acquirer_bank);
+          setCardScheme(defTerm.default_scheme || 'Visa');
+        }
+      }
       setEvents(evtRes.events || []);
       setSaleRows((cur) => (cur.length > 0 ? cur : [emptySaleRow()]));
     } catch (err) {
@@ -682,6 +739,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       }
       if (stkPollTimerRef.current) {
         window.clearInterval(stkPollTimerRef.current);
+      }
+      if (cardEcrPollTimerRef.current) {
+        window.clearInterval(cardEcrPollTimerRef.current);
       }
     };
   }, []);
@@ -2431,6 +2491,67 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     }
   };
 
+  const activeCardTerminals = useMemo(() => {
+    const list = (cardEcrConfig.terminals || []).filter((t) => t.active !== false);
+    return list.length > 0 ? list : defaultCardTerminals();
+  }, [cardEcrConfig.terminals]);
+
+  const activeCardTerminal = useMemo(
+    () =>
+      activeCardTerminals.find((t) => t.id === selectedCardTerminalId) ||
+      activeCardTerminals.find((t) => t.id === cardEcrConfig.default_terminal_id) ||
+      activeCardTerminals[0],
+    [activeCardTerminals, cardEcrConfig.default_terminal_id, selectedCardTerminalId]
+  );
+
+  const effectiveCardMode: CardTerminalMode =
+    cardEcrModeOverride === 'manual' ? 'manual' : activeCardTerminal?.mode || 'manual';
+
+  useEffect(() => {
+    if (salePaymentMethod !== 'card') return;
+    setSalePaymentProvider(formatCardPaymentProvider(cardAcquirer, cardScheme));
+    setSalePaymentReference(formatCardPaymentReference(cardRrn, cardLast4));
+  }, [cardAcquirer, cardLast4, cardRrn, cardScheme, salePaymentMethod]);
+
+  useEffect(() => {
+    if (salePaymentMethod === 'card' && effectiveCardMode === 'manual') {
+      const timer = window.setTimeout(() => {
+        cardRrnInputRef.current?.focus();
+      }, 40);
+      return () => window.clearTimeout(timer);
+    }
+  }, [effectiveCardMode, salePaymentMethod, selectedCardTerminalId]);
+
+  const handleSaveCardEcrConfig = async (payload: {
+    default_terminal_id?: string;
+    terminals?: CardTerminalProfile[];
+    cloud_provider?: CloudEcrProviderId;
+    cloud_env?: DarajaEnv;
+    cloud_endpoint_url?: string;
+    local_bridge_url?: string;
+    auto_complete_on_approval?: boolean;
+    api_key?: string;
+    api_secret?: string;
+    clear_credentials?: boolean;
+  }) => {
+    setSaving(true);
+    try {
+      const res = await api.saveMerchantCardEcrConfig(session.token, payload);
+      setCardEcrConfig(res.config);
+      const activeTerms = (res.config.terminals || []).filter((t) => t.active !== false);
+      const defTerm =
+        activeTerms.find((t) => t.id === res.config.default_terminal_id) || activeTerms[0];
+      if (defTerm) {
+        setSelectedCardTerminalId(defTerm.id);
+        setCardAcquirer(defTerm.acquirer_bank);
+        setCardScheme(defTerm.default_scheme || 'Visa');
+      }
+      setCardEcrModeOverride(null);
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleSyncEtimsQueue = async () => {
     setSaving(true);
     try {
@@ -2679,8 +2800,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     ]
   );
 
-  const handleSubmitSales = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const executeSubmitSales = async (overrides?: {
+    paymentProvider?: string;
+    paymentReference?: string;
+  }) => {
     const validRows = saleRows.filter((r) => r.sku_id && Number(r.qty) > 0);
     if (validRows.length === 0) {
       onNotify('Select or scan at least one SKU and quantity > 0 to record a sale.', 'err');
@@ -2736,8 +2859,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     }
 
     const cashierName = activeCashier ? activeCashier.name : session.username;
-    const cleanProvider = salePaymentProvider.trim() || undefined;
-    const cleanRef = salePaymentReference.trim() || undefined;
+    const cleanProvider = (overrides?.paymentProvider ?? salePaymentProvider).trim() || undefined;
+    const cleanRef = (overrides?.paymentReference ?? salePaymentReference).trim() || undefined;
 
     const cleaned = lineSpecs.map(({ r, unitPrice, taxTyCd, taxCalc }) => {
       const ratio = totalCart > 0 ? taxCalc.totAmt / totalCart : 1 / lineSpecs.length;
@@ -2787,6 +2910,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       setSaleCustomerKraPin('');
       setCreditCustomer('');
       setCreditPaid(false);
+      setCardRrn('');
+      setCardLast4('');
+      setCardEcrAttempt(null);
+      setCardEcrModeOverride(null);
     };
 
     const showLocalReceipt = (etimsMeta?: VendorSale['etims']) => {
@@ -2927,6 +3054,192 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       }
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleSubmitSales = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await executeSubmitSales();
+  };
+
+  const applyApprovedCardResult = (res: UnifiedCardPaymentResult, allowAutoComplete = true) => {
+    setCardEcrAttempt(res);
+    const nextBank = res.acquirerBank || activeCardTerminal?.acquirer_bank || cardAcquirer;
+    const nextScheme = res.cardScheme || activeCardTerminal?.default_scheme || cardScheme;
+    const nextRrn = res.rrn || res.authCode || '';
+    const nextLast4 = res.last4 || '';
+    setCardAcquirer(nextBank);
+    setCardScheme(nextScheme);
+    if (nextRrn) setCardRrn(nextRrn);
+    if (nextLast4) setCardLast4(nextLast4);
+    const providerStr = formatCardPaymentProvider(nextBank, nextScheme);
+    const refStr = formatCardPaymentReference(nextRrn, nextLast4);
+    setSalePaymentProvider(providerStr);
+    setSalePaymentReference(refStr);
+    onNotify(`Card payment approved${refStr ? ` (${refStr})` : ''}!`);
+    if (allowAutoComplete && cardEcrConfig.auto_complete_on_approval) {
+      void executeSubmitSales({ paymentProvider: providerStr, paymentReference: refStr });
+    }
+  };
+
+  const handleRefreshCardEcrStatus = async (attemptId: string, silent = false) => {
+    try {
+      const res = await api.getShopCardEcrStatus(session.token, attemptId);
+      setCardEcrAttempt(res.result);
+      if (res.result.status === 'APPROVED') {
+        if (cardEcrPollTimerRef.current) {
+          window.clearInterval(cardEcrPollTimerRef.current);
+          cardEcrPollTimerRef.current = null;
+        }
+        applyApprovedCardResult(res.result, true);
+      } else if (res.result.status === 'DECLINED' || res.result.status === 'TIMEOUT') {
+        if (cardEcrPollTimerRef.current) {
+          window.clearInterval(cardEcrPollTimerRef.current);
+          cardEcrPollTimerRef.current = null;
+        }
+        if (!silent) {
+          onNotify(
+            res.result.statusMessage || `Card terminal ${res.result.status.toLowerCase()}.`,
+            'err'
+          );
+        }
+      }
+    } catch {
+      // ignore transient poll errors
+    }
+  };
+
+  const handlePushCardCloudEcr = async (amount: number, sandboxSimulate = false) => {
+    if (amount <= 0) {
+      onNotify('Add at least one item to the POS cart first.', 'err');
+      return;
+    }
+    setCardEcrLoading(true);
+    try {
+      const res = await api.initiateShopCardEcrPush(session.token, {
+        amount,
+        terminal_id: activeCardTerminal?.id,
+        reference: cardRrn.trim() || `CARD-${Date.now().toString(36).toUpperCase().slice(-5)}`,
+        sandbox_simulate: sandboxSimulate,
+      });
+      if (res.result.status === 'APPROVED') {
+        applyApprovedCardResult(res.result, true);
+      } else {
+        setCardEcrAttempt(res.result);
+        onNotify(res.result.statusMessage || 'Sent amount to smart PDQ terminal — waiting for tap/PIN.');
+        if (cardEcrPollTimerRef.current) {
+          window.clearInterval(cardEcrPollTimerRef.current);
+        }
+        let checks = 0;
+        cardEcrPollTimerRef.current = window.setInterval(() => {
+          checks += 1;
+          void handleRefreshCardEcrStatus(res.result.attempt_id, true);
+          if (checks >= 25 && cardEcrPollTimerRef.current) {
+            window.clearInterval(cardEcrPollTimerRef.current);
+            cardEcrPollTimerRef.current = null;
+          }
+        }, 3000);
+      }
+    } catch (err) {
+      onNotify(
+        err instanceof Error
+          ? `${err.message} You can Switch to Manual Entry anytime.`
+          : 'Unable to push amount to Cloud ECR PDQ.',
+        'err'
+      );
+    } finally {
+      setCardEcrLoading(false);
+    }
+  };
+
+  const handlePushCardLocalBridge = async (amount: number, useUsbSerial = false) => {
+    if (amount <= 0) {
+      onNotify('Add at least one item to the POS cart first.', 'err');
+      return;
+    }
+    const attemptId = `loc_${Date.now().toString(36)}`;
+    setCardEcrLoading(true);
+    try {
+      if (useUsbSerial) {
+        const navSerial = (navigator as unknown as {
+          serial?: { requestPort?: () => Promise<{ open: (opts: { baudRate: number }) => Promise<void>; close: () => Promise<void>; writable?: WritableStream<Uint8Array>; readable?: ReadableStream<Uint8Array> }> };
+        }).serial;
+        if (!navSerial?.requestPort) {
+          onNotify(
+            'Web Serial USB is only supported in Chrome / Edge / Electron Desktop. Use Local Bridge URL or Switch to Manual Entry.',
+            'err'
+          );
+          return;
+        }
+        const port = await navSerial.requestPort();
+        await port.open({ baudRate: 9600 });
+        try {
+          if (port.writable) {
+            const writer = port.writable.getWriter();
+            const payload = JSON.stringify({
+              cmd: 'SALE',
+              amount: Math.round(amount * 100) / 100,
+              currency: 'KES',
+              attempt_id: attemptId,
+            });
+            await writer.write(new TextEncoder().encode(`${payload}\n`));
+            writer.releaseLock();
+          }
+          onNotify('Command sent over USB Serial PDQ. Waiting for slip RRN or readback — or Switch to Manual Entry.');
+        } finally {
+          await port.close().catch(() => {});
+        }
+        return;
+      }
+
+      const rawUrl =
+        activeCardTerminal?.local_bridge_url ||
+        cardEcrConfig.local_bridge_url ||
+        'http://127.0.0.1:9191/ecr/charge';
+      const safeUrl = validateLocalBridgeUrl(rawUrl);
+      const resp = await fetch(safeUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          attempt_id: attemptId,
+          amount: Math.round(amount * 100) / 100,
+          currency: 'KES',
+          terminal_id: activeCardTerminal?.terminal_serial || activeCardTerminal?.id,
+          kra_payment_code: '04',
+        }),
+        signal: AbortSignal.timeout(35_000),
+      });
+      const data = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!resp.ok) {
+        throw new Error(String(data.error || data.message || `Local PDQ bridge error (${resp.status})`));
+      }
+      const normalized = normalizeUnifiedCardResult(data, {
+        attemptId,
+        mode: 'ECR_LOCAL',
+        amount,
+        acquirerBank: activeCardTerminal?.acquirer_bank || cardAcquirer,
+        cardScheme: activeCardTerminal?.default_scheme || cardScheme,
+        terminalId: activeCardTerminal?.id,
+        terminalLabel: activeCardTerminal?.label,
+      });
+      if (normalized.status === 'APPROVED') {
+        applyApprovedCardResult(normalized, true);
+      } else {
+        setCardEcrAttempt(normalized);
+        onNotify(
+          normalized.statusMessage || `Local PDQ status: ${normalized.status}`,
+          normalized.status === 'DECLINED' || normalized.status === 'TIMEOUT' ? 'err' : 'ok'
+        );
+      }
+    } catch (err) {
+      onNotify(
+        err instanceof Error
+          ? `Local PDQ bridge unavailable (${err.message}). Click Switch to Manual Entry to type RRN.`
+          : 'Local PDQ bridge unavailable. Switch to Manual Entry.',
+        'err'
+      );
+    } finally {
+      setCardEcrLoading(false);
     }
   };
 
@@ -6949,7 +7262,16 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                 <button
                                   key={m.id}
                                   type="button"
-                                  onClick={() => setSalePaymentMethod(m.id)}
+                                  onClick={() => {
+                                    if (salePaymentMethod === 'card' && m.id !== 'card') {
+                                      setSalePaymentProvider('');
+                                      setSalePaymentReference('');
+                                    }
+                                    setSalePaymentMethod(m.id);
+                                    if (m.id === 'card') {
+                                      setCardEcrModeOverride(null);
+                                    }
+                                  }}
                                   style={
                                     salePaymentMethod === m.id
                                       ? {
@@ -7094,21 +7416,262 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           )}
 
                           {salePaymentMethod === 'card' && (
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                              <input
-                                type="text"
-                                value={salePaymentProvider}
-                                onChange={(e) => setSalePaymentProvider(e.target.value)}
-                                placeholder="Card Scheme / PDQ Bank (Visa, Mastercard, KCB, Equity)"
-                                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5"
-                              />
-                              <input
-                                type="text"
-                                value={salePaymentReference}
-                                onChange={(e) => setSalePaymentReference(e.target.value.toUpperCase())}
-                                placeholder="PDQ Approval / RRN / Last 4 digits"
-                                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono uppercase"
-                              />
+                            <div className="space-y-2.5 text-xs">
+                              <div className="rounded-xl border border-sky-200 bg-sky-50/75 p-2.5 space-y-2.5">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="font-bold text-sky-900">PDQ / Terminal:</span>
+                                    <select
+                                      aria-label="Select shop PDQ terminal"
+                                      value={activeCardTerminal?.id || ''}
+                                      onChange={(e) => {
+                                        const term = activeCardTerminals.find(
+                                          (t) => t.id === e.target.value
+                                        );
+                                        if (term) {
+                                          setSelectedCardTerminalId(term.id);
+                                          setCardAcquirer(term.acquirer_bank);
+                                          setCardScheme(term.default_scheme || 'Visa');
+                                          setCardEcrModeOverride(null);
+                                          setCardEcrAttempt(null);
+                                        }
+                                      }}
+                                      className="rounded-lg border border-sky-200 bg-white px-2.5 py-1 font-semibold text-slate-800"
+                                    >
+                                      {activeCardTerminals.map((term) => (
+                                        <option key={term.id} value={term.id}>
+                                          {term.label} (
+                                          {term.mode === 'ecr_cloud'
+                                            ? 'Cloud ECR'
+                                            : term.mode === 'ecr_local'
+                                              ? 'Local ECR'
+                                              : 'Manual PDQ'}
+                                          )
+                                        </option>
+                                      ))}
+                                    </select>
+                                    <span className="text-[10px] font-mono text-sky-800 bg-white border border-sky-200 px-2 py-0.5 rounded">
+                                      KRA 04 · Card
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center gap-1.5">
+                                    {cardEcrModeOverride === 'manual' &&
+                                      activeCardTerminal?.mode !== 'manual' && (
+                                        <button
+                                          type="button"
+                                          onClick={() => setCardEcrModeOverride(null)}
+                                          className="px-2 py-1 rounded-lg border border-sky-200 bg-white text-sky-700 font-semibold"
+                                        >
+                                          Back to ECR
+                                        </button>
+                                      )}
+                                    <button
+                                      type="button"
+                                      onClick={() => setCardEcrModalOpen(true)}
+                                      className="px-2.5 py-1 rounded-lg border border-sky-200 bg-white text-sky-700 font-semibold hover:bg-sky-50"
+                                    >
+                                      PDQ / ECR Setup
+                                    </button>
+                                  </div>
+                                </div>
+
+                                {/* Mode B: Cloud-Push ECR */}
+                                {effectiveCardMode === 'ecr_cloud' && (
+                                  <div className="space-y-2">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <button
+                                        type="button"
+                                        disabled={cardEcrLoading || saleDraftTotal <= 0}
+                                        onClick={() =>
+                                          void handlePushCardCloudEcr(saleDraftTotal, false)
+                                        }
+                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white font-bold disabled:opacity-50"
+                                      >
+                                        <CreditCard className="w-3.5 h-3.5" />
+                                        {cardEcrLoading
+                                          ? 'Pushing to PDQ...'
+                                          : `Send ${formatMoney(saleDraftTotal)} to PDQ`}
+                                      </button>
+                                      {cardEcrConfig.cloud_env === 'sandbox' && (
+                                        <button
+                                          type="button"
+                                          disabled={cardEcrLoading || saleDraftTotal <= 0}
+                                          onClick={() =>
+                                            void handlePushCardCloudEcr(saleDraftTotal, true)
+                                          }
+                                          className="px-2.5 py-1.5 rounded-lg border border-sky-300 bg-white text-sky-800 font-semibold hover:bg-sky-50 disabled:opacity-50"
+                                        >
+                                          Test Sandbox Tap
+                                        </button>
+                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={() => setCardEcrModeOverride('manual')}
+                                        className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold hover:bg-slate-50"
+                                      >
+                                        Switch to Manual Entry
+                                      </button>
+                                    </div>
+                                    <p className="text-[11px] text-slate-600">
+                                      Customer taps/inserts card on <strong>{activeCardTerminal?.label}</strong>. If ECR Wi-Fi is down, click Switch to Manual Entry.
+                                    </p>
+                                  </div>
+                                )}
+
+                                {/* Mode C: Local LAN / USB Hardware Bridge ECR */}
+                                {effectiveCardMode === 'ecr_local' && (
+                                  <div className="space-y-2">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <button
+                                        type="button"
+                                        disabled={cardEcrLoading || saleDraftTotal <= 0}
+                                        onClick={() =>
+                                          void handlePushCardLocalBridge(saleDraftTotal, false)
+                                        }
+                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white font-bold disabled:opacity-50"
+                                      >
+                                        <CreditCard className="w-3.5 h-3.5" />
+                                        {cardEcrLoading
+                                          ? 'Waiting for PDQ...'
+                                          : `Push ${formatMoney(saleDraftTotal)} to Local PDQ`}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={cardEcrLoading || saleDraftTotal <= 0}
+                                        onClick={() =>
+                                          void handlePushCardLocalBridge(saleDraftTotal, true)
+                                        }
+                                        className="px-2.5 py-1.5 rounded-lg border border-sky-300 bg-white text-sky-800 font-semibold hover:bg-sky-50 disabled:opacity-50"
+                                      >
+                                        USB Serial PDQ
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setCardEcrModeOverride('manual')}
+                                        className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold hover:bg-slate-50"
+                                      >
+                                        Switch to Manual Entry
+                                      </button>
+                                    </div>
+                                    <p className="text-[11px] text-slate-600">
+                                      Target bridge:{' '}
+                                      <code className="bg-white px-1 rounded border border-slate-200">
+                                        {activeCardTerminal?.local_bridge_url ||
+                                          cardEcrConfig.local_bridge_url ||
+                                          'http://127.0.0.1:9191/ecr/charge'}
+                                      </code>
+                                    </p>
+                                  </div>
+                                )}
+
+                                {/* Mode A: Standalone Kenyan PDQ Manual Entry (or Fallback) */}
+                                {effectiveCardMode === 'manual' && (
+                                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                                    <div>
+                                      <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">
+                                        PDQ Bank / Terminal
+                                      </label>
+                                      <select
+                                        value={cardAcquirer}
+                                        onChange={(e) => setCardAcquirer(e.target.value)}
+                                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-semibold"
+                                      >
+                                        {KENYA_PDQ_ACQUIRERS.map((bank) => (
+                                          <option key={bank} value={bank}>
+                                            {bank}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    </div>
+                                    <div>
+                                      <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">
+                                        Card Scheme
+                                      </label>
+                                      <select
+                                        value={cardScheme}
+                                        onChange={(e) => setCardScheme(e.target.value)}
+                                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+                                      >
+                                        {CARD_SCHEMES.map((scheme) => (
+                                          <option key={scheme} value={scheme}>
+                                            {scheme}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    </div>
+                                    <div>
+                                      <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">
+                                        PDQ Slip RRN / Auth Code
+                                      </label>
+                                      <input
+                                        ref={cardRrnInputRef}
+                                        type="text"
+                                        value={cardRrn}
+                                        onChange={(e) => setCardRrn(e.target.value.toUpperCase())}
+                                        placeholder="e.g. 633700192831"
+                                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono uppercase"
+                                      />
+                                    </div>
+                                    <div>
+                                      <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">
+                                        Last 4 Digits (Optional)
+                                      </label>
+                                      <input
+                                        type="text"
+                                        inputMode="numeric"
+                                        maxLength={4}
+                                        value={cardLast4}
+                                        onChange={(e) =>
+                                          setCardLast4(
+                                            e.target.value.replace(/\D+/g, '').slice(0, 4)
+                                          )
+                                        }
+                                        placeholder="1234"
+                                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono"
+                                      />
+                                    </div>
+                                  </div>
+                                )}
+
+                                {cardEcrAttempt && (
+                                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white border border-slate-200 px-2.5 py-1.5 text-[11px]">
+                                    <span>
+                                      ECR Status:{' '}
+                                      <strong
+                                        className={
+                                          cardEcrAttempt.status === 'APPROVED'
+                                            ? 'text-[#248F3B]'
+                                            : cardEcrAttempt.status === 'DECLINED' ||
+                                                cardEcrAttempt.status === 'TIMEOUT'
+                                              ? 'text-[#D92B2B]'
+                                              : 'text-[#D97706]'
+                                        }
+                                      >
+                                        {cardEcrAttempt.status}
+                                      </strong>
+                                      {cardEcrAttempt.rrn ? ` · RRN ${cardEcrAttempt.rrn}` : ''}
+                                      {cardEcrAttempt.authCode
+                                        ? ` · Auth ${cardEcrAttempt.authCode}`
+                                        : ''}
+                                      {cardEcrAttempt.last4 ? ` · •${cardEcrAttempt.last4}` : ''}
+                                      {cardEcrAttempt.statusMessage
+                                        ? ` · ${cardEcrAttempt.statusMessage}`
+                                        : ''}
+                                    </span>
+                                    {cardEcrAttempt.status === 'PENDING' && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          void handleRefreshCardEcrStatus(cardEcrAttempt.attempt_id)
+                                        }
+                                        className="px-2 py-0.5 rounded border border-slate-300 font-semibold text-slate-700"
+                                      >
+                                        Check Status
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
                             </div>
                           )}
 
@@ -9011,6 +9574,25 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
                     <button
                       type="button"
+                      onClick={() => setCardEcrModalOpen(true)}
+                      className="bento-glass p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
+                    >
+                      <div
+                        className="w-9 h-9 rounded-xl border flex items-center justify-center"
+                        style={{
+                          background: vertical.theme.tintBgCss,
+                          borderColor: vertical.theme.tintBorderCss,
+                        }}
+                      >
+                        <CreditCard className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
+                      </div>
+                      <span className="text-xs font-bold text-slate-900">
+                        Card &amp; PDQ ECR Setup
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={() => onOpenChat()}
                       className="relative bento-glass p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
                     >
@@ -9157,6 +9739,15 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         saving={saving}
         onClose={() => setDarajaModalOpen(false)}
         onSaveConfig={handleSaveDarajaConfig}
+        onNotify={onNotify}
+      />
+
+      <CardEcrSetupModal
+        open={cardEcrModalOpen}
+        config={cardEcrConfig}
+        saving={saving}
+        onClose={() => setCardEcrModalOpen(false)}
+        onSaveConfig={handleSaveCardEcrConfig}
         onNotify={onNotify}
       />
 

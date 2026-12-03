@@ -59,6 +59,18 @@ import {
   sanitizeShortcodeType,
 } from '../src/shared/darajaCrypto.ts';
 import {
+  decryptCardSecrets,
+  defaultCardTerminals,
+  encryptCardSecrets,
+  initiateCloudEcrCharge,
+  normalizeUnifiedCardResult,
+  sanitizeCloudEcrProvider,
+  sanitizePublicCardEcrConfig,
+  sanitizeTerminalList,
+  validateCloudEcrEndpointUrl,
+  validateLocalBridgeUrl,
+} from '../src/shared/cardEcr.ts';
+import {
   makeSafeFallbackUsername,
   validateUsernamePolicy,
 } from '../src/shared/usernamePolicy.ts';
@@ -103,6 +115,7 @@ import {
   type KraTaxTypeCode,
   type LocalEvent,
   type MarketPriceEntry,
+  type MerchantCardEcrConfig,
   type MerchantDarajaConfig,
   type MerchantQrResult,
   type MpesaPaymentRecord,
@@ -110,6 +123,7 @@ import {
   type PosConnectorStatus,
   type PosStkPaymentAttempt,
   type PosSyncEvent,
+  type UnifiedCardPaymentResult,
   type PriceVisibilityMode,
   type SalePaymentMethod,
   type SearchableUser,
@@ -174,6 +188,7 @@ export const VENDOR_LISTINGS_KEY = `${KEY_PREFIX}vendor:listings`;
 export const VENDOR_REV_KEY = `${KEY_PREFIX}vendor:rev`;
 export const POS_KEY_HASH_PREFIX = `${KEY_PREFIX}vendor:poskey:`;
 export const DARAJA_WH_PREFIX = `${KEY_PREFIX}vendor:daraja_wh:`;
+export const CARD_ECR_WH_PREFIX = `${KEY_PREFIX}vendor:card_ecr_wh:`;
 export const POLICIES_KEY = `${KEY_PREFIX}app:policies`;
 export const LEGACY_PITCH_PURGE_KEY = `${KEY_PREFIX}migration:purge_legacy_pitch_v1`;
 export const MAX_ENCRYPTED_BLOB_WIRE_BYTES = 2 * 1024 * 1024 + 4096;
@@ -635,6 +650,9 @@ interface VendorStateDocument {
   daraja_config?: MerchantDarajaConfig | null;
   daraja_secrets_enc?: string | null;
   pos_stk_attempts?: PosStkPaymentAttempt[];
+  card_ecr_config?: MerchantCardEcrConfig | null;
+  card_secrets_enc?: string | null;
+  pos_card_attempts?: UnifiedCardPaymentResult[];
 }
 
 function hashStaffPin(pin: string, salt: string): string {
@@ -4505,6 +4523,9 @@ export class HouseholdStore {
       daraja_config: null,
       daraja_secrets_enc: null,
       pos_stk_attempts: [],
+      card_ecr_config: null,
+      card_secrets_enc: null,
+      pos_card_attempts: [],
     };
   }
 
@@ -4532,6 +4553,9 @@ export class HouseholdStore {
       daraja_config: doc.daraja_config || null,
       daraja_secrets_enc: doc.daraja_secrets_enc || null,
       pos_stk_attempts: Array.isArray(doc.pos_stk_attempts) ? doc.pos_stk_attempts : [],
+      card_ecr_config: doc.card_ecr_config || null,
+      card_secrets_enc: doc.card_secrets_enc || null,
+      pos_card_attempts: Array.isArray(doc.pos_card_attempts) ? doc.pos_card_attempts : [],
     };
   }
 
@@ -4564,6 +4588,9 @@ export class HouseholdStore {
         daraja_config: parsed.daraja_config || null,
         daraja_secrets_enc: parsed.daraja_secrets_enc || null,
         pos_stk_attempts: Array.isArray(parsed.pos_stk_attempts) ? parsed.pos_stk_attempts : [],
+        card_ecr_config: parsed.card_ecr_config || null,
+        card_secrets_enc: parsed.card_secrets_enc || null,
+        pos_card_attempts: Array.isArray(parsed.pos_card_attempts) ? parsed.pos_card_attempts : [],
       };
       const { changed, result } = fn(doc);
       if (!changed) return result;
@@ -4574,6 +4601,7 @@ export class HouseholdStore {
       doc.pos_events = doc.pos_events.slice(0, MAX_POS_EVENTS);
       doc.etims_queue = (doc.etims_queue || []).slice(0, 400);
       doc.pos_stk_attempts = (doc.pos_stk_attempts || []).slice(0, 100);
+      doc.pos_card_attempts = (doc.pos_card_attempts || []).slice(0, 100);
       try {
         await this.kv.saveIfUnchanged(key, fingerprint(raw), encodePayload(doc, true));
         return result;
@@ -4855,6 +4883,14 @@ export class HouseholdStore {
           : null),
       daraja_secrets
     );
+    const card_secrets = decryptCardSecrets(
+      state.card_secrets_enc,
+      this.cardEcrKekSecret()
+    );
+    const card_ecr_config = sanitizePublicCardEcrConfig(
+      state.card_ecr_config || { terminals: defaultCardTerminals() },
+      card_secrets
+    );
     return {
       profile,
       msg_visible: Boolean(user.msg_visible),
@@ -4869,6 +4905,8 @@ export class HouseholdStore {
       etims_queue: state.etims_queue || [],
       daraja_config,
       pos_stk_attempts: (state.pos_stk_attempts || []).slice(0, 30),
+      card_ecr_config,
+      pos_card_attempts: (state.pos_card_attempts || []).slice(0, 20),
       demand_analytics,
     };
   }
@@ -8852,5 +8890,272 @@ export class HouseholdStore {
       amount,
       reference,
     });
+  }
+
+  private cardEcrKekSecret(): string {
+    return (
+      process.env.CARD_ECR_KEK_SECRET ||
+      process.env.DARAJA_KEK_SECRET ||
+      process.env.ETIMS_KEK_SECRET ||
+      ''
+    ).trim();
+  }
+
+  async getMerchantCardEcrConfig(
+    user: StoredUserRecord,
+    baseUrl?: string
+  ): Promise<MerchantCardEcrConfig> {
+    if (user.role !== 'vendor' && !user.admin) {
+      throw new ApiError(403, 'Vendor account required');
+    }
+    const state = await this.loadVendorState(user.uid);
+    const secrets = decryptCardSecrets(state.card_secrets_enc, this.cardEcrKekSecret());
+    return sanitizePublicCardEcrConfig(
+      state.card_ecr_config || { terminals: defaultCardTerminals() },
+      secrets,
+      baseUrl
+    );
+  }
+
+  async saveMerchantCardEcrConfig(
+    user: StoredUserRecord,
+    payload: Record<string, unknown>,
+    baseUrl?: string
+  ): Promise<MerchantCardEcrConfig> {
+    if (user.role !== 'vendor' && !user.admin) {
+      throw new ApiError(403, 'Vendor account required');
+    }
+    const cloudProvider = sanitizeCloudEcrProvider(payload.cloud_provider);
+    const cloudEnv: DarajaEnv = payload.cloud_env === 'production' ? 'production' : 'sandbox';
+    const terminals =
+      payload.terminals !== undefined
+        ? sanitizeTerminalList(payload.terminals)
+        : undefined;
+    let cloudEndpointUrl: string | undefined;
+    if (payload.cloud_endpoint_url !== undefined) {
+      try {
+        cloudEndpointUrl = validateCloudEcrEndpointUrl(payload.cloud_endpoint_url);
+      } catch (err) {
+        throw new ApiError(400, err instanceof Error ? err.message : 'Invalid Cloud ECR URL');
+      }
+    }
+    let localBridgeUrl: string | undefined;
+    if (payload.local_bridge_url !== undefined) {
+      try {
+        localBridgeUrl = validateLocalBridgeUrl(payload.local_bridge_url);
+      } catch (err) {
+        throw new ApiError(400, err instanceof Error ? err.message : 'Invalid Local Bridge URL');
+      }
+    }
+
+    const clearCreds = payload.clear_credentials === true;
+    const stamp = nowUtcIso();
+    const kek = this.cardEcrKekSecret();
+
+    const saved = await this.mutateVendorState(user.uid, (doc) => {
+      const existingSecrets = clearCreds
+        ? null
+        : decryptCardSecrets(doc.card_secrets_enc, kek);
+      const nextApiKey = clearCreds
+        ? ''
+        : typeof payload.api_key === 'string' && payload.api_key.trim()
+          ? payload.api_key.trim()
+          : existingSecrets?.api_key || '';
+      const nextApiSecret = clearCreds
+        ? ''
+        : typeof payload.api_secret === 'string' && payload.api_secret.trim()
+          ? payload.api_secret.trim()
+          : existingSecrets?.api_secret || '';
+      const mergedSecrets = { api_key: nextApiKey, api_secret: nextApiSecret };
+      const enc = encryptCardSecrets(mergedSecrets, kek);
+      const webhookToken =
+        doc.card_ecr_config?.webhook_token || crypto.randomBytes(16).toString('hex');
+
+      const publicCfg = sanitizePublicCardEcrConfig(
+        {
+          default_terminal_id:
+            typeof payload.default_terminal_id === 'string'
+              ? payload.default_terminal_id
+              : doc.card_ecr_config?.default_terminal_id,
+          terminals:
+            terminals !== undefined
+              ? terminals
+              : doc.card_ecr_config?.terminals || defaultCardTerminals(),
+          cloud_provider: cloudProvider,
+          cloud_env: cloudEnv,
+          cloud_endpoint_url:
+            cloudEndpointUrl !== undefined
+              ? cloudEndpointUrl
+              : doc.card_ecr_config?.cloud_endpoint_url,
+          local_bridge_url:
+            localBridgeUrl !== undefined
+              ? localBridgeUrl
+              : doc.card_ecr_config?.local_bridge_url,
+          auto_complete_on_approval:
+            payload.auto_complete_on_approval !== undefined
+              ? Boolean(payload.auto_complete_on_approval)
+              : Boolean(doc.card_ecr_config?.auto_complete_on_approval),
+          webhook_token: webhookToken,
+          updated: stamp,
+        },
+        mergedSecrets,
+        baseUrl
+      );
+
+      doc.card_ecr_config = publicCfg;
+      doc.card_secrets_enc = enc || null;
+      return {
+        changed: true,
+        result: { config: publicCfg, webhookToken },
+      };
+    });
+
+    if (saved.webhookToken) {
+      await this.kv.setEx(CARD_ECR_WH_PREFIX + saved.webhookToken, user.uid, 86_400 * 365 * 5);
+    }
+
+    return saved.config;
+  }
+
+  async initiateShopCardEcrCharge(
+    user: StoredUserRecord,
+    payload: Record<string, unknown>,
+    baseUrl?: string
+  ) {
+    if (user.role !== 'vendor' && !user.admin) {
+      throw new ApiError(403, 'Vendor account required');
+    }
+    const amount = Math.round(Number(payload.amount || 0) * 100) / 100;
+    if (!Number.isFinite(amount) || amount < 1 || amount > 5_000_000) {
+      throw new ApiError(400, 'Enter a valid card amount (KES 1 to 5,000,000)');
+    }
+
+    const state = await this.loadVendorState(user.uid);
+    const secrets = decryptCardSecrets(state.card_secrets_enc, this.cardEcrKekSecret());
+    const cfg = sanitizePublicCardEcrConfig(
+      state.card_ecr_config || { terminals: defaultCardTerminals() },
+      secrets,
+      baseUrl
+    );
+
+    const terminalId = String(payload.terminal_id || cfg.default_terminal_id || '').trim();
+    const terminal =
+      cfg.terminals.find((t) => t.id === terminalId) ||
+      cfg.terminals.find((t) => t.mode === 'ecr_cloud') ||
+      cfg.terminals[0];
+
+    let webhookToken = cfg.webhook_token || '';
+    if (!webhookToken) {
+      webhookToken = crypto.randomBytes(16).toString('hex');
+      await this.mutateVendorState(user.uid, (doc) => {
+        if (!doc.card_ecr_config) {
+          doc.card_ecr_config = cfg;
+        }
+        doc.card_ecr_config.webhook_token = webhookToken;
+        return { changed: true, result: null };
+      });
+    }
+    await this.kv.setEx(CARD_ECR_WH_PREFIX + webhookToken, user.uid, 86_400 * 365 * 5);
+
+    const callbackUrl =
+      cfg.callback_url && /^https?:\/\//i.test(cfg.callback_url)
+        ? cfg.callback_url
+        : baseUrl
+          ? `${baseUrl.replace(/\/+$/, '')}/api/card/ecr-callback/${webhookToken}`
+          : '';
+
+    const attemptId = `ecr_${Date.now().toString(36)}_${crypto.randomBytes(5).toString('hex')}`;
+    const reference =
+      String(payload.reference || `CARD-${Date.now().toString().slice(-4)}`)
+        .replace(/[^A-Za-z0-9._-]/g, '')
+        .slice(0, 24) || 'CARDPOS';
+
+    let result: UnifiedCardPaymentResult;
+    try {
+      result = await initiateCloudEcrCharge({
+        attemptId,
+        provider: terminal?.cloud_provider || cfg.cloud_provider,
+        env: cfg.cloud_env,
+        endpointUrl: cfg.cloud_endpoint_url,
+        apiKey: secrets?.api_key,
+        apiSecret: secrets?.api_secret,
+        amount,
+        reference,
+        callbackUrl,
+        terminal,
+        sandboxSimulate: payload.sandbox_simulate === true,
+      });
+    } catch (err) {
+      throw new ApiError(
+        400,
+        err instanceof Error ? err.message : 'Unable to push amount to Cloud ECR PDQ terminal',
+        'shop_card_ecr_failed'
+      );
+    }
+
+    const storedAttempt: UnifiedCardPaymentResult = {
+      ...result,
+      owner_uid: user.uid,
+    };
+
+    await this.mutateVendorState(user.uid, (doc) => {
+      doc.pos_card_attempts = [storedAttempt, ...(doc.pos_card_attempts || [])].slice(0, 100);
+      return { changed: true, result: null };
+    });
+
+    return { ok: true, result: storedAttempt };
+  }
+
+  async getShopCardEcrStatus(user: StoredUserRecord, attemptId: string) {
+    if (user.role !== 'vendor' && !user.admin) {
+      throw new ApiError(403, 'Vendor account required');
+    }
+    const cleanId = String(attemptId || '').trim();
+    if (!cleanId) throw new ApiError(400, 'Missing ECR attempt ID');
+
+    const state = await this.loadVendorState(user.uid);
+    const attempt = (state.pos_card_attempts || []).find((a) => a.attempt_id === cleanId);
+    if (!attempt) throw new ApiError(404, 'Card ECR attempt not found for this shop');
+    return { ok: true, result: attempt };
+  }
+
+  async handleTenantCardEcrCallback(webhookToken: string, body: Record<string, unknown>) {
+    const cleanToken = String(webhookToken || '').trim();
+    if (!cleanToken) return { ok: true };
+    const merchantUid = await this.kv.get(CARD_ECR_WH_PREFIX + cleanToken);
+    if (!merchantUid) return { ok: true };
+
+    const attemptId = String(
+      body.attempt_id || body.OrderTrackingId || body.order_tracking_id || ''
+    ).trim();
+    if (!attemptId) return { ok: true };
+
+    await this.mutateVendorState(merchantUid, (doc) => {
+      const target = (doc.pos_card_attempts || []).find(
+        (a) => a.attempt_id === attemptId && a.owner_uid === merchantUid
+      );
+      if (!target) return { changed: false, result: null };
+      const normalized = normalizeUnifiedCardResult(body, {
+        attemptId: target.attempt_id,
+        mode: target.mode,
+        amount: target.amount,
+        acquirerBank: target.acquirerBank,
+        cardScheme: target.cardScheme,
+        terminalId: target.terminalId,
+        terminalLabel: target.terminalLabel,
+      });
+      target.status = normalized.status;
+      if (normalized.rrn) target.rrn = normalized.rrn;
+      if (normalized.authCode) target.authCode = normalized.authCode;
+      if (normalized.cardScheme) target.cardScheme = normalized.cardScheme;
+      if (normalized.maskedPan) target.maskedPan = normalized.maskedPan;
+      if (normalized.last4) target.last4 = normalized.last4;
+      if (normalized.acquirerBank) target.acquirerBank = normalized.acquirerBank;
+      if (normalized.statusMessage) target.statusMessage = normalized.statusMessage;
+      target.updated = nowUtcIso();
+      return { changed: true, result: null };
+    });
+
+    return { ok: true };
   }
 }

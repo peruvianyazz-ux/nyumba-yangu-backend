@@ -534,6 +534,57 @@ export interface MerchantQrResult {
   instructions: string;
 }
 
+export type CardTerminalMode = 'manual' | 'ecr_cloud' | 'ecr_local';
+export type CloudEcrProviderId = 'pesapal_sabi' | 'dpo_pay' | 'cellulant' | 'custom_cloud_ecr';
+
+export interface CardTerminalProfile {
+  id: string;
+  label: string;
+  mode: CardTerminalMode;
+  acquirer_bank: string;
+  default_scheme?: string;
+  terminal_serial?: string;
+  cloud_provider?: CloudEcrProviderId;
+  local_bridge_url?: string;
+  active: boolean;
+}
+
+export interface MerchantCardEcrConfig {
+  default_terminal_id?: string;
+  terminals: CardTerminalProfile[];
+  cloud_provider: CloudEcrProviderId;
+  cloud_env: DarajaEnv;
+  cloud_endpoint_url?: string;
+  local_bridge_url?: string;
+  auto_complete_on_approval?: boolean;
+  has_api_key: boolean;
+  has_api_secret: boolean;
+  api_key_masked?: string;
+  webhook_token?: string;
+  callback_url?: string;
+  updated?: string;
+}
+
+export interface UnifiedCardPaymentResult {
+  attempt_id: string;
+  owner_uid?: string;
+  mode: 'MANUAL' | 'ECR_CLOUD' | 'ECR_LOCAL';
+  status: 'PENDING' | 'APPROVED' | 'DECLINED' | 'TIMEOUT';
+  amount: number;
+  rrn?: string;
+  authCode?: string;
+  cardScheme?: string;
+  maskedPan?: string;
+  last4?: string;
+  acquirerBank?: string;
+  terminalId?: string;
+  terminalLabel?: string;
+  kraPaymentCode: '04';
+  statusMessage?: string;
+  created?: string;
+  updated: string;
+}
+
 export interface VendorListing {
   id: string;
   vendor_uid: string;
