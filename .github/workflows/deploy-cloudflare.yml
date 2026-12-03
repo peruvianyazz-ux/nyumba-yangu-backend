@@ -17,10 +17,11 @@ jobs:
       - name: Install & Build Frontend Assets
         run: |
           if [ -f package-lock.json ]; then
-            npm ci --legacy-peer-deps --no-audit --no-fund
+            npm ci --legacy-peer-deps --no-audit --no-fund || npm install --legacy-peer-deps --no-audit --no-fund
           else
             npm install --legacy-peer-deps --no-audit --no-fund
           fi
+          npm run lint
           npm run build
           rm -rf dist/src/assets
           node -e "
@@ -44,6 +45,7 @@ jobs:
               }
             }
           "
+          npx --yes wrangler@4 deploy --dry-run
       - name: Check Cloudflare Credentials
         id: cf_check
         env:
@@ -57,7 +59,11 @@ jobs:
           fi
       - name: Deploy to Cloudflare Workers
         if: steps.cf_check.outputs.configured == 'true'
-        uses: cloudflare/wrangler-action@v3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -n "$CF_ACCOUNT_ID" ]; then
+            export CLOUDFLARE_ACCOUNT_ID="$CF_ACCOUNT_ID"
+          fi
+          npx --yes wrangler@4 deploy
