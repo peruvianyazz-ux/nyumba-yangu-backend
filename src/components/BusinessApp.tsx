@@ -2,14 +2,16 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   ArrowLeftRight,
+  Banknote,
   BarChart3,
   Barcode,
-  CalendarDays,
+  Building2,
   Camera,
   Check,
   ChevronDown,
   ChevronUp,
   Copy,
+  CreditCard,
   Database,
   Download,
   FileDown,
@@ -24,6 +26,7 @@ import {
   Package,
   Plus,
   Printer,
+  QrCode,
   Receipt,
   RefreshCw,
   Save,
@@ -43,13 +46,20 @@ import {
   Upload,
   User,
   Users,
+  Wallet,
   WifiOff,
   X,
+  CalendarDays,
 } from 'lucide-react';
 import { ApiHttpError, api } from '../lib/api.ts';
 import { getAppPlatform } from '../lib/appPlatform.ts';
 import { useExtraKenyanCatalog } from '../lib/extraCatalog.ts';
 import { compressProductPhotoHd } from '../lib/imageCompression.ts';
+import {
+  loadOfflinePosSalesQueue,
+  saveOfflinePosSalesQueue,
+  type OfflinePosBatch,
+} from '../lib/localCache.ts';
 import {
   playPosScanBeep,
   useHardwareBarcodeScanner,
@@ -60,6 +70,16 @@ import { KENYA_COUNTIES, searchKenyaTowns, townsForCounty } from '../shared/keny
 import { compareCatalogAndVendorPrices, normalizeBarcode, suggestCanonicalTitle } from '../shared/canonicalProduct.ts';
 import { FIFTEEN_DEPARTMENTS } from '../shared/kenyaCatalog500k.ts';
 import { DEFAULT_PRODUCTS } from '../shared/catalog.ts';
+import {
+  ETIMS_PAYMENT_LABELS,
+  ETIMS_TAX_TYPE_LABELS,
+  calculateEtimsLineTax,
+  calculateEtimsReceiptTotals,
+  defaultEtimsConfig,
+  effectiveTaxTypeForSku,
+  getEtimsVerticalDefaults,
+  isValidKraPin,
+} from '../shared/etims.ts';
 import {
   analyzeSkuIntelligence,
   formatDisplayDate,
@@ -91,8 +111,11 @@ const ALL_VENDOR_CATEGORIES = Array.from(
   ])
 );
 import type {
+  EtimsQueueItem,
+  EtimsVendorConfig,
   EventCategory,
   HouseholdData,
+  KraTaxTypeCode,
   LocalEvent,
   MarketPriceEntry,
   PosConnectorStatus,
@@ -115,8 +138,10 @@ import { BusinessTypeSelectorGrid } from './BusinessTypeSelectorGrid.tsx';
 import {
   EditRestockModal,
   EditSaleModal,
+  EtimsSettingsModal,
   PinSwitchModal,
   PosReceiptModal,
+  QrSvgGraphic,
   StaffManagerModal,
   type PosReceiptData,
 } from './BusinessModals.tsx';
@@ -158,6 +183,10 @@ interface RestockDraftRow {
   note: string;
   add_to_skus: boolean;
   expense_mode: VendorExpenseMode;
+  tax_ty_cd: KraTaxTypeCode;
+  vat_eligible: boolean;
+  supplier_kra_pin: string;
+  etims_cu_invc_no: string;
 }
 
 interface SaleDraftRow {
@@ -188,6 +217,8 @@ interface SkuDraftRow {
   reorder_level: string;
   published: boolean;
   contact_info: string;
+  tax_ty_cd: KraTaxTypeCode;
+  item_cls_cd: string;
 }
 
 function makeLocalId(): string {
@@ -195,6 +226,7 @@ function makeLocalId(): string {
 }
 
 function toSkuDraft(s: VendorSku): SkuDraftRow {
+  const etimsDef = getEtimsVerticalDefaults(s.category);
   return {
     id: s.id,
     sku_code: s.sku_code || '',
@@ -214,6 +246,8 @@ function toSkuDraft(s: VendorSku): SkuDraftRow {
     reorder_level: String(s.reorder_level ?? 5),
     published: Boolean(s.published),
     contact_info: s.contact_info || '',
+    tax_ty_cd: s.tax_ty_cd || etimsDef.defaultTaxTyCd,
+    item_cls_cd: s.item_cls_cd || etimsDef.itemClsCd,
   };
 }
 
@@ -231,6 +265,7 @@ function defaultExpenseModeForVertical(vertical?: BusinessVerticalConfig): Vendo
 
 function emptyRestockRow(vertical?: BusinessVerticalConfig): RestockDraftRow {
   const defaultAddToSkus = vertical ? vertical.fields.purchaseDefaultAddToSkus !== false : true;
+  const etimsDef = getEtimsVerticalDefaults(vertical?.id);
   return {
     localId: makeLocalId(),
     sku_id: '',
@@ -246,16 +281,19 @@ function emptyRestockRow(vertical?: BusinessVerticalConfig): RestockDraftRow {
     note: '',
     add_to_skus: defaultAddToSkus,
     expense_mode: defaultExpenseModeForVertical(vertical),
+    tax_ty_cd: etimsDef.defaultTaxTyCd,
+    vat_eligible: etimsDef.defaultTaxTyCd === 'B' || etimsDef.defaultTaxTyCd === 'E',
+    supplier_kra_pin: '',
+    etims_cu_invc_no: '',
   };
 }
 
-function emptySaleRow(skus: VendorSku[]): SaleDraftRow {
-  const first = skus.find((s) => Number(s.units_remaining || 0) > 0) || skus[0];
+function emptySaleRow(): SaleDraftRow {
   return {
     localId: makeLocalId(),
-    sku_id: first ? first.id : '',
+    sku_id: '',
     qty: '1',
-    unit_price: first ? String(first.sell_price || 0) : '0',
+    unit_price: '0',
     note: '',
   };
 }
@@ -385,7 +423,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
   const [sales, setSales] = useState<VendorSale[]>([]);
   const [saleDate, setSaleDate] = useState(todayIsoDate());
-  const [saleRows, setSaleRows] = useState<SaleDraftRow[]>([]);
+  const [saleRows, setSaleRows] = useState<SaleDraftRow[]>(() => [emptySaleRow()]);
   const [scanInput, setScanInput] = useState('');
   const [instantDeductOnScan, setInstantDeductOnScan] = useState(false);
   const [barcodeScannerState, setBarcodeScannerState] = useState<{
@@ -396,13 +434,27 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const appPlatform = useMemo(() => getAppPlatform(), []);
   const { items: extraCatalog } = useExtraKenyanCatalog();
   const [salePaymentMethod, setSalePaymentMethod] = useState<SalePaymentMethod>('cash');
+  const [salePaymentProvider, setSalePaymentProvider] = useState('');
+  const [salePaymentReference, setSalePaymentReference] = useState('');
+  const [saleCustomerKraPin, setSaleCustomerKraPin] = useState('');
   const [tenderedCash, setTenderedCash] = useState('');
   const [splitCash, setSplitCash] = useState('');
   const [splitMpesa, setSplitMpesa] = useState('');
+  const [splitCard, setSplitCard] = useState('');
+  const [splitWallet, setSplitWallet] = useState('');
+  const [splitBank, setSplitBank] = useState('');
   const [creditCustomer, setCreditCustomer] = useState('');
   const [creditPaid, setCreditPaid] = useState(false);
   const [editingSale, setEditingSale] = useState<VendorSale | null>(null);
   const [receiptData, setReceiptData] = useState<PosReceiptData | null>(null);
+
+  // KRA eTIMS & Offline POS Batches
+  const [etimsConfig, setEtimsConfig] = useState<EtimsVendorConfig>(() => defaultEtimsConfig());
+  const [etimsQueue, setEtimsQueue] = useState<EtimsQueueItem[]>([]);
+  const [showEtimsModal, setShowEtimsModal] = useState(false);
+  const [offlinePosBatches, setOfflinePosBatches] = useState<OfflinePosBatch[]>(() =>
+    loadOfflinePosSalesQueue(session.uid)
+  );
 
   // Staff & Cashier Lock Mode
   const [staff, setStaff] = useState<VendorStaffMember[]>([]);
@@ -540,10 +592,12 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       setStaff(bizRes.staff || []);
       setVendorAds(bizRes.ads || []);
       setPos(bizRes.pos);
-      setEvents(evtRes.events || []);
-      if (nextSkus.length > 0) {
-        setSaleRows((cur) => (cur.length > 0 ? cur : [emptySaleRow(nextSkus)]));
+      if (bizRes.etims_config) {
+        setEtimsConfig(bizRes.etims_config);
       }
+      setEtimsQueue(bizRes.etims_queue || []);
+      setEvents(evtRes.events || []);
+      setSaleRows((cur) => (cur.length > 0 ? cur : [emptySaleRow()]));
     } catch (err) {
       onNotify(
         err instanceof Error ? err.message : 'Unable to load store inventory yet.',
@@ -609,6 +663,12 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         contact_info: (profile.contact_info || '').trim(),
         ...(profile.icon ? { icon: profile.icon } : {}),
         ...(profile.stock_display_mode ? { stock_display_mode: profile.stock_display_mode } : {}),
+        ...(profile.mpesa_till_or_paybill?.trim()
+          ? { mpesa_till_or_paybill: profile.mpesa_till_or_paybill.trim() }
+          : {}),
+        ...(profile.bank_account_hint?.trim()
+          ? { bank_account_hint: profile.bank_account_hint.trim() }
+          : {}),
         business_type: activeVerticalId,
       };
       const res = await api.updateProfileSettings(session.token, {
@@ -736,6 +796,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   // Bulk SKU Editor handlers
   const handleAddSkuRow = () => {
     const codePrefix = vertical.fields.codePlaceholder.split('-')[0] || 'SKU';
+    const etimsDef = getEtimsVerticalDefaults(vertical.id);
     const newId = `new_${makeLocalId()}`;
     setSkuDrafts((prev) => [
       {
@@ -758,6 +819,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         reorder_level: '5',
         published: true,
         contact_info: profile.contact_info || '',
+        tax_ty_cd: etimsConfig.default_tax_ty_cd || etimsDef.defaultTaxTyCd,
+        item_cls_cd: etimsDef.itemClsCd,
       },
       ...prev,
     ]);
@@ -825,6 +888,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           reorder_level: Math.max(0, Number(d.reorder_level || 0)),
           published: d.published,
           contact_info: d.contact_info.trim(),
+          tax_ty_cd: d.tax_ty_cd || getEtimsVerticalDefaults(d.category).defaultTaxTyCd,
+          ...(d.item_cls_cd.trim() ? { item_cls_cd: d.item_cls_cd.trim() } : {}),
         };
       });
       const res = await api.bulkSaveSkus(session.token, upserts, deletedSkuIds);
@@ -832,8 +897,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       setSkus(savedSkus);
       setSkuDrafts(savedSkus.map(toSkuDraft));
       setDeletedSkuIds([]);
-      if (saleRows.length === 0 && savedSkus.length > 0) {
-        setSaleRows([emptySaleRow(savedSkus)]);
+      if (saleRows.length === 0) {
+        setSaleRows([emptySaleRow()]);
       }
       await onRefreshVendorMarket();
       onNotify(`Saved ${savedSkus.length} SKU(s) & updated Vendor Prices`);
@@ -1061,6 +1126,12 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           note: r.note.trim(),
           add_to_skus: r.add_to_skus,
           expense_mode: r.add_to_skus ? 'resale_stock' : r.expense_mode,
+          tax_ty_cd: r.vat_eligible ? r.tax_ty_cd || 'B' : 'D',
+          vat_eligible: r.vat_eligible,
+          ...(r.supplier_kra_pin.trim()
+            ? { supplier_kra_pin: r.supplier_kra_pin.trim().toUpperCase() }
+            : {}),
+          ...(r.etims_cu_invc_no.trim() ? { etims_cu_invc_no: r.etims_cu_invc_no.trim() } : {}),
         };
       });
     if (cleaned.length === 0) {
@@ -1276,6 +1347,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     }
     if (action.kind === 'quick_sku') {
       const codePrefix = vertical.fields.codePlaceholder.split('-')[0] || 'SKU';
+      const etimsDef = getEtimsVerticalDefaults(action.prefill?.category || vertical.id);
       const newId = `new_${makeLocalId()}`;
       setSkuDrafts((prev) => [
         {
@@ -1298,6 +1370,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           reorder_level: '5',
           published: true,
           contact_info: profile.contact_info || '',
+          tax_ty_cd: etimsConfig.default_tax_ty_cd || etimsDef.defaultTaxTyCd,
+          item_cls_cd: etimsDef.itemClsCd,
         },
         ...prev,
       ]);
@@ -1309,6 +1383,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     if (action.kind === 'quick_expense') {
       const mode = action.prefill?.expense_mode || defaultExpenseModeForVertical(vertical);
       const isResale = mode === 'resale_stock';
+      const etimsDef = getEtimsVerticalDefaults(action.prefill?.category || vertical.id);
       setRestockRows((prev) => [
         {
           localId: makeLocalId(),
@@ -1325,6 +1400,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           note: '',
           add_to_skus: isResale,
           expense_mode: mode,
+          tax_ty_cd: etimsDef.defaultTaxTyCd,
+          vat_eligible: etimsDef.defaultTaxTyCd === 'B' || etimsDef.defaultTaxTyCd === 'E',
+          supplier_kra_pin: '',
+          etims_cu_invc_no: '',
         },
         ...prev.filter((r) => Boolean(r.sku_id || r.item_name.trim())),
       ]);
@@ -1572,43 +1651,54 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     }
   };
 
-  // Quick POS scan / tile add helper
-  const addSkuToSaleCart = useCallback(
-    (sku: VendorSku) => {
-      setSaleRows((prev) => {
-        const existingIdx = prev.findIndex((r) => r.sku_id === sku.id);
-        if (existingIdx >= 0) {
-          return prev.map((r, i) =>
-            i === existingIdx ? { ...r, qty: String(Number(r.qty || 0) + 1) } : r
-          );
-        }
-        const onlyEmptyPlaceholder =
-          prev.length === 1 && (!prev[0].sku_id || (prev[0].qty === '1' && skus.length > 0 && prev.every((x) => x.note === '' && x.localId === prev[0].localId)));
-        if (onlyEmptyPlaceholder && !prev[0].sku_id) {
-          return [
-            {
-              localId: prev[0].localId,
-              sku_id: sku.id,
-              qty: '1',
-              unit_price: String(sku.sell_price || 0),
-              note: '',
-            },
-          ];
-        }
-        return [
-          ...prev,
-          {
-            localId: makeLocalId(),
-            sku_id: sku.id,
-            qty: '1',
-            unit_price: String(sku.sell_price || 0),
-            note: '',
-          },
-        ];
-      });
-    },
-    [skus.length]
-  );
+  // Quick POS scan / tile add / reference code queue helper
+  const addSkuToSaleCart = useCallback((sku: VendorSku) => {
+    setSaleRows((prev) => {
+      const existingIdx = prev.findIndex((r) => r.sku_id === sku.id);
+      if (existingIdx >= 0) {
+        return prev.map((r, i) =>
+          i === existingIdx ? { ...r, qty: String(Number(r.qty || 0) + 1) } : r
+        );
+      }
+      const emptyIdx = prev.findIndex((r) => !r.sku_id);
+      if (emptyIdx >= 0) {
+        return prev.map((r, i) =>
+          i === emptyIdx
+            ? {
+                ...r,
+                sku_id: sku.id,
+                qty: '1',
+                unit_price: String(sku.sell_price || 0),
+                note: '',
+              }
+            : r
+        );
+      }
+      return [
+        ...prev,
+        {
+          localId: makeLocalId(),
+          sku_id: sku.id,
+          qty: '1',
+          unit_price: String(sku.sell_price || 0),
+          note: '',
+        },
+      ];
+    });
+  }, []);
+
+  const scanSuggestions = useMemo(() => {
+    const q = scanInput.trim().toLowerCase();
+    if (!q) return [];
+    return skus
+      .filter(
+        (s) =>
+          s.sku_code.toLowerCase().includes(q) ||
+          (s.barcode || '').toLowerCase().includes(q) ||
+          s.name.toLowerCase().includes(q)
+      )
+      .slice(0, 6);
+  }, [scanInput, skus]);
 
   const handleScanLookup = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -1643,8 +1733,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     setScanInput('');
     onNotify(
       cleanBarcode && normalizeBarcode(exactMatch.barcode) === cleanBarcode
-        ? `Scanned EAN: ${cleanBarcode} — Added ${exactMatch.name}`
-        : `Added ${exactMatch.name} to POS cart`
+        ? `Scanned EAN: ${cleanBarcode} — Queued ${exactMatch.name} to cart`
+        : `Queued ${exactMatch.name} (${exactMatch.sku_code}) to customer cart`
     );
   };
 
@@ -1824,6 +1914,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           onNotify(`Scanned EAN: ${clean} — Already linked to ${existing.name || existing.sku_code}`);
           return;
         }
+        const etimsDef = getEtimsVerticalDefaults(canonical.category);
         setSkuDrafts((prev) => [
           {
             id: `new_${makeLocalId()}`,
@@ -1845,6 +1936,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
             reorder_level: '5',
             published: true,
             contact_info: profile.contact_info || '',
+            tax_ty_cd: etimsConfig.default_tax_ty_cd || etimsDef.defaultTaxTyCd,
+            item_cls_cd: etimsDef.itemClsCd,
           },
           ...prev,
         ]);
@@ -1928,6 +2021,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           onNotify(`Scanned EAN: ${clean} — Found ${existing.name || existing.sku_code}`);
           return;
         }
+        const etimsDef = getEtimsVerticalDefaults(canonical.category);
         setSkuDrafts((prev) => [
           {
             id: `new_${makeLocalId()}`,
@@ -1949,6 +2043,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
             reorder_level: '5',
             published: true,
             contact_info: profile.contact_info || '',
+            tax_ty_cd: etimsConfig.default_tax_ty_cd || etimsDef.defaultTaxTyCd,
+            item_cls_cd: etimsDef.itemClsCd,
           },
           ...prev,
         ]);
@@ -1981,48 +2077,428 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     minLength: 6,
   });
 
-  // Multi-item Sale handler
-  const saleDraftTotal = useMemo(
-    () =>
-      saleRows.reduce(
-        (acc, r) => acc + Math.max(0, Number(r.qty || 0)) * Math.max(0, Number(r.unit_price || 0)),
+  // KRA eTIMS & Offline POS Sync helpers
+  const dispatchVscuQueueItems = useCallback(
+    async (queueItems: EtimsQueueItem[], cfg: EtimsVendorConfig) => {
+      if (cfg.mode !== 'vscu' || !cfg.vscu_endpoint_url) {
+        return [];
+      }
+      const pending = queueItems.filter((q) => q.status !== 'synced');
+      if (pending.length === 0) return [];
+      const endpointBase = cfg.vscu_endpoint_url.trim().replace(/\/+$/, '');
+      const acks: Array<{
+        queue_id?: string;
+        receipt_id?: string;
+        cur_rcpt_no?: number;
+        tot_rcpt_no?: number;
+        intrl_data?: string;
+        rcpt_sign?: string;
+        sdc_date_time?: string;
+        sdc_id?: string;
+        last_error?: string;
+      }> = [];
+
+      for (const item of pending) {
+        try {
+          const resp = await fetch(`${endpointBase}/saveTrnsSalesOsdc`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(item.payload),
+          });
+          const body = (await resp.json().catch(() => ({}))) as {
+            resultCd?: string;
+            resultMsg?: string;
+            data?: {
+              curRcptNo?: number;
+              totRcptNo?: number;
+              intrlData?: string;
+              rcptSign?: string;
+              sdcDateTime?: string;
+            };
+          };
+          if (resp.ok && body.resultCd === '000' && body.data?.rcptSign) {
+            acks.push({
+              queue_id: item.id,
+              receipt_id: item.receipt_id,
+              cur_rcpt_no: Number(body.data.curRcptNo || item.invc_no),
+              tot_rcpt_no: Number(body.data.totRcptNo || item.invc_no),
+              intrl_data: body.data.intrlData,
+              rcpt_sign: body.data.rcptSign,
+              sdc_date_time: body.data.sdcDateTime,
+              sdc_id: cfg.dvc_srl_no || 'VSCU-LOCAL',
+            });
+          } else {
+            acks.push({
+              queue_id: item.id,
+              receipt_id: item.receipt_id,
+              last_error: body.resultMsg || `VSCU HTTP ${resp.status}`,
+            });
+          }
+        } catch (err) {
+          acks.push({
+            queue_id: item.id,
+            receipt_id: item.receipt_id,
+            last_error: err instanceof Error ? err.message : 'Local VSCU unreachable',
+          });
+        }
+      }
+      return acks;
+    },
+    []
+  );
+
+  const handleSaveEtimsConfig = async (payload: {
+    mode: EtimsVendorConfig['mode'];
+    tax_regime: EtimsVendorConfig['tax_regime'];
+    tin: string;
+    bhf_id?: string;
+    dvc_srl_no?: string;
+    env?: 'sandbox' | 'production';
+    cmc_key?: string;
+    clear_cmc_key?: boolean;
+    vscu_endpoint_url?: string;
+    default_tax_ty_cd?: KraTaxTypeCode;
+    prices_tax_inclusive?: boolean;
+    catering_or_levy_pct?: number;
+    auto_fiscalize_pos?: boolean;
+  }) => {
+    setSaving(true);
+    try {
+      const res = await api.saveEtimsConfig(session.token, payload);
+      setEtimsConfig(res.etims_config);
+      setEtimsQueue(res.etims_queue || []);
+      onNotify(`Saved KRA eTIMS settings (${res.etims_config.mode.toUpperCase()})`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSyncEtimsQueue = async () => {
+    setSaving(true);
+    try {
+      const vscuAcks =
+        etimsConfig.mode === 'vscu'
+          ? await dispatchVscuQueueItems(etimsQueue, etimsConfig)
+          : [];
+      const res = await api.syncEtimsQueue(
+        session.token,
+        vscuAcks.length > 0 ? { vscu_acks: vscuAcks } : {}
+      );
+      setSales(res.sales || []);
+      setEtimsConfig(res.etims_config);
+      setEtimsQueue(res.etims_queue || []);
+      onNotify(
+        `eTIMS Queue: ${res.synced} fiscalized${res.failed > 0 ? `, ${res.failed} pending/retry` : ''}`
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to sync eTIMS queue', 'err');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleFiscalizeReceipt = async (receiptId: string) => {
+    setSaving(true);
+    try {
+      const res = await api.fiscalizeReceipt(session.token, { receipt_id: receiptId });
+      let latestSales = res.sales || [];
+      let latestConfig = res.etims_config;
+      let latestQueue = res.etims_queue || [];
+      if (latestConfig.mode === 'vscu') {
+        const acks = await dispatchVscuQueueItems(
+          latestQueue.filter((q) => q.receipt_id === receiptId),
+          latestConfig
+        );
+        if (acks.length > 0) {
+          const syncRes = await api.syncEtimsQueue(session.token, { vscu_acks: acks });
+          latestSales = syncRes.sales || latestSales;
+          latestConfig = syncRes.etims_config;
+          latestQueue = syncRes.etims_queue || latestQueue;
+        }
+      }
+      setSales(latestSales);
+      setEtimsConfig(latestConfig);
+      setEtimsQueue(latestQueue);
+      const matched = latestSales.filter((s) => s.receipt_id === receiptId);
+      if (matched.length > 0) {
+        setReceiptData((prev) =>
+          prev && prev.receiptId === receiptId ? { ...prev, etims: matched[0].etims } : prev
+        );
+      }
+      onNotify('Receipt sent to KRA eTIMS');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to fiscalize receipt', 'err');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleIssueCreditNote = async (receiptId: string, reason: string) => {
+    setSaving(true);
+    try {
+      const res = await api.issueEtimsCreditNote(session.token, {
+        receipt_id: receiptId,
+        reason,
+      });
+      const updatedSkus = res.skus || [];
+      setSkus(updatedSkus);
+      setSkuDrafts(updatedSkus.map(toSkuDraft));
+      setSales(res.sales || []);
+      setEtimsConfig(res.etims_config);
+      setEtimsQueue(res.etims_queue || []);
+      await onRefreshVendorMarket();
+      const cnSales = (res.sales || []).filter(
+        (s) => s.receipt_id === res.credit_note_receipt_id
+      );
+      if (cnSales.length > 0) {
+        openReceiptForSale(cnSales[0], res.sales || [], updatedSkus);
+      }
+      onNotify('KRA Credit Note issued and stock restored');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to issue credit note', 'err');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSyncOfflinePosBatches = async () => {
+    if (offlinePosBatches.length === 0) return;
+    setSaving(true);
+    const remaining: OfflinePosBatch[] = [];
+    let syncedCount = 0;
+    try {
+      for (const batch of offlinePosBatches) {
+        try {
+          const res = await api.recordVendorSales(
+            session.token,
+            batch.items as Parameters<typeof api.recordVendorSales>[1],
+            batch.date
+          );
+          const updatedSkus = res.skus || [];
+          setSkus(updatedSkus);
+          setSkuDrafts(updatedSkus.map(toSkuDraft));
+          setSales(res.sales || []);
+          if (res.etims_config) setEtimsConfig(res.etims_config);
+          if (res.etims_queue) setEtimsQueue(res.etims_queue);
+          syncedCount += 1;
+        } catch {
+          remaining.push(batch);
+        }
+      }
+      setOfflinePosBatches(remaining);
+      saveOfflinePosSalesQueue(session.uid, remaining);
+      if (syncedCount > 0) {
+        await onRefreshVendorMarket();
+        onNotify(`Synced ${syncedCount} offline POS checkout(s) to server`);
+      } else {
+        onNotify('Could not sync offline checkouts yet — check connection.', 'err');
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // Multi-item Sale handler (Combined 1-Receipt Checkout + 7 Kenya Payment Channels + Offline Queue)
+  const saleCartSummary = useMemo(() => {
+    const valid = saleRows.filter((r) => r.sku_id && Number(r.qty) > 0);
+    const calcs = valid.map((r) => {
+      const sku = skus.find((s) => s.id === r.sku_id);
+      const unitPrice =
+        r.unit_price !== '' ? Math.max(0, Number(r.unit_price)) : Number(sku?.sell_price || 0);
+      const taxTyCd = effectiveTaxTypeForSku(
+        sku,
+        etimsConfig.tax_regime,
+        etimsConfig.default_tax_ty_cd
+      );
+      return calculateEtimsLineTax({
+        qty: Math.max(0, Number(r.qty || 0)),
+        unitPrice,
+        taxTyCd,
+        taxInclusive: etimsConfig.prices_tax_inclusive !== false,
+      });
+    });
+    return {
+      itemCount: valid.length,
+      totals: calculateEtimsReceiptTotals(calcs),
+    };
+  }, [etimsConfig.default_tax_ty_cd, etimsConfig.prices_tax_inclusive, etimsConfig.tax_regime, saleRows, skus]);
+
+  const saleDraftTotal = saleCartSummary.totals.totAmt;
+
+  const buildPaymentQrPayload = useCallback(
+    (amount: number, refHint?: string) => {
+      const till = profile.mpesa_till_or_paybill?.trim() || profile.contact_info?.trim() || '';
+      const shop = (profile.shop_name || session.username).slice(0, 32);
+      const amt = Math.round(amount * 100) / 100;
+      if (till) {
+        return `PAY:${shop}|TILL:${till}|AMT:KES ${amt}${refHint ? `|REF:${refHint}` : ''}`;
+      }
+      return `MAZE-PAY|MERCHANT:${shop}|AMT:KES ${amt}`;
+    },
+    [profile.contact_info, profile.mpesa_till_or_paybill, profile.shop_name, session.username]
+  );
+
+  const openReceiptForSale = useCallback(
+    (s: VendorSale, overrideSales?: VendorSale[], overrideSkus?: VendorSku[]) => {
+      const sourceSales = overrideSales || sales;
+      const sourceSkus = overrideSkus || skus;
+      const grouped = s.receipt_id
+        ? sourceSales.filter((row) => row.receipt_id === s.receipt_id)
+        : [s];
+      const rows = grouped.length > 0 ? grouped : [s];
+      const primary = rows[0];
+      const payMethod = primary.payment_method || (primary.channel === 'pos' ? 'mpesa' : 'cash');
+      const totalAmt = rows.reduce((acc, row) => acc + Number(row.total || 0), 0);
+      const totalTaxable = rows.reduce(
+        (acc, row) => acc + Number(row.taxable_amount ?? row.total ?? 0),
         0
-      ),
-    [saleRows]
+      );
+      const totalTax = rows.reduce((acc, row) => acc + Number(row.tax_amount ?? 0), 0);
+      const sumField = (key: 'cash_amount' | 'mpesa_amount' | 'card_amount' | 'wallet_amount' | 'bank_amount') =>
+        rows.reduce((acc, row) => acc + Number(row[key] || 0), 0);
+
+      setReceiptData({
+        receiptId: primary.receipt_id,
+        receiptNo: primary.receipt_no || primary.id.toUpperCase().slice(0, 10),
+        date: primary.date,
+        shopName: profile.shop_name || session.username,
+        kraPin: etimsConfig.tin || profile.kra_pin || undefined,
+        location: [
+          profile.exact_location,
+          profile.town,
+          profile.county ? `${profile.county} County` : '',
+        ]
+          .filter(Boolean)
+          .join(', '),
+        cashierName: primary.cashier_name || session.username,
+        paymentMethod: payMethod,
+        paymentProvider: primary.payment_provider,
+        paymentReference: primary.payment_reference,
+        customerName: primary.customer_name,
+        customerKraPin: primary.customer_kra_pin,
+        cashAmount: payMethod === 'split' ? sumField('cash_amount') : primary.cash_amount,
+        mpesaAmount: payMethod === 'split' ? sumField('mpesa_amount') : primary.mpesa_amount,
+        cardAmount: payMethod === 'split' ? sumField('card_amount') : primary.card_amount,
+        walletAmount: payMethod === 'split' ? sumField('wallet_amount') : primary.wallet_amount,
+        bankAmount: payMethod === 'split' ? sumField('bank_amount') : primary.bank_amount,
+        total: Math.round(totalAmt * 100) / 100,
+        taxableAmount: Math.round(totalTaxable * 100) / 100,
+        taxAmount: Math.round(totalTax * 100) / 100,
+        rcptTyCd: primary.rcpt_ty_cd || primary.etims?.rcpt_ty_cd || 'S',
+        etims: primary.etims,
+        paymentQrPayload:
+          payMethod === 'wallet_qr'
+            ? buildPaymentQrPayload(Math.abs(totalAmt), primary.payment_reference)
+            : undefined,
+        lines: rows.map((row) => {
+          const sku = sourceSkus.find((k) => k.id === row.sku_id);
+          return {
+            name: row.sku_name,
+            qty: row.qty,
+            unit: sku?.unit || 'unit',
+            unitPrice: row.unit_price,
+            lineTotal: row.total,
+            taxTyCd: row.tax_ty_cd,
+            taxableAmount: row.taxable_amount,
+            taxAmount: row.tax_amount,
+          };
+        }),
+      });
+    },
+    [
+      buildPaymentQrPayload,
+      etimsConfig.tin,
+      profile.county,
+      profile.exact_location,
+      profile.kra_pin,
+      profile.shop_name,
+      profile.town,
+      sales,
+      session.username,
+      skus,
+    ]
   );
 
   const handleSubmitSales = async (e: React.FormEvent) => {
     e.preventDefault();
     const validRows = saleRows.filter((r) => r.sku_id && Number(r.qty) > 0);
     if (validRows.length === 0) {
-      onNotify('Select at least one SKU and quantity > 0 to record a sale.', 'err');
+      onNotify('Select or scan at least one SKU and quantity > 0 to record a sale.', 'err');
       return;
     }
 
-    const totalCart = validRows.reduce(
-      (acc, r) => acc + Number(r.qty) * (r.unit_price !== '' ? Math.max(0, Number(r.unit_price)) : Number(skus.find((s) => s.id === r.sku_id)?.sell_price || 0)),
-      0
-    );
+    const cleanBuyerPin = saleCustomerKraPin.trim().toUpperCase();
+    if (cleanBuyerPin && !isValidKraPin(cleanBuyerPin)) {
+      onNotify('Buyer KRA PIN must be 11 characters (e.g. A001234567B).', 'err');
+      return;
+    }
+
+    const lineSpecs = validRows.map((r) => {
+      const sku = skus.find((s) => s.id === r.sku_id);
+      const unitPrice =
+        r.unit_price !== '' ? Math.max(0, Number(r.unit_price)) : Number(sku?.sell_price || 0);
+      const taxTyCd = effectiveTaxTypeForSku(
+        sku,
+        etimsConfig.tax_regime,
+        etimsConfig.default_tax_ty_cd
+      );
+      const taxCalc = calculateEtimsLineTax({
+        qty: Number(r.qty),
+        unitPrice,
+        taxTyCd,
+        taxInclusive: etimsConfig.prices_tax_inclusive !== false,
+      });
+      return { r, sku, unitPrice, taxTyCd, taxCalc };
+    });
+
+    const totalCart = lineSpecs.reduce((acc, x) => acc + x.taxCalc.totAmt, 0);
+    const receiptId = `rcpt_${Date.now().toString(36)}_${makeLocalId()}`;
+    const receiptNo = `MZ-${Date.now().toString(36).toUpperCase().slice(-6)}`;
 
     const parsedSplitCash = Math.max(0, Number(splitCash || 0));
-    const parsedSplitMpesa = Math.max(0, Number(splitMpesa || Math.max(0, totalCart - parsedSplitCash)));
-    const cashierName = activeCashier ? activeCashier.name : session.username;
+    const parsedSplitMpesa = Math.max(0, Number(splitMpesa || 0));
+    const parsedSplitCard = Math.max(0, Number(splitCard || 0));
+    const parsedSplitWallet = Math.max(0, Number(splitWallet || 0));
+    const parsedSplitBank = Math.max(0, Number(splitBank || 0));
+    const splitEnteredSum =
+      parsedSplitCash + parsedSplitMpesa + parsedSplitCard + parsedSplitWallet + parsedSplitBank;
+    const effectiveSplitMpesa =
+      splitEnteredSum <= 0 ? totalCart : parsedSplitMpesa;
+    const effectiveSplitSum =
+      parsedSplitCash + effectiveSplitMpesa + parsedSplitCard + parsedSplitWallet + parsedSplitBank;
 
-    const cleaned = validRows.map((r) => {
-      const sku = skus.find((s) => s.id === r.sku_id);
-      const unitPrice = r.unit_price !== '' ? Math.max(0, Number(r.unit_price)) : Number(sku?.sell_price || 0);
-      const lineRev = Number(r.qty) * unitPrice;
-      const ratio = totalCart > 0 ? lineRev / totalCart : 1 / validRows.length;
+    if (salePaymentMethod === 'split' && Math.abs(effectiveSplitSum - totalCart) > 2) {
+      onNotify(
+        `Split tender portions (${formatMoney(effectiveSplitSum)}) should match Cart Total (${formatMoney(totalCart)}).`,
+        'err'
+      );
+      return;
+    }
+
+    const cashierName = activeCashier ? activeCashier.name : session.username;
+    const cleanProvider = salePaymentProvider.trim() || undefined;
+    const cleanRef = salePaymentReference.trim() || undefined;
+
+    const cleaned = lineSpecs.map(({ r, unitPrice, taxTyCd, taxCalc }) => {
+      const ratio = totalCart > 0 ? taxCalc.totAmt / totalCart : 1 / lineSpecs.length;
       return {
+        receipt_id: receiptId,
+        receipt_no: receiptNo,
         sku_id: r.sku_id,
         qty: Number(r.qty),
         unit_price: unitPrice,
         note: r.note.trim(),
         payment_method: salePaymentMethod,
+        ...(cleanProvider ? { payment_provider: cleanProvider } : {}),
+        ...(cleanRef ? { payment_reference: cleanRef } : {}),
+        ...(cleanBuyerPin ? { customer_kra_pin: cleanBuyerPin } : {}),
         ...(salePaymentMethod === 'split'
           ? {
               cash_amount: Math.round(parsedSplitCash * ratio * 100) / 100,
-              mpesa_amount: Math.round(parsedSplitMpesa * ratio * 100) / 100,
+              mpesa_amount: Math.round(effectiveSplitMpesa * ratio * 100) / 100,
+              card_amount: Math.round(parsedSplitCard * ratio * 100) / 100,
+              wallet_amount: Math.round(parsedSplitWallet * ratio * 100) / 100,
+              bank_amount: Math.round(parsedSplitBank * ratio * 100) / 100,
             }
           : {}),
         ...(salePaymentMethod === 'credit'
@@ -2033,55 +2509,158 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           : {}),
         cashier_id: activeCashier?.id,
         cashier_name: cashierName,
+        tax_ty_cd: taxTyCd,
+        auto_fiscalize: etimsConfig.mode !== 'disabled' && etimsConfig.auto_fiscalize_pos,
       };
     });
+
+    const resetCartInputs = () => {
+      setSaleRows([emptySaleRow()]);
+      setTenderedCash('');
+      setSplitCash('');
+      setSplitMpesa('');
+      setSplitCard('');
+      setSplitWallet('');
+      setSplitBank('');
+      setSalePaymentProvider('');
+      setSalePaymentReference('');
+      setSaleCustomerKraPin('');
+      setCreditCustomer('');
+      setCreditPaid(false);
+    };
+
+    const showLocalReceipt = (etimsMeta?: VendorSale['etims']) => {
+      const totSummary = calculateEtimsReceiptTotals(lineSpecs.map((x) => x.taxCalc));
+      setReceiptData({
+        receiptId,
+        receiptNo,
+        date: saleDate,
+        shopName: profile.shop_name || session.username,
+        kraPin: etimsConfig.tin || profile.kra_pin || undefined,
+        location: [
+          profile.exact_location,
+          profile.town,
+          profile.county ? `${profile.county} County` : '',
+        ]
+          .filter(Boolean)
+          .join(', '),
+        cashierName,
+        paymentMethod: salePaymentMethod,
+        paymentProvider: cleanProvider,
+        paymentReference: cleanRef,
+        customerName:
+          salePaymentMethod === 'credit' ? creditCustomer.trim() || 'Walk-in Credit' : undefined,
+        customerKraPin: cleanBuyerPin || undefined,
+        cashAmount: salePaymentMethod === 'split' ? parsedSplitCash : undefined,
+        mpesaAmount: salePaymentMethod === 'split' ? effectiveSplitMpesa : undefined,
+        cardAmount: salePaymentMethod === 'split' ? parsedSplitCard : undefined,
+        walletAmount: salePaymentMethod === 'split' ? parsedSplitWallet : undefined,
+        bankAmount: salePaymentMethod === 'split' ? parsedSplitBank : undefined,
+        tenderedCash:
+          salePaymentMethod === 'cash' && tenderedCash ? Number(tenderedCash) : undefined,
+        total: totalCart,
+        taxableAmount: totSummary.totTaxblAmt,
+        taxAmount: totSummary.totTaxAmt,
+        rcptTyCd: 'S',
+        etims: etimsMeta,
+        paymentQrPayload:
+          salePaymentMethod === 'wallet_qr'
+            ? buildPaymentQrPayload(totalCart, cleanRef)
+            : undefined,
+        lines: lineSpecs.map(({ r, sku, unitPrice, taxCalc }) => ({
+          name: sku?.name || r.sku_id,
+          qty: Number(r.qty),
+          unit: sku?.unit || 'unit',
+          unitPrice,
+          lineTotal: taxCalc.totAmt,
+          taxTyCd: taxCalc.taxTyCd,
+          taxableAmount: taxCalc.taxblAmt,
+          taxAmount: taxCalc.taxAmt,
+        })),
+      });
+    };
+
+    if (!isOnline) {
+      const queuedBatch: OfflinePosBatch = {
+        id: receiptId,
+        date: saleDate,
+        items: cleaned as Array<Record<string, unknown>>,
+        created_at: new Date().toISOString(),
+      };
+      const nextQueue = [queuedBatch, ...offlinePosBatches];
+      setOfflinePosBatches(nextQueue);
+      saveOfflinePosSalesQueue(session.uid, nextQueue);
+      showLocalReceipt({
+        receipt_id: receiptId,
+        receipt_no: receiptNo,
+        mode: etimsConfig.mode,
+        rcpt_ty_cd: 'S',
+        pmt_ty_cd: ETIMS_PAYMENT_LABELS[salePaymentMethod].kraCode,
+        status: etimsConfig.mode === 'vscu' ? 'vscu_queued' : 'pending_oscu',
+        queued_offline: true,
+        error_message: 'Saved offline on device — click Sync Offline Checkouts when back online.',
+      });
+      resetCartInputs();
+      onNotify(`Offline mode: Queued ${cleaned.length} item(s) under 1 receipt (${receiptNo})`);
+      return;
+    }
 
     setSaving(true);
     try {
       const res = await api.recordVendorSales(session.token, cleaned, saleDate);
       const updatedSkus = res.skus || [];
+      let updatedSales = res.sales || [];
+      let latestConfig = res.etims_config || etimsConfig;
+      let latestQueue = res.etims_queue || etimsQueue;
+
+      if (latestConfig.mode === 'vscu' && latestConfig.auto_fiscalize_pos) {
+        const pendingForReceipt = latestQueue.filter(
+          (q) => q.receipt_id === receiptId && q.status !== 'synced'
+        );
+        if (pendingForReceipt.length > 0) {
+          const acks = await dispatchVscuQueueItems(pendingForReceipt, latestConfig);
+          if (acks.length > 0) {
+            const syncRes = await api.syncEtimsQueue(session.token, { vscu_acks: acks });
+            updatedSales = syncRes.sales || updatedSales;
+            latestConfig = syncRes.etims_config || latestConfig;
+            latestQueue = syncRes.etims_queue || latestQueue;
+          }
+        }
+      }
+
       setSkus(updatedSkus);
       setSkuDrafts(updatedSkus.map(toSkuDraft));
-      setSales(res.sales || []);
+      setSales(updatedSales);
+      setEtimsConfig(latestConfig);
+      setEtimsQueue(latestQueue);
 
-      const receiptLines = cleaned.map((c) => {
-        const sku = skus.find((s) => s.id === c.sku_id);
-        return {
-          name: sku?.name || c.sku_id,
-          qty: c.qty,
-          unit: sku?.unit || 'unit',
-          unitPrice: c.unit_price,
-          lineTotal: c.qty * c.unit_price,
-        };
-      });
+      const savedReceiptLines = updatedSales.filter((s) => s.receipt_id === receiptId);
+      if (savedReceiptLines.length > 0) {
+        openReceiptForSale(savedReceiptLines[0], updatedSales, updatedSkus);
+      } else {
+        showLocalReceipt();
+      }
 
-      setReceiptData({
-        receiptNo: `MZ-${Date.now().toString(36).toUpperCase().slice(-6)}`,
-        date: saleDate,
-        shopName: profile.shop_name || session.username,
-        location: [profile.exact_location, profile.town, profile.county ? `${profile.county} County` : '']
-          .filter(Boolean)
-          .join(', '),
-        cashierName,
-        paymentMethod: salePaymentMethod,
-        customerName: salePaymentMethod === 'credit' ? creditCustomer.trim() || 'Walk-in Credit' : undefined,
-        cashAmount: salePaymentMethod === 'split' ? parsedSplitCash : undefined,
-        mpesaAmount: salePaymentMethod === 'split' ? parsedSplitMpesa : undefined,
-        tenderedCash: salePaymentMethod === 'cash' && tenderedCash ? Number(tenderedCash) : undefined,
-        total: totalCart,
-        lines: receiptLines,
-      });
-
-      setSaleRows([emptySaleRow(updatedSkus)]);
-      setTenderedCash('');
-      setSplitCash('');
-      setSplitMpesa('');
-      setCreditCustomer('');
-      setCreditPaid(false);
+      resetCartInputs();
       await onRefreshVendorMarket();
-      onNotify(`Recorded ${cleaned.length} sale(s) & updated remaining stock`);
+      onNotify(`Checked out ${cleaned.length} line(s) on 1 receipt (${receiptNo})`);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Failed to record sale', 'err');
+      if (err instanceof ApiHttpError) {
+        onNotify(err.message, 'err');
+      } else {
+        const queuedBatch: OfflinePosBatch = {
+          id: receiptId,
+          date: saleDate,
+          items: cleaned as Array<Record<string, unknown>>,
+          created_at: new Date().toISOString(),
+        };
+        const nextQueue = [queuedBatch, ...offlinePosBatches];
+        setOfflinePosBatches(nextQueue);
+        saveOfflinePosSalesQueue(session.uid, nextQueue);
+        showLocalReceipt();
+        resetCartInputs();
+        onNotify('Network unavailable — checkout saved offline and queued for sync');
+      }
     } finally {
       setSaving(false);
     }
@@ -2097,7 +2676,13 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     payment_method: SalePaymentMethod;
     cash_amount?: number;
     mpesa_amount?: number;
+    card_amount?: number;
+    wallet_amount?: number;
+    bank_amount?: number;
+    payment_provider?: string;
+    payment_reference?: string;
     customer_name?: string;
+    customer_kra_pin?: string;
     paid: boolean;
   }) => {
     setSaving(true);
@@ -2130,33 +2715,6 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     } finally {
       setSaving(false);
     }
-  };
-
-  const openReceiptForSale = (s: VendorSale) => {
-    const sku = skus.find((k) => k.id === s.sku_id);
-    setReceiptData({
-      receiptNo: s.id.toUpperCase().slice(0, 10),
-      date: s.date,
-      shopName: profile.shop_name || session.username,
-      location: [profile.exact_location, profile.town, profile.county ? `${profile.county} County` : '']
-        .filter(Boolean)
-        .join(', '),
-      cashierName: s.cashier_name || session.username,
-      paymentMethod: s.payment_method || (s.channel === 'pos' ? 'mpesa' : 'cash'),
-      customerName: s.customer_name,
-      cashAmount: s.cash_amount,
-      mpesaAmount: s.mpesa_amount,
-      total: s.total,
-      lines: [
-        {
-          name: s.sku_name,
-          qty: s.qty,
-          unit: sku?.unit || 'unit',
-          unitPrice: s.unit_price,
-          lineTotal: s.total,
-        },
-      ],
-    });
   };
 
   // Staff & Cashier PIN handlers
@@ -2574,8 +3132,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   );
 
   const bizSummary = useMemo(
-    () => summarizeBusiness(skus, filteredRestocks, filteredSales),
-    [filteredRestocks, filteredSales, skus]
+    () =>
+      summarizeBusiness(skus, filteredRestocks, filteredSales, new Date(), {
+        etimsConfig,
+      }),
+    [etimsConfig, filteredRestocks, filteredSales, skus]
   );
 
   const shiftSummary = useMemo(
@@ -2987,6 +3548,36 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   value={profile.contact_info || ''}
                   onChange={(e) => setProfile((p) => ({ ...p, contact_info: e.target.value }))}
                   placeholder="e.g. 0712 345 678 / Till 123456"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm min-h-[42px]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  M-Pesa Till / Paybill (Optional for QR)
+                </label>
+                <input
+                  type="text"
+                  value={profile.mpesa_till_or_paybill || ''}
+                  onChange={(e) =>
+                    setProfile((p) => ({ ...p, mpesa_till_or_paybill: e.target.value }))
+                  }
+                  placeholder="e.g. Till 542100 or Paybill 247247"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm min-h-[42px]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Bank / PesaLink Account Hint (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={profile.bank_account_hint || ''}
+                  onChange={(e) =>
+                    setProfile((p) => ({ ...p, bank_account_hint: e.target.value }))
+                  }
+                  placeholder="e.g. KCB 1102345678 / Equity"
                   className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm min-h-[42px]"
                 />
               </div>
@@ -3921,6 +4512,61 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                               </button>
                             </div>
                           </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1.5 border-t border-slate-200/70 text-[11px]">
+                            <label className="inline-flex items-center gap-2 font-semibold text-slate-700 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={row.vat_eligible}
+                                onChange={(e) =>
+                                  setRestockRows((prev) =>
+                                    prev.map((r) =>
+                                      r.localId === row.localId
+                                        ? {
+                                            ...r,
+                                            vat_eligible: e.target.checked,
+                                            tax_ty_cd: e.target.checked ? 'B' : 'D',
+                                          }
+                                        : r
+                                    )
+                                  )
+                                }
+                                className="rounded border-slate-300"
+                                style={{ accentColor: vertical.theme.primaryHex }}
+                              />
+                              Claim Input VAT (16% KRA Tax Invoice)
+                            </label>
+                            <input
+                              type="text"
+                              value={row.supplier_kra_pin}
+                              onChange={(e) =>
+                                setRestockRows((prev) =>
+                                  prev.map((r) =>
+                                    r.localId === row.localId
+                                      ? { ...r, supplier_kra_pin: e.target.value.toUpperCase() }
+                                      : r
+                                  )
+                                )
+                              }
+                              placeholder="Supplier KRA PIN (opt.)"
+                              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-mono uppercase"
+                            />
+                            <input
+                              type="text"
+                              value={row.etims_cu_invc_no}
+                              onChange={(e) =>
+                                setRestockRows((prev) =>
+                                  prev.map((r) =>
+                                    r.localId === row.localId
+                                      ? { ...r, etims_cu_invc_no: e.target.value }
+                                      : r
+                                  )
+                                )
+                              }
+                              placeholder="Supplier eTIMS CU Inv # (opt.)"
+                              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-mono"
+                            />
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -4708,6 +5354,30 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-semibold tabular-nums"
                                   />
                                 </div>
+                                <div className="col-span-2">
+                                  <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                                    KRA eTIMS Tax Band
+                                  </label>
+                                  <select
+                                    value={row.tax_ty_cd}
+                                    onChange={(e) =>
+                                      setSkuDrafts((prev) =>
+                                        prev.map((d) =>
+                                          d.id === row.id
+                                            ? { ...d, tax_ty_cd: e.target.value as KraTaxTypeCode }
+                                            : d
+                                        )
+                                      )
+                                    }
+                                    className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5"
+                                  >
+                                    {Object.values(ETIMS_TAX_TYPE_LABELS).map((t) => (
+                                      <option key={t.code} value={t.code}>
+                                        {t.label}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
                               </div>
 
                               {/* Bottom Row: Velocity Metric Left + Thumb-Friendly Stepper Right */}
@@ -5261,6 +5931,50 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                               )}
                                             </div>
                                           ))}
+                                          <div>
+                                            <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                                              KRA Tax Code
+                                            </label>
+                                            <select
+                                              value={row.tax_ty_cd}
+                                              onChange={(e) =>
+                                                setSkuDrafts((prev) =>
+                                                  prev.map((d) =>
+                                                    d.id === row.id
+                                                      ? { ...d, tax_ty_cd: e.target.value as KraTaxTypeCode }
+                                                      : d
+                                                  )
+                                                )
+                                              }
+                                              className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5"
+                                            >
+                                              {Object.values(ETIMS_TAX_TYPE_LABELS).map((t) => (
+                                                <option key={t.code} value={t.code}>
+                                                  {t.label}
+                                                </option>
+                                              ))}
+                                            </select>
+                                          </div>
+                                          <div>
+                                            <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                                              UNSPSC Class Code (eTIMS)
+                                            </label>
+                                            <input
+                                              type="text"
+                                              value={row.item_cls_cd}
+                                              placeholder="e.g. 50192100"
+                                              onChange={(e) =>
+                                                setSkuDrafts((prev) =>
+                                                  prev.map((d) =>
+                                                    d.id === row.id
+                                                      ? { ...d, item_cls_cd: e.target.value }
+                                                      : d
+                                                  )
+                                                )
+                                              }
+                                              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono"
+                                            />
+                                          </div>
                                           {vertical.allowPhotoUpload && (
                                             <div className="flex items-end gap-2">
                                               <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold cursor-pointer hover:bg-slate-50">
@@ -5333,6 +6047,52 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   </div>
                 )}
 
+                {(offlinePosBatches.length > 0 ||
+                  etimsQueue.some((q) => q.status !== 'synced')) && (
+                  <div className="rounded-2xl border border-amber-200 bg-amber-50/90 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950">
+                    <div className="flex items-center gap-2">
+                      <AlertTriangle className="w-4 h-4 text-[#D97706] shrink-0" />
+                      <span>
+                        {offlinePosBatches.length > 0 && (
+                          <strong>{offlinePosBatches.length} offline POS checkout(s) queued</strong>
+                        )}
+                        {offlinePosBatches.length > 0 &&
+                          etimsQueue.some((q) => q.status !== 'synced') &&
+                          ' · '}
+                        {etimsQueue.some((q) => q.status !== 'synced') && (
+                          <strong>
+                            {etimsQueue.filter((q) => q.status !== 'synced').length} eTIMS receipt(s) pending sync
+                          </strong>
+                        )}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {offlinePosBatches.length > 0 && (
+                        <button
+                          type="button"
+                          disabled={saving || !isOnline}
+                          onClick={() => void handleSyncOfflinePosBatches()}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#D97706] text-white font-semibold disabled:opacity-40"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                          Sync Offline Checkouts
+                        </button>
+                      )}
+                      {etimsQueue.some((q) => q.status !== 'synced') && (
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={() => void handleSyncEtimsQueue()}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-900 text-white font-semibold disabled:opacity-40"
+                        >
+                          <QrCode className="w-3.5 h-3.5" />
+                          Sync eTIMS Queue
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
                 <section className="bento-glass p-5 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
@@ -5352,16 +6112,34 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                             className="w-1.5 h-1.5 rounded-full"
                             style={{ background: vertical.theme.primaryHex }}
                           />
-                          {vertical.fields.showBarcode
-                            ? 'USB / Bluetooth Scanner Ready'
-                            : `${vertical.gridLabel} Checkout`}
+                          {saleCartSummary.itemCount} queued · 1 Receipt Checkout
                         </span>
+                        {etimsConfig.mode !== 'disabled' && (
+                          <button
+                            type="button"
+                            onClick={() => !isCashierLocked && setShowEtimsModal(true)}
+                            className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border border-[#BCE6C6] bg-[#ECF9F0] text-[#248F3B] text-[11px] font-bold"
+                          >
+                            <QrCode className="w-3 h-3" />
+                            KRA eTIMS {etimsConfig.mode.toUpperCase()}
+                          </button>
+                        )}
                       </div>
                       <p className="text-xs text-slate-500 mt-0.5">
                         {vertical.fields.posSubheading}
                       </p>
                     </div>
                     <div className="flex items-center gap-2">
+                      {!isCashierLocked && (
+                        <button
+                          type="button"
+                          onClick={() => setShowEtimsModal(true)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[38px]"
+                        >
+                          <QrCode className="w-3.5 h-3.5 text-[#2EAB48]" />
+                          eTIMS ({etimsConfig.mode === 'disabled' ? 'Off' : etimsConfig.mode.toUpperCase()})
+                        </button>
+                      )}
                       <label className="text-xs font-semibold text-slate-600">Sale Date</label>
                       <input
                         type="date"
@@ -5378,8 +6156,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     </p>
                   ) : (
                     <>
-                      {/* Barcode / Quick Lookup Bar */}
-                      <div className="space-y-2">
+                      {/* Barcode / Product Reference Code / Search Bar */}
+                      <div className="space-y-2 relative">
                         <form onSubmit={handleScanLookup} className="flex flex-col sm:flex-row sm:flex-wrap gap-2">
                           <div className="relative w-full min-w-0 sm:flex-1">
                             <Barcode className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -5390,8 +6168,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                               onChange={(e) => setScanInput(e.target.value)}
                               placeholder={
                                 vertical.fields.showBarcode
-                                  ? 'Scan with USB/Bluetooth scanner, type SKU-001 or item name & press Enter...'
-                                  : `Search ${vertical.fields.nameLabel.toLowerCase()} or code & press Enter...`
+                                  ? 'Scan barcode, type SKU reference code (e.g. SKU-001) or item name to queue in cart...'
+                                  : `Type ${vertical.fields.codeLabel} or ${vertical.fields.nameLabel.toLowerCase()} & press Enter to queue...`
                               }
                               className="w-full rounded-xl border border-slate-300 bg-white/90 pl-9 pr-3 py-2 text-sm min-h-[42px]"
                             />
@@ -5415,9 +6193,40 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                             className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl hover:opacity-90 text-white text-xs font-semibold min-h-[42px]"
                           >
                             <Plus className="w-4 h-4" />
-                            Add to Cart
+                            Queue to Cart
                           </button>
                         </form>
+
+                        {scanSuggestions.length > 0 && (
+                          <div className="rounded-xl border border-slate-200 bg-white shadow-md divide-y divide-slate-100 max-h-56 overflow-y-auto">
+                            {scanSuggestions.map((match) => (
+                              <button
+                                key={match.id}
+                                type="button"
+                                onClick={() => {
+                                  playPosScanBeep();
+                                  addSkuToSaleCart(match);
+                                  setScanInput('');
+                                  onNotify(`Queued ${match.name} (${match.sku_code}) to cart`);
+                                }}
+                                className="w-full px-3 py-2 text-left hover:bg-slate-50 flex items-center justify-between gap-2 text-xs"
+                              >
+                                <div className="min-w-0">
+                                  <p className="font-bold text-slate-900 truncate">{match.name}</p>
+                                  <p className="text-[11px] text-slate-500 font-mono truncate">
+                                    Ref: {match.sku_code}
+                                    {match.barcode ? ` · EAN: ${match.barcode}` : ''} ·{' '}
+                                    {formatQty(match.units_remaining)} left
+                                  </p>
+                                </div>
+                                <span className="font-bold text-[#2EAB48] shrink-0 tabular-nums">
+                                  {formatMoney(match.sell_price)} +
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+
                         <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
                           <input
                             type="checkbox"
@@ -5425,14 +6234,14 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                             onChange={(e) => setInstantDeductOnScan(e.target.checked)}
                             className="rounded border-slate-300 text-[#2EAB48]"
                           />
-                          Instant 1-unit Cash sale &amp; stock deduction when scanning a barcode (USB/Bluetooth or camera)
+                          Bypass cart &amp; ring up 1 unit instantly on barcode scan (leave unchecked to queue multi-item cart for 1 receipt)
                         </label>
                       </div>
 
-                      {/* Tap-to-Add Quick SKU Tiles (No cost_price or profit ever exposed here) */}
+                      {/* Tap-to-Queue Quick SKU Tiles (No cost_price or profit ever exposed here) */}
                       <div>
                         <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500 mb-2">
-                          Quick Tap SKU Tiles
+                          Quick Tap SKU Tiles (Adds to Customer Cart)
                         </p>
                         <div className="maze-bento-grid-sm">
                           {skus.slice(0, 15).map((sku) => {
@@ -5473,150 +6282,174 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         </div>
                       </div>
 
-                      {/* Cart Lines + Payment Settlement */}
+                      {/* Cart Lines + 7 Kenya POS Payment Channels */}
                       <form onSubmit={handleSubmitSales} className="space-y-3 pt-1 border-t border-slate-200">
-                        {saleRows.map((row) => (
-                          <div
-                            key={row.localId}
-                            className="grid grid-cols-1 md:grid-cols-12 gap-2 p-3 rounded-xl bg-slate-50 border border-slate-200 items-end"
-                          >
-                            <div className="md:col-span-5">
-                              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                                Product / SKU
-                              </label>
-                              <select
-                                value={row.sku_id}
-                                onChange={(e) => {
-                                  const sid = e.target.value;
-                                  const found = skus.find((s) => s.id === sid);
-                                  setSaleRows((prev) =>
-                                    prev.map((r) =>
-                                      r.localId === row.localId
-                                        ? {
-                                            ...r,
-                                            sku_id: sid,
-                                            unit_price: found ? String(found.sell_price) : r.unit_price,
-                                          }
-                                        : r
+                        {saleRows.map((row) => {
+                          const rowSku = skus.find((s) => s.id === row.sku_id);
+                          const rowTaxBand = effectiveTaxTypeForSku(
+                            rowSku,
+                            etimsConfig.tax_regime,
+                            etimsConfig.default_tax_ty_cd
+                          );
+                          return (
+                            <div
+                              key={row.localId}
+                              className="grid grid-cols-1 md:grid-cols-12 gap-2 p-3 rounded-xl bg-slate-50 border border-slate-200 items-end"
+                            >
+                              <div className="md:col-span-5">
+                                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                  Product / SKU{' '}
+                                  {rowSku && (
+                                    <span className="ml-1 font-mono text-[10px] text-slate-500">
+                                      [Tax {rowTaxBand}]
+                                    </span>
+                                  )}
+                                </label>
+                                <select
+                                  value={row.sku_id}
+                                  onChange={(e) => {
+                                    const sid = e.target.value;
+                                    const found = skus.find((s) => s.id === sid);
+                                    setSaleRows((prev) =>
+                                      prev.map((r) =>
+                                        r.localId === row.localId
+                                          ? {
+                                              ...r,
+                                              sku_id: sid,
+                                              unit_price: found ? String(found.sell_price) : '0',
+                                            }
+                                          : r
+                                      )
+                                    );
+                                  }}
+                                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs min-h-[38px]"
+                                >
+                                  <option value="">Select product...</option>
+                                  {skus.map((s) => (
+                                    <option key={s.id} value={s.id}>
+                                      {s.name} ({s.sku_code}) — Stock: {s.units_remaining} @{' '}
+                                      {formatMoney(s.sell_price)}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+
+                              <div className="md:col-span-2">
+                                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                  Qty Sold
+                                </label>
+                                <input
+                                  type="number"
+                                  min="0.01"
+                                  step="any"
+                                  value={row.qty}
+                                  onChange={(e) =>
+                                    setSaleRows((prev) =>
+                                      prev.map((r) =>
+                                        r.localId === row.localId ? { ...r, qty: e.target.value } : r
+                                      )
                                     )
-                                  );
-                                }}
-                                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs min-h-[38px]"
-                              >
-                                <option value="">Select product...</option>
-                                {skus.map((s) => (
-                                  <option key={s.id} value={s.id}>
-                                    {s.name} ({s.sku_code}) — Stock: {s.units_remaining} @{' '}
-                                    {formatMoney(s.sell_price)}
-                                  </option>
-                                ))}
-                              </select>
-                            </div>
+                                  }
+                                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs tabular-nums min-h-[38px]"
+                                />
+                              </div>
 
-                            <div className="md:col-span-2">
-                              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                                Qty Sold
-                              </label>
-                              <input
-                                type="number"
-                                min="0.01"
-                                step="any"
-                                value={row.qty}
-                                onChange={(e) =>
-                                  setSaleRows((prev) =>
-                                    prev.map((r) =>
-                                      r.localId === row.localId ? { ...r, qty: e.target.value } : r
+                              <div className="md:col-span-2">
+                                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                  Unit Price (KES)
+                                </label>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="any"
+                                  value={row.unit_price}
+                                  onChange={(e) =>
+                                    setSaleRows((prev) =>
+                                      prev.map((r) =>
+                                        r.localId === row.localId
+                                          ? { ...r, unit_price: e.target.value }
+                                          : r
+                                      )
                                     )
-                                  )
-                                }
-                                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs tabular-nums min-h-[38px]"
-                              />
-                            </div>
+                                  }
+                                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs tabular-nums min-h-[38px]"
+                                />
+                              </div>
 
-                            <div className="md:col-span-2">
-                              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                                Unit Price (KES)
-                              </label>
-                              <input
-                                type="number"
-                                min="0"
-                                step="any"
-                                value={row.unit_price}
-                                onChange={(e) =>
-                                  setSaleRows((prev) =>
-                                    prev.map((r) =>
-                                      r.localId === row.localId
-                                        ? { ...r, unit_price: e.target.value }
-                                        : r
+                              <div className="md:col-span-2">
+                                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                  Note
+                                </label>
+                                <input
+                                  type="text"
+                                  placeholder="Receipt note"
+                                  value={row.note}
+                                  onChange={(e) =>
+                                    setSaleRows((prev) =>
+                                      prev.map((r) =>
+                                        r.localId === row.localId ? { ...r, note: e.target.value } : r
+                                      )
                                     )
-                                  )
-                                }
-                                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs tabular-nums min-h-[38px]"
-                              />
-                            </div>
+                                  }
+                                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs min-h-[38px]"
+                                />
+                              </div>
 
-                            <div className="md:col-span-2">
-                              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                                Note
-                              </label>
-                              <input
-                                type="text"
-                                placeholder="Receipt note"
-                                value={row.note}
-                                onChange={(e) =>
-                                  setSaleRows((prev) =>
-                                    prev.map((r) =>
-                                      r.localId === row.localId ? { ...r, note: e.target.value } : r
-                                    )
-                                  )
-                                }
-                                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs min-h-[38px]"
-                              />
+                              <div className="md:col-span-1 flex justify-end">
+                                <button
+                                  type="button"
+                                  disabled={saleRows.length <= 1}
+                                  onClick={() =>
+                                    setSaleRows((prev) => prev.filter((r) => r.localId !== row.localId))
+                                  }
+                                  aria-label="Remove sale line"
+                                  className="p-2 rounded-xl border border-slate-300 bg-white text-slate-500 hover:text-[#D92B2B] disabled:opacity-40 min-h-[38px]"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              </div>
                             </div>
+                          );
+                        })}
 
-                            <div className="md:col-span-1 flex justify-end">
-                              <button
-                                type="button"
-                                disabled={saleRows.length <= 1}
-                                onClick={() =>
-                                  setSaleRows((prev) => prev.filter((r) => r.localId !== row.localId))
-                                }
-                                aria-label="Remove sale line"
-                                className="p-2 rounded-xl border border-slate-300 bg-white text-slate-500 hover:text-[#D92B2B] disabled:opacity-40 min-h-[38px]"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-
-                        {/* Payment Method Selection */}
+                        {/* Payment Method Selection (7 Kenya Channels) */}
                         <div className="rounded-xl border border-slate-200 bg-[#F5F7FA] p-3.5 space-y-3">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="text-xs font-bold uppercase tracking-wide text-slate-600">
-                              Payment Method
+                              Payment Method (KRA {ETIMS_PAYMENT_LABELS[salePaymentMethod].kraLabel})
                             </span>
                             <div className="flex flex-wrap gap-1.5">
-                              {(['cash', 'mpesa', 'split', 'credit'] as const).map((method) => (
+                              {(
+                                [
+                                  { id: 'cash', label: 'Cash', icon: <Banknote className="w-3.5 h-3.5" /> },
+                                  { id: 'mpesa', label: 'M-Pesa', icon: <Smartphone className="w-3.5 h-3.5" /> },
+                                  { id: 'card', label: 'Bank Card', icon: <CreditCard className="w-3.5 h-3.5" /> },
+                                  { id: 'wallet_qr', label: 'Wallet / QR', icon: <Wallet className="w-3.5 h-3.5" /> },
+                                  { id: 'bank_transfer', label: 'Bank Transfer', icon: <Building2 className="w-3.5 h-3.5" /> },
+                                  { id: 'split', label: 'Split', icon: <ArrowLeftRight className="w-3.5 h-3.5" /> },
+                                  { id: 'credit', label: 'Credit', icon: <Receipt className="w-3.5 h-3.5" /> },
+                                ] as const
+                              ).map((m) => (
                                 <button
-                                  key={method}
+                                  key={m.id}
                                   type="button"
-                                  onClick={() => setSalePaymentMethod(method)}
+                                  onClick={() => setSalePaymentMethod(m.id)}
                                   style={
-                                    salePaymentMethod === method
+                                    salePaymentMethod === m.id
                                       ? {
                                           background: vertical.theme.primaryHex,
                                           borderColor: vertical.theme.primaryHex,
                                         }
                                       : undefined
                                   }
-                                  className={`px-3 py-1.5 rounded-xl border text-xs font-semibold uppercase ${
-                                    salePaymentMethod === method
+                                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold ${
+                                    salePaymentMethod === m.id
                                       ? 'text-white'
                                       : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
                                   }`}
                                 >
-                                  {method === 'mpesa' ? 'M-Pesa' : method}
+                                  {m.icon}
+                                  {m.label}
                                 </button>
                               ))}
                             </div>
@@ -5649,11 +6482,105 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                             </div>
                           )}
 
-                          {salePaymentMethod === 'split' && (
+                          {salePaymentMethod === 'mpesa' && (
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                              <input
+                                type="text"
+                                value={salePaymentProvider}
+                                onChange={(e) => setSalePaymentProvider(e.target.value)}
+                                placeholder="Channel (e.g. Till / Paybill / M-Pesa Express)"
+                                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5"
+                              />
+                              <input
+                                type="text"
+                                value={salePaymentReference}
+                                onChange={(e) => setSalePaymentReference(e.target.value.toUpperCase())}
+                                placeholder="M-Pesa Receipt Code (e.g. SLK82A91Q2)"
+                                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono uppercase"
+                              />
+                            </div>
+                          )}
+
+                          {salePaymentMethod === 'card' && (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                              <input
+                                type="text"
+                                value={salePaymentProvider}
+                                onChange={(e) => setSalePaymentProvider(e.target.value)}
+                                placeholder="Card Scheme / PDQ Bank (Visa, Mastercard, KCB, Equity)"
+                                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5"
+                              />
+                              <input
+                                type="text"
+                                value={salePaymentReference}
+                                onChange={(e) => setSalePaymentReference(e.target.value.toUpperCase())}
+                                placeholder="PDQ Approval / RRN / Last 4 digits"
+                                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono uppercase"
+                              />
+                            </div>
+                          )}
+
+                          {salePaymentMethod === 'wallet_qr' && (
+                            <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3 text-xs">
+                              {saleDraftTotal > 0 && (
+                                <QrSvgGraphic
+                                  value={buildPaymentQrPayload(saleDraftTotal, salePaymentReference)}
+                                  label="Customer Scan-to-Pay QR"
+                                  sizePx={88}
+                                />
+                              )}
+                              <div className="flex-1 w-full grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                <input
+                                  type="text"
+                                  value={salePaymentProvider}
+                                  onChange={(e) => setSalePaymentProvider(e.target.value)}
+                                  placeholder="Wallet / QR (Apple Pay, Google Pay, Airtel Money, Pesapal QR)"
+                                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5"
+                                />
+                                <input
+                                  type="text"
+                                  value={salePaymentReference}
+                                  onChange={(e) => setSalePaymentReference(e.target.value.toUpperCase())}
+                                  placeholder="Wallet / QR Txn Reference"
+                                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono uppercase"
+                                />
+                                <p className="sm:col-span-2 text-[11px] text-slate-500">
+                                  {profile.mpesa_till_or_paybill
+                                    ? `Customer QR encodes Till/Paybill: ${profile.mpesa_till_or_paybill}`
+                                    : 'Tip: Set your M-Pesa Till/Paybill in Edit Shop Info to embed it directly in your Scan-to-Pay QR.'}
+                                </p>
+                              </div>
+                            </div>
+                          )}
+
+                          {salePaymentMethod === 'bank_transfer' && (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                              <input
+                                type="text"
+                                value={salePaymentProvider}
+                                onChange={(e) => setSalePaymentProvider(e.target.value)}
+                                placeholder={
+                                  profile.bank_account_hint
+                                    ? `Bank (${profile.bank_account_hint})`
+                                    : 'Bank / Rail (PesaLink, EFT, RTGS, KCB, Equity, Coop)'
+                                }
+                                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5"
+                              />
+                              <input
+                                type="text"
+                                value={salePaymentReference}
+                                onChange={(e) => setSalePaymentReference(e.target.value.toUpperCase())}
+                                placeholder="Bank Transfer / PesaLink Reference"
+                                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono uppercase"
+                              />
+                            </div>
+                          )}
+
+                          {salePaymentMethod === 'split' && (
+                            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
                               <div>
                                 <label className="block font-semibold text-slate-700 mb-1">
-                                  Cash Portion (KES)
+                                  Cash (KES)
                                 </label>
                                 <input
                                   type="number"
@@ -5663,16 +6590,23 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   onChange={(e) => {
                                     const val = e.target.value;
                                     setSplitCash(val);
-                                    const rem = Math.max(0, saleDraftTotal - Number(val || 0));
+                                    const others =
+                                      Number(splitCard || 0) +
+                                      Number(splitWallet || 0) +
+                                      Number(splitBank || 0);
+                                    const rem = Math.max(
+                                      0,
+                                      Math.round((saleDraftTotal - Number(val || 0) - others) * 100) / 100
+                                    );
                                     setSplitMpesa(String(rem));
                                   }}
                                   placeholder="0"
-                                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono"
+                                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono"
                                 />
                               </div>
                               <div>
                                 <label className="block font-semibold text-slate-700 mb-1">
-                                  M-Pesa Portion (KES)
+                                  M-Pesa (KES)
                                 </label>
                                 <input
                                   type="number"
@@ -5681,7 +6615,49 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   value={splitMpesa}
                                   onChange={(e) => setSplitMpesa(e.target.value)}
                                   placeholder={String(Math.round(saleDraftTotal))}
-                                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono"
+                                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono"
+                                />
+                              </div>
+                              <div>
+                                <label className="block font-semibold text-slate-700 mb-1">
+                                  Card (KES)
+                                </label>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="any"
+                                  value={splitCard}
+                                  onChange={(e) => setSplitCard(e.target.value)}
+                                  placeholder="0"
+                                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono"
+                                />
+                              </div>
+                              <div>
+                                <label className="block font-semibold text-slate-700 mb-1">
+                                  Wallet/QR
+                                </label>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="any"
+                                  value={splitWallet}
+                                  onChange={(e) => setSplitWallet(e.target.value)}
+                                  placeholder="0"
+                                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono"
+                                />
+                              </div>
+                              <div>
+                                <label className="block font-semibold text-slate-700 mb-1">
+                                  Bank Transfer
+                                </label>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="any"
+                                  value={splitBank}
+                                  onChange={(e) => setSplitBank(e.target.value)}
+                                  placeholder="0"
+                                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono"
                                 />
                               </div>
                             </div>
@@ -5708,17 +6684,42 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                               </label>
                             </div>
                           )}
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-slate-200/70 text-xs">
+                            <input
+                              type="text"
+                              value={saleCustomerKraPin}
+                              onChange={(e) => setSaleCustomerKraPin(e.target.value.toUpperCase())}
+                              placeholder="Buyer KRA PIN (Optional B2B Tax Invoice, e.g. A001234567B)"
+                              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono uppercase"
+                            />
+                            <div className="flex items-center justify-end gap-3 text-[11px] text-slate-600 tabular-nums">
+                              <span>Ex-VAT: {formatMoney(saleCartSummary.totals.totTaxblAmt)}</span>
+                              <span>VAT/Tax: {formatMoney(saleCartSummary.totals.totTaxAmt)}</span>
+                            </div>
+                          </div>
                         </div>
 
                         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                          <button
-                            type="button"
-                            onClick={() => setSaleRows((prev) => [...prev, emptySaleRow(skus)])}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[40px]"
-                          >
-                            <Plus className="w-4 h-4" />
-                            Add Sale Line
-                          </button>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setSaleRows((prev) => [...prev, emptySaleRow()])}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[40px]"
+                            >
+                              <Plus className="w-4 h-4" />
+                              Add Sale Line
+                            </button>
+                            {saleRows.some((r) => r.sku_id) && (
+                              <button
+                                type="button"
+                                onClick={() => setSaleRows([emptySaleRow()])}
+                                className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-medium text-slate-500 hover:text-slate-800 min-h-[40px]"
+                              >
+                                Clear Cart
+                              </button>
+                            )}
+                          </div>
                           <div className="flex items-center gap-3">
                             <span className="text-sm font-bold text-slate-900 tabular-nums">
                               Cart Total: {formatMoney(saleDraftTotal)}
@@ -5730,7 +6731,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl hover:opacity-90 text-white text-sm font-semibold min-h-[42px]"
                             >
                               <Receipt className="w-4 h-4" />
-                              {saving ? 'Recording...' : 'Complete Sale & Receipt'}
+                              {saving ? 'Recording...' : 'Complete Sale & Issue 1 Receipt'}
                             </button>
                           </div>
                         </div>
@@ -5751,9 +6752,15 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         {sales.slice(0, 80).map((s) => {
                           const payMethod =
                             s.payment_method || (s.channel === 'pos' ? 'mpesa' : 'cash');
+                          const payLabel = ETIMS_PAYMENT_LABELS[payMethod]?.label || payMethod;
                           const unpaidCredit = payMethod === 'credit' && s.paid === false;
                           const linkedSaleSku = skus.find((sku) => sku.id === s.sku_id);
                           const saleDept = linkedSaleSku?.category;
+                          const isFiscalLocked =
+                            s.etims?.status === 'fiscalized' ||
+                            s.etims?.status === 'vscu_signed' ||
+                            s.etims?.status === 'credit_note' ||
+                            s.rcpt_ty_cd === 'R';
                           return (
                             <div
                               key={s.id}
@@ -5768,31 +6775,40 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     size="sm"
                                   />
                                   <div className="min-w-0">
-                                    <p className="text-sm font-bold text-slate-900 leading-snug truncate">{s.sku_name}</p>
+                                    <p className="text-sm font-bold text-slate-900 leading-snug truncate">
+                                      {s.rcpt_ty_cd === 'R' ? '[CN] ' : ''}
+                                      {s.sku_name}
+                                    </p>
                                     <p className="text-xs text-slate-500 mt-0.5 truncate">
-                                      {formatDisplayDate(s.date)} · {s.channel === 'pos' ? 'POS' : 'Counter'}
+                                      {formatDisplayDate(s.date)}
+                                      {s.receipt_no ? ` · ${s.receipt_no}` : ''}
                                       {s.cashier_name ? ` · ${s.cashier_name}` : ''}
                                     </p>
                                     {s.customer_name && (
-                                      <p className="text-[11px] text-slate-500 truncate">Customer: {s.customer_name}</p>
+                                      <p className="text-[11px] text-slate-500 truncate">
+                                        Customer: {s.customer_name}
+                                      </p>
                                     )}
                                   </div>
                                 </div>
-                                <span
-                                  className={`px-2 py-0.5 rounded-xl text-[10px] font-bold uppercase shrink-0 ${
-                                    unpaidCredit
-                                      ? 'bg-amber-50 text-[#D97706]'
-                                      : payMethod === 'mpesa'
-                                      ? 'bg-[#ECF9F0] text-[#248F3B]'
-                                      : 'bg-slate-200/80 text-slate-700'
-                                  }`}
-                                >
-                                  {payMethod === 'mpesa'
-                                    ? 'M-Pesa'
-                                    : unpaidCredit
-                                    ? 'Credit · Unpaid'
-                                    : payMethod}
-                                </span>
+                                <div className="flex flex-col items-end gap-1 shrink-0">
+                                  <span
+                                    className={`px-2 py-0.5 rounded-xl text-[10px] font-bold uppercase ${
+                                      unpaidCredit
+                                        ? 'bg-amber-50 text-[#D97706]'
+                                        : payMethod === 'mpesa'
+                                          ? 'bg-[#ECF9F0] text-[#248F3B]'
+                                          : 'bg-slate-200/80 text-slate-700'
+                                    }`}
+                                  >
+                                    {unpaidCredit ? 'Credit · Unpaid' : payLabel}
+                                  </span>
+                                  {s.etims && s.etims.mode !== 'disabled' && (
+                                    <span className="text-[10px] font-mono text-slate-500 uppercase">
+                                      {s.etims.cu_invc_no || s.etims.status.replace('_', ' ')}
+                                    </span>
+                                  )}
+                                </div>
                               </div>
                               <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-200/70">
                                 <div className="text-xs tabular-nums">
@@ -5812,7 +6828,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   >
                                     Receipt
                                   </button>
-                                  {!isCashierLocked && (
+                                  {!isCashierLocked && !isFiscalLocked && (
                                     <>
                                       <button
                                         type="button"
@@ -5842,10 +6858,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         <table className="w-full text-sm">
                           <thead>
                             <tr className="border-b border-slate-200 text-left text-xs text-slate-500">
-                              <th className="py-2 pr-3">Date</th>
+                              <th className="py-2 pr-3">Date &amp; Receipt</th>
                               <th className="py-2 pr-3">Product</th>
                               <th className="py-2 pr-3">Cashier &amp; Source</th>
-                              <th className="py-2 pr-3">Payment</th>
+                              <th className="py-2 pr-3">Payment &amp; eTIMS</th>
                               <th className="py-2 pr-3 text-right">Qty</th>
                               <th className="py-2 pr-3 text-right">Revenue</th>
                               {!isCashierLocked && (
@@ -5858,12 +6874,25 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                             {sales.slice(0, 80).map((s) => {
                               const payMethod =
                                 s.payment_method || (s.channel === 'pos' ? 'mpesa' : 'cash');
+                              const payLabel = ETIMS_PAYMENT_LABELS[payMethod]?.label || payMethod;
                               const unpaidCredit = payMethod === 'credit' && s.paid === false;
                               const linkedSaleSku = skus.find((sku) => sku.id === s.sku_id);
                               const saleDept = linkedSaleSku?.category;
+                              const isFiscalLocked =
+                                s.etims?.status === 'fiscalized' ||
+                                s.etims?.status === 'vscu_signed' ||
+                                s.etims?.status === 'credit_note' ||
+                                s.rcpt_ty_cd === 'R';
                               return (
                                 <tr key={s.id}>
-                                  <td className="py-2 pr-3 text-slate-600">{formatDisplayDate(s.date)}</td>
+                                  <td className="py-2 pr-3 text-slate-600">
+                                    <span>{formatDisplayDate(s.date)}</span>
+                                    {s.receipt_no && (
+                                      <span className="block text-[10px] font-mono text-slate-400">
+                                        {s.receipt_no}
+                                      </span>
+                                    )}
+                                  </td>
                                   <td className="py-2 pr-3 font-medium text-slate-900">
                                     <div className="flex items-center gap-2">
                                       <ProductThumbnail
@@ -5873,7 +6902,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                         size="sm"
                                       />
                                       <div>
-                                        <span>{s.sku_name}</span>
+                                        <span>
+                                          {s.rcpt_ty_cd === 'R' ? '[CN] ' : ''}
+                                          {s.sku_name}
+                                        </span>
                                         {s.customer_name && (
                                           <span className="block text-[11px] text-slate-500">
                                             Customer: {s.customer_name}
@@ -5904,16 +6936,17 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                         unpaidCredit
                                           ? 'bg-amber-50 text-[#D97706]'
                                           : payMethod === 'mpesa'
-                                          ? 'bg-[#ECF9F0] text-[#248F3B]'
-                                          : 'bg-slate-100 text-slate-700'
+                                            ? 'bg-[#ECF9F0] text-[#248F3B]'
+                                            : 'bg-slate-100 text-slate-700'
                                       }`}
                                     >
-                                      {payMethod === 'mpesa'
-                                        ? 'M-Pesa'
-                                        : unpaidCredit
-                                        ? 'Credit · Unpaid'
-                                        : payMethod}
+                                      {unpaidCredit ? 'Credit · Unpaid' : payLabel}
                                     </span>
+                                    {s.etims && s.etims.mode !== 'disabled' && (
+                                      <span className="block text-[10px] font-mono text-slate-500 mt-0.5">
+                                        {s.etims.cu_invc_no || s.etims.status.replace('_', ' ')}
+                                      </span>
+                                    )}
                                   </td>
                                   <td className="py-2 pr-3 text-right tabular-nums">{formatQty(s.qty)}</td>
                                   <td className="py-2 pr-3 text-right font-semibold tabular-nums">
@@ -5933,7 +6966,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                       >
                                         Receipt
                                       </button>
-                                      {!isCashierLocked && (
+                                      {!isCashierLocked && !isFiscalLocked && (
                                         <>
                                           <button
                                             type="button"
@@ -5952,6 +6985,14 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                             <Trash2 className="w-3.5 h-3.5" />
                                           </button>
                                         </>
+                                      )}
+                                      {!isCashierLocked && isFiscalLocked && (
+                                        <span
+                                          title="Fiscalized KRA receipt locked — open Receipt to issue Credit Note"
+                                          className="p-1.5 text-slate-400"
+                                        >
+                                          <Lock className="w-3.5 h-3.5" />
+                                        </span>
                                       )}
                                     </div>
                                   </td>
@@ -6434,9 +7475,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                             filteredRestocks,
                             filteredSales,
                             sumStart || null,
-                            sumEnd || null
+                            sumEnd || null,
+                            etimsConfig
                           );
-                          onNotify('Business P&L PDF downloaded');
+                          onNotify('Business P&L & KRA Tax PDF downloaded');
                         }}
                         className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-semibold min-h-[38px]"
                       >
@@ -6453,7 +7495,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                             filteredRestocks,
                             filteredSales,
                             sumStart || null,
-                            sumEnd || null
+                            sumEnd || null,
+                            etimsConfig
                           )
                         }
                         className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-semibold min-h-[38px]"
@@ -6469,31 +7512,30 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   <div className="space-y-5">
                     <div className="maze-bento-grid">
                       <div className="bento-glass p-4">
-                        <p className="text-xs font-semibold text-slate-500">Total Revenue</p>
+                        <p className="text-xs font-semibold text-slate-500">Gross Revenue (Incl. Tax)</p>
                         <p className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">
                           {formatMoney(bizSummary.revenue_total)}
                         </p>
                         <p className="text-xs text-slate-500 mt-1">
-                          {bizSummary.sales_count} sale(s) · This month:{' '}
-                          {formatMoney(bizSummary.revenue_month)}
+                          Ex-VAT Net: {formatMoney(bizSummary.tax.revenue_net_ex_vat)} · {bizSummary.sales_count} sale(s)
                         </p>
                       </div>
                       <div className="bento-glass p-4">
-                        <p className="text-xs font-semibold text-slate-500">Restock Spend</p>
+                        <p className="text-xs font-semibold text-slate-500">Restock &amp; Input VAT</p>
                         <p className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">
                           {formatMoney(bizSummary.total_spent)}
                         </p>
                         <p className="text-xs text-slate-500 mt-1">
-                          COGS sold: {formatMoney(bizSummary.cogs_total)}
+                          COGS: {formatMoney(bizSummary.cogs_total)} · Input VAT: {formatMoney(bizSummary.tax.input_vat_total)}
                         </p>
                       </div>
                       <div className="bento-glass p-4">
-                        <p className="text-xs font-semibold text-slate-500">Gross Profit</p>
+                        <p className="text-xs font-semibold text-slate-500">Post-Tax Net Profit</p>
                         <p className="text-2xl font-bold text-[#2EAB48] mt-1 tabular-nums">
-                          {formatMoney(bizSummary.gross_profit)}
+                          {formatMoney(bizSummary.tax.net_profit_post_tax)}
                         </p>
                         <p className="text-xs text-slate-500 mt-1">
-                          Margin: {bizSummary.margin_pct.toFixed(1)}%
+                          Post-Tax Margin: {bizSummary.tax.net_margin_post_tax_pct.toFixed(1)}% (Pre-tax {formatMoney(bizSummary.gross_profit)})
                         </p>
                       </div>
                       <div className="bento-glass p-4">
@@ -6508,33 +7550,139 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       </div>
                     </div>
 
-                    {/* Shift Payment Breakdown */}
+                    {/* KRA eTIMS Tax & Compliance Summary */}
                     <div className="bento-glass p-5 space-y-3">
-                      <h3 className="text-base font-bold text-slate-900">
-                        Shift Cash vs M-Pesa &amp; Credit Breakdown
-                      </h3>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                            <QrCode className="w-4 h-4 text-[#2EAB48]" />
+                            KRA eTIMS Tax Obligation &amp; VAT Reconciliation
+                          </h3>
+                          <p className="text-xs text-slate-500">
+                            Regime:{' '}
+                            <strong className="uppercase">{bizSummary.tax.tax_regime.replace('_', ' ')}</strong> ·
+                            Mode: <strong className="uppercase">{bizSummary.tax.etims_mode}</strong> ·
+                            Fiscalized: <strong>{bizSummary.tax.fiscalized_count}</strong> ·
+                            Queued: <strong>{bizSummary.tax.queued_fiscal_count}</strong> ·
+                            Unfiscalized: <strong>{bizSummary.tax.unfiscalized_count}</strong>
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setShowEtimsModal(true)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          <Settings className="w-3.5 h-3.5" />
+                          Configure KRA eTIMS
+                        </button>
+                      </div>
+
                       <div className="maze-bento-grid">
                         <div className="rounded-xl border border-slate-200 bg-[#F5F7FA] p-3.5">
-                          <p className="text-xs font-semibold text-slate-500">Cash Collected</p>
+                          <p className="text-xs font-semibold text-slate-500">Output VAT (Sales)</p>
+                          <p className="text-lg font-bold text-slate-900 mt-1 tabular-nums">
+                            {formatMoney(bizSummary.tax.output_vat_total)}
+                          </p>
+                          <p className="text-[11px] text-slate-500 mt-0.5">
+                            16% Std: {formatMoney(bizSummary.tax.vat_16_tax)} · 8% Spc:{' '}
+                            {formatMoney(bizSummary.tax.special_8_tax)}
+                          </p>
+                        </div>
+                        <div className="rounded-xl border border-[#BCE6C6] bg-[#ECF9F0] p-3.5">
+                          <p className="text-xs font-semibold text-[#248F3B]">Deductible Input VAT</p>
+                          <p className="text-lg font-bold text-[#248F3B] mt-1 tabular-nums">
+                            {formatMoney(bizSummary.tax.input_vat_total)}
+                          </p>
+                          <p className="text-[11px] text-[#248F3B]/80 mt-0.5">
+                            From VAT-eligible restocks
+                          </p>
+                        </div>
+                        <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5">
+                          <p className="text-xs font-semibold text-[#B45309]">
+                            {bizSummary.tax.tax_regime === 'turnover_tax'
+                              ? 'Turnover Tax (1.5% TOT)'
+                              : 'Net VAT Payable to KRA'}
+                          </p>
+                          <p className="text-lg font-bold text-[#B45309] mt-1 tabular-nums">
+                            {formatMoney(
+                              bizSummary.tax.tax_regime === 'turnover_tax'
+                                ? bizSummary.tax.turnover_tax_payable
+                                : bizSummary.tax.net_vat_payable
+                            )}
+                          </p>
+                          <p className="text-[11px] text-[#B45309]/80 mt-0.5">
+                            Levies: {formatMoney(bizSummary.tax.other_levies_total)} · Total Tax:{' '}
+                            {formatMoney(bizSummary.tax.total_tax_obligation)}
+                          </p>
+                        </div>
+                        <div className="rounded-xl border border-slate-200 bg-[#F5F7FA] p-3.5">
+                          <p className="text-xs font-semibold text-slate-500">
+                            Exempt / Zero / Credit Notes
+                          </p>
+                          <p className="text-lg font-bold text-slate-900 mt-1 tabular-nums">
+                            {formatMoney(
+                              bizSummary.tax.exempt_sales + bizSummary.tax.zero_rated_sales
+                            )}
+                          </p>
+                          <p className="text-[11px] text-slate-500 mt-0.5">
+                            Credit Notes: {formatMoney(bizSummary.tax.credit_notes_total)}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Shift Payment Breakdown (7 Kenya Channels + KRA pmtTyCd) */}
+                    <div className="bento-glass p-5 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="text-base font-bold text-slate-900">
+                          Shift Settlement Across All Payment Channels
+                        </h3>
+                        <span className="text-[11px] text-slate-500 font-mono">
+                          KRA pmtTyCd · 01 Cash: {formatMoney(shiftSummary.kraCash01)} · 05 M-Pesa:{' '}
+                          {formatMoney(shiftSummary.kraMobileMoney05)} · 04 Card/Bank/QR:{' '}
+                          {formatMoney(shiftSummary.kraBankCard04)}
+                        </span>
+                      </div>
+                      <div className="maze-bento-grid">
+                        <div className="rounded-xl border border-slate-200 bg-[#F5F7FA] p-3.5">
+                          <p className="text-xs font-semibold text-slate-500">Cash (01)</p>
                           <p className="text-lg font-bold text-slate-900 mt-1 tabular-nums">
                             {formatMoney(shiftSummary.cashTotal)}
                           </p>
                         </div>
                         <div className="rounded-xl border border-[#BCE6C6] bg-[#ECF9F0] p-3.5">
-                          <p className="text-xs font-semibold text-[#248F3B]">M-Pesa Collected</p>
+                          <p className="text-xs font-semibold text-[#248F3B]">M-Pesa (05)</p>
                           <p className="text-lg font-bold text-[#248F3B] mt-1 tabular-nums">
                             {formatMoney(shiftSummary.mpesaTotal)}
                           </p>
                         </div>
+                        <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-3.5">
+                          <p className="text-xs font-semibold text-sky-800">Bank Card (04)</p>
+                          <p className="text-lg font-bold text-sky-900 mt-1 tabular-nums">
+                            {formatMoney(shiftSummary.cardTotal)}
+                          </p>
+                        </div>
+                        <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 p-3.5">
+                          <p className="text-xs font-semibold text-indigo-800">Wallets &amp; QR (04)</p>
+                          <p className="text-lg font-bold text-indigo-900 mt-1 tabular-nums">
+                            {formatMoney(shiftSummary.walletQrTotal)}
+                          </p>
+                        </div>
                         <div className="rounded-xl border border-slate-200 bg-[#F5F7FA] p-3.5">
-                          <p className="text-xs font-semibold text-slate-500">Split Sales Volume</p>
+                          <p className="text-xs font-semibold text-slate-600">Bank / PesaLink (04)</p>
+                          <p className="text-lg font-bold text-slate-900 mt-1 tabular-nums">
+                            {formatMoney(shiftSummary.bankTransferTotal)}
+                          </p>
+                        </div>
+                        <div className="rounded-xl border border-slate-200 bg-[#F5F7FA] p-3.5">
+                          <p className="text-xs font-semibold text-slate-500">Split Mixed (06)</p>
                           <p className="text-lg font-bold text-slate-900 mt-1 tabular-nums">
                             {formatMoney(shiftSummary.splitTotal)}
                           </p>
                         </div>
                         <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5">
                           <p className="text-xs font-semibold text-[#D97706]">
-                            Customer Credit ({shiftSummary.unpaidCreditCount} unpaid)
+                            Customer Credit (02 · {shiftSummary.unpaidCreditCount} unpaid)
                           </p>
                           <p className="text-lg font-bold text-[#D97706] mt-1 tabular-nums">
                             {formatMoney(shiftSummary.creditTotal)}
@@ -6808,6 +7956,25 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
                     <button
                       type="button"
+                      onClick={() => setShowEtimsModal(true)}
+                      className="bento-glass p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
+                    >
+                      <div
+                        className="w-9 h-9 rounded-xl border flex items-center justify-center"
+                        style={{
+                          background: vertical.theme.tintBgCss,
+                          borderColor: vertical.theme.tintBorderCss,
+                        }}
+                      >
+                        <QrCode className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
+                      </div>
+                      <span className="text-xs font-bold text-slate-900">
+                        KRA eTIMS (OSCU / VSCU)
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={() => onOpenChat()}
                       className="relative bento-glass p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
                     >
@@ -6909,8 +8076,23 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       {/* Business Modals */}
       <PosReceiptModal
         receipt={receiptData}
+        saving={saving}
+        etimsConfigured={etimsConfig.mode !== 'disabled'}
         onClose={() => setReceiptData(null)}
         onNotify={(msg) => onNotify(msg)}
+        onFiscalize={handleFiscalizeReceipt}
+        onIssueCreditNote={handleIssueCreditNote}
+      />
+
+      <EtimsSettingsModal
+        open={showEtimsModal}
+        config={etimsConfig}
+        queue={etimsQueue}
+        saving={saving}
+        onClose={() => setShowEtimsModal(false)}
+        onSaveConfig={handleSaveEtimsConfig}
+        onSyncQueue={handleSyncEtimsQueue}
+        onNotify={onNotify}
       />
 
       <StaffManagerModal

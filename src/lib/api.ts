@@ -2,11 +2,17 @@ import type {
   ActiveSessionInfo,
   AdminAccountSummary,
   AdminOverviewResponse,
+  BusinessTaxRegime,
   CatalogSearchResponse,
   ChatMessage,
   ChatThreadSummary,
   EncryptedFileMeta,
+  EtimsIntegrationMode,
+  EtimsQueueItem,
+  EtimsReceiptMetadata,
+  EtimsVendorConfig,
   HouseholdData,
+  KraTaxTypeCode,
   LocalEvent,
   MarketPriceEntry,
   MpesaPaymentRecord,
@@ -865,6 +871,8 @@ export const api = {
       staff?: VendorStaffMember[];
       ads: SponsoredAd[];
       pos: PosConnectorStatus;
+      etims_config?: EtimsVendorConfig;
+      etims_queue?: EtimsQueueItem[];
     }>('GET', '/api/business/state', undefined, token),
 
   bulkSaveSkus: (token: string | null, upserts: Partial<VendorSku>[], deleteIds: string[] = []) =>
@@ -893,6 +901,11 @@ export const api = {
       paid?: boolean;
       add_to_skus?: boolean;
       expense_mode?: VendorExpenseMode;
+      tax_ty_cd?: KraTaxTypeCode;
+      vat_eligible?: boolean;
+      input_vat_amount?: number;
+      supplier_kra_pin?: string;
+      etims_cu_invc_no?: string;
       custom_fields?: Record<string, string>;
     }>,
     date?: string
@@ -929,6 +942,8 @@ export const api = {
   recordVendorSales: (
     token: string | null,
     items: Array<{
+      receipt_id?: string;
+      receipt_no?: string;
       sku_id: string;
       qty: number;
       unit_price?: number;
@@ -936,19 +951,28 @@ export const api = {
       payment_method?: SalePaymentMethod;
       cash_amount?: number;
       mpesa_amount?: number;
+      card_amount?: number;
+      wallet_amount?: number;
+      bank_amount?: number;
+      payment_provider?: string;
+      payment_reference?: string;
       customer_name?: string;
+      customer_kra_pin?: string;
       paid?: boolean;
       cashier_id?: string;
       cashier_name?: string;
+      tax_ty_cd?: KraTaxTypeCode;
+      auto_fiscalize?: boolean;
     }>,
     date?: string
   ) =>
-    requestJson<{ skus: VendorSku[]; sales: VendorSale[] }>(
-      'POST',
-      '/api/business/sales',
-      { items, date },
-      token
-    ),
+    requestJson<{
+      skus: VendorSku[];
+      sales: VendorSale[];
+      receipt_id?: string;
+      etims_config?: EtimsVendorConfig;
+      etims_queue?: EtimsQueueItem[];
+    }>('POST', '/api/business/sales', { items, date }, token),
 
   manageVendorSale: (
     token: string | null,
@@ -962,7 +986,13 @@ export const api = {
       payment_method?: SalePaymentMethod;
       cash_amount?: number;
       mpesa_amount?: number;
+      card_amount?: number;
+      wallet_amount?: number;
+      bank_amount?: number;
+      payment_provider?: string;
+      payment_reference?: string;
       customer_name?: string;
+      customer_kra_pin?: string;
       paid?: boolean;
     }
   ) =>
@@ -972,6 +1002,91 @@ export const api = {
       payload,
       token
     ),
+
+  getEtimsConfig: (token: string | null) =>
+    requestJson<{ etims_config: EtimsVendorConfig; etims_queue: EtimsQueueItem[] }>(
+      'GET',
+      '/api/business/etims/config',
+      undefined,
+      token
+    ),
+
+  saveEtimsConfig: (
+    token: string | null,
+    payload: {
+      mode: EtimsIntegrationMode;
+      tax_regime: BusinessTaxRegime;
+      tin: string;
+      bhf_id?: string;
+      dvc_srl_no?: string;
+      env?: 'sandbox' | 'production';
+      cmc_key?: string;
+      clear_cmc_key?: boolean;
+      vscu_endpoint_url?: string;
+      default_tax_ty_cd?: KraTaxTypeCode;
+      prices_tax_inclusive?: boolean;
+      catering_or_levy_pct?: number;
+      auto_fiscalize_pos?: boolean;
+    }
+  ) =>
+    requestJson<{ etims_config: EtimsVendorConfig; etims_queue: EtimsQueueItem[] }>(
+      'POST',
+      '/api/business/etims/config',
+      payload,
+      token
+    ),
+
+  fiscalizeReceipt: (
+    token: string | null,
+    payload: { receipt_id?: string; sale_id?: string }
+  ) =>
+    requestJson<{
+      sales: VendorSale[];
+      etims_config: EtimsVendorConfig;
+      etims_queue: EtimsQueueItem[];
+      metadata?: EtimsReceiptMetadata;
+    }>('POST', '/api/business/etims/fiscalize', payload, token),
+
+  issueEtimsCreditNote: (
+    token: string | null,
+    payload: {
+      receipt_id?: string;
+      sale_id?: string;
+      reason?: string;
+      refund_payment_method?: SalePaymentMethod;
+    }
+  ) =>
+    requestJson<{
+      skus: VendorSku[];
+      sales: VendorSale[];
+      etims_config: EtimsVendorConfig;
+      etims_queue: EtimsQueueItem[];
+      credit_note_receipt_id: string;
+    }>('POST', '/api/business/etims/credit-note', payload, token),
+
+  syncEtimsQueue: (
+    token: string | null,
+    payload: {
+      vscu_acks?: Array<{
+        queue_id?: string;
+        receipt_id?: string;
+        cur_rcpt_no?: number;
+        tot_rcpt_no?: number;
+        intrl_data?: string;
+        rcpt_sign?: string;
+        sdc_date_time?: string;
+        sdc_id?: string;
+        last_error?: string;
+      }>;
+    } = {}
+  ) =>
+    requestJson<{
+      synced: number;
+      failed: number;
+      sales: VendorSale[];
+      etims_config: EtimsVendorConfig;
+      etims_queue: EtimsQueueItem[];
+    }>('POST', '/api/business/etims/queue/sync', payload, token),
 
   saveVendorDispatch: (
     token: string | null,

@@ -179,6 +179,84 @@ export interface MarketPriceEntry {
 
 export type StockDisplayMode = 'exact' | 'relative';
 
+export type EtimsIntegrationMode = 'disabled' | 'oscu' | 'vscu';
+export type KraTaxTypeCode = 'A' | 'B' | 'C' | 'D' | 'E';
+export type BusinessTaxRegime = 'non_vat' | 'turnover_tax' | 'vat_registered';
+export type KraPaymentTypeCode = '01' | '02' | '04' | '05' | '06';
+export type EtimsFiscalStatus =
+  | 'not_configured'
+  | 'pending_oscu'
+  | 'vscu_queued'
+  | 'fiscalized'
+  | 'vscu_signed'
+  | 'credit_note'
+  | 'failed';
+
+export interface EtimsVendorConfig {
+  mode: EtimsIntegrationMode;
+  tax_regime: BusinessTaxRegime;
+  tin: string;
+  bhf_id: string;
+  dvc_srl_no?: string;
+  env: 'sandbox' | 'production';
+  has_cmc_key?: boolean;
+  cmc_key_masked?: string;
+  vscu_endpoint_url?: string;
+  default_tax_ty_cd: KraTaxTypeCode;
+  prices_tax_inclusive: boolean;
+  catering_or_levy_pct?: number;
+  auto_fiscalize_pos: boolean;
+  last_invc_no: number;
+  last_synced_at?: string | null;
+}
+
+export interface EtimsReceiptMetadata {
+  receipt_id?: string;
+  receipt_no?: string;
+  mode: EtimsIntegrationMode;
+  tin?: string;
+  bhf_id?: string;
+  invc_no?: number;
+  org_invc_no?: number;
+  rcpt_ty_cd: 'S' | 'R';
+  pmt_ty_cd?: KraPaymentTypeCode;
+  cur_rcpt_no?: number;
+  tot_rcpt_no?: number;
+  cu_invc_no?: string;
+  sdc_id?: string;
+  sdc_date_time?: string;
+  mrc_no?: string;
+  intrl_data?: string;
+  rcpt_sign?: string;
+  qr_url?: string;
+  tot_taxbl_amt?: number;
+  tot_tax_amt?: number;
+  tot_amt?: number;
+  status: EtimsFiscalStatus;
+  error_message?: string;
+  fiscalized_at?: string;
+  queued_offline?: boolean;
+}
+
+export interface EtimsQueueItem {
+  id: string;
+  receipt_id: string;
+  receipt_no: string;
+  mode: EtimsIntegrationMode;
+  rcpt_ty_cd: 'S' | 'R';
+  invc_no: number;
+  org_invc_no?: number;
+  date: string;
+  total_amt: number;
+  tax_amt: number;
+  status: 'pending' | 'synced' | 'failed';
+  attempts: number;
+  last_error?: string;
+  payload: Record<string, unknown>;
+  created: string;
+  updated: string;
+}
+
 export interface VendorProfile {
   shop_name: string;
   county: string;
@@ -188,6 +266,12 @@ export interface VendorProfile {
   icon?: string;
   stock_display_mode?: StockDisplayMode;
   business_type?: string;
+  kra_pin?: string;
+  tax_regime?: BusinessTaxRegime;
+  etims_mode?: EtimsIntegrationMode;
+  accepted_payment_channels?: SalePaymentMethod[];
+  mpesa_till_or_paybill?: string;
+  bank_account_hint?: string;
 }
 
 export interface VendorSku {
@@ -210,6 +294,11 @@ export interface VendorSku {
   reorder_level: number;
   published: boolean;
   contact_info?: string;
+  tax_ty_cd?: KraTaxTypeCode;
+  item_cls_cd?: string;
+  kra_item_cd?: string;
+  pkg_unit_cd?: string;
+  qty_unit_cd?: string;
   updated: string;
 }
 
@@ -224,10 +313,19 @@ export interface VendorStaffMember {
   created: string;
 }
 
-export type SalePaymentMethod = 'cash' | 'mpesa' | 'credit' | 'split';
+export type SalePaymentMethod =
+  | 'cash'
+  | 'mpesa'
+  | 'card'
+  | 'wallet_qr'
+  | 'bank_transfer'
+  | 'credit'
+  | 'split';
 
 export interface VendorSale {
   id: string;
+  receipt_id?: string;
+  receipt_no?: string;
   sku_id: string;
   sku_name: string;
   qty: number;
@@ -241,10 +339,23 @@ export interface VendorSale {
   payment_method?: SalePaymentMethod;
   cash_amount?: number;
   mpesa_amount?: number;
+  card_amount?: number;
+  wallet_amount?: number;
+  bank_amount?: number;
+  payment_provider?: string;
+  payment_reference?: string;
   customer_name?: string;
+  customer_kra_pin?: string;
   paid?: boolean;
   cashier_id?: string;
   cashier_name?: string;
+  tax_ty_cd?: KraTaxTypeCode;
+  taxable_amount?: number;
+  tax_amount?: number;
+  rcpt_ty_cd?: 'S' | 'R';
+  credit_note_of_sale_id?: string;
+  credit_note_of_receipt_id?: string;
+  etims?: EtimsReceiptMetadata;
 }
 
 export type VendorExpenseMode =
@@ -269,6 +380,11 @@ export interface VendorRestockPurchase {
   paid?: boolean;
   expense_mode?: VendorExpenseMode;
   custom_fields?: Record<string, string>;
+  tax_ty_cd?: KraTaxTypeCode;
+  vat_eligible?: boolean;
+  input_vat_amount?: number;
+  supplier_kra_pin?: string;
+  etims_cu_invc_no?: string;
 }
 
 export interface TransportDispatchRecord {
@@ -400,11 +516,47 @@ export interface SkuIntelligence {
 export interface ShiftPaymentSummary {
   cashTotal: number;
   mpesaTotal: number;
+  cardTotal: number;
+  walletQrTotal: number;
+  bankTransferTotal: number;
   creditTotal: number;
   splitTotal: number;
   totalRevenue: number;
   saleCount: number;
   unpaidCreditCount: number;
+  creditNotesTotal: number;
+  kraCash01: number;
+  kraCredit02: number;
+  kraBankCard04: number;
+  kraMobileMoney05: number;
+  kraMixed06: number;
+}
+
+export interface BusinessTaxBreakdownSummary {
+  tax_regime: BusinessTaxRegime;
+  etims_mode: EtimsIntegrationMode;
+  revenue_gross: number;
+  revenue_net_ex_vat: number;
+  output_vat_total: number;
+  vat_16_base: number;
+  vat_16_tax: number;
+  special_8_base: number;
+  special_8_tax: number;
+  exempt_sales: number;
+  zero_rated_sales: number;
+  non_vat_sales: number;
+  credit_notes_total: number;
+  credit_notes_vat: number;
+  input_vat_total: number;
+  net_vat_payable: number;
+  turnover_tax_payable: number;
+  other_levies_total: number;
+  total_tax_obligation: number;
+  net_profit_post_tax: number;
+  net_margin_post_tax_pct: number;
+  fiscalized_count: number;
+  queued_fiscal_count: number;
+  unfiscalized_count: number;
 }
 
 export interface Policies {

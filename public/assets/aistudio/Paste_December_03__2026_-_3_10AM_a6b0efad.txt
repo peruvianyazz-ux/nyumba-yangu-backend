@@ -1,0 +1,835 @@
+t modes of payment are allowed in Kenya pos
+02:23
+Point of sale (POS) systems and payment terminals in Kenya commonly support mobile money, bank cards, contactless/QR payments, bank transfers, and cash, depending on the provider and setup.
+• Mobile money: M-Pesa (Buy Goods Till, Paybill, Pochi la Biashara, and M-Pesa Tap/Scan to Pay) and Airtel Money.
+• Bank cards: Visa and Mastercard debit, credit, and prepaid cards (chip-and-PIN and contactless tap).
+• Mobile wallets & QR codes: Apple Pay, Google Pay, Samsung Pay, and QR code scans.
+• Cash and bank transfers: Physical Kenyan Shilling (KES) cash logging and direct bank transfers/integrations, typically paired with eTIMS/ETR tax compliance on modern POS systems.
+Exact acceptance depends on your POS software, payment processor, and acquiring bank. For more details on M-Pesa reconciliation, see Veira's guide on M-Pesa integrated POS in Kenya.
+Are you setting up a POS system for a business or paying as a customer? Let me know if you want details on specific POS providers, transaction fees, or eTIMS compliance.
++7
+• 
+Pesapal
+POS Machine for Business - Accept M-Pesa & Card Payments - Kenya | Pesapal
+Pesapal POS Machine: Accepts M-Pesa (Till, Paybill, Xpress) and VISA/MasterCard payments via tap to pay and insert; features 4G an...
+• 
+DPO Pay by Network
+Network POS Kenya | Accept M-PESA, Cards & Mobile Money
+What payment methods does Network POS accept? Network POS accepts Visa, Mastercard, M-PESA, Airtel Money, Apple Pay, Samsung Pay, ...
+• 
+Biashara ERP
+POS payment methods architecture | Biashara ERP Help
+Kenya-native cloud ERP with POS, stock, CRM, payroll, and vertical suites, M-Pesa and eTIMS built in from day one. * 34 live modul...
+Show all
+How do they integrate with etims?
+02:28
+POS systems in Kenya integrate with the Kenya Revenue Authority (KRA) eTIMS through system-to-system API connections—specifically via an Online Sales Control Unit (OSCU) or a Virtual Sales Control Unit (VSCU)—so every checkout automatically generates and transmits a fiscalized tax invoice without manual data entry.
+
+How the Checkout Flow Works
+
+1. Sale & Payment: The cashier rings up items and completes payment (M-Pesa, card, or cash) on the POS.
+2. Data Formatting: The POS automatically packages item codes, quantities, prices, tax rates, and buyer details (such as a customer's KRA PIN for B2B sales).
+3. Signing & Transmission: The POS sends the invoice payload to the eTIMS control unit, which cryptographically signs the invoice and returns a unique Control Unit invoice number, internal data, and a verification QR code.
+4. Receipt Printing: The POS prints or sends the final receipt containing the KRA QR code and fiscal details.
+5. Stock & Credit Notes: Inventory levels update automatically, and any product returns or cancellations generate linked eTIMS credit notes directly from the till.
+
+OSCU vs. VSCU Integration
+
+KRA provides two technical integration routes depending on your transaction volume and internet reliability:
+
+Feature	Online Sales Control Unit (OSCU)	Virtual Sales Control Unit (VSCU)
+How it signs	Hosted by KRA; signs each invoice online in real time at the moment of sale.	Hosted locally/server-side; signs invoices locally and transmits them to KRA in batches.
+Internet dependency	Requires a stable, always-on internet connection at checkout.	Works during internet outages by queuing signed receipts and syncing once reconnected.
+Best suited for	Small-to-medium retailers, cafes, pharmacies, and single-branch shops.	Supermarkets, wholesalers, ERPs, and high-volume multi-branch businesses.
+
+
+Practical Setup Requirements
+
+• KRA-Certified Software: You cannot connect an unapproved POS directly to eTIMS; you must use a KRA-approved 3rd party integrator or undergo KRA sandbox testing and certification if building custom software.
+• Onboarding on eTIMS: You apply for either OSCU or VSCU on the eTIMS portal using your KRA PIN, after which your POS vendor configures the device serial numbers and branch IDs.
+• eTIMS Lite Alternative: Micro and small non-VAT businesses without a full POS often use KRA's standalone eTIMS Lite (via eCitizen web, mobile app, or *222# USSD) instead of a till integration.
+Are you looking to connect an existing POS system or choose a new eTIMS-compliant POS? Let me know your business type and approximate daily sales volume so I can help narrow down the best setup.
++10
+• 
+KRA
+eTIMS System to System Integration - KRA
+KRA-taxpayer invoicing system integration via API for businesses with an invoicing system; etims.kra.go.ke provides system to syst...
+• 
+Kiosk.ke
+eTIMS and Your POS: How the Right Till Keeps You KRA
+KRA returns it in seconds, the receipt prints with the code and a QR code, and the invoice is logged. The customer gets a proper t...
+• 
+Rapid Tech Insights
+Integrating eTIMS With Your Business Systems
+A well-designed eTIMS integration connects tax compliance to the point where a transaction is created, corrected or cancelled whil...
+Show all
+I'm building a pos system for multiple businesses,they choose between the oscu and vscu for their specific business type,and now I'm at that point where I need to build such that my system is integrable with the etims for each business using my system,it's an app that connects to Cloudflare workers and d1,uses xchacha20-poly argon2id , Ed25519 and TLS 1.3 so it's secure
+02:38
+To make your multi-tenant POS system integrable with KRA eTIMS on Cloudflare Workers and D1, you must become a KRA-certified 3rd Party Integrator (since your software serves multiple independent businesses) and design a multi-tenant architecture that isolates each business's KRA credentials, branch IDs, and Control Unit signing mechanisms.
+
+1. Certification & Onboarding (Mandatory First Step)
+
+Because multiple businesses will use your software, KRA classifies your POS as a Third-Party System:
+1. Apply on eTIMS Portal: Register your company as a 3rd party integrator on the KRA eTIMS portal and apply for developer sandbox credentials.
+2. Pass KRA UAT (User Acceptance Testing): KRA requires you to test and verify core API endpoints in their sandbox—specifically device initialization, item classification/mapping, tax calculation (VAT, exempt, zero-rated), sales invoice submission, credit notes, and stock updates—before granting production access.
+3. Per-Business Authorization: Once certified, each merchant using your POS logs into their own eTIMS portal, selects your certified POS under Service Request (OSCU or VSCU), and generates their tenant-specific tin (KRA PIN), bhfId (Branch ID), and dvcSrlNo (Device Serial Number).
+
+2. Multi-Tenant Architecture on Cloudflare Workers + D1
+
+Because Cloudflare Workers are stateless edge functions, OSCU and VSCU require fundamentally different execution designs:
+
+A. Handling OSCU (Cloud-to-Cloud Real-Time)
+
+OSCU is natively stateless and fits Cloudflare Workers seamlessly:
+• Tenant Credential Vault: Store each merchant's tin, bhfId, dvcSrlNo, and KRA cmcKey (Communication Key) encrypted at rest in Cloudflare D1 using your XChaCha20-Poly1305 setup (with a master Key Encryption Key stored in Cloudflare Worker Secrets).
+• Checkout Flow: When a POS terminal checks out, it sends the payload over TLS 1.3 to your Worker. The Worker decrypts the merchant's cmcKey in memory, forwards the JSON payload to KRA's OSCU endpoints, receives the signed signature/QR data, saves the fiscal record to D1, and returns the receipt to the POS.
+
+B. Handling VSCU (Local Signing + Offline Queue)
+
+Critical Architectural Catch: KRA's VSCU is typically distributed as a local Java/executable service (JAR/daemon) installed on-premise (or on a dedicated VM/VPS) that holds cryptographic keys to sign invoices offline. It cannot run inside a Cloudflare Worker.
+• On-Premise / Hybrid Setup: For VSCU tenants, your POS app (e.g., Electron, Android, or local network server) must communicate directly with the merchant's local VSCU daemon over localhost/LAN to get the invoice signed offline.
+• Cloud Sync: Once the local VSCU signs the receipt, your POS app queues the signed JSON locally (e.g., SQLite/IndexedDB) and pushes the completed fiscal record to your Cloudflare Worker -> D1 whenever internet connectivity is available for reporting and multi-branch consolidation.
+• Alternative (Cloud-Hosted VSCU): Some integrators host isolated VSCU instances per merchant on dedicated cloud VMs/containers (e.g., AWS/DigitalOcean) if the merchant doesn't have local server hardware, though this loses true offline signing capability.
+
+3. Suggested Cloudflare D1 Schema for Multi-Tenant eTIMS
+
+Isolate every tenant strictly by tenant_id and branch_id, and ensure idempotency so network retries never duplicate fiscal invoices (which causes tax discrepancies for your merchants):
+• etims_tenants: tenant_id, kra_pin, branch_id, integration_type (OSCU | VSCU), device_serial, encrypted_cmc_key, last_sync_timestamp.
+• etims_items: Maps merchant SKUs to KRA's mandatory standard item codes (itemCd), item classification codes (itemClsCd), packaging units (pkgUnitCd), and tax types (taxTyCd: A-Exempt, B-16% VAT, C-Zero Rated, etc.).
+• etims_invoices: idempotency_key (UUID generated by POS before sending), tenant_id, invc_no (strictly sequential integer per branch—KRA rejects gaps), receipt_signature, rcpt_no, qr_code_url, status (PENDING | SIGNED | FAILED), raw_response.
+
+4. Key Implementation Pitfalls to Watch For
+
+• Strict Sequential Invoice Numbers (invcNo): KRA requires invcNo to increment sequentially (1, 2, 3...) per branch with zero gaps. Use atomic counters or Cloudflare Durable Objects per (tenant_id, branch_id) to serialize invoice numbering under concurrent checkouts.
+• Cryptographic Separation: Keep your application's Ed25519 / XChaCha20-Poly1305 security layer strictly for securing communication and storage between your POS client and Cloudflare Workers. Do not alter or re-sign KRA's internal cmcKey or VSCU fiscal signatures, as KRA validates those strictly against their own root certificates.
+• Mandatory KRA Code Lists: On initial setup for every new business, your Worker must call KRA's selectCodeList and selectItemClsList endpoints to sync official tax codes, unit codes, and UNSPSC item classifications into D1.
+If you'd like to dive deeper into the implementation, let me know:
+• Target POS platform (Android, web PWA, desktop Electron, etc.)
+• Whether you need sample D1 table schemas, KRA endpoint payload structures, or the 3rd-party certification checklist
+Android,web pws and desktop electron,I'm scaling across 16 business categories and tiers from small business to large retail
+02:47
+Supporting Android, Web PWA, and Desktop Electron across 16 business categories (from micro-shops to large multi-lane supermarkets) requires a Unified Fiscal Adapter Pattern on your client apps combined with a strictly serialized, multi-tenant Cloudflare backend.
+Because Web PWAs cannot easily run KRA's Java-based VSCU daemon locally due to browser sandboxing, your architecture must adapt cleanly based on the client platform and business tier.
+
+1. Platform & Tier Routing Strategy
+
+Design your POS client with an abstract FiscalProvider interface that routes checkout payloads dynamically based on the merchant's eTIMS tier and device type:
+
+Merchant Tier	eTIMS Mode	Supported Client Platforms	Signing & Transmission Flow
+Small / Single-Branch	OSCU	Android, Web PWA, Electron	Client sends sale over TLS 1.3 -> Cloudflare Worker decrypts merchant cmcKey -> Calls KRA OSCU API -> Returns QR/signature to client.
+Medium / Large Retail	VSCU (On-Premise)	Android, Electron, Web PWA (via LAN bridge)	Client calls local VSCU JAR daemon (localhost:8080 or store LAN IP) -> Signs offline -> Queues locally -> Syncs signed payload to Cloudflare Worker -> D1.
+Multi-Branch Enterprise	VSCU (Cloud VM)	Android, Web PWA, Electron	Client sends sale to Cloudflare Worker -> Routes to tenant's isolated VSCU container/VM -> Signs & returns QR -> Saves to D1.
+
+Web PWA Tip for VSCU: Since a browser PWA cannot spawn a local Java process, large retail clients using the Web PWA should either run the VSCU daemon on a local store server/PC accessible over the store's local Wi-Fi (LAN) or use your Electron wrapper on primary tills.
+
+2. Handling 16 Business Categories (KRA Taxonomy Engine)
+
+KRA eTIMS enforces strict UNSPSC Item Classification Codes (itemClsCd), Packaging Units (pkgUnitCd), and Tax Types (taxTyCd) across industries (e.g., pharmacy, hospitality, hardware, electronics, salon, supermarket).
+• Category Templates in D1: Pre-map your 16 business categories to KRA's official classification codes so merchants don't manually search thousands of UNSPSC codes during onboarding.
+• Industry-Specific Rules:
+	• Hospitality / Restaurants: Handle service charges, tips (non-taxable items), and split bills before generating the final eTIMS receipt.
+	• Pharmacies / Agro-vets: Map zero-rated (C) vs. exempt (A) vs. 16% VAT (B) medical items accurately—KRA audits tax-type mismatches heavily.
+	• Hardware / Wholesale: Support unit-of-measure conversions (e.g., buying in boxes/tonnes, selling in pieces/kgs) using KRA's qtyUnitCd and pkgUnitCd.
+	• Electronics / Serialized Goods: Capture IMEI/serial numbers in the item description or bcd (barcode) fields for warranty and KRA traceability.
+
+3. Production Cloudflare Architecture (Workers + D1 + Durable Objects)
+
+At large retail scale (multiple cashiers checking out simultaneously), standard database auto-incrementing will fail KRA's strict sequential invoice rules.
+Show Code
+Download diagram SVG
+
+Core D1 Schema Blueprint
+
+sql
+-- 1. Tenant & Branch eTIMS Configuration
+CREATE TABLE etims_branches (
+    id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    business_category TEXT NOT NULL, -- Maps to your 16 categories
+    kra_pin TEXT NOT NULL,
+    bhf_id TEXT NOT NULL,            -- e.g., '00' for HQ, '01' for Branch 1
+    etims_mode TEXT NOT NULL,        -- 'OSCU' | 'VSCU_LOCAL' | 'VSCU_CLOUD'
+    dvc_srl_no TEXT NOT NULL,
+    encrypted_cmc_key BLOB,          -- Encrypted with XChaCha20-Poly1305
+    vscu_endpoint_url TEXT,          -- Local LAN IP or Cloud VM URL for VSCU
+    last_invc_no INTEGER DEFAULT 0,
+    is_initialized BOOLEAN DEFAULT 0,
+    UNIQUE(kra_pin, bhf_id)
+);
+
+-- 2. KRA-Mapped Product Catalog
+CREATE TABLE etims_products (
+    id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    local_sku TEXT NOT NULL,
+    kra_item_cd TEXT NOT NULL,       -- KRA formatted item code (e.g., KE1NTXU0000001)
+    item_cls_cd TEXT NOT NULL,       -- UNSPSC classification code
+    pkg_unit_cd TEXT NOT NULL,       -- e.g., 'NT' (Net), 'BX' (Box)
+    qty_unit_cd TEXT NOT NULL,       -- e.g., 'U' (Unit), 'KG'
+    tax_ty_cd TEXT NOT NULL,         -- 'A' (Exempt), 'B' (16%), 'C' (Zero-rated), 'D' (Non-VAT), 'E' (8%/Special)
+    unit_price REAL NOT NULL,
+    synced_with_kra BOOLEAN DEFAULT 0
+);
+
+-- 3. Immutable Fiscal Ledger
+CREATE TABLE etims_transactions (
+    idempotency_key TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    bhf_id TEXT NOT NULL,
+    invc_no INTEGER NOT NULL,        -- Strictly sequential per (tenant_id, bhf_id)
+    org_invc_no INTEGER DEFAULT 0,   -- Original invc_no if this is a Credit Note ('R')
+    rcpt_ty_cd TEXT NOT NULL,        -- 'S' (Sale) | 'R' (Refund/Credit Note)
+    pmt_ty_cd TEXT NOT NULL,         -- '01' Cash, '02' Credit, '04' Bank/Card, '05' Mobile Money (M-Pesa)
+    tot_amt REAL NOT NULL,
+    tot_tax_amt REAL NOT NULL,
+    kra_rcpt_no INTEGER,             -- Returned by KRA Control Unit
+    kra_intrl_data TEXT,             -- Internal signature data
+    kra_rcpt_sign TEXT,              -- Receipt signature for QR code
+    qr_payload TEXT,                 -- Full verification URL/string printed on receipt
+    status TEXT NOT NULL,            -- 'QUEUED' | 'FISCALIZED' | 'FAILED'
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(tenant_id, bhf_id, invc_no)
+);
+Use code with caution.
+
+4. Security & Offline Resilience Best Practices
+
+• End-to-End Payload Integrity: Use your Ed25519 keys on Android/Electron/PWA to sign the checkout request sent to Cloudflare Workers, and use Argon2id to derive local encryption keys for the offline SQLite/IndexedDB queue on the POS terminal so cached receipts cannot be tampered with while offline.
+• KRA Payment Type Mapping (pmtTyCd): Automatically map your POS payment modes to KRA's mandatory payment codes (01 = Cash, 04 = Card/Bank Transfer, 05 = Mobile Money/M-Pesa, 06 = Mixed Payment).
+• Credit Notes (rcptTyCd: 'R'): KRA does not allow deleting or editing a fiscalized sale. Build a strict refund workflow that references orgInvcNo (the original KRA invoice number) and submits a partial or full Credit Note.
+• KRA Certification Strategy: When applying to KRA as a 3rd Party Integrator, apply for both OSCU and VSCU certification simultaneously during UAT so you don't have to undergo two separate audit cycles as you onboard larger retail clients.
+Would you like to examine:
+The exact JSON payloads for KRA's saveTrnsSalesOsdc (sales) and saveItem endpointsHow to structure the Cloudflare Durable Object for gapless invoice sequencingThe KRA 3rd-party integrator UAT checklist and required documentation?
+Now give me a fully fledged scale on how to do all this the best way without running into any trouble or errors, also to ensure I still remain in Cloudflare free tier (I'm starting but plan on going big so let's do this)
+02:53
+To scale across 16 business categories on Android, Web PWA, and Electron while staying 100% within the Cloudflare Free Tier (until revenue justifies upgrading), you must design a Local-First, Sync-Second architecture.
+Cloudflare’s Free Tier gives you generous daily limits—100,000 Worker requests/day, 5 million D1 row reads/day, 100,000 D1 row writes/day, and 5 GB D1 storage—with one critical catch: Durable Objects are NOT on the Free Tier.
+To stay completely free without risking invoice sequence collisions or running out of daily writes, you must move invoice sequencing and offline queuing to the client device and use Cloudflare Workers + D1 strictly as a stateless sync, OSCU relay, and multi-branch reporting engine.
+
+1. How to Stay 100% on the Cloudflare Free Tier (Zero-Cost Scaling)
+
+If your POS hits Cloudflare on every button click or inventory check, you will burn through 100,000 requests/day quickly as you onboard merchants. Keep every single merchant comfortably inside the free tier using these four rules:
+
+Cloudflare Resource	Free Tier Limit	How Your POS Stays Under the Limit
+Workers Requests	100,000 / day	Batch non-fiscal syncs: Only call Workers in real time for OSCU invoice signing. Batch inventory updates, analytics, and VSCU receipts every 5–15 minutes (or on shift close).
+D1 Row Writes	100,000 / day	Store compact JSON blobs: Store receipt line items as a single compressed JSON column inside etims_transactions instead of writing 15 separate transaction_items rows per supermarket receipt (cuts D1 writes by 90%+).
+D1 Row Reads	5,000,000 / day	Local-first catalog: Cache the merchant’s product catalog, tax codes, and KRA UNSPSC mappings locally in SQLite (Android/Electron) and IndexedDB (PWA). Only pull delta updates (WHERE updated_at > last_sync).
+Durable Objects	Paid Plan Only ($5/mo+)	Eliminate Durable Objects: Assign each POS terminal/till its own KRA Device Serial (dvcSrlNo) or use D1 atomic UPDATE ... RETURNING for OSCU sequence numbers.
+
+
+2. Solving Gapless invcNo Sequencing Without Durable Objects
+
+KRA rejects invoices if invcNo (Invoice Number) has gaps or duplicates per device/branch. Here is how to guarantee strict sequential numbering for free:
+1. Assign One KRA Device Serial (dvcSrlNo) Per Till/Register:
+	• KRA tracks sequences per (kra_pin, bhf_id, dvc_srl_no). Giving each active POS till its own dvc_srl_no eliminates multi-till race conditions completely.
+	• The till increments its own local SQLite/IndexedDB counter (1, 2, 3...) before sending to KRA.
+2. If Multiple Tills Share One dvcSrlNo (OSCU Mode):
+	• Use D1’s single-threaded SQLite transaction guarantee inside your Worker:sql
+UPDATE etims_devices
+SET last_invc_no = last_invc_no + 1
+WHERE id = ?
+RETURNING last_invc_no;
+Use code with caution.
+	• Because each D1 database processes writes sequentially on a single primary thread, UPDATE ... RETURNING gives you atomic, gapless numbering for $0.
+
+3. End-to-End Architecture Across Your 3 Platforms & 2 eTIMS Modes
+
+
+Step A: Local-First Client Engine (Android, Electron, Web PWA)
+
+Build one shared TypeScript/core business logic module used across all three platforms:
+• Local Storage: SQLite (via Capacitor/React Native on Android, better-sqlite3 on Electron) and IndexedDB/OPFS SQLite on Web PWA.
+• Client-Side Cryptography (Your Security Stack):
+	• Argon2id: Derives a local storage encryption key from the cashier’s PIN/password on login.
+	• XChaCha20-Poly1305: Encrypts sensitive local data (cached customer PINs, offline receipt queue, merchant tokens).
+	• Ed25519: Every POS device generates an Ed25519 keypair on registration. The public key is stored in D1; every API request to Cloudflare Workers is signed with the device's private key (X-Device-Id, X-Timestamp, X-Signature) to prevent replay attacks and spoofing without heavy JWT overhead.
+
+Step B: Dynamic Fiscal Routing (OSCU vs. VSCU)
+
+                    ┌─────────────────────────────────────────┐
+                    │   POS Checkout (Android / PWA / Electron)│
+                    └────────────────────┬────────────────────┘
+                                         │
+                        ┌────────────────┴────────────────┐
+                        ▼                                 ▼
+              [Merchant Mode: OSCU]             [Merchant Mode: VSCU]
+                        │                                 │
+                        ▼                                 ▼
+          POST /api/v1/etims/oscu/sale       POST http://localhost:8080/vscu
+          (TLS 1.3 + Ed25519 Signed)         (Local KRA VSCU JAR Daemon)
+                        │                                 │
+                        ▼                                 ▼
+        ┌───────────────────────────────┐    Signed Offline Immediately!
+        │ Cloudflare Worker             │    Stored in Local Encrypted Queue
+        │ 1. Verify Ed25519 Signature   │                 │
+        │ 2. Decrypt cmcKey in memory   │                 ▼
+        │ 3. Forward to KRA OSCU API    │    Background Sync (Every 10 mins)
+        │ 4. Write 1 row to D1          │    POST /api/v1/etims/vscu/sync
+        └───────────────┬───────────────┘                 │
+                        │                                 ▼
+                        └────────────────► [Cloudflare D1 Ledger]
+• For OSCU Merchants (Small/Medium Tier):
+	• POS sends sale payload to Cloudflare Worker -> Worker decrypts merchant's cmcKey -> calls KRA saveTrnsSalesOsdc -> saves receipt to D1 -> returns KRA QR code & signature to POS to print.
+	• Fallback if internet drops: Queue the sale locally as PENDING_OSCU. When internet returns, a background worker drains the queue sequentially (invcNo order) through your Worker before allowing new live sales.
+• For VSCU Merchants (Large Retail / Supermarket Tier):
+	• Electron / Android: Connects directly to KRA's Java VSCU service running on the store’s local server/PC over LAN (http://192.168.x.x:8080).
+	• Web PWA: Because browsers block mixed-content (HTTPS PWA calling http:// LAN VSCU), install a lightweight local reverse proxy (like Caddy/Nginx with a local self-signed cert) or run the PWA inside your Electron shell on tills that use local VSCU.
+	• VSCU signs the receipt offline in milliseconds, prints the KRA QR code immediately, and batches signed receipts to Cloudflare Workers every 10 minutes to save Worker requests.
+
+4. Production Cloudflare D1 Schema (Optimized for Minimal Writes)
+
+Keep your D1 schema lean so every checkout equals 1 database write instead of 10–20:
+sql
+-- 1. Businesses (Tenants)
+CREATE TABLE tenants (
+    id TEXT PRIMARY KEY,
+    business_name TEXT NOT NULL,
+    kra_pin TEXT UNIQUE NOT NULL,
+    category_code TEXT NOT NULL,      -- One of your 16 business categories
+    tier TEXT NOT NULL,               -- 'STARTER' | 'PRO' | 'ENTERPRISE'
+    created_at INTEGER NOT NULL
+);
+
+-- 2. Branches & KRA Control Units
+CREATE TABLE etims_devices (
+    id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    bhf_id TEXT NOT NULL,             -- '00', '01', etc.
+    etims_mode TEXT NOT NULL,         -- 'OSCU' | 'VSCU'
+    dvc_srl_no TEXT NOT NULL,
+    encrypted_cmc_key BLOB,           -- XChaCha20-Poly1305 encrypted KRA cmcKey
+    cmc_nonce BLOB,
+    last_invc_no INTEGER DEFAULT 0,
+    device_public_key TEXT NOT NULL,  -- Ed25519 public key for API auth
+    is_active INTEGER DEFAULT 1,
+    UNIQUE(tenant_id, bhf_id, dvc_srl_no)
+);
+
+-- 3. Compact Fiscal Ledger (1 Write Per Sale)
+CREATE TABLE fiscal_receipts (
+    idempotency_key TEXT PRIMARY KEY, -- Client UUIDv7
+    tenant_id TEXT NOT NULL,
+    device_id TEXT NOT NULL,
+    invc_no INTEGER NOT NULL,
+    org_invc_no INTEGER DEFAULT 0,    -- >0 if Credit Note
+    rcpt_ty_cd TEXT NOT NULL,         -- 'S' (Sale) | 'R' (Credit Note)
+    pmt_ty_cd TEXT NOT NULL,          -- '01' Cash, '04' Card, '05' M-Pesa, '06' Split
+    tot_taxbl_amt REAL NOT NULL,
+    tot_tax_amt REAL NOT NULL,
+    tot_amt REAL NOT NULL,
+    kra_rcpt_no INTEGER,
+    kra_intrl_data TEXT,
+    kra_rcpt_sign TEXT,
+    items_json TEXT NOT NULL,         -- Compressed JSON array of line items
+    synced_at INTEGER NOT NULL,
+    UNIQUE(device_id, invc_no)
+);
+
+CREATE INDEX idx_receipts_tenant_date ON fiscal_receipts(tenant_id, synced_at);
+Use code with caution.
+
+5. Step-by-Step Execution Roadmap (Avoid KRA & Scaling Traps)
+
+1. Phase 1: Build the Category & Tax Preset Engine (Week 1–2)
+	• Map your 16 business categories (e.g., Retail/Supermarket, Pharmacy, Hardware, Restaurant/Cafe, Salon/Spa, Agro-vet, Electronics, Auto Parts, etc.) to default KRA UNSPSC itemClsCd codes and tax rules (A Exempt, B 16% VAT, C Zero-rated) so merchants can import products without learning KRA tax jargon.
+2. Phase 2: Implement Strict KRA Math Rounding (Week 2)
+	• Common KRA Rejection Trap: KRA validates taxblAmt and taxAmt per line item and at the receipt total level using exact rounding rules (2 decimal places, standard half-up rounding). If your POS total differs from KRA's calculated sum by even 0.01 KES, KRA rejects the payload with error 902 / 924. Build a dedicated, unit-tested KRA tax calculator shared between client and Worker.
+3. Phase 3: Apply for KRA 3rd-Party Integrator Sandbox (Week 3)
+	• Register on KRA eTIMS as a 3rd Party Integrator and request sandbox access for both OSCU and VSCU.
+	• Test and log all mandatory endpoints:
+		• selectInitOsdcInfo (Device initialization)
+		• selectCodeList & selectItemClsList (Code sync)
+		• saveItem (Product registration with KRA)
+		• saveTrnsSalesOsdc (Sales & Credit Notes)
+		• saveStockItems & insertStockIO (Stock movement—mandatory for retail/inventory categories)
+4. Phase 4: KRA UAT Audit & Certification (Week 4–6)
+	• Complete KRA’s UAT test script (normal sale, VAT/Exempt/Zero-rated split sale, B2B sale with customer KRA PIN, partial credit note, full credit note, and stock adjustment) and obtain your official KRA Certification Letter.
+5. Phase 5: Production Rollout & Free-Tier Monitoring
+	• Enable Cloudflare Workers Analytics and set usage alerts at 80,000 requests/day and 80,000 D1 writes/day. Once you cross ~35,000–45,000 daily OSCU checkouts across all your merchants combined, your recurring merchant SaaS revenue will easily cover the $5/month Cloudflare Workers Paid plan (which jumps your allowance to 10 million requests/month and 50 million D1 writes/month).
+Would you like me to provide:
+• The exact TypeScript code for the KRA tax rounding & payload builder (saveTrnsSalesOsdc)
+• The Cloudflare Worker middleware for Ed25519 signature verification + XChaCha20-Poly1305 cmcKey decryption
+• A starter mapping table of KRA UNSPSC codes for your 16 business categories?
+My app also shares a backend to another consumers app that updates the live availability of products in these stores and vendors and sellers
+02:55
+Adding a consumer-facing live inventory app onto the same Cloudflare Free Tier backend changes your traffic profile dramatically: POS writes are predictable and low-volume, while consumer browsing reads can spike unpredictably.
+If the consumer app queries D1 directly on every product view or search, you will hit D1's 5 million daily row reads or Workers' 100,000 daily requests fast. To handle both eTIMS fiscalization and real-time consumer store availability on the Cloudflare Free Tier, use Cloudflare Cache API + KV as a zero-cost read shield in front of D1, and piggyback stock updates onto your eTIMS checkout flow.
+
+1. Unified Architecture: POS + eTIMS + Consumer App (Free Tier)
+
+[POS Terminal: Sale Completed]
+       │
+       ├──► 1. eTIMS Fiscalization (OSCU via Worker OR VSCU Local)
+       │
+       └──► 2. Single Worker Request: POST /api/v1/pos/commit-sale
+                 ├──► D1: Insert 1 row in `fiscal_receipts`
+                 ├──► D1: Batch decrement `store_inventory` (1 SQL statement)
+                 ├──► Cloudflare Cache / KV: Purge/Update Store Catalog Snapshot
+                 └──► (Optional) KRA `insertStockIO` (Stock movement sync)
+
+[Consumer App: Browsing Live Store Stock]
+       │
+       ▼
+GET /api/v1/public/stores/:store_id/catalog
+       │
+       ├──► 1. Cloudflare Edge Cache (`caches.default`) ──► 95%+ Cache Hit (0 D1 Reads!)
+       └──► 2. Cache Miss -> Read D1 (`store_inventory`) -> Store in Edge Cache (TTL 60s)
+
+2. Three Rules to Keep Consumer Traffic & POS on the Free Tier
+
+
+Rule 1: Piggyback Inventory Updates onto Fiscal Checkouts (0 Extra Requests)
+
+Do not make the POS send one request for eTIMS and a second request to update stock for the consumer app.
+• When the POS sends a checkout (or batches VSCU sales), your Worker executes one atomic D1 batch (env.DB.batch([...])) that:
+	1. Records the fiscalized eTIMS receipt.
+	2. Decrements stock quantities for every sold item in store_inventory.
+	3. Marks is_in_stock = 0 automatically when stock_qty <= low_stock_buffer.
+
+Rule 2: Serve Consumer Catalogs from Cloudflare Edge Cache (caches.default)
+
+Cloudflare's Cache API (caches.default) is completely free, has no daily read cap, and runs inside your Worker before D1 is ever touched:
+• Store-Level Catalog Snapshot: Instead of consumers querying 50 individual products per page load, serve a single JSON payload per store/branch (GET /public/stores/:tenant_id/:bhf_id/products) cached at the Cloudflare edge for 30–60 seconds.
+• Instant Cache Invalidation on Sale/Restock: Whenever a POS completes a sale or restocks an item in that branch, your Worker calls caches.default.delete(storeCatalogUrl) so consumers see updated stock within seconds without polling D1.
+• Client-Side Search & Filtering: Have the consumer app download the store's compressed JSON catalog once per session and filter categories/prices locally on the phone.
+
+Rule 3: Protect POS Endpoints from Consumer Traffic Spikes
+
+Never allow consumer traffic spikes (e.g., viral promos or lunch-hour food orders) to starve your POS terminals of Worker requests:
+• Separate Worker Scripts (Both Free!): Deploy two separate Workers sharing the same D1 database:
+	1. pos-fiscal-worker: Strictly handles POS checkouts, eTIMS OSCU signing, and VSCU syncs (authenticated via Ed25519).
+	2. consumer-storefront-worker: Handles public store discovery, live availability, and consumer orders, protected by Cloudflare WAF/Rate Limiting rules (free tier includes basic rate limiting).
+• Even if consumer traffic surges, your POS checkouts and KRA eTIMS receipts remain isolated and uninterrupted.
+
+3. Shared D1 Schema: Linking eTIMS Items to Live Consumer Stock
+
+Extend your etims_products table so one product record powers both KRA tax compliance and the consumer marketplace:
+sql
+CREATE TABLE store_products (
+    id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    bhf_id TEXT NOT NULL,               -- Specific branch stock!
+    local_sku TEXT NOT NULL,
+
+    -- KRA eTIMS Mandatory Fields
+    kra_item_cd TEXT NOT NULL,
+    item_cls_cd TEXT NOT NULL,          -- UNSPSC code
+    pkg_unit_cd TEXT NOT NULL,
+    qty_unit_cd TEXT NOT NULL,
+    tax_ty_cd TEXT NOT NULL,            -- 'A', 'B', 'C', 'D', 'E'
+
+    -- POS & Consumer Storefront Fields
+    name TEXT NOT NULL,
+    category_slug TEXT NOT NULL,        -- Maps to your 16 business categories
+    selling_price REAL NOT NULL,        -- Tax-inclusive price shown to consumers
+    stock_qty REAL NOT NULL DEFAULT 0,
+    reserved_qty REAL NOT NULL DEFAULT 0, -- Held briefly during consumer checkout
+    safety_buffer REAL NOT NULL DEFAULT 1,-- Prevents overselling last item in-store
+    is_listed_online INTEGER DEFAULT 1, -- Vendor toggle to hide/show on consumer app
+    updated_at INTEGER NOT NULL,
+    UNIQUE(tenant_id, bhf_id, local_sku)
+);
+
+CREATE INDEX idx_consumer_store_live
+ON store_products(tenant_id, bhf_id, is_listed_online, stock_qty);
+Use code with caution.
+
+4. Preventing Overselling Between Walk-In POS & Consumer App
+
+When an item has only 1 or 2 units left, a walk-in customer at the POS till and an online consumer might buy it at the exact same second:
+1. Safety Buffer (safety_buffer): Show an item as "Out of Stock" on the consumer app once available_qty (stock_qty - reserved_qty) <= safety_buffer (e.g., reserve the last 1–2 units for walk-in till customers unless the merchant sets buffer to 0).
+2. Short-Lived Cart Reservations (reserved_qty): When a consumer initiates checkout (e.g., triggers an M-Pesa STK Push), atomically increment reserved_qty for 5 minutes. If payment fails or times out, release the reservation; if M-Pesa succeeds, convert reserved_qty into a finalized deduction and generate the eTIMS fiscal receipt.
+3. VSCU Offline Reconciliation: For large retail stores running offline VSCU, set a slightly higher safety_buffer (e.g., 3–5 units) for fast-moving items so brief internet drops don't cause online oversells before the VSCU batch syncs to D1.
+
+5. KRA eTIMS Stock Compliance (insertStockIO)
+
+Because your system tracks live stock across both POS and consumer sales, you already have the exact numbers KRA requires for stock reporting:
+• Whenever stock decreases via a POS sale, consumer order, or damage/shrinkage, or increases via a supplier purchase, queue a KRA insertStockIO payload (sarTyCd: 11 for Sale, 02 for Purchase, 16 for Adjustment) alongside your invoice sync so the merchant's KRA eTIMS inventory matches their physical and consumer-app stock.
+Would you like to dive into:
+The Cloudflare Worker TypeScript code combining caches.default edge caching + atomic D1 stock deductionHow to handle consumer M-Pesa STK Push -> auto-eTIMS receipt generation in the same WorkerHow to structure geo-location / nearby store discovery in D1 without exceeding free-tier row reads?
+All that and then a copy and paste full information about this chat from my first question and your answers so I can paste input in google AI studio for building
+02:59
+Here are the three concrete technical components you asked for—Edge Caching + Atomic Stock Deduction, Consumer M-Pesa STK Push -> Auto-eTIMS Fiscalization, and Zero-Cost Geo-Discovery in D1—followed by a complete, structured System Blueprint & Master Prompt summarizing our entire conversation so you can paste it directly into Google AI Studio to start generating code.
+
+1. Cloudflare Worker: Edge Caching + Atomic D1 Stock Deduction
+
+Deploy this logic across two Free-Tier Workers sharing one D1 binding (env.DB):
+• pos-fiscal-worker: Commits sales, decrements inventory atomically, and purges the store's edge cache.
+• consumer-storefront-worker: Serves live store catalogs from caches.default (0 D1 reads on cache hits).
+typescript
+export interface Env {
+  DB: D1Database;
+  MASTER_KEK_HEX: string; // 32-byte key in Worker Secrets for XChaCha20-Poly1305
+  PUBLIC_API_ORIGIN: string; // e.g., https://yourdomain.com
+}
+
+// 1. CONSUMER ENDPOINT: Edge-Cached Store Catalog (0 D1 Reads on Hit)
+export async function handleGetStoreCatalog(request: Request, env: Env, tenantId: string, bhfId: string) {
+  const cacheUrl = new URL(`${env.PUBLIC_API_ORIGIN}/public/stores/${tenantId}/${bhfId}/catalog`);
+  const cacheKey = new Request(cacheUrl.toString(), { method: 'GET' });
+  const cache = caches.default;
+
+  let response = await cache.match(cacheKey);
+  if (response) return response; // Free Tier Shield: D1 untouched!
+
+  const { results } = await env.DB.prepare(`
+    SELECT id, local_sku, name, category_slug, selling_price,
+           MAX(0, stock_qty - reserved_qty - safety_buffer) AS available_qty,
+           tax_ty_cd, updated_at
+    FROM store_products
+    WHERE tenant_id = ? AND bhf_id = ? AND is_listed_online = 1
+  `).bind(tenantId, bhfId).all();
+
+  const body = JSON.stringify({ tenantId, bhfId, items: results, cachedAt: Date.now() });
+  response = new Response(body, {
+    headers: {
+      'Content-Type': 'application/json',
+      'Cache-Control': 'public, max-age=60, s-maxage=60'
+    }
+  });
+
+  await cache.put(cacheKey, response.clone());
+  return response;
+}
+
+// 2. POS ENDPOINT: Atomic Receipt Save + Stock Decrement + Cache Invalidation
+export async function commitFiscalSaleAndStock(
+  env: Env,
+  sale: {
+    idempotencyKey: string;
+    tenantId: string;
+    bhfId: string;
+    deviceId: string;
+    invcNo: number;
+    rcptTyCd: 'S' | 'R';
+    pmtTyCd: string;
+    totTaxblAmt: number;
+    totTaxAmt: number;
+    totAmt: number;
+    kraRcptNo: number;
+    kraIntrlData: string;
+    kraRcptSign: string;
+    items: Array<{ sku: string; qty: number; price: number; taxTyCd: string }>;
+  }
+) {
+  const multiplier = sale.rcptTyCd === 'R' ? 1 : -1; // Credit note restores stock; Sale deducts
+  const now = Date.now();
+
+  const statements: D1PreparedStatement[] = [
+    env.DB.prepare(`
+      INSERT INTO fiscal_receipts (
+        idempotency_key, tenant_id, device_id, invc_no, rcpt_ty_cd, pmt_ty_cd,
+        tot_taxbl_amt, tot_tax_amt, tot_amt, kra_rcpt_no, kra_intrl_data,
+        kra_rcpt_sign, items_json, synced_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).bind(
+      sale.idempotencyKey, sale.tenantId, sale.deviceId, sale.invcNo, sale.rcptTyCd,
+      sale.pmtTyCd, sale.totTaxblAmt, sale.totTaxAmt, sale.totAmt, sale.kraRcptNo,
+      sale.kraIntrlData, sale.kraRcptSign, JSON.stringify(sale.items), now
+    )
+  ];
+
+  for (const item of sale.items) {
+    statements.push(
+      env.DB.prepare(`
+        UPDATE store_products
+        SET stock_qty = MAX(0, stock_qty + ?), updated_at = ?
+        WHERE tenant_id = ? AND bhf_id = ? AND local_sku = ?
+      `).bind(multiplier * item.qty, now, sale.tenantId, sale.bhfId, item.sku)
+    );
+  }
+
+  await env.DB.batch(statements);
+
+  // Immediately invalidate consumer storefront edge cache for this branch
+  const cacheUrl = `${env.PUBLIC_API_ORIGIN}/public/stores/${sale.tenantId}/${sale.bhfId}/catalog`;
+  await caches.default.delete(new Request(cacheUrl, { method: 'GET' }));
+}
+Use code with caution.
+
+2. Consumer M-Pesa STK Push -> Auto-eTIMS Fiscal Receipt Flow
+
+When a consumer orders from a vendor on your consumer app, prevent overselling and automate KRA eTIMS compliance in 4 atomic steps:
+1. Reserve Stock + Initiate Daraja STK Push (POST /public/orders/checkout):
+	• Run a conditional D1 update:sql
+UPDATE store_products
+SET reserved_qty = reserved_qty + ?
+WHERE tenant_id = ? AND bhf_id = ? AND local_sku = ?
+  AND (stock_qty - reserved_qty - safety_buffer) >= ?;
+Use code with caution.
+	• If meta.changes === 0, return 409 Conflict ("Item just sold out in-store").
+	• Save consumer_orders row with status = 'AWAITING_MPESA', expires_at = now + 300_000 (5 mins), and trigger Safaricom Daraja STK Push.
+2. Safaricom Daraja Webhook (POST /webhooks/mpesa/stk-callback):
+	• Verify Safaricom IP/signature and ResultCode === 0.
+	• OSCU Vendor: Worker immediately increments last_invc_no (UPDATE ... RETURNING), decrypts the merchant's cmcKey via XChaCha20-Poly1305, calls KRA saveTrnsSalesOsdc (pmtTyCd: '05'), converts reserved_qty into a permanent stock_qty deduction, writes the fiscal receipt, and purges the store edge cache.
+	• VSCU Vendor: Marks order PAID_PENDING_FISCAL in D1; the store's active POS terminal picks up the paid online order on its next poll/push, signs it through its local VSCU daemon, and prints the dispatch slip + KRA QR receipt for the rider/pickup.
+3. Expired Reservation Cleanup (Zero Cron Cost):
+	• Instead of burning Cloudflare Cron Triggers, release expired reservations lazily whenever a new checkout touches that product (SET reserved_qty = CASE WHEN reservation_expires_at < ? THEN 0 ELSE reserved_qty END).
+
+3. Geo-Location / Nearby Store Discovery on D1 Free Tier
+
+Avoid expensive Haversine math across thousands of rows in D1:
+1. Geohash / Bounding-Box Indexing: Store lat, lng, county_code (e.g., 019 Nyeri, 047 Nairobi), and a 5-character geohash5 (~4.9km x 4.9km grid) on etims_branches.
+2. Query by Geohash Neighbors + Cache by Grid Cell:
+	• Compute the user's geohash5 + its 8 surrounding cells on the consumer phone.
+	• Request GET /public/stores/nearby?grid=<geohash5>&category=<slug>.
+	• Cache the response in caches.default by (geohash5, category) for 5 minutes. Hundreds of shoppers in the same neighborhood (e.g., Kamakwa/Nyeri town) share 1 single D1 query every 5 minutes, and the consumer app sorts exact distance locally on the device.
+
+COPY & PASTE FOR GOOGLE AI STUDIO (FULL PROJECT CONTEXT & SPECIFICATION)
+
+Copy everything inside the block below and paste it directly into Google AI Studio as your System Instructions or initial prompt to generate your codebase cleanly:
+markdown
+# PROJECT SPECIFICATION: MULTI-TENANT KENYA POS, KRA eTIMS ENGINE & LIVE CONSUMER MARKETPLACE
+
+## 1. PROJECT OVERVIEW & GOALS
+I am building an end-to-end multi-tenant Point of Sale (POS) ecosystem for Kenya spanning **16 business categories** and scaling from micro/small businesses to large multi-lane retail enterprises. The backend is shared with a **consumer-facing app** that displays live product availability across participating stores, vendors, and sellers.
+
+### Target Client Platforms
+1. **POS Apps:** Android, Web PWA, and Desktop Electron (shared TypeScript core business logic + local-first SQLite/IndexedDB storage).
+2. **Consumer App:** Mobile/Web storefront showing live nearby store inventory and handling M-Pesa STK Push orders.
+
+### Infrastructure & Cost Constraint
+- **Backend:** Cloudflare Workers + Cloudflare D1 + Cloudflare Edge Cache (`caches.default`).
+- **Strict Free-Tier Requirement:** Must run 100% within the **Cloudflare Free Tier** (100,000 Worker requests/day, 100,000 D1 row writes/day, 5,000,000 D1 row reads/day, 5 GB D1 storage). **Do NOT use Cloudflare Durable Objects** (paid plan only).
+
+---
+
+## 2. KENYA PAYMENT MODES & KRA eTIMS COMPLIANCE REQUIREMENTS
+
+### Supported POS Payment Modes (Mapped to KRA `pmtTyCd`)
+- **Cash (`01`):** Physical KES cash logging.
+- **Credit (`02`):** Merchant credit / invoice accounts.
+- **Bank Cards & Transfers (`04`):** Visa/Mastercard (chip, PIN, contactless), Apple Pay, Google Pay, Samsung Pay, direct bank transfer.
+- **Mobile Money (`05`):** M-Pesa (Buy Goods Till, Paybill, Pochi la Biashara, Tap/Scan to Pay, STK Push) and Airtel Money.
+- **Mixed/Split Payments (`06`):** Combinations of Cash + M-Pesa/Card.
+
+### Dual KRA eTIMS Integration Architecture (Per Merchant Tier)
+Merchants select either **OSCU** or **VSCU** depending on business size and connectivity:
+1. **OSCU (Online Sales Control Unit — Small/Medium Tier):**
+   - Cloud-to-cloud real-time signing via KRA eTIMS APIs.
+   - POS sends sale over TLS 1.3 -> Cloudflare Worker decrypts merchant's KRA `cmcKey` in memory -> calls KRA `saveTrnsSalesOsdc` -> stores fiscal receipt & decrements stock in D1 -> returns `rcptNo`, `intrlData`, `rcptSign`, and QR payload to POS.
+   - Offline fallback: Queue locally in encrypted SQLite/IndexedDB as `PENDING_OSCU` and drain sequentially once online.
+2. **VSCU (Virtual Sales Control Unit — Medium/Large Retail & Supermarkets):**
+   - Local signing via KRA's Java VSCU daemon (JAR/service) running on-premise (`localhost` or store LAN IP) or on an isolated cloud VM for enterprise accounts.
+   - Signs offline in milliseconds, prints receipt with KRA QR immediately, stores in local encrypted queue, and batches signed fiscal records to Cloudflare Workers every 5–15 minutes to conserve Worker requests.
+   - *Web PWA Caveat:* Browsers block `HTTPS` PWAs from calling `http://` LAN VSCU daemons; route Web PWA VSCU through a local HTTPS reverse proxy (Caddy/Nginx) or Electron wrapper.
+
+### Mandatory KRA eTIMS Rules & Endpoints
+- **3rd-Party Integrator Certification:** System must support KRA UAT & production endpoints: `selectInitOsdcInfo`, `selectCodeList`, `selectItemClsList`, `saveItem`, `saveTrnsSalesOsdc` (Sales `rcptTyCd='S'` and Credit Notes `rcptTyCd='R'` referencing `orgInvcNo`), `saveStockItems`, and `insertStockIO`.
+- **Gapless Sequential Invoice Numbers (`invcNo`):** KRA rejects gaps or duplicate `invcNo` per `(kra_pin, bhf_id, dvc_srl_no)`. Solve without Durable Objects by assigning 1 `dvc_srl_no` per till OR using D1 single-threaded atomic `UPDATE etims_devices SET last_invc_no = last_invc_no + 1 WHERE id = ? RETURNING last_invc_no`.
+- **Exact KRA Tax Math:** Enforce strict 2-decimal half-up rounding on line-item `taxblAmt` and `taxAmt` across KRA tax codes (`A`=Exempt, `B`=16% VAT, `C`=Zero-Rated, `D`=Non-VAT, `E`=Special/8%) so totals match KRA validation down to `0.01 KES`.
+- **16 Business Categories:** Pre-map default KRA UNSPSC `itemClsCd`, `pkgUnitCd`, `qtyUnitCd`, and tax templates per business category (e.g., Retail/Supermarket, Pharmacy, Hardware, Hospitality/Restaurant, Salon/Spa, Agro-vet, Electronics, Auto Parts, etc.).
+
+---
+
+## 3. CRYPTOGRAPHY & SECURITY ARCHITECTURE
+- **Transport:** TLS 1.3 enforced on all endpoints.
+- **Client At-Rest Encryption:** **Argon2id** derives a local key from user PIN/password to encrypt offline SQLite/IndexedDB queues and sensitive tokens using **XChaCha20-Poly1305**.
+- **Server Secret Vault:** Each merchant's KRA `cmcKey` is encrypted at rest in D1 using **XChaCha20-Poly1305** with a master Key Encryption Key (KEK) stored in Cloudflare Worker Secrets, decrypted only in Worker memory during OSCU calls.
+- **Device Request Authentication:** Each POS device generates an **Ed25519** keypair upon onboarding; public key is registered in D1, and every API request is signed (`X-Device-Id`, `X-Timestamp`, `X-Signature`) to prevent spoofing and replay attacks. Keep KRA's internal `cmcKey` and VSCU fiscal signatures unaltered.
+
+---
+
+## 4. SHARED CONSUMER LIVE INVENTORY & FREE-TIER OPTIMIZATION
+1. **Two Isolated Free-Tier Workers, One D1 Database:**
+   - `pos-fiscal-worker`: Authenticated POS sales, OSCU relays, VSCU batch syncs, stock adjustments.
+   - `consumer-storefront-worker`: Public nearby store discovery, live catalog reads, M-Pesa STK Push checkout.
+2. **Zero-Cost Edge Caching (`caches.default`):**
+   - Serve store product catalogs as compact JSON snapshots cached at the Cloudflare edge (`Cache-Control: public, max-age=60`).
+   - Whenever a POS sale, credit note, restock, or consumer M-Pesa order commits in D1, immediately invalidate `caches.default.delete(storeCatalogUrl)`.
+3. **1-Write Fiscal Receipts:**
+   - Store receipt line items as a compressed JSON array inside `fiscal_receipts.items_json` so each checkout consumes only 1 D1 row write for the receipt plus atomic batch updates for `store_products`.
+4. **Oversell Prevention & Consumer M-Pesa Flow:**
+   - Track `stock_qty`, `reserved_qty`, and `safety_buffer` per branch SKU.
+   - Consumer checkout atomically increments `reserved_qty` for 5 minutes during Daraja M-Pesa STK Push; on callback `ResultCode === 0`, finalize stock deduction, trigger eTIMS fiscalization (OSCU immediate or VSCU till dispatch), and purge edge cache.
+5. **Free-Tier Geo-Discovery:**
+   - Index branches by `county_code` and 5-character `geohash5`; cache nearby queries per `(geohash5, category_slug)` in `caches.default` for 5 minutes and compute exact Haversine distance client-side.
+
+---
+
+## 5. CORE CLOUDFLARE D1 SCHEMA
+```sql
+CREATE TABLE tenants (
+    id TEXT PRIMARY KEY,
+    business_name TEXT NOT NULL,
+    kra_pin TEXT UNIQUE NOT NULL,
+    category_code TEXT NOT NULL,
+    tier TEXT NOT NULL, -- 'STARTER' | 'PRO' | 'ENTERPRISE'
+    created_at INTEGER NOT NULL
+);
+
+CREATE TABLE etims_devices (
+    id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    bhf_id TEXT NOT NULL,
+    etims_mode TEXT NOT NULL, -- 'OSCU' | 'VSCU'
+    dvc_srl_no TEXT NOT NULL,
+    encrypted_cmc_key BLOB,
+    cmc_nonce BLOB,
+    last_invc_no INTEGER DEFAULT 0,
+    device_public_key TEXT NOT NULL,
+    geohash5 TEXT,
+    lat REAL,
+    lng REAL,
+    is_active INTEGER DEFAULT 1,
+    UNIQUE(tenant_id, bhf_id, dvc_srl_no)
+);
+
+CREATE TABLE store_products (
+    id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    bhf_id TEXT NOT NULL,
+    local_sku TEXT NOT NULL,
+    kra_item_cd TEXT NOT NULL,
+    item_cls_cd TEXT NOT NULL,
+    pkg_unit_cd TEXT NOT NULL,
+    qty_unit_cd TEXT NOT NULL,
+    tax_ty_cd TEXT NOT NULL,
+    name TEXT NOT NULL,
+    category_slug TEXT NOT NULL,
+    selling_price REAL NOT NULL,
+    stock_qty REAL NOT NULL DEFAULT 0,
+    reserved_qty REAL NOT NULL DEFAULT 0,
+    safety_buffer REAL NOT NULL DEFAULT 1,
+    is_listed_online INTEGER DEFAULT 1,
+    updated_at INTEGER NOT NULL,
+    UNIQUE(tenant_id, bhf_id, local_sku)
+);
+
+CREATE TABLE fiscal_receipts (
+    idempotency_key TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    device_id TEXT NOT NULL,
+    invc_no INTEGER NOT NULL,
+    org_invc_no INTEGER DEFAULT 0,
+    rcpt_ty_cd TEXT NOT NULL,
+    pmt_ty_cd TEXT NOT NULL,
+    tot_taxbl_amt REAL NOT NULL,
+    tot_tax_amt REAL NOT NULL,
+    tot_amt REAL NOT NULL,
+    kra_rcpt_no INTEGER,
+    kra_intrl_data TEXT,
+    kra_rcpt_sign TEXT,
+    items_json TEXT NOT NULL,
+    synced_at INTEGER NOT NULL,
+    UNIQUE(device_id, invc_no)
+);
+```
+
+## 6. YOUR ROLE & FIRST TASK
+Act as my Principal Systems Architect & Full-Stack Engineer. Strictly adhere to the Cloudflare Free Tier limits, KRA eTIMS exact rounding/sequencing rules, and the cryptographic stack (Argon2id, XChaCha20-Poly1305, Ed25519) defined above.
+Confirm you have ingested this architecture, and ask which module we should generate first (e.g., Shared TypeScript KRA Tax & Payload Engine, Cloudflare Worker Auth/Crypto Middleware, POS Local-First Sync Adapter, or Consumer Storefront & Daraja M-Pesa Worker).
+Use code with caution.
+Would you like me to also generate a starter JSON mapping of KRA UNSPSC classification codes for your 16 business categories so you can paste that directly into your seed data?
+Business in my business app also have a self service part where they can publish ads, my STK push bills them and the ads publish automatically
+03:02
+Adding a self-service ad publishing & automated M-Pesa STK Push billing engine fits seamlessly into your existing Cloudflare Free-Tier architecture—and because your own SaaS platform is billing the merchant for ad placement, your company must also issue a KRA eTIMS tax invoice to the merchant upon payment!
+Here is how to architect the Self-Service Ads + Automated STK Billing + SaaS eTIMS Compliance module without adding any paid Cloudflare services or blowing past free-tier limits.
+
+1. End-to-End Self-Service Ad & Billing Flow
+
+[Business App: Merchant Creates Ad]
+   ├── Selects target (Geohash5 neighborhood / County / Category) & Duration (e.g., 24h, 7d)
+   ├── Uploads banner/product promo (Compressed WebP -> Cloudflare R2 Free Tier: 10GB!)
+   └── Submits -> POST /api/v1/ads/create-and-bill
+          │
+          ▼
+[pos-fiscal-worker]
+   ├── Saves `merchant_ads` row (`status = 'PENDING_PAYMENT'`)
+   ├── Saves `saas_billing_tx` row (`CheckoutRequestID`)
+   └── Triggers Safaricom Daraja STK Push to Merchant's Phone
+          │
+          ▼ (Merchant enters M-Pesa PIN)
+[Safaricom Daraja Callback: POST /webhooks/mpesa/ads-callback]
+   ├── Verifies `ResultCode === 0` & `MpesaReceiptNumber`
+   ├── D1 Batch (`env.DB.batch`):
+   │     1. Updates `merchant_ads`: `status = 'ACTIVE'`, `starts_at = now`, `ends_at = now + duration`
+   │     2. Records SaaS revenue & KRA eTIMS receipt (Your Platform's KRA PIN -> Merchant's KRA PIN!)
+   └── Purges Edge Cache: `caches.default.delete(nearbyAdsFeedUrl)`
+          │
+          ▼
+[Consumer App: Live Ad Feed]
+   └── Reads `GET /public/ads/feed?grid=<geohash5>&category=<slug>` (Served from Edge Cache!)
+
+2. Free-Tier Architecture & Compliance Rules
+
+
+A. Your Platform's Own KRA eTIMS Compliance (B2B SaaS Invoicing)
+
+Because your platform collects advertising fees from Kenyan businesses:
+• Issue Your Own eTIMS Invoice: When the Daraja callback confirms payment, your Worker automatically generates an eTIMS invoice under your company's KRA PIN (custTin = the merchant's KRA PIN so they can claim the ad spend as an allowable business expense!) and emails/in-app delivers the KRA QR receipt to the merchant.
+• No Extra Infrastructure: Reuse your exact same OSCU helper function in pos-fiscal-worker with a reserved PLATFORM_TENANT_ID.
+
+B. Ad Media Storage on Cloudflare R2 (100% Free Tier)
+
+Never store ad images as Base64 inside D1 (you will burn through your 5 GB D1 limit and slow down queries).
+• Cloudflare R2 Free Tier: Gives you 10 GB storage/month, 1 million Class A writes/month, and 10 million Class B reads/month with zero egress fees.
+• Client-Side Compression: Resize and convert merchant ad images to WebP (<= 150 KB) on Android/Electron/PWA before uploading via a short-lived R2 Presigned URL generated by your Worker.
+
+C. Zero-Cron Ad Expiration & Zero-Write Impression Tracking
+
+• Zero-Cron Expiration: Do not run a cron job every minute to expire ads. Simply filter active ads in your query (WHERE status = 'ACTIVE' AND ends_at > ?) and cache the feed in caches.default for 3–5 minutes. Expired ads naturally disappear from the feed without any background writes.
+• Zero-Write Ad Metrics: Do not write a D1 row every time a consumer views or clicks an ad (100,000 D1 writes/day would vanish in hours). Instead:
+	• Track impressions/clicks in Cloudflare Workers Analytics Engine (free tier includes 100,000 events/day for analytics) OR batch-flush aggregated counts from the consumer app once per session.
+
+3. D1 Schema Addition for Self-Service Ads
+
+Add these two tables to your shared D1 database:
+sql
+-- 1. Self-Service Merchant Ads
+CREATE TABLE merchant_ads (
+    id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    bhf_id TEXT NOT NULL,
+    product_sku TEXT,                     -- Optional: links directly to live product stock!
+    title TEXT NOT NULL,
+    image_r2_key TEXT NOT NULL,           -- Stored in Cloudflare R2 Free Tier
+    target_geohash5 TEXT NOT NULL,        -- Local neighborhood targeting
+    target_category TEXT NOT NULL,        -- Matches one of your 16 categories
+    amount_paid REAL NOT NULL,
+    mpesa_receipt TEXT UNIQUE,
+    checkout_request_id TEXT UNIQUE,
+    status TEXT NOT NULL,                 -- 'PENDING_PAYMENT' | 'ACTIVE' | 'EXPIRED' | 'REJECTED'
+    starts_at INTEGER,
+    ends_at INTEGER,
+    created_at INTEGER NOT NULL
+);
+
+CREATE INDEX idx_ads_live_geo
+ON merchant_ads(target_geohash5, target_category, status, ends_at);
+
+-- 2. Platform SaaS Billing & B2B eTIMS Receipts
+CREATE TABLE platform_invoices (
+    id TEXT PRIMARY KEY,
+    merchant_tenant_id TEXT NOT NULL,
+    merchant_kra_pin TEXT NOT NULL,
+    ad_id TEXT NOT NULL,
+    mpesa_receipt TEXT UNIQUE NOT NULL,
+    amount_kes REAL NOT NULL,
+    vat_amount_kes REAL NOT NULL,
+    platform_invc_no INTEGER NOT NULL,
+    kra_rcpt_sign TEXT,
+    created_at INTEGER NOT NULL
+);
+Use code with caution.
+Smart Conversion Feature: Because merchant_ads can link to product_sku in store_products, your consumer app can automatically hide or gray out a "Buy Now" CTA on an ad if the linked item temporarily sells out in-store (available_qty <= 0), preventing wasted ad spend and frustrated shoppers.
+
+4. Updated Add-On Block for Your Google AI Studio Prompt
+
+Paste this directly underneath Section 5 of the Google AI Studio prompt from the previous message so AI Studio builds the ad engine alongside the POS and consumer app:
+markdown
+## 5B. SELF-SERVICE MERCHANT ADS & AUTOMATED M-PESA STK BILLING MODULE
+1. **Merchant Ad Creation & STK Push (`pos-fiscal-worker`):**
+   - Merchants create promo banners/product ads inside the Business App, choosing target `geohash5` area, `category_slug`, and duration package.
+   - Images are compressed client-side to WebP (`<= 150KB`) and uploaded to **Cloudflare R2** (10GB Free Tier) via Worker-issued presigned URLs.
+   - Submitting an ad creates a `PENDING_PAYMENT` row in `merchant_ads` and triggers a Safaricom Daraja M-Pesa STK Push to the merchant's billing phone.
+2. **Automated Activation & B2B SaaS eTIMS Receipt (`POST /webhooks/mpesa/ads-callback`):**
+   - Upon Daraja callback `ResultCode === 0`, execute an atomic `env.DB.batch` that:
+     a) Sets `merchant_ads.status = 'ACTIVE'`, `starts_at = now`, and `ends_at = now + duration`.
+     b) Generates a B2B KRA eTIMS fiscal invoice from the **Platform's KRA PIN** to the **Merchant's KRA PIN** (`custTin`) for the advertising fee so the merchant gets a tax-deductible KRA QR receipt.
+   - Immediately invalidate `caches.default` for that `(target_geohash5, target_category)` ad feed URL.
+3. **Consumer Ad Feed & Stock-Aware CTA (`consumer-storefront-worker`):**
+   - Serve active local ads (`WHERE status = 'ACTIVE' AND ends_at > now`) via `GET /public/ads/feed?grid=<geohash5>&category=<slug>` cached in `caches.default` for 180 seconds.
+   - Join/cross-reference `product_sku` against `store_products` so promoted items reflect real-time in-store stock availability.
+Use code with caution.
+Would you like to generate the complete Cloudflare Worker TypeScript implementation for the Daraja STK Push + Callback + Auto-Ad Activation + B2B

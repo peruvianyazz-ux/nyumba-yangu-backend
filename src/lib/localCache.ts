@@ -155,3 +155,37 @@ export function saveConsumerLocation(uid: string, pref: ConsumerLocationPreferen
   }
 }
 
+const POS_OFFLINE_QUEUE_PREFIX = 'maze_pos_offline_queue_v1:';
+
+export interface OfflinePosBatch {
+  id: string;
+  date: string;
+  items: Array<Record<string, unknown>>;
+  created_at: string;
+}
+
+export function loadOfflinePosSalesQueue(uid: string): OfflinePosBatch[] {
+  if (!uid || typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(POS_OFFLINE_QUEUE_PREFIX + uid);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as OfflinePosBatch[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveOfflinePosSalesQueue(uid: string, batches: OfflinePosBatch[]): void {
+  if (!uid || typeof window === 'undefined') return;
+  try {
+    if (!batches.length) {
+      window.localStorage.removeItem(POS_OFFLINE_QUEUE_PREFIX + uid);
+    } else {
+      window.localStorage.setItem(POS_OFFLINE_QUEUE_PREFIX + uid, JSON.stringify(batches.slice(0, 100)));
+    }
+  } catch {
+    // ignore
+  }
+}
+

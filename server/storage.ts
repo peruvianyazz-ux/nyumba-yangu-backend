@@ -41,13 +41,39 @@ import {
   withStaticProducts,
 } from '../src/shared/syncCore.ts';
 import {
+  buildKraQrVerificationUrl,
+  buildSaveTrnsSalesOsdcPayload,
+  calculateEtimsLineTax,
+  defaultEtimsConfig,
+  effectiveTaxTypeForSku,
+  getEtimsVerticalDefaults,
+  isValidKraPin,
+  mapPaymentMethodToKraCode,
+  mapUnitToKraPkgUnitCd,
+  mapUnitToKraQtyUnitCd,
+  normalizeKraTaxType,
+  roundHalfUp2,
+} from '../src/shared/etims.ts';
+import {
+  decryptEtimsCmcKey,
+  encryptEtimsCmcKey,
+  maskEtimsCmcKey,
+  sanitizePublicEtimsConfig,
+  sanitizeSalePaymentMethod,
+  transmitOscuSalesReceipt,
+} from '../src/shared/etimsCrypto.ts';
+import {
   ANNOUNCEMENTS_THREAD_ID,
   type ActiveSessionInfo,
   type AdminAccountSummary,
   type AdminOverviewResponse,
   type ChatMessage,
   type ChatThreadSummary,
+  type EtimsQueueItem,
+  type EtimsReceiptMetadata,
+  type EtimsVendorConfig,
   type HouseholdData,
+  type KraTaxTypeCode,
   type LocalEvent,
   type MarketPriceEntry,
   type MpesaPaymentRecord,
@@ -565,6 +591,10 @@ interface VendorStateDocument {
   pos_key_prefix?: string | null;
   pos_last_sync?: string | null;
   pos_events: PosSyncEvent[];
+  etims_config?: EtimsVendorConfig | null;
+  etims_cmc_enc?: string | null;
+  etims_cmc_masked?: string | null;
+  etims_queue?: EtimsQueueItem[];
 }
 
 function hashStaffPin(pin: string, salt: string): string {
@@ -704,6 +734,25 @@ function normalizeVendorProfile(raw: unknown, requireFields = false): VendorProf
       : rec.stock_display_mode === 'exact'
       ? 'exact'
       : undefined;
+  const kra_pin = String(rec.kra_pin ?? '').trim().toUpperCase().slice(0, 20) || undefined;
+  const tax_regime =
+    rec.tax_regime === 'vat_registered' ||
+    rec.tax_regime === 'turnover_tax' ||
+    rec.tax_regime === 'non_vat'
+      ? rec.tax_regime
+      : undefined;
+  const etims_mode =
+    rec.etims_mode === 'oscu' || rec.etims_mode === 'vscu' || rec.etims_mode === 'disabled'
+      ? rec.etims_mode
+      : undefined;
+  const accepted_payment_channels = Array.isArray(rec.accepted_payment_channels)
+    ? rec.accepted_payment_channels
+        .map((c) => sanitizeSalePaymentMethod(c))
+        .filter((v, idx, arr) => arr.indexOf(v) === idx)
+    : undefined;
+  const mpesa_till_or_paybill = String(rec.mpesa_till_or_paybill ?? '').trim().slice(0, 40) || undefined;
+  const bank_account_hint = String(rec.bank_account_hint ?? '').trim().slice(0, 80) || undefined;
+
   if (requireFields) {
     if (!county || !isValidKenyanCounty(county)) {
       throw new ApiError(400, 'Select a valid Kenyan county (1-47)');
@@ -725,6 +774,12 @@ function normalizeVendorProfile(raw: unknown, requireFields = false): VendorProf
     ...(icon ? { icon } : {}),
     ...(stock_display_mode ? { stock_display_mode } : {}),
     ...(business_type ? { business_type } : {}),
+    ...(kra_pin ? { kra_pin } : {}),
+    ...(tax_regime ? { tax_regime } : {}),
+    ...(etims_mode ? { etims_mode } : {}),
+    ...(accepted_payment_channels?.length ? { accepted_payment_channels } : {}),
+    ...(mpesa_till_or_paybill ? { mpesa_till_or_paybill } : {}),
+    ...(bank_account_hint ? { bank_account_hint } : {}),
   };
 }
 
@@ -4233,6 +4288,10 @@ export class HouseholdStore {
       pos_key_prefix: null,
       pos_last_sync: null,
       pos_events: [],
+      etims_config: defaultEtimsConfig(),
+      etims_cmc_enc: null,
+      etims_cmc_masked: null,
+      etims_queue: [],
     };
   }
 
@@ -4249,6 +4308,14 @@ export class HouseholdStore {
       pos_key_prefix: doc.pos_key_prefix || null,
       pos_last_sync: doc.pos_last_sync || null,
       pos_events: Array.isArray(doc.pos_events) ? doc.pos_events : [],
+      etims_config: sanitizePublicEtimsConfig(
+        doc.etims_config,
+        Boolean(doc.etims_cmc_enc),
+        doc.etims_cmc_masked || undefined
+      ),
+      etims_cmc_enc: doc.etims_cmc_enc || null,
+      etims_cmc_masked: doc.etims_cmc_masked || null,
+      etims_queue: Array.isArray(doc.etims_queue) ? doc.etims_queue : [],
     };
   }
 
@@ -4270,6 +4337,14 @@ export class HouseholdStore {
         pos_key_prefix: parsed.pos_key_prefix || null,
         pos_last_sync: parsed.pos_last_sync || null,
         pos_events: Array.isArray(parsed.pos_events) ? parsed.pos_events : [],
+        etims_config: sanitizePublicEtimsConfig(
+          parsed.etims_config,
+          Boolean(parsed.etims_cmc_enc),
+          parsed.etims_cmc_masked || undefined
+        ),
+        etims_cmc_enc: parsed.etims_cmc_enc || null,
+        etims_cmc_masked: parsed.etims_cmc_masked || null,
+        etims_queue: Array.isArray(parsed.etims_queue) ? parsed.etims_queue : [],
       };
       const { changed, result } = fn(doc);
       if (!changed) return result;
@@ -4278,6 +4353,7 @@ export class HouseholdStore {
       doc.sales = doc.sales.slice(0, MAX_VENDOR_LOGS);
       doc.dispatches = (doc.dispatches || []).slice(0, 300);
       doc.pos_events = doc.pos_events.slice(0, MAX_POS_EVENTS);
+      doc.etims_queue = (doc.etims_queue || []).slice(0, 400);
       try {
         await this.kv.saveIfUnchanged(key, fingerprint(raw), encodePayload(doc, true));
         return result;
@@ -4491,6 +4567,11 @@ export class HouseholdStore {
       last_sync: state.pos_last_sync || null,
       events: state.pos_events,
     };
+    const etims_config = sanitizePublicEtimsConfig(
+      state.etims_config,
+      Boolean(state.etims_cmc_enc),
+      state.etims_cmc_masked || undefined
+    );
     return {
       profile: user.vendor_profile || null,
       msg_visible: Boolean(user.msg_visible),
@@ -4501,6 +4582,8 @@ export class HouseholdStore {
       staff: (state.staff || []).map(({ pin_salt: _s, pin_hash: _h, ...pub }) => pub),
       ads,
       pos,
+      etims_config,
+      etims_queue: state.etims_queue || [],
     };
   }
 
@@ -4564,6 +4647,19 @@ export class HouseholdStore {
         const cleanSpecs = buildSpecsFromCustomFields(customFields, rawSpecs).slice(0, 280) || undefined;
         const canonicalKey =
           String(r.canonical_key || '').trim() || buildCanonicalProductKey(name, cleanBrand, cleanUnit);
+        const cleanCategory = String(r.category || 'General').trim().slice(0, 50);
+        const vertDefaults = getEtimsVerticalDefaults(cleanCategory);
+        const taxTyCd = r.tax_ty_cd
+          ? normalizeKraTaxType(r.tax_ty_cd, vertDefaults.defaultTaxTyCd)
+          : existingSku?.tax_ty_cd;
+        const itemClsCd =
+          String(r.item_cls_cd || existingSku?.item_cls_cd || '').trim().slice(0, 10) || undefined;
+        const kraItemCd =
+          String(r.kra_item_cd || existingSku?.kra_item_cd || '').trim().toUpperCase().slice(0, 20) || undefined;
+        const pkgUnitCd =
+          String(r.pkg_unit_cd || existingSku?.pkg_unit_cd || '').trim().toUpperCase().slice(0, 5) || undefined;
+        const qtyUnitCd =
+          String(r.qty_unit_cd || existingSku?.qty_unit_cd || '').trim().toUpperCase().slice(0, 5) || undefined;
         const sku: VendorSku = {
           id,
           sku_code: skuCode,
@@ -4575,7 +4671,7 @@ export class HouseholdStore {
           image_url: imageUrl,
           name,
           brand: cleanBrand,
-          category: String(r.category || 'General').trim().slice(0, 50),
+          category: cleanCategory,
           unit: cleanUnit,
           cost_price: cost,
           sell_price: sell,
@@ -4584,6 +4680,11 @@ export class HouseholdStore {
           reorder_level: Math.max(0, Math.round(reorder)),
           published: r.published === undefined ? true : Boolean(r.published),
           contact_info: String(r.contact_info || '').trim().slice(0, 80) || undefined,
+          ...(taxTyCd ? { tax_ty_cd: taxTyCd } : {}),
+          ...(itemClsCd ? { item_cls_cd: itemClsCd } : {}),
+          ...(kraItemCd ? { kra_item_cd: kraItemCd } : {}),
+          ...(pkgUnitCd ? { pkg_unit_cd: pkgUnitCd } : {}),
+          ...(qtyUnitCd ? { qty_unit_cd: qtyUnitCd } : {}),
           updated: stamp,
         };
         if (existingIdx >= 0) {
@@ -4682,6 +4783,22 @@ export class HouseholdStore {
         }
 
         const paymentStatus = r.payment_status === 'credit' ? 'credit' : 'paid';
+        const totalCost = Math.round(qty * unitCost * 100) / 100;
+        const vatEligible = r.vat_eligible === undefined ? false : Boolean(r.vat_eligible);
+        const rTaxTyCd = r.tax_ty_cd ? normalizeKraTaxType(r.tax_ty_cd, 'B') : undefined;
+        const computedInputVat =
+          r.input_vat_amount !== undefined && Number.isFinite(Number(r.input_vat_amount))
+            ? Math.max(0, roundHalfUp2(Number(r.input_vat_amount)))
+            : vatEligible
+              ? calculateEtimsLineTax({
+                  qty: 1,
+                  unitPrice: totalCost,
+                  taxTyCd: rTaxTyCd || 'B',
+                  taxInclusive: true,
+                }).taxAmt
+              : 0;
+        const supplierPinRaw = String(r.supplier_kra_pin || '').trim().toUpperCase().slice(0, 20);
+        const etimsCuInvcNo = String(r.etims_cu_invc_no || '').trim().slice(0, 60);
         const entry: VendorRestockPurchase = {
           id: crypto.randomBytes(5).toString('hex'),
           sku_id: sku?.id,
@@ -4690,12 +4807,17 @@ export class HouseholdStore {
           category,
           qty,
           unit_cost: unitCost,
-          total_cost: Math.round(qty * unitCost * 100) / 100,
+          total_cost: totalCost,
           date: String(r.date || cleanDate).slice(0, 10),
           note: String(r.note || '').trim().slice(0, 160) || undefined,
           payment_status: paymentStatus,
           paid: r.paid === undefined ? paymentStatus !== 'credit' : Boolean(r.paid),
           expense_mode: expenseMode,
+          ...(rTaxTyCd ? { tax_ty_cd: rTaxTyCd } : {}),
+          ...(vatEligible ? { vat_eligible: true } : {}),
+          ...(computedInputVat > 0 ? { input_vat_amount: computedInputVat } : {}),
+          ...(supplierPinRaw ? { supplier_kra_pin: supplierPinRaw } : {}),
+          ...(etimsCuInvcNo ? { etims_cu_invc_no: etimsCuInvcNo } : {}),
           ...(customFields ? { custom_fields: customFields } : {}),
         };
         added.push(entry);
@@ -4781,9 +4903,25 @@ export class HouseholdStore {
     }
     const cleanDate = String(dateIso || todayIso()).slice(0, 10) || todayIso();
     const stamp = nowUtcIso();
+    const fallbackBatchReceiptId = `rcpt_${crypto.randomBytes(5).toString('hex')}`;
+    const fallbackReceiptNo = `MZ-${cleanDate.replace(/-/g, '')}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
 
-    const result = await this.mutateVendorState(user.uid, (doc) => {
+    const commit = await this.mutateVendorState(user.uid, (doc) => {
+      const cfg = sanitizePublicEtimsConfig(
+        doc.etims_config,
+        Boolean(doc.etims_cmc_enc),
+        doc.etims_cmc_masked || undefined
+      );
       const added: VendorSale[] = [];
+      const etimsLines: Array<{ sku: VendorSku; qty: number; unitPrice: number; taxTyCd: KraTaxTypeCode }> = [];
+      let batchReceiptId = fallbackBatchReceiptId;
+      let batchReceiptNo = fallbackReceiptNo;
+      let batchPm: SalePaymentMethod = 'cash';
+      let batchCustName: string | undefined;
+      let batchCustPin: string | undefined;
+      let batchCashierName: string | undefined;
+      let shouldAutoFiscalize = false;
+
       for (const raw of itemsRaw) {
         if (!raw || typeof raw !== 'object') continue;
         const r = raw as Record<string, unknown>;
@@ -4801,23 +4939,57 @@ export class HouseholdStore {
         sku.units_remaining = Math.max(0, Math.round((sku.units_remaining - qty) * 1000) / 1000);
         sku.updated = stamp;
 
-        const total = Math.round(qty * unitPrice * 100) / 100;
-        const cogs = Math.round(qty * sku.cost_price * 100) / 100;
-        const pm: SalePaymentMethod =
-          r.payment_method === 'mpesa' ||
-          r.payment_method === 'credit' ||
-          r.payment_method === 'split'
-            ? r.payment_method
-            : 'cash';
+        if (typeof r.receipt_id === 'string' && r.receipt_id.trim()) {
+          batchReceiptId = r.receipt_id.trim().slice(0, 48);
+        }
+        if (typeof r.receipt_no === 'string' && r.receipt_no.trim()) {
+          batchReceiptNo = r.receipt_no.trim().slice(0, 48);
+        }
+
+        const total = roundHalfUp2(qty * unitPrice);
+        const cogs = roundHalfUp2(qty * sku.cost_price);
+        const pm = sanitizeSalePaymentMethod(r.payment_method, 'cash');
+        batchPm = pm;
+
+        const custPinRaw = String(r.customer_kra_pin || '').trim().toUpperCase().slice(0, 20);
+        if (custPinRaw && !isValidKraPin(custPinRaw)) {
+          throw new ApiError(400, 'Customer KRA PIN must follow Kenyan PIN format (e.g. A001234567Z or P051234567A)');
+        }
+        const custName = String(r.customer_name || '').trim().slice(0, 60) || undefined;
+        const cashierName = typeof r.cashier_name === 'string' ? r.cashier_name.slice(0, 60) : undefined;
+        if (custName) batchCustName = custName;
+        if (custPinRaw) batchCustPin = custPinRaw;
+        if (cashierName) batchCashierName = cashierName;
+
+        const taxTyCd = r.tax_ty_cd
+          ? normalizeKraTaxType(r.tax_ty_cd, effectiveTaxTypeForSku(sku, cfg.tax_regime, cfg.default_tax_ty_cd))
+          : effectiveTaxTypeForSku(sku, cfg.tax_regime, cfg.default_tax_ty_cd);
+        const taxCalc = calculateEtimsLineTax({
+          qty,
+          unitPrice,
+          taxTyCd,
+          taxInclusive: cfg.prices_tax_inclusive,
+        });
+
+        etimsLines.push({ sku, qty, unitPrice, taxTyCd });
+        if (r.auto_fiscalize !== false && cfg.mode !== 'disabled' && cfg.auto_fiscalize_pos && cfg.tin) {
+          shouldAutoFiscalize = true;
+        }
+
+        const paymentProvider = String(r.payment_provider || '').trim().slice(0, 48) || undefined;
+        const paymentReference = String(r.payment_reference || '').trim().slice(0, 64) || undefined;
+
         added.push({
           id: crypto.randomBytes(5).toString('hex'),
+          receipt_id: batchReceiptId,
+          receipt_no: batchReceiptNo,
           sku_id: sku.id,
           sku_name: sku.name,
           qty,
           unit_price: unitPrice,
           cost_price: sku.cost_price,
           total,
-          profit: Math.round((total - cogs) * 100) / 100,
+          profit: roundHalfUp2(total - cogs),
           channel: 'manual',
           date: String(r.date || cleanDate).slice(0, 10),
           note: String(r.note || '').trim().slice(0, 160) || undefined,
@@ -4834,18 +5006,185 @@ export class HouseholdStore {
               : pm === 'mpesa'
                 ? total
                 : 0,
-          customer_name: String(r.customer_name || '').trim().slice(0, 60) || undefined,
+          card_amount:
+            r.card_amount !== undefined && Number.isFinite(Number(r.card_amount))
+              ? Number(r.card_amount)
+              : pm === 'card'
+                ? total
+                : 0,
+          wallet_amount:
+            r.wallet_amount !== undefined && Number.isFinite(Number(r.wallet_amount))
+              ? Number(r.wallet_amount)
+              : pm === 'wallet_qr'
+                ? total
+                : 0,
+          bank_amount:
+            r.bank_amount !== undefined && Number.isFinite(Number(r.bank_amount))
+              ? Number(r.bank_amount)
+              : pm === 'bank_transfer'
+                ? total
+                : 0,
+          ...(paymentProvider ? { payment_provider: paymentProvider } : {}),
+          ...(paymentReference ? { payment_reference: paymentReference } : {}),
+          customer_name: custName,
+          ...(custPinRaw ? { customer_kra_pin: custPinRaw } : {}),
           paid: r.paid === undefined ? pm !== 'credit' : Boolean(r.paid),
           cashier_id: typeof r.cashier_id === 'string' ? r.cashier_id.slice(0, 40) : undefined,
-          cashier_name: typeof r.cashier_name === 'string' ? r.cashier_name.slice(0, 60) : undefined,
+          cashier_name: cashierName,
+          tax_ty_cd: taxTyCd,
+          taxable_amount: taxCalc.taxblAmt,
+          tax_amount: taxCalc.taxAmt,
+          rcpt_ty_cd: 'S',
         });
       }
+
+      let pendingQueueItem: EtimsQueueItem | null = null;
+      if (shouldAutoFiscalize && cfg.mode !== 'disabled' && cfg.tin) {
+        const nextInvcNo = Math.max(0, Number(cfg.last_invc_no || 0)) + 1;
+        cfg.last_invc_no = nextInvcNo;
+        doc.etims_config = cfg;
+
+        const { payload: etimsPayload, totals: etimsTotals } = buildSaveTrnsSalesOsdcPayload({
+          tin: cfg.tin,
+          bhfId: cfg.bhf_id,
+          invcNo: nextInvcNo,
+          rcptTyCd: 'S',
+          paymentMethod: batchPm,
+          salesDateIso: cleanDate,
+          customerName: batchCustName,
+          customerKraPin: batchCustPin,
+          cashierName: batchCashierName,
+          taxInclusive: cfg.prices_tax_inclusive,
+          lines: etimsLines,
+        });
+
+        const initStatus = cfg.mode === 'vscu' ? 'vscu_queued' : 'pending_oscu';
+        const initMsg =
+          cfg.mode === 'vscu'
+            ? 'Queued for local VSCU signing daemon'
+            : 'Pending KRA OSCU transmission';
+        const initMeta: EtimsReceiptMetadata = {
+          receipt_id: batchReceiptId,
+          receipt_no: batchReceiptNo,
+          mode: cfg.mode,
+          status: initStatus,
+          queued_offline: true,
+          tin: cfg.tin,
+          bhf_id: cfg.bhf_id,
+          invc_no: nextInvcNo,
+          rcpt_ty_cd: 'S',
+          pmt_ty_cd: mapPaymentMethodToKraCode(batchPm),
+          tot_taxbl_amt: etimsTotals.totTaxblAmt,
+          tot_tax_amt: etimsTotals.totTaxAmt,
+          tot_amt: etimsTotals.totAmt,
+          error_message: initMsg,
+        };
+        for (const s of added) {
+          s.etims = { ...initMeta };
+        }
+        pendingQueueItem = {
+          id: `eq_${crypto.randomBytes(5).toString('hex')}`,
+          receipt_id: batchReceiptId,
+          receipt_no: batchReceiptNo,
+          invc_no: nextInvcNo,
+          rcpt_ty_cd: 'S',
+          mode: cfg.mode,
+          date: cleanDate,
+          total_amt: etimsTotals.totAmt,
+          tax_amt: etimsTotals.totTaxAmt,
+          payload: etimsPayload,
+          status: 'pending',
+          attempts: 0,
+          created: stamp,
+          updated: stamp,
+        };
+        doc.etims_queue = [pendingQueueItem, ...(doc.etims_queue || [])].slice(0, 400);
+      }
+
       doc.sales = [...added, ...doc.sales];
-      return { changed: true, result: { skus: doc.skus, sales: doc.sales } };
+      return {
+        changed: true,
+        result: {
+          skus: doc.skus,
+          sales: doc.sales,
+          receipt_id: batchReceiptId,
+          receipt_no: batchReceiptNo,
+          etims_config: cfg,
+          etims_queue: doc.etims_queue || [],
+          pendingQueueItem,
+          etimsCmcEnc: doc.etims_cmc_enc || null,
+        },
+      };
     });
 
-    await this.rebuildPublicVendorListings(user, result.skus);
-    return result;
+    if (commit.pendingQueueItem && commit.pendingQueueItem.mode === 'oscu') {
+      const cfg = commit.etims_config;
+      const cmcKey = decryptEtimsCmcKey(commit.etimsCmcEnc, process.env.ETIMS_KEK_SECRET);
+      const txResult = await transmitOscuSalesReceipt({
+        baseUrlOverride: process.env.KRA_ETIMS_OSCU_BASE_URL,
+        env: cfg.env,
+        tin: cfg.tin,
+        bhfId: cfg.bhf_id,
+        cmcKey,
+        receiptId: commit.receipt_id,
+        receiptNo: commit.receipt_no,
+        invcNo: commit.pendingQueueItem.invc_no,
+        rcptTyCd: 'S',
+        payload: commit.pendingQueueItem.payload,
+        nowIso: nowUtcIso(),
+      });
+      const updated = await this.mutateVendorState(user.uid, (doc) => {
+        const nowStamp = nowUtcIso();
+        for (const s of doc.sales) {
+          if (s.receipt_id === commit.receipt_id) {
+            s.etims = {
+              ...txResult.metadata,
+              tot_taxbl_amt: s.etims?.tot_taxbl_amt,
+              tot_tax_amt: s.etims?.tot_tax_amt,
+              tot_amt: s.etims?.tot_amt,
+            };
+          }
+        }
+        doc.etims_queue = (doc.etims_queue || []).map((q) =>
+          q.id === commit.pendingQueueItem!.id
+            ? {
+                ...q,
+                status: txResult.fiscalized ? ('synced' as const) : ('pending' as const),
+                attempts: q.attempts + 1,
+                last_error: txResult.errorMessage,
+                updated: nowStamp,
+              }
+            : q
+        );
+        if (txResult.fiscalized && doc.etims_config) {
+          doc.etims_config.last_synced_at = nowStamp;
+        }
+        return {
+          changed: true,
+          result: {
+            sales: doc.sales,
+            etims_config: sanitizePublicEtimsConfig(
+              doc.etims_config,
+              Boolean(doc.etims_cmc_enc),
+              doc.etims_cmc_masked || undefined
+            ),
+            etims_queue: doc.etims_queue || [],
+          },
+        };
+      });
+      commit.sales = updated.sales;
+      commit.etims_config = updated.etims_config;
+      commit.etims_queue = updated.etims_queue;
+    }
+
+    await this.rebuildPublicVendorListings(user, commit.skus);
+    return {
+      skus: commit.skus,
+      sales: commit.sales,
+      receipt_id: commit.receipt_id,
+      etims_config: commit.etims_config,
+      etims_queue: commit.etims_queue,
+    };
   }
 
   async manageVendorSale(user: StoredUserRecord, payload: Record<string, unknown>) {
@@ -4859,8 +5198,19 @@ export class HouseholdStore {
       if (idx < 0) throw new ApiError(404, 'Sale record not found');
       const existing = doc.sales[idx];
       const sku = doc.skus.find((s) => s.id === existing.sku_id);
+      const isFiscalized =
+        existing.etims?.status === 'fiscalized' ||
+        existing.etims?.status === 'vscu_signed' ||
+        existing.etims?.status === 'credit_note' ||
+        existing.rcpt_ty_cd === 'R';
 
       if (action === 'delete') {
+        if (isFiscalized) {
+          throw new ApiError(
+            409,
+            'Fiscalized KRA eTIMS receipts cannot be deleted. Issue a KRA Credit Note instead.'
+          );
+        }
         if (sku) {
           sku.units_remaining = Math.round((sku.units_remaining + existing.qty) * 1000) / 1000;
           sku.updated = stamp;
@@ -4875,27 +5225,34 @@ export class HouseholdStore {
       if (!Number.isFinite(nextQty) || nextQty <= 0 || !Number.isFinite(nextPrice) || nextPrice < 0) {
         throw new ApiError(400, 'Enter valid quantity and unit price');
       }
-      if (sku) {
+      const pm = sanitizeSalePaymentMethod(payload.payment_method, existing.payment_method || 'cash');
+
+      if (
+        isFiscalized &&
+        (Math.abs(nextQty - existing.qty) > 0.0001 ||
+          Math.abs(nextPrice - existing.unit_price) > 0.001 ||
+          pm !== (existing.payment_method || 'cash'))
+      ) {
+        throw new ApiError(
+          409,
+          'Fiscalized KRA eTIMS receipts cannot have quantities, prices, or tender altered. Issue a KRA Credit Note instead.'
+        );
+      }
+
+      if (sku && !isFiscalized) {
         const restoreDelta = existing.qty - nextQty;
         sku.units_remaining = Math.max(0, Math.round((sku.units_remaining + restoreDelta) * 1000) / 1000);
         sku.updated = stamp;
       }
-      const total = Math.round(nextQty * nextPrice * 100) / 100;
-      const cogs = Math.round(nextQty * existing.cost_price * 100) / 100;
-      const pm: SalePaymentMethod =
-        payload.payment_method === 'cash' ||
-        payload.payment_method === 'mpesa' ||
-        payload.payment_method === 'credit' ||
-        payload.payment_method === 'split'
-          ? payload.payment_method
-          : existing.payment_method || 'cash';
+      const total = roundHalfUp2(nextQty * nextPrice);
+      const cogs = roundHalfUp2(nextQty * existing.cost_price);
 
       doc.sales[idx] = {
         ...existing,
         qty: nextQty,
         unit_price: nextPrice,
         total,
-        profit: Math.round((total - cogs) * 100) / 100,
+        profit: roundHalfUp2(total - cogs),
         date: payload.date !== undefined ? String(payload.date).slice(0, 10) || existing.date : existing.date,
         note: payload.note !== undefined ? String(payload.note).trim().slice(0, 160) || undefined : existing.note,
         payment_method: pm,
@@ -4903,10 +5260,28 @@ export class HouseholdStore {
           payload.cash_amount !== undefined ? Number(payload.cash_amount) : pm === 'cash' ? total : existing.cash_amount,
         mpesa_amount:
           payload.mpesa_amount !== undefined ? Number(payload.mpesa_amount) : pm === 'mpesa' ? total : existing.mpesa_amount,
+        card_amount:
+          payload.card_amount !== undefined ? Number(payload.card_amount) : pm === 'card' ? total : existing.card_amount,
+        wallet_amount:
+          payload.wallet_amount !== undefined ? Number(payload.wallet_amount) : pm === 'wallet_qr' ? total : existing.wallet_amount,
+        bank_amount:
+          payload.bank_amount !== undefined ? Number(payload.bank_amount) : pm === 'bank_transfer' ? total : existing.bank_amount,
+        payment_provider:
+          payload.payment_provider !== undefined
+            ? String(payload.payment_provider).trim().slice(0, 48) || undefined
+            : existing.payment_provider,
+        payment_reference:
+          payload.payment_reference !== undefined
+            ? String(payload.payment_reference).trim().slice(0, 64) || undefined
+            : existing.payment_reference,
         customer_name:
           payload.customer_name !== undefined
             ? String(payload.customer_name).trim().slice(0, 60) || undefined
             : existing.customer_name,
+        customer_kra_pin:
+          payload.customer_kra_pin !== undefined
+            ? String(payload.customer_kra_pin).trim().toUpperCase().slice(0, 20) || undefined
+            : existing.customer_kra_pin,
         paid: payload.paid !== undefined ? Boolean(payload.paid) : pm !== 'credit',
       };
       return { changed: true, result: { skus: doc.skus, sales: doc.sales } };
@@ -5814,6 +6189,723 @@ export class HouseholdStore {
       duplicate: summary.duplicate,
       unmatched: summary.unmatched,
       last_sync: summary.last_sync,
+    };
+  }
+
+  // ---------- KRA eTIMS (OSCU / VSCU) Multi-Tenant Fiscalization ----------
+  async getEtimsState(user: StoredUserRecord) {
+    const state = await this.loadVendorState(user.uid);
+    return {
+      etims_config: sanitizePublicEtimsConfig(
+        state.etims_config,
+        Boolean(state.etims_cmc_enc),
+        state.etims_cmc_masked || undefined
+      ),
+      etims_queue: state.etims_queue || [],
+    };
+  }
+
+  async saveEtimsConfig(user: StoredUserRecord, payload: Record<string, unknown>) {
+    const mode =
+      payload.mode === 'oscu' || payload.mode === 'vscu' ? payload.mode : 'disabled';
+    const taxRegime =
+      payload.tax_regime === 'turnover_tax' || payload.tax_regime === 'non_vat'
+        ? payload.tax_regime
+        : 'vat_registered';
+    const tin = String(payload.tin || '').trim().toUpperCase().slice(0, 20);
+    if (mode !== 'disabled' && !isValidKraPin(tin)) {
+      throw new ApiError(
+        400,
+        'Enter a valid KRA PIN (e.g. A001234567Z or P051234567A) before enabling KRA eTIMS'
+      );
+    }
+    const bhfId = String(payload.bhf_id || '00').trim().padStart(2, '0').slice(0, 4);
+    const dvcSrlNo = String(payload.dvc_srl_no || '').trim().slice(0, 60);
+    const env = payload.env === 'production' ? 'production' : 'sandbox';
+    const vscuEndpoint = String(payload.vscu_endpoint_url || 'http://127.0.0.1:8088')
+      .trim()
+      .slice(0, 160);
+    const defaultTax = normalizeKraTaxType(payload.default_tax_ty_cd, 'B');
+    const pricesTaxInclusive =
+      payload.prices_tax_inclusive === undefined ? true : Boolean(payload.prices_tax_inclusive);
+    const levyPct = Math.max(0, Math.min(25, Number(payload.catering_or_levy_pct || 0) || 0));
+    const autoFiscalizePos =
+      payload.auto_fiscalize_pos === undefined ? true : Boolean(payload.auto_fiscalize_pos);
+    const plainCmcKey = typeof payload.cmc_key === 'string' ? payload.cmc_key.trim() : '';
+    const clearCmc = payload.clear_cmc_key === true;
+
+    const saved = await this.mutateVendorState(user.uid, (doc) => {
+      const prevCfg = doc.etims_config || defaultEtimsConfig();
+      if (clearCmc) {
+        doc.etims_cmc_enc = null;
+        doc.etims_cmc_masked = null;
+      } else if (plainCmcKey) {
+        doc.etims_cmc_enc = encryptEtimsCmcKey(plainCmcKey, process.env.ETIMS_KEK_SECRET);
+        doc.etims_cmc_masked = maskEtimsCmcKey(plainCmcKey) || '••••••••';
+      }
+      const nextCfg = sanitizePublicEtimsConfig(
+        {
+          ...prevCfg,
+          mode,
+          tax_regime: taxRegime,
+          tin,
+          bhf_id: bhfId,
+          dvc_srl_no: dvcSrlNo,
+          env,
+          vscu_endpoint_url: vscuEndpoint,
+          default_tax_ty_cd: defaultTax,
+          prices_tax_inclusive: pricesTaxInclusive,
+          catering_or_levy_pct: levyPct,
+          auto_fiscalize_pos: autoFiscalizePos,
+        },
+        Boolean(doc.etims_cmc_enc),
+        doc.etims_cmc_masked || undefined
+      );
+      doc.etims_config = nextCfg;
+      return {
+        changed: true,
+        result: {
+          etims_config: nextCfg,
+          etims_queue: doc.etims_queue || [],
+        },
+      };
+    });
+
+    if (user.vendor_profile) {
+      await this.mutateUserRecord(user.uid, (target) => {
+        if (!target.vendor_profile) return { changed: false, result: null };
+        target.vendor_profile = {
+          ...target.vendor_profile,
+          ...(tin ? { kra_pin: tin } : {}),
+          tax_regime: taxRegime,
+          etims_mode: mode,
+        };
+        return { changed: true, result: null };
+      }).catch(() => undefined);
+    }
+
+    return saved;
+  }
+
+  async fiscalizeEtimsReceipt(user: StoredUserRecord, payload: Record<string, unknown>) {
+    const receiptIdInput = String(payload.receipt_id || '').trim();
+    const saleIdInput = String(payload.sale_id || '').trim();
+    if (!receiptIdInput && !saleIdInput) {
+      throw new ApiError(400, 'Specify receipt_id or sale_id to fiscalize');
+    }
+
+    const prep = await this.mutateVendorState(user.uid, (doc) => {
+      const cfg = sanitizePublicEtimsConfig(
+        doc.etims_config,
+        Boolean(doc.etims_cmc_enc),
+        doc.etims_cmc_masked || undefined
+      );
+      if (cfg.mode === 'disabled') {
+        throw new ApiError(400, 'Enable KRA eTIMS (OSCU or VSCU) in Tax Settings first');
+      }
+      if (!isValidKraPin(cfg.tin)) {
+        throw new ApiError(400, 'Configure a valid KRA PIN in eTIMS Settings first');
+      }
+
+      const targetSale = saleIdInput
+        ? doc.sales.find((s) => s.id === saleIdInput)
+        : doc.sales.find((s) => (s.receipt_id || s.id) === receiptIdInput);
+      if (!targetSale) throw new ApiError(404, 'Receipt / sale not found');
+      const targetReceiptId = targetSale.receipt_id || targetSale.id;
+      const lines = doc.sales.filter((s) => (s.receipt_id || s.id) === targetReceiptId);
+      if (lines.length === 0) throw new ApiError(404, 'Receipt lines not found');
+
+      const already = lines.find(
+        (s) =>
+          s.etims?.status === 'fiscalized' ||
+          s.etims?.status === 'vscu_signed' ||
+          s.etims?.status === 'credit_note'
+      );
+      if (already) {
+        return {
+          changed: false,
+          result: {
+            alreadyFiscalized: true,
+            receiptId: targetReceiptId,
+            receiptNo: targetSale.receipt_no || targetReceiptId,
+            etims_config: cfg,
+            sales: doc.sales,
+            etims_queue: doc.etims_queue || [],
+            queueItem: null as EtimsQueueItem | null,
+            cmcEnc: doc.etims_cmc_enc || null,
+            metadata: already.etims!,
+          },
+        };
+      }
+
+      const targetReceiptNo = targetSale.receipt_no || targetReceiptId;
+      let queueItem = (doc.etims_queue || []).find((q) => q.receipt_id === targetReceiptId) || null;
+      const stamp = nowUtcIso();
+      if (!queueItem) {
+        const nextInvcNo = Math.max(0, Number(cfg.last_invc_no || 0)) + 1;
+        cfg.last_invc_no = nextInvcNo;
+        doc.etims_config = cfg;
+
+        const payloadLines = lines.map((l) => {
+          const sku = doc.skus.find((k) => k.id === l.sku_id) || {
+            sku_code: l.sku_id,
+            name: l.sku_name,
+            category: 'General',
+            unit: 'unit(s)',
+          };
+          const taxTyCd =
+            l.tax_ty_cd || effectiveTaxTypeForSku(sku as VendorSku, cfg.tax_regime, cfg.default_tax_ty_cd);
+          return {
+            sku: sku as VendorSku,
+            qty: Math.abs(l.qty),
+            unitPrice: Math.abs(l.unit_price),
+            taxTyCd,
+          };
+        });
+
+        const rcptTyCd = targetSale.rcpt_ty_cd === 'R' ? 'R' : 'S';
+        const { payload: kraPayload, totals: kraTotals } = buildSaveTrnsSalesOsdcPayload({
+          tin: cfg.tin,
+          bhfId: cfg.bhf_id,
+          invcNo: nextInvcNo,
+          orgInvcNo: targetSale.etims?.org_invc_no,
+          rcptTyCd,
+          paymentMethod: targetSale.payment_method || 'cash',
+          salesDateIso: targetSale.date,
+          customerName: targetSale.customer_name,
+          customerKraPin: targetSale.customer_kra_pin,
+          cashierName: targetSale.cashier_name,
+          taxInclusive: cfg.prices_tax_inclusive,
+          lines: payloadLines,
+        });
+
+        queueItem = {
+          id: `eq_${crypto.randomBytes(5).toString('hex')}`,
+          receipt_id: targetReceiptId,
+          receipt_no: targetReceiptNo,
+          invc_no: nextInvcNo,
+          ...(targetSale.etims?.org_invc_no ? { org_invc_no: targetSale.etims.org_invc_no } : {}),
+          rcpt_ty_cd: rcptTyCd,
+          mode: cfg.mode,
+          date: targetSale.date,
+          total_amt: kraTotals.totAmt,
+          tax_amt: kraTotals.totTaxAmt,
+          payload: kraPayload,
+          status: 'pending',
+          attempts: 0,
+          created: stamp,
+          updated: stamp,
+        };
+        doc.etims_queue = [queueItem, ...(doc.etims_queue || [])].slice(0, 400);
+      }
+
+      const initMeta: EtimsReceiptMetadata = {
+        receipt_id: targetReceiptId,
+        receipt_no: targetReceiptNo,
+        mode: cfg.mode,
+        status: cfg.mode === 'vscu' ? 'vscu_queued' : 'pending_oscu',
+        queued_offline: true,
+        tin: cfg.tin,
+        bhf_id: cfg.bhf_id,
+        invc_no: queueItem.invc_no,
+        ...(queueItem.org_invc_no ? { org_invc_no: queueItem.org_invc_no } : {}),
+        rcpt_ty_cd: queueItem.rcpt_ty_cd,
+        pmt_ty_cd: mapPaymentMethodToKraCode(targetSale.payment_method || 'cash'),
+        tot_amt: queueItem.total_amt,
+        tot_tax_amt: queueItem.tax_amt,
+      };
+      for (const s of lines) {
+        s.receipt_id = targetReceiptId;
+        s.etims = s.etims || initMeta;
+      }
+
+      return {
+        changed: true,
+        result: {
+          alreadyFiscalized: false,
+          receiptId: targetReceiptId,
+          receiptNo: targetReceiptNo,
+          etims_config: cfg,
+          sales: doc.sales,
+          etims_queue: doc.etims_queue || [],
+          queueItem,
+          cmcEnc: doc.etims_cmc_enc || null,
+          metadata: initMeta,
+        },
+      };
+    });
+
+    if (prep.alreadyFiscalized || !prep.queueItem) {
+      return {
+        sales: prep.sales,
+        etims_config: prep.etims_config,
+        etims_queue: prep.etims_queue,
+        metadata: prep.metadata,
+      };
+    }
+
+    if (prep.etims_config.mode === 'oscu') {
+      const cmcKey = decryptEtimsCmcKey(prep.cmcEnc, process.env.ETIMS_KEK_SECRET);
+      const txResult = await transmitOscuSalesReceipt({
+        baseUrlOverride: process.env.KRA_ETIMS_OSCU_BASE_URL,
+        env: prep.etims_config.env,
+        tin: prep.etims_config.tin,
+        bhfId: prep.etims_config.bhf_id,
+        cmcKey,
+        receiptId: prep.receiptId,
+        receiptNo: prep.receiptNo,
+        invcNo: prep.queueItem.invc_no,
+        orgInvcNo: prep.queueItem.org_invc_no,
+        rcptTyCd: prep.queueItem.rcpt_ty_cd,
+        payload: prep.queueItem.payload,
+        nowIso: nowUtcIso(),
+      });
+
+      const updated = await this.mutateVendorState(user.uid, (doc) => {
+        const nowStamp = nowUtcIso();
+        for (const s of doc.sales) {
+          if ((s.receipt_id || s.id) === prep.receiptId) {
+            s.etims = txResult.metadata;
+          }
+        }
+        doc.etims_queue = (doc.etims_queue || []).map((q) =>
+          q.id === prep.queueItem!.id
+            ? {
+                ...q,
+                status: txResult.fiscalized ? ('synced' as const) : ('pending' as const),
+                attempts: q.attempts + 1,
+                last_error: txResult.errorMessage,
+                updated: nowStamp,
+              }
+            : q
+        );
+        if (txResult.fiscalized && doc.etims_config) {
+          doc.etims_config.last_synced_at = nowStamp;
+        }
+        return {
+          changed: true,
+          result: {
+            sales: doc.sales,
+            etims_config: sanitizePublicEtimsConfig(
+              doc.etims_config,
+              Boolean(doc.etims_cmc_enc),
+              doc.etims_cmc_masked || undefined
+            ),
+            etims_queue: doc.etims_queue || [],
+            metadata: txResult.metadata,
+          },
+        };
+      });
+      return updated;
+    }
+
+    return {
+      sales: prep.sales,
+      etims_config: prep.etims_config,
+      etims_queue: prep.etims_queue,
+      metadata: prep.metadata,
+    };
+  }
+
+  async issueEtimsCreditNote(user: StoredUserRecord, payload: Record<string, unknown>) {
+    const receiptIdInput = String(payload.receipt_id || '').trim();
+    const saleIdInput = String(payload.sale_id || '').trim();
+    if (!receiptIdInput && !saleIdInput) {
+      throw new ApiError(400, 'Specify receipt_id or sale_id for the credit note');
+    }
+    const reason = String(payload.reason || 'Customer return / Credit note').trim().slice(0, 140);
+    const stamp = nowUtcIso();
+    const today = todayIso();
+
+    const commit = await this.mutateVendorState(user.uid, (doc) => {
+      const cfg = sanitizePublicEtimsConfig(
+        doc.etims_config,
+        Boolean(doc.etims_cmc_enc),
+        doc.etims_cmc_masked || undefined
+      );
+      const targetSale = saleIdInput
+        ? doc.sales.find((s) => s.id === saleIdInput)
+        : doc.sales.find((s) => (s.receipt_id || s.id) === receiptIdInput);
+      if (!targetSale) throw new ApiError(404, 'Original sale receipt not found');
+      if (targetSale.rcpt_ty_cd === 'R') {
+        throw new ApiError(400, 'Cannot issue a credit note against another credit note');
+      }
+      const origReceiptId = targetSale.receipt_id || targetSale.id;
+      const alreadyCredited = doc.sales.some(
+        (s) => s.rcpt_ty_cd === 'R' && s.credit_note_of_receipt_id === origReceiptId
+      );
+      if (alreadyCredited) {
+        throw new ApiError(409, 'A KRA Credit Note has already been issued for this receipt');
+      }
+
+      const origLines = doc.sales.filter((s) => (s.receipt_id || s.id) === origReceiptId);
+      const cnReceiptId = `cn_${crypto.randomBytes(5).toString('hex')}`;
+      const cnReceiptNo = `CN-${today.replace(/-/g, '')}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+      const orgInvcNo = targetSale.etims?.invc_no || Math.max(1, Number(cfg.last_invc_no || 1));
+
+      let nextInvcNo: number | undefined;
+      let cnMeta: EtimsReceiptMetadata | undefined;
+      let pendingQueueItem: EtimsQueueItem | null = null;
+      const etimsLines: Array<{ sku: VendorSku; qty: number; unitPrice: number; taxTyCd: KraTaxTypeCode }> = [];
+      const cnSales: VendorSale[] = [];
+
+      if (cfg.mode !== 'disabled' && isValidKraPin(cfg.tin)) {
+        nextInvcNo = Math.max(0, Number(cfg.last_invc_no || 0)) + 1;
+        cfg.last_invc_no = nextInvcNo;
+        doc.etims_config = cfg;
+        cnMeta = {
+          receipt_id: cnReceiptId,
+          receipt_no: cnReceiptNo,
+          mode: cfg.mode,
+          status: cfg.mode === 'vscu' ? 'vscu_queued' : 'pending_oscu',
+          queued_offline: true,
+          tin: cfg.tin,
+          bhf_id: cfg.bhf_id,
+          invc_no: nextInvcNo,
+          org_invc_no: orgInvcNo,
+          rcpt_ty_cd: 'R',
+        };
+      }
+
+      for (const orig of origLines) {
+        const sku = doc.skus.find((k) => k.id === orig.sku_id);
+        if (sku) {
+          sku.units_remaining = Math.round((sku.units_remaining + Math.abs(orig.qty)) * 1000) / 1000;
+          sku.updated = stamp;
+        }
+        const absQty = Math.abs(orig.qty);
+        const absPrice = Math.abs(orig.unit_price);
+        const absTotal = Math.abs(orig.total);
+        const absCogs = Math.abs(orig.qty * orig.cost_price);
+        const taxTyCd =
+          orig.tax_ty_cd ||
+          effectiveTaxTypeForSku(sku, cfg.tax_regime, cfg.default_tax_ty_cd);
+        const taxCalc = calculateEtimsLineTax({
+          qty: absQty,
+          unitPrice: absPrice,
+          taxTyCd,
+          taxInclusive: cfg.prices_tax_inclusive,
+        });
+        etimsLines.push({
+          sku: sku || ({
+            id: orig.sku_id,
+            sku_code: orig.sku_id,
+            name: orig.sku_name,
+            category: 'General',
+            unit: 'unit(s)',
+            cost_price: orig.cost_price,
+            sell_price: absPrice,
+            units_remaining: 0,
+            reorder_level: 0,
+            published: true,
+            updated: stamp,
+          } as VendorSku),
+          qty: absQty,
+          unitPrice: absPrice,
+          taxTyCd,
+        });
+
+        cnSales.push({
+          id: crypto.randomBytes(5).toString('hex'),
+          receipt_id: cnReceiptId,
+          receipt_no: cnReceiptNo,
+          sku_id: orig.sku_id,
+          sku_name: orig.sku_name,
+          qty: absQty,
+          unit_price: absPrice,
+          cost_price: orig.cost_price,
+          total: absTotal,
+          profit: roundHalfUp2(absTotal - absCogs),
+          channel: orig.channel || 'manual',
+          date: today,
+          note: `Credit Note (${reason}) · Ref ${orig.receipt_no || origReceiptId}`,
+          payment_method: sanitizeSalePaymentMethod(payload.refund_payment_method, orig.payment_method || 'cash'),
+          customer_name: orig.customer_name,
+          customer_kra_pin: orig.customer_kra_pin,
+          paid: true,
+          cashier_name: orig.cashier_name,
+          tax_ty_cd: taxTyCd,
+          taxable_amount: taxCalc.taxblAmt,
+          tax_amount: taxCalc.taxAmt,
+          rcpt_ty_cd: 'R',
+          credit_note_of_sale_id: orig.id,
+          credit_note_of_receipt_id: origReceiptId,
+          ...(cnMeta ? { etims: { ...cnMeta } } : {}),
+        });
+      }
+
+      if (nextInvcNo && cfg.mode !== 'disabled' && isValidKraPin(cfg.tin)) {
+        const { payload: kraPayload, totals: kraTotals } = buildSaveTrnsSalesOsdcPayload({
+          tin: cfg.tin,
+          bhfId: cfg.bhf_id,
+          invcNo: nextInvcNo,
+          orgInvcNo,
+          rcptTyCd: 'R',
+          paymentMethod: cnSales[0]?.payment_method || 'cash',
+          salesDateIso: today,
+          customerName: targetSale.customer_name,
+          customerKraPin: targetSale.customer_kra_pin,
+          cashierName: targetSale.cashier_name,
+          taxInclusive: cfg.prices_tax_inclusive,
+          lines: etimsLines,
+        });
+        pendingQueueItem = {
+          id: `eq_${crypto.randomBytes(5).toString('hex')}`,
+          receipt_id: cnReceiptId,
+          receipt_no: cnReceiptNo,
+          invc_no: nextInvcNo,
+          org_invc_no: orgInvcNo,
+          rcpt_ty_cd: 'R',
+          mode: cfg.mode,
+          date: today,
+          total_amt: kraTotals.totAmt,
+          tax_amt: kraTotals.totTaxAmt,
+          payload: kraPayload,
+          status: 'pending',
+          attempts: 0,
+          created: stamp,
+          updated: stamp,
+        };
+        doc.etims_queue = [pendingQueueItem, ...(doc.etims_queue || [])].slice(0, 400);
+      }
+
+      doc.sales = [...cnSales, ...doc.sales];
+      return {
+        changed: true,
+        result: {
+          skus: doc.skus,
+          sales: doc.sales,
+          etims_config: cfg,
+          etims_queue: doc.etims_queue || [],
+          credit_note_receipt_id: cnReceiptId,
+          credit_note_receipt_no: cnReceiptNo,
+          pendingQueueItem,
+          cmcEnc: doc.etims_cmc_enc || null,
+        },
+      };
+    });
+
+    if (commit.pendingQueueItem && commit.pendingQueueItem.mode === 'oscu') {
+      const cfg = commit.etims_config;
+      const cmcKey = decryptEtimsCmcKey(commit.cmcEnc, process.env.ETIMS_KEK_SECRET);
+      const txResult = await transmitOscuSalesReceipt({
+        baseUrlOverride: process.env.KRA_ETIMS_OSCU_BASE_URL,
+        env: cfg.env,
+        tin: cfg.tin,
+        bhfId: cfg.bhf_id,
+        cmcKey,
+        receiptId: commit.credit_note_receipt_id,
+        receiptNo: commit.credit_note_receipt_no,
+        invcNo: commit.pendingQueueItem.invc_no,
+        orgInvcNo: commit.pendingQueueItem.org_invc_no,
+        rcptTyCd: 'R',
+        payload: commit.pendingQueueItem.payload,
+        nowIso: nowUtcIso(),
+      });
+      const updated = await this.mutateVendorState(user.uid, (doc) => {
+        const nowStamp = nowUtcIso();
+        for (const s of doc.sales) {
+          if (s.receipt_id === commit.credit_note_receipt_id) {
+            s.etims = txResult.metadata;
+          }
+        }
+        doc.etims_queue = (doc.etims_queue || []).map((q) =>
+          q.id === commit.pendingQueueItem!.id
+            ? {
+                ...q,
+                status: txResult.fiscalized ? ('synced' as const) : ('pending' as const),
+                attempts: q.attempts + 1,
+                last_error: txResult.errorMessage,
+                updated: nowStamp,
+              }
+            : q
+        );
+        if (txResult.fiscalized && doc.etims_config) {
+          doc.etims_config.last_synced_at = nowStamp;
+        }
+        return {
+          changed: true,
+          result: {
+            sales: doc.sales,
+            etims_config: sanitizePublicEtimsConfig(
+              doc.etims_config,
+              Boolean(doc.etims_cmc_enc),
+              doc.etims_cmc_masked || undefined
+            ),
+            etims_queue: doc.etims_queue || [],
+          },
+        };
+      });
+      commit.sales = updated.sales;
+      commit.etims_config = updated.etims_config;
+      commit.etims_queue = updated.etims_queue;
+    }
+
+    await this.rebuildPublicVendorListings(user, commit.skus);
+    return {
+      skus: commit.skus,
+      sales: commit.sales,
+      etims_config: commit.etims_config,
+      etims_queue: commit.etims_queue,
+      credit_note_receipt_id: commit.credit_note_receipt_id,
+    };
+  }
+
+  async syncEtimsQueue(user: StoredUserRecord, payload: Record<string, unknown> = {}) {
+    // 1) Process any local VSCU daemon signatures sent by POS client
+    const vscuAcks = Array.isArray(payload.vscu_acks) ? payload.vscu_acks : [];
+    if (vscuAcks.length > 0) {
+      await this.mutateVendorState(user.uid, (doc) => {
+        const cfg = sanitizePublicEtimsConfig(
+          doc.etims_config,
+          Boolean(doc.etims_cmc_enc),
+          doc.etims_cmc_masked || undefined
+        );
+        const nowStamp = nowUtcIso();
+        let changed = false;
+        for (const rawAck of vscuAcks) {
+          if (!rawAck || typeof rawAck !== 'object') continue;
+          const a = rawAck as Record<string, unknown>;
+          const qId = String(a.queue_id || '').trim();
+          const rcptId = String(a.receipt_id || '').trim();
+          const qItem = (doc.etims_queue || []).find(
+            (q) => (qId && q.id === qId) || (rcptId && q.receipt_id === rcptId)
+          );
+          if (!qItem) continue;
+          changed = true;
+          if (typeof a.last_error === 'string' && a.last_error.trim() && !a.rcpt_sign) {
+            qItem.status = 'failed';
+            qItem.attempts += 1;
+            qItem.last_error = a.last_error.trim().slice(0, 200);
+            qItem.updated = nowStamp;
+            for (const s of doc.sales) {
+              if ((s.receipt_id || s.id) === qItem.receipt_id && s.etims) {
+                s.etims.status = 'failed';
+                s.etims.error_message = qItem.last_error;
+              }
+            }
+          } else {
+            const rcptSign = String(a.rcpt_sign || '').trim();
+            const curRcptNo = a.cur_rcpt_no !== undefined ? Number(a.cur_rcpt_no) : undefined;
+            const sdcId = String(a.sdc_id || '').trim();
+            const cuInvcNo =
+              sdcId && curRcptNo !== undefined
+                ? `${sdcId}/${curRcptNo}`
+                : curRcptNo !== undefined
+                  ? String(curRcptNo)
+                  : String(qItem.invc_no);
+            const qrUrl = rcptSign
+              ? buildKraQrVerificationUrl(cfg.tin, cfg.bhf_id, rcptSign, cfg.env)
+              : undefined;
+            qItem.status = 'synced';
+            qItem.attempts += 1;
+            qItem.last_error = undefined;
+            qItem.updated = nowStamp;
+            for (const s of doc.sales) {
+              if ((s.receipt_id || s.id) === qItem.receipt_id) {
+                s.etims = {
+                  receipt_id: qItem.receipt_id,
+                  receipt_no: qItem.receipt_no,
+                  mode: 'vscu',
+                  status: qItem.rcpt_ty_cd === 'R' ? 'credit_note' : 'vscu_signed',
+                  queued_offline: false,
+                  tin: cfg.tin,
+                  bhf_id: cfg.bhf_id,
+                  invc_no: qItem.invc_no,
+                  ...(qItem.org_invc_no ? { org_invc_no: qItem.org_invc_no } : {}),
+                  rcpt_ty_cd: qItem.rcpt_ty_cd,
+                  ...(curRcptNo !== undefined ? { cur_rcpt_no: curRcptNo } : {}),
+                  ...(a.tot_rcpt_no !== undefined ? { tot_rcpt_no: Number(a.tot_rcpt_no) } : {}),
+                  cu_invc_no: cuInvcNo,
+                  ...(sdcId ? { sdc_id: sdcId } : {}),
+                  ...(a.intrl_data ? { intrl_data: String(a.intrl_data) } : {}),
+                  ...(rcptSign ? { rcpt_sign: rcptSign } : {}),
+                  ...(a.sdc_date_time ? { sdc_date_time: String(a.sdc_date_time) } : {}),
+                  ...(qrUrl ? { qr_url: qrUrl } : {}),
+                  fiscalized_at: nowStamp,
+                };
+              }
+            }
+            if (doc.etims_config) doc.etims_config.last_synced_at = nowStamp;
+          }
+        }
+        return { changed, result: null };
+      });
+    }
+
+    // 2) Retry pending OSCU items
+    const snapshot = await this.loadVendorState(user.uid);
+    const cfg = sanitizePublicEtimsConfig(
+      snapshot.etims_config,
+      Boolean(snapshot.etims_cmc_enc),
+      snapshot.etims_cmc_masked || undefined
+    );
+    const pendingOscu = (snapshot.etims_queue || []).filter(
+      (q) => q.mode === 'oscu' && (q.status === 'pending' || q.status === 'failed')
+    );
+
+    let synced = vscuAcks.length;
+    let failed = 0;
+    if (pendingOscu.length > 0 && cfg.mode === 'oscu' && isValidKraPin(cfg.tin)) {
+      const cmcKey = decryptEtimsCmcKey(snapshot.etims_cmc_enc, process.env.ETIMS_KEK_SECRET);
+      const results: Array<{ q: EtimsQueueItem; fiscalized: boolean; metadata: EtimsReceiptMetadata; err?: string }> = [];
+      for (const q of pendingOscu.slice(0, 25)) {
+        const tx = await transmitOscuSalesReceipt({
+          baseUrlOverride: process.env.KRA_ETIMS_OSCU_BASE_URL,
+          env: cfg.env,
+          tin: cfg.tin,
+          bhfId: cfg.bhf_id,
+          cmcKey,
+          receiptId: q.receipt_id,
+          receiptNo: q.receipt_no,
+          invcNo: q.invc_no,
+          orgInvcNo: q.org_invc_no,
+          rcptTyCd: q.rcpt_ty_cd,
+          payload: q.payload,
+          nowIso: nowUtcIso(),
+        });
+        if (tx.fiscalized) synced += 1;
+        else failed += 1;
+        results.push({ q, fiscalized: tx.fiscalized, metadata: tx.metadata, err: tx.errorMessage });
+      }
+      await this.mutateVendorState(user.uid, (doc) => {
+        const nowStamp = nowUtcIso();
+        for (const r of results) {
+          for (const s of doc.sales) {
+            if ((s.receipt_id || s.id) === r.q.receipt_id) {
+              s.etims = r.metadata;
+            }
+          }
+          doc.etims_queue = (doc.etims_queue || []).map((q) =>
+            q.id === r.q.id
+              ? {
+                  ...q,
+                  status: r.fiscalized ? ('synced' as const) : ('pending' as const),
+                  attempts: q.attempts + 1,
+                  last_error: r.err,
+                  updated: nowStamp,
+                }
+              : q
+          );
+        }
+        if (results.some((r) => r.fiscalized) && doc.etims_config) {
+          doc.etims_config.last_synced_at = nowStamp;
+        }
+        return { changed: true, result: null };
+      });
+    }
+
+    const latest = await this.loadVendorState(user.uid);
+    return {
+      synced,
+      failed,
+      sales: latest.sales,
+      etims_config: sanitizePublicEtimsConfig(
+        latest.etims_config,
+        Boolean(latest.etims_cmc_enc),
+        latest.etims_cmc_masked || undefined
+      ),
+      etims_queue: latest.etims_queue || [],
     };
   }
 

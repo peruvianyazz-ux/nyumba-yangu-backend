@@ -1,0 +1,376 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { BUSINESS_VERTICALS } from './businessVerticals.ts';
+import {
+  ETIMS_TAX_TYPE_LABELS,
+  ETIMS_VERTICAL_DEFAULTS,
+  buildKraQrVerificationUrl,
+  buildSaveItemPayload,
+  buildSaveTrnsSalesOsdcPayload,
+  calculateEtimsLineTax,
+  calculateEtimsReceiptTotals,
+  effectiveTaxTypeForSku,
+  isValidKraPin,
+  mapPaymentMethodToKraCode,
+  roundHalfUp2,
+} from './etims.ts';
+import {
+  decryptEtimsCmcKey,
+  encryptEtimsCmcKey,
+  maskEtimsCmcKey,
+  sanitizePublicEtimsConfig,
+  sanitizeSalePaymentMethod,
+} from './etimsCrypto.ts';
+import { summarizeBusiness, summarizeShiftPayments } from './summaryCore.ts';
+import type {
+  VendorRestockPurchase,
+  VendorSale,
+  VendorSku,
+} from './types.ts';
+
+test('roundHalfUp2 and calculateEtimsLineTax maintain 2-decimal precision and KRA taxblAmt + taxAmt === totAmt invariant', () => {
+  assert.equal(roundHalfUp2(10.005), 10.01);
+  assert.equal(roundHalfUp2(99.994), 99.99);
+  assert.equal(roundHalfUp2(-12.345), -12.35);
+
+  // VAT 16% inclusive (Band B)
+  const incB = calculateEtimsLineTax({ qty: 3, unitPrice: 116, taxTyCd: 'B', taxInclusive: true });
+  assert.equal(incB.totAmt, 348);
+  assert.equal(incB.taxblAmt, 300);
+  assert.equal(incB.taxAmt, 48);
+  assert.equal(roundHalfUp2(incB.taxblAmt + incB.taxAmt), incB.totAmt);
+
+  // Odd shilling inclusive price where rounding precision matters
+  const oddB = calculateEtimsLineTax({ qty: 1, unitPrice: 199, taxTyCd: 'B', taxInclusive: true });
+  assert.equal(oddB.totAmt, 199);
+  assert.equal(roundHalfUp2(oddB.taxblAmt + oddB.taxAmt), oddB.totAmt);
+
+  // Tax-exclusive 16%
+  const excB = calculateEtimsLineTax({ qty: 2, unitPrice: 500, taxTyCd: 'B', taxInclusive: false });
+  assert.equal(excB.taxblAmt, 1000);
+  assert.equal(excB.taxAmt, 160);
+  assert.equal(excB.totAmt, 1160);
+
+  // Band E Special 8%
+  const incE = calculateEtimsLineTax({ qty: 1, unitPrice: 108, taxTyCd: 'E', taxInclusive: true });
+  assert.equal(incE.taxblAmt, 100);
+  assert.equal(incE.taxAmt, 8);
+  assert.equal(incE.totAmt, 108);
+
+  // Bands A (Exempt), C (Zero-Rated), D (Non-VAT) yield 0 tax
+  for (const band of ['A', 'C', 'D'] as const) {
+    const line = calculateEtimsLineTax({ qty: 2, unitPrice: 250, taxTyCd: band, taxInclusive: true });
+    assert.equal(line.taxAmt, 0);
+    assert.equal(line.taxblAmt, 500);
+    assert.equal(line.totAmt, 500);
+  }
+
+  const receiptTotals = calculateEtimsReceiptTotals([incB, incE]);
+  assert.equal(receiptTotals.taxblAmtB, 300);
+  assert.equal(receiptTotals.taxAmtB, 48);
+  assert.equal(receiptTotals.taxblAmtE, 100);
+  assert.equal(receiptTotals.taxAmtE, 8);
+  assert.equal(receiptTotals.totTaxblAmt, 400);
+  assert.equal(receiptTotals.totTaxAmt, 56);
+  assert.equal(receiptTotals.totAmt, 456);
+});
+
+test('All 16 business verticals expose KRA eTIMS UNSPSC defaults and respect tax regimes', () => {
+  assert.equal(Object.keys(ETIMS_VERTICAL_DEFAULTS).length, 16);
+  for (const vertical of BUSINESS_VERTICALS) {
+    const def = ETIMS_VERTICAL_DEFAULTS[vertical.id];
+    assert.ok(def, `Missing eTIMS defaults for ${vertical.id}`);
+    assert.match(def.itemClsCd, /^\d{8}$/);
+    assert.ok(['A', 'B', 'C', 'D', 'E'].includes(def.defaultTaxTyCd));
+    assert.ok(ETIMS_TAX_TYPE_LABELS[def.defaultTaxTyCd]);
+  }
+
+  // Tax regime overrides SKU band to D for turnover_tax and non_vat
+  assert.equal(effectiveTaxTypeForSku({ tax_ty_cd: 'B', category: 'Shopping' }, 'vat_registered'), 'B');
+  assert.equal(effectiveTaxTypeForSku({ tax_ty_cd: 'B', category: 'Shopping' }, 'turnover_tax'), 'D');
+  assert.equal(effectiveTaxTypeForSku({ tax_ty_cd: 'E', category: 'Utilities & Tools' }, 'non_vat'), 'D');
+  assert.equal(effectiveTaxTypeForSku({ category: 'Groceries' }, 'vat_registered'), 'C');
+});
+
+test('KRA PIN validation, QR URL builder, and OSCU saveTrnsSalesOsdc / saveItem payload construction', () => {
+  assert.equal(isValidKraPin('P051234567A'), true);
+  assert.equal(isValidKraPin('A009876543Z'), true);
+  assert.equal(isValidKraPin('12345'), false);
+
+  const qrProd = buildKraQrVerificationUrl('P051234567A', '00', 'ABCD1234SIG', 'production');
+  assert.ok(qrProd.startsWith('https://etims.kra.go.ke/common/link/etims/receipt/indexEtimsReceiptData?Data='));
+  assert.ok(qrProd.includes('P051234567A00ABCD1234SIG'));
+
+  const qrSbx = buildKraQrVerificationUrl('P051234567A', '1', 'XYZ99', 'sandbox');
+  assert.ok(qrSbx.startsWith('https://etims-sbx.kra.go.ke/'));
+  assert.ok(qrSbx.includes('P051234567A01XYZ99'));
+
+  assert.equal(mapPaymentMethodToKraCode('cash'), '01');
+  assert.equal(mapPaymentMethodToKraCode('credit'), '02');
+  assert.equal(mapPaymentMethodToKraCode('card'), '04');
+  assert.equal(mapPaymentMethodToKraCode('wallet_qr'), '04');
+  assert.equal(mapPaymentMethodToKraCode('bank_transfer'), '04');
+  assert.equal(mapPaymentMethodToKraCode('mpesa'), '05');
+  assert.equal(mapPaymentMethodToKraCode('split'), '06');
+
+  const sku: VendorSku = {
+    id: 'sku_unga',
+    sku_code: 'UNGA-2KG',
+    name: 'Pembe Maize Meal 2kg',
+    barcode: '6161100012345',
+    category: 'Shopping',
+    unit: '2kg',
+    cost_price: 145,
+    sell_price: 232,
+    units_remaining: 25,
+    reorder_level: 5,
+    published: true,
+    updated: '2026-12-03T08:00:00Z',
+    tax_ty_cd: 'B',
+  };
+
+  const saleBuilt = buildSaveTrnsSalesOsdcPayload({
+    tin: 'P051234567A',
+    bhfId: '00',
+    invcNo: 42,
+    rcptTyCd: 'S',
+    paymentMethod: 'card',
+    salesDateIso: '2026-12-03',
+    customerName: 'Wanjiku Corp',
+    customerKraPin: 'P059998887K',
+    taxInclusive: true,
+    lines: [{ sku, qty: 2, unitPrice: 232, taxTyCd: 'B' }],
+  });
+
+  assert.equal(saleBuilt.payload.rcptTyCd, 'S');
+  assert.equal(saleBuilt.payload.orgInvcNo, 0);
+  assert.equal(saleBuilt.payload.pmtTyCd, '04');
+  assert.equal(saleBuilt.payload.invcNo, 42);
+  assert.equal(saleBuilt.totals.totAmt, 464);
+  assert.equal(saleBuilt.totals.taxblAmtB, 400);
+  assert.equal(saleBuilt.totals.taxAmtB, 64);
+
+  const cnBuilt = buildSaveTrnsSalesOsdcPayload({
+    tin: 'P051234567A',
+    bhfId: '00',
+    invcNo: 43,
+    orgInvcNo: 42,
+    rcptTyCd: 'R',
+    paymentMethod: 'mpesa',
+    salesDateIso: '2026-12-03',
+    taxInclusive: true,
+    lines: [{ sku, qty: 2, unitPrice: 232, taxTyCd: 'B' }],
+  });
+  assert.equal(cnBuilt.payload.rcptTyCd, 'R');
+  assert.equal(cnBuilt.payload.orgInvcNo, 42);
+  assert.equal(cnBuilt.payload.pmtTyCd, '05');
+
+  const itemPayload = buildSaveItemPayload({
+    tin: 'P051234567A',
+    bhfId: '00',
+    sku,
+    taxTyCd: 'B',
+  });
+  assert.equal(itemPayload.taxTyCd, 'B');
+  assert.equal(itemPayload.orgnNatCd, 'KE');
+  assert.equal(itemPayload.bcd, '6161100012345');
+});
+
+test('XChaCha20-Poly1305 eTIMS cmcKey encryption round-trips and sanitizePublicEtimsConfig never exposes plaintext key', () => {
+  const secret = 'test_kek_secret_2026';
+  const rawCmc = 'KRA-OSCU-CMC-KEY-9988776655';
+  const encrypted = encryptEtimsCmcKey(rawCmc, secret);
+  assert.ok(encrypted.startsWith('etims_v1:'));
+  assert.equal(encrypted.includes(rawCmc), false);
+  assert.equal(decryptEtimsCmcKey(encrypted, secret), rawCmc);
+  assert.equal(decryptEtimsCmcKey(encrypted, 'wrong_secret'), null);
+
+  const masked = maskEtimsCmcKey(rawCmc);
+  assert.ok(masked && masked.endsWith('6655') && !masked.includes('KRA-OSCU'));
+
+  const publicCfg = sanitizePublicEtimsConfig({ mode: 'oscu', tin: 'p051234567a' }, true, masked);
+  assert.equal(publicCfg.has_cmc_key, true);
+  assert.equal(publicCfg.cmc_key_masked, masked);
+  assert.equal(publicCfg.tin, 'P051234567A');
+  assert.equal(sanitizeSalePaymentMethod('wallet_qr'), 'wallet_qr');
+  assert.equal(sanitizeSalePaymentMethod('unknown_tender', 'cash'), 'cash');
+});
+
+test('summarizeBusiness and summarizeShiftPayments calculate VAT payable, TOT, levies, credit notes, and 7 payment channels accurately', () => {
+  const skus: VendorSku[] = [
+    {
+      id: 's1',
+      sku_code: 'VAT16',
+      name: 'Cooking Oil 2L',
+      category: 'Shopping',
+      unit: '2L',
+      cost_price: 400,
+      sell_price: 580,
+      units_remaining: 10,
+      reorder_level: 2,
+      published: true,
+      updated: '2026-12-03',
+      tax_ty_cd: 'B',
+    },
+    {
+      id: 's2',
+      sku_code: 'EXEMPT',
+      name: 'School Exercise Book',
+      category: 'School',
+      unit: 'pc',
+      cost_price: 50,
+      sell_price: 100,
+      units_remaining: 20,
+      reorder_level: 5,
+      published: true,
+      updated: '2026-12-03',
+      tax_ty_cd: 'A',
+    },
+  ];
+
+  const restocks: VendorRestockPurchase[] = [
+    {
+      id: 'r1',
+      sku_id: 's1',
+      item_name: 'Cooking Oil 2L',
+      supplier: 'Bidco Depot',
+      category: 'Shopping',
+      qty: 10,
+      unit_cost: 464,
+      total_cost: 4640, // 4000 base + 640 input VAT
+      date: '2026-12-01',
+      vat_eligible: true,
+      tax_ty_cd: 'B',
+    },
+  ];
+
+  const sales: VendorSale[] = [
+    {
+      id: 'sale1',
+      receipt_id: 'rcpt_1',
+      sku_id: 's1',
+      sku_name: 'Cooking Oil 2L',
+      qty: 10,
+      unit_price: 580,
+      cost_price: 400,
+      total: 5800, // 5000 base + 800 output VAT
+      profit: 1800,
+      channel: 'manual',
+      date: '2026-12-03',
+      payment_method: 'card',
+      card_amount: 5800,
+      tax_ty_cd: 'B',
+      taxable_amount: 5000,
+      tax_amount: 800,
+      rcpt_ty_cd: 'S',
+      etims: {
+        mode: 'oscu',
+        status: 'fiscalized',
+        tin: 'P051234567A',
+        bhf_id: '00',
+        invc_no: 1,
+        rcpt_ty_cd: 'S',
+      },
+    },
+    {
+      id: 'sale2',
+      receipt_id: 'rcpt_2',
+      sku_id: 's2',
+      sku_name: 'School Exercise Book',
+      qty: 5,
+      unit_price: 100,
+      cost_price: 50,
+      total: 500,
+      profit: 250,
+      channel: 'manual',
+      date: '2026-12-03',
+      payment_method: 'wallet_qr',
+      wallet_amount: 500,
+      tax_ty_cd: 'A',
+      taxable_amount: 500,
+      tax_amount: 0,
+      rcpt_ty_cd: 'S',
+    },
+    {
+      id: 'sale3',
+      receipt_id: 'rcpt_3',
+      sku_id: 's1',
+      sku_name: 'Cooking Oil 2L',
+      qty: 2,
+      unit_price: 580,
+      cost_price: 400,
+      total: 1160,
+      profit: 360,
+      channel: 'manual',
+      date: '2026-12-03',
+      payment_method: 'bank_transfer',
+      bank_amount: 1160,
+      tax_ty_cd: 'B',
+      taxable_amount: 1000,
+      tax_amount: 160,
+      rcpt_ty_cd: 'S',
+    },
+    {
+      id: 'cn1',
+      receipt_id: 'rcpt_cn_1',
+      sku_id: 's1',
+      sku_name: 'Cooking Oil 2L',
+      qty: 2,
+      unit_price: 580,
+      cost_price: 400,
+      total: 1160,
+      profit: 360,
+      channel: 'manual',
+      date: '2026-12-03',
+      payment_method: 'bank_transfer',
+      tax_ty_cd: 'B',
+      taxable_amount: 1000,
+      tax_amount: 160,
+      rcpt_ty_cd: 'R',
+      etims: {
+        mode: 'vscu',
+        status: 'vscu_queued',
+        tin: 'P051234567A',
+        bhf_id: '00',
+        invc_no: 2,
+        org_invc_no: 1,
+        rcpt_ty_cd: 'R',
+      },
+    },
+  ];
+
+  // Shift summary across channels + credit note deduction
+  const shift = summarizeShiftPayments(sales);
+  assert.equal(shift.cardTotal, 5800);
+  assert.equal(shift.walletQrTotal, 500);
+  assert.equal(shift.bankTransferTotal, 0); // 1160 sale3 - 1160 cn1
+  assert.equal(shift.kraBankCard04, 6300); // 5800 + 500 + 1160 - 1160
+  assert.equal(shift.creditNotesTotal, 1160);
+  assert.equal(shift.totalRevenue, 6300);
+
+  // VAT-registered summary
+  const vatSummary = summarizeBusiness(skus, restocks, sales, new Date(2026, 11, 3), {
+    taxRegime: 'vat_registered',
+    etimsConfig: { mode: 'oscu', tax_regime: 'vat_registered', catering_or_levy_pct: 2 },
+  });
+  assert.equal(vatSummary.revenue_total, 6300);
+  assert.equal(vatSummary.tax.output_vat_total, 800); // 800 + 0 + 160 - 160
+  assert.equal(vatSummary.tax.input_vat_total, 640);
+  assert.equal(vatSummary.tax.net_vat_payable, 160); // 800 - 640
+  assert.equal(vatSummary.tax.revenue_net_ex_vat, 5500); // 5000 + 500
+  assert.equal(vatSummary.tax.other_levies_total, 110); // 2% of 5500
+  assert.equal(vatSummary.tax.total_tax_obligation, 270); // 160 + 110
+  assert.equal(vatSummary.tax.credit_notes_total, 1160);
+  assert.equal(vatSummary.tax.fiscalized_count, 1);
+  assert.equal(vatSummary.tax.queued_fiscal_count, 1);
+  assert.equal(vatSummary.tax.unfiscalized_count, 2);
+
+  // Turnover Tax (1.5% TOT) regime
+  const totSummary = summarizeBusiness(skus, restocks, sales, new Date(2026, 11, 3), {
+    taxRegime: 'turnover_tax',
+    etimsConfig: { mode: 'disabled', tax_regime: 'turnover_tax', catering_or_levy_pct: 0 },
+  });
+  assert.equal(totSummary.tax.output_vat_total, 0);
+  assert.equal(totSummary.tax.net_vat_payable, 0);
+  assert.equal(totSummary.tax.turnover_tax_payable, roundHalfUp2(6300 * 0.015));
+});

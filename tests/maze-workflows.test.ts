@@ -825,7 +825,7 @@ test('Worker concurrent sign-in succeeds for admin and dev1 without cross-reques
   // First request fails mid-DDL without poisoning module-level shared promises for subsequent requests
   const failedInitResp = await workerApp.fetch(new Request('https://example.workers.dev/api/policies'), env);
   assert.equal(failedInitResp.status, 500);
-  assert.equal(kv.get('schema:extended_v3'), undefined);
+  assert.equal(kv.get('schema:extended_v4'), undefined);
 
   // Burst concurrent sign-ins for admin and dev1 must all resolve independently
   const [adminRes, dev1Res, policiesRes] = await Promise.all([
@@ -861,7 +861,7 @@ test('Worker concurrent sign-in succeeds for admin and dev1 without cross-reques
   assert.ok(dev1Json.token);
 
   assert.equal(policiesRes.status, 200);
-  assert.equal(kv.get('schema:extended_v3')?.v, '1');
+  assert.equal(kv.get('schema:extended_v4')?.v, '1');
 
   // Guard against re-introducing cross-request promise caches in Worker code
   const workerSource = fs.readFileSync(path.join(process.cwd(), 'worker/index.ts'), 'utf8');
@@ -1077,3 +1077,187 @@ test('Auth and onboarding copy uses Email/Google verification only and trims unn
   assert.equal(gridSrc.includes('instead of generic retail'), false);
   assert.equal(authSrc.includes('Welcome back, please login to your account'), true);
 });
+
+test('Business POS multi-item cart queuing, 7-channel payments, KRA eTIMS VSCU/OSCU, fiscal lock, and credit note workflow', async () => {
+  const kv = new MemoryKvClient();
+  const store = new HouseholdStore(kv);
+  const vendorUser: StoredUserRecord = makeTestUser({
+    uid: 'usr_etims_vendor',
+    username: 'nairobi_mart',
+    role: 'vendor',
+    vendor_profile: {
+      shop_name: 'Nairobi Mart Ltd',
+      county: 'Nairobi',
+      town: 'Westlands',
+      exact_location: 'Sarit Centre',
+      contact_info: '+254722111222',
+      business_type: 'Shopping',
+    },
+  });
+
+  // 1. Configure KRA eTIMS in VSCU mode + verify cmcKey stays encrypted/masked in OSCU config
+  const oscuSaved = await store.saveEtimsConfig(vendorUser, {
+    mode: 'oscu',
+    tax_regime: 'vat_registered',
+    tin: 'p051234567a',
+    bhf_id: '0',
+    dvc_srl_no: 'MZ-DEV-001',
+    env: 'sandbox',
+    cmc_key: 'SUPER-SECRET-CMC-9876',
+    prices_tax_inclusive: true,
+    catering_or_levy_pct: 0,
+    auto_fiscalize_pos: true,
+  });
+  assert.equal(oscuSaved.etims_config.mode, 'oscu');
+  assert.equal(oscuSaved.etims_config.tin, 'P051234567A');
+  assert.equal(oscuSaved.etims_config.bhf_id, '00');
+  assert.equal(oscuSaved.etims_config.has_cmc_key, true);
+  assert.ok(oscuSaved.etims_config.cmc_key_masked?.endsWith('9876'));
+  assert.equal(JSON.stringify(oscuSaved).includes('SUPER-SECRET-CMC-9876'), false);
+
+  const vscuSaved = await store.saveEtimsConfig(vendorUser, {
+    mode: 'vscu',
+    tax_regime: 'vat_registered',
+    tin: 'P051234567A',
+    bhf_id: '00',
+    vscu_endpoint_url: 'http://127.0.0.1:8088',
+    auto_fiscalize_pos: true,
+  });
+  assert.equal(vscuSaved.etims_config.mode, 'vscu');
+
+  // 2. Restock two SKUs (one VAT 16%, one Exempt 0%)
+  const restockRes = await store.recordVendorRestocks(vendorUser, [
+    {
+      item_name: 'Kabras Sugar 2kg',
+      brand: 'Kabras',
+      category: 'Shopping',
+      unit: '2kg',
+      qty: 30,
+      unit_cost: 250,
+      sell_price: 348,
+      add_to_skus: true,
+      vat_eligible: true,
+      tax_ty_cd: 'B',
+    },
+    {
+      item_name: 'Primary Exercise Book',
+      brand: 'Kartasi',
+      category: 'School',
+      unit: 'pc',
+      qty: 50,
+      unit_cost: 60,
+      sell_price: 100,
+      add_to_skus: true,
+      tax_ty_cd: 'A',
+    },
+  ]);
+  const sugarSku = restockRes.skus.find((s) => s.name.includes('Kabras Sugar'));
+  const bookSku = restockRes.skus.find((s) => s.name.includes('Exercise Book'));
+  assert.ok(sugarSku && bookSku);
+
+  // 3. Checkout 2 queued items in a single cart using Bank Card tender -> 1 combined receipt_id + sequential invcNo
+  const saleRes = await store.recordVendorSales(
+    vendorUser,
+    [
+      {
+        sku_id: sugarSku.id,
+        qty: 2,
+        unit_price: 348,
+        payment_method: 'card',
+        payment_provider: 'KCB PDQ Visa',
+        payment_reference: 'AUTH-778899',
+        customer_name: 'Achieng Enterprises',
+        customer_kra_pin: 'P059991112Z',
+      },
+      {
+        sku_id: bookSku.id,
+        qty: 3,
+        unit_price: 100,
+        payment_method: 'card',
+        payment_provider: 'KCB PDQ Visa',
+        payment_reference: 'AUTH-778899',
+        customer_name: 'Achieng Enterprises',
+        customer_kra_pin: 'P059991112Z',
+      },
+    ],
+    '2026-12-03'
+  );
+
+  const batchLines = saleRes.sales.filter((s) => s.receipt_id === saleRes.receipt_id);
+  assert.equal(batchLines.length, 2);
+  assert.equal(batchLines[0].receipt_no, batchLines[1].receipt_no);
+  assert.equal(batchLines[0].payment_method, 'card');
+  assert.equal(batchLines[0].payment_provider, 'KCB PDQ Visa');
+  assert.equal(batchLines[0].payment_reference, 'AUTH-778899');
+  assert.equal(batchLines[0].etims?.invc_no, 1);
+  assert.equal(batchLines[0].etims?.status, 'vscu_queued');
+  assert.equal(saleRes.etims_queue.length, 1);
+
+  // 4. Acknowledge local VSCU daemon signature -> marks receipt VSCU_SIGNED with QR verification link
+  const vscuAckRes = await store.syncEtimsQueue(vendorUser, {
+    vscu_acks: [
+      {
+        queue_id: saleRes.etims_queue[0].id,
+        receipt_id: saleRes.receipt_id,
+        cur_rcpt_no: 101,
+        tot_rcpt_no: 101,
+        sdc_id: 'KRACU0300001234',
+        intrl_data: 'INTRL-VSCU-001',
+        rcpt_sign: 'SIGNVSCU2026ABC',
+        sdc_date_time: '20261203120000',
+      },
+    ],
+  });
+  const signedLine = vscuAckRes.sales.find((s) => s.receipt_id === saleRes.receipt_id);
+  assert.equal(signedLine?.etims?.status, 'vscu_signed');
+  assert.equal(signedLine?.etims?.cu_invc_no, 'KRACU0300001234/101');
+  assert.ok(signedLine?.etims?.qr_url?.includes('SIGNVSCU2026ABC'));
+
+  // 5. Fiscalized receipt cannot be edited in qty/price/tender or deleted (HTTP 409)
+  await assert.rejects(
+    () =>
+      store.manageVendorSale(vendorUser, {
+        action: 'update',
+        id: signedLine!.id,
+        qty: 5,
+      }),
+    (err: unknown) => (err as { status?: number })?.status === 409
+  );
+  await assert.rejects(
+    () =>
+      store.manageVendorSale(vendorUser, {
+        action: 'delete',
+        id: signedLine!.id,
+      }),
+    (err: unknown) => (err as { status?: number })?.status === 409
+  );
+
+  // 6. Issue linked Credit Note (rcpt_ty_cd: 'R', org_invc_no: 1) -> restores stock cleanly
+  const cnRes = await store.issueEtimsCreditNote(vendorUser, {
+    receipt_id: saleRes.receipt_id,
+    reason: 'Customer returned unopened goods',
+    refund_payment_method: 'bank_transfer',
+  });
+  const cnLines = cnRes.sales.filter((s) => s.receipt_id === cnRes.credit_note_receipt_id);
+  assert.equal(cnLines.length, 2);
+  assert.equal(cnLines[0].rcpt_ty_cd, 'R');
+  assert.equal(cnLines[0].etims?.org_invc_no, 1);
+  assert.equal(cnLines[0].etims?.invc_no, 2);
+  assert.equal(cnLines[0].payment_method, 'bank_transfer');
+
+  const restoredSugar = cnRes.skus.find((s) => s.id === sugarSku.id);
+  const restoredBook = cnRes.skus.find((s) => s.id === bookSku.id);
+  assert.equal(restoredSugar?.units_remaining, 30);
+  assert.equal(restoredBook?.units_remaining, 50);
+
+  // Duplicate credit note against same receipt must fail with 409
+  await assert.rejects(
+    () =>
+      store.issueEtimsCreditNote(vendorUser, {
+        receipt_id: saleRes.receipt_id,
+        reason: 'Duplicate attempt',
+      }),
+    (err: unknown) => (err as { status?: number })?.status === 409
+  );
+});
+

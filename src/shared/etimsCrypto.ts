@@ -1,0 +1,291 @@
+import { xchacha20poly1305 } from '@noble/ciphers/chacha.js';
+import { bytesToUtf8, managedNonce, randomBytes, utf8ToBytes } from '@noble/ciphers/utils.js';
+import { sha256 } from '@noble/hashes/sha2.js';
+import {
+  buildKraQrVerificationUrl,
+  normalizeKraTaxType,
+} from './etims.ts';
+import type {
+  EtimsReceiptMetadata,
+  EtimsVendorConfig,
+  SalePaymentMethod,
+} from './types.ts';
+
+const CIPHER = managedNonce(xchacha20poly1305);
+let ephemeralProcessKek: Uint8Array | null = null;
+
+function resolveKekBytes(secret?: string): Uint8Array {
+  const clean = String(secret || '').trim();
+  if (clean.length > 0) {
+    return sha256(utf8ToBytes(`maze_etims_kek_v1:${clean}`));
+  }
+  if (!ephemeralProcessKek) {
+    ephemeralProcessKek = randomBytes(32);
+  }
+  return ephemeralProcessKek;
+}
+
+function bytesToB64(bytes: Uint8Array): string {
+  if (typeof Buffer !== 'undefined') {
+    return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
+  }
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary);
+}
+
+function b64ToBytes(b64: string): Uint8Array {
+  if (typeof Buffer !== 'undefined') {
+    const buf = Buffer.from(b64, 'base64');
+    return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+  }
+  const binary = atob(b64);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+export function encryptEtimsCmcKey(plainCmcKey: string, kekSecret?: string): string {
+  const clean = String(plainCmcKey || '').trim();
+  if (!clean) return '';
+  const kek = resolveKekBytes(kekSecret);
+  const sealed = CIPHER(kek).encrypt(utf8ToBytes(clean));
+  return `etims_v1:${bytesToB64(sealed)}`;
+}
+
+export function decryptEtimsCmcKey(storedCiphertext?: string | null, kekSecret?: string): string | null {
+  const raw = String(storedCiphertext || '').trim();
+  if (!raw || !raw.startsWith('etims_v1:')) return null;
+  try {
+    const kek = resolveKekBytes(kekSecret);
+    const bytes = b64ToBytes(raw.slice('etims_v1:'.length));
+    const plain = CIPHER(kek).decrypt(bytes);
+    return bytesToUtf8(plain);
+  } catch {
+    return null;
+  }
+}
+
+export function maskEtimsCmcKey(plainOrMasked?: string | null): string | undefined {
+  const clean = String(plainOrMasked || '').trim();
+  if (!clean) return undefined;
+  if (clean.length <= 4) return '••••';
+  return `${'•'.repeat(Math.min(12, Math.max(4, clean.length - 4)))}${clean.slice(-4)}`;
+}
+
+export function sanitizeSalePaymentMethod(raw: unknown, fallback: SalePaymentMethod = 'cash'): SalePaymentMethod {
+  switch (raw) {
+    case 'cash':
+    case 'mpesa':
+    case 'card':
+    case 'wallet_qr':
+    case 'bank_transfer':
+    case 'credit':
+    case 'split':
+      return raw;
+    default:
+      return fallback;
+  }
+}
+
+export function sanitizePublicEtimsConfig(
+  stored: Partial<EtimsVendorConfig> | null | undefined,
+  hasEncryptedCmc: boolean,
+  maskedCmc?: string
+): EtimsVendorConfig {
+  const mode =
+    stored?.mode === 'oscu' || stored?.mode === 'vscu' ? stored.mode : 'disabled';
+  const taxRegime =
+    stored?.tax_regime === 'turnover_tax' || stored?.tax_regime === 'non_vat'
+      ? stored.tax_regime
+      : 'vat_registered';
+  const env = stored?.env === 'production' ? 'production' : 'sandbox';
+  return {
+    mode,
+    tax_regime: taxRegime,
+    tin: String(stored?.tin || '').trim().toUpperCase().slice(0, 20),
+    bhf_id: String(stored?.bhf_id || '00').trim().padStart(2, '0').slice(0, 4),
+    dvc_srl_no: String(stored?.dvc_srl_no || '').trim().slice(0, 60),
+    env,
+    has_cmc_key: Boolean(hasEncryptedCmc || stored?.has_cmc_key),
+    ...(maskedCmc || stored?.cmc_key_masked
+      ? { cmc_key_masked: maskedCmc || stored?.cmc_key_masked }
+      : {}),
+    vscu_endpoint_url:
+      String(stored?.vscu_endpoint_url || 'http://127.0.0.1:8088').trim().slice(0, 160),
+    default_tax_ty_cd: normalizeKraTaxType(stored?.default_tax_ty_cd, 'B'),
+    prices_tax_inclusive: stored?.prices_tax_inclusive !== false,
+    catering_or_levy_pct: Math.max(0, Math.min(25, Number(stored?.catering_or_levy_pct || 0) || 0)),
+    auto_fiscalize_pos: stored?.auto_fiscalize_pos !== false,
+    last_invc_no: Math.max(0, Math.round(Number(stored?.last_invc_no || 0) || 0)),
+    last_synced_at: stored?.last_synced_at || null,
+  };
+}
+
+export interface OscuTransmitResult {
+  fiscalized: boolean;
+  metadata: EtimsReceiptMetadata;
+  errorMessage?: string;
+}
+
+export async function transmitOscuSalesReceipt(opts: {
+  baseUrlOverride?: string;
+  env: 'sandbox' | 'production';
+  tin: string;
+  bhfId: string;
+  cmcKey: string | null;
+  receiptId?: string;
+  receiptNo?: string;
+  invcNo: number;
+  orgInvcNo?: number;
+  rcptTyCd: 'S' | 'R';
+  payload: Record<string, unknown>;
+  nowIso: string;
+}): Promise<OscuTransmitResult> {
+  const baseMeta: EtimsReceiptMetadata = {
+    ...(opts.receiptId ? { receipt_id: opts.receiptId } : {}),
+    ...(opts.receiptNo ? { receipt_no: opts.receiptNo } : {}),
+    mode: 'oscu',
+    status: 'pending_oscu',
+    queued_offline: true,
+    tin: opts.tin,
+    bhf_id: opts.bhfId,
+    invc_no: opts.invcNo,
+    ...(opts.orgInvcNo ? { org_invc_no: opts.orgInvcNo } : {}),
+    rcpt_ty_cd: opts.rcptTyCd,
+  };
+
+  if (!opts.cmcKey) {
+    const msg = 'KRA OSCU Communication Key (cmcKey) is not configured — queued locally.';
+    return {
+      fiscalized: false,
+      metadata: {
+        ...baseMeta,
+        error_message: msg,
+      },
+      errorMessage: msg,
+    };
+  }
+
+  const defaultBase =
+    opts.env === 'production'
+      ? 'https://etims-api.kra.go.ke/etims-api'
+      : 'https://etims-api-sbx.kra.go.ke/etims-api';
+  const rawBase = String(opts.baseUrlOverride || defaultBase).trim().replace(/\/+$/, '');
+
+  // Security guard: allow only HTTPS KRA eTIMS endpoints or explicitly configured HTTPS base URLs
+  let endpointUrl = `${rawBase}/saveTrnsSalesOsdc`;
+  try {
+    const parsed = new URL(endpointUrl);
+    if (parsed.protocol !== 'https:') {
+      return {
+        fiscalized: false,
+        metadata: {
+          ...baseMeta,
+          status: 'failed',
+          error_message: 'OSCU endpoint must use HTTPS.',
+        },
+        errorMessage: 'OSCU endpoint must use HTTPS.',
+      };
+    }
+    endpointUrl = parsed.toString();
+  } catch {
+    return {
+      fiscalized: false,
+      metadata: {
+        ...baseMeta,
+        status: 'failed',
+        error_message: 'Invalid KRA OSCU endpoint URL.',
+      },
+      errorMessage: 'Invalid KRA OSCU endpoint URL.',
+    };
+  }
+
+  try {
+    const resp = await fetch(endpointUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        tin: opts.tin,
+        bhfId: opts.bhfId,
+        cmcKey: opts.cmcKey,
+      },
+      body: JSON.stringify(opts.payload),
+      signal: AbortSignal.timeout(8000),
+    });
+
+    const text = await resp.text();
+    let parsed: {
+      resultCd?: string;
+      resultMsg?: string;
+      data?: {
+        curRcptNo?: number | string;
+        totRcptNo?: number | string;
+        intrlData?: string;
+        rcptSign?: string;
+        sdcDateTime?: string;
+        sdcId?: string;
+        mrcNo?: string;
+      };
+    } = {};
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      const msg = `KRA OSCU HTTP ${resp.status} non-JSON response — queued for retry`;
+      return {
+        fiscalized: false,
+        metadata: { ...baseMeta, error_message: msg },
+        errorMessage: msg,
+      };
+    }
+
+    if (resp.ok && parsed.resultCd === '000' && parsed.data) {
+      const d = parsed.data;
+      const rcptSign = String(d.rcptSign || '').trim();
+      const sdcId = String(d.sdcId || '').trim();
+      const cuInvcNo = sdcId && d.curRcptNo ? `${sdcId}/${d.curRcptNo}` : String(d.curRcptNo || opts.invcNo);
+      const qrUrl = rcptSign
+        ? buildKraQrVerificationUrl(opts.tin, opts.bhfId, rcptSign, opts.env)
+        : undefined;
+      return {
+        fiscalized: true,
+        metadata: {
+          ...baseMeta,
+          status: opts.rcptTyCd === 'R' ? 'credit_note' : 'fiscalized',
+          queued_offline: false,
+          cur_rcpt_no: d.curRcptNo !== undefined ? Number(d.curRcptNo) : undefined,
+          tot_rcpt_no: d.totRcptNo !== undefined ? Number(d.totRcptNo) : undefined,
+          cu_invc_no: cuInvcNo,
+          ...(sdcId ? { sdc_id: sdcId } : {}),
+          ...(d.mrcNo ? { mrc_no: String(d.mrcNo) } : {}),
+          intrl_data: d.intrlData || undefined,
+          rcpt_sign: rcptSign || undefined,
+          sdc_date_time: d.sdcDateTime || undefined,
+          qr_url: qrUrl,
+          fiscalized_at: opts.nowIso,
+          error_message: undefined,
+        },
+      };
+    }
+
+    const msg = parsed.resultMsg
+      ? `KRA eTIMS (${parsed.resultCd || resp.status}): ${parsed.resultMsg}`
+      : `KRA eTIMS HTTP ${resp.status}`;
+    return {
+      fiscalized: false,
+      metadata: { ...baseMeta, status: 'failed', error_message: msg },
+      errorMessage: msg,
+    };
+  } catch (err) {
+    const msg = `KRA OSCU network unreachable (${err instanceof Error ? err.message : 'timeout'}) — queued offline`;
+    return {
+      fiscalized: false,
+      metadata: { ...baseMeta, error_message: msg },
+      errorMessage: msg,
+    };
+  }
+}

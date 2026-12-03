@@ -1,54 +1,155 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
+import QRCode from 'qrcode';
 import {
+  AlertTriangle,
   Check,
   Copy,
+  FileWarning,
   KeyRound,
   Lock,
   Plus,
   Printer,
+  QrCode,
+  RefreshCw,
   ShieldCheck,
   Trash2,
   Unlock,
   UserPlus,
   X,
 } from 'lucide-react';
+import {
+  ETIMS_PAYMENT_LABELS,
+  ETIMS_TAX_TYPE_LABELS,
+  isValidKraPin,
+} from '../shared/etims.ts';
 import { formatDisplayDate, formatMoney, formatQty } from '../shared/summaryCore.ts';
 import type {
+  BusinessTaxRegime,
+  EtimsIntegrationMode,
+  EtimsQueueItem,
+  EtimsReceiptMetadata,
+  EtimsVendorConfig,
+  KraTaxTypeCode,
   SalePaymentMethod,
-  VendorProfile,
   VendorRestockPurchase,
   VendorSale,
   VendorStaffMember,
   VendorStaffRole,
 } from '../shared/types.ts';
 
+function buildQrSvgData(value: string): { size: number; path: string } | null {
+  const clean = String(value || '').trim();
+  if (!clean) return null;
+  try {
+    const qr = QRCode.create(clean, { errorCorrectionLevel: 'M' });
+    const size = qr.modules.size;
+    const data = qr.modules.data;
+    const parts: string[] = [];
+    for (let y = 0; y < size; y += 1) {
+      for (let x = 0; x < size; x += 1) {
+        if (data[y * size + x]) {
+          parts.push(`M${x} ${y}h1v1h-1z`);
+        }
+      }
+    }
+    return { size, path: parts.join('') };
+  } catch {
+    return null;
+  }
+}
+
+export const QrSvgGraphic: React.FC<{
+  value: string;
+  label?: string;
+  sizePx?: number;
+}> = ({ value, label = 'QR Code', sizePx = 112 }) => {
+  const qr = useMemo(() => buildQrSvgData(value), [value]);
+  if (!qr) return null;
+  return (
+    <svg
+      width={sizePx}
+      height={sizePx}
+      viewBox={`-2 -2 ${qr.size + 4} ${qr.size + 4}`}
+      role="img"
+      aria-label={label}
+      className="bg-white rounded-lg border border-slate-200 p-1 shrink-0"
+    >
+      <rect x={-2} y={-2} width={qr.size + 4} height={qr.size + 4} fill="#ffffff" />
+      <path d={qr.path} fill="#0f172a" />
+    </svg>
+  );
+};
+
 export interface PosReceiptData {
+  receiptId?: string;
   receiptNo: string;
   date: string;
   shopName: string;
+  kraPin?: string;
   location: string;
   cashierName: string;
   paymentMethod: SalePaymentMethod;
+  paymentProvider?: string;
+  paymentReference?: string;
   customerName?: string;
+  customerKraPin?: string;
   cashAmount?: number;
   mpesaAmount?: number;
+  cardAmount?: number;
+  walletAmount?: number;
+  bankAmount?: number;
   tenderedCash?: number;
   total: number;
+  taxableAmount?: number;
+  taxAmount?: number;
+  rcptTyCd?: 'S' | 'R';
+  etims?: EtimsReceiptMetadata;
+  paymentQrPayload?: string;
   lines: Array<{
     name: string;
     qty: number;
     unit: string;
     unitPrice: number;
     lineTotal: number;
+    taxTyCd?: KraTaxTypeCode;
+    taxableAmount?: number;
+    taxAmount?: number;
   }>;
 }
 
 export const PosReceiptModal: React.FC<{
   receipt: PosReceiptData | null;
+  saving?: boolean;
+  etimsConfigured?: boolean;
   onClose: () => void;
   onNotify: (msg: string) => void;
-}> = ({ receipt, onClose, onNotify }) => {
+  onFiscalize?: (receiptId: string) => Promise<void>;
+  onIssueCreditNote?: (receiptId: string, reason: string) => Promise<void>;
+}> = ({
+  receipt,
+  saving = false,
+  etimsConfigured = false,
+  onClose,
+  onNotify,
+  onFiscalize,
+  onIssueCreditNote,
+}) => {
+  const [creditReason, setCreditReason] = useState('');
+  const [confirmCredit, setConfirmCredit] = useState(false);
+
   if (!receipt) return null;
+
+  const isCreditNote = receipt.rcptTyCd === 'R' || receipt.etims?.rcpt_ty_cd === 'R';
+  const isFiscalized =
+    receipt.etims?.status === 'fiscalized' || receipt.etims?.status === 'vscu_signed';
+  const canFiscalize =
+    Boolean(onFiscalize) &&
+    Boolean(receipt.receiptId) &&
+    etimsConfigured &&
+    !isFiscalized &&
+    !isCreditNote;
+  const canCreditNote =
+    Boolean(onIssueCreditNote) && Boolean(receipt.receiptId) && !isCreditNote;
 
   const changeDue =
     receipt.paymentMethod === 'cash' &&
@@ -57,22 +158,49 @@ export const PosReceiptModal: React.FC<{
       ? receipt.tenderedCash - receipt.total
       : 0;
 
+  const paymentMeta =
+    ETIMS_PAYMENT_LABELS[receipt.paymentMethod] || ETIMS_PAYMENT_LABELS.cash;
+
+  const totalTaxable =
+    typeof receipt.taxableAmount === 'number'
+      ? receipt.taxableAmount
+      : receipt.lines.reduce((acc, l) => acc + (l.taxableAmount ?? l.lineTotal), 0);
+  const totalTax =
+    typeof receipt.taxAmount === 'number'
+      ? receipt.taxAmount
+      : receipt.lines.reduce((acc, l) => acc + (l.taxAmount ?? 0), 0);
+
   const buildPlainText = () => {
     const lines = [
       receipt.shopName,
+      ...(receipt.kraPin ? [`KRA PIN: ${receipt.kraPin}`] : []),
       receipt.location,
-      `Receipt: ${receipt.receiptNo} | Date: ${receipt.date}`,
+      `${isCreditNote ? 'CREDIT NOTE' : 'Receipt'}: ${receipt.receiptNo} | Date: ${receipt.date}`,
       `Cashier: ${receipt.cashierName}`,
-      `Payment: ${receipt.paymentMethod.toUpperCase()}${
-        receipt.customerName ? ` (${receipt.customerName})` : ''
-      }`,
+      `Payment: ${paymentMeta.label} (${paymentMeta.kraLabel})${
+        receipt.paymentProvider ? ` · ${receipt.paymentProvider}` : ''
+      }${receipt.paymentReference ? ` · Ref: ${receipt.paymentReference}` : ''}`,
+      ...(receipt.customerName ? [`Customer: ${receipt.customerName}`] : []),
+      ...(receipt.customerKraPin ? [`Buyer KRA PIN: ${receipt.customerKraPin}`] : []),
       '--------------------------------',
       ...receipt.lines.map(
-        (l) => `${l.name} x${formatQty(l.qty)} ${l.unit} @ ${formatMoney(l.unitPrice)} = ${formatMoney(l.lineTotal)}`
+        (l) =>
+          `${l.name}${l.taxTyCd ? ` [${l.taxTyCd}]` : ''} x${formatQty(l.qty)} ${l.unit} @ ${formatMoney(l.unitPrice)} = ${formatMoney(l.lineTotal)}`
       ),
       '--------------------------------',
+      ...(totalTax !== 0
+        ? [
+            `Taxable Amt: ${formatMoney(totalTaxable)}`,
+            `VAT / Tax:   ${formatMoney(totalTax)}`,
+          ]
+        : []),
       `TOTAL: ${formatMoney(receipt.total)}`,
-      ...(changeDue > 0 ? [`Tendered: ${formatMoney(receipt.tenderedCash || 0)} | Change: ${formatMoney(changeDue)}`] : []),
+      ...(changeDue > 0
+        ? [`Tendered: ${formatMoney(receipt.tenderedCash || 0)} | Change: ${formatMoney(changeDue)}`]
+        : []),
+      ...(receipt.etims?.cu_invc_no ? [`KRA CU Inv: ${receipt.etims.cu_invc_no}`] : []),
+      ...(receipt.etims?.rcpt_sign ? [`KRA Sign: ${receipt.etims.rcpt_sign}`] : []),
+      ...(receipt.etims?.qr_url ? [`Verify: ${receipt.etims.qr_url}`] : []),
       'Thank you for shopping with us!',
     ];
     return lines.join('\n');
@@ -85,10 +213,27 @@ export const PosReceiptModal: React.FC<{
       aria-modal="true"
       aria-label="POS Sale Receipt"
     >
-      <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full overflow-hidden flex flex-col max-h-[90vh]">
+      <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full overflow-hidden flex flex-col max-h-[92vh]">
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
           <div>
-            <h3 className="text-base font-bold text-slate-900">Sale Receipt</h3>
+            <div className="flex items-center gap-2">
+              <h3 className="text-base font-bold text-slate-900">
+                {isCreditNote ? 'KRA Credit Note' : 'Sale Receipt'}
+              </h3>
+              {receipt.etims && receipt.etims.mode !== 'disabled' && (
+                <span
+                  className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase ${
+                    isFiscalized
+                      ? 'bg-[#ECF9F0] text-[#248F3B]'
+                      : receipt.etims.status === 'failed'
+                        ? 'bg-red-50 text-[#D92B2B]'
+                        : 'bg-amber-50 text-[#D97706]'
+                  }`}
+                >
+                  {receipt.etims.status.replace('_', ' ')}
+                </span>
+              )}
+            </div>
             <p className="text-xs text-slate-500 font-mono">{receipt.receiptNo}</p>
           </div>
           <button
@@ -103,8 +248,18 @@ export const PosReceiptModal: React.FC<{
 
         <div className="p-5 overflow-y-auto space-y-3 text-xs font-mono bg-[#F5F7FA]">
           <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-2.5">
+            {isCreditNote && (
+              <div className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-1.5 text-[11px] font-bold text-[#B45309] text-center">
+                CREDIT NOTE (rcptTyCd: R){' '}
+                {receipt.etims?.org_invc_no ? `· Orig Inv #${receipt.etims.org_invc_no}` : ''}
+              </div>
+            )}
+
             <div className="text-center border-b border-dashed border-slate-300 pb-2.5">
               <p className="text-sm font-bold text-slate-900">{receipt.shopName}</p>
+              {receipt.kraPin && (
+                <p className="text-[11px] font-semibold text-slate-700">KRA PIN: {receipt.kraPin}</p>
+              )}
               {receipt.location && <p className="text-[11px] text-slate-500">{receipt.location}</p>}
               <p className="text-[11px] text-slate-500 mt-1">
                 {formatDisplayDate(receipt.date)} · Cashier: {receipt.cashierName}
@@ -115,7 +270,14 @@ export const PosReceiptModal: React.FC<{
               {receipt.lines.map((line, i) => (
                 <div key={`${line.name}-${i}`} className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="font-semibold text-slate-900 truncate">{line.name}</p>
+                    <p className="font-semibold text-slate-900 truncate">
+                      {line.name}{' '}
+                      {line.taxTyCd && (
+                        <span className="text-[10px] font-bold text-slate-500">
+                          [{line.taxTyCd}]
+                        </span>
+                      )}
+                    </p>
                     <p className="text-[11px] text-slate-500">
                       {formatQty(line.qty)} {line.unit} × {formatMoney(line.unitPrice)}
                     </p>
@@ -128,20 +290,53 @@ export const PosReceiptModal: React.FC<{
             </div>
 
             <div className="border-t border-dashed border-slate-300 pt-2.5 space-y-1">
-              <div className="flex justify-between text-sm font-bold text-slate-900">
+              {(totalTax !== 0 || receipt.lines.some((l) => l.taxTyCd === 'B' || l.taxTyCd === 'E')) && (
+                <>
+                  <div className="flex justify-between text-[11px] text-slate-600">
+                    <span>Taxable Base (Ex-VAT)</span>
+                    <span className="tabular-nums">{formatMoney(totalTaxable)}</span>
+                  </div>
+                  <div className="flex justify-between text-[11px] text-slate-600">
+                    <span>Output VAT / Tax</span>
+                    <span className="tabular-nums">{formatMoney(totalTax)}</span>
+                  </div>
+                </>
+              )}
+              <div className="flex justify-between text-sm font-bold text-slate-900 pt-0.5">
                 <span>TOTAL</span>
                 <span className="tabular-nums">{formatMoney(receipt.total)}</span>
               </div>
               <div className="flex justify-between text-[11px] text-slate-600">
                 <span>Method</span>
-                <span className="uppercase font-semibold">{receipt.paymentMethod}</span>
+                <span className="uppercase font-semibold">
+                  {paymentMeta.label} ({paymentMeta.kraCode})
+                </span>
               </div>
+              {receipt.paymentProvider && (
+                <div className="flex justify-between text-[11px] text-slate-600">
+                  <span>Provider / Channel</span>
+                  <span>{receipt.paymentProvider}</span>
+                </div>
+              )}
+              {receipt.paymentReference && (
+                <div className="flex justify-between text-[11px] text-slate-600">
+                  <span>Payment Ref / Auth</span>
+                  <span className="font-semibold">{receipt.paymentReference}</span>
+                </div>
+              )}
               {receipt.paymentMethod === 'split' && (
                 <div className="flex justify-between text-[11px] text-slate-600">
-                  <span>Breakdown</span>
-                  <span>
-                    Cash {formatMoney(receipt.cashAmount || 0)} · M-Pesa{' '}
-                    {formatMoney(receipt.mpesaAmount || 0)}
+                  <span>Split Tender</span>
+                  <span className="text-right">
+                    {[
+                      receipt.cashAmount ? `Cash ${formatMoney(receipt.cashAmount)}` : '',
+                      receipt.mpesaAmount ? `M-Pesa ${formatMoney(receipt.mpesaAmount)}` : '',
+                      receipt.cardAmount ? `Card ${formatMoney(receipt.cardAmount)}` : '',
+                      receipt.walletAmount ? `Wallet ${formatMoney(receipt.walletAmount)}` : '',
+                      receipt.bankAmount ? `Bank ${formatMoney(receipt.bankAmount)}` : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ') || 'Mixed'}
                   </span>
                 </div>
               )}
@@ -151,6 +346,12 @@ export const PosReceiptModal: React.FC<{
                   <span>{receipt.customerName}</span>
                 </div>
               )}
+              {receipt.customerKraPin && (
+                <div className="flex justify-between text-[11px] text-slate-600">
+                  <span>Buyer KRA PIN</span>
+                  <span>{receipt.customerKraPin}</span>
+                </div>
+              )}
               {changeDue > 0 && (
                 <div className="flex justify-between text-[11px] font-bold text-[#2EAB48]">
                   <span>Change Due</span>
@@ -158,10 +359,120 @@ export const PosReceiptModal: React.FC<{
                 </div>
               )}
             </div>
+
+            {(receipt.etims || receipt.paymentQrPayload) && (
+              <div className="border-t border-dashed border-slate-300 pt-2.5 space-y-2">
+                {receipt.etims && receipt.etims.mode !== 'disabled' && (
+                  <div className="space-y-0.5 text-[10px] text-slate-600">
+                    <p className="font-bold text-slate-800">
+                      KRA eTIMS ({receipt.etims.mode.toUpperCase()})
+                    </p>
+                    {receipt.etims.cu_invc_no && (
+                      <p>CU Invoice No: {receipt.etims.cu_invc_no}</p>
+                    )}
+                    {receipt.etims.sdc_id && <p>SDC ID: {receipt.etims.sdc_id}</p>}
+                    {receipt.etims.intrl_data && (
+                      <p className="break-all">Internal Data: {receipt.etims.intrl_data}</p>
+                    )}
+                    {receipt.etims.rcpt_sign && (
+                      <p className="break-all">Signature: {receipt.etims.rcpt_sign}</p>
+                    )}
+                    {receipt.etims.error_message && (
+                      <p className="text-[#D92B2B] font-semibold">
+                        Status note: {receipt.etims.error_message}
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {(receipt.etims?.qr_url || receipt.paymentQrPayload) && (
+                  <div className="flex items-center justify-center gap-3 pt-1">
+                    {receipt.etims?.qr_url && (
+                      <div className="flex flex-col items-center gap-1">
+                        <QrSvgGraphic
+                          value={receipt.etims.qr_url}
+                          label="KRA eTIMS Verification QR Code"
+                          sizePx={108}
+                        />
+                        <span className="text-[10px] text-slate-500">Scan to Verify KRA eTIMS</span>
+                      </div>
+                    )}
+                    {receipt.paymentQrPayload && !receipt.etims?.qr_url && (
+                      <div className="flex flex-col items-center gap-1">
+                        <QrSvgGraphic
+                          value={receipt.paymentQrPayload}
+                          label="Digital Payment QR Code"
+                          sizePx={108}
+                        />
+                        <span className="text-[10px] text-slate-500">Scan to Pay QR</span>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
+
+          {confirmCredit && canCreditNote && receipt.receiptId && onIssueCreditNote && (
+            <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 space-y-2 font-sans">
+              <p className="text-xs font-bold text-amber-950">
+                Issue KRA Credit Note (Returns Stock &amp; Reverses Output VAT)
+              </p>
+              <input
+                type="text"
+                value={creditReason}
+                onChange={(e) => setCreditReason(e.target.value)}
+                placeholder="Reason (e.g. Customer return / Wrong item)"
+                className="w-full rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-xs"
+              />
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmCredit(false)}
+                  className="px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={async () => {
+                    await onIssueCreditNote(receipt.receiptId!, creditReason.trim() || 'Customer return');
+                    setConfirmCredit(false);
+                    setCreditReason('');
+                  }}
+                  className="px-3 py-1 rounded-lg bg-[#D97706] text-white text-xs font-semibold"
+                >
+                  {saving ? 'Issuing...' : 'Confirm Credit Note'}
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="px-5 py-3.5 border-t border-slate-200 flex flex-wrap items-center justify-end gap-2 bg-white">
+          {canFiscalize && receipt.receiptId && onFiscalize && (
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => void onFiscalize(receipt.receiptId!)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#BCE6C6] bg-[#ECF9F0] text-xs font-semibold text-[#248F3B] hover:bg-[#DDF5E4] min-h-[38px]"
+            >
+              <QrCode className="w-3.5 h-3.5" />
+              Fiscalize eTIMS
+            </button>
+          )}
+          {canCreditNote && !confirmCredit && (
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => setConfirmCredit(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-amber-300 bg-amber-50 text-xs font-semibold text-[#B45309] hover:bg-amber-100 min-h-[38px]"
+            >
+              <FileWarning className="w-3.5 h-3.5" />
+              Credit Note
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -609,7 +920,13 @@ export const EditSaleModal: React.FC<{
     payment_method: SalePaymentMethod;
     cash_amount?: number;
     mpesa_amount?: number;
+    card_amount?: number;
+    wallet_amount?: number;
+    bank_amount?: number;
+    payment_provider?: string;
+    payment_reference?: string;
     customer_name?: string;
+    customer_kra_pin?: string;
     paid: boolean;
   }) => Promise<void>;
 }> = ({ sale, saving, onClose, onSave }) => {
@@ -619,7 +936,10 @@ export const EditSaleModal: React.FC<{
   const [paymentMethod, setPaymentMethod] = useState<SalePaymentMethod>(
     sale?.payment_method || 'cash'
   );
+  const [paymentProvider, setPaymentProvider] = useState(sale?.payment_provider || '');
+  const [paymentReference, setPaymentReference] = useState(sale?.payment_reference || '');
   const [customerName, setCustomerName] = useState(sale?.customer_name || '');
+  const [customerKraPin, setCustomerKraPin] = useState(sale?.customer_kra_pin || '');
   const [note, setNote] = useState(sale?.note || '');
   const [paid, setPaid] = useState(sale?.paid !== false);
 
@@ -629,13 +949,22 @@ export const EditSaleModal: React.FC<{
       setUnitPrice(String(sale.unit_price));
       setDate(sale.date);
       setPaymentMethod(sale.payment_method || 'cash');
+      setPaymentProvider(sale.payment_provider || '');
+      setPaymentReference(sale.payment_reference || '');
       setCustomerName(sale.customer_name || '');
+      setCustomerKraPin(sale.customer_kra_pin || '');
       setNote(sale.note || '');
       setPaid(sale.paid !== false);
     }
   }, [sale]);
 
   if (!sale) return null;
+
+  const isFiscalLocked =
+    sale.etims?.status === 'fiscalized' ||
+    sale.etims?.status === 'vscu_signed' ||
+    sale.etims?.status === 'credit_note' ||
+    sale.rcpt_ty_cd === 'R';
 
   const total = Math.max(0, Number(qty || 0)) * Math.max(0, Number(unitPrice || 0));
 
@@ -649,6 +978,7 @@ export const EditSaleModal: React.FC<{
       <form
         onSubmit={async (e) => {
           e.preventDefault();
+          if (isFiscalLocked) return;
           await onSave({
             action: 'update',
             id: sale.id,
@@ -657,16 +987,21 @@ export const EditSaleModal: React.FC<{
             date,
             note: note.trim(),
             payment_method: paymentMethod,
+            payment_provider: paymentProvider.trim() || undefined,
+            payment_reference: paymentReference.trim() || undefined,
             customer_name: customerName.trim() || undefined,
+            customer_kra_pin: customerKraPin.trim().toUpperCase() || undefined,
             paid: paymentMethod === 'credit' ? paid : true,
           });
         }}
-        className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-5 space-y-4"
+        className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-5 space-y-4 max-h-[90vh] overflow-y-auto"
       >
         <div className="flex items-center justify-between">
           <div>
             <h3 className="text-base font-bold text-slate-900">Edit Sale Record</h3>
-            <p className="text-xs text-slate-500">{sale.sku_name} (Stock reconciles automatically)</p>
+            <p className="text-xs text-slate-500">
+              {sale.sku_name} (Stock reconciles automatically)
+            </p>
           </div>
           <button
             type="button"
@@ -678,6 +1013,19 @@ export const EditSaleModal: React.FC<{
           </button>
         </div>
 
+        {isFiscalLocked && (
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950 flex items-start gap-2">
+            <Lock className="w-4 h-4 text-[#D97706] shrink-0 mt-0.5" />
+            <div>
+              <p className="font-bold">KRA eTIMS Fiscalized Receipt Locked</p>
+              <p className="text-[11px] text-amber-800 mt-0.5">
+                Fiscalized KRA receipts cannot be altered directly. Open the Receipt and choose{' '}
+                <strong>Credit Note</strong> to reverse stock and VAT cleanly.
+              </p>
+            </div>
+          </div>
+        )}
+
         <div className="grid grid-cols-2 gap-3">
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">Qty</label>
@@ -685,9 +1033,10 @@ export const EditSaleModal: React.FC<{
               type="number"
               min="0.01"
               step="any"
+              disabled={isFiscalLocked}
               value={qty}
               onChange={(e) => setQty(e.target.value)}
-              className="w-full min-h-[40px] rounded-xl border border-slate-300 px-3 text-sm font-mono"
+              className="w-full min-h-[40px] rounded-xl border border-slate-300 px-3 text-sm font-mono disabled:bg-slate-100"
             />
           </div>
           <div>
@@ -698,47 +1047,89 @@ export const EditSaleModal: React.FC<{
               type="number"
               min="0"
               step="any"
+              disabled={isFiscalLocked}
               value={unitPrice}
               onChange={(e) => setUnitPrice(e.target.value)}
-              className="w-full min-h-[40px] rounded-xl border border-slate-300 px-3 text-sm font-mono"
+              className="w-full min-h-[40px] rounded-xl border border-slate-300 px-3 text-sm font-mono disabled:bg-slate-100"
             />
           </div>
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">Date</label>
             <input
               type="date"
+              disabled={isFiscalLocked}
               value={date}
               onChange={(e) => setDate(e.target.value)}
-              className="w-full min-h-[40px] rounded-xl border border-slate-300 px-3 text-xs font-mono"
+              className="w-full min-h-[40px] rounded-xl border border-slate-300 px-3 text-xs font-mono disabled:bg-slate-100"
             />
           </div>
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">Payment</label>
             <select
+              disabled={isFiscalLocked}
               value={paymentMethod}
               onChange={(e) => setPaymentMethod(e.target.value as SalePaymentMethod)}
-              className="w-full min-h-[40px] rounded-xl border border-slate-300 px-3 text-xs bg-white"
+              className="w-full min-h-[40px] rounded-xl border border-slate-300 px-3 text-xs bg-white disabled:bg-slate-100"
             >
               <option value="cash">Cash</option>
               <option value="mpesa">M-Pesa</option>
-              <option value="split">Split</option>
+              <option value="card">Bank Card (Visa/Mastercard)</option>
+              <option value="wallet_qr">Wallet / Scan QR</option>
+              <option value="bank_transfer">Bank Transfer / PesaLink</option>
+              <option value="split">Split / Mixed Tender</option>
               <option value="credit">Credit</option>
             </select>
           </div>
         </div>
 
+        {(paymentMethod === 'card' ||
+          paymentMethod === 'wallet_qr' ||
+          paymentMethod === 'bank_transfer' ||
+          paymentMethod === 'mpesa') && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Provider / Bank
+              </label>
+              <input
+                type="text"
+                disabled={isFiscalLocked}
+                value={paymentProvider}
+                onChange={(e) => setPaymentProvider(e.target.value)}
+                placeholder="e.g. Visa, KCB, Apple Pay"
+                className="w-full min-h-[38px] rounded-xl border border-slate-300 px-3 text-xs disabled:bg-slate-100"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Ref / Auth Code
+              </label>
+              <input
+                type="text"
+                disabled={isFiscalLocked}
+                value={paymentReference}
+                onChange={(e) => setPaymentReference(e.target.value)}
+                placeholder="e.g. RRN / M-Pesa Code"
+                className="w-full min-h-[38px] rounded-xl border border-slate-300 px-3 text-xs font-mono disabled:bg-slate-100"
+              />
+            </div>
+          </div>
+        )}
+
         {paymentMethod === 'credit' && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
             <input
               type="text"
+              disabled={isFiscalLocked}
               value={customerName}
               onChange={(e) => setCustomerName(e.target.value)}
               placeholder="Customer name"
-              className="w-full min-h-[38px] rounded-xl border border-slate-300 px-3 text-xs"
+              className="w-full min-h-[38px] rounded-xl border border-slate-300 px-3 text-xs disabled:bg-slate-100"
             />
             <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
               <input
                 type="checkbox"
+                disabled={isFiscalLocked}
                 checked={paid}
                 onChange={(e) => setPaid(e.target.checked)}
                 className="h-4 w-4 rounded border-slate-300 text-[#2EAB48]"
@@ -749,12 +1140,27 @@ export const EditSaleModal: React.FC<{
         )}
 
         <div>
+          <label className="block text-xs font-semibold text-slate-700 mb-1">
+            Buyer KRA PIN (Optional)
+          </label>
+          <input
+            type="text"
+            disabled={isFiscalLocked}
+            value={customerKraPin}
+            onChange={(e) => setCustomerKraPin(e.target.value.toUpperCase())}
+            placeholder="e.g. A001234567B"
+            className="w-full min-h-[38px] rounded-xl border border-slate-300 px-3 text-xs font-mono uppercase disabled:bg-slate-100"
+          />
+        </div>
+
+        <div>
           <label className="block text-xs font-semibold text-slate-700 mb-1">Note</label>
           <input
             type="text"
+            disabled={isFiscalLocked}
             value={note}
             onChange={(e) => setNote(e.target.value)}
-            className="w-full min-h-[38px] rounded-xl border border-slate-300 px-3 text-xs"
+            className="w-full min-h-[38px] rounded-xl border border-slate-300 px-3 text-xs disabled:bg-slate-100"
           />
         </div>
 
@@ -768,16 +1174,18 @@ export const EditSaleModal: React.FC<{
               onClick={onClose}
               className="px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700"
             >
-              Cancel
+              Close
             </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="inline-flex items-center gap-1 px-4 py-2 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-semibold"
-            >
-              <Check className="w-3.5 h-3.5" />
-              Save Changes
-            </button>
+            {!isFiscalLocked && (
+              <button
+                type="submit"
+                disabled={saving}
+                className="inline-flex items-center gap-1 px-4 py-2 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-semibold"
+              >
+                <Check className="w-3.5 h-3.5" />
+                Save Changes
+              </button>
+            )}
           </div>
         </div>
       </form>
@@ -848,7 +1256,9 @@ export const EditRestockModal: React.FC<{
         <div className="flex items-center justify-between">
           <div>
             <h3 className="text-base font-bold text-slate-900">Edit Restock Entry</h3>
-            <p className="text-xs text-slate-500">{restock.item_name} (Adjusts SKU stock automatically)</p>
+            <p className="text-xs text-slate-500">
+              {restock.item_name} (Adjusts SKU stock automatically)
+            </p>
           </div>
           <button
             type="button"
@@ -873,7 +1283,9 @@ export const EditRestockModal: React.FC<{
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">Unit Cost (KES)</label>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Unit Cost (KES)
+            </label>
             <input
               type="number"
               min="0"
@@ -893,7 +1305,9 @@ export const EditRestockModal: React.FC<{
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">Payment Status</label>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Payment Status
+            </label>
             <select
               value={payStatus}
               onChange={(e) => setPayStatus(e.target.value as 'paid' | 'credit')}
@@ -942,6 +1356,501 @@ export const EditRestockModal: React.FC<{
           </button>
         </div>
       </form>
+    </div>
+  );
+};
+
+export const EtimsSettingsModal: React.FC<{
+  open: boolean;
+  config: EtimsVendorConfig;
+  queue: EtimsQueueItem[];
+  saving: boolean;
+  onClose: () => void;
+  onSaveConfig: (payload: {
+    mode: EtimsIntegrationMode;
+    tax_regime: BusinessTaxRegime;
+    tin: string;
+    bhf_id?: string;
+    dvc_srl_no?: string;
+    env?: 'sandbox' | 'production';
+    cmc_key?: string;
+    clear_cmc_key?: boolean;
+    vscu_endpoint_url?: string;
+    default_tax_ty_cd?: KraTaxTypeCode;
+    prices_tax_inclusive?: boolean;
+    catering_or_levy_pct?: number;
+    auto_fiscalize_pos?: boolean;
+  }) => Promise<void>;
+  onSyncQueue: () => Promise<void>;
+  onNotify: (msg: string, tone?: 'ok' | 'err') => void;
+}> = ({
+  open,
+  config,
+  queue,
+  saving,
+  onClose,
+  onSaveConfig,
+  onSyncQueue,
+  onNotify,
+}) => {
+  const [mode, setMode] = useState<EtimsIntegrationMode>(config.mode || 'disabled');
+  const [taxRegime, setTaxRegime] = useState<BusinessTaxRegime>(
+    config.tax_regime || 'vat_registered'
+  );
+  const [tin, setTin] = useState(config.tin || '');
+  const [bhfId, setBhfId] = useState(config.bhf_id || '00');
+  const [dvcSrlNo, setDvcSrlNo] = useState(config.dvc_srl_no || '');
+  const [env, setEnv] = useState<'sandbox' | 'production'>(config.env || 'sandbox');
+  const [cmcKey, setCmcKey] = useState('');
+  const [clearCmcKey, setClearCmcKey] = useState(false);
+  const [vscuUrl, setVscuUrl] = useState(config.vscu_endpoint_url || 'http://127.0.0.1:8088');
+  const [defaultTaxTyCd, setDefaultTaxTyCd] = useState<KraTaxTypeCode>(
+    config.default_tax_ty_cd || 'B'
+  );
+  const [pricesTaxInclusive, setPricesTaxInclusive] = useState(
+    config.prices_tax_inclusive !== false
+  );
+  const [levyPct, setLevyPct] = useState(String(config.catering_or_levy_pct || 0));
+  const [autoFiscalizePos, setAutoFiscalizePos] = useState(config.auto_fiscalize_pos !== false);
+  const [vscuProbeMsg, setVscuProbeMsg] = useState('');
+  const [error, setError] = useState('');
+
+  React.useEffect(() => {
+    if (open) {
+      setMode(config.mode || 'disabled');
+      setTaxRegime(config.tax_regime || 'vat_registered');
+      setTin(config.tin || '');
+      setBhfId(config.bhf_id || '00');
+      setDvcSrlNo(config.dvc_srl_no || '');
+      setEnv(config.env || 'sandbox');
+      setCmcKey('');
+      setClearCmcKey(false);
+      setVscuUrl(config.vscu_endpoint_url || 'http://127.0.0.1:8088');
+      setDefaultTaxTyCd(config.default_tax_ty_cd || 'B');
+      setPricesTaxInclusive(config.prices_tax_inclusive !== false);
+      setLevyPct(String(config.catering_or_levy_pct || 0));
+      setAutoFiscalizePos(config.auto_fiscalize_pos !== false);
+      setVscuProbeMsg('');
+      setError('');
+    }
+  }, [config, open]);
+
+  if (!open) return null;
+
+  const pendingQueue = queue.filter((q) => q.status !== 'synced');
+
+  const handleTestVscu = async () => {
+    const cleanUrl = vscuUrl.trim().replace(/\/+$/, '');
+    if (!cleanUrl) {
+      setVscuProbeMsg('Enter a local VSCU daemon URL first (e.g. http://127.0.0.1:8088).');
+      return;
+    }
+    setVscuProbeMsg('Testing local VSCU daemon...');
+    try {
+      const controller = new AbortController();
+      const t = window.setTimeout(() => controller.abort(), 3500);
+      const resp = await fetch(`${cleanUrl}/selectInitOsdcInfo`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tin: tin.trim().toUpperCase(),
+          bhfId: bhfId.trim() || '00',
+          dvcSrlNo: dvcSrlNo.trim(),
+        }),
+        signal: controller.signal,
+      });
+      window.clearTimeout(t);
+      setVscuProbeMsg(
+        resp.ok
+          ? `Connected to VSCU daemon (${resp.status})`
+          : `VSCU responded with HTTP ${resp.status}`
+      );
+    } catch (err) {
+      setVscuProbeMsg(
+        err instanceof Error
+          ? `Could not reach VSCU from this browser (${err.message}). Ensure KRA VSCU JAR is running on LAN/localhost with CORS enabled.`
+          : 'Could not reach local VSCU daemon.'
+      );
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    const cleanTin = tin.trim().toUpperCase();
+    if (mode !== 'disabled' && !isValidKraPin(cleanTin)) {
+      setError('Enter a valid 11-character KRA PIN (e.g. P051234567A or A001234567B).');
+      return;
+    }
+    if (mode === 'oscu' && !config.has_cmc_key && !cmcKey.trim()) {
+      setError('OSCU Cloud API requires your KRA Communication Key (cmcKey).');
+      return;
+    }
+    try {
+      await onSaveConfig({
+        mode,
+        tax_regime: taxRegime,
+        tin: cleanTin,
+        bhf_id: bhfId.trim() || '00',
+        dvc_srl_no: dvcSrlNo.trim(),
+        env,
+        ...(cmcKey.trim() ? { cmc_key: cmcKey.trim() } : {}),
+        ...(clearCmcKey ? { clear_cmc_key: true } : {}),
+        vscu_endpoint_url: vscuUrl.trim() || 'http://127.0.0.1:8088',
+        default_tax_ty_cd: defaultTaxTyCd,
+        prices_tax_inclusive: pricesTaxInclusive,
+        catering_or_levy_pct: Math.max(0, Math.min(25, Number(levyPct || 0) || 0)),
+        auto_fiscalize_pos: autoFiscalizePos,
+      });
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save eTIMS settings');
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="KRA eTIMS OSCU and VSCU Tax Configuration"
+    >
+      <div className="bg-white rounded-2xl border border-slate-200 max-w-2xl w-full max-h-[92vh] flex flex-col overflow-hidden shadow-2xl">
+        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between shrink-0">
+          <div>
+            <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+              <QrCode className="w-4 h-4 text-[#2EAB48]" />
+              KRA eTIMS Integration (OSCU / VSCU) &amp; Tax Settings
+            </h3>
+            <p className="text-xs text-slate-500">
+              Choose Cloud OSCU API or On-Premise VSCU Signing Daemon, tax regime, and default VAT bands.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close eTIMS settings"
+            className="p-1.5 text-slate-400 hover:text-slate-700"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="p-5 overflow-y-auto space-y-4 text-xs flex-1 min-h-0">
+          {error && (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-[#D92B2B] flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          {/* Integration Mode */}
+          <div className="space-y-1.5">
+            <label className="block font-bold text-slate-700 uppercase tracking-wide text-[11px]">
+              Integration Mode
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {(
+                [
+                  {
+                    id: 'disabled',
+                    title: 'Disabled',
+                    desc: 'Standard receipts without KRA eTIMS signing',
+                  },
+                  {
+                    id: 'oscu',
+                    title: 'OSCU (Cloud API)',
+                    desc: 'Direct cloud-to-KRA fiscal signing via cmcKey',
+                  },
+                  {
+                    id: 'vscu',
+                    title: 'VSCU (Local Daemon)',
+                    desc: 'Local/LAN KRA VSCU JAR bridge + offline queue',
+                  },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setMode(opt.id)}
+                  className={`rounded-xl border p-3 text-left transition-all ${
+                    mode === opt.id
+                      ? 'border-[#2EAB48] bg-[#ECF9F0] text-slate-900'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <p className="font-bold text-xs">{opt.title}</p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">{opt.desc}</p>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Tax Regime & KRA Identity */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="sm:col-span-2">
+              <label className="block font-semibold text-slate-700 mb-1">Business Tax Regime</label>
+              <select
+                value={taxRegime}
+                onChange={(e) => setTaxRegime(e.target.value as BusinessTaxRegime)}
+                className="w-full min-h-[38px] rounded-xl border border-slate-300 bg-white px-3"
+              >
+                <option value="vat_registered">VAT Registered (16% / 8% / 0% / Exempt)</option>
+                <option value="turnover_tax">Turnover Tax (TOT 1.5% on Gross Sales)</option>
+                <option value="non_vat">Non-VAT / Small Micro Business (0% VAT)</option>
+              </select>
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">KRA PIN (TIN)</label>
+              <input
+                type="text"
+                value={tin}
+                onChange={(e) => setTin(e.target.value.toUpperCase())}
+                placeholder="P051234567A"
+                className="w-full min-h-[38px] rounded-xl border border-slate-300 bg-white px-3 font-mono uppercase"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">Branch ID (bhfId)</label>
+              <input
+                type="text"
+                value={bhfId}
+                onChange={(e) => setBhfId(e.target.value)}
+                placeholder="00"
+                className="w-full min-h-[38px] rounded-xl border border-slate-300 bg-white px-3 font-mono"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">
+                Device Serial (dvcSrlNo)
+              </label>
+              <input
+                type="text"
+                value={dvcSrlNo}
+                onChange={(e) => setDvcSrlNo(e.target.value)}
+                placeholder="e.g. MAZE-TILL-01"
+                className="w-full min-h-[38px] rounded-xl border border-slate-300 bg-white px-3 font-mono"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">KRA Environment</label>
+              <select
+                value={env}
+                onChange={(e) => setEnv(e.target.value as 'sandbox' | 'production')}
+                className="w-full min-h-[38px] rounded-xl border border-slate-300 bg-white px-3"
+              >
+                <option value="sandbox">KRA Sandbox (Testing)</option>
+                <option value="production">KRA Production (Live)</option>
+              </select>
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">
+                Default SKU Tax Code
+              </label>
+              <select
+                value={defaultTaxTyCd}
+                onChange={(e) => setDefaultTaxTyCd(e.target.value as KraTaxTypeCode)}
+                className="w-full min-h-[38px] rounded-xl border border-slate-300 bg-white px-3"
+              >
+                {Object.values(ETIMS_TAX_TYPE_LABELS).map((t) => (
+                  <option key={t.code} value={t.code}>
+                    {t.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {mode === 'oscu' && (
+            <div className="rounded-xl border border-[#BCE6C6] bg-[#ECF9F0]/60 p-3.5 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="font-bold text-slate-800">
+                  OSCU Communication Key (cmcKey — Encrypted at Rest)
+                </label>
+                {config.has_cmc_key && (
+                  <span className="text-[11px] font-mono font-semibold text-[#248F3B]">
+                    Configured {config.cmc_key_masked || '••••'}
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <input
+                  type="password"
+                  value={cmcKey}
+                  onChange={(e) => {
+                    setCmcKey(e.target.value);
+                    if (e.target.value) setClearCmcKey(false);
+                  }}
+                  placeholder={
+                    config.has_cmc_key
+                      ? 'Leave blank to keep existing cmcKey, or paste new key to rotate'
+                      : 'Paste KRA OSCU cmcKey'
+                  }
+                  className="flex-1 min-w-[200px] min-h-[38px] rounded-xl border border-slate-300 bg-white px-3 font-mono"
+                />
+                {config.has_cmc_key && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setClearCmcKey((v) => !v);
+                      setCmcKey('');
+                    }}
+                    className={`px-3 py-1.5 rounded-xl border text-xs font-semibold ${
+                      clearCmcKey
+                        ? 'border-[#D92B2B] bg-red-50 text-[#D92B2B]'
+                        : 'border-slate-300 bg-white text-slate-700'
+                    }`}
+                  >
+                    {clearCmcKey ? 'Will Clear Key' : 'Clear Key'}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {mode === 'vscu' && (
+            <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-3.5 space-y-2">
+              <label className="block font-bold text-slate-800">
+                VSCU Local Signing Daemon URL (Browser / Desktop LAN Bridge)
+              </label>
+              <div className="flex flex-wrap gap-2">
+                <input
+                  type="url"
+                  value={vscuUrl}
+                  onChange={(e) => setVscuUrl(e.target.value)}
+                  placeholder="http://127.0.0.1:8088"
+                  className="flex-1 min-w-[200px] min-h-[38px] rounded-xl border border-slate-300 bg-white px-3 font-mono"
+                />
+                <button
+                  type="button"
+                  onClick={() => void handleTestVscu()}
+                  className="px-3 py-1.5 rounded-xl border border-sky-300 bg-white text-xs font-semibold text-sky-800 hover:bg-sky-50"
+                >
+                  Test Connection
+                </button>
+              </div>
+              {vscuProbeMsg && <p className="text-[11px] text-slate-700">{vscuProbeMsg}</p>}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center rounded-xl border border-slate-200 bg-[#F5F7FA] p-3">
+            <label className="inline-flex items-center gap-2 font-semibold text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={pricesTaxInclusive}
+                onChange={(e) => setPricesTaxInclusive(e.target.checked)}
+                className="rounded border-slate-300 text-[#2EAB48]"
+              />
+              Shelf Prices VAT-Inclusive
+            </label>
+            <label className="inline-flex items-center gap-2 font-semibold text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={autoFiscalizePos}
+                onChange={(e) => setAutoFiscalizePos(e.target.checked)}
+                className="rounded border-slate-300 text-[#2EAB48]"
+              />
+              Auto-Fiscalize POS Checkouts
+            </label>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
+                Catering / Tourism Levy (%)
+              </label>
+              <input
+                type="number"
+                min="0"
+                max="25"
+                step="0.5"
+                value={levyPct}
+                onChange={(e) => setLevyPct(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono"
+              />
+            </div>
+          </div>
+
+          {/* Pending / Failed Queue */}
+          <div className="rounded-xl border border-slate-200 p-3.5 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="font-bold text-slate-900">
+                  eTIMS Fiscal Queue ({pendingQueue.length} pending · Last Inv #{config.last_invc_no || 0})
+                </p>
+                {config.last_synced_at && (
+                  <p className="text-[11px] text-slate-500">
+                    Last KRA sync: {new Date(config.last_synced_at).toLocaleString()}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                disabled={saving || pendingQueue.length === 0}
+                onClick={async () => {
+                  await onSyncQueue();
+                  onNotify('Synced pending eTIMS queue');
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-semibold disabled:opacity-40"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                Sync Queue ({pendingQueue.length})
+              </button>
+            </div>
+            {queue.length > 0 && (
+              <div className="max-h-36 overflow-y-auto space-y-1.5">
+                {queue.slice(0, 15).map((q) => (
+                  <div
+                    key={q.id}
+                    className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 border border-slate-200 px-2.5 py-1.5 text-[11px]"
+                  >
+                    <div className="min-w-0">
+                      <span className="font-mono font-bold text-slate-900">
+                        #{q.invc_no} ({q.receipt_no})
+                      </span>{' '}
+                      <span className="text-slate-600">
+                        [{q.rcpt_ty_cd}] · {formatMoney(q.total_amt)}
+                      </span>
+                      {q.last_error && (
+                        <p className="text-[10px] text-[#D92B2B] truncate">{q.last_error}</p>
+                      )}
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase shrink-0 ${
+                        q.status === 'synced'
+                          ? 'bg-[#ECF9F0] text-[#248F3B]'
+                          : q.status === 'failed'
+                            ? 'bg-red-50 text-[#D92B2B]'
+                            : 'bg-amber-50 text-[#D97706]'
+                      }`}
+                    >
+                      {q.status}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-semibold"
+            >
+              <Check className="w-3.5 h-3.5" />
+              {saving ? 'Saving...' : 'Save eTIMS Settings'}
+            </button>
+          </div>
+        </form>
+      </div>
     </div>
   );
 };

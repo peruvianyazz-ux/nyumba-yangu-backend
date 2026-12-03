@@ -1264,6 +1264,46 @@ app.post(
   })
 );
 
+app.get(
+  '/api/business/etims/config',
+  wrap(async (req, res) => {
+    const { store, user } = await requireSession(req);
+    res.json(await store.getEtimsState(user));
+  })
+);
+
+app.post(
+  '/api/business/etims/config',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json(await store.saveEtimsConfig(user, body));
+  })
+);
+
+app.post(
+  '/api/business/etims/fiscalize',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json(await store.fiscalizeEtimsReceipt(user, body));
+  })
+);
+
+app.post(
+  '/api/business/etims/credit-note',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json(await store.issueEtimsCreditNote(user, body));
+  })
+);
+
+app.post(
+  '/api/business/etims/queue/sync',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json(await store.syncEtimsQueue(user, body));
+  })
+);
+
 // ---------- Messaging (Support + Peer Search & Direct Messages) ----------
 app.get(
   '/api/messages/search',

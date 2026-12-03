@@ -1,6 +1,15 @@
+import {
+  calculateEtimsLineTax,
+  effectiveTaxTypeForSku,
+  roundHalfUp2,
+} from './etims.ts';
 import { CADENCE_DAYS, NO_DEPLETE_CATEGORIES, NO_DEPLETE_NAMES } from './syncCore.ts';
 import type {
+  BusinessTaxBreakdownSummary,
+  BusinessTaxRegime,
+  EtimsVendorConfig,
   HouseholdData,
+  KraTaxTypeCode,
   MarketPriceEntry,
   PersonalPlan,
   Product,
@@ -422,10 +431,22 @@ export function summarizeBusiness(
   skus: VendorSku[],
   restocks: VendorRestockPurchase[],
   sales: VendorSale[],
-  today = new Date()
+  today = new Date(),
+  options?: {
+    etimsConfig?: Partial<EtimsVendorConfig> | null;
+    taxRegime?: BusinessTaxRegime;
+  }
 ) {
   const thisMonth = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
+  const taxRegime: BusinessTaxRegime =
+    options?.taxRegime || options?.etimsConfig?.tax_regime || 'vat_registered';
+  const etimsMode = options?.etimsConfig?.mode || 'disabled';
+  const defaultTaxTyCd: KraTaxTypeCode = options?.etimsConfig?.default_tax_ty_cd || 'B';
+  const pricesTaxInclusive = options?.etimsConfig?.prices_tax_inclusive !== false;
+  const cateringOrLevyPct = Math.max(0, Number(options?.etimsConfig?.catering_or_levy_pct || 0));
+
   let totalSpent = 0;
+  let inputVatTotal = 0;
   const spendByCategory: Record<string, number> = {};
   for (const r of restocks) {
     const cost = Number(r.total_cost || Number(r.qty || 0) * Number(r.unit_cost || 0));
@@ -433,24 +454,185 @@ export function summarizeBusiness(
       totalSpent += cost;
       const cat = r.category || 'Inventory';
       spendByCategory[cat] = (spendByCategory[cat] || 0) + cost;
+      if (taxRegime === 'vat_registered') {
+        if (r.input_vat_amount != null && Number.isFinite(Number(r.input_vat_amount))) {
+          inputVatTotal += Math.max(0, Number(r.input_vat_amount));
+        } else if (r.vat_eligible) {
+          const rTax = r.tax_ty_cd || 'B';
+          const calc = calculateEtimsLineTax({
+            qty: 1,
+            unitPrice: cost,
+            taxTyCd: rTax,
+            taxInclusive: true,
+          });
+          inputVatTotal += calc.taxAmt;
+        }
+      }
     }
   }
 
+  const skuById = new Map(skus.map((k) => [k.id, k]));
   let revenueTotal = 0;
   let revenueMonth = 0;
   let cogsTotal = 0;
+
+  let revenueNetExVat = 0;
+  let outputVatTotal = 0;
+  let vat16Base = 0;
+  let vat16Tax = 0;
+  let special8Base = 0;
+  let special8Tax = 0;
+  let exemptSales = 0;
+  let zeroRatedSales = 0;
+  let nonVatSales = 0;
+  let creditNotesTotal = 0;
+  let creditNotesVat = 0;
+
+  const receiptStatusById = new Map<string, 'fiscalized' | 'queued' | 'unfiscalized'>();
+
   for (const s of sales) {
-    const rev = Number(s.total || Number(s.qty || 0) * Number(s.unit_price || 0));
-    const cogs = Number(s.qty || 0) * Number(s.cost_price || 0);
-    revenueTotal += Number.isFinite(rev) ? rev : 0;
-    cogsTotal += Number.isFinite(cogs) ? cogs : 0;
+    const isCreditNote = s.rcpt_ty_cd === 'R';
+    const sign = isCreditNote ? -1 : 1;
+    const rawRev = Number(s.total ?? Number(s.qty || 0) * Number(s.unit_price || 0));
+    const absRev = Number.isFinite(rawRev) ? Math.abs(rawRev) : 0;
+    const signedRev = sign * absRev;
+    const rawCogs = Number(s.qty || 0) * Number(s.cost_price || 0);
+    const signedCogs = sign * (Number.isFinite(rawCogs) ? Math.abs(rawCogs) : 0);
+
+    revenueTotal += signedRev;
+    cogsTotal += signedCogs;
     if ((s.date || '').startsWith(thisMonth)) {
-      revenueMonth += Number.isFinite(rev) ? rev : 0;
+      revenueMonth += signedRev;
+    }
+
+    const sku = skuById.get(s.sku_id);
+    const taxTyCd: KraTaxTypeCode =
+      taxRegime !== 'vat_registered'
+        ? 'D'
+        : s.tax_ty_cd || effectiveTaxTypeForSku(sku, taxRegime, defaultTaxTyCd);
+
+    let lineTaxable = 0;
+    let lineTax = 0;
+    if (
+      s.taxable_amount != null &&
+      s.tax_amount != null &&
+      Number.isFinite(Number(s.taxable_amount)) &&
+      Number.isFinite(Number(s.tax_amount)) &&
+      (taxRegime === 'vat_registered' || Number(s.tax_amount) === 0)
+    ) {
+      lineTaxable = Math.abs(Number(s.taxable_amount));
+      lineTax = Math.abs(Number(s.tax_amount));
+    } else {
+      const calc = calculateEtimsLineTax({
+        qty: 1,
+        unitPrice: absRev,
+        taxTyCd,
+        taxInclusive: pricesTaxInclusive || Number(s.total || 0) > 0,
+      });
+      lineTaxable = calc.taxblAmt;
+      lineTax = calc.taxAmt;
+    }
+
+    revenueNetExVat += sign * lineTaxable;
+    outputVatTotal += sign * lineTax;
+
+    if (taxTyCd === 'B') {
+      vat16Base += sign * lineTaxable;
+      vat16Tax += sign * lineTax;
+    } else if (taxTyCd === 'E') {
+      special8Base += sign * lineTaxable;
+      special8Tax += sign * lineTax;
+    } else if (taxTyCd === 'A') {
+      exemptSales += sign * absRev;
+    } else if (taxTyCd === 'C') {
+      zeroRatedSales += sign * absRev;
+    } else {
+      nonVatSales += sign * absRev;
+    }
+
+    if (isCreditNote) {
+      creditNotesTotal += absRev;
+      creditNotesVat += lineTax;
+    }
+
+    const rcptKey = s.receipt_id || s.id;
+    const fStatus = s.etims?.status;
+    const bucket: 'fiscalized' | 'queued' | 'unfiscalized' =
+      fStatus === 'fiscalized' || fStatus === 'vscu_signed' || fStatus === 'credit_note'
+        ? 'fiscalized'
+        : fStatus === 'pending_oscu' || fStatus === 'vscu_queued' || fStatus === 'failed'
+          ? 'queued'
+          : 'unfiscalized';
+    const existingBucket = receiptStatusById.get(rcptKey);
+    if (
+      !existingBucket ||
+      (existingBucket === 'unfiscalized' && bucket !== 'unfiscalized') ||
+      (existingBucket === 'queued' && bucket === 'fiscalized')
+    ) {
+      receiptStatusById.set(rcptKey, bucket);
     }
   }
 
-  const grossProfit = revenueTotal - cogsTotal;
+  let fiscalizedCount = 0;
+  let queuedFiscalCount = 0;
+  let unfiscalizedCount = 0;
+  for (const status of receiptStatusById.values()) {
+    if (status === 'fiscalized') fiscalizedCount += 1;
+    else if (status === 'queued') queuedFiscalCount += 1;
+    else unfiscalizedCount += 1;
+  }
+
+  revenueTotal = roundHalfUp2(revenueTotal);
+  revenueMonth = roundHalfUp2(revenueMonth);
+  cogsTotal = roundHalfUp2(cogsTotal);
+  const grossProfit = roundHalfUp2(revenueTotal - cogsTotal);
   const marginPct = revenueTotal > 0 ? Math.round((grossProfit / revenueTotal) * 1000) / 10 : 0;
+
+  revenueNetExVat = roundHalfUp2(revenueNetExVat);
+  outputVatTotal = roundHalfUp2(outputVatTotal);
+  inputVatTotal = roundHalfUp2(inputVatTotal);
+  const netVatPayable =
+    taxRegime === 'vat_registered' ? roundHalfUp2(Math.max(0, outputVatTotal - inputVatTotal)) : 0;
+  const turnoverTaxPayable =
+    taxRegime === 'turnover_tax' ? roundHalfUp2(Math.max(0, revenueTotal) * 0.015) : 0;
+  const otherLeviesTotal =
+    cateringOrLevyPct > 0
+      ? roundHalfUp2(Math.max(0, revenueNetExVat) * (cateringOrLevyPct / 100))
+      : 0;
+  const totalTaxObligation = roundHalfUp2(netVatPayable + turnoverTaxPayable + otherLeviesTotal);
+  const netProfitPostTax = roundHalfUp2(
+    grossProfit - netVatPayable - turnoverTaxPayable - otherLeviesTotal
+  );
+  const marginDenominator = revenueNetExVat > 0 ? revenueNetExVat : revenueTotal;
+  const netMarginPostTaxPct =
+    marginDenominator > 0 ? Math.round((netProfitPostTax / marginDenominator) * 1000) / 10 : 0;
+
+  const tax: BusinessTaxBreakdownSummary = {
+    tax_regime: taxRegime,
+    etims_mode: etimsMode,
+    revenue_gross: revenueTotal,
+    revenue_net_ex_vat: revenueNetExVat,
+    output_vat_total: outputVatTotal,
+    vat_16_base: roundHalfUp2(vat16Base),
+    vat_16_tax: roundHalfUp2(vat16Tax),
+    special_8_base: roundHalfUp2(special8Base),
+    special_8_tax: roundHalfUp2(special8Tax),
+    exempt_sales: roundHalfUp2(exemptSales),
+    zero_rated_sales: roundHalfUp2(zeroRatedSales),
+    non_vat_sales: roundHalfUp2(nonVatSales),
+    credit_notes_total: roundHalfUp2(creditNotesTotal),
+    credit_notes_vat: roundHalfUp2(creditNotesVat),
+    input_vat_total: inputVatTotal,
+    net_vat_payable: netVatPayable,
+    turnover_tax_payable: turnoverTaxPayable,
+    other_levies_total: otherLeviesTotal,
+    total_tax_obligation: totalTaxObligation,
+    net_profit_post_tax: netProfitPostTax,
+    net_margin_post_tax_pct: netMarginPostTaxPct,
+    fiscalized_count: fiscalizedCount,
+    queued_fiscal_count: queuedFiscalCount,
+    unfiscalized_count: unfiscalizedCount,
+  };
 
   let stockValuationCost = 0;
   let stockValuationRetail = 0;
@@ -480,6 +662,7 @@ export function summarizeBusiness(
     low_stock_count: lowStockCount,
     sales_count: sales.length,
     sku_count: skus.length,
+    tax,
   };
 }
 
@@ -589,44 +772,90 @@ export function analyzeSkuIntelligence(
 export function summarizeShiftPayments(sales: VendorSale[]): ShiftPaymentSummary {
   let cashTotal = 0;
   let mpesaTotal = 0;
+  let cardTotal = 0;
+  let walletQrTotal = 0;
+  let bankTransferTotal = 0;
   let creditTotal = 0;
   let splitTotal = 0;
   let totalRevenue = 0;
   let unpaidCreditCount = 0;
+  let creditNotesTotal = 0;
+
+  let kraCash01 = 0;
+  let kraCredit02 = 0;
+  let kraBankCard04 = 0;
+  let kraMobileMoney05 = 0;
+  let kraMixed06 = 0;
 
   for (const s of sales) {
-    const rev = Number(s.total || Number(s.qty || 0) * Number(s.unit_price || 0));
+    const isCreditNote = s.rcpt_ty_cd === 'R';
+    const sign = isCreditNote ? -1 : 1;
+    const rawRev = Number(s.total ?? Number(s.qty || 0) * Number(s.unit_price || 0));
+    const absRev = Number.isFinite(rawRev) ? Math.abs(rawRev) : 0;
+    const rev = sign * absRev;
+    if (isCreditNote) {
+      creditNotesTotal += absRev;
+    }
     totalRevenue += rev;
+
     const method = s.payment_method || (s.channel === 'pos' ? 'mpesa' : 'cash');
     if (method === 'mpesa') {
       mpesaTotal += rev;
+      kraMobileMoney05 += rev;
+    } else if (method === 'card') {
+      cardTotal += rev;
+      kraBankCard04 += rev;
+    } else if (method === 'wallet_qr') {
+      walletQrTotal += rev;
+      kraBankCard04 += rev;
+    } else if (method === 'bank_transfer') {
+      bankTransferTotal += rev;
+      kraBankCard04 += rev;
     } else if (method === 'credit') {
       creditTotal += rev;
-      if (s.paid === false) unpaidCreditCount += 1;
+      kraCredit02 += rev;
+      if (!isCreditNote && s.paid === false) unpaidCreditCount += 1;
     } else if (method === 'split') {
       splitTotal += rev;
-      const c = Number(s.cash_amount || 0);
-      const m = Number(s.mpesa_amount || 0);
-      if (c + m > 0) {
-        cashTotal += c;
-        mpesaTotal += m;
+      kraMixed06 += rev;
+      const c = Math.abs(Number(s.cash_amount || 0));
+      const m = Math.abs(Number(s.mpesa_amount || 0));
+      const cd = Math.abs(Number(s.card_amount || 0));
+      const w = Math.abs(Number(s.wallet_amount || 0));
+      const bk = Math.abs(Number(s.bank_amount || 0));
+      if (c + m + cd + w + bk > 0) {
+        cashTotal += sign * c;
+        mpesaTotal += sign * m;
+        cardTotal += sign * cd;
+        walletQrTotal += sign * w;
+        bankTransferTotal += sign * bk;
       } else {
         cashTotal += rev / 2;
         mpesaTotal += rev / 2;
       }
     } else {
       cashTotal += rev;
+      kraCash01 += rev;
     }
   }
 
   return {
-    cashTotal: Math.round(cashTotal * 100) / 100,
-    mpesaTotal: Math.round(mpesaTotal * 100) / 100,
-    creditTotal: Math.round(creditTotal * 100) / 100,
-    splitTotal: Math.round(splitTotal * 100) / 100,
-    totalRevenue: Math.round(totalRevenue * 100) / 100,
+    cashTotal: roundHalfUp2(cashTotal),
+    mpesaTotal: roundHalfUp2(mpesaTotal),
+    cardTotal: roundHalfUp2(cardTotal),
+    walletQrTotal: roundHalfUp2(walletQrTotal),
+    bankTransferTotal: roundHalfUp2(bankTransferTotal),
+    creditTotal: roundHalfUp2(creditTotal),
+    splitTotal: roundHalfUp2(splitTotal),
+    totalRevenue: roundHalfUp2(totalRevenue),
     saleCount: sales.length,
     unpaidCreditCount,
+    creditNotesTotal: roundHalfUp2(creditNotesTotal),
+    kraCash01: roundHalfUp2(kraCash01),
+    kraCredit02: roundHalfUp2(kraCredit02),
+    kraBankCard04: roundHalfUp2(kraBankCard04),
+    kraMobileMoney05: roundHalfUp2(kraMobileMoney05),
+    kraMixed06: roundHalfUp2(kraMixed06),
   };
 }
 

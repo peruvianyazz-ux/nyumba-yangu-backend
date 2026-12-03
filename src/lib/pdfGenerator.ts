@@ -4,9 +4,11 @@ import {
   formatMoney,
   formatQty,
   summarizeBusiness,
+  summarizeShiftPayments,
 } from '../shared/summaryCore.ts';
 import { COPYRIGHT_NOTICE } from '../shared/syncCore.ts';
 import type {
+  EtimsVendorConfig,
   HouseholdData,
   VendorRestockPurchase,
   VendorSale,
@@ -307,34 +309,47 @@ export function downloadBusinessSummaryPdf(
   restocks: VendorRestockPurchase[],
   sales: VendorSale[],
   startIso?: string | null,
-  endIso?: string | null
+  endIso?: string | null,
+  etimsConfig?: Partial<EtimsVendorConfig> | null
 ): void {
   const filteredRestocks = filterRange(restocks, startIso, endIso);
   const filteredSales = filterRange(sales, startIso, endIso);
-  const sum = summarizeBusiness(skus, filteredRestocks, filteredSales);
+  const sum = summarizeBusiness(skus, filteredRestocks, filteredSales, new Date(), { etimsConfig });
+  const shift = summarizeShiftPayments(filteredSales);
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   doc.setFillColor(21, 128, 61);
   doc.rect(0, 0, 210, 4, 'F');
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(15);
   doc.setTextColor(15, 23, 42);
-  doc.text('Maze Business - P&L and Stock Valuation Statement', 14, 15);
+  doc.text('Maze Business - P&L, KRA Tax & Stock Statement', 14, 15);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
   doc.setTextColor(71, 85, 105);
+  const pinLabel = etimsConfig?.tin ? ` | KRA PIN: ${etimsConfig.tin}` : '';
   doc.text(
     cleanPdfText(
-      `Vendor: ${shopName || username} (${username}) | Range: ${startIso || 'All'} to ${endIso || 'All'}`
+      `Vendor: ${shopName || username} (${username})${pinLabel} | Range: ${startIso || 'All'} to ${endIso || 'All'}`
     ),
     14,
     21
   );
 
   const boxes = [
-    ['Total Revenue', formatMoney(sum.revenue_total)],
-    ['Restock Spend', formatMoney(sum.total_spent)],
+    ['Gross Revenue', formatMoney(sum.revenue_total)],
+    ['Net Sales (Ex-VAT)', formatMoney(sum.tax.revenue_net_ex_vat)],
     ['Gross Profit', formatMoney(sum.gross_profit)],
-    ['Margin', `${sum.margin_pct.toFixed(1)}%`],
+    ['Output VAT', formatMoney(sum.tax.output_vat_total)],
+    ['Input VAT Claim', formatMoney(sum.tax.input_vat_total)],
+    [
+      sum.tax.tax_regime === 'turnover_tax' ? 'Turnover Tax (1.5%)' : 'Net VAT Payable',
+      formatMoney(
+        sum.tax.tax_regime === 'turnover_tax'
+          ? sum.tax.turnover_tax_payable
+          : sum.tax.net_vat_payable
+      ),
+    ],
+    ['Post-Tax Net Profit', `${formatMoney(sum.tax.net_profit_post_tax)} (${sum.tax.net_margin_post_tax_pct.toFixed(1)}%)`],
     ['Stock Value (Retail)', formatMoney(sum.stock_valuation_retail)],
     ['Units in Stock', formatQty(sum.total_units)],
   ];
@@ -352,27 +367,60 @@ export function downloadBusinessSummaryPdf(
     doc.setTextColor(71, 85, 105);
     doc.text(b[0], x + 2, by + 4);
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(9.5);
+    doc.setFontSize(9.2);
     doc.setTextColor(15, 23, 42);
     doc.text(cleanPdfText(b[1]), x + 2, by + 9.2);
   });
 
-  y = 62;
+  y = 75;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  doc.text('KRA Tax Bands & Payment Channels', 14, y);
+  y += 5;
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.text(
+    cleanPdfText(
+      `Regime: ${sum.tax.tax_regime.toUpperCase()} | eTIMS: ${(etimsConfig?.mode || 'disabled').toUpperCase()} | Fiscalized: ${sum.tax.fiscalized_count} | Queued: ${sum.tax.queued_fiscal_count}`
+    ),
+    14,
+    y
+  );
+  y += 5;
+  doc.text(
+    cleanPdfText(
+      `VAT 16% Base: ${formatMoney(sum.tax.vat_16_base)} (Tax ${formatMoney(sum.tax.vat_16_tax)}) | Special 8%: ${formatMoney(sum.tax.special_8_tax)} | Exempt/Zero: ${formatMoney(sum.tax.exempt_sales + sum.tax.zero_rated_sales)}`
+    ),
+    14,
+    y
+  );
+  y += 5;
+  doc.text(
+    cleanPdfText(
+      `Cash: ${formatMoney(shift.cashTotal)} | M-Pesa: ${formatMoney(shift.mpesaTotal)} | Card: ${formatMoney(shift.cardTotal)} | Wallet/QR: ${formatMoney(shift.walletQrTotal)} | Bank: ${formatMoney(shift.bankTransferTotal)} | Credit: ${formatMoney(shift.creditTotal)}`
+    ),
+    14,
+    y
+  );
+
+  y += 8;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10.5);
   doc.text('Recent Sales Ledger', 14, y);
   y += 4;
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.5);
-  const recentSales = filteredSales.slice(0, 28);
+  const recentSales = filteredSales.slice(0, 26);
   for (const s of recentSales) {
     if (y > 274) {
       doc.addPage();
       y = 18;
     }
+    const cnTag = s.rcpt_ty_cd === 'R' ? ' [CN]' : '';
+    const cuTag = s.etims?.cu_invc_no ? ` | CU:${s.etims.cu_invc_no}` : '';
     doc.text(
       cleanPdfText(
-        `${s.date} | ${s.sku_name} | Qty ${formatQty(s.qty)} | Rev ${formatMoney(s.total)} | Profit ${formatMoney(s.profit)}`
+        `${s.date}${cnTag} | ${s.sku_name} | Qty ${formatQty(s.qty)} | Rev ${formatMoney(s.total)} | Tax ${formatMoney(s.tax_amount || 0)}${cuTag}`
       ),
       14,
       y
@@ -390,35 +438,44 @@ export function printBusinessSheet(
   restocks: VendorRestockPurchase[],
   sales: VendorSale[],
   startIso?: string | null,
-  endIso?: string | null
+  endIso?: string | null,
+  etimsConfig?: Partial<EtimsVendorConfig> | null
 ): void {
   const filteredRestocks = filterRange(restocks, startIso, endIso);
   const filteredSales = filterRange(sales, startIso, endIso);
-  const sum = summarizeBusiness(skus, filteredRestocks, filteredSales);
+  const sum = summarizeBusiness(skus, filteredRestocks, filteredSales, new Date(), { etimsConfig });
+  const shift = summarizeShiftPayments(filteredSales);
   const rowsHtml = filteredSales
     .slice(0, 60)
     .map(
       (s) => `<tr>
-        <td style="padding:6px;border-bottom:1px solid #e2e8f0">${escapeHtml(s.date)}</td>
-        <td style="padding:6px;border-bottom:1px solid #e2e8f0">${escapeHtml(s.sku_name)}</td>
+        <td style="padding:6px;border-bottom:1px solid #e2e8f0">${escapeHtml(s.date)}${s.rcpt_ty_cd === 'R' ? ' <span style="color:#b91c1c;font-weight:700">[CN]</span>' : ''}</td>
+        <td style="padding:6px;border-bottom:1px solid #e2e8f0">${escapeHtml(s.sku_name)}${s.etims?.cu_invc_no ? `<div style="font-size:10px;color:#475569">CU: ${escapeHtml(s.etims.cu_invc_no)}</div>` : ''}</td>
         <td style="padding:6px;border-bottom:1px solid #e2e8f0;text-align:right">${escapeHtml(formatQty(s.qty))}</td>
         <td style="padding:6px;border-bottom:1px solid #e2e8f0;text-align:right">${escapeHtml(formatMoney(s.total))}</td>
+        <td style="padding:6px;border-bottom:1px solid #e2e8f0;text-align:right">${escapeHtml(formatMoney(s.tax_amount || 0))}</td>
         <td style="padding:6px;border-bottom:1px solid #e2e8f0;text-align:right;color:#15803D;font-weight:600">${escapeHtml(formatMoney(s.profit))}</td>
       </tr>`
     )
     .join('');
 
   printHtmlDocument(
-    'Maze Business P&L Statement',
+    'Maze Business P&L & KRA Tax Statement',
     `<div style="font-family:system-ui,-apple-system,sans-serif;color:#0f172a;padding:16px">
       <div style="border-top:4px solid #15803D;padding-top:12px;margin-bottom:14px">
-        <h1 style="margin:0;font-size:20px">Maze® Business — Profit, Loss & Inventory Statement</h1>
-        <p style="margin:4px 0 0;font-size:12px;color:#475569">Shop: ${escapeHtml(shopName || username)} · Range: ${escapeHtml(startIso || 'All')} to ${escapeHtml(endIso || 'All')}</p>
+        <h1 style="margin:0;font-size:20px">Maze® Business — Profit, Loss, KRA Tax & Inventory Statement</h1>
+        <p style="margin:4px 0 0;font-size:12px;color:#475569">Shop: ${escapeHtml(shopName || username)}${etimsConfig?.tin ? ` · KRA PIN: ${escapeHtml(etimsConfig.tin)}` : ''} · Regime: ${escapeHtml(sum.tax.tax_regime.toUpperCase())} · Range: ${escapeHtml(startIso || 'All')} to ${escapeHtml(endIso || 'All')}</p>
       </div>
-      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:14px;font-size:12px">
-        <div style="border:1px solid #bbf7d0;background:#f0fdf4;padding:8px"><strong>Revenue:</strong><br/>${escapeHtml(formatMoney(sum.revenue_total))}</div>
-        <div style="border:1px solid #bbf7d0;background:#f0fdf4;padding:8px"><strong>Restock Spend:</strong><br/>${escapeHtml(formatMoney(sum.total_spent))}</div>
-        <div style="border:1px solid #bbf7d0;background:#f0fdf4;padding:8px"><strong>Gross Profit (${sum.margin_pct.toFixed(1)}%):</strong><br/>${escapeHtml(formatMoney(sum.gross_profit))}</div>
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:12px;font-size:12px">
+        <div style="border:1px solid #bbf7d0;background:#f0fdf4;padding:8px"><strong>Gross Revenue:</strong><br/>${escapeHtml(formatMoney(sum.revenue_total))}</div>
+        <div style="border:1px solid #bbf7d0;background:#f0fdf4;padding:8px"><strong>Ex-VAT Net Sales:</strong><br/>${escapeHtml(formatMoney(sum.tax.revenue_net_ex_vat))}</div>
+        <div style="border:1px solid #bbf7d0;background:#f0fdf4;padding:8px"><strong>Post-Tax Net Profit (${sum.tax.net_margin_post_tax_pct.toFixed(1)}%):</strong><br/>${escapeHtml(formatMoney(sum.tax.net_profit_post_tax))}</div>
+        <div style="border:1px solid #bae6fd;background:#f0f9ff;padding:8px"><strong>Output VAT (16%/8%):</strong><br/>${escapeHtml(formatMoney(sum.tax.output_vat_total))}</div>
+        <div style="border:1px solid #bae6fd;background:#f0f9ff;padding:8px"><strong>Deductible Input VAT:</strong><br/>${escapeHtml(formatMoney(sum.tax.input_vat_total))}</div>
+        <div style="border:1px solid #bae6fd;background:#f0f9ff;padding:8px"><strong>${sum.tax.tax_regime === 'turnover_tax' ? 'Turnover Tax (1.5%)' : 'Net VAT Payable'}:</strong><br/>${escapeHtml(formatMoney(sum.tax.tax_regime === 'turnover_tax' ? sum.tax.turnover_tax_payable : sum.tax.net_vat_payable))}</div>
+      </div>
+      <div style="border:1px solid #e2e8f0;background:#f8fafc;padding:8px 10px;margin-bottom:14px;font-size:11px;color:#334155">
+        <strong>Payment Channels:</strong> Cash ${escapeHtml(formatMoney(shift.cashTotal))} · M-Pesa ${escapeHtml(formatMoney(shift.mpesaTotal))} · Bank Card ${escapeHtml(formatMoney(shift.cardTotal))} · Wallet/QR ${escapeHtml(formatMoney(shift.walletQrTotal))} · Bank Transfer ${escapeHtml(formatMoney(shift.bankTransferTotal))} · Credit ${escapeHtml(formatMoney(shift.creditTotal))}
       </div>
       <table style="width:100%;border-collapse:collapse;font-size:12px">
         <thead>
@@ -427,10 +484,11 @@ export function printBusinessSheet(
             <th style="padding:7px;text-align:left">SKU / Product</th>
             <th style="padding:7px;text-align:right">Qty</th>
             <th style="padding:7px;text-align:right">Revenue</th>
+            <th style="padding:7px;text-align:right">Tax</th>
             <th style="padding:7px;text-align:right">Gross Profit</th>
           </tr>
         </thead>
-        <tbody>${rowsHtml || '<tr><td colspan="5" style="padding:14px;text-align:center">No sales recorded in this range.</td></tr>'}</tbody>
+        <tbody>${rowsHtml || '<tr><td colspan="6" style="padding:14px;text-align:center">No sales recorded in this range.</td></tr>'}</tbody>
       </table>
       <p style="margin-top:18px;font-size:11px;color:#64748b;text-align:center">${escapeHtml(COPYRIGHT_NOTICE)}</p>
     </div>`
