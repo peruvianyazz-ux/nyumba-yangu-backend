@@ -172,7 +172,7 @@ jobs:
               }
             "
             rm -rf release-desktop/win-unpacked
-            npx electron-builder --config "$CFG" --win nsis
+            npx electron-builder --config "$CFG" --win nsis --publish never
             ls -lh "$OUT_EXE"
           }
 

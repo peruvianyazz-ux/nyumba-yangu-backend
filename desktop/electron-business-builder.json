@@ -10,6 +10,7 @@
     "output": "release-desktop"
   },
   "npmRebuild": false,
+  "publish": null,
   "files": [
     "dist/**/*",
     "desktop/electron-main.cjs",
