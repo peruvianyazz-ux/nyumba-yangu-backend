@@ -75,8 +75,8 @@ test('roundHalfUp2 and calculateEtimsLineTax maintain 2-decimal precision and KR
   assert.equal(receiptTotals.totAmt, 456);
 });
 
-test('All 16 business verticals expose KRA eTIMS UNSPSC defaults and respect tax regimes', () => {
-  assert.equal(Object.keys(ETIMS_VERTICAL_DEFAULTS).length, 16);
+test('All 18 business verticals expose KRA eTIMS UNSPSC defaults and respect tax regimes', () => {
+  assert.equal(Object.keys(ETIMS_VERTICAL_DEFAULTS).length, 18);
   for (const vertical of BUSINESS_VERTICALS) {
     const def = ETIMS_VERTICAL_DEFAULTS[vertical.id];
     assert.ok(def, `Missing eTIMS defaults for ${vertical.id}`);
@@ -84,12 +84,15 @@ test('All 16 business verticals expose KRA eTIMS UNSPSC defaults and respect tax
     assert.ok(['A', 'B', 'C', 'D', 'E'].includes(def.defaultTaxTyCd));
     assert.ok(ETIMS_TAX_TYPE_LABELS[def.defaultTaxTyCd]);
   }
+  assert.equal(ETIMS_VERTICAL_DEFAULTS.Energy.defaultTaxTyCd, 'E');
+  assert.equal(ETIMS_VERTICAL_DEFAULTS.ISPs.defaultTaxTyCd, 'B');
 
   // Tax regime overrides SKU band to D for turnover_tax and non_vat
   assert.equal(effectiveTaxTypeForSku({ tax_ty_cd: 'B', category: 'Shopping' }, 'vat_registered'), 'B');
   assert.equal(effectiveTaxTypeForSku({ tax_ty_cd: 'B', category: 'Shopping' }, 'turnover_tax'), 'D');
   assert.equal(effectiveTaxTypeForSku({ tax_ty_cd: 'E', category: 'Utilities & Tools' }, 'non_vat'), 'D');
   assert.equal(effectiveTaxTypeForSku({ category: 'Groceries' }, 'vat_registered'), 'C');
+  assert.equal(effectiveTaxTypeForSku({ category: 'Energy' }, 'vat_registered'), 'E');
 });
 
 test('KRA PIN validation, QR URL builder, and OSCU saveTrnsSalesOsdc / saveItem payload construction', () => {

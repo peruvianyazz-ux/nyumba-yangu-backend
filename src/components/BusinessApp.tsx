@@ -66,9 +66,9 @@ import {
 } from '../hooks/useHardwareBarcodeScanner.ts';
 import { downloadBusinessSummaryPdf, printBusinessSheet } from '../lib/pdfGenerator.ts';
 import { StoreAvatar, StoreIconPicker } from './StoreIconPicker.tsx';
-import { KENYA_COUNTIES, searchKenyaTowns, townsForCounty } from '../shared/kenyaLocations.ts';
+import { KENYA_COUNTIES } from '../shared/kenyaLocations.ts';
 import { compareCatalogAndVendorPrices, normalizeBarcode, suggestCanonicalTitle } from '../shared/canonicalProduct.ts';
-import { FIFTEEN_DEPARTMENTS } from '../shared/kenyaCatalog500k.ts';
+import { CATALOG_DEPARTMENTS } from '../shared/kenyaCatalog500k.ts';
 import { DEFAULT_PRODUCTS } from '../shared/catalog.ts';
 import {
   ETIMS_PAYMENT_LABELS,
@@ -107,7 +107,7 @@ const ALL_VENDOR_CATEGORIES = Array.from(
   new Set([
     ...BUSINESS_VERTICALS.map((v) => v.id),
     ...CATEGORIES.filter((c) => c !== 'All'),
-    ...FIFTEEN_DEPARTMENTS,
+    ...CATALOG_DEPARTMENTS,
   ])
 );
 import type {
@@ -146,6 +146,7 @@ import {
   type PosReceiptData,
 } from './BusinessModals.tsx';
 import { ProductThumbnail } from './ProductThumbnail.tsx';
+import { LocationSearchSelect } from './LocationSearchSelect.tsx';
 import { SponsoredAdBanner } from './SponsoredAdBanner.tsx';
 import { SummaryView } from './SummaryView.tsx';
 import { VISUAL_BANNERS } from '../lib/visualAssets.ts';
@@ -565,11 +566,6 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
   const locationComplete = Boolean(
     profile.county.trim() && profile.town.trim() && profile.exact_location.trim()
-  );
-
-  const townOptions = useMemo(
-    () => (profile.county ? townsForCounty(profile.county) : searchKenyaTowns('').map((t) => t.town)),
-    [profile.county]
   );
 
   const loadState = useCallback(async () => {
@@ -3498,20 +3494,21 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Town / Estate (Required)
                 </label>
-                <input
-                  type="text"
-                  list="maze-kenya-towns"
+                <LocationSearchSelect
                   value={profile.town}
-                  onChange={(e) => setProfile((p) => ({ ...p, town: e.target.value }))}
-                  placeholder="e.g. Westlands, Thika, Nyali"
-                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm min-h-[42px]"
+                  county={profile.county}
+                  onChange={(nextTown, matchedCounty) =>
+                    setProfile((p) => ({
+                      ...p,
+                      town: nextTown,
+                      ...(matchedCounty && !p.county ? { county: matchedCounty } : {}),
+                    }))
+                  }
+                  allowCustom
                   required
+                  placeholder="Search town or estate..."
+                  ariaLabel="Shop Town or Estate"
                 />
-                <datalist id="maze-kenya-towns">
-                  {townOptions.map((t) => (
-                    <option key={t} value={t} />
-                  ))}
-                </datalist>
               </div>
 
               <div>

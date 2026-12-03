@@ -9,19 +9,27 @@ import {
   getBusinessVertical,
   normalizeBusinessVerticalId,
 } from './businessVerticals.ts';
-import { FIFTEEN_DEPARTMENTS } from './kenyaCatalog500k.ts';
+import {
+  CATALOG_DEPARTMENTS,
+  FIFTEEN_DEPARTMENTS,
+} from './kenyaCatalog500k.ts';
 
-test('BUSINESS_VERTICALS covers all 15 retail departments plus Real Estate (16 total) with Shopping as default', () => {
+test('BUSINESS_VERTICALS covers all 17 retail/service departments plus Real Estate (18 total) with Shopping as default', () => {
   assert.equal(DEFAULT_BUSINESS_VERTICAL, 'Shopping');
-  assert.equal(BUSINESS_VERTICALS.length, FIFTEEN_DEPARTMENTS.length + 1);
+  assert.equal(CATALOG_DEPARTMENTS.length, 17);
+  assert.equal(FIFTEEN_DEPARTMENTS, CATALOG_DEPARTMENTS);
+  assert.equal(BUSINESS_VERTICALS.length, CATALOG_DEPARTMENTS.length + 1);
+  assert.equal(BUSINESS_VERTICALS.length, 18);
   const ids = new Set<string>(BUSINESS_VERTICALS.map((v) => v.id));
-  for (const dept of FIFTEEN_DEPARTMENTS) {
+  for (const dept of CATALOG_DEPARTMENTS) {
     assert.equal(ids.has(dept), true, `Missing vertical config for ${dept}`);
   }
   assert.equal(ids.has('Real Estate'), true, 'Missing vertical config for Real Estate');
+  assert.equal(ids.has('ISPs'), true, 'Missing vertical config for ISPs');
+  assert.equal(ids.has('Energy'), true, 'Missing vertical config for Energy');
 });
 
-test('Shopping preserves the exact default green theme while Services, Food, and Real Estate adapt appropriately', () => {
+test('Shopping preserves the exact default green theme while Services, Food, Real Estate, ISPs, and Energy adapt appropriately', () => {
   const fallback = getBusinessVertical(undefined);
   assert.equal(fallback.id, 'Shopping');
   assert.equal(fallback.theme.primaryHex, '#2EAB48');
@@ -55,6 +63,32 @@ test('Shopping preserves the exact default green theme while Services, Food, and
   assert.ok(fieldKeys.includes('floor_level'));
   assert.ok(fieldKeys.includes('deposit_terms'));
   assert.ok(fieldKeys.includes('rent_includes'));
+
+  const isps = getBusinessVertical('ISPs');
+  assert.equal(isps.id, 'ISPs');
+  assert.equal(isps.theme.primaryHex, '#0891B2');
+  assert.equal(isps.fields.showBarcode, false);
+  assert.equal(isps.fields.defaultUnit, 'month');
+  assert.equal(isps.purchaseMode, 'supplies');
+  assert.ok(isps.itemModes?.includes('Home Fiber (FTTH)'));
+  assert.ok(isps.itemModes?.includes('Public Wi-Fi Hotspot Pass'));
+  const ispKeys = isps.customFields.map((f) => f.key);
+  assert.ok(ispKeys.includes('connection_tech'));
+  assert.ok(ispKeys.includes('speed_mbps'));
+  assert.ok(ispKeys.includes('coverage_areas'));
+
+  const energy = getBusinessVertical('Energy');
+  assert.equal(energy.id, 'Energy');
+  assert.equal(energy.theme.primaryHex, '#CA8A04');
+  assert.equal(energy.fields.showBarcode, true);
+  assert.equal(energy.fields.defaultUnit, 'litre');
+  assert.equal(energy.purchaseMode, 'resale');
+  assert.ok(energy.itemModes?.includes('Petroleum Fuel (PMS / AGO / IK)'));
+  assert.ok(energy.itemModes?.includes('Turnkey Solar Installation'));
+  const energyKeys = energy.customFields.map((f) => f.key);
+  assert.ok(energyKeys.includes('energy_sub_category'));
+  assert.ok(energyKeys.includes('capacity_rating'));
+  assert.ok(energyKeys.includes('certification_std'));
 });
 
 test('every vertical photo references an existing file in public/assets/aistudio', () => {
@@ -70,12 +104,15 @@ test('every vertical photo references an existing file in public/assets/aistudio
   }
 });
 
-test('normalizeBusinessVerticalId handles case variations, real estate, and unknown fallback safely', () => {
+test('normalizeBusinessVerticalId handles case variations, real estate, ISPs, Energy, and unknown fallback safely', () => {
   assert.equal(normalizeBusinessVerticalId('services'), 'Services');
   assert.equal(normalizeBusinessVerticalId('real estate'), 'Real Estate');
+  assert.equal(normalizeBusinessVerticalId('fiber internet'), 'ISPs');
+  assert.equal(normalizeBusinessVerticalId('solar installation'), 'Energy');
   assert.equal(normalizeBusinessVerticalId('unknown-type'), 'Shopping');
   const units = buildVerticalUnitOptions(getBusinessVertical('Services'), 'box');
   assert.ok(units.includes('session'));
   assert.ok(units.includes('box'));
   assert.ok(units.includes('unit(s)'));
 });
+

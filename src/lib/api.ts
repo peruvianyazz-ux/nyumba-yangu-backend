@@ -173,6 +173,36 @@ async function requestJson<T>(
   return data as T;
 }
 
+const inFlightPublicGets = new Map<string, Promise<unknown>>();
+const shortPublicGetCache = new Map<string, { expiresAt: number; data: unknown }>();
+
+function cachedPublicGet<T>(
+  cacheKey: string,
+  ttlMs: number,
+  fetcher: () => Promise<T>
+): Promise<T> {
+  const now = Date.now();
+  const cached = shortPublicGetCache.get(cacheKey);
+  if (cached && cached.expiresAt > now) {
+    return Promise.resolve(cached.data as T);
+  }
+  const existing = inFlightPublicGets.get(cacheKey);
+  if (existing) return existing as Promise<T>;
+  const pending = fetcher()
+    .then((res) => {
+      if (ttlMs > 0) {
+        if (shortPublicGetCache.size > 80) shortPublicGetCache.clear();
+        shortPublicGetCache.set(cacheKey, { expiresAt: Date.now() + ttlMs, data: res });
+      }
+      return res;
+    })
+    .finally(() => {
+      inFlightPublicGets.delete(cacheKey);
+    });
+  inFlightPublicGets.set(cacheKey, pending);
+  return pending;
+}
+
 export const api = {
   ping: () => requestJson<{ ok: boolean }>('GET', '/api/ping'),
 
@@ -633,9 +663,9 @@ export const api = {
     if (params?.county && params.county !== 'All') qs.set('county', params.county);
     if (params?.page) qs.set('page', String(params.page));
     if (params?.limit) qs.set('limit', String(params.limit));
-    return requestJson<CatalogSearchResponse>(
-      'GET',
-      `/api/catalog/search${qs.toString() ? `?${qs.toString()}` : ''}`
+    const url = `/api/catalog/search${qs.toString() ? `?${qs.toString()}` : ''}`;
+    return cachedPublicGet<CatalogSearchResponse>(`catalog:${url}`, 15_000, () =>
+      requestJson<CatalogSearchResponse>('GET', url)
     );
   },
 
@@ -668,7 +698,8 @@ export const api = {
     if (params?.destinationTown) qs.set('destination_town', params.destinationTown);
     if (params?.mode) qs.set('mode', params.mode);
     if (params?.limit) qs.set('limit', String(params.limit));
-    return requestJson('GET', `/api/routes${qs.toString() ? `?${qs.toString()}` : ''}`);
+    const url = `/api/routes${qs.toString() ? `?${qs.toString()}` : ''}`;
+    return cachedPublicGet(`routes:${url}`, 30_000, () => requestJson('GET', url));
   },
 
   shareMarketPrice: (
@@ -1376,9 +1407,15 @@ export const api = {
       token
     ),
 
-  getPolicies: () => requestJson<{ policies: Policies }>('GET', '/api/policies'),
+  getPolicies: () =>
+    cachedPublicGet<{ policies: Policies }>('policies', 60_000, () =>
+      requestJson<{ policies: Policies }>('GET', '/api/policies')
+    ),
 
-  getReleases: () => requestJson<ReleasesInfo>('GET', '/api/releases'),
+  getReleases: () =>
+    cachedPublicGet<ReleasesInfo>('releases', 60_000, () =>
+      requestJson<ReleasesInfo>('GET', '/api/releases')
+    ),
 
   adminSavePolicies: (token: string | null, policies: Partial<Policies>) =>
     requestJson<{ policies: Policies }>(

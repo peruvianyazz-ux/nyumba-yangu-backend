@@ -640,7 +640,7 @@ export function normalizeAd(
   };
 }
 
-export const POLICIES_SCHEMA_REVISION = 2;
+export const POLICIES_SCHEMA_REVISION = 3;
 
 export const DEFAULT_SETUP_GUIDE =
   '1. Lightweight Android App (.apk under 15 MB)\n' +
@@ -655,10 +655,10 @@ export const DEFAULT_SETUP_GUIDE =
   '- Local changes cache immediately and sync automatically across your connected devices.\n\n' +
   '4. Consumer Smart Shopping, Trip Planner & Calendar\n' +
   '- Compare live vendor stock and community prices across 500,000+ canonical East African products before leaving home.\n' +
-  '- Plan trips across all 47 Kenyan counties with Travelling & Transport route fare estimates, track Bought / Depleted / Planned dates on the Calendar, and export A4 PDF expenditure statements.\n\n' +
-  '5. Maze® Business (16 Industry Workspaces), POS & M-Pesa Express\n' +
-  '- Choose your business category (Shopping, Groceries, Food, Travelling & Transport, Events & Planners, Real Estate, Building & Construction, Electronics, Clothes & Shoes, Fashion, Services, Furniture, Home Accessories, Kitchen, School, or Utilities & Tools) to open tailored inventory, SACCO dispatch, or ticketing forms.\n' +
-  '- Store owners configure County, Town, and Exact Location, compress product photos to HD WebP thumbnails, lock counter tills with 4-digit Cashier PINs, connect external tills via Store Sync API Key, and publish M-Pesa Express sponsored ads.';
+  '- Plan trips across 100+ towns per county across all 47 Kenyan counties with Travelling & Transport route fare estimates, track Bought / Depleted / Planned dates on the Calendar, and export A4 PDF expenditure statements.\n\n' +
+  '5. Maze® Business (18 Industry Workspaces), POS & KRA eTIMS\n' +
+  '- Choose your business category (Shopping, Groceries, Food, Travelling & Transport, Events & Planners, Real Estate, ISPs, Energy, Building & Construction, Electronics, Clothes & Shoes, Fashion, Services, Furniture, Home Accessories, Kitchen, School, or Utilities & Tools) to open tailored inventory, SACCO dispatch, ISP packages, solar/fuel meters, or ticketing forms.\n' +
+  '- Store owners configure County, searchable Town/Area, and Exact Location, compress product photos to HD WebP thumbnails, lock counter tills with 4-digit Cashier PINs, process Cash/M-Pesa/Card/Wallet QR/Bank Transfers with optional KRA eTIMS OSCU/VSCU fiscalization, and publish M-Pesa Express sponsored ads.';
 
 export const DEFAULT_PRIVACY_POLICY =
   'Maze® (Nyumba Yangu & Maze® Business), operated by Maze Technologies (Sole Proprietorship, P.O. Box 00100, Nairobi, Kenya), respects your privacy and complies with the Kenya Data Protection Act, 2019, as well as Google Play and Microsoft Store data safety standards.\n\n' +
@@ -690,8 +690,8 @@ export const DEFAULT_TERMS_OF_SERVICE =
   '2. Neutral Price & Availability Platform Disclaimer (No Transaction Custody)\n' +
   '- Maze® does not buy, sell, store, ship, or hold escrow funds between consumers and vendors for listed shop goods, transport fares, rentals, or event tickets. Purchases occur directly at the vendor premises or via the vendor/organizer.\n' +
   '- Canonical catalog suggestions, Kenyan route fare estimates, stock badges, and community prices are informational planning tools; always confirm final availability and fare directly with the merchant or SACCO operator.\n\n' +
-  '3. Vendor, SACCO Transport, Real Estate & Event Listings Conduct\n' +
-  '- Merchants publishing across any of the 16 business categories must list genuine goods, services, properties, or events with truthful KES prices, specifications, and accurate Kenyan County/Town locations.\n' +
+  '3. Vendor, SACCO Transport, Real Estate, ISP, Energy & Event Listings Conduct\n' +
+  '- Merchants publishing across any of the 18 business categories must list genuine goods, connectivity plans, petroleum/LPG/solar energy products, services, properties, or events with truthful KES prices, specifications, and accurate Kenyan County/Town locations.\n' +
   '- You warrant that product photos and descriptions uploaded for public listings are owned or licensed by you and do not infringe intellectual property, depict private individuals without consent, or contain illegal, counterfeit, or misleading items.\n' +
   '- Administrators may remove violating listings/events/market entries or suspend accounts without prior notice to protect marketplace integrity.\n\n' +
   '4. Paid Promotions via M-Pesa Express, E2EE Recovery & Account Security\n' +

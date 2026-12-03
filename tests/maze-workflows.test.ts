@@ -127,8 +127,8 @@ function makeTestUser(overrides: Partial<StoredUserRecord> = {}): StoredUserReco
   };
 }
 
-test('All 16 business verticals expose tailored quick actions for Events & Transport', () => {
-  assert.equal(BUSINESS_VERTICALS.length, 16);
+test('All 18 business verticals expose tailored quick actions for Events & Transport', () => {
+  assert.equal(BUSINESS_VERTICALS.length, 18);
   for (const v of BUSINESS_VERTICALS) {
     assert.ok(Array.isArray(v.quickActions) && v.quickActions.length >= 3, `${v.id} missing quickActions`);
   }
@@ -829,7 +829,7 @@ test('Worker concurrent sign-in succeeds for admin and dev1 without cross-reques
   // First request fails mid-DDL without poisoning module-level shared promises for subsequent requests
   const failedInitResp = await workerApp.fetch(new Request('https://example.workers.dev/api/policies'), env);
   assert.equal(failedInitResp.status, 500);
-  assert.equal(kv.get('schema:extended_v5'), undefined);
+  assert.equal(kv.get('schema:extended_v6'), undefined);
 
   // Burst concurrent sign-ins for admin and dev1 must all resolve independently
   const [adminRes, dev1Res, policiesRes] = await Promise.all([
@@ -865,7 +865,7 @@ test('Worker concurrent sign-in succeeds for admin and dev1 without cross-reques
   assert.ok(dev1Json.token);
 
   assert.equal(policiesRes.status, 200);
-  assert.equal(kv.get('schema:extended_v5')?.v, '1');
+  assert.equal(kv.get('schema:extended_v6')?.v, '1');
 
   // Guard against re-introducing cross-request promise caches in Worker code
   const workerSource = fs.readFileSync(path.join(process.cwd(), 'worker/index.ts'), 'utf8');
@@ -874,37 +874,38 @@ test('Worker concurrent sign-in succeeds for admin and dev1 without cross-reques
   assert.equal(gateSource.includes('waitQueue'), false);
 });
 
-test('Policies v2, EULA, and mergeStoredPolicies align with Email/Google verification and 16 verticals', () => {
-  assert.equal(POLICIES_SCHEMA_REVISION, 2);
+test('Policies v3, EULA, and mergeStoredPolicies align with Email/Google verification, 18 verticals, and 100+ towns/county', () => {
+  assert.equal(POLICIES_SCHEMA_REVISION, 3);
   assert.match(DEFAULT_PRIVACY_POLICY, /Email.*Google Sign-In/i);
   assert.match(DEFAULT_PRIVACY_POLICY, /Data Protection Act/i);
   assert.match(DEFAULT_TERMS_OF_SERVICE, /End-User License Agreement \(EULA\)/i);
-  assert.match(DEFAULT_TERMS_OF_SERVICE, /16 business categories/i);
+  assert.match(DEFAULT_TERMS_OF_SERVICE, /18 business categories/i);
   assert.match(DEFAULT_AD_POLICY, /M-Pesa Express/i);
   assert.match(DEFAULT_SETUP_GUIDE, /6-digit Email verification/i);
 
-  // Legacy stored policies without policy_revision < 2 upgrade text automatically while keeping download URL/version
+  // Legacy stored policies without policy_revision < 3 upgrade text automatically while keeping download URL/version
   const upgraded = mergeStoredPolicies({
+    policy_revision: 2,
     latest_android_version: '2.5.0',
     android_download_url: 'https://example.com/custom.apk',
     privacy_policy: 'Very old v1 privacy policy mentioning deprecated flows.',
     terms_of_service: 'Very old v1 terms.',
     updated: '2025-01-01T00:00:00',
   });
-  assert.equal(upgraded.policy_revision, 2);
+  assert.equal(upgraded.policy_revision, 3);
   assert.equal(upgraded.latest_android_version, '2.5.0');
   assert.equal(upgraded.android_download_url, 'https://example.com/custom.apk');
   assert.equal(upgraded.privacy_policy, DEFAULT_PRIVACY_POLICY);
   assert.equal(upgraded.terms_of_service, DEFAULT_TERMS_OF_SERVICE);
 
-  // Custom v2 edits are preserved intact
-  const customV2 = mergeStoredPolicies({
-    policy_revision: 2,
-    privacy_policy: 'Custom admin v2 policy',
-    terms_of_service: 'Custom admin v2 EULA',
+  // Custom v3 edits are preserved intact
+  const customV3 = mergeStoredPolicies({
+    policy_revision: 3,
+    privacy_policy: 'Custom admin v3 policy',
+    terms_of_service: 'Custom admin v3 EULA',
   });
-  assert.equal(customV2.privacy_policy, 'Custom admin v2 policy');
-  assert.equal(customV2.terms_of_service, 'Custom admin v2 EULA');
+  assert.equal(customV3.privacy_policy, 'Custom admin v3 policy');
+  assert.equal(customV3.terms_of_service, 'Custom admin v3 EULA');
 });
 
 test('Admin Console governance: overview stats, account filters, role/verify/suspend/delete, and content moderation', async () => {
@@ -1400,5 +1401,99 @@ test('Item thumbnails survive consumer household sync, resolve across sources, a
   const cnSale = cnRes.sales.find((s) => s.receipt_id === cnRes.credit_note_receipt_id);
   assert.equal(cnSale?.image_url, vendorThumb);
 });
+
+test('adminLaunchTestAccounts updates untouched dev19/dev20 to ISPs/Energy while preserving active accounts with SKUs', async () => {
+  const kv = new MemoryKvClient();
+  const store = new HouseholdStore(kv);
+
+  // Pre-seed dev18 (has SKU -> customized), dev19 (untouched older profile), and dev20 (untouched older profile)
+  const dev18 = makeTestUser({
+    uid: 'test_dev_18',
+    username: 'dev18',
+    role: 'vendor',
+    vendor_profile: {
+      shop_name: 'Custom Active Shop 18',
+      county: 'Nairobi',
+      town: 'Kilimani',
+      exact_location: 'Yaya Wing',
+      contact_info: '+254700000018',
+      business_type: 'Food',
+    },
+  });
+  const dev19Old = makeTestUser({
+    uid: 'test_dev_19',
+    username: 'dev19',
+    role: 'vendor',
+    vendor_profile: {
+      shop_name: 'Legacy Dev 19 Electronics',
+      county: 'Nairobi',
+      town: 'Kilimani',
+      exact_location: 'Old Spot',
+      contact_info: '+254700000019',
+      business_type: 'Electronics',
+    },
+  });
+  const dev20Old = makeTestUser({
+    uid: 'test_dev_20',
+    username: 'dev20',
+    role: 'vendor',
+    vendor_profile: {
+      shop_name: 'Legacy Dev 20 Groceries',
+      county: 'Kakamega',
+      town: 'Kakamega Town',
+      exact_location: 'Old Market',
+      contact_info: '+254700000020',
+      business_type: 'Groceries',
+    },
+  });
+
+  const adminUser = makeTestUser({
+    uid: 'adm_launch_test',
+    username: 'admin',
+    admin: true,
+    role: 'admin',
+  });
+
+  await kv.saveIfUnchanged(
+    USERS_KEY,
+    fingerprint(null),
+    encodePayload({ users: [adminUser, dev18, dev19Old, dev20Old] }, false)
+  );
+
+  // Register stock on dev18 so it counts as active/touched
+  await store.bulkSaveVendorSkus(
+    dev18,
+    [
+      {
+        sku_code: 'FD-1',
+        name: 'Pilau Beef Plate',
+        category: 'Food',
+        unit: 'plate',
+        cost_price: 200,
+        sell_price: 450,
+        units_remaining: 15,
+        reorder_level: 3,
+        published: true,
+      },
+    ],
+    []
+  );
+
+  const launchStatus = await store.adminManageTestAccounts(adminUser, 'launch');
+  assert.equal(launchStatus.active_count, 20);
+
+  const refreshedDev18 = await store.signIn('dev18', TEST_ACCOUNT_DEFAULT_PASSWORD);
+  const refreshedDev19 = await store.signIn('dev19', TEST_ACCOUNT_DEFAULT_PASSWORD);
+  const refreshedDev20 = await store.signIn('dev20', TEST_ACCOUNT_DEFAULT_PASSWORD);
+
+  assert.equal(refreshedDev18.vendor_profile?.shop_name, 'Custom Active Shop 18');
+  assert.equal(refreshedDev18.vendor_profile?.business_type, 'Food');
+  assert.equal(refreshedDev19.vendor_profile?.business_type, 'ISPs');
+  assert.equal(refreshedDev20.vendor_profile?.business_type, 'Energy');
+});
+
+
+
+
 
 

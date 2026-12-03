@@ -188,6 +188,26 @@ export const VerticalIllustration: React.FC<{ id: BusinessVerticalId; accentHex:
           <path d="M10.5 12.5h2M15.5 12.5h2" />
         </svg>
       );
+    case 'ISPs':
+      // Fiber & Wi-Fi broadcast tower / router arcs
+      return (
+        <svg {...props}>
+          <path d="M7 10.5a10 10 0 0 1 14 0" />
+          <path d="M9.8 13.5a6 6 0 0 1 8.4 0" />
+          <circle cx="14" cy="17.5" r="1.7" fill={accentHex} stroke="none" />
+          <rect x="6" y="20.5" width="16" height="3.5" rx="1.4" />
+          <path d="M10 22.2h.01M14 22.2h4" />
+        </svg>
+      );
+    case 'Energy':
+      // Solar sun rays + clean energy lightning / panel
+      return (
+        <svg {...props}>
+          <circle cx="14" cy="14" r="5" fill={accentHex} fillOpacity="0.18" />
+          <path d="M14 4v2.5M14 21.5V24M4 14h2.5M21.5 14H24M7.2 7.2 9 9M19 19l1.8 1.8M20.8 7.2 19 9M9 19l-1.8 1.8" />
+          <path d="m14.6 10.6-2.4 3.4h2.4l-1.2 3.4 2.6-3.6h-2.3l.9-3.2Z" fill={accentHex} stroke="none" />
+        </svg>
+      );
   }
 };
 

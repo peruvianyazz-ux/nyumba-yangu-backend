@@ -25,7 +25,7 @@ import {
   wrapDekWithPassword,
 } from '../lib/crypto.ts';
 import { downloadTextPdf } from '../lib/pdfGenerator.ts';
-import { KENYA_COUNTIES, searchKenyaTowns, townsForCounty } from '../shared/kenyaLocations.ts';
+import { KENYA_COUNTIES, townsForCounty } from '../shared/kenyaLocations.ts';
 import {
   COMPANY_ADDRESS,
   COMPANY_NAME,
@@ -40,6 +40,7 @@ import type { Policies, SessionInfo, VendorProfile } from '../shared/types.ts';
 import type { BusinessVerticalId } from '../shared/businessVerticals.ts';
 import { usePWAInstall } from '../hooks/usePWAInstall.ts';
 import { BusinessTypeSelectorGrid } from './BusinessTypeSelectorGrid.tsx';
+import { LocationSearchSelect } from './LocationSearchSelect.tsx';
 import { RecoveryKeyModal } from './RecoveryKeyModal.tsx';
 import { StoreIconPicker } from './StoreIconPicker.tsx';
 import authBgBusiness from '../assets/images/auth_bg_business.webp';
@@ -146,8 +147,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
   const policies = initialPolicies || defaultPolicies();
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
-  const suggestedTowns = townsForCounty(county);
-  const filteredTowns = searchKenyaTowns(town, county);
 
   const clearFeedback = () => {
     setError('');
@@ -1070,21 +1069,18 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                       <label className="block text-xs font-medium text-white/85 mb-1">
                         Town / Centre *
                       </label>
-                      <input
-                        list="signup-kenya-towns"
+                      <LocationSearchSelect
                         value={town}
-                        onChange={(e) => setTown(e.target.value)}
-                        placeholder="Type or select town"
-                        className="w-full min-h-[40px] rounded-xl border border-white/25 bg-white/15 px-3 text-xs text-white placeholder:text-white/55"
+                        county={county}
+                        onChange={(nextTown, matchedCounty) => {
+                          setTown(nextTown);
+                          if (!county && matchedCounty) setCounty(matchedCounty);
+                        }}
+                        variant="dark"
+                        allowCustom
+                        placeholder="Search town or estate..."
+                        ariaLabel="Town or Centre"
                       />
-                      <datalist id="signup-kenya-towns">
-                        {(filteredTowns.length
-                          ? filteredTowns.map((t) => t.town)
-                          : suggestedTowns
-                        ).map((t) => (
-                          <option key={t} value={t} />
-                        ))}
-                      </datalist>
                     </div>
                   </div>
                   <div>
@@ -1538,19 +1534,18 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     <label className="block text-xs font-medium text-white/85 mb-1">
                       Town / Centre *
                     </label>
-                    <input
-                      list="fb-kenya-towns"
+                    <LocationSearchSelect
                       value={town}
-                      onChange={(e) => setTown(e.target.value)}
-                      className="w-full min-h-[40px] rounded-xl border border-white/25 bg-white/15 px-3 text-xs text-white placeholder:text-white/55"
+                      county={county}
+                      onChange={(nextTown, matchedCounty) => {
+                        setTown(nextTown);
+                        if (!county && matchedCounty) setCounty(matchedCounty);
+                      }}
+                      variant="dark"
+                      allowCustom
+                      placeholder="Search town or estate..."
+                      ariaLabel="Town or Centre"
                     />
-                    <datalist id="fb-kenya-towns">
-                      {(filteredTowns.length ? filteredTowns.map((t) => t.town) : suggestedTowns).map(
-                        (t) => (
-                          <option key={t} value={t} />
-                        )
-                      )}
-                    </datalist>
                   </div>
                 </div>
                 <div>

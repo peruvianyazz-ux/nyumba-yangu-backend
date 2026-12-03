@@ -1425,6 +1425,307 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
       unitOptions: ['month', 'night', 'year', 'sqft', 'acre', 'plot', 'property', 'unit(s)'],
     },
   },
+  {
+    id: 'ISPs',
+    shortLabel: 'ISPs & Fiber',
+    gridLabel: 'ISP & Fiber',
+    businessSubtitle: 'Home Fiber, WISP & Hotspots',
+    appTitle: 'Maze® Fiber & ISP',
+    heroEyebrow: 'Broadband Plans, Routers & Bandwidth Desk',
+    heroHeadline: 'Manage fiber packages, hotspot vouchers, CPE routers, and estate coverage.',
+    moreTagline: 'Live Broadband & Coverage Sync',
+    moreHeadline: 'Publish Mbps speeds, FUP policies, installation fees, and covered estates clearly.',
+    heroImage: '/assets/aistudio/isp_fiber_hub.jpg',
+    heroAlt: 'Kenyan ISP fiber router hub with cyan indicator lights and patch cables',
+    galleryImages: ['/assets/aistudio/isp_fiber_hub.jpg'],
+    purchaseMode: 'supplies',
+    allowPhotoUpload: true,
+    itemModes: [
+      'Home Fiber (FTTH)',
+      'Wireless / WISP',
+      'Public Wi-Fi Hotspot Pass',
+      'Business Dedicated Link',
+      'Router / CPE & Installation',
+    ],
+    customFields: [
+      {
+        key: 'connection_tech',
+        label: 'Network Technology',
+        type: 'select',
+        options: [
+          'FTTH Fiber Optic',
+          'Fixed Wireless (5GHz / WISP)',
+          '4G/5G SIM Router',
+          'Mesh Wi-Fi Hotspot',
+          'Satellite / Starlink Backhaul',
+        ],
+      },
+      {
+        key: 'speed_mbps',
+        label: 'Speed Tier (Mbps)',
+        type: 'text',
+        placeholder: 'e.g. 20 Mbps Down / 10 Mbps Up',
+      },
+      {
+        key: 'data_policy',
+        label: 'Data Cap / FUP',
+        type: 'text',
+        placeholder: 'e.g. Unlimited · No Throttling / 1TB FUP',
+      },
+      {
+        key: 'hardware_cpe',
+        label: 'Router & Installation Fee',
+        type: 'text',
+        placeholder: 'e.g. Free Dual-Band ONT · KES 2,500 Install',
+      },
+      {
+        key: 'coverage_areas',
+        label: 'Covered Estates / Towns',
+        type: 'text',
+        placeholder: 'e.g. Kilimani, Kileleshwa, Lavington, Roysambu',
+      },
+    ],
+    quickActions: [
+      {
+        id: 'isp_add_plan',
+        label: 'Add Fiber / WISP Plan',
+        subtitle: 'Mbps speed, estate coverage & fee',
+        kind: 'quick_sku',
+        accent: 'primary',
+        prefill: {
+          category: 'ISPs',
+          unit: 'month',
+          item_mode: 'Home Fiber (FTTH)',
+        },
+      },
+      {
+        id: 'isp_add_hotspot',
+        label: 'Create Hotspot Pass',
+        subtitle: 'Hourly, daily or weekly Wi-Fi voucher',
+        kind: 'quick_sku',
+        accent: 'amber',
+        prefill: {
+          category: 'ISPs',
+          unit: 'hotspot_pass',
+          item_mode: 'Public Wi-Fi Hotspot Pass',
+        },
+      },
+      {
+        id: 'isp_collect_sub',
+        label: 'Renew Subscriber / Till',
+        subtitle: 'Record M-Pesa, card or bank renewal',
+        kind: 'pos_checkout',
+        accent: 'slate',
+      },
+      {
+        id: 'isp_log_backhaul',
+        label: 'Log Bandwidth / Mast Cost',
+        subtitle: 'Upstream fiber, tower power & CPE stock',
+        kind: 'quick_expense',
+        accent: 'slate',
+        prefill: {
+          category: 'ISPs',
+          unit: 'unit(s)',
+          expense_mode: 'service_consumable',
+        },
+      },
+    ],
+    theme: {
+      primaryHex: '#0891B2',
+      primaryHoverHex: '#0E7490',
+      gradientCss: 'linear-gradient(135deg, #0891B2 0%, #06B6D4 100%)',
+      activeShadowCss: '0 4px 14px rgba(8, 145, 178, 0.34)',
+      tintBgCss: 'rgba(236, 254, 255, 0.92)',
+      tintBorderCss: '#A5F3FC',
+      tintTextHex: '#155E75',
+      heroDarkHex: '#083344',
+      heroOverlayGradient:
+        'linear-gradient(90deg, rgba(8,51,68,0.94) 0%, rgba(14,116,144,0.82) 55%, rgba(6,182,212,0.28) 100%)',
+      heroTaglineColorHex: '#A5F3FC',
+    },
+    fields: {
+      codeLabel: 'Plan / Voucher Code',
+      codePlaceholder: 'ISP-20M',
+      showBarcode: false,
+      barcodeToggleLabel: 'Attach ONT / CPE Serial',
+      nameLabel: 'Internet Plan / Equipment Name',
+      namePlaceholder: 'e.g. 20 Mbps Unlimited Home Fiber Package',
+      specsLabel: 'SLA, Latency & Support Hours',
+      specsPlaceholder: 'e.g. 99.5% uptime, static IP optional, same-day estate installation',
+      specSuggestions: ['20 Mbps Unlimited', 'Zero Install Fee', '24/7 NOC Support'],
+      costLabel: 'Backhaul / CPE Cost',
+      priceLabel: 'Plan / Package Price (KES)',
+      stockLabel: 'Available Ports / Vouchers',
+      alertLabel: 'Low Port / Router Alert',
+      publishLabel: 'Publish Plan Live',
+      addButtonLabel: 'Add Plan / Hardware',
+      emptyStateCopy:
+        'No broadband plans or routers listed yet. Add Home Fiber packages, hotspot passes, WISP links, or CPE routers for nearby estates.',
+      inventoryHeading: 'Broadband Packages, Hotspot Passes & CPE Desk',
+      inventorySubheading:
+        'Publish Mbps speeds, FUP policies, router/install terms, and covered Kenyan estates for households comparing local ISPs.',
+      posHeading: 'Subscriber Renewals, Installs & Voucher POS',
+      posSubheading: 'Bill monthly renewals, hotspot passes, and router installations with eTIMS receipts.',
+      restockHeading: 'Upstream Bandwidth, Fiber Splicing & CPE Expenses',
+      restockSubheading: 'Log wholesale bandwidth, mast rent, fiber drops, and CPE purchases separately.',
+      purchaseSupplierLabel: 'Upstream Carrier / Hardware Supplier',
+      purchaseItemLabel: 'Bandwidth / Tower / CPE Expense',
+      purchaseDefaultAddToSkus: false,
+      defaultUnit: 'month',
+      unitOptions: ['month', 'hotspot_pass', 'Mbps', 'install', 'week', 'day', 'unit(s)'],
+    },
+  },
+  {
+    id: 'Energy',
+    shortLabel: 'Energy, Fuel & Solar',
+    gridLabel: 'Energy & Solar',
+    businessSubtitle: 'Petroleum, LPG & Solar Systems',
+    appTitle: 'Maze® Energy & Solar',
+    heroEyebrow: 'Petroleum Forecourt, LPG Depot & Solar Engineering',
+    heroHeadline: 'Track fuel pump prices, LPG cylinders, inverters, batteries, and solar installs.',
+    moreTagline: 'Fuel, LPG & Solar Sync',
+    moreHeadline: 'Publish live pump/LPG rates, kVA solar kits, EPRA compliance, and site installation quotes.',
+    heroImage: '/assets/aistudio/energy_solar_fuel.jpg',
+    heroAlt: 'Kenyan solar panel canopy station with LPG cylinder rack and hybrid inverters',
+    galleryImages: ['/assets/aistudio/energy_solar_fuel.jpg'],
+    purchaseMode: 'resale',
+    allowPhotoUpload: true,
+    itemModes: [
+      'Petroleum Fuel (PMS / AGO / IK)',
+      'LPG Gas Cylinder & Refill',
+      'Solar Panels & Inverters',
+      'Batteries & Backup Kits',
+      'Turnkey Solar Installation',
+    ],
+    customFields: [
+      {
+        key: 'energy_sub_category',
+        label: 'Energy Sector',
+        type: 'select',
+        options: [
+          'Super Petrol / Diesel / Kerosene',
+          'LPG Cooking Gas (6kg / 13kg / 50kg)',
+          'Monocrystalline Solar Panels',
+          'Hybrid Inverters & MPPT',
+          'Lithium LiFePO4 / Gel Batteries',
+          'Solar Water Heater / Pump',
+          'Engine Oil & Lubricants',
+        ],
+      },
+      {
+        key: 'capacity_rating',
+        label: 'Capacity / Wattage / Grade',
+        type: 'text',
+        placeholder: 'e.g. 550Wp Monocrystalline · 5kVA 48V · 13kg LPG · PMS Unleaded',
+      },
+      {
+        key: 'certification_std',
+        label: 'EPRA / KEBS Certification',
+        type: 'select',
+        options: [
+          'EPRA Pump / Depot Licensed',
+          'KEBS Valve & Seal Certified',
+          'EPRA Solar T1–T3 Compliant',
+          'IEC 61215 / Tier-1 Panel',
+        ],
+      },
+      {
+        key: 'install_deposit_terms',
+        label: 'Delivery / Deposit / Mounting',
+        type: 'text',
+        placeholder: 'e.g. Free regulator check · Roof mounting + breaker box included',
+      },
+    ],
+    quickActions: [
+      {
+        id: 'eng_add_fuel_lpg',
+        label: 'Add Fuel / LPG Price',
+        subtitle: 'Per litre pump rate or cylinder refill',
+        kind: 'quick_sku',
+        accent: 'primary',
+        prefill: {
+          category: 'Energy',
+          unit: 'cylinder',
+          item_mode: 'LPG Gas Cylinder & Refill',
+        },
+      },
+      {
+        id: 'eng_add_solar',
+        label: 'List Solar Kit / Inverter',
+        subtitle: 'Panels, LiFePO4 batteries & installs',
+        kind: 'quick_sku',
+        accent: 'amber',
+        prefill: {
+          category: 'Energy',
+          unit: 'system',
+          item_mode: 'Turnkey Solar Installation',
+        },
+      },
+      {
+        id: 'eng_forecourt_pos',
+        label: 'Forecourt / Depot POS',
+        subtitle: 'Pump, cylinder & solar eTIMS till',
+        kind: 'pos_checkout',
+        accent: 'slate',
+      },
+      {
+        id: 'eng_bulk_tanker',
+        label: 'Log Fuel / Solar Restock',
+        subtitle: 'Bulk tanker, LPG refills & panels',
+        kind: 'quick_expense',
+        accent: 'slate',
+        prefill: {
+          category: 'Energy',
+          unit: 'litre',
+          expense_mode: 'resale_stock',
+        },
+      },
+    ],
+    theme: {
+      primaryHex: '#CA8A04',
+      primaryHoverHex: '#A16207',
+      gradientCss: 'linear-gradient(135deg, #CA8A04 0%, #EAB308 100%)',
+      activeShadowCss: '0 4px 14px rgba(202, 138, 4, 0.34)',
+      tintBgCss: 'rgba(254, 252, 232, 0.94)',
+      tintBorderCss: '#FDE047',
+      tintTextHex: '#854D0E',
+      heroDarkHex: '#422006',
+      heroOverlayGradient:
+        'linear-gradient(90deg, rgba(66,32,6,0.94) 0%, rgba(133,77,14,0.82) 55%, rgba(234,179,8,0.28) 100%)',
+      heroTaglineColorHex: '#FEF08A',
+    },
+    fields: {
+      codeLabel: 'Fuel / Kit SKU',
+      codePlaceholder: 'ENG-13KG',
+      showBarcode: true,
+      barcodeToggleLabel: 'Attach Serial / Cylinder Barcode',
+      nameLabel: 'Fuel Grade, Gas Cylinder or Solar Package',
+      namePlaceholder: 'e.g. 5kVA Hybrid Solar Backup System (2x 550W + 5.1kWh Lithium)',
+      specsLabel: 'Output, Warranty & Safety Specs',
+      specsPlaceholder: 'e.g. 5kW MPPT, 6000-cycle LiFePO4 battery, 5-yr inverter warranty, EPRA licensed',
+      specSuggestions: ['EPRA Licensed', '5kVA Hybrid Kit', 'KEBS Sealed Cylinder'],
+      costLabel: 'Wholesale / Landed Cost',
+      priceLabel: 'Pump / Retail / Install Price (KES)',
+      stockLabel: 'Litres / Cylinders / Kits Remaining',
+      alertLabel: 'Reorder Tank / Stock Level',
+      publishLabel: 'Publish Live Rate',
+      addButtonLabel: 'Add Energy Product',
+      emptyStateCopy:
+        'No fuel rates, LPG refills, or solar systems listed yet. Add petrol/diesel pump prices, 6kg/13kg/50kg LPG, or turnkey solar packages.',
+      inventoryHeading: 'Petroleum Forecourt, LPG Cylinders & Solar Inventory',
+      inventorySubheading:
+        'Manage EPRA-aligned fuel rates, LPG refills, monocrystalline panels, hybrid inverters, and installation packages.',
+      posHeading: 'Forecourt, LPG & Solar Counter POS',
+      posSubheading: 'Process fuel, gas refills, and solar hardware with Band E (8%) or Band B (16%) KRA eTIMS tax.',
+      restockHeading: 'Tanker Deliveries, Cylinder Exchange & Solar Procurement',
+      restockSubheading: 'Record wholesale fuel tankers, LPG depot loads, solar panels, and battery stock.',
+      purchaseSupplierLabel: 'Oil Marketer / LPG Depot / Solar Distributor',
+      purchaseItemLabel: 'Fuel, Cylinder Batch or Solar Hardware',
+      purchaseDefaultAddToSkus: true,
+      defaultUnit: 'litre',
+      unitOptions: ['litre', 'cylinder', 'system', 'kit', 'panel', 'kWh', 'set', 'unit(s)'],
+    },
+  },
 ] as const;
 
 const VERTICAL_MAP: ReadonlyMap<string, BusinessVerticalConfig> = new Map(
@@ -1467,6 +1768,33 @@ export function normalizeBusinessVerticalId(raw?: unknown): BusinessVerticalId {
     lower.includes('plot')
   ) {
     return 'Real Estate';
+  }
+  if (
+    lower === 'isp' ||
+    lower === 'isps' ||
+    lower.includes('internet') ||
+    lower.includes('fiber') ||
+    lower.includes('fibre') ||
+    lower.includes('broadband') ||
+    lower.includes('wisp') ||
+    lower.includes('hotspot') ||
+    lower.includes('wi-fi') ||
+    lower.includes('wifi')
+  ) {
+    return 'ISPs';
+  }
+  if (
+    lower === 'energy' ||
+    lower.includes('petrol') ||
+    lower.includes('diesel') ||
+    lower.includes('fuel station') ||
+    lower.includes('kerosene') ||
+    lower.includes('solar install') ||
+    lower.includes('solar panel') ||
+    lower.includes('inverter') ||
+    lower.includes('lpg depot')
+  ) {
+    return 'Energy';
   }
   return DEFAULT_BUSINESS_VERTICAL;
 }

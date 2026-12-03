@@ -90,7 +90,7 @@ type MainTab = 'calendar' | 'purchases' | 'planner' | 'summary' | 'prices' | 'mo
 type PortalKind = 'consumer' | 'vendor';
 
 const POLL_INTERVAL_MS = 600_000; // 10-minute background data sync
-const CHAT_MARK_POLL_MS = 60_000; // 60-second lightweight unread check
+const CHAT_MARK_POLL_MS = 90_000; // 90-second lightweight unread check (free-tier friendly)
 const EDIT_DEBOUNCE_MS = 10_000; // 10-second write coalescing debounce for Cloudflare D1 free tier
 
 function makeId(): string {
@@ -681,7 +681,7 @@ export default function App() {
     return () => window.clearInterval(id);
   }, [session, syncNow, refreshMarket]);
 
-  // 60-second lightweight chat mark check
+  // 90-second lightweight chat mark check + immediate refresh on tab return
   useEffect(() => {
     if (!session) return;
     const id = window.setInterval(() => {
@@ -689,7 +689,16 @@ export default function App() {
         pollChatMark();
       }
     }, CHAT_MARK_POLL_MS);
-    return () => window.clearInterval(id);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && navigator.onLine) {
+        pollChatMark();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [session, pollChatMark]);
 
   // Sync immediately when device comes back online

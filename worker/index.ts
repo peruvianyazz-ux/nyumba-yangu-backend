@@ -802,6 +802,9 @@ async function sendEmailEdge(env: Env, toEmail: string, subject: string, textBod
 }
 
 // ---------- KV Store Helpers in D1 (revisions, rate limits, OTPs, policies) ----------
+let cachedAdsProjection: { rev: string; ads: SponsoredAd[] } | null = null;
+let cachedVendorFeed: { rev: number; vendorsZ: string } | null = null;
+
 async function kvGet(db: D1Database, key: string): Promise<string | null> {
   const row = await db
     .prepare('SELECT v, expires_at FROM kv_store WHERE k = ?')
@@ -816,6 +819,31 @@ async function kvGet(db: D1Database, key: string): Promise<string | null> {
   return row.v;
 }
 
+async function kvGetMany(db: D1Database, keys: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (keys.length === 0) return out;
+  const unique = Array.from(new Set(keys));
+  const placeholders = unique.map(() => '?').join(',');
+  const rows = await db
+    .prepare(`SELECT k, v, expires_at FROM kv_store WHERE k IN (${placeholders})`)
+    .bind(...unique)
+    .all<{ k: string; v: string; expires_at: number | null }>();
+  const nowSec = Math.floor(Date.now() / 1000);
+  const expired: string[] = [];
+  for (const row of rows.results) {
+    if (row.expires_at !== null && row.expires_at <= nowSec) {
+      expired.push(row.k);
+      continue;
+    }
+    out.set(row.k, row.v);
+  }
+  if (expired.length > 0) {
+    const expPlaceholders = expired.map(() => '?').join(',');
+    await db.prepare(`DELETE FROM kv_store WHERE k IN (${expPlaceholders})`).bind(...expired).run();
+  }
+  return out;
+}
+
 async function kvSet(db: D1Database, key: string, value: string, ttlSeconds: number | null = null): Promise<void> {
   const expiresAt = ttlSeconds !== null ? Math.floor(Date.now() / 1000) + Math.max(1, Math.floor(ttlSeconds)) : null;
   await db
@@ -828,7 +856,108 @@ async function kvBump(db: D1Database, key: string): Promise<number> {
   const cur = await kvGet(db, key);
   const next = (cur ? Number.parseInt(cur, 10) || 0 : 0) + 1;
   await kvSet(db, key, String(next), null);
+  if (key === 'market:rev') cachedAdsProjection = null;
+  if (key === 'vendor:rev') cachedVendorFeed = null;
   return next;
+}
+
+const publicIpBuckets = new Map<string, { count: number; resetAt: number }>();
+
+function publicIpRateLimit(
+  req: Request,
+  bucket: string,
+  limit: number,
+  windowMs: number
+): Response | null {
+  const ip =
+    req.headers.get('cf-connecting-ip') ||
+    req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+    'unknown';
+  const now = Date.now();
+  if (publicIpBuckets.size > 1000) {
+    for (const [k, v] of publicIpBuckets) {
+      if (v.resetAt <= now) publicIpBuckets.delete(k);
+    }
+    if (publicIpBuckets.size > 1000) {
+      publicIpBuckets.clear();
+    }
+  }
+  const key = `${bucket}:${ip}`;
+  const entry = publicIpBuckets.get(key);
+  if (!entry || entry.resetAt <= now) {
+    publicIpBuckets.set(key, { count: 1, resetAt: now + windowMs });
+    return null;
+  }
+  entry.count += 1;
+  if (entry.count > limit) {
+    const retryAfter = Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
+    return json(
+      { error: 'Too many requests. Please slow down briefly.', retry_after: retryAfter },
+      429,
+      { 'Retry-After': String(retryAfter) }
+    );
+  }
+  return null;
+}
+
+interface DefaultCacheLike {
+  match(req: Request): Promise<Response | undefined>;
+  put(req: Request, res: Response): Promise<void>;
+  delete(req: Request): Promise<boolean>;
+}
+
+function getDefaultEdgeCache(): DefaultCacheLike | null {
+  try {
+    const g = globalThis as unknown as { caches?: { default?: DefaultCacheLike } };
+    return g.caches && g.caches.default ? g.caches.default : null;
+  } catch {
+    return null;
+  }
+}
+
+async function edgeCacheGet(request: Request): Promise<Response | null> {
+  if (request.method !== 'GET') return null;
+  try {
+    const cache = getDefaultEdgeCache();
+    if (!cache) return null;
+    const hit = await cache.match(new Request(request.url, { method: 'GET' }));
+    return hit ? new Response(hit.body, hit) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function edgeCachePut(request: Request, response: Response, sMaxAge: number): Promise<Response> {
+  if (request.method !== 'GET' || response.status !== 200) return response;
+  const headers = new Headers(response.headers);
+  headers.set('Cache-Control', `public, max-age=${Math.min(60, sMaxAge)}, s-maxage=${sMaxAge}`);
+  const out = new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+  try {
+    const cache = getDefaultEdgeCache();
+    if (cache) {
+      await cache.put(new Request(request.url, { method: 'GET' }), out.clone());
+    }
+  } catch {
+    // Non-CF runtime (e.g. Node unit tests) ignores Cache API cleanly
+  }
+  return out;
+}
+
+async function edgeCacheDeleteByPath(requestUrl: string, path: string): Promise<void> {
+  try {
+    const cache = getDefaultEdgeCache();
+    if (!cache) return;
+    const u = new URL(requestUrl);
+    u.pathname = path;
+    u.search = '';
+    await cache.delete(new Request(u.toString(), { method: 'GET' }));
+  } catch {
+    // Ignore Cache API purge errors
+  }
 }
 
 async function kvCountFailure(db: D1Database, key: string, windowSeconds: number): Promise<number> {
@@ -1274,7 +1403,7 @@ async function saveVendorState(db: D1Database, uid: string, doc: VendorStateDoc)
   };
   await db
     .prepare('INSERT OR REPLACE INTO vendor_states (uid, payload, updated) VALUES (?, ?, ?)')
-    .bind(uid, JSON.stringify(trimmed), nowUtcIso())
+    .bind(uid, encodeZ(trimmed), nowUtcIso())
     .run();
 }
 
@@ -1370,7 +1499,7 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
   if (extendedTablesEnsured) return;
 
   try {
-    const schemaMarker = await kvGet(db, 'schema:extended_v5');
+    const schemaMarker = await kvGet(db, 'schema:extended_v6');
     if (schemaMarker === '1') {
       extendedTablesEnsured = true;
       return;
@@ -1453,6 +1582,11 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
     'CREATE INDEX IF NOT EXISTS idx_transport_routes_dest ON transport_routes (destination_county, destination_town, mode)',
     'CREATE INDEX IF NOT EXISTS idx_etims_queue_uid_status ON etims_queue (uid, status, created DESC)',
     'CREATE INDEX IF NOT EXISTS idx_etims_queue_receipt ON etims_queue (uid, receipt_id)',
+    'CREATE INDEX IF NOT EXISTS idx_events_county_date_feat ON events (county, event_date, is_featured DESC)',
+    'CREATE INDEX IF NOT EXISTS idx_vendor_listings_btype_loc_price ON vendor_listings (business_type, county, town, price ASC)',
+    'CREATE INDEX IF NOT EXISTS idx_vendor_listings_town_price ON vendor_listings (county, town, price ASC)',
+    'CREATE INDEX IF NOT EXISTS idx_kv_store_expires ON kv_store (expires_at)',
+    'CREATE INDEX IF NOT EXISTS idx_market_prices_canon_date ON market_prices (product, date DESC)',
   ];
   for (const sql of indexDdls) {
     try {
@@ -1468,7 +1602,7 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
     await kvSet(db, 'migration:purge_legacy_pitch_v1', '1', null);
   }
   try {
-    await kvSet(db, 'schema:extended_v5', '1', null);
+    await kvSet(db, 'schema:extended_v6', '1', null);
   } catch {
     // Non-fatal if kv_store write fails during bootstrap
   }
@@ -1757,8 +1891,12 @@ function mapExtendedAdRow(row: ExtendedAdRow): SponsoredAd {
   };
 }
 
-async function listAllAdsEdge(db: D1Database): Promise<SponsoredAd[]> {
+async function listAllAdsEdge(db: D1Database, knownMarketRev?: string | null): Promise<SponsoredAd[]> {
   await ensureExtendedTables(db);
+  const rev = knownMarketRev !== undefined ? knownMarketRev : await kvGet(db, 'market:rev');
+  if (rev && cachedAdsProjection && cachedAdsProjection.rev === rev) {
+    return cachedAdsProjection.ads;
+  }
   const extRows = await db
     .prepare('SELECT * FROM ads ORDER BY updated DESC LIMIT ?')
     .bind(MAX_ADS)
@@ -1774,9 +1912,13 @@ async function listAllAdsEdge(db: D1Database): Promise<SponsoredAd[]> {
   for (const r of extRows.results) {
     byId.set(r.id, mapExtendedAdRow(r));
   }
-  return Array.from(byId.values())
+  const result = Array.from(byId.values())
     .sort((a, b) => (b.updated || '').localeCompare(a.updated || ''))
     .slice(0, MAX_ADS);
+  if (rev) {
+    cachedAdsProjection = { rev, ads: result };
+  }
+  return result;
 }
 
 async function upsertExtendedAdEdge(db: D1Database, ad: SponsoredAd): Promise<void> {
@@ -2035,11 +2177,15 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
     // ---------- Public Info ----------
 
       if (pathname === '/api/policies' && request.method === 'GET') {
-        return json({ policies: await getPolicies(env.DB) });
+        const hit = await edgeCacheGet(request);
+        if (hit) return hit;
+        return edgeCachePut(request, json({ policies: await getPolicies(env.DB) }), 120);
       }
 
       if (pathname === '/api/releases' && request.method === 'GET') {
-        return json(await fetchLiveReleases(env.DB));
+        const hit = await edgeCacheGet(request);
+        if (hit) return hit;
+        return edgeCachePut(request, json(await fetchLiveReleases(env.DB)), 300);
       }
 
       if (pathname === '/api/session' && request.method === 'GET') {
@@ -3135,7 +3281,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           };
         });
 
-        const allAds = await listAllAdsEdge(env.DB);
+        const allAds = await listAllAdsEdge(env.DB, revRaw);
         const ads = allAds.filter((a) => isAdLive(a));
 
         if (compressed) {
@@ -3364,6 +3510,13 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         if (!hasFilter && clientRev !== null && clientRev === rev && rev > 0) {
           return json({ changed: false, rev });
         }
+        if (!hasFilter && compressed && limit === 300 && rev > 0 && cachedVendorFeed && cachedVendorFeed.rev === rev) {
+          return json(
+            { changed: true, rev, vendors_z: cachedVendorFeed.vendorsZ },
+            200,
+            { 'Cache-Control': 'private, max-age=15' }
+          );
+        }
 
         const whereParts: string[] = [];
         const binds: unknown[] = [];
@@ -3453,8 +3606,12 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         });
 
         if (compressed) {
+          const vendorsZ = encodeZ({ listings });
+          if (!hasFilter && limit === 300 && rev > 0) {
+            cachedVendorFeed = { rev, vendorsZ };
+          }
           return json(
-            { changed: true, rev, vendors_z: encodeZ({ listings }) },
+            { changed: true, rev, vendors_z: vendorsZ },
             200,
             { 'Cache-Control': 'private, max-age=15' }
           );
@@ -3463,6 +3620,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/catalog/search' && request.method === 'GET') {
+        const limited = publicIpRateLimit(request, 'catalog', 90, 60_000);
+        if (limited) return limited;
+        const hit = await edgeCacheGet(request);
+        if (hit) return hit;
         await ensureExtendedTables(env.DB);
         const q = (url.searchParams.get('q') || '').trim();
         const department = (url.searchParams.get('department') || '').trim();
@@ -3522,8 +3683,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               store_hint: r.store_hint || 'Kenyan Markets & Shops',
               ...(r.county ? { county: r.county } : {}),
             }));
-            return json(
-              {
+            return edgeCachePut(
+              request,
+              json({
                 items,
                 total: Math.max(items.length + offset, stats.total > 0 ? items.length : 0),
                 catalog_universe_total: stats.total,
@@ -3531,18 +3693,21 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                 page,
                 limit,
                 total_pages: Math.max(1, page + (items.length === limit ? 1 : 0)),
-              },
-              200,
-              { 'Cache-Control': 'public, max-age=300, s-maxage=600' }
+              }),
+              300
             );
           }
         }
 
         const result = searchKenyaCatalog500k({ q, department, county, canonicalKey, page, limit });
-        return json(result, 200, { 'Cache-Control': 'public, max-age=300, s-maxage=600' });
+        return edgeCachePut(request, json(result), 300);
       }
 
       if (pathname === '/api/routes' && request.method === 'GET') {
+        const limited = publicIpRateLimit(request, 'routes', 90, 60_000);
+        if (limited) return limited;
+        const hit = await edgeCacheGet(request);
+        if (hit) return hit;
         const q = (url.searchParams.get('q') || '').trim();
         const originCounty = (url.searchParams.get('origin_county') || '').trim();
         const originTown = (url.searchParams.get('origin_town') || '').trim();
@@ -3568,11 +3733,13 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                 mode: (mode || undefined) as Parameters<typeof estimateKenyaCorridorFare>[0]['mode'],
               })
             : null;
-        return json({ routes, estimate }, 200, { 'Cache-Control': 'public, max-age=600, s-maxage=900' });
+        return edgeCachePut(request, json({ routes, estimate }), 600);
       }
 
       // ---------- Local Community Events Endpoints ----------
       if (pathname === '/api/events' && request.method === 'GET') {
+        const hit = await edgeCacheGet(request);
+        if (hit) return hit;
         await ensureExtendedTables(env.DB);
         const countyFilter = (url.searchParams.get('county') || '').trim();
         const today = todayIso(env);
@@ -3613,9 +3780,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           updated: r.updated,
           expires_at: r.expires_at || undefined,
         }));
-        return json({ events }, 200, {
-          'Cache-Control': 'public, max-age=10, s-maxage=15',
-        });
+        return edgeCachePut(request, json({ events }), 60);
       }
 
       if (pathname === '/api/events' && request.method === 'POST') {
@@ -3721,6 +3886,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           updated: stamp,
           expires_at: expiresAt,
         };
+        await edgeCacheDeleteByPath(request.url, '/api/events');
         return json({ ok: true, event });
       }
 
@@ -3776,6 +3942,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           updated: stamp,
           expires_at: r.expires_at || undefined,
         };
+        await edgeCacheDeleteByPath(request.url, '/api/events');
         return json({ ok: true, event });
       }
 
@@ -3789,6 +3956,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         if (!row) return json({ error: 'Event not found' }, 404);
         if (row.owner_uid !== user.uid && !user.admin) return json({ error: 'Not allowed' }, 403);
         await env.DB.prepare('DELETE FROM events WHERE id = ?').bind(eventId).run();
+        await edgeCacheDeleteByPath(request.url, '/api/events');
         return json({ ok: true, deleted: eventId });
       }
 
@@ -5006,6 +5174,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           return json({ error: err instanceof Error ? err.message : 'Invalid ad details' }, 400);
         }
         await upsertExtendedAdEdge(env.DB, ad);
+        await kvBump(env.DB, 'market:rev');
 
         const consumerKey = (env.MPESA_CONSUMER_KEY || '').trim();
         const consumerSecret = (env.MPESA_CONSUMER_SECRET || '').trim();
@@ -6411,10 +6580,14 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/messages/mark' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
-        const uMark = (await kvGet(env.DB, `msgmark:${user.uid}`)) || '0';
-        const aMark = (await kvGet(env.DB, 'msgmark:announcements')) || '0';
+        const keys = user.admin
+          ? [`msgmark:${user.uid}`, 'msgmark:announcements', 'msgmark:global']
+          : [`msgmark:${user.uid}`, 'msgmark:announcements'];
+        const marks = await kvGetMany(env.DB, keys);
+        const uMark = marks.get(`msgmark:${user.uid}`) || '0';
+        const aMark = marks.get('msgmark:announcements') || '0';
         if (user.admin) {
-          const gMark = (await kvGet(env.DB, 'msgmark:global')) || '0';
+          const gMark = marks.get('msgmark:global') || '0';
           return json({ mark: `${gMark}:${uMark}:${aMark}` });
         }
         return json({ mark: `${uMark}:${aMark}` });
@@ -7001,9 +7174,41 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           hashedCreds.push(...batch);
         }
 
-        const stmts: D1PreparedStatement[] = hashedCreds.map(({ spec, hash }) =>
-          env.DB.prepare(
-            "INSERT INTO users (uid, username, salt, iterations, hash, admin, role, msg_visible, vendor_profile, approved, email, email_verified, pending, pending_email, created, created_ts, previous_usernames, auth_provider, has_local_password) VALUES (?, ?, '', 0, ?, 0, 'vendor', 1, ?, 1, ?, 1, 0, NULL, ?, ?, '[]', 'password', 1) ON CONFLICT(uid) DO UPDATE SET username = excluded.username, salt = '', iterations = 0, hash = excluded.hash, admin = 0, role = 'vendor', msg_visible = 1, vendor_profile = COALESCE(users.vendor_profile, excluded.vendor_profile), approved = 1, email = excluded.email, email_verified = 1, pending = 0, pending_email = NULL, has_local_password = 1"
+        const [existingStateRows, existingListingRows] = await Promise.all([
+          env.DB.prepare("SELECT uid, payload FROM vendor_states WHERE uid LIKE 'test_dev_%'").all<{
+            uid: string;
+            payload: string;
+          }>(),
+          env.DB.prepare("SELECT DISTINCT vendor_uid FROM vendor_listings WHERE vendor_uid LIKE 'test_dev_%'").all<{
+            vendor_uid: string;
+          }>(),
+        ]);
+
+        const activeTestUids = new Set<string>(existingListingRows.results.map((r) => r.vendor_uid));
+        for (const r of existingStateRows.results) {
+          try {
+            const doc = decodeZ<Partial<VendorStateDoc>>(r.payload) || {};
+            if (
+              Boolean(doc.skus?.length) ||
+              Boolean(doc.restocks?.length) ||
+              Boolean(doc.sales?.length) ||
+              Boolean(doc.dispatches?.length)
+            ) {
+              activeTestUids.add(r.uid);
+            }
+          } catch {
+            // Treat unreadable vendor state as touched to avoid overwriting data
+            activeTestUids.add(r.uid);
+          }
+        }
+
+        const stmts: D1PreparedStatement[] = hashedCreds.map(({ spec, hash }) => {
+          const hasActivity = activeTestUids.has(spec.uid);
+          const profileUpdateExpr = hasActivity
+            ? 'COALESCE(users.vendor_profile, excluded.vendor_profile)'
+            : 'excluded.vendor_profile';
+          return env.DB.prepare(
+            `INSERT INTO users (uid, username, salt, iterations, hash, admin, role, msg_visible, vendor_profile, approved, email, email_verified, pending, pending_email, created, created_ts, previous_usernames, auth_provider, has_local_password) VALUES (?, ?, '', 0, ?, 0, 'vendor', 1, ?, 1, ?, 1, 0, NULL, ?, ?, '[]', 'password', 1) ON CONFLICT(uid) DO UPDATE SET username = excluded.username, salt = '', iterations = 0, hash = excluded.hash, admin = 0, role = 'vendor', msg_visible = 1, vendor_profile = ${profileUpdateExpr}, approved = 1, email = excluded.email, email_verified = 1, pending = 0, pending_email = NULL, has_local_password = 1`
           ).bind(
             spec.uid,
             spec.username,
@@ -7012,8 +7217,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             spec.email,
             createdIso,
             nowSec
-          )
-        );
+          );
+        });
 
         if (typeof env.DB.batch === 'function') {
           await env.DB.batch(stmts);
@@ -7208,6 +7413,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           return json({ error: err instanceof Error ? err.message : 'Invalid policies' }, 400);
         }
         await kvSet(env.DB, 'policies', encodeZ(nextPolicies), null);
+        await edgeCacheDeleteByPath(request.url, '/api/policies');
+        await edgeCacheDeleteByPath(request.url, '/api/releases');
         return json({ policies: nextPolicies });
       }
 

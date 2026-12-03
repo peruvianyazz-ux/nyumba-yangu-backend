@@ -39,6 +39,7 @@ import {
   todayIsoDate,
 } from '../shared/summaryCore.ts';
 import { UNITS } from '../shared/syncCore.ts';
+import { LocationSearchSelect } from './LocationSearchSelect.tsx';
 import type {
   HouseholdData,
   LocalEvent,
@@ -1610,17 +1611,20 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                   <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
                     From Town / Stage
                   </label>
-                  <select
+                  <LocationSearchSelect
                     value={tripForm.origin_town}
-                    onChange={(e) => applyTripRoutePatch({ origin_town: e.target.value })}
-                    className="w-full min-h-[36px] rounded-lg border border-slate-300 bg-white px-2 text-xs"
-                  >
-                    {townsForCounty(tripForm.origin_county).map((tw) => (
-                      <option key={tw} value={tw}>
-                        {tw}
-                      </option>
-                    ))}
-                  </select>
+                    county={tripForm.origin_county}
+                    onChange={(nextTown, matchedCounty) =>
+                      applyTripRoutePatch({
+                        origin_town: nextTown,
+                        ...(matchedCounty && !tripForm.origin_county ? { origin_county: matchedCounty } : {}),
+                      })
+                    }
+                    size="compact"
+                    allowCustom
+                    ariaLabel="From Town or Stage"
+                    placeholder="Search origin town / stage..."
+                  />
                 </div>
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
@@ -1642,17 +1646,22 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                   <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
                     Destination Market / Town
                   </label>
-                  <select
+                  <LocationSearchSelect
                     value={tripForm.destination_town}
-                    onChange={(e) => applyTripRoutePatch({ destination_town: e.target.value })}
-                    className="w-full min-h-[36px] rounded-lg border border-slate-300 bg-white px-2 text-xs"
-                  >
-                    {townsForCounty(tripForm.destination_county).map((tw) => (
-                      <option key={tw} value={tw}>
-                        {tw}
-                      </option>
-                    ))}
-                  </select>
+                    county={tripForm.destination_county}
+                    onChange={(nextTown, matchedCounty) =>
+                      applyTripRoutePatch({
+                        destination_town: nextTown,
+                        ...(matchedCounty && !tripForm.destination_county
+                          ? { destination_county: matchedCounty }
+                          : {}),
+                      })
+                    }
+                    size="compact"
+                    allowCustom
+                    ariaLabel="Destination Market or Town"
+                    placeholder="Search destination market..."
+                  />
                 </div>
               </div>
 

@@ -2,7 +2,7 @@ import { buildCanonicalProductKey, buildCanonicalProductTokens } from './canonic
 import { KENYA_COUNTIES } from './kenyaLocations.ts';
 import type { CatalogSearchResponse, ExtraCatalogItem, MarketplaceDepartment } from './types.ts';
 
-export const FIFTEEN_DEPARTMENTS: readonly MarketplaceDepartment[] = [
+export const CATALOG_DEPARTMENTS: readonly MarketplaceDepartment[] = [
   'Shopping',
   'Travelling & Transport',
   'Building & Construction',
@@ -18,7 +18,11 @@ export const FIFTEEN_DEPARTMENTS: readonly MarketplaceDepartment[] = [
   'Food',
   'Groceries',
   'Services',
+  'ISPs',
+  'Energy',
 ] as const;
+
+export const FIFTEEN_DEPARTMENTS = CATALOG_DEPARTMENTS;
 
 interface PackSpec {
   label: string;
@@ -1776,6 +1780,137 @@ const EXTRA_SCALE_BLUEPRINTS: readonly CatalogBlueprint[] = [
     storeHint: 'County Bookshops & School Outfitters',
     countySpecific: true,
   },
+  {
+    code: 'ISP-FIBER-HUB',
+    department: 'ISPs',
+    category: 'Home Fiber (FTTH), WISP & Estate Broadband',
+    family: 'Kenyan Uncapped Fiber, AirFiber & Estate Wi-Fi Plans',
+    brands: [
+      'Safaricom Home Fibre Partner',
+      'Zuku Fiber Estate Reseller',
+      'Faiba JTL Direct Agent',
+      'Poa Internet Hotspot & Home',
+      'Mawingu Wireless County ISP',
+      'Starlink & AirFiber Point',
+      'Ahadi / Vilcom Estate FTTH',
+    ],
+    variants: [
+      '10 Mbps Uncapped Estate Fiber Plan',
+      '20 Mbps Family Stream FTTH Plan',
+      '40 Mbps Work-From-Home Fiber Plan',
+      '80 Mbps Creator & Gaming Fiber',
+      '100 Mbps Office Dedicated Broadband',
+      '15 Mbps Fixed Wireless (WISP) Link',
+      '30 Mbps Point-to-Point SME Internet',
+      'Daily 24-Hour Estate Wi-Fi Hotspot Pass',
+      'Weekly 7-Day Unlimited Street Wi-Fi Pass',
+      'Monthly 30-Day Hotspot Voucher Bundle',
+    ],
+    attributes: HUB_NAMES.slice(0, 48),
+    packs: [
+      { label: 'Monthly Subscription', unit: 'month', mult: 1 },
+      { label: 'Install + Dual-Band Router Kit', unit: 'install', mult: 1.85 },
+      { label: 'Prepaid Hotspot Pass', unit: 'hotspot_pass', mult: 0.12 },
+    ],
+    basePrice: 2500,
+    storeHint: 'Local Estate ISPs, Fiber Agents & WISP Operators',
+    countySpecific: true,
+  },
+  {
+    code: 'ISP-HOTSPOT-CPE',
+    department: 'ISPs',
+    category: 'Routers, ONTs, MikroTik & Outdoor CPE Hardware',
+    family: 'FTTH ONTs, Wi-Fi 6 Routers, Sector Antennas & Fiber Patch Kits',
+    brands: ['MikroTik', 'TP-Link', 'Ubiquiti', 'Huawei', 'Tenda', 'Ruijie Reyee'],
+    variants: [
+      'Dual-Band AC1200 Gigabit Wi-Fi Router',
+      'AX1800 Dual-Band Wi-Fi 6 Home Router',
+      'GPON Fiber ONT Dual-Band Modem',
+      'MikroTik hEX RB750Gr3 Hotspot Router',
+      'MikroTik LHG 5 Outdoor CPE Dish',
+      'Ubiquiti LiteBeam 5AC Gen2 Radio',
+      'Outdoor Cat6 UV Shielded Cable (100m)',
+      '2-Node Whole-Home Mesh Wi-Fi Kit',
+    ],
+    attributes: ['Nairobi / Mombasa Dispatch', 'Upcountry Express Delivery', 'Pre-Configured Hotspot Ready'],
+    packs: [
+      { label: 'Single Unit Hardware', unit: 'unit(s)', mult: 1 },
+      { label: 'ISP Bulk 5-Pack', unit: 'pack', mult: 4.6 },
+    ],
+    basePrice: 4800,
+    storeHint: 'ISP Supply Hubs & Networking Dealers',
+    barcodePrefix: '6935364',
+  },
+  {
+    code: 'ENG-PETROL-LPG',
+    department: 'Energy',
+    category: 'Petroleum Fuels, LPG Cylinders & Lubricants',
+    family: 'Petrol, Diesel, Kerosene Pump Rates & Kenyan LPG Gas Refills',
+    brands: [
+      'TotalEnergies Depot',
+      'Rubis Energy Station',
+      'Shell / Vivo Forecourt',
+      'Pro-Gas Direct Hub',
+      'K-Gas County Agent',
+      'Hass Petroleum & Gas',
+      'Lake Gas / Ola Energy',
+    ],
+    variants: [
+      'Super Petrol (PMS) Pump Rate',
+      'Automotive Diesel (AGO) Pump Rate',
+      'Illuminating Kerosene (IK) Pump Rate',
+      '6kg LPG Cooking Gas Cylinder Refill',
+      '13kg LPG Cooking Gas Cylinder Refill',
+      '50kg Commercial LPG Cylinder Refill',
+      '6kg Complete LPG Cylinder + Burner + Regulator',
+      '13kg Complete LPG Cylinder + Hose & Regulator',
+      '5W-30 / 15W-40 Synthetic Engine Oil (4L)',
+    ],
+    attributes: HUB_NAMES.slice(0, 48),
+    packs: [
+      { label: 'EPRA Standard Refill / Litre Rate', unit: 'cylinder', mult: 1 },
+      { label: 'Bulk Depot / Fleet Supply', unit: 'litre', mult: 0.12 },
+      { label: 'New Cylinder Complete Kit', unit: 'kit', mult: 2.35 },
+    ],
+    basePrice: 1450,
+    storeHint: 'Fuel Stations, LPG Depots & Gas Distributors',
+    countySpecific: true,
+    barcodePrefix: '6164003',
+  },
+  {
+    code: 'ENG-SOLAR-KIT',
+    department: 'Energy',
+    category: 'Solar Panels, Hybrid Inverters, Batteries & Installations',
+    family: 'Monocrystalline Solar Panels, LiFePO4 Batteries & Off-Grid Kits',
+    brands: [
+      'Jinko / Canadian Solar Agent',
+      'Must / Growatt / Deye Hybrid',
+      'Sun King / Davis & Shirtliff',
+      'Victron / Felicity Solar Hub',
+      'Chloride Exide Solar Kenya',
+    ],
+    variants: [
+      '200W Monocrystalline Half-Cut Solar Panel',
+      '450W Tier-1 Mono PERC Solar Panel',
+      '550W Bifacial Monocrystalline Solar Panel',
+      '3kVA / 24V MPPT Hybrid Solar Inverter',
+      '5kVA / 48V Pure Sine Hybrid Inverter',
+      '10kVA Three-Phase Commercial Hybrid Inverter',
+      '200Ah 12V Deep-Cycle Gel Solar Battery',
+      '5.12kWh 48V LiFePO4 Lithium Battery Wall',
+      '150L / 200L Pressurized Solar Water Heater',
+      'Complete 3-Bedroom Home Solar Installation Package',
+    ],
+    attributes: HUB_NAMES.slice(0, 24),
+    packs: [
+      { label: 'Hardware Unit (EPRA Certified)', unit: 'unit(s)', mult: 1 },
+      { label: 'Full Installed Package (Cables + Breakers)', unit: 'system', mult: 1.35 },
+    ],
+    basePrice: 19500,
+    storeHint: 'Solar Engineers, Energy Depots & EPRA Installers',
+    countySpecific: true,
+    barcodePrefix: '6164005',
+  },
 ];
 
 const ALL_BLUEPRINTS: readonly CatalogBlueprint[] = [...BLUEPRINTS, ...EXTRA_SCALE_BLUEPRINTS];
@@ -1789,7 +1924,7 @@ export function getCatalogUniverseStats(): {
   departmentCounts: Record<string, number>;
 } {
   const departmentCounts: Record<string, number> = {};
-  for (const d of FIFTEEN_DEPARTMENTS) departmentCounts[d] = 0;
+  for (const d of CATALOG_DEPARTMENTS) departmentCounts[d] = 0;
   let total = 0;
   for (const bp of ALL_BLUEPRINTS) {
     const c = blueprintCount(bp);
@@ -1858,7 +1993,10 @@ function materializeBlueprintItem(
     bp.code === 'SRV-COUNTY-PRO' ||
     bp.code === 'EVT-MAIN' ||
     bp.code === 'EVT-COUNTY-DECOR' ||
-    bp.code === 'UTL-GAS-HUB'
+    bp.code === 'UTL-GAS-HUB' ||
+    bp.code === 'ISP-FIBER-HUB' ||
+    bp.code === 'ENG-PETROL-LPG' ||
+    bp.code === 'ENG-SOLAR-KIT'
   ) {
     name = `${variant} · ${attr}`;
     specs = `Provider: ${brand} · Area: ${attr} · Option: ${pack.label}`;
@@ -1986,7 +2124,7 @@ export function searchKenyaCatalog500k(params: {
       let pushed = true;
       while (pushed) {
         pushed = false;
-        for (const deptName of FIFTEEN_DEPARTMENTS) {
+        for (const deptName of CATALOG_DEPARTMENTS) {
           const list = byDept.get(deptName);
           if (list && roundIdx < list.length) {
             interleaved.push(list[roundIdx]);

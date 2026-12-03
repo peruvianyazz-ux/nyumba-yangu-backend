@@ -155,6 +155,14 @@ const DEPARTMENT_STYLES: Record<
     frameClass: 'bg-gradient-to-br from-indigo-50/95 via-violet-50/90 to-white border-indigo-200/80 shadow-xs',
     badgeClass: 'bg-indigo-500/12 text-indigo-900 border-indigo-200/70',
   },
+  ISPs: {
+    frameClass: 'bg-gradient-to-br from-cyan-50/95 via-sky-50/90 to-white border-cyan-200/80 shadow-xs',
+    badgeClass: 'bg-cyan-500/12 text-cyan-900 border-cyan-200/70',
+  },
+  Energy: {
+    frameClass: 'bg-gradient-to-br from-yellow-50/95 via-amber-50/90 to-white border-yellow-200/80 shadow-xs',
+    badgeClass: 'bg-yellow-500/12 text-yellow-900 border-yellow-200/70',
+  },
 };
 
 interface PhraseVisualEntry {
@@ -947,6 +955,18 @@ const KEYWORD_RULES: KeywordVisualRule[] = [
     label: 'Real Estate & Property',
     department: 'Real Estate',
   },
+  {
+    pattern: /\b(fiber|fibre|ftth|wisp|hotspot|mbps|mikrotik|ont|router|broadband|starlink|safaricom home|zuku|faiba|poa internet|mawingu)\b/i,
+    iconKey: 'electric',
+    label: 'Internet & Fiber',
+    department: 'ISPs',
+  },
+  {
+    pattern: /\b(petrol|diesel|lpg|solar\s*panel|inverter|lifepo4|epra|kerosene|rubis|totalenergies|pro-gas|k-gas|lubricant|engine oil|fuel)\b/i,
+    iconKey: 'gas',
+    label: 'Fuel, LPG & Solar Energy',
+    department: 'Energy',
+  },
 ];
 
 const DEPARTMENT_FALLBACK_ICON: Record<DepartmentTone, { iconKey: ProductIconKey; label: string }> = {
@@ -966,6 +986,8 @@ const DEPARTMENT_FALLBACK_ICON: Record<DepartmentTone, { iconKey: ProductIconKey
   Groceries: { iconKey: 'greens', label: 'Fresh Produce' },
   Services: { iconKey: 'service_scissors', label: 'Local Services' },
   'Real Estate': { iconKey: 'real_estate_home', label: 'Real Estate & Property' },
+  ISPs: { iconKey: 'electric', label: 'ISPs & Fiber Broadband' },
+  Energy: { iconKey: 'gas', label: 'Energy, Fuel & Solar' },
 };
 
 export function getProductVisual(

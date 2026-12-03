@@ -181,6 +181,24 @@ export const ETIMS_VERTICAL_DEFAULTS: Record<BusinessVerticalId, EtimsVerticalDe
     defaultTaxTyCd: 'A',
     label: 'Rentals, Lettings & Property Management',
   },
+  ISPs: {
+    verticalId: 'ISPs',
+    itemClsCd: '81112100',
+    pkgUnitCd: 'NT',
+    qtyUnitCd: 'U',
+    itemTyCd: '3',
+    defaultTaxTyCd: 'B',
+    label: 'Home Fiber, WISP & Hotspot Internet',
+  },
+  Energy: {
+    verticalId: 'Energy',
+    itemClsCd: '15101500',
+    pkgUnitCd: 'CN',
+    qtyUnitCd: 'L',
+    itemTyCd: '2',
+    defaultTaxTyCd: 'E',
+    label: 'Petroleum Fuels, LPG Gas & Solar Systems',
+  },
 };
 
 export function defaultEtimsConfig(overrides?: Partial<EtimsVendorConfig>): EtimsVendorConfig {

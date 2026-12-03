@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { ExtraCatalogItem } from '../shared/types.ts';
 
-import { FIFTEEN_DEPARTMENTS } from '../shared/kenyaCatalog500k.ts';
+import { CATALOG_DEPARTMENTS } from '../shared/kenyaCatalog500k.ts';
 
 const DB_NAME = 'maze_catalog_cache_v1';
 const STORE_NAME = 'catalog';
@@ -25,14 +25,16 @@ export type MarketplaceDepartment =
   | 'Food'
   | 'Groceries'
   | 'Services'
-  | 'Real Estate';
+  | 'Real Estate'
+  | 'ISPs'
+  | 'Energy';
 
 export const MARKETPLACE_DEPARTMENTS: ReadonlyArray<{
   id: MarketplaceDepartment;
   label: string;
 }> = [
   { id: 'All', label: 'All' },
-  ...(FIFTEEN_DEPARTMENTS as ReadonlyArray<Exclude<MarketplaceDepartment, 'All'>>).map((dept) => ({
+  ...(CATALOG_DEPARTMENTS as ReadonlyArray<Exclude<MarketplaceDepartment, 'All'>>).map((dept) => ({
     id: dept,
     label: dept,
   })),
@@ -96,6 +98,12 @@ export function mapRawDepartment(
   if (dept === 'real estate' || /real estate|property|lettings|apartments|rentals/.test(dept)) {
     return 'Real Estate';
   }
+  if (dept === 'isps' || dept === 'isp' || /\b(isp|fiber|fibre|broadband|wisp|hotspot|mbps)\b/.test(dept)) {
+    return 'ISPs';
+  }
+  if (dept === 'energy' || /\b(energy|petroleum|solar|fuel|lpg|diesel|petrol|inverter)\b/.test(dept)) {
+    return 'Energy';
+  }
 
   // 2. Real Estate & Property
   if (
@@ -104,6 +112,24 @@ export function mapRawDepartment(
     )
   ) {
     return 'Real Estate';
+  }
+
+  // 2b. ISPs & Broadband
+  if (
+    /\b(home fiber|ftth|mbps|wisp|hotspot voucher|hotspot pass|unlimited fiber|faiba|safaricom fiber|zuku fiber|poa internet|broadband plan)\b/i.test(
+      raw
+    )
+  ) {
+    return 'ISPs';
+  }
+
+  // 2c. Energy, Petroleum & Solar Systems
+  if (
+    /\b(super petrol|v-power|automotive gas oil|diesel pump|kerosene|hybrid inverter|lifepo4|solar installation|5kva solar|3kva solar|monocrystalline solar|550w panel)\b/i.test(
+      raw
+    )
+  ) {
+    return 'Energy';
   }
 
   // 3. Travel & Transport

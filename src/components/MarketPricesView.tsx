@@ -72,6 +72,7 @@ import { BarcodeComparisonSheet } from './BarcodeComparisonSheet.tsx';
 import { BarcodeScannerModal } from './BarcodeScannerModal.tsx';
 import { CategoryPickerButton } from './CategoryPickerButton.tsx';
 import { EventsSection } from './EventsSection.tsx';
+import { LocationSearchSelect } from './LocationSearchSelect.tsx';
 import { ProductSearchPicker } from './ProductSearchPicker.tsx';
 import { ProductPhotoField, ProductThumbnail, resolveProductThumbnailUrl } from './ProductThumbnail.tsx';
 import { SponsoredAdBanner } from './SponsoredAdBanner.tsx';
@@ -199,6 +200,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
   const [page, setPage] = useState(1);
   const [vendorSearch, setVendorSearch] = useState('');
   const [countyFilter, setCountyFilter] = useState('All');
+  const [townFilter, setTownFilter] = useState('');
   const [locScope, setLocScope] = useState<'near_me' | 'county_only' | 'all_kenya'>(() =>
     consumerLocation ? 'near_me' : 'all_kenya'
   );
@@ -650,8 +652,16 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
 
   const filteredVendors = useMemo(() => {
     const q = vendorSearch.trim().toLowerCase();
+    const tq = townFilter.trim().toLowerCase();
     const matched = vendorListings.filter((v) => {
       if (countyFilter !== 'All' && v.county !== countyFilter) return false;
+      if (
+        tq &&
+        !v.town.toLowerCase().includes(tq) &&
+        !(v.exact_location || '').toLowerCase().includes(tq)
+      ) {
+        return false;
+      }
       if (
         locScope === 'county_only' &&
         consumerLocation?.county &&
@@ -694,7 +704,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
       });
     }
     return matched;
-  }, [vendorListings, vendorSearch, countyFilter, department, locScope, consumerLocation]);
+  }, [vendorListings, vendorSearch, countyFilter, townFilter, department, locScope, consumerLocation]);
 
   const liveTransportOperators = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -1304,18 +1314,18 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                         </option>
                       ))}
                     </select>
-                    <select
+                    <LocationSearchSelect
                       value={manualTown}
-                      onChange={(e) => setManualTown(e.target.value)}
-                      aria-label="Choose your Town"
-                      className="min-h-[36px] rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-medium"
-                    >
-                      {townsForCounty(manualCounty).map((tw) => (
-                        <option key={tw} value={tw}>
-                          {tw}
-                        </option>
-                      ))}
-                    </select>
+                      county={manualCounty}
+                      onChange={(nextTown, matchedCounty) => {
+                        setManualTown(nextTown);
+                        if (matchedCounty) setManualCounty(matchedCounty);
+                      }}
+                      size="compact"
+                      ariaLabel="Choose your Town"
+                      placeholder="Search town or area..."
+                      className="min-w-[180px] flex-1 sm:flex-none"
+                    />
                     <button
                       type="button"
                       onClick={handleSaveManualLocation}
@@ -1492,18 +1502,17 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                         </option>
                       ))}
                     </select>
-                    <select
+                    <LocationSearchSelect
                       value={routeOriginTown}
-                      onChange={(e) => setRouteOriginTown(e.target.value)}
-                      aria-label="Origin Town"
-                      className="min-h-[36px] rounded-xl border border-slate-300 bg-white px-2.5 text-xs"
-                    >
-                      {townsForCounty(routeOriginCounty).map((tw) => (
-                        <option key={tw} value={tw}>
-                          {tw}
-                        </option>
-                      ))}
-                    </select>
+                      county={routeOriginCounty}
+                      onChange={(nextTown, matchedCounty) => {
+                        setRouteOriginTown(nextTown);
+                        if (matchedCounty) setRouteOriginCounty(matchedCounty);
+                      }}
+                      size="compact"
+                      ariaLabel="Origin Town"
+                      placeholder="From town / stage..."
+                    />
                     <select
                       value={routeDestCounty}
                       onChange={(e) => {
@@ -1519,18 +1528,17 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                         </option>
                       ))}
                     </select>
-                    <select
+                    <LocationSearchSelect
                       value={routeDestTown}
-                      onChange={(e) => setRouteDestTown(e.target.value)}
-                      aria-label="Destination Town"
-                      className="min-h-[36px] rounded-xl border border-slate-300 bg-white px-2.5 text-xs"
-                    >
-                      {townsForCounty(routeDestCounty).map((tw) => (
-                        <option key={tw} value={tw}>
-                          {tw}
-                        </option>
-                      ))}
-                    </select>
+                      county={routeDestCounty}
+                      onChange={(nextTown, matchedCounty) => {
+                        setRouteDestTown(nextTown);
+                        if (matchedCounty) setRouteDestCounty(matchedCounty);
+                      }}
+                      size="compact"
+                      ariaLabel="Destination Town"
+                      placeholder="To town / stage..."
+                    />
                     <select
                       value={routeMode}
                       onChange={(e) => setRouteMode(e.target.value as TransportMode | '')}
@@ -2656,7 +2664,11 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
               </div>
               <select
                 value={countyFilter}
-                onChange={(e) => setCountyFilter(e.target.value)}
+                onChange={(e) => {
+                  setCountyFilter(e.target.value);
+                  setTownFilter('');
+                }}
+                aria-label="Filter vendor prices by county"
                 className="min-h-[42px] rounded-full border border-white/80 bg-white/85 backdrop-blur-md px-4 text-xs font-semibold text-slate-700 shadow-xs"
               >
                 {vendorCounties.map((c) => (
@@ -2665,6 +2677,20 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                   </option>
                 ))}
               </select>
+              <LocationSearchSelect
+                value={townFilter}
+                county={countyFilter !== 'All' ? countyFilter : undefined}
+                onChange={(nextTown, matchedCounty) => {
+                  setTownFilter(nextTown);
+                  if (countyFilter === 'All' && matchedCounty) {
+                    setCountyFilter(matchedCounty);
+                  }
+                }}
+                allowCustom
+                ariaLabel="Filter vendor prices by town or area"
+                placeholder="Any town / area..."
+                className="w-full sm:w-52"
+              />
             </div>
 
             {filteredVendors.length === 0 ? (

@@ -5837,8 +5837,27 @@ export class HouseholdStore {
     const nowSec = Math.floor(Date.now() / 1000);
     const createdIso = todayIso();
 
-    for (const { spec, hash } of hashedSpecs) {
+    const [vendorStatesRaw, listingsRaw] = await Promise.all([
+      this.kv.getMany(specs.map((s) => `${VENDOR_STATE_PREFIX}${s.uid}`)),
+      this.kv.get(VENDOR_LISTINGS_KEY),
+    ]);
+    const allListings = decodePayload<{ listings?: VendorListing[] }>(listingsRaw)?.listings || [];
+    const listingUids = new Set(allListings.map((l) => l.vendor_uid));
+
+    for (let i = 0; i < hashedSpecs.length; i += 1) {
+      const { spec, hash } = hashedSpecs[i];
       const prev = existingMap.get(spec.uid) || null;
+      let isUntouched = true;
+      if (prev) {
+        const vState = decodePayload<Partial<VendorStateDocument>>(vendorStatesRaw[i]);
+        const hasActivity =
+          listingUids.has(prev.uid) ||
+          Boolean(vState?.skus?.length) ||
+          Boolean(vState?.restocks?.length) ||
+          Boolean(vState?.sales?.length) ||
+          Boolean(vState?.dispatches?.length);
+        isUntouched = !hasActivity;
+      }
       const nextUser: StoredUserRecord = prev
         ? {
             ...prev,
@@ -5849,7 +5868,7 @@ export class HouseholdStore {
             admin: false,
             role: 'vendor',
             msg_visible: true,
-            vendor_profile: prev.vendor_profile || spec.vendor_profile,
+            vendor_profile: isUntouched ? spec.vendor_profile : prev.vendor_profile || spec.vendor_profile,
             approved: true,
             email: spec.email,
             email_verified: true,

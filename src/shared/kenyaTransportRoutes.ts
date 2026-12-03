@@ -28,6 +28,7 @@ const COUNTY_CENTROID: Record<string, [number, number]> = {
   'West Pokot': [1.2389, 35.1119],
   Samburu: [1.1, 36.7],
   'Trans Nzoia': [1.0157, 35.0062],
+  'Trans-Nzoia': [1.0157, 35.0062],
   'Uasin Gishu': [0.5143, 35.2698],
   'Elgeyo-Marakwet': [0.6708, 35.5082],
   Nandi: [0.2016, 35.105],

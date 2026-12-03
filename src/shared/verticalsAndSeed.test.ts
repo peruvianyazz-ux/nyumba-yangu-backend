@@ -22,8 +22,8 @@ import {
   sanitizeProductPhotoDataUrl,
 } from '../lib/imageCompression.ts';
 
-test('all 16 business verticals have unique IDs, purchaseMode, and customFields', () => {
-  assert.equal(BUSINESS_VERTICALS.length, 16);
+test('all 18 business verticals have unique IDs, purchaseMode, and customFields', () => {
+  assert.equal(BUSINESS_VERTICALS.length, 18);
   const seen = new Set<string>();
   for (const v of BUSINESS_VERTICALS) {
     assert.ok(!seen.has(v.id), `Duplicate vertical id: ${v.id}`);
@@ -66,7 +66,7 @@ test('Events and Real Estate verticals filter mode-specific custom fields proper
   assert.ok(saleFields.includes('size_bedrooms'));
 });
 
-test('buildTestAccountSpecs defines 20 non-admin development accounts covering all 16 verticals including Real Estate', () => {
+test('buildTestAccountSpecs defines 20 non-admin development accounts covering all 18 verticals including Real Estate, ISPs, and Energy', () => {
   const specs = buildTestAccountSpecs();
   assert.equal(specs.length, TEST_ACCOUNT_COUNT);
   assert.equal(TEST_ACCOUNT_COUNT, 20);
@@ -76,6 +76,10 @@ test('buildTestAccountSpecs defines 20 non-admin development accounts covering a
   for (let i = 1; i <= 20; i += 1) {
     assert.equal(usernames.has(`dev${i}`), true);
   }
+  const byUsername = new Map(specs.map((s) => [s.username, s]));
+  assert.equal(byUsername.get('dev19')?.vendor_profile.business_type, 'ISPs');
+  assert.equal(byUsername.get('dev20')?.vendor_profile.business_type, 'Energy');
+
   const verticalsCovered = new Set(specs.map((s) => s.vendor_profile.business_type));
   for (const v of BUSINESS_VERTICALS) {
     assert.equal(verticalsCovered.has(v.id), true, `Missing test account coverage for ${v.id}`);
