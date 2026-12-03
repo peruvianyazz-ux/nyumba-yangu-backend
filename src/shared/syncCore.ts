@@ -1,6 +1,8 @@
 import { DEFAULT_PRODUCTS, defaultProductDicts } from './catalog.ts';
 import { sanitizeProductPhotoDataUrl } from '../lib/imageCompression.ts';
 import type {
+  AdTierId,
+  AdTierSpec,
   HouseholdData,
   MarketPriceEntry,
   Policies,
@@ -605,6 +607,42 @@ export function normalizeMarketEntry(
   return entry;
 }
 
+export const AD_TIERS: Record<AdTierId, AdTierSpec> = {
+  starter: {
+    id: 'starter',
+    label: 'Starter County Boost',
+    badge: 'Sponsored',
+    amount_kes: 100,
+    duration_days: 7,
+    priority_rank: 1,
+    description: '7 days · Local county placement & direct shop chat',
+  },
+  growth: {
+    id: 'growth',
+    label: 'Regional Spotlight',
+    badge: 'Spotlight',
+    amount_kes: 250,
+    duration_days: 14,
+    priority_rank: 2,
+    description: '14 days · Higher placement across Market & Vendor Prices',
+  },
+  featured: {
+    id: 'featured',
+    label: 'National Featured Hero',
+    badge: 'Featured',
+    amount_kes: 500,
+    duration_days: 30,
+    priority_rank: 3,
+    description: '30 days · Top banner priority & Featured promo badge',
+  },
+};
+
+export function getAdTierSpec(rawTier?: unknown): AdTierSpec {
+  if (rawTier === 'growth') return AD_TIERS.growth;
+  if (rawTier === 'featured') return AD_TIERS.featured;
+  return AD_TIERS.starter;
+}
+
 export function normalizeAd(
   payload: Record<string, unknown>,
   adId: string,
@@ -624,6 +662,14 @@ export function normalizeAd(
     : active
       ? 'active'
       : 'paused';
+
+  const tierSpec = getAdTierSpec(payload.ad_tier);
+  const priorityRank = Number.isFinite(Number(payload.priority_rank))
+    ? Math.max(1, Math.round(Number(payload.priority_rank)))
+    : tierSpec.priority_rank;
+  const durationDays = Number.isFinite(Number(payload.duration_days))
+    ? Math.max(1, Math.round(Number(payload.duration_days)))
+    : tierSpec.duration_days;
 
   return {
     id: adId,
@@ -647,6 +693,17 @@ export function normalizeAd(
     mpesa_receipt:
       typeof payload.mpesa_receipt === 'string' ? payload.mpesa_receipt.trim().slice(0, 60) : undefined,
     amount_kes: Number.isFinite(Number(payload.amount_kes)) ? Number(payload.amount_kes) : undefined,
+    ad_tier: tierSpec.id,
+    tier_label:
+      typeof payload.tier_label === 'string' && payload.tier_label.trim()
+        ? payload.tier_label.trim().slice(0, 60)
+        : tierSpec.label,
+    duration_days: durationDays,
+    priority_rank: priorityRank,
+    expires_at:
+      typeof payload.expires_at === 'string' && payload.expires_at.trim()
+        ? payload.expires_at.trim().slice(0, 40)
+        : undefined,
     status,
     updated: nowIso,
   };

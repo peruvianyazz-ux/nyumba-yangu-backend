@@ -264,10 +264,10 @@ export async function syncFirebaseUserDoc(params: {
   const current = auth.currentUser;
   if (!current || current.uid !== params.uid) return;
   const safeRole: 'consumer' | 'vendor' = params.role === 'vendor' ? 'vendor' : 'consumer';
-  const cleanUsername = params.username.replace(/[^A-Za-z0-9 _.-]/g, '').trim().slice(0, 30) || 'MazeUser';
+  const cleanUsername = params.username.replace(/[^A-Za-z0-9 _.-]/g, '').trim().slice(0, 30) || 'Member';
   const publicPath = `users/${params.uid}/public/profile`;
   const publicRef = doc(db, 'users', params.uid, 'public', 'profile');
-  const validUsername = cleanUsername.length >= 2 ? cleanUsername : 'MazeUser';
+  const validUsername = cleanUsername.length >= 2 ? cleanUsername : 'Member';
   try {
     const existingPub = await getDoc(publicRef);
     if (existingPub.exists()) {

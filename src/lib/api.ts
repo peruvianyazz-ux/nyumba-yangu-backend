@@ -1,5 +1,6 @@
 import type {
   ActiveSessionInfo,
+  AdTierId,
   AdminAccountSummary,
   AdminOverviewResponse,
   BusinessDemandAnalytics,
@@ -7,6 +8,8 @@ import type {
   CatalogSearchResponse,
   ChatMessage,
   ChatThreadSummary,
+  DarajaEnv,
+  DarajaShortcodeType,
   EncryptedFileMeta,
   ErpConnectorType,
   EtimsIntegrationMode,
@@ -17,9 +20,12 @@ import type {
   KraTaxTypeCode,
   LocalEvent,
   MarketPriceEntry,
+  MerchantDarajaConfig,
+  MerchantQrResult,
   MpesaPaymentRecord,
   Policies,
   PosConnectorStatus,
+  PosStkPaymentAttempt,
   PriceVisibilityMode,
   SalePaymentMethod,
   SearchableUser,
@@ -959,6 +965,8 @@ export const api = {
       pos: PosConnectorStatus;
       etims_config?: EtimsVendorConfig;
       etims_queue?: EtimsQueueItem[];
+      daraja_config?: MerchantDarajaConfig;
+      pos_stk_attempts?: PosStkPaymentAttempt[];
       demand_analytics?: BusinessDemandAnalytics;
     }>('GET', '/api/business/state', undefined, token),
 
@@ -1275,6 +1283,7 @@ export const api = {
       payment_method?: string;
       link_url?: string;
       image_url?: string;
+      ad_tier?: AdTierId;
       phone: string;
     }
   ) =>
@@ -1292,6 +1301,70 @@ export const api = {
       'GET',
       `/api/business/ads/${encodeURIComponent(id)}/status`,
       undefined,
+      token
+    ),
+
+  getMerchantDarajaConfig: (token: string | null) =>
+    requestJson<{ config: MerchantDarajaConfig }>(
+      'GET',
+      '/api/business/mpesa/config',
+      undefined,
+      token
+    ),
+
+  saveMerchantDarajaConfig: (
+    token: string | null,
+    payload: {
+      enabled?: boolean;
+      env?: DarajaEnv;
+      shortcode_type?: DarajaShortcodeType;
+      shortcode?: string;
+      account_reference_prefix?: string;
+      consumer_key?: string;
+      consumer_secret?: string;
+      passkey?: string;
+      clear_credentials?: boolean;
+      static_qr_image_url?: string;
+    }
+  ) =>
+    requestJson<{ ok: boolean; config: MerchantDarajaConfig }>(
+      'POST',
+      '/api/business/mpesa/config',
+      payload,
+      token
+    ),
+
+  initiateShopStkPush: (
+    token: string | null,
+    payload: { phone: string; amount: number; reference?: string }
+  ) =>
+    requestJson<{
+      ok: boolean;
+      attempt: PosStkPaymentAttempt;
+      customer_message: string;
+    }>('POST', '/api/business/mpesa/stk-push', payload, token),
+
+  getShopStkStatus: (token: string | null, checkoutRequestId: string) =>
+    requestJson<{ ok: boolean; attempt: PosStkPaymentAttempt }>(
+      'GET',
+      `/api/business/mpesa/stk-status/${encodeURIComponent(checkoutRequestId)}`,
+      undefined,
+      token
+    ),
+
+  generateShopMpesaQr: (
+    token: string | null,
+    payload: {
+      amount?: number;
+      reference?: string;
+      shortcode?: string;
+      shortcode_type?: DarajaShortcodeType;
+    }
+  ) =>
+    requestJson<{ ok: boolean; qr: MerchantQrResult }>(
+      'POST',
+      '/api/business/mpesa/qr',
+      payload,
       token
     ),
 

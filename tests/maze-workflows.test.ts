@@ -7,6 +7,8 @@ import {
   HouseholdStore,
   USERS_KEY,
   USER_RECORD_PREFIX,
+  VENDOR_STATE_PREFIX,
+  decodePayload,
   encodePayload,
   fingerprint,
   type KvClient,
@@ -31,22 +33,36 @@ import {
 import { CURATED_KENYA_ROUTES } from '../src/shared/kenyaTransportRoutes.ts';
 import { buildPersonalPitchData } from '../src/shared/pitchSeedData.ts';
 import {
+  AD_TIERS,
   DEFAULT_AD_POLICY,
   DEFAULT_PRIVACY_POLICY,
   DEFAULT_SETUP_GUIDE,
   DEFAULT_TERMS_OF_SERVICE,
   POLICIES_SCHEMA_REVISION,
   emptyHouseholdData,
+  getAdTierSpec,
   mergeStoredPolicies,
   normalizeMarketEntry,
   stripStaticProducts,
   withStaticProducts,
 } from '../src/shared/syncCore.ts';
+import { estimateDistanceBetweenLocationsKm } from '../src/shared/kenyaLocations.ts';
+import { isAdLive, sortLiveAds, summarizeBusiness } from '../src/shared/summaryCore.ts';
+import {
+  isReservedImpersonationUsername,
+  makeSafeFallbackUsername,
+  validateUsernamePolicy,
+} from '../src/shared/usernamePolicy.ts';
+import {
+  decryptDarajaSecrets,
+  encryptDarajaSecrets,
+} from '../src/shared/darajaCrypto.ts';
 import { resolveProductThumbnailUrl } from '../src/components/ProductThumbnail.tsx';
 import {
   ANNOUNCEMENTS_THREAD_ID,
   type ShoppingItem,
   type ShoppingTrip,
+  type SponsoredAd,
   type VendorListing,
 } from '../src/shared/types.ts';
 import { hashPasswordArgon2id } from '../src/shared/passwordHash.ts';
@@ -1605,6 +1621,364 @@ test('Safety buffer, promo offers, live catalog verification, DeKUT Nyeri launch
   assert.ok(bizState.profile?.trial_plan?.last_stock_update_at);
   assert.ok(bizState.profile?.trial_plan?.last_promo_posted_at);
 });
+
+test('Reserved username anti-impersonation policy blocks maze/admin variants while allowing legitimate usernames', async () => {
+  const blocked = [
+    'maze',
+    'MazeSupport',
+    'maze_admin',
+    'admin',
+    'Administrator',
+    'SuperAdmin254',
+    '4dm1n',
+    'm.a.z.e',
+    'official_helpdesk',
+    'nyumbayangu',
+  ];
+  for (const name of blocked) {
+    assert.equal(isReservedImpersonationUsername(name), true, `Expected ${name} to be blocked`);
+    assert.equal(validateUsernamePolicy(name).ok, false);
+  }
+
+  const allowed = ['kamau_mart', 'wanjiku_shop', 'badminton_club', 'eldoret_fresh'];
+  for (const name of allowed) {
+    assert.equal(isReservedImpersonationUsername(name), false, `Expected ${name} to be allowed`);
+    assert.equal(validateUsernamePolicy(name).ok, true);
+  }
+
+  const fallback = makeSafeFallbackUsername('MazeUser');
+  assert.ok(fallback.startsWith('Member_'));
+  assert.equal(isReservedImpersonationUsername(fallback), false);
+
+  const kv = new MemoryKvClient();
+  const store = new HouseholdStore(kv);
+  await assert.rejects(
+    () => store.startSignup('maze_support', 'SecurePass123!', 'imp@example.com', 'vendor'),
+    (err: unknown) => (err as { status?: number })?.status === 400
+  );
+  await assert.rejects(
+    () => store.startSignup('4dm1n', 'SecurePass123!', 'imp2@example.com', 'vendor'),
+    (err: unknown) => (err as { status?: number })?.status === 400
+  );
+
+  // Admin-owned accounts are allowed to rename via allowAdminOwned
+  assert.equal(validateUsernamePolicy('maze_admin', { allowAdminOwned: true }).ok, true);
+});
+
+test('Event planner tickets sync 1-to-1 as sellable POS products and update Business Summary without double counting', async () => {
+  const kv = new MemoryKvClient();
+  const store = new HouseholdStore(kv);
+  const planner: StoredUserRecord = makeTestUser({
+    uid: 'usr_event_planner_01',
+    username: 'nairobi_events',
+    role: 'vendor',
+    vendor_profile: {
+      shop_name: 'KICC Live Events',
+      county: 'Nairobi',
+      town: 'Nairobi CBD',
+      exact_location: 'Harambee Ave',
+      contact_info: '+254700111222',
+      business_type: 'Events & Planners',
+    },
+  });
+
+  // 1. Publish event with 20 seats @ KES 500 -> auto-creates linked sellable POS ticket SKU
+  const evt = await store.saveEvent(planner, {
+    title: 'Nairobi Sunset Jazz',
+    category: 'Music & Culture',
+    event_date: new Date(Date.now() + 14 * 86_400_000).toISOString().slice(0, 10),
+    event_time: '18:00',
+    county: 'Nairobi',
+    venue: 'Uhuru Gardens',
+    total_seats: 20,
+    entry_fee_kes: 500,
+    description: 'Live jazz showcase',
+  });
+  assert.ok(evt.linked_sku_id);
+
+  let biz = await store.getBusinessState(planner);
+  let ticketSku = biz.skus.find((s) => s.id === evt.linked_sku_id);
+  assert.ok(ticketSku);
+  assert.equal(ticketSku.units_remaining, 20);
+  assert.equal(ticketSku.sell_price, 500);
+  assert.equal(ticketSku.unit, 'ticket');
+
+  // 2. Sell 3 tickets through POS -> deducts SKU stock to 17 & syncs event.tickets_sold = 3
+  const posSale = await store.recordVendorSales(
+    planner,
+    [{ sku_id: ticketSku.id, qty: 3, unit_price: 500, payment_method: 'mpesa' }],
+    '2026-12-03'
+  );
+  ticketSku = posSale.skus.find((s) => s.id === evt.linked_sku_id);
+  assert.equal(ticketSku?.units_remaining, 17);
+
+  let allEvents = await store.listEvents();
+  let updatedEvt = allEvents.find((e) => e.id === evt.id);
+  assert.equal(updatedEvt?.tickets_sold, 3);
+
+  // 3. Log setup expense (kept separate from sellable SKUs)
+  await store.recordVendorRestocks(
+    planner,
+    [
+      {
+        item_name: 'Stage Sound & Lighting',
+        supplier: 'Acoustics KE',
+        category: 'Events & Planners',
+        unit: 'event',
+        qty: 1,
+        unit_cost: 400,
+        add_to_skus: false,
+        expense_mode: 'event_expense',
+      },
+    ],
+    '2026-12-03'
+  );
+
+  // 4. Verify Business Summary metrics (1500 revenue - 400 setup cost = 1100 net profit)
+  biz = await store.getBusinessState(planner);
+  allEvents = await store.listEvents();
+  let summary = summarizeBusiness(biz.skus, biz.restocks, biz.sales, new Date('2026-12-03'), {
+    events: allEvents.filter((e) => e.owner_uid === planner.uid),
+  });
+  assert.equal(summary.events.events_count, 1);
+  assert.equal(summary.events.tickets_listed, 20);
+  assert.equal(summary.events.tickets_sold, 3);
+  assert.equal(summary.events.tickets_remaining, 17);
+  assert.equal(summary.events.ticket_revenue, 1500);
+  assert.equal(summary.events.event_setup_costs, 400);
+  assert.equal(summary.events.event_net_profit, 1100);
+
+  // 5. Log additional tickets manually (total sold 3 -> 5) -> deducts 2 more from SKU & records 1000 delta
+  await store.logEventTickets(planner, evt.id, { tickets_sold: 5 });
+  biz = await store.getBusinessState(planner);
+  allEvents = await store.listEvents();
+  ticketSku = biz.skus.find((s) => s.id === evt.linked_sku_id);
+  assert.equal(ticketSku?.units_remaining, 15);
+  summary = summarizeBusiness(biz.skus, biz.restocks, biz.sales, new Date('2026-12-03'), {
+    events: allEvents.filter((e) => e.owner_uid === planner.uid),
+  });
+  assert.equal(summary.events.tickets_sold, 5);
+  assert.equal(summary.events.ticket_revenue, 2500);
+
+  // 6. Delete first POS sale (3 tickets) -> returns 3 tickets to SKU & event.tickets_sold drops to 2
+  const firstPosSale = posSale.sales.find((s) => s.sku_id === ticketSku?.id && s.qty === 3);
+  assert.ok(firstPosSale);
+  await store.manageVendorSale(planner, { action: 'delete', id: firstPosSale.id });
+  biz = await store.getBusinessState(planner);
+  allEvents = await store.listEvents();
+  updatedEvt = allEvents.find((e) => e.id === evt.id);
+  ticketSku = biz.skus.find((s) => s.id === evt.linked_sku_id);
+  assert.equal(updatedEvt?.tickets_sold, 2);
+  assert.equal(ticketSku?.units_remaining, 18);
+});
+
+test('Tiered business ads enforce duration, expiration, and priority ordering', () => {
+  assert.equal(Object.values(AD_TIERS).length, 3);
+  assert.equal(getAdTierSpec('starter').amount_kes, 100);
+  assert.equal(getAdTierSpec('growth').amount_kes, 250);
+  assert.equal(getAdTierSpec('featured').amount_kes, 500);
+
+  const now = Date.now();
+  const nowIso = new Date(now).toISOString();
+  const ads: SponsoredAd[] = [
+    {
+      id: 'ad_starter',
+      title: 'Starter Boost',
+      description: '7d tier',
+      sponsor: 'Shop A',
+      link_url: '',
+      image_url: '',
+      active: true,
+      status: 'published',
+      ad_tier: 'starter',
+      priority_rank: 1,
+      expires_at: new Date(now + 7 * 86_400_000).toISOString(),
+      updated: nowIso,
+    },
+    {
+      id: 'ad_expired',
+      title: 'Expired Boost',
+      description: 'Expired',
+      sponsor: 'Shop B',
+      link_url: '',
+      image_url: '',
+      active: true,
+      status: 'published',
+      ad_tier: 'featured',
+      priority_rank: 3,
+      expires_at: new Date(now - 60_000).toISOString(),
+      updated: nowIso,
+    },
+    {
+      id: 'ad_featured',
+      title: 'Featured Hero',
+      description: '30d tier',
+      sponsor: 'Shop C',
+      link_url: '',
+      image_url: '',
+      active: true,
+      status: 'published',
+      ad_tier: 'featured',
+      priority_rank: 3,
+      expires_at: new Date(now + 30 * 86_400_000).toISOString(),
+      updated: nowIso,
+    },
+    {
+      id: 'ad_growth',
+      title: 'Spotlight Deal',
+      description: '14d tier',
+      sponsor: 'Shop D',
+      link_url: '',
+      image_url: '',
+      active: true,
+      status: 'published',
+      ad_tier: 'growth',
+      priority_rank: 2,
+      expires_at: new Date(now + 14 * 86_400_000).toISOString(),
+      updated: nowIso,
+    },
+  ];
+
+  const live = sortLiveAds(ads.filter((a) => isAdLive(a)));
+  assert.deepEqual(
+    live.map((a) => a.id),
+    ['ad_featured', 'ad_growth', 'ad_starter']
+  );
+});
+
+test('GPS distance estimator distinguishes nearby shops from distant counties for radius filtering', () => {
+  const userLoc = { county: 'Nairobi', town: 'Nairobi CBD', lat: -1.286389, lng: 36.817223 };
+  const westlandsDist = estimateDistanceBetweenLocationsKm(userLoc, {
+    county: 'Nairobi',
+    town: 'Westlands',
+  });
+  const mombasaDist = estimateDistanceBetweenLocationsKm(userLoc, {
+    county: 'Mombasa',
+    town: 'Mombasa CBD',
+  });
+  assert.ok(westlandsDist !== null && westlandsDist < 10);
+  assert.ok(mombasaDist !== null && mombasaDist > 400);
+});
+
+test('Multi-tenant shop Daraja encrypted vault hides secrets, generates static QR, and isolates tenant callbacks', async () => {
+  const rawSecrets = {
+    consumer_key: 'CK_MERCHANT_SECRET_9911',
+    consumer_secret: 'CS_MERCHANT_SECRET_8822',
+    passkey: 'PK_MERCHANT_SECRET_7733',
+  };
+  const encrypted = encryptDarajaSecrets(rawSecrets, 'test-kek-2026');
+  assert.equal(encrypted.includes('CK_MERCHANT_SECRET_9911'), false);
+  assert.equal(encrypted.includes('CS_MERCHANT_SECRET_8822'), false);
+  assert.equal(encrypted.includes('PK_MERCHANT_SECRET_7733'), false);
+  const decrypted = decryptDarajaSecrets(encrypted, 'test-kek-2026');
+  assert.deepEqual(decrypted, rawSecrets);
+
+  const kv = new MemoryKvClient();
+  const store = new HouseholdStore(kv);
+  const shopA: StoredUserRecord = makeTestUser({
+    uid: 'usr_shop_a',
+    username: 'shop_alpha',
+    role: 'vendor',
+  });
+  const shopB: StoredUserRecord = makeTestUser({
+    uid: 'usr_shop_b',
+    username: 'shop_beta',
+    role: 'vendor',
+  });
+
+  // Save Shop A encrypted credentials + Shop B simple shortcode
+  const savedA = await store.saveMerchantDarajaConfig(shopA, {
+    enabled: true,
+    env: 'sandbox',
+    shortcode_type: 'till',
+    shortcode: '654321',
+    account_reference_prefix: 'ALPHA',
+    consumer_key: rawSecrets.consumer_key,
+    consumer_secret: rawSecrets.consumer_secret,
+    passkey: rawSecrets.passkey,
+  });
+  assert.equal(savedA.enabled, true);
+  assert.equal(savedA.configured, true);
+  assert.equal(savedA.has_consumer_key, true);
+  assert.equal(savedA.has_consumer_secret, true);
+  assert.equal(savedA.has_passkey, true);
+  assert.ok(savedA.webhook_token && savedA.webhook_token.length >= 16);
+  const serializedA = JSON.stringify(savedA);
+  assert.equal(serializedA.includes(rawSecrets.consumer_key), false);
+  assert.equal(serializedA.includes(rawSecrets.consumer_secret), false);
+  assert.equal(serializedA.includes(rawSecrets.passkey), false);
+
+  const savedB = await store.saveMerchantDarajaConfig(shopB, {
+    enabled: false,
+    shortcode_type: 'paybill',
+    shortcode: '247247',
+    account_reference_prefix: 'BETA',
+  });
+  assert.ok(savedB.webhook_token);
+  assert.notEqual(savedA.webhook_token, savedB.webhook_token);
+
+  // Small shop QR fallback without Daraja API keys returns static QR payload
+  const qrB = await store.generateShopPosMpesaQr(shopB, { amount: 450, reference: 'INV-12' });
+  assert.equal(qrB.mode, 'static');
+  assert.equal(qrB.shortcode, '247247');
+  assert.ok(qrB.qr_payload.includes('247247'));
+  assert.ok(qrB.qr_payload.includes('450'));
+
+  // Seed a pending STK attempt for Shop A to test strict tenant webhook token isolation
+  const stateA = await store.getBusinessState(shopA);
+  assert.equal(JSON.stringify(stateA).includes(rawSecrets.consumer_secret), false);
+
+  // Inject pending attempt directly into Shop A vendor state record for deterministic callback verification
+  const vendorStateKey = VENDOR_STATE_PREFIX + shopA.uid;
+  const rawVendorState = decodePayload<{
+    pos_stk_attempts?: Array<Record<string, unknown>>;
+    [key: string]: unknown;
+  }>(await kv.get(vendorStateKey)) || {};
+  rawVendorState.pos_stk_attempts = [
+    {
+      checkout_request_id: 'ws_CO_TEST_ALPHA_001',
+      merchant_request_id: 'mr_TEST_001',
+      owner_uid: shopA.uid,
+      phone: '254712345678',
+      amount: 1200,
+      reference: 'POS-99',
+      status: 'pending',
+      created: new Date().toISOString(),
+      updated: new Date().toISOString(),
+    },
+  ];
+  await kv.set(vendorStateKey, encodePayload(rawVendorState, true));
+
+  // Cross-tenant spoof using Shop B's webhook token MUST NOT settle Shop A's STK attempt
+  await store.handleTenantDarajaCallback(savedB.webhook_token!, {
+    Body: {
+      stkCallback: {
+        CheckoutRequestID: 'ws_CO_TEST_ALPHA_001',
+        ResultCode: 0,
+        ResultDesc: 'The service request is processed successfully.',
+        CallbackMetadata: { Item: [{ Name: 'MpesaReceiptNumber', Value: 'SPOOF12345' }] },
+      },
+    },
+  });
+  const afterSpoof = await store.getShopPosStkStatus(shopA, 'ws_CO_TEST_ALPHA_001');
+  assert.equal(afterSpoof.attempt.status, 'pending');
+
+  // Authentic callback on Shop A's unique webhook token settles Shop A's STK attempt
+  await store.handleTenantDarajaCallback(savedA.webhook_token!, {
+    Body: {
+      stkCallback: {
+        CheckoutRequestID: 'ws_CO_TEST_ALPHA_001',
+        ResultCode: 0,
+        ResultDesc: 'The service request is processed successfully.',
+        CallbackMetadata: { Item: [{ Name: 'MpesaReceiptNumber', Value: 'SLK98XYZ12' }] },
+      },
+    },
+  });
+  const afterValid = await store.getShopPosStkStatus(shopA, 'ws_CO_TEST_ALPHA_001');
+  assert.equal(afterValid.attempt.status, 'completed');
+  assert.equal(afterValid.attempt.mpesa_receipt, 'SLK98XYZ12');
+});
+
 
 
 

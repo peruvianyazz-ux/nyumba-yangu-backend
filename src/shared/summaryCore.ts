@@ -9,9 +9,11 @@ import type {
   BusinessTaxBreakdownSummary,
   BusinessTaxRegime,
   EtimsVendorConfig,
+  EventBusinessSummary,
   ExtraCatalogItem,
   HouseholdData,
   KraTaxTypeCode,
+  LocalEvent,
   MarketPriceEntry,
   PersonalPlan,
   Product,
@@ -438,6 +440,7 @@ export function summarizeBusiness(
   options?: {
     etimsConfig?: Partial<EtimsVendorConfig> | null;
     taxRegime?: BusinessTaxRegime;
+    events?: LocalEvent[];
   }
 ) {
   const thisMonth = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
@@ -651,6 +654,83 @@ export function summarizeBusiness(
     }
   }
 
+  const skuByEventId = new Map<string, VendorSku>();
+  const eventSkuIds = new Set<string>();
+  for (const sku of skus) {
+    if (sku.linked_event_id) {
+      skuByEventId.set(sku.linked_event_id, sku);
+      eventSkuIds.add(sku.id);
+    }
+  }
+  const inputEvents = options?.events || [];
+  for (const ev of inputEvents) {
+    if (ev.linked_sku_id) {
+      eventSkuIds.add(ev.linked_sku_id);
+    }
+  }
+
+  const eventRevBySkuId = new Map<string, number>();
+  for (const s of sales) {
+    if (!eventSkuIds.has(s.sku_id)) continue;
+    const sign = s.rcpt_ty_cd === 'R' ? -1 : 1;
+    const rawRev = Number(s.total ?? Number(s.qty || 0) * Number(s.unit_price || 0));
+    const absRev = Number.isFinite(rawRev) ? Math.abs(rawRev) : 0;
+    eventRevBySkuId.set(s.sku_id, (eventRevBySkuId.get(s.sku_id) || 0) + sign * absRev);
+  }
+
+  let ticketsListed = 0;
+  let ticketsSold = 0;
+  let ticketsRemaining = 0;
+  let ticketRevenue = 0;
+  let declaredEventSetupCosts = 0;
+  for (const ev of inputEvents) {
+    const seats = Math.max(0, Number(ev.total_seats || 0));
+    const sold = Math.max(0, Number(ev.tickets_sold || 0));
+    ticketsListed += seats;
+    ticketsSold += sold;
+    if (seats > 0) {
+      ticketsRemaining += Math.max(0, seats - sold);
+    }
+    declaredEventSetupCosts += Math.max(0, Number(ev.setup_cost_kes || 0));
+    const linkedSku = skuByEventId.get(ev.id) || (ev.linked_sku_id ? skuById.get(ev.linked_sku_id) : undefined);
+    const linkedId = linkedSku?.id || ev.linked_sku_id;
+    if (linkedId && eventRevBySkuId.has(linkedId)) {
+      ticketRevenue += eventRevBySkuId.get(linkedId) || 0;
+    } else {
+      ticketRevenue += sold * Math.max(0, Number(ev.entry_fee_kes || 0));
+    }
+  }
+  // Include any orphan ticket SKU sales not matched to an active event row
+  for (const [skuId, rev] of eventRevBySkuId.entries()) {
+    const matched = inputEvents.some(
+      (ev) => ev.linked_sku_id === skuId || skuByEventId.get(ev.id)?.id === skuId
+    );
+    if (!matched) {
+      ticketRevenue += rev;
+    }
+  }
+
+  let eventExpenseRestocks = 0;
+  for (const r of restocks) {
+    if (r.expense_mode === 'event_expense' || r.category === 'Events & Planners') {
+      eventExpenseRestocks += Math.max(
+        0,
+        Number(r.total_cost || Number(r.qty || 0) * Number(r.unit_cost || 0))
+      );
+    }
+  }
+  const eventSetupCosts = roundHalfUp2(Math.max(eventExpenseRestocks, declaredEventSetupCosts));
+  ticketRevenue = roundHalfUp2(ticketRevenue);
+  const eventsSummary: EventBusinessSummary = {
+    events_count: inputEvents.length,
+    tickets_listed: ticketsListed,
+    tickets_sold: ticketsSold,
+    tickets_remaining: ticketsRemaining,
+    ticket_revenue: ticketRevenue,
+    event_setup_costs: eventSetupCosts,
+    event_net_profit: roundHalfUp2(ticketRevenue - eventSetupCosts),
+  };
+
   return {
     total_spent: totalSpent,
     spend_by_category: spendByCategory,
@@ -666,12 +746,30 @@ export function summarizeBusiness(
     sales_count: sales.length,
     sku_count: skus.length,
     tax,
+    events: eventsSummary,
   };
 }
 
-export function isAdLive(ad: SponsoredAd): boolean {
+export function isAdLive(ad: SponsoredAd, now = new Date()): boolean {
   if (!ad.active) return false;
-  return ad.status !== 'unpaid' && ad.status !== 'suspended' && ad.status !== 'paused';
+  if (ad.status === 'unpaid' || ad.status === 'suspended' || ad.status === 'paused') {
+    return false;
+  }
+  if (ad.expires_at) {
+    const expMs = Date.parse(ad.expires_at);
+    if (Number.isFinite(expMs) && expMs <= now.getTime()) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function sortLiveAds(ads: SponsoredAd[]): SponsoredAd[] {
+  return [...ads].sort((a, b) => {
+    const rankDiff = (b.priority_rank || 1) - (a.priority_rank || 1);
+    if (rankDiff !== 0) return rankDiff;
+    return String(b.updated || '').localeCompare(String(a.updated || ''));
+  });
 }
 
 function normalizeProductNameKey(name: string): string {

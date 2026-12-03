@@ -25,13 +25,19 @@ import {
   hashPasswordArgon2id,
   verifyPasswordHash,
 } from '../src/shared/passwordHash.ts';
-import { computeBufferedPublicUnits, isAdLive, mergeVerifiedCatalogItem } from '../src/shared/summaryCore.ts';
+import {
+  computeBufferedPublicUnits,
+  isAdLive,
+  mergeVerifiedCatalogItem,
+  sortLiveAds,
+} from '../src/shared/summaryCore.ts';
 import {
   applyChanges,
   cloneValue,
   deepEqual,
   defaultPolicies,
   emptyHouseholdData,
+  getAdTierSpec,
   MARKET_MAX_ENTRIES,
   MAX_ADS,
   mergeStoredPolicies,
@@ -41,6 +47,21 @@ import {
   stripStaticProducts,
   withStaticProducts,
 } from '../src/shared/syncCore.ts';
+import {
+  decryptDarajaSecrets,
+  encryptDarajaSecrets,
+  generateTenantDynamicQr,
+  initiateTenantStkPush,
+  normalizeKenyaPhone,
+  queryTenantStkStatus,
+  sanitizeDarajaEnv,
+  sanitizePublicDarajaConfig,
+  sanitizeShortcodeType,
+} from '../src/shared/darajaCrypto.ts';
+import {
+  makeSafeFallbackUsername,
+  validateUsernamePolicy,
+} from '../src/shared/usernamePolicy.ts';
 import {
   buildKraQrVerificationUrl,
   buildSaveTrnsSalesOsdcPayload,
@@ -71,6 +92,8 @@ import {
   type BusinessDemandAnalytics,
   type ChatMessage,
   type ChatThreadSummary,
+  type DarajaEnv,
+  type DarajaShortcodeType,
   type ErpConnectorType,
   type EtimsQueueItem,
   type EtimsReceiptMetadata,
@@ -80,9 +103,12 @@ import {
   type KraTaxTypeCode,
   type LocalEvent,
   type MarketPriceEntry,
+  type MerchantDarajaConfig,
+  type MerchantQrResult,
   type MpesaPaymentRecord,
   type Policies,
   type PosConnectorStatus,
+  type PosStkPaymentAttempt,
   type PosSyncEvent,
   type PriceVisibilityMode,
   type SalePaymentMethod,
@@ -147,6 +173,7 @@ export const VENDOR_STATE_PREFIX = `${KEY_PREFIX}vendor:state:`;
 export const VENDOR_LISTINGS_KEY = `${KEY_PREFIX}vendor:listings`;
 export const VENDOR_REV_KEY = `${KEY_PREFIX}vendor:rev`;
 export const POS_KEY_HASH_PREFIX = `${KEY_PREFIX}vendor:poskey:`;
+export const DARAJA_WH_PREFIX = `${KEY_PREFIX}vendor:daraja_wh:`;
 export const POLICIES_KEY = `${KEY_PREFIX}app:policies`;
 export const LEGACY_PITCH_PURGE_KEY = `${KEY_PREFIX}migration:purge_legacy_pitch_v1`;
 export const MAX_ENCRYPTED_BLOB_WIRE_BYTES = 2 * 1024 * 1024 + 4096;
@@ -605,6 +632,9 @@ interface VendorStateDocument {
   etims_cmc_enc?: string | null;
   etims_cmc_masked?: string | null;
   etims_queue?: EtimsQueueItem[];
+  daraja_config?: MerchantDarajaConfig | null;
+  daraja_secrets_enc?: string | null;
+  pos_stk_attempts?: PosStkPaymentAttempt[];
 }
 
 function hashStaffPin(pin: string, salt: string): string {
@@ -2138,26 +2168,37 @@ export class HouseholdStore {
     const emailLocal = cleanEmail ? cleanEmail.split('@')[0] : '';
     const phoneSuffix = cleanPhone ? cleanPhone.replace(/\D+/g, '').slice(-4) : '';
     const rawCandidate =
-      claims.name || emailLocal || (phoneSuffix ? `Maze_${phoneSuffix}` : 'Maze_User');
+      claims.name || emailLocal || (phoneSuffix ? `Member_${phoneSuffix}` : 'Member_User');
     const sanitizedBase = rawCandidate
       .replace(/[^A-Za-z0-9 _.\-]/g, ' ')
       .replace(/\s+/g, ' ')
       .trim()
       .slice(0, 24);
-    const baseName = sanitizedBase.length >= 2 ? sanitizedBase : `Maze_${crypto.randomBytes(2).toString('hex')}`;
+    const safeInitial =
+      sanitizedBase.length >= 2 && validateUsernamePolicy(sanitizedBase).ok
+        ? sanitizedBase
+        : makeSafeFallbackUsername(phoneSuffix || crypto.randomBytes(2).toString('hex'));
 
     const nowSec = Math.floor(Date.now() / 1000);
     await this.pruneExpiredPendingUsers(nowSec);
 
-    let candidate = baseName;
+    let candidate = safeInitial;
     for (let attempts = 0; attempts < 10; attempts += 1) {
-      if (USERNAME_RE.test(candidate) && !(await this.findUserRecord(candidate))) {
+      if (
+        USERNAME_RE.test(candidate) &&
+        validateUsernamePolicy(candidate).ok &&
+        !(await this.findUserRecord(candidate))
+      ) {
         break;
       }
-      candidate = `${baseName.slice(0, 22)}_${crypto.randomBytes(2).toString('hex')}`;
+      candidate = makeSafeFallbackUsername(crypto.randomBytes(3).toString('hex'));
     }
-    if (!USERNAME_RE.test(candidate) || (await this.findUserRecord(candidate))) {
-      candidate = `Maze_${crypto.randomBytes(4).toString('hex')}`;
+    if (
+      !USERNAME_RE.test(candidate) ||
+      !validateUsernamePolicy(candidate).ok ||
+      (await this.findUserRecord(candidate))
+    ) {
+      candidate = `Member_${crypto.randomBytes(4).toString('hex')}`;
     }
 
     const randomPass = crypto.randomBytes(32).toString('hex');
@@ -2312,10 +2353,11 @@ export class HouseholdStore {
     await this.ensureLegacyPitchPurged();
     await this.ensureShardedAuth();
 
-    const username = usernameRaw.trim();
-    if (!USERNAME_RE.test(username)) {
-      throw new ApiError(400, 'Username: 2-30 letters, numbers, spaces, _ . -');
+    const unameCheck = validateUsernamePolicy(usernameRaw);
+    if (!unameCheck.ok) {
+      throw new ApiError(400, unameCheck.error);
     }
+    const username = unameCheck.username;
     if ((password || '').length < MIN_PASSWORD_LEN) {
       throw new ApiError(400, `Password must be at least ${MIN_PASSWORD_LEN} characters`);
     }
@@ -2584,12 +2626,15 @@ export class HouseholdStore {
   }
 
   async renameUsername(user: StoredUserRecord, newUsernameRaw: string): Promise<string> {
-    const nextName = newUsernameRaw.trim();
-    if (!USERNAME_RE.test(nextName)) {
-      throw new ApiError(400, 'Username: 2-30 letters, numbers, spaces, _ . -');
-    }
     const current = await this.userByUid(user.uid);
     if (!current) throw new ApiError(404, 'Account not found');
+    const unameCheck = validateUsernamePolicy(newUsernameRaw, {
+      allowAdminOwned: Boolean(current.admin),
+    });
+    if (!unameCheck.ok) {
+      throw new ApiError(400, unameCheck.error);
+    }
+    const nextName = unameCheck.username;
     if (nextName === current.username) {
       throw new ApiError(400, 'That is already your username');
     }
@@ -3098,7 +3143,7 @@ export class HouseholdStore {
     const prices = rawEntries.map((e) => this.sanitizePriceForViewer(e, user, visibleByUid));
     let ads = [...(adsDoc.ads || [])];
     if (!includeAllAds) {
-      ads = ads.filter((a) => isAdLive(a));
+      ads = sortLiveAds(ads.filter((a) => isAdLive(a)));
     }
     return { changed: true as const, rev, prices, ads };
   }
@@ -3408,7 +3453,12 @@ export class HouseholdStore {
     }
     const phone = normalizeKenyaMsisdn(payload.phone);
     const adId = String(payload.id || '').trim() || `ad_${crypto.randomBytes(5).toString('hex')}`;
-    const feeKes = Math.max(1, Number.parseInt(process.env.MPESA_AD_FEE_KES || '100', 10) || 100);
+    const tierSpec = getAdTierSpec(payload.ad_tier);
+    const envStarterFee = Number.parseInt(process.env.MPESA_AD_FEE_KES || '', 10);
+    const feeKes =
+      tierSpec.id === 'starter' && Number.isFinite(envStarterFee) && envStarterFee > 0
+        ? envStarterFee
+        : tierSpec.amount_kes;
     const profile = user.vendor_profile;
 
     let ad: SponsoredAd;
@@ -3426,6 +3476,10 @@ export class HouseholdStore {
           owner_uid: user.uid,
           owner_username: user.username,
           amount_kes: feeKes,
+          ad_tier: tierSpec.id,
+          tier_label: tierSpec.label,
+          duration_days: tierSpec.duration_days,
+          priority_rank: tierSpec.priority_rank,
           active: false,
           status: 'unpaid',
         },
@@ -3617,6 +3671,8 @@ export class HouseholdStore {
           if (!ad) break;
           ad.status = 'published';
           ad.active = true;
+          const tierDays = Math.max(1, Number(ad.duration_days || getAdTierSpec(ad.ad_tier).duration_days || 7));
+          ad.expires_at = new Date(Date.now() + tierDays * 86_400_000).toISOString();
           if (mpesaReceipt) ad.mpesa_receipt = mpesaReceipt;
           ad.updated = stamp.slice(0, 19);
           try {
@@ -3747,6 +3803,24 @@ export class HouseholdStore {
         : [event, ...list].slice(0, 200);
       try {
         await this.kv.saveIfUnchanged(EVENTS_KEY, fingerprint(raw), encodePayload(next, true));
+        const syncedSkuId = await this.upsertEventTicketSku(event);
+        if (syncedSkuId && event.linked_sku_id !== syncedSkuId) {
+          event.linked_sku_id = syncedSkuId;
+          for (let pAttempt = 0; pAttempt < 3; pAttempt += 1) {
+            const pRaw = await this.kv.get(EVENTS_KEY);
+            const pList = decodePayload<LocalEvent[]>(pRaw) || [];
+            const patched = pList.map((e) =>
+              e.id === event.id ? { ...e, linked_sku_id: syncedSkuId } : e
+            );
+            try {
+              await this.kv.saveIfUnchanged(EVENTS_KEY, fingerprint(pRaw), encodePayload(patched, true));
+              break;
+            } catch (err) {
+              if (err instanceof ConflictError && pAttempt < 2) continue;
+              break;
+            }
+          }
+        }
         return event;
       } catch (err) {
         if (err instanceof ConflictError && attempt < 3) continue;
@@ -3794,6 +3868,11 @@ export class HouseholdStore {
       const next = list.map((e) => (e.id === cleanId ? updatedEvent : e));
       try {
         await this.kv.saveIfUnchanged(EVENTS_KEY, fingerprint(raw), encodePayload(next, true));
+        const deltaSold = nextSold - currentSold;
+        const syncedSkuId = await this.syncLoggedEventTicketsToVendorState(updatedEvent, deltaSold);
+        if (syncedSkuId && !updatedEvent.linked_sku_id) {
+          updatedEvent.linked_sku_id = syncedSkuId;
+        }
         return updatedEvent;
       } catch (err) {
         if (err instanceof ConflictError && attempt < 3) continue;
@@ -4423,6 +4502,9 @@ export class HouseholdStore {
       etims_cmc_enc: null,
       etims_cmc_masked: null,
       etims_queue: [],
+      daraja_config: null,
+      daraja_secrets_enc: null,
+      pos_stk_attempts: [],
     };
   }
 
@@ -4447,6 +4529,9 @@ export class HouseholdStore {
       etims_cmc_enc: doc.etims_cmc_enc || null,
       etims_cmc_masked: doc.etims_cmc_masked || null,
       etims_queue: Array.isArray(doc.etims_queue) ? doc.etims_queue : [],
+      daraja_config: doc.daraja_config || null,
+      daraja_secrets_enc: doc.daraja_secrets_enc || null,
+      pos_stk_attempts: Array.isArray(doc.pos_stk_attempts) ? doc.pos_stk_attempts : [],
     };
   }
 
@@ -4476,6 +4561,9 @@ export class HouseholdStore {
         etims_cmc_enc: parsed.etims_cmc_enc || null,
         etims_cmc_masked: parsed.etims_cmc_masked || null,
         etims_queue: Array.isArray(parsed.etims_queue) ? parsed.etims_queue : [],
+        daraja_config: parsed.daraja_config || null,
+        daraja_secrets_enc: parsed.daraja_secrets_enc || null,
+        pos_stk_attempts: Array.isArray(parsed.pos_stk_attempts) ? parsed.pos_stk_attempts : [],
       };
       const { changed, result } = fn(doc);
       if (!changed) return result;
@@ -4485,6 +4573,7 @@ export class HouseholdStore {
       doc.dispatches = (doc.dispatches || []).slice(0, 300);
       doc.pos_events = doc.pos_events.slice(0, MAX_POS_EVENTS);
       doc.etims_queue = (doc.etims_queue || []).slice(0, 400);
+      doc.pos_stk_attempts = (doc.pos_stk_attempts || []).slice(0, 100);
       try {
         await this.kv.saveIfUnchanged(key, fingerprint(raw), encodePayload(doc, true));
         return result;
@@ -4755,6 +4844,17 @@ export class HouseholdStore {
       local_searches: [],
       top_viewed_skus: [],
     }));
+    const daraja_secrets = decryptDarajaSecrets(
+      state.daraja_secrets_enc,
+      process.env.DARAJA_KEK_SECRET || process.env.ETIMS_KEK_SECRET
+    );
+    const daraja_config = sanitizePublicDarajaConfig(
+      state.daraja_config ||
+        (user.vendor_profile?.mpesa_till_or_paybill
+          ? { shortcode: user.vendor_profile.mpesa_till_or_paybill, shortcode_type: 'till' }
+          : null),
+      daraja_secrets
+    );
     return {
       profile,
       msg_visible: Boolean(user.msg_visible),
@@ -4767,6 +4867,8 @@ export class HouseholdStore {
       pos,
       etims_config,
       etims_queue: state.etims_queue || [],
+      daraja_config,
+      pos_stk_attempts: (state.pos_stk_attempts || []).slice(0, 30),
       demand_analytics,
     };
   }
@@ -4878,6 +4980,11 @@ export class HouseholdStore {
           reorder_level: Math.max(0, Math.round(reorder)),
           published: r.published === undefined ? true : Boolean(r.published),
           contact_info: String(r.contact_info || '').trim().slice(0, 80) || undefined,
+          ...(r.linked_event_id
+            ? { linked_event_id: String(r.linked_event_id).trim().slice(0, 64) }
+            : existingSku?.linked_event_id
+              ? { linked_event_id: existingSku.linked_event_id }
+              : {}),
           ...(taxTyCd ? { tax_ty_cd: taxTyCd } : {}),
           ...(itemClsCd ? { item_cls_cd: itemClsCd } : {}),
           ...(kraItemCd ? { kra_item_cd: kraItemCd } : {}),
@@ -5352,6 +5459,14 @@ export class HouseholdStore {
         doc.etims_queue = [pendingQueueItem, ...(doc.etims_queue || [])].slice(0, 400);
       }
 
+      const eventTicketDeltas: Array<{ eventId: string; soldDelta: number }> = [];
+      for (const s of added) {
+        const soldSku = doc.skus.find((k) => k.id === s.sku_id);
+        if (soldSku?.linked_event_id) {
+          eventTicketDeltas.push({ eventId: soldSku.linked_event_id, soldDelta: s.qty });
+        }
+      }
+
       doc.sales = [...added, ...doc.sales];
       return {
         changed: true,
@@ -5364,9 +5479,18 @@ export class HouseholdStore {
           etims_queue: doc.etims_queue || [],
           pendingQueueItem,
           etimsCmcEnc: doc.etims_cmc_enc || null,
+          eventTicketDeltas,
         },
       };
     });
+
+    if (commit.eventTicketDeltas.length > 0) {
+      const deltaMap = new Map<string, number>();
+      for (const item of commit.eventTicketDeltas) {
+        deltaMap.set(item.eventId, (deltaMap.get(item.eventId) || 0) + item.soldDelta);
+      }
+      await this.applyEventTicketDeltas(user.uid, deltaMap, Boolean(user.admin)).catch(() => undefined);
+    }
 
     if (commit.pendingQueueItem && commit.pendingQueueItem.mode === 'oscu') {
       const cfg = commit.etims_config;
@@ -5467,7 +5591,16 @@ export class HouseholdStore {
           sku.updated = stamp;
         }
         doc.sales.splice(idx, 1);
-        return { changed: true, result: { skus: doc.skus, sales: doc.sales } };
+        return {
+          changed: true,
+          result: {
+            skus: doc.skus,
+            sales: doc.sales,
+            eventDelta: sku?.linked_event_id
+              ? { eventId: sku.linked_event_id, soldDelta: -existing.qty }
+              : null,
+          },
+        };
       }
 
       const nextQty = payload.qty !== undefined ? Number(payload.qty) : existing.qty;
@@ -5490,10 +5623,14 @@ export class HouseholdStore {
         );
       }
 
+      let eventDelta: { eventId: string; soldDelta: number } | null = null;
       if (sku && !isFiscalized) {
         const restoreDelta = existing.qty - nextQty;
         sku.units_remaining = Math.max(0, Math.round((sku.units_remaining + restoreDelta) * 1000) / 1000);
         sku.updated = stamp;
+        if (sku.linked_event_id && Math.abs(restoreDelta) > 0.0001) {
+          eventDelta = { eventId: sku.linked_event_id, soldDelta: -restoreDelta };
+        }
       }
       const total = roundHalfUp2(nextQty * nextPrice);
       const cogs = roundHalfUp2(nextQty * existing.cost_price);
@@ -5535,11 +5672,19 @@ export class HouseholdStore {
             : existing.customer_kra_pin,
         paid: payload.paid !== undefined ? Boolean(payload.paid) : pm !== 'credit',
       };
-      return { changed: true, result: { skus: doc.skus, sales: doc.sales } };
+      return { changed: true, result: { skus: doc.skus, sales: doc.sales, eventDelta } };
     });
 
+    if (result.eventDelta) {
+      await this.applyEventTicketDeltas(
+        user.uid,
+        new Map([[result.eventDelta.eventId, result.eventDelta.soldDelta]]),
+        Boolean(user.admin)
+      ).catch(() => undefined);
+    }
+
     await this.rebuildPublicVendorListings(user, result.skus);
-    return result;
+    return { skus: result.skus, sales: result.sales };
   }
 
   async saveVendorDispatch(user: StoredUserRecord, payload: Record<string, unknown>) {
@@ -7355,6 +7500,14 @@ export class HouseholdStore {
         doc.etims_queue = [pendingQueueItem, ...(doc.etims_queue || [])].slice(0, 400);
       }
 
+      const eventTicketDeltas: Array<{ eventId: string; soldDelta: number }> = [];
+      for (const s of cnSales) {
+        const sku = doc.skus.find((k) => k.id === s.sku_id);
+        if (sku?.linked_event_id) {
+          eventTicketDeltas.push({ eventId: sku.linked_event_id, soldDelta: -Math.abs(s.qty) });
+        }
+      }
+
       doc.sales = [...cnSales, ...doc.sales];
       return {
         changed: true,
@@ -7367,9 +7520,18 @@ export class HouseholdStore {
           credit_note_receipt_no: cnReceiptNo,
           pendingQueueItem,
           cmcEnc: doc.etims_cmc_enc || null,
+          eventTicketDeltas,
         },
       };
     });
+
+    if (commit.eventTicketDeltas.length > 0) {
+      const deltaMap = new Map<string, number>();
+      for (const item of commit.eventTicketDeltas) {
+        deltaMap.set(item.eventId, (deltaMap.get(item.eventId) || 0) + item.soldDelta);
+      }
+      await this.applyEventTicketDeltas(user.uid, deltaMap, Boolean(user.admin)).catch(() => undefined);
+    }
 
     if (commit.pendingQueueItem && commit.pendingQueueItem.mode === 'oscu') {
       const cfg = commit.etims_config;
@@ -8190,5 +8352,501 @@ export class HouseholdStore {
     }
     const [u, a] = await this.kv.getMany([MARK_PREFIX + user.uid, ANNOUNCE_MARK_KEY]);
     return `${u || '0'}:${a || '0'}`;
+  }
+
+  // ---------- Event <-> POS Ticket SKU Sync Helpers ----------
+  private async upsertEventTicketSku(event: LocalEvent): Promise<string | undefined> {
+    const totalSeats = Math.max(0, Number(event.total_seats || 0));
+    const entryFee = Math.max(0, Number(event.entry_fee_kes || 0));
+    if (totalSeats <= 0 && entryFee <= 0 && !event.linked_sku_id) {
+      return undefined;
+    }
+    const stamp = nowUtcIso();
+    const targetSkuId =
+      event.linked_sku_id || `evt_sku_${event.id.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+    const sold = Math.max(0, Number(event.tickets_sold || 0));
+
+    const result = await this.mutateVendorState(event.owner_uid, (doc) => {
+      const idx = doc.skus.findIndex(
+        (s) => s.id === targetSkuId || s.linked_event_id === event.id
+      );
+      const existing = idx >= 0 ? doc.skus[idx] : undefined;
+      const unitsRemaining =
+        totalSeats > 0
+          ? Math.max(0, totalSeats - sold)
+          : Math.max(0, existing?.units_remaining ?? 100);
+      const baseTitle = event.title.trim();
+      const ticketName = /ticket|pass|entry/i.test(baseTitle)
+        ? baseTitle.slice(0, 100)
+        : `${baseTitle} Ticket`.slice(0, 100);
+      const sku: VendorSku = {
+        ...(existing || {}),
+        id: existing?.id || targetSkuId,
+        sku_code: existing?.sku_code || `EVT-${event.id.slice(-6).toUpperCase()}`,
+        name: ticketName,
+        category: 'Events & Planners',
+        unit: existing?.unit || 'ticket',
+        specs: `${event.event_date} ${event.event_time} · ${event.venue}, ${event.county}`.slice(0, 280),
+        cost_price: existing?.cost_price ?? 0,
+        sell_price: entryFee,
+        units_remaining: unitsRemaining,
+        initial_stock: totalSeats > 0 ? totalSeats : existing?.initial_stock ?? unitsRemaining,
+        reorder_level: existing?.reorder_level ?? Math.min(10, Math.max(1, Math.round((totalSeats || 20) * 0.1))),
+        published: existing?.published ?? true,
+        linked_event_id: event.id,
+        updated: stamp,
+      };
+      if (idx >= 0) {
+        doc.skus[idx] = sku;
+      } else {
+        doc.skus.unshift(sku);
+      }
+      return { changed: true, result: { skuId: sku.id, skus: doc.skus } };
+    });
+
+    const owner = await this.userByUid(event.owner_uid);
+    if (owner) {
+      await this.rebuildPublicVendorListings(owner, result.skus).catch(() => undefined);
+    }
+    return result.skuId;
+  }
+
+  private async syncLoggedEventTicketsToVendorState(
+    event: LocalEvent,
+    deltaSold: number
+  ): Promise<string | undefined> {
+    const skuId = await this.upsertEventTicketSku(event);
+    if (!skuId || deltaSold <= 0) return skuId;
+
+    const stamp = nowUtcIso();
+    const today = todayIso();
+    await this.mutateVendorState(event.owner_uid, (doc) => {
+      const sku = doc.skus.find((s) => s.id === skuId || s.linked_event_id === event.id);
+      if (!sku) return { changed: false, result: null };
+      const unitPrice = Math.max(0, Number(event.entry_fee_kes ?? sku.sell_price ?? 0));
+      const total = roundHalfUp2(deltaSold * unitPrice);
+      const receiptId = `rcpt_evt_${crypto.randomBytes(4).toString('hex')}`;
+      doc.sales.unshift({
+        id: crypto.randomBytes(5).toString('hex'),
+        receipt_id: receiptId,
+        receipt_no: `EVT-${today.replace(/-/g, '')}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+        sku_id: sku.id,
+        sku_name: sku.name,
+        qty: deltaSold,
+        unit_price: unitPrice,
+        cost_price: sku.cost_price || 0,
+        total,
+        profit: roundHalfUp2(total - deltaSold * (sku.cost_price || 0)),
+        channel: 'manual',
+        date: today,
+        note: `Event Ticket Log (${event.title})`.slice(0, 160),
+        payment_method: 'cash',
+        cash_amount: total,
+        paid: true,
+        rcpt_ty_cd: 'S',
+      });
+      sku.updated = stamp;
+      return { changed: true, result: null };
+    });
+    return skuId;
+  }
+
+  private async applyEventTicketDeltas(
+    ownerUid: string,
+    deltas: Map<string, number>,
+    isAdmin = false
+  ): Promise<void> {
+    if (deltas.size === 0) return;
+    const stamp = nowUtcIso();
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const raw = await this.kv.get(EVENTS_KEY);
+      const list = decodePayload<LocalEvent[]>(raw) || [];
+      let changed = false;
+      const next = list.map((ev) => {
+        const delta = deltas.get(ev.id);
+        if (!delta) return ev;
+        if (ev.owner_uid !== ownerUid && !isAdmin) return ev;
+        const seats = Math.max(0, Number(ev.total_seats || 0));
+        const curSold = Math.max(0, Number(ev.tickets_sold || 0));
+        let nextSold = Math.round(curSold + delta);
+        if (nextSold < 0) nextSold = 0;
+        if (seats > 0 && nextSold > seats) nextSold = seats;
+        if (nextSold === curSold) return ev;
+        changed = true;
+        return { ...ev, tickets_sold: nextSold, updated: stamp };
+      });
+      if (!changed) return;
+      try {
+        await this.kv.saveIfUnchanged(EVENTS_KEY, fingerprint(raw), encodePayload(next, true));
+        return;
+      } catch (err) {
+        if (err instanceof ConflictError && attempt < 3) continue;
+        return;
+      }
+    }
+  }
+
+  // ---------- Multi-Tenant Per-Shop Daraja STK Push & M-Pesa QR ----------
+  private darajaKekSecret(): string {
+    return (process.env.DARAJA_KEK_SECRET || process.env.ETIMS_KEK_SECRET || '').trim();
+  }
+
+  async getMerchantDarajaConfig(
+    user: StoredUserRecord,
+    baseUrl?: string
+  ): Promise<MerchantDarajaConfig> {
+    if (user.role !== 'vendor' && !user.admin) {
+      throw new ApiError(403, 'Vendor account required');
+    }
+    const state = await this.loadVendorState(user.uid);
+    const secrets = decryptDarajaSecrets(state.daraja_secrets_enc, this.darajaKekSecret());
+    return sanitizePublicDarajaConfig(
+      state.daraja_config ||
+        (user.vendor_profile?.mpesa_till_or_paybill
+          ? { shortcode: user.vendor_profile.mpesa_till_or_paybill, shortcode_type: 'till' }
+          : null),
+      secrets,
+      baseUrl
+    );
+  }
+
+  async saveMerchantDarajaConfig(
+    user: StoredUserRecord,
+    payload: Record<string, unknown>,
+    baseUrl?: string
+  ): Promise<MerchantDarajaConfig> {
+    if (user.role !== 'vendor' && !user.admin) {
+      throw new ApiError(403, 'Vendor account required');
+    }
+    const env = sanitizeDarajaEnv(payload.env);
+    const shortcodeType = sanitizeShortcodeType(payload.shortcode_type);
+    const shortcode = String(payload.shortcode || '').trim().slice(0, 24);
+    const acctPrefix = String(payload.account_reference_prefix || '').trim().slice(0, 24);
+    const clearCreds = payload.clear_credentials === true;
+    const rawQrImg =
+      payload.static_qr_image_url !== undefined
+        ? sanitizeProductPhotoDataUrl(payload.static_qr_image_url)
+        : undefined;
+    const enabled = payload.enabled !== false;
+    const stamp = nowUtcIso();
+    const kek = this.darajaKekSecret();
+
+    const saved = await this.mutateVendorState(user.uid, (doc) => {
+      const existingSecrets = clearCreds
+        ? null
+        : decryptDarajaSecrets(doc.daraja_secrets_enc, kek);
+      const nextConsumerKey = clearCreds
+        ? ''
+        : typeof payload.consumer_key === 'string' && payload.consumer_key.trim()
+          ? payload.consumer_key.trim()
+          : existingSecrets?.consumer_key || '';
+      const nextConsumerSecret = clearCreds
+        ? ''
+        : typeof payload.consumer_secret === 'string' && payload.consumer_secret.trim()
+          ? payload.consumer_secret.trim()
+          : existingSecrets?.consumer_secret || '';
+      const nextPasskey = clearCreds
+        ? ''
+        : typeof payload.passkey === 'string' && payload.passkey.trim()
+          ? payload.passkey.trim()
+          : existingSecrets?.passkey || '';
+
+      const mergedSecrets = {
+        consumer_key: nextConsumerKey,
+        consumer_secret: nextConsumerSecret,
+        passkey: nextPasskey,
+      };
+      const enc = encryptDarajaSecrets(mergedSecrets, kek);
+      const webhookToken =
+        doc.daraja_config?.webhook_token || crypto.randomBytes(16).toString('hex');
+      const staticQrImg =
+        payload.static_qr_image_url === ''
+          ? undefined
+          : rawQrImg !== undefined
+            ? rawQrImg
+            : doc.daraja_config?.static_qr_image_url;
+
+      const publicCfg = sanitizePublicDarajaConfig(
+        {
+          enabled,
+          env,
+          shortcode_type: shortcodeType,
+          shortcode,
+          account_reference_prefix: acctPrefix,
+          webhook_token: webhookToken,
+          static_qr_image_url: staticQrImg,
+          updated: stamp,
+        },
+        mergedSecrets,
+        baseUrl
+      );
+
+      doc.daraja_config = publicCfg;
+      doc.daraja_secrets_enc = enc || null;
+      return {
+        changed: true,
+        result: { config: publicCfg, webhookToken },
+      };
+    });
+
+    if (saved.webhookToken) {
+      await this.kv.setEx(DARAJA_WH_PREFIX + saved.webhookToken, user.uid, 86_400 * 365 * 5);
+    }
+
+    if (shortcode && user.vendor_profile && user.vendor_profile.mpesa_till_or_paybill !== shortcode) {
+      await this.mutateUserRecord(user.uid, (target) => {
+        if (target.vendor_profile) {
+          target.vendor_profile = { ...target.vendor_profile, mpesa_till_or_paybill: shortcode };
+          return { changed: true, result: undefined };
+        }
+        return { changed: false, result: undefined };
+      }).catch(() => undefined);
+    }
+
+    return saved.config;
+  }
+
+  async initiateShopPosStkPush(
+    user: StoredUserRecord,
+    payload: Record<string, unknown>,
+    baseUrl?: string
+  ) {
+    if (user.role !== 'vendor' && !user.admin) {
+      throw new ApiError(403, 'Vendor account required');
+    }
+    const phone = normalizeKenyaPhone(String(payload.phone || ''));
+    if (!phone) {
+      throw new ApiError(400, 'Enter a valid Safaricom M-Pesa phone number (e.g. 0712345678)');
+    }
+    const amount = Math.round(Number(payload.amount || 0));
+    if (!Number.isFinite(amount) || amount < 1 || amount > 500_000) {
+      throw new ApiError(400, 'Enter a valid M-Pesa STK amount (KES 1 to 500,000)');
+    }
+
+    const state = await this.loadVendorState(user.uid);
+    const cfg = sanitizePublicDarajaConfig(
+      state.daraja_config,
+      null,
+      baseUrl
+    );
+    const secrets = decryptDarajaSecrets(state.daraja_secrets_enc, this.darajaKekSecret());
+    if (
+      !cfg.shortcode ||
+      !secrets?.consumer_key ||
+      !secrets?.consumer_secret ||
+      !secrets?.passkey
+    ) {
+      throw new ApiError(
+        400,
+        'Configure your shop Daraja API credentials first (More -> M-Pesa Daraja Setup) or use Simple Till/Paybill QR.',
+        'shop_daraja_not_configured'
+      );
+    }
+
+    let webhookToken = cfg.webhook_token || '';
+    if (!webhookToken) {
+      webhookToken = crypto.randomBytes(16).toString('hex');
+      await this.mutateVendorState(user.uid, (doc) => {
+        if (!doc.daraja_config) return { changed: false, result: null };
+        doc.daraja_config.webhook_token = webhookToken;
+        return { changed: true, result: null };
+      });
+    }
+    await this.kv.setEx(DARAJA_WH_PREFIX + webhookToken, user.uid, 86_400 * 365 * 5);
+
+    const callbackUrl =
+      cfg.callback_url && /^https?:\/\//i.test(cfg.callback_url)
+        ? cfg.callback_url
+        : baseUrl
+          ? `${baseUrl.replace(/\/+$/, '')}/api/mpesa/shop-callback/${webhookToken}`
+          : (process.env.MPESA_CALLBACK_URL || '').trim();
+
+    if (!callbackUrl || !/^https?:\/\//i.test(callbackUrl)) {
+      throw new ApiError(400, 'Public HTTPS callback URL is required for Daraja STK Push');
+    }
+
+    const refPrefix = cfg.account_reference_prefix || user.vendor_profile?.shop_name || 'ShopPOS';
+    const reference = String(payload.reference || `${refPrefix}-${Date.now().toString().slice(-4)}`)
+      .replace(/[^A-Za-z0-9._-]/g, '')
+      .slice(0, 12) || 'ShopPOS';
+
+    let stkRes: {
+      checkoutRequestId: string;
+      merchantRequestId?: string;
+      customerMessage?: string;
+    };
+    try {
+      stkRes = await initiateTenantStkPush({
+        uid: user.uid,
+        env: cfg.env,
+        shortcode: cfg.shortcode,
+        shortcodeType: cfg.shortcode_type,
+        consumerKey: secrets.consumer_key,
+        consumerSecret: secrets.consumer_secret,
+        passkey: secrets.passkey,
+        phone,
+        amount,
+        callbackUrl,
+        accountReference: reference,
+        transactionDesc: `${user.vendor_profile?.shop_name || 'Shop'} POS`.slice(0, 20),
+      });
+    } catch (err) {
+      throw new ApiError(
+        502,
+        err instanceof Error ? err.message : 'Safaricom Daraja STK Push request failed'
+      );
+    }
+
+    const stamp = nowUtcIso();
+    const attempt: PosStkPaymentAttempt = {
+      checkout_request_id: stkRes.checkoutRequestId,
+      merchant_request_id: stkRes.merchantRequestId,
+      owner_uid: user.uid,
+      phone,
+      amount,
+      reference,
+      status: 'pending',
+      created: stamp,
+      updated: stamp,
+    };
+
+    await this.mutateVendorState(user.uid, (doc) => {
+      doc.pos_stk_attempts = [attempt, ...(doc.pos_stk_attempts || [])].slice(0, 100);
+      return { changed: true, result: null };
+    });
+
+    return {
+      ok: true,
+      attempt,
+      customer_message: stkRes.customerMessage || 'Customer prompted to enter M-Pesa PIN.',
+    };
+  }
+
+  async getShopPosStkStatus(user: StoredUserRecord, checkoutRequestId: string) {
+    if (user.role !== 'vendor' && !user.admin) {
+      throw new ApiError(403, 'Vendor account required');
+    }
+    const cleanId = String(checkoutRequestId || '').trim();
+    if (!cleanId) throw new ApiError(400, 'Missing CheckoutRequestID');
+
+    const state = await this.loadVendorState(user.uid);
+    const attempt = (state.pos_stk_attempts || []).find((a) => a.checkout_request_id === cleanId);
+    if (!attempt) throw new ApiError(404, 'Checkout request not found for this shop');
+
+    if (attempt.status === 'pending') {
+      const secrets = decryptDarajaSecrets(state.daraja_secrets_enc, this.darajaKekSecret());
+      if (state.daraja_config?.shortcode && secrets?.consumer_key && secrets?.consumer_secret && secrets?.passkey) {
+        const queried = await queryTenantStkStatus({
+          uid: user.uid,
+          env: state.daraja_config.env,
+          shortcode: state.daraja_config.shortcode,
+          consumerKey: secrets.consumer_key,
+          consumerSecret: secrets.consumer_secret,
+          passkey: secrets.passkey,
+          checkoutRequestId: cleanId,
+        }).catch(() => null);
+
+        if (queried && !queried.pending && queried.resultCode !== undefined) {
+          const nextStatus = queried.resultCode === 0 ? ('completed' as const) : ('failed' as const);
+          const stamp = nowUtcIso();
+          const updated = await this.mutateVendorState(user.uid, (doc) => {
+            const target = (doc.pos_stk_attempts || []).find((a) => a.checkout_request_id === cleanId);
+            if (!target) return { changed: false, result: attempt };
+            target.status = nextStatus;
+            target.result_code = queried.resultCode;
+            target.result_desc = queried.resultDesc;
+            target.updated = stamp;
+            return { changed: true, result: { ...target } };
+          });
+          return { ok: true, attempt: updated };
+        }
+      }
+    }
+
+    return { ok: true, attempt };
+  }
+
+  async handleTenantDarajaCallback(webhookToken: string, body: Record<string, unknown>) {
+    const cleanToken = String(webhookToken || '').trim();
+    if (!cleanToken) return { ResultCode: 0, ResultDesc: 'Accepted' };
+    const merchantUid = await this.kv.get(DARAJA_WH_PREFIX + cleanToken);
+    if (!merchantUid) return { ResultCode: 0, ResultDesc: 'Accepted' };
+
+    const stk = ((body.Body as Record<string, unknown> | undefined)?.stkCallback || {}) as {
+      CheckoutRequestID?: string;
+      ResultCode?: number;
+      ResultDesc?: string;
+      CallbackMetadata?: { Item?: Array<{ Name?: string; Value?: unknown }> };
+    };
+    const checkoutId = String(stk.CheckoutRequestID || '').trim();
+    if (!checkoutId) return { ResultCode: 0, ResultDesc: 'Accepted' };
+
+    const resultCode = Number(stk.ResultCode ?? -1);
+    const resultDesc = String(stk.ResultDesc || '').slice(0, 200);
+    const metaItems = stk.CallbackMetadata?.Item || [];
+    const receiptItem = metaItems.find((i) => i.Name === 'MpesaReceiptNumber');
+    const mpesaReceipt = receiptItem?.Value ? String(receiptItem.Value).slice(0, 60) : undefined;
+    const stamp = nowUtcIso();
+
+    await this.mutateVendorState(merchantUid, (doc) => {
+      const target = (doc.pos_stk_attempts || []).find(
+        (a) => a.checkout_request_id === checkoutId && a.owner_uid === merchantUid
+      );
+      if (!target) {
+        return { changed: false, result: null };
+      }
+      target.status = resultCode === 0 ? 'completed' : 'failed';
+      target.result_code = resultCode;
+      target.result_desc = resultDesc;
+      if (mpesaReceipt) target.mpesa_receipt = mpesaReceipt;
+      target.updated = stamp;
+      return { changed: true, result: null };
+    });
+
+    return { ResultCode: 0, ResultDesc: 'Accepted' };
+  }
+
+  async generateShopPosMpesaQr(
+    user: StoredUserRecord,
+    payload: Record<string, unknown>
+  ): Promise<MerchantQrResult> {
+    if (user.role !== 'vendor' && !user.admin) {
+      throw new ApiError(403, 'Vendor account required');
+    }
+    const state = await this.loadVendorState(user.uid);
+    const shortcode =
+      String(payload.shortcode || '').trim() ||
+      state.daraja_config?.shortcode ||
+      user.vendor_profile?.mpesa_till_or_paybill ||
+      '';
+    if (!shortcode) {
+      throw new ApiError(
+        400,
+        'Enter your M-Pesa Till, Paybill, or Pochi number in M-Pesa Setup before generating a payment QR.'
+      );
+    }
+    const shortcodeType: DarajaShortcodeType = payload.shortcode_type
+      ? sanitizeShortcodeType(payload.shortcode_type)
+      : state.daraja_config?.shortcode_type || 'till';
+    const env: DarajaEnv = state.daraja_config?.env || 'sandbox';
+    const secrets = decryptDarajaSecrets(state.daraja_secrets_enc, this.darajaKekSecret());
+    const shopName = user.vendor_profile?.shop_name || user.username;
+    const amount = Math.max(0, Math.round(Number(payload.amount || 0)));
+    const reference =
+      String(payload.reference || state.daraja_config?.account_reference_prefix || shopName)
+        .trim()
+        .slice(0, 20) || 'POS';
+
+    return generateTenantDynamicQr({
+      uid: user.uid,
+      env,
+      shortcode,
+      shortcodeType,
+      consumerKey: secrets?.consumer_key,
+      consumerSecret: secrets?.consumer_secret,
+      shopName,
+      amount,
+      reference,
+    });
   }
 }

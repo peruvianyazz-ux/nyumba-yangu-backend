@@ -1,0 +1,486 @@
+import { xchacha20poly1305 } from '@noble/ciphers/chacha.js';
+import { bytesToUtf8, managedNonce, randomBytes, utf8ToBytes } from '@noble/ciphers/utils.js';
+import { sha256 } from '@noble/hashes/sha2.js';
+import type {
+  DarajaEnv,
+  DarajaShortcodeType,
+  MerchantDarajaConfig,
+  MerchantQrResult,
+} from './types.ts';
+
+export interface MerchantDarajaSecrets {
+  consumer_key: string;
+  consumer_secret: string;
+  passkey: string;
+}
+
+const CIPHER = managedNonce(xchacha20poly1305);
+let ephemeralProcessKek: Uint8Array | null = null;
+
+function resolveDarajaKekBytes(secret?: string): Uint8Array {
+  const clean = String(secret || '').trim();
+  if (clean.length > 0) {
+    return sha256(utf8ToBytes(`maze_daraja_kek_v1:${clean}`));
+  }
+  if (!ephemeralProcessKek) {
+    ephemeralProcessKek = randomBytes(32);
+  }
+  return ephemeralProcessKek;
+}
+
+function bytesToB64(bytes: Uint8Array): string {
+  if (typeof Buffer !== 'undefined') {
+    return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
+  }
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary);
+}
+
+function b64ToBytes(b64: string): Uint8Array {
+  if (typeof Buffer !== 'undefined') {
+    const buf = Buffer.from(b64, 'base64');
+    return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+  }
+  const binary = atob(b64);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+function utf8ToB64(input: string): string {
+  return bytesToB64(utf8ToBytes(input));
+}
+
+export function encryptDarajaSecrets(
+  secrets: MerchantDarajaSecrets,
+  kekSecret?: string
+): string {
+  const payload: MerchantDarajaSecrets = {
+    consumer_key: String(secrets.consumer_key || '').trim(),
+    consumer_secret: String(secrets.consumer_secret || '').trim(),
+    passkey: String(secrets.passkey || '').trim(),
+  };
+  if (!payload.consumer_key && !payload.consumer_secret && !payload.passkey) {
+    return '';
+  }
+  const kek = resolveDarajaKekBytes(kekSecret);
+  const sealed = CIPHER(kek).encrypt(utf8ToBytes(JSON.stringify(payload)));
+  return `daraja_v1:${bytesToB64(sealed)}`;
+}
+
+export function decryptDarajaSecrets(
+  storedCiphertext?: string | null,
+  kekSecret?: string
+): MerchantDarajaSecrets | null {
+  const raw = String(storedCiphertext || '').trim();
+  if (!raw || !raw.startsWith('daraja_v1:')) return null;
+  try {
+    const kek = resolveDarajaKekBytes(kekSecret);
+    const bytes = b64ToBytes(raw.slice('daraja_v1:'.length));
+    const plain = CIPHER(kek).decrypt(bytes);
+    const parsed = JSON.parse(bytesToUtf8(plain)) as Partial<MerchantDarajaSecrets>;
+    return {
+      consumer_key: String(parsed.consumer_key || '').trim(),
+      consumer_secret: String(parsed.consumer_secret || '').trim(),
+      passkey: String(parsed.passkey || '').trim(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function maskDarajaSecret(secret?: string | null): string | undefined {
+  const clean = String(secret || '').trim();
+  if (!clean) return undefined;
+  if (clean.length <= 4) return '••••';
+  return `${'•'.repeat(Math.min(10, Math.max(4, clean.length - 4)))}${clean.slice(-4)}`;
+}
+
+export function sanitizeShortcodeType(raw: unknown): DarajaShortcodeType {
+  if (raw === 'till' || raw === 'pochi') return raw;
+  return 'paybill';
+}
+
+export function sanitizeDarajaEnv(raw: unknown): DarajaEnv {
+  return raw === 'production' ? 'production' : 'sandbox';
+}
+
+export function sanitizePublicDarajaConfig(
+  stored: Partial<MerchantDarajaConfig> | null | undefined,
+  secrets: Partial<MerchantDarajaSecrets> | null | undefined,
+  baseUrl?: string
+): MerchantDarajaConfig {
+  const env = sanitizeDarajaEnv(stored?.env);
+  const shortcodeType = sanitizeShortcodeType(stored?.shortcode_type);
+  const shortcode = String(stored?.shortcode || '').trim().slice(0, 24);
+  const hasKey = Boolean(secrets?.consumer_key || stored?.has_consumer_key);
+  const hasSecret = Boolean(secrets?.consumer_secret || stored?.has_consumer_secret);
+  const hasPasskey = Boolean(secrets?.passkey || stored?.has_passkey);
+  const enabled = Boolean(stored?.enabled);
+  const configured = Boolean(shortcode && hasKey && hasSecret && hasPasskey);
+  const webhookToken = String(stored?.webhook_token || '').trim().slice(0, 64);
+  const callbackPath = webhookToken ? `/api/mpesa/shop-callback/${webhookToken}` : '';
+  const cleanBase = String(baseUrl || '').replace(/\/+$/, '');
+  const callbackUrl = callbackPath
+    ? cleanBase
+      ? `${cleanBase}${callbackPath}`
+      : callbackPath
+    : stored?.callback_url;
+
+  return {
+    enabled,
+    configured,
+    env,
+    shortcode_type: shortcodeType,
+    shortcode,
+    account_reference_prefix: String(stored?.account_reference_prefix || '').trim().slice(0, 24),
+    has_consumer_key: hasKey,
+    has_consumer_secret: hasSecret,
+    has_passkey: hasPasskey,
+    ...(secrets?.consumer_key
+      ? { consumer_key_masked: maskDarajaSecret(secrets.consumer_key) }
+      : stored?.consumer_key_masked
+        ? { consumer_key_masked: stored.consumer_key_masked }
+        : {}),
+    ...(secrets?.passkey
+      ? { passkey_masked: maskDarajaSecret(secrets.passkey) }
+      : stored?.passkey_masked
+        ? { passkey_masked: stored.passkey_masked }
+        : {}),
+    ...(webhookToken ? { webhook_token: webhookToken } : {}),
+    ...(callbackUrl ? { callback_url: callbackUrl } : {}),
+    ...(stored?.static_qr_image_url ? { static_qr_image_url: stored.static_qr_image_url } : {}),
+    updated: stored?.updated || '',
+  };
+}
+
+export function normalizeKenyaPhone(raw: string): string | null {
+  let digits = String(raw || '').trim().replace(/[\s\-()+]+/g, '');
+  if (!digits) return null;
+  if (digits.startsWith('0') && digits.length === 10) {
+    digits = `254${digits.slice(1)}`;
+  } else if ((digits.startsWith('7') || digits.startsWith('1')) && digits.length === 9) {
+    digits = `254${digits}`;
+  }
+  if (!/^254[17]\d{8}$/.test(digits)) {
+    return null;
+  }
+  return digits;
+}
+
+export function darajaTimestampNow(date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return (
+    String(date.getFullYear()) +
+    pad(date.getMonth() + 1) +
+    pad(date.getDate()) +
+    pad(date.getHours()) +
+    pad(date.getMinutes()) +
+    pad(date.getSeconds())
+  );
+}
+
+export function buildDarajaPassword(
+  shortcode: string,
+  passkey: string,
+  timestamp: string
+): string {
+  return utf8ToB64(`${shortcode.trim()}${passkey.trim()}${timestamp.trim()}`);
+}
+
+export function buildStaticMpesaQrPayload(params: {
+  shortcode: string;
+  shortcodeType: DarajaShortcodeType;
+  shopName?: string;
+  amount?: number;
+  reference?: string;
+}): MerchantQrResult {
+  const cleanCode = String(params.shortcode || '').trim();
+  const cleanAmount = Math.max(0, Math.round(Number(params.amount || 0)));
+  const cleanRef = String(params.reference || params.shopName || 'ShopPOS')
+    .replace(/[^A-Za-z0-9._ -]/g, '')
+    .trim()
+    .slice(0, 20);
+
+  const labelMap: Record<DarajaShortcodeType, string> = {
+    till: 'Lipa na M-Pesa Buy Goods Till',
+    paybill: 'Lipa na M-Pesa Paybill',
+    pochi: 'Pochi la Biashara / Send Money',
+  };
+
+  const qrPayload =
+    params.shortcodeType === 'till'
+      ? `MPESA|BG|TILL:${cleanCode}|AMT:${cleanAmount || ''}|REF:${cleanRef}`
+      : params.shortcodeType === 'paybill'
+        ? `MPESA|PB|PAYBILL:${cleanCode}|ACC:${cleanRef}|AMT:${cleanAmount || ''}`
+        : `MPESA|SM|PHONE:${cleanCode}|AMT:${cleanAmount || ''}|REF:${cleanRef}`;
+
+  const instructions =
+    params.shortcodeType === 'till'
+      ? `M-Pesa -> Lipa na M-Pesa -> Buy Goods & Services -> Till ${cleanCode}${cleanAmount > 0 ? ` -> KES ${cleanAmount.toLocaleString()}` : ''}`
+      : params.shortcodeType === 'paybill'
+        ? `M-Pesa -> Lipa na M-Pesa -> Paybill ${cleanCode} -> Account "${cleanRef || 'Shop'}"${cleanAmount > 0 ? ` -> KES ${cleanAmount.toLocaleString()}` : ''}`
+        : `M-Pesa -> Pochi la Biashara / Send Money -> ${cleanCode}${cleanAmount > 0 ? ` -> KES ${cleanAmount.toLocaleString()}` : ''}`;
+
+  return {
+    mode: 'static',
+    shortcode_type: params.shortcodeType,
+    shortcode: cleanCode,
+    amount: cleanAmount,
+    reference: cleanRef,
+    qr_payload: qrPayload,
+    instructions: `${labelMap[params.shortcodeType]}: ${instructions}`,
+  };
+}
+
+interface CachedToken {
+  accessToken: string;
+  expiresAtMs: number;
+}
+
+const tenantOAuthCache = new Map<string, CachedToken>();
+
+function darajaBaseUrl(env: DarajaEnv): string {
+  return env === 'production'
+    ? 'https://api.safaricom.co.ke'
+    : 'https://sandbox.safaricom.co.ke';
+}
+
+function tokenCacheKey(uid: string, env: DarajaEnv, consumerKey: string): string {
+  const keyHash = bytesToB64(sha256(utf8ToBytes(`${uid}:${env}:${consumerKey}`))).slice(0, 24);
+  return `${uid}:${env}:${keyHash}`;
+}
+
+export async function getTenantDarajaOAuthToken(params: {
+  uid: string;
+  env: DarajaEnv;
+  consumerKey: string;
+  consumerSecret: string;
+}): Promise<string> {
+  const cKey = tokenCacheKey(params.uid, params.env, params.consumerKey);
+  const now = Date.now();
+  const cached = tenantOAuthCache.get(cKey);
+  if (cached && cached.expiresAtMs > now + 120_000) {
+    return cached.accessToken;
+  }
+
+  const creds = utf8ToB64(`${params.consumerKey.trim()}:${params.consumerSecret.trim()}`);
+  const resp = await fetch(
+    `${darajaBaseUrl(params.env)}/oauth/v1/generate?grant_type=client_credentials`,
+    {
+      method: 'GET',
+      headers: {
+        Authorization: `Basic ${creds}`,
+      },
+    }
+  );
+  if (!resp.ok) {
+    const text = await resp.text().catch(() => '');
+    throw new Error(`Daraja OAuth failed (${resp.status}): ${text.slice(0, 140) || 'Check Consumer Key & Secret'}`);
+  }
+  const data = (await resp.json()) as { access_token?: string; expires_in?: string | number };
+  if (!data.access_token) {
+    throw new Error('Daraja OAuth did not return an access token');
+  }
+  const ttlSec = Math.max(300, Number(data.expires_in || 3599) || 3599);
+  tenantOAuthCache.set(cKey, {
+    accessToken: data.access_token,
+    expiresAtMs: now + ttlSec * 1000,
+  });
+  return data.access_token;
+}
+
+export async function initiateTenantStkPush(params: {
+  uid: string;
+  env: DarajaEnv;
+  shortcode: string;
+  shortcodeType: DarajaShortcodeType;
+  consumerKey: string;
+  consumerSecret: string;
+  passkey: string;
+  phone: string;
+  amount: number;
+  callbackUrl: string;
+  accountReference: string;
+  transactionDesc: string;
+}): Promise<{
+  checkoutRequestId: string;
+  merchantRequestId?: string;
+  customerMessage?: string;
+  responseCode?: string;
+}> {
+  const token = await getTenantDarajaOAuthToken({
+    uid: params.uid,
+    env: params.env,
+    consumerKey: params.consumerKey,
+    consumerSecret: params.consumerSecret,
+  });
+  const timestamp = darajaTimestampNow();
+  const password = buildDarajaPassword(params.shortcode, params.passkey, timestamp);
+  const txType =
+    params.shortcodeType === 'till' ? 'CustomerBuyGoodsOnline' : 'CustomerPayBillOnline';
+  const amountInt = Math.max(1, Math.round(params.amount));
+  const payload = {
+    BusinessShortCode: params.shortcode,
+    Password: password,
+    Timestamp: timestamp,
+    TransactionType: txType,
+    Amount: amountInt,
+    PartyA: params.phone,
+    PartyB: params.shortcode,
+    PhoneNumber: params.phone,
+    CallBackURL: params.callbackUrl,
+    AccountReference: params.accountReference.slice(0, 12) || 'MazePOS',
+    TransactionDesc: params.transactionDesc.slice(0, 20) || 'POS Checkout',
+  };
+
+  const resp = await fetch(`${darajaBaseUrl(params.env)}/mpesa/stkpush/v1/processrequest`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(payload),
+  });
+  const data = (await resp.json().catch(() => ({}))) as {
+    CheckoutRequestID?: string;
+    MerchantRequestID?: string;
+    ResponseCode?: string;
+    CustomerMessage?: string;
+    errorMessage?: string;
+  };
+  if (!resp.ok || !data.CheckoutRequestID) {
+    throw new Error(
+      data.errorMessage ||
+        data.CustomerMessage ||
+        `Safaricom STK Push rejected (${resp.status})`
+    );
+  }
+  return {
+    checkoutRequestId: data.CheckoutRequestID,
+    merchantRequestId: data.MerchantRequestID,
+    customerMessage: data.CustomerMessage,
+    responseCode: data.ResponseCode,
+  };
+}
+
+export async function queryTenantStkStatus(params: {
+  uid: string;
+  env: DarajaEnv;
+  shortcode: string;
+  consumerKey: string;
+  consumerSecret: string;
+  passkey: string;
+  checkoutRequestId: string;
+}): Promise<{
+  resultCode?: number;
+  resultDesc?: string;
+  pending: boolean;
+}> {
+  const token = await getTenantDarajaOAuthToken({
+    uid: params.uid,
+    env: params.env,
+    consumerKey: params.consumerKey,
+    consumerSecret: params.consumerSecret,
+  });
+  const timestamp = darajaTimestampNow();
+  const password = buildDarajaPassword(params.shortcode, params.passkey, timestamp);
+
+  const resp = await fetch(`${darajaBaseUrl(params.env)}/mpesa/stkpushquery/v1/query`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      BusinessShortCode: params.shortcode,
+      Password: password,
+      Timestamp: timestamp,
+      CheckoutRequestID: params.checkoutRequestId,
+    }),
+  });
+  const data = (await resp.json().catch(() => ({}))) as {
+    ResultCode?: string | number;
+    ResultDesc?: string;
+    errorCode?: string;
+    errorMessage?: string;
+  };
+  if (data.ResultCode === undefined || data.ResultCode === null) {
+    return { pending: true, resultDesc: data.errorMessage || 'Awaiting customer PIN' };
+  }
+  const code = Number(data.ResultCode);
+  return {
+    pending: false,
+    resultCode: Number.isFinite(code) ? code : 1,
+    resultDesc: data.ResultDesc,
+  };
+}
+
+export async function generateTenantDynamicQr(params: {
+  uid: string;
+  env: DarajaEnv;
+  shortcode: string;
+  shortcodeType: DarajaShortcodeType;
+  consumerKey?: string;
+  consumerSecret?: string;
+  shopName: string;
+  amount: number;
+  reference: string;
+}): Promise<MerchantQrResult> {
+  const fallback = buildStaticMpesaQrPayload({
+    shortcode: params.shortcode,
+    shortcodeType: params.shortcodeType,
+    shopName: params.shopName,
+    amount: params.amount,
+    reference: params.reference,
+  });
+  if (!params.consumerKey || !params.consumerSecret || !params.shortcode) {
+    return fallback;
+  }
+
+  try {
+    const token = await getTenantDarajaOAuthToken({
+      uid: params.uid,
+      env: params.env,
+      consumerKey: params.consumerKey,
+      consumerSecret: params.consumerSecret,
+    });
+    const trxCode =
+      params.shortcodeType === 'till' ? 'BG' : params.shortcodeType === 'paybill' ? 'PB' : 'SM';
+    const resp = await fetch(`${darajaBaseUrl(params.env)}/mpesa/qrcode/v1/generate`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        MerchantName: (params.shopName || 'Maze Shop').slice(0, 32),
+        RefNo: (params.reference || 'POS').slice(0, 20),
+        Amount: Math.max(1, Math.round(params.amount || 1)),
+        TrxCode: trxCode,
+        CPI: params.shortcode,
+        Size: '300',
+      }),
+    });
+    const data = (await resp.json().catch(() => ({}))) as {
+      QRCode?: string;
+      ResponseCode?: string;
+    };
+    if (resp.ok && data.QRCode) {
+      const cleanB64 = data.QRCode.replace(/^data:image\/[^;]+;base64,/, '');
+      return {
+        ...fallback,
+        mode: 'dynamic',
+        qr_code_base64: `data:image/png;base64,${cleanB64}`,
+      };
+    }
+    return fallback;
+  } catch {
+    return fallback;
+  }
+}

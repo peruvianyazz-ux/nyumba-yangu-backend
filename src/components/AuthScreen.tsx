@@ -38,6 +38,7 @@ import {
 } from '../shared/syncCore.ts';
 import type { Policies, SessionInfo, VendorProfile } from '../shared/types.ts';
 import type { BusinessVerticalId } from '../shared/businessVerticals.ts';
+import { validateUsernamePolicy } from '../shared/usernamePolicy.ts';
 import { usePWAInstall } from '../hooks/usePWAInstall.ts';
 import { BusinessTypeSelectorGrid } from './BusinessTypeSelectorGrid.tsx';
 import { LocationSearchSelect } from './LocationSearchSelect.tsx';
@@ -204,6 +205,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     clearFeedback();
     if (!acceptedTerms) {
       setError('Please accept the Terms of Service and Privacy Policy');
+      return;
+    }
+    const usernameCheck = validateUsernamePolicy(username);
+    if (!usernameCheck.ok) {
+      setError(usernameCheck.error);
       return;
     }
     if (password.length < 8) {

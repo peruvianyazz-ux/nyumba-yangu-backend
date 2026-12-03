@@ -8,7 +8,8 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
-import { isAdLive } from '../shared/summaryCore.ts';
+import { isAdLive, sortLiveAds } from '../shared/summaryCore.ts';
+import { getAdTierSpec } from '../shared/syncCore.ts';
 import type { SponsoredAd } from '../shared/types.ts';
 import { isCustomVendorUploadUrl, ProductThumbnail } from './ProductThumbnail.tsx';
 
@@ -34,7 +35,7 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
 }) => {
   const [selectedAd, setSelectedAd] = useState<SponsoredAd | null>(null);
 
-  const liveAds = ads.filter((ad) => isAdLive(ad));
+  const liveAds = sortLiveAds(ads.filter((ad) => isAdLive(ad)));
   if (liveAds.length === 0) return null;
 
   const isGreen = accent === 'green';
@@ -62,6 +63,13 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
           const locationText = [ad.town, ad.county ? `${ad.county} County` : '']
             .filter(Boolean)
             .join(', ');
+          const tier = getAdTierSpec(ad.ad_tier);
+          const tierClass =
+            tier.id === 'featured'
+              ? 'text-purple-700 bg-purple-100 px-1.5 py-0.5 rounded'
+              : tier.id === 'growth'
+                ? 'text-blue-700 bg-blue-100 px-1.5 py-0.5 rounded'
+                : 'text-[#D97706]';
 
           return (
             <button
@@ -79,8 +87,8 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
 
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-500">
-                    <span className="font-semibold uppercase tracking-wide text-[#D97706]">
-                      Sponsored
+                    <span className={`font-semibold uppercase tracking-wide ${tierClass}`}>
+                      {tier.id === 'starter' ? 'Sponsored' : tier.label}
                     </span>
                     <span aria-hidden="true">·</span>
                     <span className="font-semibold text-slate-700 truncate">

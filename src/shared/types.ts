@@ -351,6 +351,7 @@ export interface VendorSku {
   reorder_level: number;
   published: boolean;
   contact_info?: string;
+  linked_event_id?: string;
   tax_ty_cd?: KraTaxTypeCode;
   item_cls_cd?: string;
   kra_item_cd?: string;
@@ -485,6 +486,53 @@ export interface PosConnectorStatus {
   events: PosSyncEvent[];
 }
 
+export type DarajaEnv = 'sandbox' | 'production';
+export type DarajaShortcodeType = 'paybill' | 'till' | 'pochi';
+
+export interface MerchantDarajaConfig {
+  enabled: boolean;
+  configured: boolean;
+  env: DarajaEnv;
+  shortcode_type: DarajaShortcodeType;
+  shortcode: string;
+  account_reference_prefix?: string;
+  has_consumer_key: boolean;
+  has_consumer_secret: boolean;
+  has_passkey: boolean;
+  consumer_key_masked?: string;
+  passkey_masked?: string;
+  webhook_token?: string;
+  callback_url?: string;
+  static_qr_image_url?: string;
+  updated?: string;
+}
+
+export interface PosStkPaymentAttempt {
+  checkout_request_id: string;
+  merchant_request_id?: string;
+  owner_uid: string;
+  phone: string;
+  amount: number;
+  reference: string;
+  status: 'pending' | 'completed' | 'failed';
+  mpesa_receipt?: string;
+  result_code?: number;
+  result_desc?: string;
+  created: string;
+  updated: string;
+}
+
+export interface MerchantQrResult {
+  mode: 'dynamic' | 'static';
+  shortcode_type: DarajaShortcodeType;
+  shortcode: string;
+  amount: number;
+  reference: string;
+  qr_payload: string;
+  qr_code_base64?: string;
+  instructions: string;
+}
+
 export interface VendorListing {
   id: string;
   vendor_uid: string;
@@ -529,6 +577,18 @@ export type SponsoredAdStatus =
   | 'active'
   | 'paused';
 
+export type AdTierId = 'starter' | 'growth' | 'featured';
+
+export interface AdTierSpec {
+  id: AdTierId;
+  label: string;
+  badge: string;
+  amount_kes: number;
+  duration_days: number;
+  priority_rank: number;
+  description: string;
+}
+
 export interface SponsoredAd {
   id: string;
   title: string;
@@ -548,8 +608,23 @@ export interface SponsoredAd {
   payment_method?: string;
   mpesa_receipt?: string;
   amount_kes?: number;
+  ad_tier?: AdTierId;
+  tier_label?: string;
+  duration_days?: number;
+  priority_rank?: number;
+  expires_at?: string;
   status?: SponsoredAdStatus;
   updated: string;
+}
+
+export interface EventBusinessSummary {
+  events_count: number;
+  tickets_listed: number;
+  tickets_sold: number;
+  tickets_remaining: number;
+  ticket_revenue: number;
+  event_setup_costs: number;
+  event_net_profit: number;
 }
 
 export interface MpesaPaymentRecord {

@@ -53,6 +53,7 @@ import {
   isTestAccountUid,
   type TestAccountsStatusResponse,
 } from '../shared/testAccounts.ts';
+import { validateUsernamePolicy } from '../shared/usernamePolicy.ts';
 import {
   ANNOUNCEMENTS_THREAD_ID,
   type ActiveSessionInfo,
@@ -288,9 +289,14 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
   const handleRename = async (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback(null);
+    const check = validateUsernamePolicy(newUsername, { allowAdminOwned: Boolean(session.admin) });
+    if (!check.ok) {
+      setFeedback({ type: 'err', text: check.error });
+      return;
+    }
     setBusy(true);
     try {
-      await onRenameUsername(newUsername.trim());
+      await onRenameUsername(check.username);
       setFeedback({ type: 'ok', text: 'Username updated across account & cloud' });
     } catch (err) {
       setFeedback({

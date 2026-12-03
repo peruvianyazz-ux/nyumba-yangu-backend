@@ -12,8 +12,10 @@ import {
   QrCode,
   RefreshCw,
   ShieldCheck,
+  Smartphone,
   Trash2,
   Unlock,
+  Upload,
   UserPlus,
   X,
 } from 'lucide-react';
@@ -26,11 +28,14 @@ import { formatDisplayDate, formatMoney, formatQty } from '../shared/summaryCore
 import { ProductThumbnail } from './ProductThumbnail.tsx';
 import type {
   BusinessTaxRegime,
+  DarajaEnv,
+  DarajaShortcodeType,
   EtimsIntegrationMode,
   EtimsQueueItem,
   EtimsReceiptMetadata,
   EtimsVendorConfig,
   KraTaxTypeCode,
+  MerchantDarajaConfig,
   SalePaymentMethod,
   VendorRestockPurchase,
   VendorSale,
@@ -1863,3 +1868,437 @@ export const EtimsSettingsModal: React.FC<{
     </div>
   );
 };
+
+export interface DarajaSetupWizardModalProps {
+  open: boolean;
+  config: MerchantDarajaConfig;
+  shopName: string;
+  saving: boolean;
+  onClose: () => void;
+  onSaveConfig: (payload: {
+    enabled?: boolean;
+    env?: DarajaEnv;
+    shortcode_type?: DarajaShortcodeType;
+    shortcode?: string;
+    account_reference_prefix?: string;
+    static_qr_image_url?: string;
+    consumer_key?: string;
+    consumer_secret?: string;
+    passkey?: string;
+    clear_credentials?: boolean;
+  }) => Promise<void>;
+  onNotify: (msg: string, tone?: 'ok' | 'err') => void;
+}
+
+export const DarajaSetupWizardModal: React.FC<DarajaSetupWizardModalProps> = ({
+  open,
+  config,
+  shopName,
+  saving,
+  onClose,
+  onSaveConfig,
+  onNotify,
+}) => {
+  const [darajaEnabled, setDarajaEnabled] = useState(Boolean(config.enabled));
+  const [env, setEnv] = useState<DarajaEnv>(config.env || 'sandbox');
+  const [shortcodeType, setShortcodeType] = useState<DarajaShortcodeType>(
+    config.shortcode_type || 'till'
+  );
+  const [shortcode, setShortcode] = useState(config.shortcode || '');
+  const [accountRefPrefix, setAccountRefPrefix] = useState(
+    config.account_reference_prefix || ''
+  );
+  const [staticQrUrl, setStaticQrUrl] = useState(config.static_qr_image_url || '');
+  const [consumerKey, setConsumerKey] = useState('');
+  const [consumerSecret, setConsumerSecret] = useState('');
+  const [passkey, setPasskey] = useState('');
+  const [error, setError] = useState('');
+
+  React.useEffect(() => {
+    if (!open) return;
+    setDarajaEnabled(Boolean(config.enabled));
+    setEnv(config.env || 'sandbox');
+    setShortcodeType(config.shortcode_type || 'till');
+    setShortcode(config.shortcode || '');
+    setAccountRefPrefix(config.account_reference_prefix || '');
+    setStaticQrUrl(config.static_qr_image_url || '');
+    setConsumerKey('');
+    setConsumerSecret('');
+    setPasskey('');
+    setError('');
+  }, [open, config]);
+
+  if (!open) return null;
+
+  const callbackUrl =
+    config.callback_url ||
+    (config.webhook_token && typeof window !== 'undefined'
+      ? `${window.location.origin}/api/mpesa/shop-callback/${config.webhook_token}`
+      : '');
+
+  const localQrPreview = shortcode.trim()
+    ? `MPESA:${shortcodeType.toUpperCase()}:${shortcode.trim()}|SHOP:${shopName.slice(0, 24)}`
+    : '';
+
+  const handleUploadQrImage = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.size > 1_500_000) {
+      setError('Static QR poster image must be under 1.5 MB');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setStaticQrUrl(reader.result);
+        setError('');
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    if (darajaEnabled && !shortcode.trim()) {
+      setError('Enter your Safaricom Paybill, Till, or Store Shortcode to enable STK Push.');
+      return;
+    }
+    if (
+      darajaEnabled &&
+      !(
+        (consumerKey.trim() || config.has_consumer_key) &&
+        (consumerSecret.trim() || config.has_consumer_secret) &&
+        (passkey.trim() || config.has_passkey)
+      )
+    ) {
+      setError('Provide Consumer Key, Consumer Secret, and Lipa na M-Pesa Passkey (or disable Auto-STK to use Simple Till QR mode).');
+      return;
+    }
+    try {
+      await onSaveConfig({
+        enabled: darajaEnabled,
+        env,
+        shortcode_type: shortcodeType,
+        shortcode: shortcode.trim(),
+        account_reference_prefix: accountRefPrefix.trim(),
+        static_qr_image_url: staticQrUrl.trim(),
+        ...(consumerKey.trim() ? { consumer_key: consumerKey.trim() } : {}),
+        ...(consumerSecret.trim() ? { consumer_secret: consumerSecret.trim() } : {}),
+        ...(passkey.trim() ? { passkey: passkey.trim() } : {}),
+      });
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save M-Pesa settings');
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Shop M-Pesa Daraja and QR Setup"
+    >
+      <div className="bg-white rounded-2xl border border-slate-200 max-w-2xl w-full max-h-[92vh] overflow-y-auto p-5 sm:p-6 space-y-4">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+              <Smartphone className="w-5 h-5 text-[#2EAB48]" />
+              Shop M-Pesa Till, QR &amp; Daraja STK Setup
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Funds settle directly into your own M-Pesa Paybill, Till, or Pochi — never held by Maze®.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close M-Pesa Daraja setup"
+            className="p-2 text-slate-400 hover:text-slate-700"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {error && (
+          <div className="rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-xs text-[#D92B2B]">
+            {error}
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit} className="space-y-4 text-xs">
+          {/* Small Shop Mode: Till / Paybill / Pochi + QR */}
+          <div className="rounded-xl border border-slate-200 bg-[#F5F7FA] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="font-bold text-slate-900">
+                  Step 1 — Merchant Shortcode &amp; Scan-to-Pay QR (All Shops)
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  Small shops without Daraja API keys can still show Till/Paybill details &amp; Scan-to-Pay QR on receipts and POS checkout.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Channel Type</label>
+                <select
+                  value={shortcodeType}
+                  onChange={(e) => setShortcodeType(e.target.value as DarajaShortcodeType)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-semibold"
+                >
+                  <option value="till">Buy Goods (Till)</option>
+                  <option value="paybill">Paybill</option>
+                  <option value="pochi">Pochi la Biashara</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  {shortcodeType === 'paybill'
+                    ? 'Paybill Shortcode'
+                    : shortcodeType === 'pochi'
+                      ? 'Pochi Phone / Shortcode'
+                      : 'Till / Store Shortcode'}
+                </label>
+                <input
+                  type="text"
+                  value={shortcode}
+                  onChange={(e) => setShortcode(e.target.value)}
+                  placeholder={shortcodeType === 'pochi' ? '07XXXXXXXX' : 'e.g. 174379'}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-mono"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Account Ref Prefix (Paybill)
+                </label>
+                <input
+                  type="text"
+                  value={accountRefPrefix}
+                  onChange={(e) => setAccountRefPrefix(e.target.value)}
+                  placeholder="e.g. SHOP"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3 pt-1">
+              {localQrPreview && (
+                <QrSvgGraphic
+                  value={localQrPreview}
+                  label={`${shortcodeType.toUpperCase()} QR`}
+                  sizePx={84}
+                />
+              )}
+              <div className="flex-1 w-full space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-700">
+                    Optional Official Lipa na M-Pesa QR Poster
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <label className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 bg-white font-semibold cursor-pointer hover:bg-slate-50">
+                      <Upload className="w-3 h-3" />
+                      Upload Poster
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handleUploadQrImage}
+                        className="hidden"
+                      />
+                    </label>
+                    {staticQrUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setStaticQrUrl('')}
+                        className="px-2 py-1 rounded-lg border border-red-200 bg-white text-[#D92B2B] font-semibold"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {staticQrUrl && (
+                  <p className="text-[11px] text-[#248F3B] font-semibold">
+                    Custom static QR poster attached for Wallet / QR checkout.
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Verified Business Mode: Encrypted BYO Safaricom Daraja API */}
+          <div className="rounded-xl border border-[#BCE6C6] bg-[#ECF9F0]/60 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="font-bold text-slate-900 flex items-center gap-1.5">
+                  <Lock className="w-3.5 h-3.5 text-[#248F3B]" />
+                  Step 2 — Direct Daraja API STK Push (Encrypted Tenant Vault)
+                </p>
+                <p className="text-[11px] text-slate-600">
+                  Credentials are encrypted at rest (XChaCha20-Poly1305) on the server and never sent back to browsers.
+                </p>
+              </div>
+              <label className="inline-flex items-center gap-2 font-bold text-slate-900 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={darajaEnabled}
+                  onChange={(e) => setDarajaEnabled(e.target.checked)}
+                  className="rounded border-slate-300 text-[#2EAB48]"
+                />
+                Enable Auto-STK Push
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Daraja Environment</label>
+                <select
+                  value={env}
+                  onChange={(e) => setEnv(e.target.value as DarajaEnv)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-semibold"
+                >
+                  <option value="sandbox">Sandbox (Testing)</option>
+                  <option value="production">Production (Live Go-Live)</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Consumer Key{' '}
+                  {config.has_consumer_key && (
+                    <span className="text-[#248F3B] font-mono">
+                      (Saved {config.consumer_key_masked || '••••'})
+                    </span>
+                  )}
+                </label>
+                <input
+                  type="password"
+                  autoComplete="off"
+                  value={consumerKey}
+                  onChange={(e) => setConsumerKey(e.target.value)}
+                  placeholder={
+                    config.has_consumer_key
+                      ? 'Leave blank to keep saved Consumer Key'
+                      : 'Paste Daraja Consumer Key'
+                  }
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-mono"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Consumer Secret{' '}
+                  {config.has_consumer_secret && (
+                    <span className="text-[#248F3B] font-mono">(Saved)</span>
+                  )}
+                </label>
+                <input
+                  type="password"
+                  autoComplete="off"
+                  value={consumerSecret}
+                  onChange={(e) => setConsumerSecret(e.target.value)}
+                  placeholder={
+                    config.has_consumer_secret
+                      ? 'Leave blank to keep saved Consumer Secret'
+                      : 'Paste Daraja Consumer Secret'
+                  }
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-mono"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Lipa na M-Pesa Passkey{' '}
+                  {config.has_passkey && (
+                    <span className="text-[#248F3B] font-mono">
+                      (Saved {config.passkey_masked || '••••'})
+                    </span>
+                  )}
+                </label>
+                <input
+                  type="password"
+                  autoComplete="off"
+                  value={passkey}
+                  onChange={(e) => setPasskey(e.target.value)}
+                  placeholder={
+                    config.has_passkey
+                      ? 'Leave blank to keep saved Passkey'
+                      : 'Paste Online Passkey'
+                  }
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-mono"
+                />
+              </div>
+            </div>
+
+            {callbackUrl && (
+              <div className="rounded-lg bg-white border border-slate-200 p-2.5 space-y-1">
+                <p className="text-[11px] font-bold text-slate-700">
+                  Your Shop&apos;s Unique Safaricom Callback URL
+                </p>
+                <div className="flex items-center gap-2">
+                  <code className="flex-1 text-[10px] bg-slate-100 px-2 py-1 rounded break-all select-all">
+                    {callbackUrl}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(callbackUrl);
+                      onNotify('Shop Daraja callback URL copied');
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 text-[11px] font-semibold shrink-0"
+                  >
+                    <Copy className="w-3 h-3" />
+                    Copy
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {(config.has_consumer_key || config.has_consumer_secret || config.has_passkey) && (
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={async () => {
+                    await onSaveConfig({
+                      enabled: false,
+                      clear_credentials: true,
+                      shortcode: shortcode.trim(),
+                      shortcode_type: shortcodeType,
+                    });
+                    setDarajaEnabled(false);
+                  }}
+                  className="px-3 py-1.5 rounded-lg border border-red-200 bg-white text-[#D92B2B] text-[11px] font-semibold hover:bg-red-50"
+                >
+                  Clear Encrypted API Keys
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-semibold"
+            >
+              <Check className="w-3.5 h-3.5" />
+              {saving ? 'Saving...' : 'Save M-Pesa Settings'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+};
+

@@ -1259,6 +1259,69 @@ app.post(
   })
 );
 
+function resolveRequestBaseUrl(req: express.Request): string {
+  const proto = String(req.header('x-forwarded-proto') || req.protocol || 'http')
+    .split(',')[0]
+    .trim();
+  const host = String(req.header('x-forwarded-host') || req.get('host') || '')
+    .split(',')[0]
+    .trim();
+  return host ? `${proto}://${host}` : '';
+}
+
+app.get(
+  '/api/business/mpesa/config',
+  wrap(async (req, res) => {
+    const { store, user } = await requireSession(req);
+    res.json({ config: await store.getMerchantDarajaConfig(user, resolveRequestBaseUrl(req)) });
+  })
+);
+
+app.post(
+  '/api/business/mpesa/config',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json({
+      ok: true,
+      config: await store.saveMerchantDarajaConfig(user, body, resolveRequestBaseUrl(req)),
+    });
+  })
+);
+
+app.post(
+  '/api/business/mpesa/stk-push',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json(await store.initiateShopPosStkPush(user, body, resolveRequestBaseUrl(req)));
+  })
+);
+
+app.get(
+  '/api/business/mpesa/stk-status/:checkoutId',
+  wrap(async (req, res) => {
+    const { store, user } = await requireSession(req);
+    res.json(await store.getShopPosStkStatus(user, String(req.params.checkoutId || '')));
+  })
+);
+
+app.post(
+  '/api/business/mpesa/qr',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json({ ok: true, qr: await store.generateShopPosMpesaQr(user, body) });
+  })
+);
+
+// Per-merchant isolated Daraja callback webhook (token maps strictly to 1 business UID)
+app.post(
+  '/api/mpesa/shop-callback/:token',
+  wrap(async (req, res) => {
+    const store = getStore();
+    const body = (req.body || {}) as Record<string, unknown>;
+    res.json(await store.handleTenantDarajaCallback(String(req.params.token || ''), body));
+  })
+);
+
 app.get(
   '/api/business/pos/status',
   wrap(async (req, res) => {

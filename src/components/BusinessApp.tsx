@@ -97,7 +97,7 @@ import {
   summarizeShiftPayments,
   todayIsoDate,
 } from '../shared/summaryCore.ts';
-import { CATEGORIES, UNITS } from '../shared/syncCore.ts';
+import { AD_TIERS, CATEGORIES, UNITS, getAdTierSpec } from '../shared/syncCore.ts';
 import {
   BUSINESS_VERTICALS,
   buildSpecsFromCustomFields,
@@ -118,7 +118,10 @@ const ALL_VENDOR_CATEGORIES = Array.from(
   ])
 );
 import type {
+  AdTierId,
   BusinessDemandAnalytics,
+  DarajaEnv,
+  DarajaShortcodeType,
   ErpConnectorType,
   EtimsQueueItem,
   EtimsVendorConfig,
@@ -127,7 +130,10 @@ import type {
   KraTaxTypeCode,
   LocalEvent,
   MarketPriceEntry,
+  MerchantDarajaConfig,
+  MerchantQrResult,
   PosConnectorStatus,
+  PosStkPaymentAttempt,
   PriceVisibilityMode,
   SalePaymentMethod,
   SessionInfo,
@@ -148,6 +154,7 @@ import { BarcodeScannerModal } from './BarcodeScannerModal.tsx';
 import { BusinessTypeSelectorGrid } from './BusinessTypeSelectorGrid.tsx';
 import { PartnerBriefModal } from './PartnerBriefModal.tsx';
 import {
+  DarajaSetupWizardModal,
   EditRestockModal,
   EditSaleModal,
   EtimsSettingsModal,
@@ -469,10 +476,27 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const [editingSale, setEditingSale] = useState<VendorSale | null>(null);
   const [receiptData, setReceiptData] = useState<PosReceiptData | null>(null);
 
-  // KRA eTIMS & Offline POS Batches
+  // KRA eTIMS, Multi-Tenant Shop Daraja STK & Offline POS Batches
   const [etimsConfig, setEtimsConfig] = useState<EtimsVendorConfig>(() => defaultEtimsConfig());
   const [etimsQueue, setEtimsQueue] = useState<EtimsQueueItem[]>([]);
   const [showEtimsModal, setShowEtimsModal] = useState(false);
+  const [darajaConfig, setDarajaConfig] = useState<MerchantDarajaConfig>({
+    enabled: false,
+    configured: false,
+    env: 'sandbox',
+    shortcode_type: 'till',
+    shortcode: '',
+    has_consumer_key: false,
+    has_consumer_secret: false,
+    has_passkey: false,
+  });
+  const [darajaModalOpen, setDarajaModalOpen] = useState(false);
+  const [stkCustomerPhone, setStkCustomerPhone] = useState('');
+  const [stkLoading, setStkLoading] = useState(false);
+  const [stkAttempt, setStkAttempt] = useState<PosStkPaymentAttempt | null>(null);
+  const stkPollTimerRef = useRef<number | null>(null);
+  const [posQrResult, setPosQrResult] = useState<MerchantQrResult | null>(null);
+  const [qrLoading, setQrLoading] = useState(false);
   const [offlinePosBatches, setOfflinePosBatches] = useState<OfflinePosBatch[]>(() =>
     loadOfflinePosSalesQueue(session.uid)
   );
@@ -523,6 +547,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const [adLink, setAdLink] = useState('');
   const [adImage, setAdImage] = useState('');
   const [mpesaPhone, setMpesaPhone] = useState('');
+  const [adTier, setAdTier] = useState<AdTierId>('starter');
   const [editingAdId, setEditingAdId] = useState<string | null>(null);
   const [adStatusNotice, setAdStatusNotice] = useState<{
     tone: 'ok' | 'warn' | 'err';
@@ -615,6 +640,12 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         setEtimsConfig(bizRes.etims_config);
       }
       setEtimsQueue(bizRes.etims_queue || []);
+      if (bizRes.daraja_config) {
+        setDarajaConfig(bizRes.daraja_config);
+      }
+      if (bizRes.pos_stk_attempts && bizRes.pos_stk_attempts.length > 0) {
+        setStkAttempt(bizRes.pos_stk_attempts[0]);
+      }
       setEvents(evtRes.events || []);
       setSaleRows((cur) => (cur.length > 0 ? cur : [emptySaleRow()]));
     } catch (err) {
@@ -635,6 +666,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     return () => {
       if (pollTimerRef.current) {
         window.clearInterval(pollTimerRef.current);
+      }
+      if (stkPollTimerRef.current) {
+        window.clearInterval(stkPollTimerRef.current);
       }
     };
   }, []);
@@ -1563,9 +1597,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         title: '',
         description: '',
       }));
+      await loadState();
+      await onRefreshVendorMarket();
       onNotify(
         seats > 0
-          ? `Event published with ${seats} seats (${formatMoney(seats * fee)} est. revenue)`
+          ? `Event published with ${seats} sellable POS tickets (${formatMoney(seats * fee)} est. revenue)`
           : 'Event published to Planner & Community Calendar'
       );
     } catch (err) {
@@ -1596,11 +1632,13 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       });
       setEvents((prev) => prev.map((ev) => (ev.id === res.event.id ? res.event : ev)));
       setEventTicketsModalOpen(false);
+      await loadState();
+      await onRefreshVendorMarket();
       const remaining = cap > 0 ? Math.max(0, cap - sold) : null;
       onNotify(
         remaining !== null
-          ? `Tickets updated: ${sold} sold · ${remaining} seats left`
-          : `Tickets updated: ${sold} sold`
+          ? `Tickets updated & synced to POS/Summary: ${sold} sold · ${remaining} seats left`
+          : `Tickets updated & synced to POS/Summary: ${sold} sold`
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Failed to log sold tickets', 'err');
@@ -1880,6 +1918,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         setSkuDrafts(updatedSkus.map(toSkuDraft));
         setSales(res.sales || []);
         await onRefreshVendorMarket();
+        api.fetchEvents().then((ev) => setEvents(ev.events || [])).catch(() => {});
         const updatedSku = updatedSkus.find((s) => s.id === match.id);
         const badge = updatedSku
           ? getStockAvailabilityBadge(
@@ -2258,6 +2297,126 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     }
   };
 
+  const handleSaveDarajaConfig = async (payload: {
+    enabled?: boolean;
+    env?: DarajaEnv;
+    shortcode_type?: DarajaShortcodeType;
+    shortcode?: string;
+    account_reference_prefix?: string;
+    static_qr_image_url?: string;
+    consumer_key?: string;
+    consumer_secret?: string;
+    passkey?: string;
+    clear_credentials?: boolean;
+  }) => {
+    setSaving(true);
+    try {
+      const res = await api.saveMerchantDarajaConfig(session.token, payload);
+      setDarajaConfig(res.config);
+      if (res.config.shortcode) {
+        setProfile((p) => ({ ...p, mpesa_till_or_paybill: res.config.shortcode }));
+      }
+      onNotify(
+        res.config.enabled
+          ? `Shop M-Pesa Daraja STK Push enabled (${res.config.shortcode})`
+          : 'Saved shop M-Pesa Till / QR settings'
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRefreshStkStatus = useCallback(
+    async (checkoutId: string, silent = false) => {
+      try {
+        const res = await api.getShopStkStatus(session.token, checkoutId);
+        setStkAttempt(res.attempt);
+        if (res.attempt.status === 'completed') {
+          if (stkPollTimerRef.current) {
+            window.clearInterval(stkPollTimerRef.current);
+            stkPollTimerRef.current = null;
+          }
+          setSalePaymentProvider('M-Pesa STK');
+          if (res.attempt.mpesa_receipt) {
+            setSalePaymentReference(res.attempt.mpesa_receipt);
+          }
+          onNotify(
+            `M-Pesa payment received${res.attempt.mpesa_receipt ? ` (${res.attempt.mpesa_receipt})` : ''}! Ready to complete sale.`
+          );
+        } else if (res.attempt.status === 'failed') {
+          if (stkPollTimerRef.current) {
+            window.clearInterval(stkPollTimerRef.current);
+            stkPollTimerRef.current = null;
+          }
+          if (!silent) {
+            onNotify(res.attempt.result_desc || 'Customer cancelled or declined STK Push', 'err');
+          }
+        }
+      } catch {
+        // ignore transient poll errors
+      }
+    },
+    [onNotify, session.token]
+  );
+
+  const handleSendPosStkPush = async (amount: number) => {
+    if (!stkCustomerPhone.trim()) {
+      onNotify('Enter customer M-Pesa phone number (e.g. 0712345678).', 'err');
+      return;
+    }
+    if (amount <= 0) {
+      onNotify('Add at least one item to the POS cart first.', 'err');
+      return;
+    }
+    setStkLoading(true);
+    try {
+      const refHint = salePaymentReference.trim() || `POS-${Date.now().toString(36).toUpperCase().slice(-5)}`;
+      const res = await api.initiateShopStkPush(session.token, {
+        phone: stkCustomerPhone.trim(),
+        amount,
+        reference: refHint,
+      });
+      setStkAttempt(res.attempt);
+      onNotify(res.customer_message || 'STK Push sent to customer phone');
+      if (stkPollTimerRef.current) {
+        window.clearInterval(stkPollTimerRef.current);
+      }
+      let checks = 0;
+      stkPollTimerRef.current = window.setInterval(() => {
+        checks += 1;
+        void handleRefreshStkStatus(res.attempt.checkout_request_id, true);
+        if (checks >= 20 && stkPollTimerRef.current) {
+          window.clearInterval(stkPollTimerRef.current);
+          stkPollTimerRef.current = null;
+        }
+      }, 3000);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to trigger shop STK Push', 'err');
+    } finally {
+      setStkLoading(false);
+    }
+  };
+
+  const handleGeneratePosQr = async (amount: number) => {
+    setQrLoading(true);
+    try {
+      const res = await api.generateShopMpesaQr(session.token, {
+        amount: Math.max(0, amount),
+        reference: salePaymentReference.trim() || undefined,
+      });
+      setPosQrResult(res.qr);
+      onNotify(
+        res.qr.mode === 'dynamic'
+          ? 'Generated dynamic Safaricom M-Pesa QR'
+          : 'Generated shop Scan-to-Pay M-Pesa QR'
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to generate M-Pesa QR', 'err');
+    } finally {
+      setQrLoading(false);
+    }
+  };
+
   const handleSyncEtimsQueue = async () => {
     setSaving(true);
     try {
@@ -2332,6 +2491,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       setEtimsConfig(res.etims_config);
       setEtimsQueue(res.etims_queue || []);
       await onRefreshVendorMarket();
+      api.fetchEvents().then((ev) => setEvents(ev.events || [])).catch(() => {});
       const cnSales = (res.sales || []).filter(
         (s) => s.receipt_id === res.credit_note_receipt_id
       );
@@ -2729,7 +2889,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       }
 
       resetCartInputs();
+      setStkAttempt(null);
+      setPosQrResult(null);
       await onRefreshVendorMarket();
+      api.fetchEvents().then((ev) => setEvents(ev.events || [])).catch(() => {});
       onNotify(`Checked out ${cleaned.length} line(s) on 1 receipt (${receiptNo})`);
     } catch (err) {
       if (err instanceof ApiHttpError) {
@@ -2780,6 +2943,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       setSales(res.sales || []);
       setEditingSale(null);
       await onRefreshVendorMarket();
+      api.fetchEvents().then((ev) => setEvents(ev.events || [])).catch(() => {});
       onNotify('Sale updated and SKU stock reconciled');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Failed to update sale', 'err');
@@ -2796,6 +2960,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       setSkuDrafts((res.skus || []).map(toSkuDraft));
       setSales(res.sales || []);
       await onRefreshVendorMarket();
+      api.fetchEvents().then((ev) => setEvents(ev.events || [])).catch(() => {});
       onNotify('Sale deleted and stock returned to inventory');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Failed to delete sale', 'err');
@@ -3024,6 +3189,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     setSaving(true);
     setAdStatusNotice(null);
     try {
+      const selectedTierSpec = getAdTierSpec(existingDraft?.ad_tier || adTier);
       const res = await api.requestAdPublish(session.token, {
         ...(existingDraft ? { id: existingDraft.id } : {}),
         title: titleVal,
@@ -3032,6 +3198,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         payment_method: existingDraft ? existingDraft.payment_method : adPayMethod.trim(),
         link_url: existingDraft ? existingDraft.link_url : adLink.trim(),
         image_url: existingDraft ? existingDraft.image_url : adImage.trim(),
+        ad_tier: existingDraft?.ad_tier || adTier,
         phone: cleanPhone,
       });
       setVendorAds((prev) => [res.ad, ...prev.filter((a) => a.id !== res.ad.id)]);
@@ -3047,7 +3214,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         tone: 'ok',
         text:
           res.customer_message ||
-          `M-Pesa STK Push sent to ${cleanPhone} for KES ${res.amount_kes}. Enter your M-Pesa PIN to publish automatically.`,
+          `M-Pesa STK Push sent to ${cleanPhone} for KES ${res.amount_kes} (${selectedTierSpec.label}). Enter your M-Pesa PIN to publish automatically.`,
       });
       startAdPolling(res.ad.id);
     } catch (err) {
@@ -3055,7 +3222,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         await loadState();
         setAdStatusNotice({
           tone: 'warn',
-          text: 'Ad saved as Unpaid Draft. Configure Safaricom Daraja M-Pesa keys on Cloudflare Worker to process live KES 100 STK Push prompts.',
+          text: 'Ad saved as Unpaid Draft. Configure Safaricom Daraja M-Pesa keys on server to process live ad tier STK Push prompts.',
         });
         onNotify('Ad saved as Unpaid Draft (Daraja M-Pesa not yet configured)');
       } else {
@@ -3222,8 +3389,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     () =>
       summarizeBusiness(skus, filteredRestocks, filteredSales, new Date(), {
         etimsConfig,
+        events: ownedEvents,
       }),
-    [etimsConfig, filteredRestocks, filteredSales, skus]
+    [etimsConfig, filteredRestocks, filteredSales, ownedEvents, skus]
   );
 
   const shiftSummary = useMemo(
@@ -6777,21 +6945,97 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           )}
 
                           {salePaymentMethod === 'mpesa' && (
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                              <input
-                                type="text"
-                                value={salePaymentProvider}
-                                onChange={(e) => setSalePaymentProvider(e.target.value)}
-                                placeholder="Channel (e.g. Till / Paybill / M-Pesa Express)"
-                                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5"
-                              />
-                              <input
-                                type="text"
-                                value={salePaymentReference}
-                                onChange={(e) => setSalePaymentReference(e.target.value.toUpperCase())}
-                                placeholder="M-Pesa Receipt Code (e.g. SLK82A91Q2)"
-                                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono uppercase"
-                              />
+                            <div className="space-y-2.5 text-xs">
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                <input
+                                  type="text"
+                                  value={salePaymentProvider}
+                                  onChange={(e) => setSalePaymentProvider(e.target.value)}
+                                  placeholder="Channel (e.g. Till / Paybill / M-Pesa Express)"
+                                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5"
+                                />
+                                <input
+                                  type="text"
+                                  value={salePaymentReference}
+                                  onChange={(e) => setSalePaymentReference(e.target.value.toUpperCase())}
+                                  placeholder="M-Pesa Receipt Code (e.g. SLK82A91Q2)"
+                                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono uppercase"
+                                />
+                              </div>
+
+                              <div className="rounded-xl border border-[#BCE6C6] bg-[#ECF9F0]/75 p-2.5 space-y-2">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <span className="font-semibold text-[#248F3B]">
+                                    {darajaConfig.enabled && darajaConfig.configured
+                                      ? `Shop STK Ready · ${darajaConfig.shortcode_type.toUpperCase()} ${darajaConfig.shortcode}`
+                                      : darajaConfig.shortcode
+                                        ? `Shop ${darajaConfig.shortcode_type.toUpperCase()}: ${darajaConfig.shortcode} (Add Daraja API keys for 1-tap STK Push)`
+                                        : 'Connect your shop M-Pesa Till / Paybill or Daraja STK'}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => setDarajaModalOpen(true)}
+                                    className="px-2.5 py-1 rounded-lg border border-[#BCE6C6] bg-white text-[#248F3B] font-semibold hover:bg-[#ECF9F0]"
+                                  >
+                                    {darajaConfig.configured ? 'Daraja Settings' : 'M-Pesa / Daraja Setup'}
+                                  </button>
+                                </div>
+
+                                {darajaConfig.enabled && darajaConfig.configured && (
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <input
+                                      type="tel"
+                                      value={stkCustomerPhone}
+                                      onChange={(e) => setStkCustomerPhone(e.target.value)}
+                                      placeholder="Customer Phone (07XXXXXXXX / 2547...)"
+                                      className="flex-1 min-w-[180px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono"
+                                    />
+                                    <button
+                                      type="button"
+                                      disabled={stkLoading || saleDraftTotal <= 0}
+                                      onClick={() => handleSendPosStkPush(saleDraftTotal)}
+                                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#2EAB48] hover:bg-[#248F3B] text-white font-bold disabled:opacity-50"
+                                    >
+                                      <Smartphone className="w-3.5 h-3.5" />
+                                      {stkLoading
+                                        ? 'Sending STK...'
+                                        : `Send STK (${formatMoney(saleDraftTotal)})`}
+                                    </button>
+                                  </div>
+                                )}
+
+                                {stkAttempt && (
+                                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white border border-slate-200 px-2.5 py-1.5 text-[11px]">
+                                    <span>
+                                      STK Status:{' '}
+                                      <strong
+                                        className={
+                                          stkAttempt.status === 'completed'
+                                            ? 'text-[#248F3B]'
+                                            : stkAttempt.status === 'failed'
+                                              ? 'text-[#D92B2B]'
+                                              : 'text-[#D97706]'
+                                        }
+                                      >
+                                        {stkAttempt.status.toUpperCase()}
+                                      </strong>
+                                      {stkAttempt.mpesa_receipt ? ` · Ref ${stkAttempt.mpesa_receipt}` : ''}
+                                      {stkAttempt.result_desc ? ` · ${stkAttempt.result_desc}` : ''}
+                                    </span>
+                                    {stkAttempt.status === 'pending' && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          void handleRefreshStkStatus(stkAttempt.checkout_request_id)
+                                        }
+                                        className="px-2 py-0.5 rounded border border-slate-300 font-semibold text-slate-700"
+                                      >
+                                        Check Status
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
                             </div>
                           )}
 
@@ -6816,19 +7060,36 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
                           {salePaymentMethod === 'wallet_qr' && (
                             <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3 text-xs">
-                              {saleDraftTotal > 0 && (
-                                <QrSvgGraphic
-                                  value={buildPaymentQrPayload(saleDraftTotal, salePaymentReference)}
-                                  label="Customer Scan-to-Pay QR"
-                                  sizePx={88}
+                              {posQrResult?.qr_code_base64 ? (
+                                <img
+                                  src={`data:image/png;base64,${posQrResult.qr_code_base64}`}
+                                  alt="Safaricom Dynamic M-Pesa QR"
+                                  className="w-24 h-24 rounded-xl border border-slate-200 bg-white p-1"
                                 />
+                              ) : darajaConfig.static_qr_image_url ? (
+                                <img
+                                  src={darajaConfig.static_qr_image_url}
+                                  alt="Shop Lipa na M-Pesa QR Poster"
+                                  className="w-24 h-24 rounded-xl border border-slate-200 bg-white object-contain"
+                                />
+                              ) : (
+                                saleDraftTotal > 0 && (
+                                  <QrSvgGraphic
+                                    value={
+                                      posQrResult?.qr_payload ||
+                                      buildPaymentQrPayload(saleDraftTotal, salePaymentReference)
+                                    }
+                                    label="Customer Scan-to-Pay QR"
+                                    sizePx={88}
+                                  />
+                                )
                               )}
                               <div className="flex-1 w-full grid grid-cols-1 sm:grid-cols-2 gap-2">
                                 <input
                                   type="text"
                                   value={salePaymentProvider}
                                   onChange={(e) => setSalePaymentProvider(e.target.value)}
-                                  placeholder="Wallet / QR (Apple Pay, Google Pay, Airtel Money, Pesapal QR)"
+                                  placeholder="Wallet / QR (M-Pesa QR, Airtel Money, Pesapal QR)"
                                   className="rounded-lg border border-slate-300 bg-white px-3 py-1.5"
                                 />
                                 <input
@@ -6838,11 +7099,32 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   placeholder="Wallet / QR Txn Reference"
                                   className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono uppercase"
                                 />
-                                <p className="sm:col-span-2 text-[11px] text-slate-500">
-                                  {profile.mpesa_till_or_paybill
-                                    ? `Customer QR encodes Till/Paybill: ${profile.mpesa_till_or_paybill}`
-                                    : 'Tip: Set your M-Pesa Till/Paybill in Edit Shop Info to embed it directly in your Scan-to-Pay QR.'}
-                                </p>
+                                <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2">
+                                  <p className="text-[11px] text-slate-500">
+                                    {posQrResult?.instructions ||
+                                      (darajaConfig.shortcode || profile.mpesa_till_or_paybill
+                                        ? `Customer QR encodes ${darajaConfig.shortcode_type?.toUpperCase() || 'Till'}: ${darajaConfig.shortcode || profile.mpesa_till_or_paybill}`
+                                        : 'Set your Shop Till / Paybill in M-Pesa Daraja Setup to embed it directly.')}
+                                  </p>
+                                  <div className="flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      disabled={qrLoading}
+                                      onClick={() => handleGeneratePosQr(saleDraftTotal)}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#2EAB48] text-white text-[11px] font-semibold hover:bg-[#248F3B] disabled:opacity-50"
+                                    >
+                                      <QrCode className="w-3 h-3" />
+                                      {qrLoading ? 'Generating...' : 'Live M-Pesa QR'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setDarajaModalOpen(true)}
+                                      className="px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-[11px] font-semibold text-slate-700"
+                                    >
+                                      M-Pesa QR Setup
+                                    </button>
+                                  </div>
+                                </div>
                               </div>
                             </div>
                           )}
@@ -7511,7 +7793,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         ? 'Update headline, policy, accepted payment, or poster image for your existing promotion.'
                         : appPlatform === 'android_twa'
                         ? 'View and edit your store promotions here. Publishing new ad boosts is managed on the web dashboard.'
-                        : 'Pay KES 100 via Safaricom M-Pesa STK Push to publish a store campaign in the Promotions & Offers tab — or add free Promo Prices directly on individual SKUs in Inventory.'}
+                        : 'Pick a promotion tier and pay via Safaricom M-Pesa STK Push to boost your shop across Kenyan Market & Offers.'}
                     </p>
 
                     {adStatusNotice && (
@@ -7539,6 +7821,45 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       </div>
                     ) : (
                       <form onSubmit={(e) => handlePayPublishAd(e)} className="space-y-2.5">
+                        {!editingAdId && (
+                          <div className="space-y-1.5">
+                            <span className="block text-[11px] font-semibold text-slate-700">
+                              Choose Advertisement Tier
+                            </span>
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                              {Object.values(AD_TIERS).map((tier) => {
+                                const selected = adTier === tier.id;
+                                return (
+                                  <button
+                                    key={tier.id}
+                                    type="button"
+                                    onClick={() => setAdTier(tier.id)}
+                                    className={`rounded-xl border p-2.5 text-left transition-all ${
+                                      selected
+                                        ? 'border-[#2EAB48] bg-[#ECF9F0] shadow-xs'
+                                        : 'border-slate-200 bg-white hover:border-slate-300'
+                                    }`}
+                                  >
+                                    <div className="flex items-center justify-between gap-1">
+                                      <span className="text-[11px] font-bold text-slate-900">
+                                        {tier.label}
+                                      </span>
+                                      <span className="text-[11px] font-extrabold text-[#248F3B] tabular-nums">
+                                        KES {tier.amount_kes}
+                                      </span>
+                                    </div>
+                                    <p className="text-[10px] font-semibold text-slate-600 mt-0.5">
+                                      {tier.duration_days} days · Priority #{tier.priority_rank}
+                                    </p>
+                                    <p className="text-[10px] text-slate-500 mt-0.5 line-clamp-2">
+                                      {tier.description}
+                                    </p>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
                         <input
                           type="text"
                           placeholder="Offer Headline (e.g. Weekend Sugar & Flour Offer)"
@@ -7630,7 +7951,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           ) : (
                             <>
                               <Smartphone className="w-4 h-4" />
-                              {saving ? 'Sending STK Push...' : 'Pay Ksh 100 & Publish via M-Pesa Express'}
+                              {saving
+                                ? 'Sending STK Push...'
+                                : `Pay Ksh ${getAdTierSpec(adTier).amount_kes} (${getAdTierSpec(adTier).duration_days}d) & Publish via M-Pesa`}
                             </>
                           )}
                         </button>
@@ -7646,26 +7969,35 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           <div key={ad.id} className="rounded-xl border border-slate-200 p-3 text-xs space-y-2 bg-slate-50/50">
                             <div className="flex items-center justify-between gap-2">
                               <span className="font-semibold text-slate-900 truncate">{ad.title}</span>
-                              <span
-                                className={`px-2 py-0.5 rounded-lg text-[10px] font-bold uppercase shrink-0 ${
-                                  ad.status === 'published' || (ad.active && ad.status !== 'unpaid')
-                                    ? 'bg-[#ECF9F0] text-[#248F3B]'
+                              <div className="flex items-center gap-1 shrink-0">
+                                {ad.ad_tier && (
+                                  <span className="px-1.5 py-0.5 rounded bg-blue-50 text-[#1F5FCF] text-[10px] font-bold">
+                                    {getAdTierSpec(ad.ad_tier).label}
+                                  </span>
+                                )}
+                                <span
+                                  className={`px-2 py-0.5 rounded-lg text-[10px] font-bold uppercase ${
+                                    ad.status === 'published' || (ad.active && ad.status !== 'unpaid')
+                                      ? 'bg-[#ECF9F0] text-[#248F3B]'
+                                      : ad.status === 'unpaid'
+                                      ? 'bg-amber-50 text-[#D97706]'
+                                      : 'bg-slate-100 text-slate-600'
+                                  }`}
+                                >
+                                  {ad.status === 'published' || (ad.active && ad.status !== 'unpaid')
+                                    ? 'Live'
                                     : ad.status === 'unpaid'
-                                    ? 'bg-amber-50 text-[#D97706]'
-                                    : 'bg-slate-100 text-slate-600'
-                                }`}
-                              >
-                                {ad.status === 'published' || (ad.active && ad.status !== 'unpaid')
-                                  ? 'Live'
-                                  : ad.status === 'unpaid'
-                                  ? 'Unpaid Draft'
-                                  : ad.status || 'Paused'}
-                              </span>
+                                    ? 'Unpaid Draft'
+                                    : ad.status || 'Paused'}
+                                </span>
+                              </div>
                             </div>
                             <p className="text-slate-600 line-clamp-2">{ad.description}</p>
-                            {ad.mpesa_receipt && (
+                            {(ad.mpesa_receipt || ad.expires_at) && (
                               <p className="text-[10px] font-mono text-[#248F3B]">
-                                Receipt: {ad.mpesa_receipt}
+                                {ad.mpesa_receipt ? `Receipt: ${ad.mpesa_receipt}` : ''}
+                                {ad.mpesa_receipt && ad.expires_at ? ' · ' : ''}
+                                {ad.expires_at ? `Ends: ${ad.expires_at.slice(0, 10)}` : ''}
                               </p>
                             )}
                             <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
@@ -7843,6 +8175,72 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         </p>
                       </div>
                     </div>
+
+                    {(bizSummary.events.events_count > 0 || vertical.id === 'Events & Planners') && (
+                      <div className="bento-glass p-5 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                              <Ticket className="w-4 h-4 text-[#C026D3]" />
+                              Events &amp; Ticketing Summary
+                            </h3>
+                            <p className="text-xs text-slate-500">
+                              Published event tickets sync automatically into sellable POS products and receipts.
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setEventPublishModalOpen(true)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            Publish Event &amp; Tickets
+                          </button>
+                        </div>
+                        <div className="maze-bento-grid">
+                          <div className="rounded-xl border border-fuchsia-200 bg-fuchsia-50/70 p-3.5">
+                            <p className="text-xs font-semibold text-fuchsia-900">Tickets Sold / Listed</p>
+                            <p className="text-lg font-bold text-fuchsia-950 mt-1 tabular-nums">
+                              {formatQty(bizSummary.events.tickets_sold)} / {formatQty(bizSummary.events.tickets_listed)}
+                            </p>
+                            <p className="text-[11px] text-fuchsia-800/80 mt-0.5">
+                              {bizSummary.events.events_count} event(s) · {formatQty(bizSummary.events.tickets_remaining)} remaining
+                            </p>
+                          </div>
+                          <div className="rounded-xl border border-[#BCE6C6] bg-[#ECF9F0] p-3.5">
+                            <p className="text-xs font-semibold text-[#248F3B]">Ticket Revenue</p>
+                            <p className="text-lg font-bold text-[#248F3B] mt-1 tabular-nums">
+                              {formatMoney(bizSummary.events.ticket_revenue)}
+                            </p>
+                            <p className="text-[11px] text-[#248F3B]/80 mt-0.5">
+                              Combined gate &amp; POS ticket sales
+                            </p>
+                          </div>
+                          <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5">
+                            <p className="text-xs font-semibold text-[#B45309]">Event Setup Costs</p>
+                            <p className="text-lg font-bold text-[#B45309] mt-1 tabular-nums">
+                              {formatMoney(bizSummary.events.event_setup_costs)}
+                            </p>
+                            <p className="text-[11px] text-[#B45309]/80 mt-0.5">
+                              Venue, sound, crew &amp; production
+                            </p>
+                          </div>
+                          <div className="rounded-xl border border-slate-200 bg-[#F5F7FA] p-3.5">
+                            <p className="text-xs font-semibold text-slate-600">Event Net Profit</p>
+                            <p
+                              className={`text-lg font-bold mt-1 tabular-nums ${
+                                bizSummary.events.event_net_profit >= 0 ? 'text-[#248F3B]' : 'text-[#D92B2B]'
+                              }`}
+                            >
+                              {formatMoney(bizSummary.events.event_net_profit)}
+                            </p>
+                            <p className="text-[11px] text-slate-500 mt-0.5">
+                              Ticket revenue minus setup costs
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    )}
 
                     {/* KRA eTIMS Tax & Compliance Summary */}
                     <div className="bento-glass p-5 space-y-3">
@@ -8494,6 +8892,25 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
                     <button
                       type="button"
+                      onClick={() => setDarajaModalOpen(true)}
+                      className="bento-glass p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
+                    >
+                      <div
+                        className="w-9 h-9 rounded-xl border flex items-center justify-center"
+                        style={{
+                          background: vertical.theme.tintBgCss,
+                          borderColor: vertical.theme.tintBorderCss,
+                        }}
+                      >
+                        <Smartphone className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
+                      </div>
+                      <span className="text-xs font-bold text-slate-900">
+                        M-Pesa Daraja &amp; QR Setup
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={() => onOpenChat()}
                       className="relative bento-glass p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
                     >
@@ -8630,6 +9047,16 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         onClose={() => setShowEtimsModal(false)}
         onSaveConfig={handleSaveEtimsConfig}
         onSyncQueue={handleSyncEtimsQueue}
+        onNotify={onNotify}
+      />
+
+      <DarajaSetupWizardModal
+        open={darajaModalOpen}
+        config={darajaConfig}
+        shopName={profile.shop_name || session.username}
+        saving={saving}
+        onClose={() => setDarajaModalOpen(false)}
+        onSaveConfig={handleSaveDarajaConfig}
         onNotify={onNotify}
       />
 

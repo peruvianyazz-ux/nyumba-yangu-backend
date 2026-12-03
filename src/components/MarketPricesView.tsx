@@ -39,6 +39,7 @@ import {
   getStockAvailabilityBadge,
   isAdLive,
   mergeVerifiedCatalogItem,
+  sortLiveAds,
   todayIsoDate,
 } from '../shared/summaryCore.ts';
 import { UNITS } from '../shared/syncCore.ts';
@@ -50,6 +51,7 @@ import {
 import {
   KENYA_COUNTIES,
   detectBrowserKenyanLocation,
+  estimateDistanceBetweenLocationsKm,
   locationMatchScore,
   townsForCounty,
   type ConsumerLocationPreference,
@@ -221,6 +223,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
   const [locScope, setLocScope] = useState<'near_me' | 'county_only' | 'all_kenya'>(() =>
     consumerLocation ? 'near_me' : 'all_kenya'
   );
+  const [gpsRadiusKm, setGpsRadiusKm] = useState<10 | 25 | 50 | 0>(25);
   const [manualLocOpen, setManualLocOpen] = useState(false);
   const [manualCounty, setManualCounty] = useState(consumerLocation?.county || 'Nairobi');
   const [manualTown, setManualTown] = useState(
@@ -328,6 +331,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
       setRouteOriginCounty(detected.county);
       setRouteOriginTown(detected.town);
       setLocScope('near_me');
+      setGpsRadiusKm(25);
       setManualLocOpen(false);
     } catch (err) {
       setGpsError(
@@ -351,6 +355,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
     };
     onChangeConsumerLocation?.(pref);
     setLocScope('near_me');
+    setGpsRadiusKm(25);
     setManualLocOpen(false);
   };
 
@@ -843,6 +848,20 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
       ) {
         return false;
       }
+      if (locScope === 'near_me' && consumerLocation && gpsRadiusKm > 0 && countyFilter === 'All') {
+        const dist = estimateDistanceBetweenLocationsKm(consumerLocation, {
+          county: v.county,
+          town: v.town,
+        });
+        if (dist !== null) {
+          if (dist > gpsRadiusKm) return false;
+        } else if (
+          consumerLocation.county &&
+          v.county.toLowerCase() !== consumerLocation.county.toLowerCase()
+        ) {
+          return false;
+        }
+      }
       const dept = mapRawDepartment(v.business_type || v.category, v.product);
       if (department !== 'All' && dept !== department) return false;
       if (!q) return true;
@@ -863,6 +882,19 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
 
     if (locScope === 'near_me' && consumerLocation?.county) {
       return [...matched].sort((a, b) => {
+        const distA = estimateDistanceBetweenLocationsKm(consumerLocation, {
+          county: a.county,
+          town: a.town,
+        });
+        const distB = estimateDistanceBetweenLocationsKm(consumerLocation, {
+          county: b.county,
+          town: b.town,
+        });
+        if (distA !== null && distB !== null && Math.abs(distA - distB) > 0.2) {
+          return distA - distB;
+        }
+        if (distA !== null && distB === null) return -1;
+        if (distA === null && distB !== null) return 1;
         const sa = locationMatchScore(
           [a.town, a.county, a.exact_location, a.shop_name],
           consumerLocation.county,
@@ -877,7 +909,16 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
       });
     }
     return matched;
-  }, [vendorListings, vendorSearch, countyFilter, townFilter, department, locScope, consumerLocation]);
+  }, [
+    vendorListings,
+    vendorSearch,
+    countyFilter,
+    townFilter,
+    department,
+    locScope,
+    consumerLocation,
+    gpsRadiusKm,
+  ]);
 
   const liveTransportOperators = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -905,7 +946,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
     });
   }, [vendorListings, search, countyFilter]);
 
-  const activeAds = useMemo(() => ads.filter((a) => isAdLive(a)), [ads]);
+  const activeAds = useMemo(() => sortLiveAds(ads.filter((a) => isAdLive(a))), [ads]);
 
   const promoVendorOffers = useMemo(
     () =>
@@ -938,12 +979,25 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
       ) {
         return false;
       }
+      if (
+        locScope === 'near_me' &&
+        consumerLocation &&
+        gpsRadiusKm > 0 &&
+        countyFilter === 'All' &&
+        (a.county || a.town)
+      ) {
+        const dist = estimateDistanceBetweenLocationsKm(consumerLocation, {
+          county: a.county,
+          town: a.town,
+        });
+        if (dist !== null && dist > gpsRadiusKm) return false;
+      }
       if (!q) return true;
       return `${a.title} ${a.description} ${a.shop_name || a.sponsor} ${a.offer_policy || ''} ${a.county || ''} ${a.town || ''}`
         .toLowerCase()
         .includes(q);
     });
-  }, [activeAds, promoSearch, countyFilter, townFilter, locScope, consumerLocation]);
+  }, [activeAds, promoSearch, countyFilter, townFilter, locScope, consumerLocation, gpsRadiusKm]);
 
   const filteredPromoSkuOffers = useMemo(() => {
     const q = promoSearch.trim().toLowerCase();
@@ -965,6 +1019,20 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
       ) {
         return false;
       }
+      if (locScope === 'near_me' && consumerLocation && gpsRadiusKm > 0 && countyFilter === 'All') {
+        const dist = estimateDistanceBetweenLocationsKm(consumerLocation, {
+          county: v.county,
+          town: v.town,
+        });
+        if (dist !== null) {
+          if (dist > gpsRadiusKm) return false;
+        } else if (
+          consumerLocation.county &&
+          v.county.toLowerCase() !== consumerLocation.county.toLowerCase()
+        ) {
+          return false;
+        }
+      }
       const dept = mapRawDepartment(v.business_type || v.category, v.product);
       if (department !== 'All' && dept !== department) return false;
       if (!q) return true;
@@ -972,7 +1040,16 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
         .toLowerCase()
         .includes(q);
     });
-  }, [promoVendorOffers, promoSearch, countyFilter, townFilter, locScope, consumerLocation, department]);
+  }, [
+    promoVendorOffers,
+    promoSearch,
+    countyFilter,
+    townFilter,
+    locScope,
+    consumerLocation,
+    gpsRadiusKm,
+    department,
+  ]);
 
   const totalPromoCount = activeAds.length + promoVendorOffers.length;
 
@@ -1578,30 +1655,57 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
 
                   <div className="flex flex-wrap items-center gap-2">
                     {consumerLocation && (
-                      <div className="inline-flex items-center rounded-full bg-slate-100 p-0.5 border border-slate-200">
-                        {(
-                          [
-                            { id: 'near_me' as const, label: 'Near Me First' },
-                            { id: 'county_only' as const, label: `Only ${consumerLocation.county}` },
-                            { id: 'all_kenya' as const, label: 'All Kenya' },
-                          ] as const
-                        ).map((opt) => (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            onClick={() => {
-                              setLocScope(opt.id);
-                              setPage(1);
-                            }}
-                            className={`px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap transition-colors ${
-                              locScope === opt.id
-                                ? 'bg-white text-[#1F5FCF] shadow-xs'
-                                : 'text-slate-600 hover:text-slate-900'
-                            }`}
-                          >
-                            {opt.label}
-                          </button>
-                        ))}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <div className="inline-flex items-center rounded-full bg-slate-100 p-0.5 border border-slate-200">
+                          {(
+                            [
+                              { id: 'near_me' as const, label: 'Near Me' },
+                              { id: 'county_only' as const, label: `Only ${consumerLocation.county}` },
+                              { id: 'all_kenya' as const, label: 'All Kenya' },
+                            ] as const
+                          ).map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => {
+                                setLocScope(opt.id);
+                                setPage(1);
+                              }}
+                              className={`px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap transition-colors ${
+                                locScope === opt.id
+                                  ? 'bg-white text-[#1F5FCF] shadow-xs'
+                                  : 'text-slate-600 hover:text-slate-900'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                        {locScope === 'near_me' && (
+                          <div className="inline-flex items-center rounded-full bg-blue-50/90 p-0.5 border border-blue-200">
+                            {(
+                              [
+                                { km: 10 as const, label: '10 km' },
+                                { km: 25 as const, label: '25 km' },
+                                { km: 50 as const, label: '50 km' },
+                                { km: 0 as const, label: 'Any km' },
+                              ] as const
+                            ).map((r) => (
+                              <button
+                                key={r.km}
+                                type="button"
+                                onClick={() => setGpsRadiusKm(r.km)}
+                                className={`px-2 py-1 rounded-full text-[10px] font-bold whitespace-nowrap transition-colors ${
+                                  gpsRadiusKm === r.km
+                                    ? 'bg-[#1F5FCF] text-white shadow-xs'
+                                    : 'text-[#1F5FCF] hover:bg-blue-100/80'
+                                }`}
+                              >
+                                {r.label}
+                              </button>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     )}
 
@@ -3122,6 +3226,12 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                   const priceVis = canShopperSeeFullPrice(v, consumerLocation);
                   const hasPromo = typeof v.promo_price === 'number' && v.promo_price > 0;
                   const effectivePrice = hasPromo ? v.promo_price! : v.price;
+                  const distanceKm = consumerLocation
+                    ? estimateDistanceBetweenLocationsKm(consumerLocation, {
+                        county: v.county,
+                        town: v.town,
+                      })
+                    : null;
                   const vendorThumb = resolveProductThumbnailUrl({
                     product: v.product,
                     brand: v.brand,
@@ -3241,11 +3351,16 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                         </div>
 
                         <div className="mt-2 space-y-1.5 text-xs text-slate-600">
-                          <p className="flex items-start gap-1">
-                            <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
+                          <p className="flex flex-wrap items-center gap-1">
+                            <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                             <span>
                               {v.county} County · {v.town} · {v.exact_location}
                             </span>
+                            {distanceKm !== null && (
+                              <span className="px-1.5 py-0.5 rounded-full bg-blue-50 border border-blue-200 text-[#1F5FCF] text-[10px] font-bold">
+                                ~{distanceKm} km away
+                              </span>
+                            )}
                           </p>
                           {customBadges.length > 0 && (
                             <div className="flex flex-wrap gap-1 pt-0.5">
@@ -3552,6 +3667,12 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                           purchases,
                           extraCatalog,
                         });
+                        const distPromoKm = consumerLocation
+                          ? estimateDistanceBetweenLocationsKm(consumerLocation, {
+                              county: v.county,
+                              town: v.town,
+                            })
+                          : null;
                         return (
                           <div
                             key={`promo:${v.id}`}
@@ -3590,9 +3711,16 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                   <p className="text-xs font-semibold text-[#2EAB48] mt-0.5 truncate">
                                     {v.shop_name}
                                   </p>
-                                  <p className="text-[11px] text-slate-500 flex items-center gap-1 truncate">
+                                  <p className="text-[11px] text-slate-500 flex flex-wrap items-center gap-1">
                                     <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
-                                    {v.exact_location}, {v.town}, {v.county}
+                                    <span className="truncate">
+                                      {v.exact_location}, {v.town}, {v.county}
+                                    </span>
+                                    {distPromoKm !== null && (
+                                      <span className="px-1.5 py-0.5 rounded-full bg-blue-50 text-[#1F5FCF] text-[10px] font-bold">
+                                        ~{distPromoKm} km
+                                      </span>
+                                    )}
                                   </p>
                                 </div>
                               </div>

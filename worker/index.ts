@@ -24,11 +24,16 @@ import {
   TEST_ACCOUNT_DEFAULT_PASSWORD,
   type TestAccountsStatusResponse,
 } from '../src/shared/testAccounts.ts';
-import { isAdLive } from '../src/shared/summaryCore.ts';
+import {
+  makeSafeFallbackUsername,
+  validateUsernamePolicy,
+} from '../src/shared/usernamePolicy.ts';
+import { isAdLive, sortLiveAds } from '../src/shared/summaryCore.ts';
 import {
   applyChanges,
   defaultPolicies,
   emptyHouseholdData,
+  getAdTierSpec,
   LISTS,
   MARKET_MAX_ENTRIES,
   MAX_ADS,
@@ -75,9 +80,11 @@ import {
   type KraTaxTypeCode,
   type LocalEvent,
   type MarketPriceEntry,
+  type MerchantDarajaConfig,
   type MpesaPaymentRecord,
   type Policies,
   type PosConnectorStatus,
+  type PosStkPaymentAttempt,
   type PosSyncEvent,
   type SalePaymentMethod,
   type SearchableUser,
@@ -245,6 +252,9 @@ interface VendorStateDoc {
   etims_cmc_enc?: string | null;
   etims_cmc_masked?: string | null;
   etims_queue?: EtimsQueueItem[];
+  daraja_config?: MerchantDarajaConfig | null;
+  daraja_secrets_enc?: string | null;
+  pos_stk_attempts?: PosStkPaymentAttempt[];
 }
 
 interface MarketPriceRow {
@@ -1351,6 +1361,9 @@ async function loadVendorState(db: D1Database, uid: string): Promise<VendorState
       etims_cmc_enc: null,
       etims_cmc_masked: null,
       etims_queue: [],
+      daraja_config: null,
+      daraja_secrets_enc: null,
+      pos_stk_attempts: [],
     };
   }
   try {
@@ -1372,6 +1385,9 @@ async function loadVendorState(db: D1Database, uid: string): Promise<VendorState
       etims_cmc_enc: doc.etims_cmc_enc || null,
       etims_cmc_masked: doc.etims_cmc_masked || null,
       etims_queue: Array.isArray(doc.etims_queue) ? doc.etims_queue : [],
+      daraja_config: doc.daraja_config || null,
+      daraja_secrets_enc: doc.daraja_secrets_enc || null,
+      pos_stk_attempts: Array.isArray(doc.pos_stk_attempts) ? doc.pos_stk_attempts : [],
     };
   } catch {
     return {
@@ -1387,6 +1403,9 @@ async function loadVendorState(db: D1Database, uid: string): Promise<VendorState
       etims_cmc_enc: null,
       etims_cmc_masked: null,
       etims_queue: [],
+      daraja_config: null,
+      daraja_secrets_enc: null,
+      pos_stk_attempts: [],
     };
   }
 }
@@ -1400,6 +1419,7 @@ async function saveVendorState(db: D1Database, uid: string, doc: VendorStateDoc)
     dispatches: (doc.dispatches || []).slice(0, MAX_VENDOR_LOGS),
     pos_events: doc.pos_events.slice(0, MAX_POS_EVENTS),
     etims_queue: (doc.etims_queue || []).slice(0, 400),
+    pos_stk_attempts: (doc.pos_stk_attempts || []).slice(0, 100),
   };
   await db
     .prepare('INSERT OR REPLACE INTO vendor_states (uid, payload, updated) VALUES (?, ?, ?)')
@@ -2414,24 +2434,27 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const emailLocal = cleanEmail ? cleanEmail.split('@')[0] : '';
         const phoneSuffix = cleanPhone ? cleanPhone.replace(/\D+/g, '').slice(-4) : '';
         const rawCandidate =
-          claims.name || emailLocal || (phoneSuffix ? `Maze_${phoneSuffix}` : 'Maze_User');
+          claims.name || emailLocal || (phoneSuffix ? `Member_${phoneSuffix}` : 'Member_User');
         const sanitizedBase = rawCandidate
           .replace(/[^A-Za-z0-9 _.\-]/g, ' ')
           .replace(/\s+/g, ' ')
           .trim()
           .slice(0, 24);
-        const baseName = sanitizedBase.length >= 2 ? sanitizedBase : `Maze_${randomHex(2)}`;
+        const safeInitial =
+          sanitizedBase.length >= 2 && validateUsernamePolicy(sanitizedBase).ok
+            ? sanitizedBase
+            : makeSafeFallbackUsername(phoneSuffix || randomHex(2));
 
-        let candidate = baseName;
+        let candidate = safeInitial;
         for (let attempt = 0; attempt < 10; attempt += 1) {
           const taken = await env.DB.prepare('SELECT uid FROM users WHERE username = ? LIMIT 1')
             .bind(candidate)
             .first();
-          if (!taken && USERNAME_RE.test(candidate)) break;
-          candidate = `${baseName.slice(0, 22)}_${randomHex(2)}`;
+          if (!taken && USERNAME_RE.test(candidate) && validateUsernamePolicy(candidate).ok) break;
+          candidate = makeSafeFallbackUsername(randomHex(3));
         }
-        if (!USERNAME_RE.test(candidate)) {
-          candidate = `Maze_${randomHex(4)}`;
+        if (!USERNAME_RE.test(candidate) || !validateUsernamePolicy(candidate).ok) {
+          candidate = `Member_${randomHex(4)}`;
         }
 
         const nowSec = Math.floor(Date.now() / 1000);
@@ -2493,13 +2516,14 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         }
         await kvCountFailure(env.DB, `rl:${ipKey}`, WINDOW_SECONDS);
 
-        const username = String(body.username || '').trim();
+        const unameCheck = validateUsernamePolicy(String(body.username || ''));
+        if (!unameCheck.ok) {
+          return json({ error: unameCheck.error }, 400);
+        }
+        const username = unameCheck.username;
         const email = normalizeEmail(body.email);
         const password = String(body.password || '');
         const role = body.role === 'vendor' ? 'vendor' : 'consumer';
-        if (!USERNAME_RE.test(username)) {
-          return json({ error: 'Username: 2-30 letters, numbers, spaces, _ . -' }, 400);
-        }
         if (password.length < MIN_PASSWORD_LEN || password.length > MAX_PASSWORD_LEN) {
           return json({ error: `Password must be at least ${MIN_PASSWORD_LEN} characters` }, 400);
         }
@@ -2813,10 +2837,13 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/username' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
-        const nextName = String(body.new_username || '').trim();
-        if (!USERNAME_RE.test(nextName)) {
-          return json({ error: 'Username: 2-30 letters, numbers, spaces, _ . -' }, 400);
+        const unameCheck = validateUsernamePolicy(String(body.new_username || ''), {
+          allowAdminOwned: Boolean(user.admin),
+        });
+        if (!unameCheck.ok) {
+          return json({ error: unameCheck.error }, 400);
         }
+        const nextName = unameCheck.username;
         if (nextName === user.username) {
           return json({ error: 'That is already your username' }, 400);
         }
@@ -3282,7 +3309,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         });
 
         const allAds = await listAllAdsEdge(env.DB, revRaw);
-        const ads = allAds.filter((a) => isAdLive(a));
+        const ads = sortLiveAds(allAds.filter((a) => isAdLive(a)));
 
         if (compressed) {
           return {
@@ -5146,7 +5173,12 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         }
         const phone = normalizeKenyaMsisdn(body.phone);
         const adId = String(body.id || '').trim() || `ad_${randomHex(5)}`;
-        const feeKes = Math.max(1, Number.parseInt(env.MPESA_AD_FEE_KES || '100', 10) || 100);
+        const tierSpec = getAdTierSpec(body.ad_tier);
+        const envFee = Number.parseInt(env.MPESA_AD_FEE_KES || '', 10);
+        const feeKes =
+          tierSpec.id === 'starter' && Number.isFinite(envFee) && envFee > 0
+            ? envFee
+            : tierSpec.amount_kes;
         const profile = parseVendorProfile(user.vendor_profile);
 
         let ad: SponsoredAd;
@@ -5164,6 +5196,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               owner_uid: user.uid,
               owner_username: user.username,
               amount_kes: feeKes,
+              ad_tier: tierSpec.id,
+              tier_label: tierSpec.label,
+              duration_days: tierSpec.duration_days,
+              priority_rank: tierSpec.priority_rank,
               active: false,
               status: 'unpaid',
             },
