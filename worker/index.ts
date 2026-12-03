@@ -67,6 +67,17 @@ import {
   transmitOscuSalesReceipt,
 } from '../src/shared/etimsCrypto.ts';
 import {
+  decryptDarajaSecrets,
+  encryptDarajaSecrets,
+  generateTenantDynamicQr,
+  initiateTenantStkPush,
+  normalizeKenyaPhone as normalizeDarajaPhone,
+  queryTenantStkStatus,
+  sanitizeDarajaEnv,
+  sanitizePublicDarajaConfig,
+  sanitizeShortcodeType,
+} from '../src/shared/darajaCrypto.ts';
+import {
   ANNOUNCEMENTS_THREAD_ID,
   type ActiveSessionInfo,
   type AdminAccountSummary,
@@ -153,6 +164,7 @@ export interface Env {
   FIREBASE_API_KEY?: string;
   FIREBASE_AUTH_DOMAIN?: string;
   FIREBASE_PROJECT_ID?: string;
+  DARAJA_KEK_SECRET?: string;
   ETIMS_KEK_SECRET?: string;
   KRA_ETIMS_ENV?: string;
   KRA_ETIMS_OSCU_BASE_URL?: string;
@@ -1855,6 +1867,31 @@ function darajaTimestamp(): string {
     pad(d.getUTCMinutes()) +
     pad(d.getUTCSeconds())
   );
+}
+
+function resolveWorkerBaseUrl(request: Request): string {
+  const url = new URL(request.url);
+  const proto = (request.headers.get('x-forwarded-proto') || url.protocol.replace(/:$/, '') || 'https')
+    .split(',')[0]
+    .trim();
+  const host = (request.headers.get('x-forwarded-host') || request.headers.get('host') || url.host || '')
+    .split(',')[0]
+    .trim();
+  return host ? `${proto}://${host}` : url.origin;
+}
+
+async function resolveWorkerDarajaKekSecret(env: Env): Promise<string> {
+  const configured = String(env.DARAJA_KEK_SECRET || env.ETIMS_KEK_SECRET || '').trim();
+  if (configured) return configured;
+  const kvKey = 'sys:daraja_kek';
+  const existing = await kvGet(env.DB, kvKey);
+  if (existing) return existing;
+  const generated = randomHex(32);
+  await env.DB
+    .prepare('INSERT OR IGNORE INTO kv_store (k, v, expires_at) VALUES (?, ?, NULL)')
+    .bind(kvKey, generated)
+    .run();
+  return (await kvGet(env.DB, kvKey)) || generated;
 }
 
 async function hashStaffPinEdge(pin: string, salt: string): Promise<string> {
@@ -4256,8 +4293,19 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           Boolean(state.etims_cmc_enc),
           state.etims_cmc_masked || undefined
         );
+        const profile = parseVendorProfile(user.vendor_profile);
+        const darajaKek = await resolveWorkerDarajaKekSecret(env);
+        const darajaSecrets = decryptDarajaSecrets(state.daraja_secrets_enc, darajaKek);
+        const daraja_config = sanitizePublicDarajaConfig(
+          state.daraja_config ||
+            (profile?.mpesa_till_or_paybill
+              ? { shortcode: profile.mpesa_till_or_paybill, shortcode_type: 'till' }
+              : null),
+          darajaSecrets,
+          resolveWorkerBaseUrl(request)
+        );
         return json({
-          profile: parseVendorProfile(user.vendor_profile),
+          profile,
           msg_visible: Boolean(user.msg_visible),
           skus: state.skus,
           restocks: state.restocks,
@@ -4268,6 +4316,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           pos,
           etims_config,
           etims_queue: state.etims_queue || [],
+          daraja_config,
+          pos_stk_attempts: (state.pos_stk_attempts || []).slice(0, 30),
         });
       }
 
@@ -5376,6 +5426,378 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             }
           }
         }
+        return json({ ResultCode: 0, ResultDesc: 'Accepted' });
+      }
+
+      if (pathname === '/api/business/mpesa/config' && request.method === 'GET') {
+        const { user } = await requireSession(request, env);
+        if (user.role !== 'vendor' && !user.admin) {
+          return json({ error: 'Vendor account required' }, 403);
+        }
+        const state = await loadVendorState(env.DB, user.uid);
+        const darajaKek = await resolveWorkerDarajaKekSecret(env);
+        const secrets = decryptDarajaSecrets(state.daraja_secrets_enc, darajaKek);
+        const profile = parseVendorProfile(user.vendor_profile);
+        const config = sanitizePublicDarajaConfig(
+          state.daraja_config ||
+            (profile?.mpesa_till_or_paybill
+              ? { shortcode: profile.mpesa_till_or_paybill, shortcode_type: 'till' }
+              : null),
+          secrets,
+          resolveWorkerBaseUrl(request)
+        );
+        return json({ config });
+      }
+
+      if (pathname === '/api/business/mpesa/config' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        if (user.role !== 'vendor' && !user.admin) {
+          return json({ error: 'Vendor account required' }, 403);
+        }
+        const darajaEnv = sanitizeDarajaEnv(body.env);
+        const shortcodeType = sanitizeShortcodeType(body.shortcode_type);
+        const shortcode = String(body.shortcode || '').trim().slice(0, 24);
+        const acctPrefix = String(body.account_reference_prefix || '').trim().slice(0, 24);
+        const clearCreds = body.clear_credentials === true;
+        const rawQrImg =
+          body.static_qr_image_url !== undefined
+            ? sanitizeProductPhotoDataUrl(body.static_qr_image_url)
+            : undefined;
+        const enabled = body.enabled !== false;
+        const stamp = nowUtcIso();
+        const darajaKek = await resolveWorkerDarajaKekSecret(env);
+        const state = await loadVendorState(env.DB, user.uid);
+        const existingSecrets = clearCreds
+          ? null
+          : decryptDarajaSecrets(state.daraja_secrets_enc, darajaKek);
+
+        const nextConsumerKey = clearCreds
+          ? ''
+          : typeof body.consumer_key === 'string' && body.consumer_key.trim()
+            ? body.consumer_key.trim()
+            : existingSecrets?.consumer_key || '';
+        const nextConsumerSecret = clearCreds
+          ? ''
+          : typeof body.consumer_secret === 'string' && body.consumer_secret.trim()
+            ? body.consumer_secret.trim()
+            : existingSecrets?.consumer_secret || '';
+        const nextPasskey = clearCreds
+          ? ''
+          : typeof body.passkey === 'string' && body.passkey.trim()
+            ? body.passkey.trim()
+            : existingSecrets?.passkey || '';
+
+        const mergedSecrets = {
+          consumer_key: nextConsumerKey,
+          consumer_secret: nextConsumerSecret,
+          passkey: nextPasskey,
+        };
+        const enc = encryptDarajaSecrets(mergedSecrets, darajaKek);
+        const webhookToken = state.daraja_config?.webhook_token || randomHex(16);
+        const staticQrImg =
+          body.static_qr_image_url === ''
+            ? undefined
+            : rawQrImg !== undefined
+              ? rawQrImg
+              : state.daraja_config?.static_qr_image_url;
+
+        const publicCfg = sanitizePublicDarajaConfig(
+          {
+            enabled,
+            env: darajaEnv,
+            shortcode_type: shortcodeType,
+            shortcode,
+            account_reference_prefix: acctPrefix,
+            webhook_token: webhookToken,
+            static_qr_image_url: staticQrImg,
+            updated: stamp,
+          },
+          mergedSecrets,
+          resolveWorkerBaseUrl(request)
+        );
+
+        state.daraja_config = publicCfg;
+        state.daraja_secrets_enc = enc || null;
+        await saveVendorState(env.DB, user.uid, state);
+
+        if (webhookToken) {
+          await kvSet(env.DB, `daraja_wh:${webhookToken}`, user.uid, 86_400 * 365 * 5);
+        }
+
+        const existingProf = parseVendorProfile(user.vendor_profile);
+        if (shortcode && existingProf && existingProf.mpesa_till_or_paybill !== shortcode) {
+          const nextProf = { ...existingProf, mpesa_till_or_paybill: shortcode };
+          await env.DB
+            .prepare('UPDATE users SET vendor_profile = ? WHERE uid = ?')
+            .bind(JSON.stringify(nextProf), user.uid)
+            .run()
+            .catch(() => undefined);
+        }
+
+        return json({ ok: true, config: publicCfg });
+      }
+
+      if (pathname === '/api/business/mpesa/stk-push' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        if (user.role !== 'vendor' && !user.admin) {
+          return json({ error: 'Vendor account required' }, 403);
+        }
+        const phone = normalizeDarajaPhone(String(body.phone || ''));
+        if (!phone) {
+          return json(
+            { error: 'Enter a valid Safaricom M-Pesa phone number (e.g. 0712345678)' },
+            400
+          );
+        }
+        const amount = Math.round(Number(body.amount || 0));
+        if (!Number.isFinite(amount) || amount < 1 || amount > 500_000) {
+          return json({ error: 'Enter a valid M-Pesa STK amount (KES 1 to 500,000)' }, 400);
+        }
+
+        const baseUrl = resolveWorkerBaseUrl(request);
+        const darajaKek = await resolveWorkerDarajaKekSecret(env);
+        const state = await loadVendorState(env.DB, user.uid);
+        const cfg = sanitizePublicDarajaConfig(state.daraja_config, null, baseUrl);
+        const secrets = decryptDarajaSecrets(state.daraja_secrets_enc, darajaKek);
+        if (
+          !cfg.shortcode ||
+          !secrets?.consumer_key ||
+          !secrets?.consumer_secret ||
+          !secrets?.passkey
+        ) {
+          return json(
+            {
+              error:
+                'Configure your shop Daraja API credentials first (More -> M-Pesa Daraja Setup) or use Simple Till/Paybill QR.',
+              code: 'shop_daraja_not_configured',
+            },
+            400
+          );
+        }
+
+        let webhookToken = cfg.webhook_token || '';
+        if (!webhookToken) {
+          webhookToken = randomHex(16);
+          if (state.daraja_config) {
+            state.daraja_config.webhook_token = webhookToken;
+            await saveVendorState(env.DB, user.uid, state);
+          }
+        }
+        await kvSet(env.DB, `daraja_wh:${webhookToken}`, user.uid, 86_400 * 365 * 5);
+
+        const callbackUrl =
+          cfg.callback_url && /^https?:\/\//i.test(cfg.callback_url)
+            ? cfg.callback_url
+            : baseUrl
+              ? `${baseUrl.replace(/\/+$/, '')}/api/mpesa/shop-callback/${webhookToken}`
+              : String(env.MPESA_CALLBACK_URL || '').trim();
+
+        if (!callbackUrl || !/^https?:\/\//i.test(callbackUrl)) {
+          return json(
+            { error: 'Public HTTPS callback URL is required for Daraja STK Push' },
+            400
+          );
+        }
+
+        const profile = parseVendorProfile(user.vendor_profile);
+        const refPrefix = cfg.account_reference_prefix || profile?.shop_name || 'ShopPOS';
+        const reference =
+          String(body.reference || `${refPrefix}-${Date.now().toString().slice(-4)}`)
+            .replace(/[^A-Za-z0-9._-]/g, '')
+            .slice(0, 12) || 'ShopPOS';
+
+        let stkRes: {
+          checkoutRequestId: string;
+          merchantRequestId?: string;
+          customerMessage?: string;
+        };
+        try {
+          stkRes = await initiateTenantStkPush({
+            uid: user.uid,
+            env: cfg.env,
+            shortcode: cfg.shortcode,
+            shortcodeType: cfg.shortcode_type,
+            consumerKey: secrets.consumer_key,
+            consumerSecret: secrets.consumer_secret,
+            passkey: secrets.passkey,
+            phone,
+            amount,
+            callbackUrl,
+            accountReference: reference,
+            transactionDesc: `${profile?.shop_name || 'Shop'} POS`.slice(0, 20),
+          });
+        } catch (err) {
+          return json(
+            { error: err instanceof Error ? err.message : 'Safaricom Daraja STK Push request failed' },
+            502
+          );
+        }
+
+        const stamp = nowUtcIso();
+        const attempt: PosStkPaymentAttempt = {
+          checkout_request_id: stkRes.checkoutRequestId,
+          merchant_request_id: stkRes.merchantRequestId,
+          owner_uid: user.uid,
+          phone,
+          amount,
+          reference,
+          status: 'pending',
+          created: stamp,
+          updated: stamp,
+        };
+
+        state.pos_stk_attempts = [attempt, ...(state.pos_stk_attempts || [])].slice(0, 100);
+        await saveVendorState(env.DB, user.uid, state);
+
+        return json({
+          ok: true,
+          attempt,
+          customer_message: stkRes.customerMessage || 'Customer prompted to enter M-Pesa PIN.',
+        });
+      }
+
+      if (pathname.startsWith('/api/business/mpesa/stk-status/') && request.method === 'GET') {
+        const { user } = await requireSession(request, env);
+        if (user.role !== 'vendor' && !user.admin) {
+          return json({ error: 'Vendor account required' }, 403);
+        }
+        const cleanId = decodeURIComponent(
+          pathname.slice('/api/business/mpesa/stk-status/'.length)
+        ).trim();
+        if (!cleanId) {
+          return json({ error: 'Missing CheckoutRequestID' }, 400);
+        }
+
+        const state = await loadVendorState(env.DB, user.uid);
+        const attempt = (state.pos_stk_attempts || []).find(
+          (a) => a.checkout_request_id === cleanId
+        );
+        if (!attempt) {
+          return json({ error: 'Checkout request not found for this shop' }, 404);
+        }
+
+        if (attempt.status === 'pending') {
+          const darajaKek = await resolveWorkerDarajaKekSecret(env);
+          const secrets = decryptDarajaSecrets(state.daraja_secrets_enc, darajaKek);
+          if (
+            state.daraja_config?.shortcode &&
+            secrets?.consumer_key &&
+            secrets?.consumer_secret &&
+            secrets?.passkey
+          ) {
+            const queried = await queryTenantStkStatus({
+              uid: user.uid,
+              env: state.daraja_config.env,
+              shortcode: state.daraja_config.shortcode,
+              consumerKey: secrets.consumer_key,
+              consumerSecret: secrets.consumer_secret,
+              passkey: secrets.passkey,
+              checkoutRequestId: cleanId,
+            }).catch(() => null);
+
+            if (queried && !queried.pending && queried.resultCode !== undefined) {
+              const nextStatus =
+                queried.resultCode === 0 ? ('completed' as const) : ('failed' as const);
+              const stamp = nowUtcIso();
+              attempt.status = nextStatus;
+              attempt.result_code = queried.resultCode;
+              attempt.result_desc = queried.resultDesc;
+              attempt.updated = stamp;
+              await saveVendorState(env.DB, user.uid, state);
+            }
+          }
+        }
+
+        return json({ ok: true, attempt });
+      }
+
+      if (pathname === '/api/business/mpesa/qr' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        if (user.role !== 'vendor' && !user.admin) {
+          return json({ error: 'Vendor account required' }, 403);
+        }
+        const state = await loadVendorState(env.DB, user.uid);
+        const profile = parseVendorProfile(user.vendor_profile);
+        const shortcode =
+          String(body.shortcode || '').trim() ||
+          state.daraja_config?.shortcode ||
+          profile?.mpesa_till_or_paybill ||
+          '';
+        if (!shortcode) {
+          return json(
+            {
+              error:
+                'Enter your M-Pesa Till, Paybill, or Pochi number in M-Pesa Setup before generating a payment QR.',
+            },
+            400
+          );
+        }
+        const shortcodeType = body.shortcode_type
+          ? sanitizeShortcodeType(body.shortcode_type)
+          : state.daraja_config?.shortcode_type || 'till';
+        const darajaEnv = state.daraja_config?.env || 'sandbox';
+        const darajaKek = await resolveWorkerDarajaKekSecret(env);
+        const secrets = decryptDarajaSecrets(state.daraja_secrets_enc, darajaKek);
+        const shopName = profile?.shop_name || user.username;
+        const amount = Math.max(0, Math.round(Number(body.amount || 0)));
+        const reference =
+          String(body.reference || state.daraja_config?.account_reference_prefix || shopName)
+            .trim()
+            .slice(0, 20) || 'POS';
+
+        const qr = await generateTenantDynamicQr({
+          uid: user.uid,
+          env: darajaEnv,
+          shortcode,
+          shortcodeType,
+          consumerKey: secrets?.consumer_key,
+          consumerSecret: secrets?.consumer_secret,
+          shopName,
+          amount,
+          reference,
+        });
+        return json({ ok: true, qr });
+      }
+
+      if (pathname.startsWith('/api/mpesa/shop-callback/') && request.method === 'POST') {
+        const cleanToken = decodeURIComponent(
+          pathname.slice('/api/mpesa/shop-callback/'.length)
+        ).trim();
+        if (!cleanToken) return json({ ResultCode: 0, ResultDesc: 'Accepted' });
+        const merchantUid = await kvGet(env.DB, `daraja_wh:${cleanToken}`);
+        if (!merchantUid) return json({ ResultCode: 0, ResultDesc: 'Accepted' });
+
+        const stk = ((body.Body as Record<string, unknown> | undefined)?.stkCallback || {}) as {
+          CheckoutRequestID?: string;
+          ResultCode?: number;
+          ResultDesc?: string;
+          CallbackMetadata?: { Item?: Array<{ Name?: string; Value?: unknown }> };
+        };
+        const checkoutId = String(stk.CheckoutRequestID || '').trim();
+        if (!checkoutId) return json({ ResultCode: 0, ResultDesc: 'Accepted' });
+
+        const resultCode = Number(stk.ResultCode ?? -1);
+        const resultDesc = String(stk.ResultDesc || '').slice(0, 200);
+        const metaItems = stk.CallbackMetadata?.Item || [];
+        const receiptItem = metaItems.find((i) => i.Name === 'MpesaReceiptNumber');
+        const mpesaReceipt = receiptItem?.Value
+          ? String(receiptItem.Value).slice(0, 60)
+          : undefined;
+        const stamp = nowUtcIso();
+
+        const state = await loadVendorState(env.DB, merchantUid);
+        const target = (state.pos_stk_attempts || []).find(
+          (a) => a.checkout_request_id === checkoutId && a.owner_uid === merchantUid
+        );
+        if (target) {
+          target.status = resultCode === 0 ? 'completed' : 'failed';
+          target.result_code = resultCode;
+          target.result_desc = resultDesc;
+          if (mpesaReceipt) target.mpesa_receipt = mpesaReceipt;
+          target.updated = stamp;
+          await saveVendorState(env.DB, merchantUid, state);
+        }
+
         return json({ ResultCode: 0, ResultDesc: 'Accepted' });
       }
 

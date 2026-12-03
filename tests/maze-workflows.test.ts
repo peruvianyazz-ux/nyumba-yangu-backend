@@ -60,6 +60,7 @@ import {
 import { resolveProductThumbnailUrl } from '../src/components/ProductThumbnail.tsx';
 import {
   ANNOUNCEMENTS_THREAD_ID,
+  type MerchantDarajaConfig,
   type ShoppingItem,
   type ShoppingTrip,
   type SponsoredAd,
@@ -1977,6 +1978,211 @@ test('Multi-tenant shop Daraja encrypted vault hides secrets, generates static Q
   const afterValid = await store.getShopPosStkStatus(shopA, 'ws_CO_TEST_ALPHA_001');
   assert.equal(afterValid.attempt.status, 'completed');
   assert.equal(afterValid.attempt.mpesa_receipt, 'SLK98XYZ12');
+});
+
+test('Cloudflare Worker handles /api/business/mpesa/config, /api/business/state, QR, and isolated callback routes', async () => {
+  const kv = new Map<string, { v: string; expires_at: number | null }>();
+  const users = new Map<string, Record<string, unknown>>();
+  const sessions = new Map<string, Record<string, unknown>>();
+  const vendorStates = new Map<string, { payload: string; updated: string }>();
+
+  const vendorSpec = buildTestAccountSpecs()[0];
+  const vendorHash = await hashPasswordArgon2id(TEST_ACCOUNT_DEFAULT_PASSWORD, { m: 1024, t: 1, p: 1 });
+  users.set(vendorSpec.uid, {
+    uid: vendorSpec.uid,
+    username: vendorSpec.username,
+    salt: '',
+    iterations: 0,
+    hash: vendorHash,
+    admin: 0,
+    role: 'vendor',
+    msg_visible: 1,
+    vendor_profile: JSON.stringify(vendorSpec.vendor_profile),
+    approved: 1,
+    email: vendorSpec.email,
+    email_verified: 1,
+    pending: 0,
+    pending_email: null,
+    created: '2026-12-01',
+    created_ts: 1764547200,
+    previous_usernames: '[]',
+    firebase_uid: null,
+    phone_number: null,
+    auth_provider: 'password',
+    has_local_password: 1,
+  });
+
+  const makeStmt = (sql: string, params: unknown[] = []) => ({
+    bind(...nextParams: unknown[]) {
+      return makeStmt(sql, nextParams);
+    },
+    async first<T = Record<string, unknown>>(): Promise<T | null> {
+      if (sql.includes('FROM kv_store WHERE k = ?')) {
+        const row = kv.get(String(params[0] || ''));
+        return (row ? { v: row.v, expires_at: row.expires_at } : null) as T | null;
+      }
+      if (sql.includes('SELECT * FROM users WHERE username = ?')) {
+        const needle = String(params[0] || '').trim().toLowerCase();
+        for (const u of users.values()) {
+          if (String(u.username || '').toLowerCase() === needle) return u as T;
+        }
+        return null;
+      }
+      if (sql.includes('FROM sessions s JOIN users u ON s.uid = u.uid')) {
+        const digest = String(params[0] || '');
+        const sess = sessions.get(digest);
+        if (!sess) return null;
+        return (users.get(String(sess.uid || '')) || null) as T | null;
+      }
+      if (sql.includes('SELECT payload FROM vendor_states WHERE uid = ?')) {
+        const row = vendorStates.get(String(params[0] || ''));
+        return (row ? { payload: row.payload } : null) as T | null;
+      }
+      return null;
+    },
+    async all<T = Record<string, unknown>>() {
+      return { results: [] as T[] };
+    },
+    async run() {
+      if (sql.startsWith('INSERT OR REPLACE INTO kv_store')) {
+        kv.set(String(params[0] || ''), {
+          v: String(params[1] || ''),
+          expires_at: typeof params[2] === 'number' ? params[2] : null,
+        });
+      } else if (sql.startsWith('INSERT OR IGNORE INTO kv_store')) {
+        const key = String(params[0] || '');
+        if (!kv.has(key)) {
+          kv.set(key, { v: String(params[1] || ''), expires_at: null });
+        }
+      } else if (sql.startsWith('DELETE FROM kv_store WHERE k = ?')) {
+        kv.delete(String(params[0] || ''));
+      } else if (sql.startsWith('INSERT INTO sessions')) {
+        sessions.set(String(params[0] || ''), {
+          digest: params[0],
+          id: params[1],
+          uid: params[2],
+          expires: params[3],
+        });
+      } else if (sql.startsWith('INSERT OR REPLACE INTO vendor_states')) {
+        vendorStates.set(String(params[0] || ''), {
+          payload: String(params[1] || ''),
+          updated: String(params[2] || ''),
+        });
+      } else if (sql.startsWith('UPDATE users SET vendor_profile = ? WHERE uid = ?')) {
+        const u = users.get(String(params[1] || ''));
+        if (u) u.vendor_profile = String(params[0] || '');
+      }
+      return { success: true, meta: { changes: 1 } };
+    },
+  });
+
+  const env = {
+    DB: {
+      prepare(sql: string) {
+        return makeStmt(sql);
+      },
+      async batch(statements: Array<ReturnType<typeof makeStmt>>) {
+        const out = [];
+        for (const st of statements) out.push(await st.run());
+        return out;
+      },
+    },
+  } as unknown as Parameters<typeof workerApp.fetch>[1];
+
+  const signInRes = await workerApp.fetch(
+    new Request('https://nyumba-yangu-backend.peruvianyazz.workers.dev/api/sign-in', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: vendorSpec.username,
+        password: TEST_ACCOUNT_DEFAULT_PASSWORD,
+      }),
+    }),
+    env
+  );
+  assert.equal(signInRes.status, 200);
+  const signInData = (await signInRes.json()) as { token: string };
+  assert.ok(signInData.token);
+
+  const saveRes = await workerApp.fetch(
+    new Request('https://nyumba-yangu-backend.peruvianyazz.workers.dev/api/business/mpesa/config', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${signInData.token}`,
+      },
+      body: JSON.stringify({
+        enabled: true,
+        env: 'sandbox',
+        shortcode_type: 'till',
+        shortcode: '174379',
+        account_reference_prefix: 'SHOP',
+        consumer_key: 'CK_WORKER_TEST_1234',
+        consumer_secret: 'CS_WORKER_TEST_5678',
+        passkey: 'PK_WORKER_TEST_9999',
+      }),
+    }),
+    env
+  );
+  assert.equal(saveRes.status, 200);
+  const saveBody = (await saveRes.json()) as { ok: boolean; config: MerchantDarajaConfig };
+  assert.equal(saveBody.ok, true);
+  assert.equal(saveBody.config.enabled, true);
+  assert.equal(saveBody.config.configured, true);
+  assert.equal(saveBody.config.shortcode, '174379');
+  assert.equal(saveBody.config.has_consumer_key, true);
+  assert.equal(saveBody.config.has_consumer_secret, true);
+  assert.equal(saveBody.config.has_passkey, true);
+  assert.ok(
+    saveBody.config.callback_url?.startsWith(
+      'https://nyumba-yangu-backend.peruvianyazz.workers.dev/api/mpesa/shop-callback/'
+    )
+  );
+  const serialized = JSON.stringify(saveBody);
+  assert.equal(serialized.includes('CK_WORKER_TEST_1234'), false);
+  assert.equal(serialized.includes('CS_WORKER_TEST_5678'), false);
+  assert.equal(serialized.includes('PK_WORKER_TEST_9999'), false);
+
+  const getCfgRes = await workerApp.fetch(
+    new Request('https://nyumba-yangu-backend.peruvianyazz.workers.dev/api/business/mpesa/config', {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${signInData.token}` },
+    }),
+    env
+  );
+  assert.equal(getCfgRes.status, 200);
+  const getCfgBody = (await getCfgRes.json()) as { config: MerchantDarajaConfig };
+  assert.equal(getCfgBody.config.shortcode, '174379');
+  assert.equal(getCfgBody.config.has_consumer_key, true);
+
+  const stateRes = await workerApp.fetch(
+    new Request('https://nyumba-yangu-backend.peruvianyazz.workers.dev/api/business/state', {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${signInData.token}` },
+    }),
+    env
+  );
+  assert.equal(stateRes.status, 200);
+  const stateBody = (await stateRes.json()) as { daraja_config?: MerchantDarajaConfig };
+  assert.equal(stateBody.daraja_config?.shortcode, '174379');
+  assert.equal(stateBody.daraja_config?.configured, true);
+
+  const qrRes = await workerApp.fetch(
+    new Request('https://nyumba-yangu-backend.peruvianyazz.workers.dev/api/business/mpesa/qr', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${signInData.token}`,
+      },
+      body: JSON.stringify({ amount: 250, reference: 'INV-1' }),
+    }),
+    env
+  );
+  assert.equal(qrRes.status, 200);
+  const qrBody = (await qrRes.json()) as { ok: boolean; qr: { shortcode: string; amount: number } };
+  assert.equal(qrBody.ok, true);
+  assert.equal(qrBody.qr.shortcode, '174379');
+  assert.equal(qrBody.qr.amount, 250);
 });
 
 
