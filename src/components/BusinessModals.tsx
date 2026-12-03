@@ -35,6 +35,8 @@ import { formatDisplayDate, formatMoney, formatQty } from '../shared/summaryCore
 import { printThermalReceiptDocument } from '../lib/pdfGenerator.ts';
 import { ProductThumbnail } from './ProductThumbnail.tsx';
 import type {
+  BankSettlementStatus,
+  BankTransferRail,
   BusinessTaxRegime,
   CardTerminalMode,
   CardTerminalProfile,
@@ -111,8 +113,13 @@ export interface PosReceiptData {
   captureMode?: SaleCaptureMode;
   paymentProvider?: string;
   paymentReference?: string;
+  bankRail?: BankTransferRail;
+  settlementStatus?: BankSettlementStatus;
   customerName?: string;
+  customerPhone?: string;
   customerKraPin?: string;
+  creditDueDate?: string;
+  creditPaidAmount?: number;
   cashAmount?: number;
   mpesaAmount?: number;
   cardAmount?: number;
@@ -223,7 +230,7 @@ export const PosReceiptModal: React.FC<{
           ...(receipt.mpesaAmount ? [{ label: 'M-Pesa (05)', amount: receipt.mpesaAmount }] : []),
           ...(receipt.cardAmount ? [{ label: 'Bank Card (04)', amount: receipt.cardAmount }] : []),
           ...(receipt.walletAmount ? [{ label: 'Wallet/QR (05)', amount: receipt.walletAmount }] : []),
-          ...(receipt.bankAmount ? [{ label: 'Bank Transfer (04)', amount: receipt.bankAmount }] : []),
+          ...(receipt.bankAmount ? [{ label: 'Bank Transfer (06)', amount: receipt.bankAmount }] : []),
         ]
       : [];
 
@@ -238,8 +245,16 @@ export const PosReceiptModal: React.FC<{
       `Payment: ${paymentMeta.label} (${paymentMeta.kraLabel})${
         receipt.paymentProvider ? ` · ${receipt.paymentProvider}` : ''
       }${receipt.paymentReference ? ` · Ref: ${receipt.paymentReference}` : ''}`,
+      ...(receipt.settlementStatus === 'pending_clearance'
+        ? ['Settlement: PENDING BANK CLEARANCE']
+        : receipt.settlementStatus === 'verified'
+          ? ['Settlement: VERIFIED RECEIVED']
+          : []),
       ...splitBreakdownLines.map((s) => `  - ${s.label}: ${formatMoney(s.amount)}`),
-      ...(receipt.customerName ? [`Customer: ${receipt.customerName}`] : []),
+      ...(receipt.customerName
+        ? [`Customer: ${receipt.customerName}${receipt.customerPhone ? ` (${receipt.customerPhone})` : ''}`]
+        : []),
+      ...(receipt.creditDueDate ? [`Credit Due Date: ${receipt.creditDueDate}`] : []),
       ...(receipt.customerKraPin ? [`Buyer KRA PIN: ${receipt.customerKraPin}`] : []),
       '--------------------------------',
       ...receipt.lines.map(
@@ -329,13 +344,15 @@ export const PosReceiptModal: React.FC<{
         <div style="display:flex;justify-content:space-between;margin-top:3px"><span>Method</span><strong>${escapeReceiptHtml(paymentMeta.label)} (${escapeReceiptHtml(paymentMeta.kraCode)})</strong></div>
         ${receipt.paymentProvider ? `<div style="display:flex;justify-content:space-between"><span>Channel</span><span>${escapeReceiptHtml(receipt.paymentProvider)}</span></div>` : ''}
         ${receipt.paymentReference ? `<div style="display:flex;justify-content:space-between"><span>Ref / Auth</span><strong>${escapeReceiptHtml(receipt.paymentReference)}</strong></div>` : ''}
+        ${receipt.settlementStatus === 'pending_clearance' ? `<div style="display:flex;justify-content:space-between;font-weight:700"><span>Settlement</span><span>PENDING CLEARANCE</span></div>` : receipt.settlementStatus === 'verified' ? `<div style="display:flex;justify-content:space-between"><span>Settlement</span><span>VERIFIED RECEIVED</span></div>` : ''}
         ${splitBreakdownLines
           .map(
             (s) => `<div style="display:flex;justify-content:space-between;font-size:9px"><span>${escapeReceiptHtml(s.label)}</span><span>${escapeReceiptHtml(formatMoney(s.amount))}</span></div>`
           )
           .join('')}
         ${changeDue > 0 ? `<div style="display:flex;justify-content:space-between;font-weight:700"><span>Change Due</span><span>${escapeReceiptHtml(formatMoney(changeDue))}</span></div>` : ''}
-        ${receipt.customerName ? `<div style="display:flex;justify-content:space-between"><span>Customer</span><span>${escapeReceiptHtml(receipt.customerName)}</span></div>` : ''}
+        ${receipt.customerName ? `<div style="display:flex;justify-content:space-between"><span>Customer</span><span>${escapeReceiptHtml(receipt.customerName)}${receipt.customerPhone ? ` (${escapeReceiptHtml(receipt.customerPhone)})` : ''}</span></div>` : ''}
+        ${receipt.creditDueDate ? `<div style="display:flex;justify-content:space-between"><span>Due Date</span><strong>${escapeReceiptHtml(formatDisplayDate(receipt.creditDueDate))}</strong></div>` : ''}
         ${receipt.customerKraPin ? `<div style="display:flex;justify-content:space-between"><span>Buyer PIN</span><span>${escapeReceiptHtml(receipt.customerKraPin)}</span></div>` : ''}
       </div>
       ${
@@ -521,10 +538,35 @@ export const PosReceiptModal: React.FC<{
                   ))}
                 </div>
               )}
+              {receipt.settlementStatus && (
+                <div className="flex justify-between text-[11px]">
+                  <span className="text-slate-600">Bank Settlement</span>
+                  <span
+                    className={`font-bold uppercase ${
+                      receipt.settlementStatus === 'pending_clearance'
+                        ? 'text-[#B45309]'
+                        : 'text-[#248F3B]'
+                    }`}
+                  >
+                    {receipt.settlementStatus === 'pending_clearance'
+                      ? 'Pending Clearance'
+                      : 'Verified Received'}
+                  </span>
+                </div>
+              )}
               {receipt.customerName && (
                 <div className="flex justify-between text-[11px] text-slate-600">
                   <span>Customer</span>
-                  <span>{receipt.customerName}</span>
+                  <span>
+                    {receipt.customerName}
+                    {receipt.customerPhone ? ` · ${receipt.customerPhone}` : ''}
+                  </span>
+                </div>
+              )}
+              {receipt.creditDueDate && (
+                <div className="flex justify-between text-[11px] text-slate-600">
+                  <span>Payment Due Date</span>
+                  <span className="font-semibold">{formatDisplayDate(receipt.creditDueDate)}</span>
                 </div>
               )}
               {receipt.customerKraPin && (
@@ -1126,8 +1168,12 @@ export const EditSaleModal: React.FC<{
     bank_amount?: number;
     payment_provider?: string;
     payment_reference?: string;
+    bank_rail?: BankTransferRail;
+    settlement_status?: BankSettlementStatus;
     customer_name?: string;
+    customer_phone?: string;
     customer_kra_pin?: string;
+    credit_due_date?: string;
     paid: boolean;
   }) => Promise<void>;
 }> = ({ sale, saving, onClose, onSave }) => {
@@ -1139,8 +1185,14 @@ export const EditSaleModal: React.FC<{
   );
   const [paymentProvider, setPaymentProvider] = useState(sale?.payment_provider || '');
   const [paymentReference, setPaymentReference] = useState(sale?.payment_reference || '');
+  const [bankRail, setBankRail] = useState<BankTransferRail>(sale?.bank_rail || 'PesaLink');
+  const [settlementStatus, setSettlementStatus] = useState<BankSettlementStatus>(
+    sale?.settlement_status || 'verified'
+  );
   const [customerName, setCustomerName] = useState(sale?.customer_name || '');
+  const [customerPhone, setCustomerPhone] = useState(sale?.customer_phone || '');
   const [customerKraPin, setCustomerKraPin] = useState(sale?.customer_kra_pin || '');
+  const [creditDueDate, setCreditDueDate] = useState(sale?.credit_due_date || '');
   const [note, setNote] = useState(sale?.note || '');
   const [paid, setPaid] = useState(sale?.paid !== false);
 
@@ -1152,8 +1204,12 @@ export const EditSaleModal: React.FC<{
       setPaymentMethod(sale.payment_method || 'cash');
       setPaymentProvider(sale.payment_provider || '');
       setPaymentReference(sale.payment_reference || '');
+      setBankRail(sale.bank_rail || 'PesaLink');
+      setSettlementStatus(sale.settlement_status || 'verified');
       setCustomerName(sale.customer_name || '');
+      setCustomerPhone(sale.customer_phone || '');
       setCustomerKraPin(sale.customer_kra_pin || '');
+      setCreditDueDate(sale.credit_due_date || '');
       setNote(sale.note || '');
       setPaid(sale.paid !== false);
     }
@@ -1189,9 +1245,16 @@ export const EditSaleModal: React.FC<{
             note: note.trim(),
             payment_method: paymentMethod,
             payment_provider: paymentProvider.trim() || undefined,
-            payment_reference: paymentReference.trim() || undefined,
+            payment_reference: paymentReference.trim().toUpperCase() || undefined,
+            ...(paymentMethod === 'bank_transfer'
+              ? { bank_rail: bankRail, settlement_status: settlementStatus }
+              : {}),
             customer_name: customerName.trim() || undefined,
+            customer_phone: customerPhone.trim() || undefined,
             customer_kra_pin: customerKraPin.trim().toUpperCase() || undefined,
+            ...(paymentMethod === 'credit' && creditDueDate
+              ? { credit_due_date: creditDueDate }
+              : {}),
             paid: paymentMethod === 'credit' ? paid : true,
           });
         }}
@@ -1317,26 +1380,80 @@ export const EditSaleModal: React.FC<{
           </div>
         )}
 
-        {paymentMethod === 'credit' && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
-            <input
-              type="text"
-              disabled={isFiscalLocked}
-              value={customerName}
-              onChange={(e) => setCustomerName(e.target.value)}
-              placeholder="Customer name"
-              className="w-full min-h-[38px] rounded-xl border border-slate-300 px-3 text-xs disabled:bg-slate-100"
-            />
-            <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
-              <input
-                type="checkbox"
+        {paymentMethod === 'bank_transfer' && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Transfer Rail
+              </label>
+              <select
                 disabled={isFiscalLocked}
-                checked={paid}
-                onChange={(e) => setPaid(e.target.checked)}
-                className="h-4 w-4 rounded border-slate-300 text-[#2EAB48]"
+                value={bankRail}
+                onChange={(e) => setBankRail(e.target.value as BankTransferRail)}
+                className="w-full min-h-[38px] rounded-xl border border-slate-300 px-3 text-xs bg-white disabled:bg-slate-100"
+              >
+                <option value="PesaLink">PesaLink (Instant)</option>
+                <option value="Internal Transfer">Internal Bank Transfer</option>
+                <option value="EFT">EFT</option>
+                <option value="RTGS">RTGS</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Settlement Status
+              </label>
+              <select
+                disabled={isFiscalLocked}
+                value={settlementStatus}
+                onChange={(e) => setSettlementStatus(e.target.value as BankSettlementStatus)}
+                className="w-full min-h-[38px] rounded-xl border border-slate-300 px-3 text-xs bg-white disabled:bg-slate-100"
+              >
+                <option value="verified">Verified Received</option>
+                <option value="pending_clearance">Pending Clearance</option>
+              </select>
+            </div>
+          </div>
+        )}
+
+        {paymentMethod === 'credit' && (
+          <div className="space-y-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <input
+                type="text"
+                disabled={isFiscalLocked}
+                value={customerName}
+                onChange={(e) => setCustomerName(e.target.value)}
+                placeholder="Customer name"
+                className="w-full min-h-[38px] rounded-xl border border-slate-300 px-3 text-xs disabled:bg-slate-100"
               />
-              Credit Settled / Paid
-            </label>
+              <input
+                type="text"
+                disabled={isFiscalLocked}
+                value={customerPhone}
+                onChange={(e) => setCustomerPhone(e.target.value)}
+                placeholder="Customer phone (optional)"
+                className="w-full min-h-[38px] rounded-xl border border-slate-300 px-3 text-xs disabled:bg-slate-100"
+              />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-center">
+              <input
+                type="date"
+                disabled={isFiscalLocked}
+                value={creditDueDate}
+                onChange={(e) => setCreditDueDate(e.target.value)}
+                className="w-full min-h-[38px] rounded-xl border border-slate-300 px-3 text-xs font-mono disabled:bg-slate-100"
+              />
+              <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  disabled={isFiscalLocked}
+                  checked={paid}
+                  onChange={(e) => setPaid(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 text-[#2EAB48]"
+                />
+                Credit Settled / Paid
+              </label>
+            </div>
           </div>
         )}
 

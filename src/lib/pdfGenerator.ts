@@ -121,13 +121,16 @@ export function printZReportThermal(
         <div style="display:flex;justify-content:space-between"><span>Auto-Verified Digital</span><strong>${escapeHtml(formatMoney(summary.autoVerifiedTotal ?? 0))}</strong></div>
         <div style="display:flex;justify-content:space-between"><span>Manual Cashier Audit</span><strong>${escapeHtml(formatMoney(summary.manualAuditTotal ?? 0))}</strong></div>
         <div style="display:flex;justify-content:space-between"><span>Offline Fallback</span><strong>${escapeHtml(formatMoney(summary.offlineManualTotal ?? 0))}</strong></div>
+        ${(summary.pendingBankClearanceCount ?? 0) > 0 ? `<div style="display:flex;justify-content:space-between"><span>Pending Bank Clearance (${summary.pendingBankClearanceCount})</span><strong>${escapeHtml(formatMoney(summary.pendingBankClearanceTotal ?? 0))}</strong></div>` : ''}
+        ${(summary.creditReceivableBalance ?? 0) > 0 ? `<div style="display:flex;justify-content:space-between"><span>Credit Receivable</span><strong>${escapeHtml(formatMoney(summary.creditReceivableBalance ?? 0))}</strong></div>` : ''}
         <div style="display:flex;justify-content:space-between"><span>Credit Notes (R)</span><span>${escapeHtml(formatMoney(summary.creditNotesTotal))}</span></div>
       </div>
       <div style="border-bottom:1px dashed #334155;padding-bottom:6px;margin-bottom:6px">
         <div style="font-weight:700;margin-bottom:2px">KRA pmtTyCd Totals</div>
         <div style="display:flex;justify-content:space-between"><span>01 Cash</span><span>${escapeHtml(formatMoney(summary.kraCash01))}</span></div>
         <div style="display:flex;justify-content:space-between"><span>05 Mobile/QR</span><span>${escapeHtml(formatMoney(summary.kraMobileMoney05))}</span></div>
-        <div style="display:flex;justify-content:space-between"><span>04 Card/Bank</span><span>${escapeHtml(formatMoney(summary.kraBankCard04))}</span></div>
+        <div style="display:flex;justify-content:space-between"><span>04 Card PDQ</span><span>${escapeHtml(formatMoney(summary.kraBankCard04))}</span></div>
+        <div style="display:flex;justify-content:space-between"><span>06 Bank / Split</span><span>${escapeHtml(formatMoney(summary.kraMixed06))}</span></div>
         <div style="display:flex;justify-content:space-between"><span>02 Credit</span><span>${escapeHtml(formatMoney(summary.creditTotal))}</span></div>
       </div>
       <table style="width:100%;border-collapse:collapse;font-size:${fontSize}">
@@ -482,7 +485,7 @@ export function downloadBusinessSummaryPdf(
   y += 5;
   doc.text(
     cleanPdfText(
-      `Cash (01): ${formatMoney(shift.cashTotal)} | M-Pesa (05): ${formatMoney(shift.mpesaTotal)} | Wallet/QR (05): ${formatMoney(shift.walletQrTotal)} | Card (04): ${formatMoney(shift.cardTotal)} | Bank (04): ${formatMoney(shift.bankTransferTotal)} | Credit (02): ${formatMoney(shift.creditTotal)}`
+      `Cash (01): ${formatMoney(shift.cashTotal)} | M-Pesa (05): ${formatMoney(shift.mpesaTotal)} | Wallet/QR (05): ${formatMoney(shift.walletQrTotal)} | Card (04): ${formatMoney(shift.cardTotal)} | Bank (06): ${formatMoney(shift.bankTransferTotal)} | Credit (02): ${formatMoney(shift.creditTotal)}`
     ),
     14,
     y
@@ -568,8 +571,8 @@ export function printBusinessSheet(
         <div style="border:1px solid #bae6fd;background:#f0f9ff;padding:8px"><strong>${sum.tax.tax_regime === 'turnover_tax' ? 'Turnover Tax (1.5%)' : 'Net VAT Payable'}:</strong><br/>${escapeHtml(formatMoney(sum.tax.tax_regime === 'turnover_tax' ? sum.tax.turnover_tax_payable : sum.tax.net_vat_payable))}</div>
       </div>
       <div style="border:1px solid #e2e8f0;background:#f8fafc;padding:8px 10px;margin-bottom:14px;font-size:11px;color:#334155">
-        <div><strong>Payment Channels:</strong> Cash (01) ${escapeHtml(formatMoney(shift.cashTotal))} · M-Pesa (05) ${escapeHtml(formatMoney(shift.mpesaTotal))} · Wallet/QR (05) ${escapeHtml(formatMoney(shift.walletQrTotal))} · Bank Card (04) ${escapeHtml(formatMoney(shift.cardTotal))} · Bank Transfer (04) ${escapeHtml(formatMoney(shift.bankTransferTotal))} · Credit (02) ${escapeHtml(formatMoney(shift.creditTotal))}</div>
-        <div style="margin-top:4px"><strong>Z-Report Audit:</strong> Auto-Verified Digital ${escapeHtml(formatMoney(shift.autoVerifiedTotal ?? 0))} · Manual Cashier Entry ${escapeHtml(formatMoney(shift.manualAuditTotal ?? 0))} · Offline Fallback ${escapeHtml(formatMoney(shift.offlineManualTotal ?? 0))}</div>
+        <div><strong>Payment Channels:</strong> Cash (01) ${escapeHtml(formatMoney(shift.cashTotal))} · M-Pesa (05) ${escapeHtml(formatMoney(shift.mpesaTotal))} · Wallet/QR (05) ${escapeHtml(formatMoney(shift.walletQrTotal))} · Bank Card (04) ${escapeHtml(formatMoney(shift.cardTotal))} · Bank Transfer (06) ${escapeHtml(formatMoney(shift.bankTransferTotal))} · Credit (02) ${escapeHtml(formatMoney(shift.creditTotal))}</div>
+        <div style="margin-top:4px"><strong>Z-Report Audit:</strong> Auto-Verified Digital ${escapeHtml(formatMoney(shift.autoVerifiedTotal ?? 0))} · Manual Cashier Entry ${escapeHtml(formatMoney(shift.manualAuditTotal ?? 0))} · Offline Fallback ${escapeHtml(formatMoney(shift.offlineManualTotal ?? 0))}${(shift.pendingBankClearanceCount ?? 0) > 0 ? ` · Pending Bank Clearance ${escapeHtml(formatMoney(shift.pendingBankClearanceTotal ?? 0))}` : ''}</div>
       </div>
       <table style="width:100%;border-collapse:collapse;font-size:12px">
         <thead>

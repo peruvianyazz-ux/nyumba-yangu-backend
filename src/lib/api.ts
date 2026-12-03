@@ -3,6 +3,8 @@ import type {
   AdTierId,
   AdminAccountSummary,
   AdminOverviewResponse,
+  BankSettlementStatus,
+  BankTransferRail,
   BusinessDemandAnalytics,
   BusinessTaxRegime,
   C2bPoolTransaction,
@@ -1092,7 +1094,7 @@ export const api = {
   manageVendorSale: (
     token: string | null,
     payload: {
-      action: 'update' | 'delete';
+      action: 'update' | 'delete' | 'confirm_bank_clearance' | 'record_credit_payment';
       id: string;
       qty?: number;
       unit_price?: number;
@@ -1106,9 +1108,16 @@ export const api = {
       bank_amount?: number;
       payment_provider?: string;
       payment_reference?: string;
+      bank_rail?: BankTransferRail;
+      settlement_status?: BankSettlementStatus;
       customer_name?: string;
+      customer_phone?: string;
       customer_kra_pin?: string;
+      credit_due_date?: string;
       paid?: boolean;
+      amount?: number;
+      method?: 'cash' | 'mpesa' | 'bank_transfer' | 'card' | 'wallet_qr';
+      reference?: string;
     }
   ) =>
     requestJson<{ skus: VendorSku[]; sales: VendorSale[] }>(

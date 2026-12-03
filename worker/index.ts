@@ -64,6 +64,8 @@ import {
   encryptEtimsCmcKey,
   findDuplicatePaymentReference,
   maskEtimsCmcKey,
+  sanitizeBankSettlementStatus,
+  sanitizeBankTransferRail,
   sanitizeCaptureMode,
   sanitizePublicEtimsConfig,
   sanitizeSalePaymentMethod,
@@ -123,7 +125,11 @@ import {
   type SponsoredAdStatus,
   type SyncChange,
   type TransportDispatchRecord,
+  type BankSettlementStatus,
+  type BankTransferRail,
+  type CreditRepaymentRecord,
   type UnifiedCardPaymentResult,
+  type VendorBankAccount,
   type VendorExpenseMode,
   type VendorListing,
   type VendorProfile,
@@ -785,6 +791,29 @@ function normalizeVendorProfile(raw: unknown, requireFields = false): VendorProf
     : undefined;
   const mpesa_till_or_paybill = String(rec.mpesa_till_or_paybill ?? '').trim().slice(0, 40) || undefined;
   const bank_account_hint = String(rec.bank_account_hint ?? '').trim().slice(0, 80) || undefined;
+  const bank_accounts: VendorBankAccount[] | undefined = Array.isArray(rec.bank_accounts)
+    ? rec.bank_accounts
+        .slice(0, 12)
+        .map((item, idx): VendorBankAccount | null => {
+          if (!item || typeof item !== 'object') return null;
+          const b = item as Record<string, unknown>;
+          const label = String(b.label ?? '').trim().slice(0, 48);
+          const bank_name = String(b.bank_name ?? '').trim().slice(0, 32);
+          if (!label && !bank_name) return null;
+          const account_number = String(b.account_number ?? '').trim().slice(0, 32) || undefined;
+          const default_rail = sanitizeBankTransferRail(b.default_rail);
+          const id = String(b.id ?? `bank_${idx + 1}`).trim().slice(0, 40) || `bank_${idx + 1}`;
+          return {
+            id,
+            label: label || bank_name,
+            bank_name: bank_name || label,
+            ...(account_number ? { account_number } : {}),
+            ...(default_rail ? { default_rail } : {}),
+            active: b.active !== false,
+          };
+        })
+        .filter((x): x is VendorBankAccount => Boolean(x))
+    : undefined;
 
   if (requireFields) {
     if (!county || !isValidKenyanCounty(county)) {
@@ -809,6 +838,7 @@ function normalizeVendorProfile(raw: unknown, requireFields = false): VendorProf
     ...(accepted_payment_channels?.length ? { accepted_payment_channels } : {}),
     ...(mpesa_till_or_paybill ? { mpesa_till_or_paybill } : {}),
     ...(bank_account_hint ? { bank_account_hint } : {}),
+    ...(bank_accounts?.length ? { bank_accounts } : {}),
   };
 }
 
@@ -4717,10 +4747,13 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         let batchReceiptNo = `MZ-${cleanDate.replace(/-/g, '')}-${randomHex(2).toUpperCase()}`;
         let batchPm: SalePaymentMethod = 'cash';
         let batchCustName: string | undefined;
+        let batchCustPhone: string | undefined;
         let batchCustPin: string | undefined;
         let batchCashierName: string | undefined;
         let batchPaymentRef: string | undefined;
         let batchC2bTransId: string | undefined;
+        let batchCreditDueDate: string | undefined;
+        let batchCreditPaid = false;
         let shouldAutoFiscalize = false;
         let sumSplitCash = 0;
         let sumSplitMpesa = 0;
@@ -4763,9 +4796,14 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             );
           }
           const custName = String(r.customer_name || '').trim().slice(0, 60) || undefined;
+          const custPhone = String(r.customer_phone || '').trim().slice(0, 24) || undefined;
+          const rawDue = String(r.credit_due_date || '').trim();
+          const creditDueDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDue) ? rawDue : undefined;
           const cashierName = typeof r.cashier_name === 'string' ? r.cashier_name.slice(0, 60) : undefined;
           if (custName) batchCustName = custName;
+          if (custPhone) batchCustPhone = custPhone;
           if (custPinRaw) batchCustPin = custPinRaw;
+          if (creditDueDate) batchCreditDueDate = creditDueDate;
           if (cashierName) batchCashierName = cashierName;
 
           const taxTyCd = r.tax_ty_cd
@@ -4782,10 +4820,20 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             shouldAutoFiscalize = true;
           }
 
-          const paymentProvider = String(r.payment_provider || '').trim().slice(0, 48) || undefined;
+          const paymentProvider = String(r.payment_provider || '').trim().slice(0, 64) || undefined;
           const paymentReference = String(r.payment_reference || '').trim().toUpperCase().slice(0, 64) || undefined;
           const c2bTransId = String(r.c2b_trans_id || '').trim().toUpperCase().slice(0, 40) || undefined;
           const captureMode: SaleCaptureMode = sanitizeCaptureMode(r.capture_mode, 'MANUAL');
+          const bankRail = sanitizeBankTransferRail(r.bank_rail);
+          const bankAccountId = String(r.bank_account_id || '').trim().slice(0, 48) || undefined;
+          const rawSettlement = sanitizeBankSettlementStatus(r.settlement_status);
+          const settlementStatus: BankSettlementStatus | undefined =
+            rawSettlement ||
+            (pm === 'bank_transfer'
+              ? bankRail === 'EFT' || bankRail === 'RTGS'
+                ? 'pending_clearance'
+                : 'verified'
+              : undefined);
           if (paymentReference) batchPaymentRef = paymentReference;
           if (c2bTransId) batchC2bTransId = c2bTransId;
 
@@ -4826,6 +4874,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           sumSplitWallet += walletAmt;
           sumSplitBank += bankAmt;
 
+          const isPaidLine = r.paid === undefined ? pm !== 'credit' : Boolean(r.paid);
+          if (pm === 'credit' && isPaidLine) batchCreditPaid = true;
+
           added.push({
             id: randomHex(5),
             receipt_id: batchReceiptId,
@@ -4851,9 +4902,15 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             bank_amount: bankAmt,
             ...(paymentProvider ? { payment_provider: paymentProvider } : {}),
             ...(paymentReference ? { payment_reference: paymentReference } : {}),
+            ...(bankRail ? { bank_rail: bankRail } : {}),
+            ...(bankAccountId ? { bank_account_id: bankAccountId } : {}),
+            ...(settlementStatus ? { settlement_status: settlementStatus } : {}),
             customer_name: custName,
+            ...(custPhone ? { customer_phone: custPhone } : {}),
             ...(custPinRaw ? { customer_kra_pin: custPinRaw } : {}),
-            paid: r.paid === undefined ? pm !== 'credit' : Boolean(r.paid),
+            ...(creditDueDate ? { credit_due_date: creditDueDate } : {}),
+            paid: isPaidLine,
+            ...(pm === 'credit' && isPaidLine ? { credit_paid_amount: total, credit_settled_at: stamp } : {}),
             cashier_id: typeof r.cashier_id === 'string' ? r.cashier_id.slice(0, 40) : undefined,
             cashier_name: cashierName,
             tax_ty_cd: taxTyCd,
@@ -4863,8 +4920,30 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           });
         }
 
+        if (batchPm === 'bank_transfer' && (!batchPaymentRef || batchPaymentRef.length < 3)) {
+          return json({ error: 'Bank Transfer / PesaLink reference number is required' }, 400);
+        }
+        if (batchPm === 'split' && sumSplitBank > 0.01 && (!batchPaymentRef || batchPaymentRef.length < 3)) {
+          return json({ error: 'Bank Transfer / PesaLink reference number is required for split bank payments' }, 400);
+        }
+        if (batchPm === 'credit') {
+          if (!batchCustName) {
+            return json({ error: 'Customer name is required for Credit (Accounts Receivable) sales' }, 400);
+          }
+          if (!batchCreditPaid && !batchCreditDueDate) {
+            return json({ error: 'Select a payment due date for unpaid Credit sales' }, 400);
+          }
+        }
+
         const lockRef = batchC2bTransId || batchPaymentRef;
-        if (lockRef && (batchPm === 'mpesa' || batchPm === 'wallet_qr' || batchPm === 'card' || batchPm === 'split')) {
+        if (
+          lockRef &&
+          (batchPm === 'mpesa' ||
+            batchPm === 'wallet_qr' ||
+            batchPm === 'card' ||
+            batchPm === 'bank_transfer' ||
+            batchPm === 'split')
+        ) {
           const claimedC2b = (state.mpesa_c2b_pool || []).find(
             (tx) => tx.trans_id === lockRef && tx.status === 'CLAIMED' && tx.claimed_receipt_id !== batchReceiptId
           );
@@ -4876,7 +4955,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               409
             );
           }
-          const dupSale = findDuplicatePaymentReference(state.sales, lockRef, batchReceiptId);
+          const dupSale = findDuplicatePaymentReference(state.sales, lockRef, batchReceiptId, batchPm);
           if (dupSale) {
             return json(
               {
@@ -5037,7 +5116,14 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       if (pathname === '/api/business/sales/manage' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
         const id = String(body.id || '').trim();
-        const action = body.action === 'delete' ? 'delete' : 'update';
+        const action =
+          body.action === 'delete'
+            ? 'delete'
+            : body.action === 'confirm_bank_clearance'
+              ? 'confirm_bank_clearance'
+              : body.action === 'record_credit_payment'
+                ? 'record_credit_payment'
+                : 'update';
         if (!id) return json({ error: 'Missing sale id' }, 400);
         const stamp = nowUtcIso();
         const state = await loadVendorState(env.DB, user.uid);
@@ -5051,7 +5137,90 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           existing.etims?.status === 'credit_note' ||
           existing.rcpt_ty_cd === 'R';
 
-        if (action === 'delete') {
+        if (action === 'confirm_bank_clearance') {
+          const targetReceiptKey = existing.receipt_id || existing.id;
+          const nextStatus: BankSettlementStatus =
+            sanitizeBankSettlementStatus(body.settlement_status) || 'verified';
+          for (const s of state.sales) {
+            if ((s.receipt_id || s.id) === targetReceiptKey) {
+              s.settlement_status = nextStatus;
+            }
+          }
+        } else if (action === 'record_credit_payment') {
+          const targetReceiptKey = existing.receipt_id || existing.id;
+          const receiptLines = state.sales.filter(
+            (s) => (s.receipt_id || s.id) === targetReceiptKey && s.rcpt_ty_cd !== 'R'
+          );
+          const receiptTotal = receiptLines.reduce((acc, s) => acc + Number(s.total || 0), 0);
+          const alreadyPaid = receiptLines.reduce(
+            (acc, s) => acc + Number(s.credit_paid_amount ?? (s.paid ? s.total : 0)),
+            0
+          );
+          const remainingDue = Math.max(0, roundHalfUp2(receiptTotal - alreadyPaid));
+          if (remainingDue <= 0.01) {
+            return json({ error: 'Credit invoice is already fully settled' }, 400);
+          }
+          const rawAmt = Number(body.amount);
+          const payAmount =
+            Number.isFinite(rawAmt) && rawAmt > 0
+              ? Math.min(remainingDue, roundHalfUp2(rawAmt))
+              : remainingDue;
+          const methodRaw = String(body.method || 'cash');
+          const payMethod: CreditRepaymentRecord['method'] =
+            methodRaw === 'mpesa' ||
+            methodRaw === 'bank_transfer' ||
+            methodRaw === 'card' ||
+            methodRaw === 'wallet_qr'
+              ? methodRaw
+              : 'cash';
+          const payRef = String(body.reference || '').trim().toUpperCase().slice(0, 64) || undefined;
+          if (payMethod === 'bank_transfer' && (!payRef || payRef.length < 3)) {
+            return json({ error: 'Bank Transfer / PesaLink reference is required for bank repayment' }, 400);
+          }
+          if (payRef && payMethod !== 'cash') {
+            const dup = findDuplicatePaymentReference(state.sales, payRef, targetReceiptKey, payMethod);
+            if (dup) {
+              return json(
+                {
+                  error: `Reference ${payRef} is already recorded on receipt ${dup.receipt_no || dup.receipt_id || dup.id}.`,
+                },
+                409
+              );
+            }
+          }
+          const payDate = String(body.date || stamp.slice(0, 10)).slice(0, 10);
+          const payNote = String(body.note || '').trim().slice(0, 120) || undefined;
+          const repayment: CreditRepaymentRecord = {
+            id: `cr_${randomHex(4)}`,
+            amount: payAmount,
+            method: payMethod,
+            ...(payRef ? { reference: payRef } : {}),
+            date: payDate,
+            ...(payNote ? { note: payNote } : {}),
+          };
+          const fullySettled = alreadyPaid + payAmount >= receiptTotal - 0.02;
+          let toAllocate = payAmount;
+          for (let i = 0; i < receiptLines.length; i++) {
+            const line = receiptLines[i];
+            const linePaid = Number(line.credit_paid_amount ?? (line.paid ? line.total : 0));
+            const lineDue = Math.max(0, roundHalfUp2(line.total - linePaid));
+            const alloc =
+              fullySettled
+                ? lineDue
+                : i === receiptLines.length - 1
+                  ? Math.min(lineDue, roundHalfUp2(toAllocate))
+                  : Math.min(lineDue, roundHalfUp2((lineDue / Math.max(remainingDue, 0.01)) * payAmount));
+            toAllocate = Math.max(0, roundHalfUp2(toAllocate - alloc));
+            line.credit_paid_amount = roundHalfUp2(linePaid + alloc);
+            if (fullySettled || line.credit_paid_amount >= line.total - 0.01) {
+              line.paid = true;
+              line.credit_settled_at = stamp;
+            }
+          }
+          if (receiptLines[0]) {
+            receiptLines[0].credit_payments = [...(receiptLines[0].credit_payments || []), repayment];
+          }
+        } else if (action === 'delete') {
           if (isFiscalized) {
             return json(
               { error: 'Fiscalized KRA eTIMS receipts cannot be deleted. Issue a KRA Credit Note instead.' },
@@ -5091,6 +5260,25 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           }
           const total = roundHalfUp2(nextQty * nextPrice);
           const cogs = roundHalfUp2(nextQty * existing.cost_price);
+          const nextRef =
+            body.payment_reference !== undefined
+              ? String(body.payment_reference).trim().toUpperCase().slice(0, 64) || undefined
+              : existing.payment_reference;
+          if (
+            nextRef &&
+            (pm === 'mpesa' || pm === 'wallet_qr' || pm === 'card' || pm === 'bank_transfer' || pm === 'split')
+          ) {
+            const dup = findDuplicatePaymentReference(state.sales, nextRef, existing.receipt_id || existing.id, pm);
+            if (dup) {
+              return json(
+                {
+                  error: `Payment reference ${nextRef} has already been recorded on receipt ${dup.receipt_no || dup.receipt_id || dup.id}.`,
+                },
+                409
+              );
+            }
+          }
+          const nextPaid = body.paid !== undefined ? Boolean(body.paid) : pm !== 'credit';
           state.sales[idx] = {
             ...existing,
             qty: nextQty,
@@ -5112,21 +5300,37 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               body.bank_amount !== undefined ? Number(body.bank_amount) : pm === 'bank_transfer' ? total : existing.bank_amount,
             payment_provider:
               body.payment_provider !== undefined
-                ? String(body.payment_provider).trim().slice(0, 48) || undefined
+                ? String(body.payment_provider).trim().slice(0, 64) || undefined
                 : existing.payment_provider,
-            payment_reference:
-              body.payment_reference !== undefined
-                ? String(body.payment_reference).trim().slice(0, 64) || undefined
-                : existing.payment_reference,
+            payment_reference: nextRef,
+            bank_rail:
+              body.bank_rail !== undefined ? sanitizeBankTransferRail(body.bank_rail) : existing.bank_rail,
+            settlement_status:
+              body.settlement_status !== undefined
+                ? sanitizeBankSettlementStatus(body.settlement_status)
+                : existing.settlement_status,
             customer_name:
               body.customer_name !== undefined
                 ? String(body.customer_name).trim().slice(0, 60) || undefined
                 : existing.customer_name,
+            customer_phone:
+              body.customer_phone !== undefined
+                ? String(body.customer_phone).trim().slice(0, 24) || undefined
+                : existing.customer_phone,
             customer_kra_pin:
               body.customer_kra_pin !== undefined
                 ? String(body.customer_kra_pin).trim().toUpperCase().slice(0, 20) || undefined
                 : existing.customer_kra_pin,
-            paid: body.paid !== undefined ? Boolean(body.paid) : pm !== 'credit',
+            credit_due_date:
+              body.credit_due_date !== undefined
+                ? (/^\d{4}-\d{2}-\d{2}$/.test(String(body.credit_due_date).trim())
+                    ? String(body.credit_due_date).trim()
+                    : undefined)
+                : existing.credit_due_date,
+            paid: nextPaid,
+            ...(pm === 'credit' && nextPaid && !existing.credit_settled_at
+              ? { credit_paid_amount: total, credit_settled_at: stamp }
+              : {}),
           };
         }
         await saveVendorState(env.DB, user.uid, state);

@@ -895,6 +895,11 @@ export function summarizeShiftPayments(sales: VendorSale[]): ShiftPaymentSummary
   let autoVerifiedTotal = 0;
   let manualAuditTotal = 0;
   let offlineManualTotal = 0;
+  let pendingBankClearanceTotal = 0;
+  const pendingClearanceReceipts = new Set<string>();
+  let creditReceivableBalance = 0;
+  const overdueCreditReceipts = new Set<string>();
+  const todayIso = todayIsoDate();
 
   const breakdownMap = new Map<
     string,
@@ -957,9 +962,19 @@ export function summarizeShiftPayments(sales: VendorSale[]): ShiftPaymentSummary
       receiptKeys: new Set<string>(),
       total_amount: 0,
     };
-    existingRow.receiptKeys.add(s.receipt_id || s.id);
+    const rcptKey = s.receipt_id || s.id;
+    existingRow.receiptKeys.add(rcptKey);
     existingRow.total_amount += rev;
     breakdownMap.set(bKey, existingRow);
+
+    if (!isCreditNote && s.settlement_status === 'pending_clearance') {
+      const pendingAmt =
+        method === 'split' ? Math.abs(Number(s.bank_amount || 0)) : absRev;
+      if (pendingAmt > 0) {
+        pendingBankClearanceTotal += pendingAmt;
+        pendingClearanceReceipts.add(rcptKey);
+      }
+    }
 
     if (method === 'mpesa') {
       mpesaTotal += rev;
@@ -972,11 +987,18 @@ export function summarizeShiftPayments(sales: VendorSale[]): ShiftPaymentSummary
       kraMobileMoney05 += rev;
     } else if (method === 'bank_transfer') {
       bankTransferTotal += rev;
-      kraBankCard04 += rev;
+      kraMixed06 += rev;
     } else if (method === 'credit') {
       creditTotal += rev;
       kraCredit02 += rev;
-      if (!isCreditNote && s.paid === false) unpaidCreditCount += 1;
+      if (!isCreditNote && s.paid === false) {
+        unpaidCreditCount += 1;
+        const paidSoFar = Math.max(0, Number(s.credit_paid_amount || 0));
+        creditReceivableBalance += Math.max(0, absRev - paidSoFar);
+        if (s.credit_due_date && s.credit_due_date < todayIso) {
+          overdueCreditReceipts.add(rcptKey);
+        }
+      }
     } else if (method === 'split') {
       splitTotal += rev;
       kraMixed06 += rev;
@@ -1033,6 +1055,10 @@ export function summarizeShiftPayments(sales: VendorSale[]): ShiftPaymentSummary
     autoVerifiedTotal: roundHalfUp2(autoVerifiedTotal),
     manualAuditTotal: roundHalfUp2(manualAuditTotal),
     offlineManualTotal: roundHalfUp2(offlineManualTotal),
+    pendingBankClearanceCount: pendingClearanceReceipts.size,
+    pendingBankClearanceTotal: roundHalfUp2(pendingBankClearanceTotal),
+    creditReceivableBalance: roundHalfUp2(creditReceivableBalance),
+    overdueCreditCount: overdueCreditReceipts.size,
     breakdown,
   };
 }

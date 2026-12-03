@@ -20,6 +20,8 @@ import {
   encryptEtimsCmcKey,
   findDuplicatePaymentReference,
   maskEtimsCmcKey,
+  sanitizeBankSettlementStatus,
+  sanitizeBankTransferRail,
   sanitizeCaptureMode,
   sanitizePublicEtimsConfig,
   sanitizeSalePaymentMethod,
@@ -121,11 +123,13 @@ test('KRA PIN validation, QR URL builder, and OSCU saveTrnsSalesOsdc / saveItem 
   assert.equal(mapPaymentMethodToKraCode('credit'), '02');
   assert.equal(mapPaymentMethodToKraCode('card'), '04');
   assert.equal(mapPaymentMethodToKraCode('wallet_qr'), '05');
-  assert.equal(mapPaymentMethodToKraCode('bank_transfer'), '04');
+  assert.equal(mapPaymentMethodToKraCode('bank_transfer'), '06');
   assert.equal(mapPaymentMethodToKraCode('mpesa'), '05');
   assert.equal(mapPaymentMethodToKraCode('split'), '06');
   assert.equal(resolveSplitPrimaryKraCode({ mpesa: 600, wallet: 100 }), '05');
-  assert.equal(resolveSplitPrimaryKraCode({ card: 900, bank: 100 }), '04');
+  assert.equal(resolveSplitPrimaryKraCode({ card: 900 }), '04');
+  assert.equal(resolveSplitPrimaryKraCode({ bank: 500 }), '06');
+  assert.equal(resolveSplitPrimaryKraCode({ card: 900, bank: 100 }), '06');
   assert.equal(resolveSplitPrimaryKraCode({ cash: 500 }), '01');
   assert.equal(resolveSplitPrimaryKraCode({ mpesa: 600, cash: 200 }), '06');
   assert.equal(resolveSplitPrimaryKraCode({}), '06');
@@ -362,7 +366,8 @@ test('summarizeBusiness and summarizeShiftPayments calculate VAT payable, TOT, l
   assert.equal(shift.walletQrTotal, 500);
   assert.equal(shift.bankTransferTotal, 0); // 1160 sale3 - 1160 cn1
   assert.equal(shift.kraMobileMoney05, 500); // wallet_qr maps to KRA 05
-  assert.equal(shift.kraBankCard04, 5800); // 5800 + 1160 - 1160
+  assert.equal(shift.kraBankCard04, 5800); // card only
+  assert.equal(shift.kraMixed06, 0); // bank_transfer 1160 - cn1 1160 maps to KRA 06
   assert.equal(shift.creditNotesTotal, 1160);
   assert.equal(shift.totalRevenue, 6300);
   assert.equal(shift.manualAuditTotal, 6300);
@@ -492,4 +497,101 @@ test('CBK KE-QR EMVCo payload generation, Daraja C2B parsing, duplicate ref lock
   assert.equal(zSummary.manualAuditTotal, 0);
   assert.equal((zSummary.breakdown || []).length, 2);
 });
+
+test('Bank Transfer rail/settlement sanitization, scoped duplicate external_ref lock, and Credit Debt summary tracking', () => {
+  assert.equal(sanitizeBankTransferRail('PesaLink'), 'PesaLink');
+  assert.equal(sanitizeBankTransferRail('EFT'), 'EFT');
+  assert.equal(sanitizeBankTransferRail('unknown'), undefined);
+  assert.equal(sanitizeBankSettlementStatus('pending_clearance'), 'pending_clearance');
+  assert.equal(sanitizeBankSettlementStatus('bad'), undefined);
+
+  const bankAndCreditSales: VendorSale[] = [
+    {
+      id: 'bk_1',
+      receipt_id: 'rcpt_bk_1',
+      sku_id: 'sku_1',
+      sku_name: 'Cement 50kg',
+      qty: 10,
+      unit_price: 850,
+      cost_price: 700,
+      total: 8500,
+      profit: 1500,
+      channel: 'pos',
+      date: '2026-12-03',
+      payment_method: 'bank_transfer',
+      payment_provider: 'KCB Main (KCB Bank) · EFT',
+      payment_reference: 'FT261203ABC',
+      bank_rail: 'EFT',
+      settlement_status: 'pending_clearance',
+      rcpt_ty_cd: 'S',
+    },
+    {
+      id: 'bk_2',
+      receipt_id: 'rcpt_bk_2',
+      sku_id: 'sku_1',
+      sku_name: 'Cement 50kg',
+      qty: 2,
+      unit_price: 850,
+      cost_price: 700,
+      total: 1700,
+      profit: 300,
+      channel: 'pos',
+      date: '2026-12-03',
+      payment_method: 'bank_transfer',
+      payment_provider: 'Equity Till (Equity Bank) · PesaLink',
+      payment_reference: 'PLK99001122',
+      bank_rail: 'PesaLink',
+      settlement_status: 'verified',
+      rcpt_ty_cd: 'S',
+    },
+    {
+      id: 'cr_1',
+      receipt_id: 'rcpt_cr_1',
+      sku_id: 'sku_2',
+      sku_name: 'Steel Bars Y12',
+      qty: 5,
+      unit_price: 1200,
+      cost_price: 950,
+      total: 6000,
+      profit: 1250,
+      channel: 'pos',
+      date: '2026-11-01',
+      payment_method: 'credit',
+      customer_name: 'Njoroge Builders Ltd',
+      customer_phone: '0712345678',
+      credit_due_date: '2020-01-01',
+      paid: false,
+      credit_paid_amount: 2000,
+      rcpt_ty_cd: 'S',
+    },
+  ];
+
+  // Scoped duplicate check: blocks same bank_transfer ref, allows different method or same receiptId
+  assert.ok(
+    findDuplicatePaymentReference(bankAndCreditSales, 'ft261203abc', 'rcpt_other', 'bank_transfer')
+  );
+  assert.ok(
+    findDuplicatePaymentReference(bankAndCreditSales, 'ft261203abc', 'rcpt_other', 'split')
+  );
+  assert.equal(
+    findDuplicatePaymentReference(bankAndCreditSales, 'ft261203abc', 'rcpt_other', 'mpesa'),
+    undefined
+  );
+  assert.equal(
+    findDuplicatePaymentReference(bankAndCreditSales, 'ft261203abc', 'rcpt_bk_1', 'bank_transfer'),
+    undefined
+  );
+
+  const summary = summarizeShiftPayments(bankAndCreditSales);
+  assert.equal(summary.bankTransferTotal, 10200);
+  assert.equal(summary.kraMixed06, 10200);
+  assert.equal(summary.kraBankCard04, 0);
+  assert.equal(summary.pendingBankClearanceCount, 1);
+  assert.equal(summary.pendingBankClearanceTotal, 8500);
+  assert.equal(summary.creditTotal, 6000);
+  assert.equal(summary.unpaidCreditCount, 1);
+  assert.equal(summary.creditReceivableBalance, 4000); // 6000 - 2000 repaid
+  assert.equal(summary.overdueCreditCount, 1);
+});
+
 

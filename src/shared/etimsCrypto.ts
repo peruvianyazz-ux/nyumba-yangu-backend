@@ -6,6 +6,8 @@ import {
   normalizeKraTaxType,
 } from './etims.ts';
 import type {
+  BankSettlementStatus,
+  BankTransferRail,
   EtimsReceiptMetadata,
   EtimsVendorConfig,
   SaleCaptureMode,
@@ -107,20 +109,43 @@ export function sanitizeCaptureMode(raw: unknown, fallback: SaleCaptureMode = 'M
   }
 }
 
+export function sanitizeBankTransferRail(raw: unknown): BankTransferRail | undefined {
+  switch (raw) {
+    case 'PesaLink':
+    case 'EFT':
+    case 'RTGS':
+    case 'Internal Transfer':
+      return raw;
+    default:
+      return undefined;
+  }
+}
+
+export function sanitizeBankSettlementStatus(raw: unknown): BankSettlementStatus | undefined {
+  if (raw === 'verified' || raw === 'pending_clearance') return raw;
+  return undefined;
+}
+
 export function findDuplicatePaymentReference(
   sales: VendorSale[],
   paymentReference: string | undefined,
-  excludeReceiptId: string
+  excludeReceiptId: string,
+  paymentMethod?: SalePaymentMethod
 ): VendorSale | undefined {
   const norm = String(paymentReference || '').trim().toUpperCase();
-  if (norm.length < 4) return undefined;
+  if (norm.length < 3) return undefined;
   return sales.find((s) => {
     if (s.rcpt_ty_cd === 'R') return false;
     const rcptKey = s.receipt_id || s.id;
     if (rcptKey === excludeReceiptId) return false;
     const existingRef = String(s.payment_reference || '').trim().toUpperCase();
     const existingC2b = String(s.c2b_trans_id || '').trim().toUpperCase();
-    return existingRef === norm || (existingC2b.length >= 4 && existingC2b === norm);
+    const matched = existingRef === norm || (existingC2b.length >= 3 && existingC2b === norm);
+    if (!matched) return false;
+    if (!paymentMethod) return true;
+    const existingPm = s.payment_method || 'cash';
+    if (paymentMethod === 'split' || existingPm === 'split') return true;
+    return existingPm === paymentMethod;
   });
 }
 

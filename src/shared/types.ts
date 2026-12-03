@@ -318,6 +318,7 @@ export interface VendorProfile {
   accepted_payment_channels?: SalePaymentMethod[];
   mpesa_till_or_paybill?: string;
   bank_account_hint?: string;
+  bank_accounts?: VendorBankAccount[];
   stock_safety_buffer?: number;
   price_visibility?: PriceVisibilityMode;
   price_radius_km?: number;
@@ -387,6 +388,27 @@ export type SaleCaptureMode =
   | 'ECR_LOCAL'
   | 'OFFLINE_MANUAL';
 
+export type BankTransferRail = 'PesaLink' | 'EFT' | 'RTGS' | 'Internal Transfer';
+export type BankSettlementStatus = 'verified' | 'pending_clearance';
+
+export interface VendorBankAccount {
+  id: string;
+  label: string;
+  bank_name: string;
+  account_number?: string;
+  default_rail?: BankTransferRail;
+  active?: boolean;
+}
+
+export interface CreditRepaymentRecord {
+  id: string;
+  amount: number;
+  method: 'cash' | 'mpesa' | 'bank_transfer' | 'card' | 'wallet_qr';
+  reference?: string;
+  date: string;
+  note?: string;
+}
+
 export interface VendorSale {
   id: string;
   receipt_id?: string;
@@ -412,9 +434,17 @@ export interface VendorSale {
   bank_amount?: number;
   payment_provider?: string;
   payment_reference?: string;
+  bank_rail?: BankTransferRail;
+  bank_account_id?: string;
+  settlement_status?: BankSettlementStatus;
   customer_name?: string;
+  customer_phone?: string;
   customer_kra_pin?: string;
   paid?: boolean;
+  credit_due_date?: string;
+  credit_paid_amount?: number;
+  credit_settled_at?: string;
+  credit_payments?: CreditRepaymentRecord[];
   cashier_id?: string;
   cashier_name?: string;
   tax_ty_cd?: KraTaxTypeCode;
@@ -759,6 +789,10 @@ export interface ShiftPaymentSummary {
   autoVerifiedTotal?: number;
   manualAuditTotal?: number;
   offlineManualTotal?: number;
+  pendingBankClearanceCount?: number;
+  pendingBankClearanceTotal?: number;
+  creditReceivableBalance?: number;
+  overdueCreditCount?: number;
   breakdown?: ShiftZReportChannelRow[];
 }
 

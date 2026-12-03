@@ -142,6 +142,8 @@ import {
 import { buildCbkKeQrPayload } from '../shared/darajaCrypto.ts';
 import type {
   AdTierId,
+  BankSettlementStatus,
+  BankTransferRail,
   BusinessDemandAnalytics,
   C2bPoolTransaction,
   CardTerminalMode,
@@ -170,6 +172,7 @@ import type {
   StockDisplayMode,
   TransportDispatchRecord,
   UnifiedCardPaymentResult,
+  VendorBankAccount,
   VendorExpenseMode,
   VendorListing,
   VendorProfile,
@@ -180,6 +183,37 @@ import type {
   VendorTrialTier,
   VerticalQuickAction,
 } from '../shared/types.ts';
+
+const KENYA_DEFAULT_BANKS = [
+  'KCB Bank',
+  'Equity Bank',
+  'Co-operative Bank',
+  'NCBA Bank',
+  'Absa Kenya',
+  'Stanbic Bank',
+  'DTB Kenya',
+  'I&M Bank',
+  'Family Bank',
+  'Standard Chartered',
+] as const;
+
+const BANK_TRANSFER_RAILS: ReadonlyArray<{
+  id: BankTransferRail;
+  label: string;
+  defaultSettlement: BankSettlementStatus;
+}> = [
+  { id: 'PesaLink', label: 'PesaLink (Instant)', defaultSettlement: 'verified' },
+  { id: 'Internal Transfer', label: 'Internal Transfer (Instant)', defaultSettlement: 'verified' },
+  { id: 'EFT', label: 'EFT (Next-Day / Batch)', defaultSettlement: 'pending_clearance' },
+  { id: 'RTGS', label: 'RTGS (Same-Day Wire)', defaultSettlement: 'pending_clearance' },
+];
+
+function offsetIsoDays(baseIso: string, days: number): string {
+  const parsed = new Date(`${baseIso || todayIsoDate()}T00:00:00Z`);
+  if (Number.isNaN(parsed.getTime())) return todayIsoDate();
+  parsed.setUTCDate(parsed.getUTCDate() + days);
+  return parsed.toISOString().slice(0, 10);
+}
 import { BarcodeScannerModal } from './BarcodeScannerModal.tsx';
 import { BusinessTypeSelectorGrid } from './BusinessTypeSelectorGrid.tsx';
 import { PartnerBriefModal } from './PartnerBriefModal.tsx';
@@ -509,7 +543,20 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const [splitWallet, setSplitWallet] = useState('');
   const [splitBank, setSplitBank] = useState('');
   const [creditCustomer, setCreditCustomer] = useState('');
+  const [creditCustomerPhone, setCreditCustomerPhone] = useState('');
+  const [creditDueDate, setCreditDueDate] = useState(() => offsetIsoDays(todayIsoDate(), 14));
   const [creditPaid, setCreditPaid] = useState(false);
+  const [bankAccountId, setBankAccountId] = useState('');
+  const [bankAccountLabel, setBankAccountLabel] = useState('KCB Bank');
+  const [bankTransferRail, setBankTransferRail] = useState<BankTransferRail>('PesaLink');
+  const [bankSettlementStatus, setBankSettlementStatus] =
+    useState<BankSettlementStatus>('verified');
+  const [ledgerFilter, setLedgerFilter] = useState<'all' | 'pending_bank' | 'credit_ledger'>('all');
+  const [repaySaleTarget, setRepaySaleTarget] = useState<VendorSale | null>(null);
+  const [repayAmount, setRepayAmount] = useState('');
+  const [repayMethod, setRepayMethod] = useState<'cash' | 'mpesa' | 'bank_transfer'>('mpesa');
+  const [repayRef, setRepayRef] = useState('');
+  const [repayNote, setRepayNote] = useState('');
   const [editingSale, setEditingSale] = useState<VendorSale | null>(null);
   const [receiptData, setReceiptData] = useState<PosReceiptData | null>(null);
 
@@ -830,6 +877,18 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           : {}),
         ...(profile.bank_account_hint?.trim()
           ? { bank_account_hint: profile.bank_account_hint.trim() }
+          : {}),
+        ...(profile.bank_accounts && profile.bank_accounts.length > 0
+          ? {
+              bank_accounts: profile.bank_accounts
+                .filter((acc) => acc.label?.trim() || acc.bank_name?.trim())
+                .map((acc) => ({
+                  ...acc,
+                  label: (acc.label || acc.bank_name || 'Bank Account').trim(),
+                  bank_name: (acc.bank_name || acc.label || 'Bank').trim(),
+                  account_number: acc.account_number?.trim() || undefined,
+                })),
+            }
           : {}),
         business_type: activeVerticalId,
       };
@@ -2931,7 +2990,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         captureMode: primary.capture_mode,
         paymentProvider: primary.payment_provider,
         paymentReference: primary.payment_reference,
+        bankRail: primary.bank_rail,
+        settlementStatus: primary.settlement_status,
         customerName: primary.customer_name,
+        customerPhone: primary.customer_phone,
+        creditDueDate: primary.credit_due_date,
         customerKraPin: primary.customer_kra_pin,
         cashAmount: payMethod === 'split' ? sumField('cash_amount') : primary.cash_amount,
         mpesaAmount: payMethod === 'split' ? sumField('mpesa_amount') : primary.mpesa_amount,
@@ -3062,8 +3125,45 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         : 0;
 
     const cashierName = activeCashier ? activeCashier.name : session.username;
-    const cleanProvider = (overrides?.paymentProvider ?? salePaymentProvider).trim() || undefined;
-    const cleanRef = (overrides?.paymentReference ?? salePaymentReference).trim().toUpperCase() || undefined;
+    const bankPortionActive =
+      salePaymentMethod === 'bank_transfer' ||
+      (salePaymentMethod === 'split' && parsedSplitBank > 0.01);
+    const resolvedBankName = selectedBankAccount
+      ? selectedBankAccount.account_number
+        ? `${selectedBankAccount.label} (${selectedBankAccount.bank_name} · ${selectedBankAccount.account_number})`
+        : `${selectedBankAccount.label} (${selectedBankAccount.bank_name})`
+      : bankAccountLabel.trim() || profile.bank_account_hint?.trim() || 'KCB Bank';
+    const defaultBankProvider = `${resolvedBankName} · ${bankTransferRail}`;
+    const cleanProvider =
+      (overrides?.paymentProvider ?? salePaymentProvider).trim() ||
+      (bankPortionActive ? defaultBankProvider : undefined);
+    const cleanRef =
+      (overrides?.paymentReference ?? salePaymentReference).trim().toUpperCase() || undefined;
+
+    if (salePaymentMethod === 'bank_transfer' && (!cleanRef || cleanRef.length < 3)) {
+      onNotify(
+        'Enter the Bank Transfer / PesaLink reference number (at least 3 characters) before completing this sale.',
+        'err'
+      );
+      return;
+    }
+    if (salePaymentMethod === 'split' && parsedSplitBank > 0.01 && (!cleanRef || cleanRef.length < 3)) {
+      onNotify(
+        'Enter the Bank Transfer / PesaLink reference number for the bank split portion.',
+        'err'
+      );
+      return;
+    }
+    if (salePaymentMethod === 'credit') {
+      if (!creditCustomer.trim()) {
+        onNotify('Enter or select a Customer Name for Credit sales.', 'err');
+        return;
+      }
+      if (!creditPaid && !creditDueDate) {
+        onNotify('Select a Payment Due Date for unpaid Credit sales.', 'err');
+        return;
+      }
+    }
 
     const resolvedCaptureMode: SaleCaptureMode = !isOnline
       ? 'OFFLINE_MANUAL'
@@ -3098,6 +3198,13 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         ...(c2bVerifiedLock ? { c2b_trans_id: c2bVerifiedLock.transId } : {}),
         ...(cleanProvider ? { payment_provider: cleanProvider } : {}),
         ...(cleanRef ? { payment_reference: cleanRef } : {}),
+        ...(bankPortionActive
+          ? {
+              bank_rail: bankTransferRail,
+              ...(selectedBankAccount?.id ? { bank_account_id: selectedBankAccount.id } : {}),
+              settlement_status: bankSettlementStatus,
+            }
+          : {}),
         ...(cleanBuyerPin ? { customer_kra_pin: cleanBuyerPin } : {}),
         ...(salePaymentMethod === 'split'
           ? {
@@ -3110,7 +3217,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           : {}),
         ...(salePaymentMethod === 'credit'
           ? {
-              customer_name: creditCustomer.trim() || 'Walk-in Credit',
+              customer_name: creditCustomer.trim(),
+              ...(creditCustomerPhone.trim()
+                ? { customer_phone: creditCustomerPhone.trim() }
+                : {}),
+              ...(creditDueDate ? { credit_due_date: creditDueDate } : {}),
               paid: creditPaid,
             }
           : {}),
@@ -3133,7 +3244,12 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       setSalePaymentReference('');
       setSaleCustomerKraPin('');
       setCreditCustomer('');
+      setCreditCustomerPhone('');
+      setCreditDueDate(offsetIsoDays(saleDate || todayIsoDate(), 14));
       setCreditPaid(false);
+      setBankSettlementStatus(
+        bankTransferRail === 'EFT' || bankTransferRail === 'RTGS' ? 'pending_clearance' : 'verified'
+      );
       setCardRrn('');
       setCardLast4('');
       setCardEcrAttempt(null);
@@ -3162,8 +3278,15 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         captureMode: resolvedCaptureMode,
         paymentProvider: cleanProvider,
         paymentReference: cleanRef,
+        bankRail: bankPortionActive ? bankTransferRail : undefined,
+        settlementStatus: bankPortionActive ? bankSettlementStatus : undefined,
         customerName:
           salePaymentMethod === 'credit' ? creditCustomer.trim() || 'Walk-in Credit' : undefined,
+        customerPhone:
+          salePaymentMethod === 'credit' && creditCustomerPhone.trim()
+            ? creditCustomerPhone.trim()
+            : undefined,
+        creditDueDate: salePaymentMethod === 'credit' ? creditDueDate || undefined : undefined,
         customerKraPin: cleanBuyerPin || undefined,
         cashAmount: salePaymentMethod === 'split' ? appliedSplitCash : undefined,
         mpesaAmount: salePaymentMethod === 'split' ? effectiveSplitMpesa : undefined,
@@ -3507,7 +3630,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     bank_amount?: number;
     payment_provider?: string;
     payment_reference?: string;
+    bank_rail?: BankTransferRail;
+    settlement_status?: BankSettlementStatus;
     customer_name?: string;
+    customer_phone?: string;
+    credit_due_date?: string;
     customer_kra_pin?: string;
     paid: boolean;
   }) => {
@@ -3523,6 +3650,85 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       onNotify('Sale updated and SKU stock reconciled');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Failed to update sale', 'err');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleConfirmBankClearance = async (sale: VendorSale) => {
+    setSaving(true);
+    try {
+      const res = await api.manageVendorSale(session.token, {
+        action: 'confirm_bank_clearance',
+        id: sale.id,
+      });
+      setSkus(res.skus || []);
+      setSkuDrafts((res.skus || []).map(toSkuDraft));
+      setSales(res.sales || []);
+      onNotify(
+        `Verified bank settlement for ${sale.receipt_no || sale.sku_name}${sale.payment_reference ? ` (${sale.payment_reference})` : ''}`
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to confirm bank clearance', 'err');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleOpenRepayModal = (sale: VendorSale) => {
+    const related = sale.receipt_id
+      ? sales.filter((row) => row.receipt_id === sale.receipt_id && row.rcpt_ty_cd !== 'R')
+      : [sale];
+    const totalReceipt = related.reduce((acc, row) => acc + Number(row.total || 0), 0);
+    const paidReceipt = related.reduce(
+      (acc, row) =>
+        acc +
+        (row.paid === true
+          ? Number(row.total || 0)
+          : Math.min(Number(row.total || 0), Math.max(0, Number(row.credit_paid_amount || 0)))),
+      0
+    );
+    const balance = Math.max(0, Math.round((totalReceipt - paidReceipt) * 100) / 100);
+    setRepaySaleTarget(sale);
+    setRepayAmount(String(balance > 0 ? balance : Math.round(Number(sale.total || 0) * 100) / 100));
+    setRepayMethod('mpesa');
+    setRepayRef('');
+    setRepayNote('');
+  };
+
+  const handleSubmitCreditRepayment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!repaySaleTarget) return;
+    const amt = Math.max(0, Number(repayAmount || 0));
+    if (amt <= 0) {
+      onNotify('Enter a repayment amount greater than KES 0.', 'err');
+      return;
+    }
+    if (repayMethod !== 'cash' && repayRef.trim().length > 0 && repayRef.trim().length < 3) {
+      onNotify('Enter a valid M-Pesa / Bank reference (at least 3 characters).', 'err');
+      return;
+    }
+    setSaving(true);
+    try {
+      const res = await api.manageVendorSale(session.token, {
+        action: 'record_credit_payment',
+        id: repaySaleTarget.id,
+        amount: amt,
+        method: repayMethod,
+        reference: repayRef.trim().toUpperCase() || undefined,
+        note: repayNote.trim() || undefined,
+      });
+      setSkus(res.skus || []);
+      setSkuDrafts((res.skus || []).map(toSkuDraft));
+      setSales(res.sales || []);
+      onNotify(
+        `Recorded ${formatMoney(amt)} credit repayment for ${repaySaleTarget.customer_name || repaySaleTarget.receipt_no || 'customer'}`
+      );
+      setRepaySaleTarget(null);
+      setRepayRef('');
+      setRepayNote('');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to record credit payment', 'err');
     } finally {
       setSaving(false);
     }
@@ -4011,6 +4217,117 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     [filteredSales]
   );
 
+  const configuredBankAccounts = useMemo<VendorBankAccount[]>(
+    () => (profile.bank_accounts || []).filter((acc) => acc.active !== false),
+    [profile.bank_accounts]
+  );
+
+  const selectedBankAccount = useMemo(() => {
+    if (configuredBankAccounts.length === 0) return null;
+    return (
+      configuredBankAccounts.find((a) => a.id === bankAccountId) || configuredBankAccounts[0]
+    );
+  }, [bankAccountId, configuredBankAccounts]);
+
+  const savedCreditCustomers = useMemo(() => {
+    const todayIso = todayIsoDate();
+    const map = new Map<
+      string,
+      {
+        name: string;
+        phone?: string;
+        kraPin?: string;
+        totalCredit: number;
+        paidAmount: number;
+        outstandingBalance: number;
+        overdueBalance: number;
+        earliestDueDate?: string;
+        targetSale?: VendorSale;
+      }
+    >();
+    for (const s of sales) {
+      if (s.payment_method !== 'credit' || s.rcpt_ty_cd === 'R') continue;
+      const rawName = (s.customer_name || '').trim();
+      if (!rawName || rawName === 'Walk-in Credit') continue;
+      const key = rawName.toLowerCase();
+      const total = Math.max(0, Number(s.total || 0));
+      const paid =
+        s.paid === true ? total : Math.min(total, Math.max(0, Number(s.credit_paid_amount || 0)));
+      const balance = Math.max(0, Math.round((total - paid) * 100) / 100);
+      const isOverdue =
+        balance > 0.01 && Boolean(s.credit_due_date) && String(s.credit_due_date) < todayIso;
+      const existing = map.get(key) || {
+        name: rawName,
+        phone: s.customer_phone,
+        kraPin: s.customer_kra_pin,
+        totalCredit: 0,
+        paidAmount: 0,
+        outstandingBalance: 0,
+        overdueBalance: 0,
+        earliestDueDate: undefined,
+        targetSale: undefined,
+      };
+      existing.totalCredit = Math.round((existing.totalCredit + total) * 100) / 100;
+      existing.paidAmount = Math.round((existing.paidAmount + paid) * 100) / 100;
+      existing.outstandingBalance =
+        Math.round((existing.outstandingBalance + balance) * 100) / 100;
+      if (isOverdue) {
+        existing.overdueBalance = Math.round((existing.overdueBalance + balance) * 100) / 100;
+      }
+      if (!existing.phone && s.customer_phone) existing.phone = s.customer_phone;
+      if (!existing.kraPin && s.customer_kra_pin) existing.kraPin = s.customer_kra_pin;
+      if (balance > 0.01) {
+        if (
+          s.credit_due_date &&
+          (!existing.earliestDueDate || s.credit_due_date < existing.earliestDueDate)
+        ) {
+          existing.earliestDueDate = s.credit_due_date;
+        }
+        if (!existing.targetSale) existing.targetSale = s;
+      }
+      map.set(key, existing);
+    }
+    return Array.from(map.values()).sort(
+      (a, b) => b.outstandingBalance - a.outstandingBalance || a.name.localeCompare(b.name)
+    );
+  }, [sales]);
+
+  const pendingBankCount = useMemo(
+    () =>
+      sales.filter(
+        (s) =>
+          s.rcpt_ty_cd !== 'R' &&
+          (s.payment_method === 'bank_transfer' ||
+            (s.payment_method === 'split' && Number(s.bank_amount || 0) > 0.01)) &&
+          s.settlement_status === 'pending_clearance'
+      ).length,
+    [sales]
+  );
+
+  const creditLedgerRowCount = useMemo(
+    () =>
+      sales.filter(
+        (s) => s.rcpt_ty_cd !== 'R' && s.payment_method === 'credit' && s.paid !== true
+      ).length,
+    [sales]
+  );
+
+  const ledgerFilteredSales = useMemo(() => {
+    if (ledgerFilter === 'pending_bank') {
+      return sales.filter(
+        (s) =>
+          s.rcpt_ty_cd !== 'R' &&
+          (s.payment_method === 'bank_transfer' ||
+            (s.payment_method === 'split' && Number(s.bank_amount || 0) > 0.01)) &&
+          s.settlement_status === 'pending_clearance'
+      );
+    }
+    if (ledgerFilter === 'credit_ledger') {
+      return sales.filter((s) => s.rcpt_ty_cd !== 'R' && s.payment_method === 'credit');
+    }
+    return sales;
+  }, [ledgerFilter, sales]);
+
   const restockDraftTotal = useMemo(
     () =>
       restockRows.reduce(
@@ -4452,6 +4769,148 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   placeholder="e.g. KCB 1102345678 / Equity"
                   className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm min-h-[42px]"
                 />
+              </div>
+
+              <div className="sm:col-span-2 lg:col-span-3 rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-bold text-slate-900">
+                      Receiving Bank Accounts (POS Dropdown)
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      Configure standard receiving accounts &amp; default rail (PesaLink, EFT, RTGS) so cashiers pick cleanly instead of typing free-text names.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setProfile((p) => ({
+                        ...p,
+                        bank_accounts: [
+                          ...(p.bank_accounts || []),
+                          {
+                            id: `bank_${makeLocalId()}`,
+                            label: 'Main Business Account',
+                            bank_name: 'KCB Bank',
+                            account_number: '',
+                            default_rail: 'PesaLink',
+                            active: true,
+                          },
+                        ],
+                      }))
+                    }
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Add Bank Account
+                  </button>
+                </div>
+                {(profile.bank_accounts || []).length > 0 && (
+                  <div className="space-y-2">
+                    {(profile.bank_accounts || []).map((acc, idx) => (
+                      <div
+                        key={acc.id || idx}
+                        className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center rounded-lg border border-slate-200 bg-white p-2 text-xs"
+                      >
+                        <input
+                          type="text"
+                          value={acc.label}
+                          onChange={(e) =>
+                            setProfile((p) => ({
+                              ...p,
+                              bank_accounts: (p.bank_accounts || []).map((row, rIdx) =>
+                                rIdx === idx ? { ...row, label: e.target.value } : row
+                              ),
+                            }))
+                          }
+                          placeholder="Label (e.g. KCB Wholesale)"
+                          className="sm:col-span-3 rounded-lg border border-slate-300 px-2.5 py-1.5"
+                        />
+                        <select
+                          aria-label={`Bank institution ${idx + 1}`}
+                          value={
+                            KENYA_DEFAULT_BANKS.includes(
+                              acc.bank_name as (typeof KENYA_DEFAULT_BANKS)[number]
+                            )
+                              ? acc.bank_name
+                              : 'Other'
+                          }
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setProfile((p) => ({
+                              ...p,
+                              bank_accounts: (p.bank_accounts || []).map((row, rIdx) =>
+                                rIdx === idx
+                                  ? { ...row, bank_name: val === 'Other' ? row.bank_name || 'Bank' : val }
+                                  : row
+                              ),
+                            }));
+                          }}
+                          className="sm:col-span-3 rounded-lg border border-slate-300 px-2.5 py-1.5 bg-white"
+                        >
+                          {KENYA_DEFAULT_BANKS.map((bk) => (
+                            <option key={bk} value={bk}>
+                              {bk}
+                            </option>
+                          ))}
+                          <option value="Other">Other Bank</option>
+                        </select>
+                        <input
+                          type="text"
+                          value={acc.account_number || ''}
+                          onChange={(e) =>
+                            setProfile((p) => ({
+                              ...p,
+                              bank_accounts: (p.bank_accounts || []).map((row, rIdx) =>
+                                rIdx === idx ? { ...row, account_number: e.target.value } : row
+                              ),
+                            }))
+                          }
+                          placeholder="Account / Till No."
+                          className="sm:col-span-3 rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono"
+                        />
+                        <select
+                          aria-label={`Default transfer rail ${idx + 1}`}
+                          value={acc.default_rail || 'PesaLink'}
+                          onChange={(e) =>
+                            setProfile((p) => ({
+                              ...p,
+                              bank_accounts: (p.bank_accounts || []).map((row, rIdx) =>
+                                rIdx === idx
+                                  ? { ...row, default_rail: e.target.value as BankTransferRail }
+                                  : row
+                              ),
+                            }))
+                          }
+                          className="sm:col-span-2 rounded-lg border border-slate-300 px-2 py-1.5 bg-white"
+                        >
+                          {BANK_TRANSFER_RAILS.map((rail) => (
+                            <option key={rail.id} value={rail.id}>
+                              {rail.id}
+                            </option>
+                          ))}
+                        </select>
+                        <div className="sm:col-span-1 flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setProfile((p) => ({
+                                ...p,
+                                bank_accounts: (p.bank_accounts || []).filter(
+                                  (_, rIdx) => rIdx !== idx
+                                ),
+                              }))
+                            }
+                            aria-label="Remove receiving bank account"
+                            className="p-1.5 rounded-lg border border-slate-200 text-slate-400 hover:text-[#D92B2B]"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div className="sm:col-span-2 lg:col-span-3">
@@ -8186,25 +8645,165 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           )}
 
                           {salePaymentMethod === 'bank_transfer' && (
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                              <input
-                                type="text"
-                                value={salePaymentProvider}
-                                onChange={(e) => setSalePaymentProvider(e.target.value)}
-                                placeholder={
-                                  profile.bank_account_hint
-                                    ? `Bank (${profile.bank_account_hint})`
-                                    : 'Bank / Rail (PesaLink, EFT, RTGS, KCB, Equity, Coop)'
-                                }
-                                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5"
-                              />
-                              <input
-                                type="text"
-                                value={salePaymentReference}
-                                onChange={(e) => setSalePaymentReference(e.target.value.toUpperCase())}
-                                placeholder="Bank Transfer / PesaLink Reference"
-                                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono uppercase"
-                              />
+                            <div className="space-y-2.5 text-xs">
+                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                                <div>
+                                  <div className="flex items-center justify-between mb-1">
+                                    <label className="font-semibold text-slate-700">
+                                      Receiving Bank Account
+                                    </label>
+                                    {!isCashierLocked && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setEditingLocation(true);
+                                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                                        }}
+                                        className="text-[10px] font-bold text-[#248F3B] hover:underline"
+                                      >
+                                        Configure Accounts
+                                      </button>
+                                    )}
+                                  </div>
+                                  {configuredBankAccounts.length > 0 ? (
+                                    <select
+                                      aria-label="Select configured receiving bank account"
+                                      value={selectedBankAccount?.id || ''}
+                                      onChange={(e) => {
+                                        const acc = configuredBankAccounts.find(
+                                          (a) => a.id === e.target.value
+                                        );
+                                        if (acc) {
+                                          setBankAccountId(acc.id);
+                                          setBankAccountLabel(
+                                            `${acc.label} (${acc.bank_name})`
+                                          );
+                                          const nextRail = acc.default_rail || 'PesaLink';
+                                          setBankTransferRail(nextRail);
+                                          setBankSettlementStatus(
+                                            nextRail === 'EFT' || nextRail === 'RTGS'
+                                              ? 'pending_clearance'
+                                              : 'verified'
+                                          );
+                                        }
+                                      }}
+                                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-medium"
+                                    >
+                                      {configuredBankAccounts.map((acc) => (
+                                        <option key={acc.id} value={acc.id}>
+                                          {acc.label} · {acc.bank_name}
+                                          {acc.account_number ? ` (${acc.account_number})` : ''}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  ) : (
+                                    <select
+                                      aria-label="Select Kenyan receiving bank"
+                                      value={bankAccountLabel}
+                                      onChange={(e) => setBankAccountLabel(e.target.value)}
+                                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-medium"
+                                    >
+                                      {profile.bank_account_hint?.trim() &&
+                                        !KENYA_DEFAULT_BANKS.includes(
+                                          profile.bank_account_hint.trim() as (typeof KENYA_DEFAULT_BANKS)[number]
+                                        ) && (
+                                          <option value={profile.bank_account_hint.trim()}>
+                                            {profile.bank_account_hint.trim()}
+                                          </option>
+                                        )}
+                                      {KENYA_DEFAULT_BANKS.map((bk) => (
+                                        <option key={bk} value={bk}>
+                                          {bk}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  )}
+                                </div>
+
+                                <div>
+                                  <label className="block font-semibold text-slate-700 mb-1">
+                                    Transfer Rail
+                                  </label>
+                                  <select
+                                    aria-label="Select bank transfer rail"
+                                    value={bankTransferRail}
+                                    onChange={(e) => {
+                                      const nextRail = e.target.value as BankTransferRail;
+                                      setBankTransferRail(nextRail);
+                                      setBankSettlementStatus(
+                                        nextRail === 'EFT' || nextRail === 'RTGS'
+                                          ? 'pending_clearance'
+                                          : 'verified'
+                                      );
+                                    }}
+                                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-medium"
+                                  >
+                                    {BANK_TRANSFER_RAILS.map((rail) => (
+                                      <option key={rail.id} value={rail.id}>
+                                        {rail.label}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+
+                                <div>
+                                  <label className="block font-semibold text-slate-700 mb-1">
+                                    Bank / PesaLink Reference *
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={salePaymentReference}
+                                    onChange={(e) =>
+                                      setSalePaymentReference(e.target.value.toUpperCase())
+                                    }
+                                    placeholder="Required PesaLink / FT Ref"
+                                    className={`w-full rounded-lg border px-3 py-1.5 font-mono uppercase ${
+                                      salePaymentReference.trim().length > 0 &&
+                                      salePaymentReference.trim().length < 3
+                                        ? 'border-[#D92B2B] bg-red-50/40'
+                                        : 'border-slate-300 bg-white'
+                                    }`}
+                                  />
+                                </div>
+                              </div>
+
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="inline-flex items-center rounded-lg border border-slate-300 bg-white p-0.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => setBankSettlementStatus('verified')}
+                                    className={`px-2.5 py-1 rounded-md text-[11px] font-bold ${
+                                      bankSettlementStatus === 'verified'
+                                        ? 'bg-[#2EAB48] text-white'
+                                        : 'text-slate-600 hover:bg-slate-50'
+                                    }`}
+                                  >
+                                    Verified Received
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setBankSettlementStatus('pending_clearance')}
+                                    className={`px-2.5 py-1 rounded-md text-[11px] font-bold ${
+                                      bankSettlementStatus === 'pending_clearance'
+                                        ? 'bg-amber-500 text-white'
+                                        : 'text-slate-600 hover:bg-slate-50'
+                                    }`}
+                                  >
+                                    Pending Clearance
+                                  </button>
+                                </div>
+                                <span
+                                  className={`text-[11px] font-medium ${
+                                    bankSettlementStatus === 'pending_clearance'
+                                      ? 'text-[#B45309]'
+                                      : 'text-slate-500'
+                                  }`}
+                                >
+                                  {bankSettlementStatus === 'pending_clearance'
+                                    ? 'Flagged for owner/accountant bank statement verification before releasing wholesale stock.'
+                                    : 'Instant PesaLink / intra-bank credit confirmed at counter.'}
+                                </span>
+                              </div>
                             </div>
                           )}
 
@@ -8324,6 +8923,97 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   </div>
                                 </div>
 
+                                {sBank > 0 && (
+                                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 rounded-lg border border-slate-200 bg-white p-2">
+                                    {configuredBankAccounts.length > 0 ? (
+                                      <select
+                                        aria-label="Split bank account"
+                                        value={selectedBankAccount?.id || ''}
+                                        onChange={(e) => {
+                                          const acc = configuredBankAccounts.find(
+                                            (a) => a.id === e.target.value
+                                          );
+                                          if (acc) {
+                                            setBankAccountId(acc.id);
+                                            setBankAccountLabel(`${acc.label} (${acc.bank_name})`);
+                                            const nextRail = acc.default_rail || 'PesaLink';
+                                            setBankTransferRail(nextRail);
+                                            setBankSettlementStatus(
+                                              nextRail === 'EFT' || nextRail === 'RTGS'
+                                                ? 'pending_clearance'
+                                                : 'verified'
+                                            );
+                                          }
+                                        }}
+                                        className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px]"
+                                      >
+                                        {configuredBankAccounts.map((acc) => (
+                                          <option key={acc.id} value={acc.id}>
+                                            {acc.label} · {acc.bank_name}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    ) : (
+                                      <select
+                                        aria-label="Split bank institution"
+                                        value={bankAccountLabel}
+                                        onChange={(e) => setBankAccountLabel(e.target.value)}
+                                        className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px]"
+                                      >
+                                        {KENYA_DEFAULT_BANKS.map((bk) => (
+                                          <option key={bk} value={bk}>
+                                            {bk}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    )}
+                                    <select
+                                      aria-label="Split bank rail"
+                                      value={bankTransferRail}
+                                      onChange={(e) => {
+                                        const nextRail = e.target.value as BankTransferRail;
+                                        setBankTransferRail(nextRail);
+                                        setBankSettlementStatus(
+                                          nextRail === 'EFT' || nextRail === 'RTGS'
+                                            ? 'pending_clearance'
+                                            : 'verified'
+                                        );
+                                      }}
+                                      className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px]"
+                                    >
+                                      {BANK_TRANSFER_RAILS.map((rail) => (
+                                        <option key={rail.id} value={rail.id}>
+                                          {rail.label}
+                                        </option>
+                                      ))}
+                                    </select>
+                                    <div className="inline-flex rounded-lg border border-slate-300 bg-slate-50 p-0.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => setBankSettlementStatus('verified')}
+                                        className={`flex-1 py-0.5 rounded text-[10px] font-bold ${
+                                          bankSettlementStatus === 'verified'
+                                            ? 'bg-[#2EAB48] text-white'
+                                            : 'text-slate-600'
+                                        }`}
+                                      >
+                                        Verified
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setBankSettlementStatus('pending_clearance')}
+                                        className={`flex-1 py-0.5 rounded text-[10px] font-bold ${
+                                          bankSettlementStatus === 'pending_clearance'
+                                            ? 'bg-amber-500 text-white'
+                                            : 'text-slate-600'
+                                        }`}
+                                      >
+                                        Pending
+                                      </button>
+                                    </div>
+                                  </div>
+                                )}
+
                                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                                   <div className="flex flex-wrap items-center gap-2">
                                     {c2bVerifiedLock && (
@@ -8361,8 +9051,12 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     onChange={(e) =>
                                       setSalePaymentReference(e.target.value.toUpperCase())
                                     }
-                                    placeholder="Split M-Pesa / Card RRN Reference"
-                                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-mono uppercase min-w-[200px]"
+                                    placeholder={
+                                      sBank > 0
+                                        ? 'Bank PesaLink / M-Pesa / Card Ref *'
+                                        : 'Split M-Pesa / Card RRN Reference'
+                                    }
+                                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-mono uppercase min-w-[220px]"
                                   />
                                 </div>
                               </div>
@@ -8370,24 +9064,93 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           })()}
 
                           {salePaymentMethod === 'credit' && (
-                            <div className="flex flex-wrap items-center gap-3 text-xs">
-                              <input
-                                type="text"
-                                value={creditCustomer}
-                                onChange={(e) => setCreditCustomer(e.target.value)}
-                                placeholder="Customer name (required for credit book)"
-                                className="w-full min-w-0 sm:flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
-                              />
-                              <label className="inline-flex items-center gap-2 font-semibold text-slate-700 cursor-pointer">
+                            <div className="space-y-2.5 text-xs">
+                              {savedCreditCustomers.length > 0 && (
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="text-[11px] font-semibold text-slate-600">
+                                    Saved Account Customer:
+                                  </span>
+                                  <select
+                                    aria-label="Pick saved credit customer"
+                                    value=""
+                                    onChange={(e) => {
+                                      const picked = savedCreditCustomers.find(
+                                        (c) => c.name === e.target.value
+                                      );
+                                      if (picked) {
+                                        setCreditCustomer(picked.name);
+                                        if (picked.phone) setCreditCustomerPhone(picked.phone);
+                                        if (picked.kraPin) setSaleCustomerKraPin(picked.kraPin);
+                                      }
+                                    }}
+                                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800"
+                                  >
+                                    <option value="">Quick-pick existing customer...</option>
+                                    {savedCreditCustomers.map((c) => (
+                                      <option key={c.name} value={c.name}>
+                                        {c.name}
+                                        {c.outstandingBalance > 0
+                                          ? ` (Owes ${formatMoney(c.outstandingBalance)})`
+                                          : ' (Settled)'}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                              )}
+                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                                 <input
-                                  type="checkbox"
-                                  checked={creditPaid}
-                                  onChange={(e) => setCreditPaid(e.target.checked)}
-                                  className="rounded border-slate-300"
-                                  style={{ accentColor: vertical.theme.primaryHex }}
+                                  type="text"
+                                  value={creditCustomer}
+                                  onChange={(e) => setCreditCustomer(e.target.value)}
+                                  placeholder="Customer / Business Name *"
+                                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
                                 />
-                                Already Paid / Settled
-                              </label>
+                                <input
+                                  type="tel"
+                                  value={creditCustomerPhone}
+                                  onChange={(e) => setCreditCustomerPhone(e.target.value)}
+                                  placeholder="Customer Phone (e.g. 0712 345 678)"
+                                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-mono"
+                                />
+                                <div className="flex items-center gap-1.5">
+                                  <input
+                                    type="date"
+                                    aria-label="Credit payment due date"
+                                    value={creditDueDate}
+                                    onChange={(e) => setCreditDueDate(e.target.value)}
+                                    className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                                  />
+                                  {[7, 14, 30].map((d) => (
+                                    <button
+                                      key={d}
+                                      type="button"
+                                      onClick={() =>
+                                        setCreditDueDate(offsetIsoDays(saleDate || todayIsoDate(), d))
+                                      }
+                                      className="px-1.5 py-1 rounded border border-slate-300 bg-white text-[10px] font-bold text-slate-600 hover:bg-slate-50"
+                                    >
+                                      +{d}d
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <label className="inline-flex items-center gap-2 font-semibold text-slate-700 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={creditPaid}
+                                    onChange={(e) => setCreditPaid(e.target.checked)}
+                                    className="rounded border-slate-300"
+                                    style={{ accentColor: vertical.theme.primaryHex }}
+                                  />
+                                  Already Paid / Settled Today
+                                </label>
+                                {!creditPaid && (
+                                  <span className="text-[11px] font-medium text-[#B45309]">
+                                    Enters Customer Credit / Debt Ledger with due date {formatDisplayDate(creditDueDate)}
+                                  </span>
+                                )}
+                              </div>
                             </div>
                           )}
 
@@ -8446,20 +9209,152 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   )}
                 </section>
 
-                <section className="bento-glass p-5">
-                  <h3 className="text-base font-bold text-slate-900 mb-3">
-                    Recent Sales Ledger ({sales.length})
-                  </h3>
-                  {sales.length === 0 ? (
-                    <p className="text-sm text-slate-500">No sales logged yet.</p>
+                <section className="bento-glass p-5 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2.5">
+                    <h3 className="text-base font-bold text-slate-900">
+                      Recent Sales &amp; Settlement Ledger ({sales.length})
+                    </h3>
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => setLedgerFilter('all')}
+                        className={`px-3 py-1.5 rounded-xl border font-semibold ${
+                          ledgerFilter === 'all'
+                            ? 'bg-slate-900 border-slate-900 text-white'
+                            : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        All Sales ({sales.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setLedgerFilter('pending_bank')}
+                        className={`px-3 py-1.5 rounded-xl border font-semibold ${
+                          ledgerFilter === 'pending_bank'
+                            ? 'bg-amber-600 border-amber-600 text-white'
+                            : pendingBankCount > 0
+                              ? 'bg-amber-50 border-amber-300 text-[#B45309]'
+                              : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        Pending Bank Clearance ({pendingBankCount})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setLedgerFilter('credit_ledger')}
+                        className={`px-3 py-1.5 rounded-xl border font-semibold ${
+                          ledgerFilter === 'credit_ledger'
+                            ? 'bg-[#2EAB48] border-[#2EAB48] text-white'
+                            : creditLedgerRowCount > 0
+                              ? 'bg-amber-50 border-amber-300 text-[#B45309]'
+                              : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        Customer Credit Ledger ({creditLedgerRowCount})
+                      </button>
+                    </div>
+                  </div>
+
+                  {ledgerFilter === 'credit_ledger' && savedCreditCustomers.length > 0 && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                      {savedCreditCustomers.map((cust) => (
+                        <div
+                          key={cust.name}
+                          className={`rounded-2xl border p-3 space-y-2 ${
+                            cust.overdueBalance > 0.01
+                              ? 'border-red-200 bg-red-50/60'
+                              : cust.outstandingBalance > 0.01
+                                ? 'border-amber-200 bg-amber-50/60'
+                                : 'border-[#BCE6C6] bg-[#ECF9F0]/60'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="text-sm font-bold text-slate-900 truncate">{cust.name}</p>
+                              <p className="text-[11px] text-slate-600">
+                                {cust.phone || 'No phone'}
+                                {cust.kraPin ? ` · PIN ${cust.kraPin}` : ''}
+                              </p>
+                            </div>
+                            <span
+                              className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase ${
+                                cust.overdueBalance > 0.01
+                                  ? 'bg-[#D92B2B] text-white'
+                                  : cust.outstandingBalance > 0.01
+                                    ? 'bg-amber-100 text-[#B45309]'
+                                    : 'bg-[#ECF9F0] text-[#248F3B]'
+                              }`}
+                            >
+                              {cust.overdueBalance > 0.01
+                                ? 'Overdue'
+                                : cust.outstandingBalance > 0.01
+                                  ? 'Receivable'
+                                  : 'Settled'}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between text-xs pt-1 border-t border-slate-200/70">
+                            <div>
+                              <span className="text-slate-500">Balance: </span>
+                              <strong className="font-mono text-slate-900">
+                                {formatMoney(cust.outstandingBalance)}
+                              </strong>
+                              {cust.earliestDueDate && cust.outstandingBalance > 0.01 && (
+                                <span className="block text-[10px] text-slate-500">
+                                  Due: {formatDisplayDate(cust.earliestDueDate)}
+                                </span>
+                              )}
+                            </div>
+                            {!isCashierLocked &&
+                              cust.outstandingBalance > 0.01 &&
+                              cust.targetSale && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenRepayModal(cust.targetSale!)}
+                                  className="px-2.5 py-1 rounded-lg bg-[#2EAB48] text-white text-[11px] font-bold hover:bg-[#248F3B]"
+                                >
+                                  Record Payment
+                                </button>
+                              )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {ledgerFilteredSales.length === 0 ? (
+                    <p className="text-sm text-slate-500">
+                      {ledgerFilter === 'pending_bank'
+                        ? 'No bank transfers pending statement clearance.'
+                        : ledgerFilter === 'credit_ledger'
+                          ? 'No customer credit sales logged yet.'
+                          : 'No sales logged yet.'}
+                    </p>
                   ) : (
                     <>
                       <div className="md:hidden space-y-2.5">
-                        {sales.slice(0, 80).map((s) => {
+                        {ledgerFilteredSales.slice(0, 80).map((s) => {
                           const payMethod =
                             s.payment_method || (s.channel === 'pos' ? 'mpesa' : 'cash');
                           const payLabel = ETIMS_PAYMENT_LABELS[payMethod]?.label || payMethod;
-                          const unpaidCredit = payMethod === 'credit' && s.paid === false;
+                          const paidAmt =
+                            s.paid === true
+                              ? Number(s.total || 0)
+                              : Math.min(Number(s.total || 0), Math.max(0, Number(s.credit_paid_amount || 0)));
+                          const creditBal = Math.max(
+                            0,
+                            Math.round((Number(s.total || 0) - paidAmt) * 100) / 100
+                          );
+                          const unpaidCredit =
+                            payMethod === 'credit' && s.rcpt_ty_cd !== 'R' && creditBal > 0.01;
+                          const overdueCredit =
+                            unpaidCredit &&
+                            Boolean(s.credit_due_date) &&
+                            String(s.credit_due_date) < todayIsoDate();
+                          const isPendingBank =
+                            s.rcpt_ty_cd !== 'R' &&
+                            (payMethod === 'bank_transfer' ||
+                              (payMethod === 'split' && Number(s.bank_amount || 0) > 0.01)) &&
+                            s.settlement_status === 'pending_clearance';
                           const linkedSaleSku = skus.find((sku) => sku.id === s.sku_id);
                           const saleDept = linkedSaleSku?.category;
                           const isFiscalLocked =
@@ -8493,6 +9388,17 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     {s.customer_name && (
                                       <p className="text-[11px] text-slate-500 truncate">
                                         Customer: {s.customer_name}
+                                        {s.customer_phone ? ` (${s.customer_phone})` : ''}
+                                      </p>
+                                    )}
+                                    {payMethod === 'credit' && s.credit_due_date && (
+                                      <p
+                                        className={`text-[11px] font-medium ${
+                                          overdueCredit ? 'text-[#D92B2B] font-bold' : 'text-slate-500'
+                                        }`}
+                                      >
+                                        Due: {formatDisplayDate(s.credit_due_date)}
+                                        {unpaidCredit ? ` · Bal ${formatMoney(creditBal)}` : ''}
                                       </p>
                                     )}
                                   </div>
@@ -8500,15 +9406,30 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                 <div className="flex flex-col items-end gap-1 shrink-0">
                                   <span
                                     className={`px-2 py-0.5 rounded-xl text-[10px] font-bold uppercase ${
-                                      unpaidCredit
-                                        ? 'bg-amber-50 text-[#D97706]'
-                                        : payMethod === 'mpesa'
-                                          ? 'bg-[#ECF9F0] text-[#248F3B]'
-                                          : 'bg-slate-200/80 text-slate-700'
+                                      overdueCredit
+                                        ? 'bg-red-50 text-[#D92B2B]'
+                                        : unpaidCredit || isPendingBank
+                                          ? 'bg-amber-50 text-[#D97706]'
+                                          : payMethod === 'mpesa'
+                                            ? 'bg-[#ECF9F0] text-[#248F3B]'
+                                            : 'bg-slate-200/80 text-slate-700'
                                     }`}
                                   >
-                                    {unpaidCredit ? 'Credit · Unpaid' : payLabel}
+                                    {overdueCredit
+                                      ? 'Credit · Overdue'
+                                      : unpaidCredit
+                                        ? 'Credit · Unpaid'
+                                        : isPendingBank
+                                          ? 'Bank · Pending Clearance'
+                                          : payLabel}
                                   </span>
+                                  {s.settlement_status === 'verified' &&
+                                    (payMethod === 'bank_transfer' ||
+                                      Number(s.bank_amount || 0) > 0) && (
+                                      <span className="text-[10px] font-bold text-[#248F3B]">
+                                        Bank Verified
+                                      </span>
+                                    )}
                                   {s.etims && s.etims.mode !== 'disabled' && (
                                     <span className="text-[10px] font-mono text-slate-500 uppercase">
                                       {s.etims.cu_invc_no || s.etims.status.replace('_', ' ')}
@@ -8526,7 +9447,27 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     </span>
                                   )}
                                 </div>
-                                <div className="inline-flex items-center gap-1">
+                                <div className="inline-flex flex-wrap items-center gap-1">
+                                  {!isCashierLocked && isPendingBank && (
+                                    <button
+                                      type="button"
+                                      disabled={saving}
+                                      onClick={() => void handleConfirmBankClearance(s)}
+                                      className="px-2.5 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-bold"
+                                    >
+                                      Verify Credit
+                                    </button>
+                                  )}
+                                  {!isCashierLocked && unpaidCredit && (
+                                    <button
+                                      type="button"
+                                      disabled={saving}
+                                      onClick={() => handleOpenRepayModal(s)}
+                                      className="px-2.5 py-1.5 rounded-lg bg-[#2EAB48] text-white text-xs font-bold"
+                                    >
+                                      Record Pay
+                                    </button>
+                                  )}
                                   <button
                                     type="button"
                                     onClick={() => openReceiptForSale(s)}
@@ -8565,9 +9506,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           <thead>
                             <tr className="border-b border-slate-200 text-left text-xs text-slate-500">
                               <th className="py-2 pr-3">Date &amp; Receipt</th>
-                              <th className="py-2 pr-3">Product</th>
+                              <th className="py-2 pr-3">Product &amp; Customer</th>
                               <th className="py-2 pr-3">Cashier &amp; Source</th>
-                              <th className="py-2 pr-3">Payment &amp; eTIMS</th>
+                              <th className="py-2 pr-3">Payment, Settlement &amp; eTIMS</th>
                               <th className="py-2 pr-3 text-right">Qty</th>
                               <th className="py-2 pr-3 text-right">Revenue</th>
                               {!isCashierLocked && (
@@ -8577,11 +9518,32 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-100">
-                            {sales.slice(0, 80).map((s) => {
+                            {ledgerFilteredSales.slice(0, 80).map((s) => {
                               const payMethod =
                                 s.payment_method || (s.channel === 'pos' ? 'mpesa' : 'cash');
                               const payLabel = ETIMS_PAYMENT_LABELS[payMethod]?.label || payMethod;
-                              const unpaidCredit = payMethod === 'credit' && s.paid === false;
+                              const paidAmt =
+                                s.paid === true
+                                  ? Number(s.total || 0)
+                                  : Math.min(
+                                      Number(s.total || 0),
+                                      Math.max(0, Number(s.credit_paid_amount || 0))
+                                    );
+                              const creditBal = Math.max(
+                                0,
+                                Math.round((Number(s.total || 0) - paidAmt) * 100) / 100
+                              );
+                              const unpaidCredit =
+                                payMethod === 'credit' && s.rcpt_ty_cd !== 'R' && creditBal > 0.01;
+                              const overdueCredit =
+                                unpaidCredit &&
+                                Boolean(s.credit_due_date) &&
+                                String(s.credit_due_date) < todayIsoDate();
+                              const isPendingBank =
+                                s.rcpt_ty_cd !== 'R' &&
+                                (payMethod === 'bank_transfer' ||
+                                  (payMethod === 'split' && Number(s.bank_amount || 0) > 0.01)) &&
+                                s.settlement_status === 'pending_clearance';
                               const linkedSaleSku = skus.find((sku) => sku.id === s.sku_id);
                               const saleDept = linkedSaleSku?.category;
                               const isFiscalLocked =
@@ -8615,6 +9577,23 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                         {s.customer_name && (
                                           <span className="block text-[11px] text-slate-500">
                                             Customer: {s.customer_name}
+                                            {s.customer_phone ? ` · ${s.customer_phone}` : ''}
+                                          </span>
+                                        )}
+                                        {payMethod === 'credit' && s.credit_due_date && (
+                                          <span
+                                            className={`block text-[10px] ${
+                                              overdueCredit
+                                                ? 'text-[#D92B2B] font-bold'
+                                                : 'text-slate-500'
+                                            }`}
+                                          >
+                                            Due {formatDisplayDate(s.credit_due_date)}
+                                            {unpaidCredit
+                                              ? ` · Bal ${formatMoney(creditBal)}`
+                                              : paidAmt > 0
+                                                ? ' · Settled'
+                                                : ''}
                                           </span>
                                         )}
                                       </div>
@@ -8636,20 +9615,46 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                       </span>
                                     )}
                                   </td>
-                                  <td className="py-2 pr-3 text-xs">
-                                    <span
-                                      className={`inline-block px-2 py-0.5 rounded-xl text-[10px] font-bold uppercase ${
-                                        unpaidCredit
-                                          ? 'bg-amber-50 text-[#D97706]'
-                                          : payMethod === 'mpesa'
-                                            ? 'bg-[#ECF9F0] text-[#248F3B]'
-                                            : 'bg-slate-100 text-slate-700'
-                                      }`}
-                                    >
-                                      {unpaidCredit ? 'Credit · Unpaid' : payLabel}
-                                    </span>
+                                  <td className="py-2 pr-3 text-xs space-y-0.5">
+                                    <div className="flex flex-wrap items-center gap-1">
+                                      <span
+                                        className={`inline-block px-2 py-0.5 rounded-xl text-[10px] font-bold uppercase ${
+                                          overdueCredit
+                                            ? 'bg-red-50 text-[#D92B2B]'
+                                            : unpaidCredit || isPendingBank
+                                              ? 'bg-amber-50 text-[#D97706]'
+                                              : payMethod === 'mpesa'
+                                                ? 'bg-[#ECF9F0] text-[#248F3B]'
+                                                : 'bg-slate-100 text-slate-700'
+                                        }`}
+                                      >
+                                        {overdueCredit
+                                          ? 'Credit · Overdue'
+                                          : unpaidCredit
+                                            ? 'Credit · Unpaid'
+                                            : payLabel}
+                                      </span>
+                                      {isPendingBank && (
+                                        <span className="px-1.5 py-0.5 rounded-md bg-amber-100 text-[#B45309] text-[10px] font-bold">
+                                          Pending Clearance
+                                        </span>
+                                      )}
+                                      {s.settlement_status === 'verified' &&
+                                        (payMethod === 'bank_transfer' ||
+                                          Number(s.bank_amount || 0) > 0) && (
+                                          <span className="px-1.5 py-0.5 rounded-md bg-[#ECF9F0] text-[#248F3B] text-[10px] font-bold">
+                                            Bank Verified
+                                          </span>
+                                        )}
+                                    </div>
+                                    {(s.payment_reference || s.bank_rail) && (
+                                      <span className="block text-[10px] font-mono text-slate-500">
+                                        {s.bank_rail ? `${s.bank_rail} · ` : ''}
+                                        {s.payment_reference || ''}
+                                      </span>
+                                    )}
                                     {s.etims && s.etims.mode !== 'disabled' && (
-                                      <span className="block text-[10px] font-mono text-slate-500 mt-0.5">
+                                      <span className="block text-[10px] font-mono text-slate-500">
                                         {s.etims.cu_invc_no || s.etims.status.replace('_', ' ')}
                                       </span>
                                     )}
@@ -8665,6 +9670,26 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   )}
                                   <td className="py-2 text-right">
                                     <div className="inline-flex items-center gap-1">
+                                      {!isCashierLocked && isPendingBank && (
+                                        <button
+                                          type="button"
+                                          disabled={saving}
+                                          onClick={() => void handleConfirmBankClearance(s)}
+                                          className="px-2 py-1 rounded-xl bg-amber-600 text-white text-xs font-bold hover:bg-amber-700"
+                                        >
+                                          Verify Credit
+                                        </button>
+                                      )}
+                                      {!isCashierLocked && unpaidCredit && (
+                                        <button
+                                          type="button"
+                                          disabled={saving}
+                                          onClick={() => handleOpenRepayModal(s)}
+                                          className="px-2 py-1 rounded-xl bg-[#2EAB48] text-white text-xs font-bold hover:bg-[#248F3B]"
+                                        >
+                                          Record Pay
+                                        </button>
+                                      )}
                                       <button
                                         type="button"
                                         onClick={() => openReceiptForSale(s)}
@@ -9553,10 +10578,16 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           </p>
                         </div>
                         <div className="rounded-xl border border-slate-200 bg-[#F5F7FA] p-3.5">
-                          <p className="text-xs font-semibold text-slate-600">Bank / PesaLink (04)</p>
+                          <p className="text-xs font-semibold text-slate-600">Bank / PesaLink (06)</p>
                           <p className="text-lg font-bold text-slate-900 mt-1 tabular-nums">
                             {formatMoney(shiftSummary.bankTransferTotal)}
                           </p>
+                          {(shiftSummary.pendingBankClearanceCount ?? 0) > 0 && (
+                            <p className="text-[11px] font-semibold text-[#B45309] mt-0.5">
+                              {shiftSummary.pendingBankClearanceCount} pending clearance (
+                              {formatMoney(shiftSummary.pendingBankClearanceTotal ?? 0)})
+                            </p>
+                          )}
                         </div>
                         <div className="rounded-xl border border-slate-200 bg-[#F5F7FA] p-3.5">
                           <p className="text-xs font-semibold text-slate-500">Split Mixed (06)</p>
@@ -9571,8 +10602,37 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           <p className="text-lg font-bold text-[#D97706] mt-1 tabular-nums">
                             {formatMoney(shiftSummary.creditTotal)}
                           </p>
+                          {(shiftSummary.creditReceivableBalance ?? 0) > 0 && (
+                            <p className="text-[11px] font-semibold text-[#B45309] mt-0.5">
+                              Receivable: {formatMoney(shiftSummary.creditReceivableBalance ?? 0)}
+                              {(shiftSummary.overdueCreditCount ?? 0) > 0
+                                ? ` · ${shiftSummary.overdueCreditCount} overdue`
+                                : ''}
+                            </p>
+                          )}
                         </div>
                       </div>
+
+                      {(shiftSummary.pendingBankClearanceCount ?? 0) > 0 && (
+                        <div className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900">
+                          <span>
+                            <strong>Pending Bank Clearance Alert:</strong>{' '}
+                            {shiftSummary.pendingBankClearanceCount} bank transfer(s) totaling{' '}
+                            <strong>{formatMoney(shiftSummary.pendingBankClearanceTotal ?? 0)}</strong>{' '}
+                            are awaiting bank statement confirmation.
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setLedgerFilter('pending_bank');
+                              setTab('sales');
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-amber-600 text-white font-bold hover:bg-amber-700"
+                          >
+                            Review &amp; Verify in Ledger
+                          </button>
+                        </div>
+                      )}
 
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1 text-xs">
                         <div className="rounded-xl border border-[#BCE6C6] bg-[#ECF9F0]/80 p-3">
@@ -10410,6 +11470,117 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         onClose={() => setEditingSale(null)}
         onSave={handleSaveSaleEdit}
       />
+
+      {repaySaleTarget && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Record Customer Credit Payment"
+        >
+          <form
+            onSubmit={handleSubmitCreditRepayment}
+            className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-5 space-y-4 shadow-xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Record Credit Payment
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {repaySaleTarget.customer_name || 'Customer'}
+                  {repaySaleTarget.receipt_no ? ` · ${repaySaleTarget.receipt_no}` : ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRepaySaleTarget(null)}
+                aria-label="Close credit repayment dialog"
+                className="p-1.5 text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Repayment Amount (KES)
+                </label>
+                <input
+                  type="number"
+                  min="1"
+                  step="any"
+                  required
+                  value={repayAmount}
+                  onChange={(e) => setRepayAmount(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-sm"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Settlement Tender
+                </label>
+                <select
+                  aria-label="Repayment tender method"
+                  value={repayMethod}
+                  onChange={(e) =>
+                    setRepayMethod(e.target.value as 'cash' | 'mpesa' | 'bank_transfer')
+                  }
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                >
+                  <option value="mpesa">M-Pesa (05)</option>
+                  <option value="cash">Cash (01)</option>
+                  <option value="bank_transfer">Bank Transfer / PesaLink (06)</option>
+                </select>
+              </div>
+              {repayMethod !== 'cash' && (
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Transaction Reference (M-Pesa / PesaLink)
+                  </label>
+                  <input
+                    type="text"
+                    value={repayRef}
+                    onChange={(e) => setRepayRef(e.target.value.toUpperCase())}
+                    placeholder="e.g. SLK92A11B0 or FT26001"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono uppercase text-xs"
+                  />
+                </div>
+              )}
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Note (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={repayNote}
+                  onChange={(e) => setRepayNote(e.target.value)}
+                  placeholder="Partial payment or invoice settlement note"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setRepaySaleTarget(null)}
+                className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className="px-4 py-2 rounded-xl bg-[#2EAB48] text-white text-xs font-bold hover:bg-[#248F3B] disabled:opacity-60"
+              >
+                {saving ? 'Recording...' : 'Save Credit Payment'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       <EditRestockModal
         restock={editingRestock}
