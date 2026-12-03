@@ -495,6 +495,7 @@ export interface MerchantDarajaConfig {
   env: DarajaEnv;
   shortcode_type: DarajaShortcodeType;
   shortcode: string;
+  store_shortcode?: string;
   account_reference_prefix?: string;
   has_consumer_key: boolean;
   has_consumer_secret: boolean;

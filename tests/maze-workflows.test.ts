@@ -56,6 +56,7 @@ import {
 import {
   decryptDarajaSecrets,
   encryptDarajaSecrets,
+  initiateTenantStkPush,
 } from '../src/shared/darajaCrypto.ts';
 import { resolveProductThumbnailUrl } from '../src/components/ProductThumbnail.tsx';
 import {
@@ -2183,6 +2184,77 @@ test('Cloudflare Worker handles /api/business/mpesa/config, /api/business/state,
   assert.equal(qrBody.ok, true);
   assert.equal(qrBody.qr.shortcode, '174379');
   assert.equal(qrBody.qr.amount, 250);
+});
+
+test('initiateTenantStkPush maps sandbox 174379 to CustomerPayBillOnline and uses Store/HO BusinessShortCode for Buy Goods Tills', async () => {
+  const capturedPayloads: Array<Record<string, unknown>> = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes('/oauth/v1/generate')) {
+      return new Response(JSON.stringify({ access_token: 'tok_test_123', expires_in: '3599' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (url.includes('/mpesa/stkpush/v1/processrequest')) {
+      const parsed = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+      capturedPayloads.push(parsed);
+      return new Response(
+        JSON.stringify({
+          CheckoutRequestID: `ws_CO_TEST_${capturedPayloads.length}`,
+          MerchantRequestID: 'mr_TEST',
+          ResponseCode: '0',
+          CustomerMessage: 'Success',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  }) as typeof fetch;
+
+  try {
+    // 1. Sandbox 174379 selected as Buy Goods (Till) must send CustomerPayBillOnline
+    await initiateTenantStkPush({
+      uid: 'usr_sandbox_till',
+      env: 'sandbox',
+      shortcode: '174379',
+      shortcodeType: 'till',
+      consumerKey: 'ck_test',
+      consumerSecret: 'cs_test',
+      passkey: 'pk_test',
+      phone: '254712345678',
+      amount: 100,
+      callbackUrl: 'https://example.workers.dev/api/mpesa/shop-callback/tok',
+      accountReference: 'POS-1',
+      transactionDesc: 'Shop POS',
+    });
+    assert.equal(capturedPayloads[0].TransactionType, 'CustomerPayBillOnline');
+    assert.equal(capturedPayloads[0].BusinessShortCode, '174379');
+    assert.equal(capturedPayloads[0].PartyB, '174379');
+
+    // 2. Production Buy Goods Till with Store/HO shortcode uses Store as BusinessShortCode and Till as PartyB
+    await initiateTenantStkPush({
+      uid: 'usr_prod_till',
+      env: 'production',
+      shortcode: '5123456',
+      storeShortcode: '8123456',
+      shortcodeType: 'till',
+      consumerKey: 'ck_prod',
+      consumerSecret: 'cs_prod',
+      passkey: 'pk_prod',
+      phone: '254712345678',
+      amount: 500,
+      callbackUrl: 'https://example.workers.dev/api/mpesa/shop-callback/tok2',
+      accountReference: 'POS-2',
+      transactionDesc: 'Shop POS',
+    });
+    assert.equal(capturedPayloads[1].TransactionType, 'CustomerBuyGoodsOnline');
+    assert.equal(capturedPayloads[1].BusinessShortCode, '8123456');
+    assert.equal(capturedPayloads[1].PartyB, '5123456');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
 });
 
 

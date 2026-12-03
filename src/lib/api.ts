@@ -1326,6 +1326,7 @@ export const api = {
       env?: DarajaEnv;
       shortcode_type?: DarajaShortcodeType;
       shortcode?: string;
+      store_shortcode?: string;
       account_reference_prefix?: string;
       consumer_key?: string;
       consumer_secret?: string;

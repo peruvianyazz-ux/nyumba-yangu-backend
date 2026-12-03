@@ -8521,6 +8521,7 @@ export class HouseholdStore {
     const env = sanitizeDarajaEnv(payload.env);
     const shortcodeType = sanitizeShortcodeType(payload.shortcode_type);
     const shortcode = String(payload.shortcode || '').trim().slice(0, 24);
+    const storeShortcode = String(payload.store_shortcode || '').trim().slice(0, 24);
     const acctPrefix = String(payload.account_reference_prefix || '').trim().slice(0, 24);
     const clearCreds = payload.clear_credentials === true;
     const rawQrImg =
@@ -8572,6 +8573,7 @@ export class HouseholdStore {
           env,
           shortcode_type: shortcodeType,
           shortcode,
+          store_shortcode: storeShortcode,
           account_reference_prefix: acctPrefix,
           webhook_token: webhookToken,
           static_qr_image_url: staticQrImg,
@@ -8680,6 +8682,7 @@ export class HouseholdStore {
         uid: user.uid,
         env: cfg.env,
         shortcode: cfg.shortcode,
+        storeShortcode: cfg.store_shortcode,
         shortcodeType: cfg.shortcode_type,
         consumerKey: secrets.consumer_key,
         consumerSecret: secrets.consumer_secret,
@@ -8740,6 +8743,7 @@ export class HouseholdStore {
           uid: user.uid,
           env: state.daraja_config.env,
           shortcode: state.daraja_config.shortcode,
+          storeShortcode: state.daraja_config.store_shortcode,
           consumerKey: secrets.consumer_key,
           consumerSecret: secrets.consumer_secret,
           passkey: secrets.passkey,

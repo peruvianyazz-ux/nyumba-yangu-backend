@@ -1880,6 +1880,7 @@ export interface DarajaSetupWizardModalProps {
     env?: DarajaEnv;
     shortcode_type?: DarajaShortcodeType;
     shortcode?: string;
+    store_shortcode?: string;
     account_reference_prefix?: string;
     static_qr_image_url?: string;
     consumer_key?: string;
@@ -1905,6 +1906,7 @@ export const DarajaSetupWizardModal: React.FC<DarajaSetupWizardModalProps> = ({
     config.shortcode_type || 'till'
   );
   const [shortcode, setShortcode] = useState(config.shortcode || '');
+  const [storeShortcode, setStoreShortcode] = useState(config.store_shortcode || '');
   const [accountRefPrefix, setAccountRefPrefix] = useState(
     config.account_reference_prefix || ''
   );
@@ -1920,6 +1922,7 @@ export const DarajaSetupWizardModal: React.FC<DarajaSetupWizardModalProps> = ({
     setEnv(config.env || 'sandbox');
     setShortcodeType(config.shortcode_type || 'till');
     setShortcode(config.shortcode || '');
+    setStoreShortcode(config.store_shortcode || '');
     setAccountRefPrefix(config.account_reference_prefix || '');
     setStaticQrUrl(config.static_qr_image_url || '');
     setConsumerKey('');
@@ -1982,6 +1985,7 @@ export const DarajaSetupWizardModal: React.FC<DarajaSetupWizardModalProps> = ({
         env,
         shortcode_type: shortcodeType,
         shortcode: shortcode.trim(),
+        store_shortcode: shortcodeType === 'till' ? storeShortcode.trim() : '',
         account_reference_prefix: accountRefPrefix.trim(),
         static_qr_image_url: staticQrUrl.trim(),
         ...(consumerKey.trim() ? { consumer_key: consumerKey.trim() } : {}),
@@ -2084,6 +2088,36 @@ export const DarajaSetupWizardModal: React.FC<DarajaSetupWizardModalProps> = ({
                 />
               </div>
             </div>
+
+            {shortcodeType === 'till' && !(env === 'sandbox' && shortcode.trim() === '174379') && (
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Store / Head Office Shortcode{' '}
+                  <span className="font-normal text-slate-500">
+                    (optional — required for Buy Goods Till STK if different from Till number)
+                  </span>
+                </label>
+                <input
+                  type="text"
+                  value={storeShortcode}
+                  onChange={(e) => setStoreShortcode(e.target.value)}
+                  placeholder="Leave blank if Store & Till numbers are the same"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-mono"
+                />
+              </div>
+            )}
+
+            {env === 'sandbox' && shortcodeType === 'till' && shortcode.trim() === '174379' && (
+              <p className="text-[11px] text-[#248F3B] font-medium">
+                Safaricom Sandbox shortcode 174379 automatically runs in Paybill test mode (CustomerPayBillOnline) for STK Push.
+              </p>
+            )}
+
+            {darajaEnabled && shortcodeType === 'pochi' && (
+              <p className="text-[11px] text-amber-700 font-medium">
+                Safaricom Daraja STK Push requires a registered Paybill or Buy Goods Store/Till shortcode; Pochi numbers work via Scan-to-Pay QR.
+              </p>
+            )}
 
             <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3 pt-1">
               {localQrPreview && (

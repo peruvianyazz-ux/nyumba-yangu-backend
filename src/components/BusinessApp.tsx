@@ -2315,6 +2315,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     env?: DarajaEnv;
     shortcode_type?: DarajaShortcodeType;
     shortcode?: string;
+    store_shortcode?: string;
     account_reference_prefix?: string;
     static_qr_image_url?: string;
     consumer_key?: string;

@@ -118,6 +118,7 @@ export function sanitizePublicDarajaConfig(
   const env = sanitizeDarajaEnv(stored?.env);
   const shortcodeType = sanitizeShortcodeType(stored?.shortcode_type);
   const shortcode = String(stored?.shortcode || '').trim().slice(0, 24);
+  const storeShortcode = String(stored?.store_shortcode || '').trim().slice(0, 24);
   const hasKey = Boolean(secrets?.consumer_key || stored?.has_consumer_key);
   const hasSecret = Boolean(secrets?.consumer_secret || stored?.has_consumer_secret);
   const hasPasskey = Boolean(secrets?.passkey || stored?.has_passkey);
@@ -138,6 +139,7 @@ export function sanitizePublicDarajaConfig(
     env,
     shortcode_type: shortcodeType,
     shortcode,
+    ...(storeShortcode ? { store_shortcode: storeShortcode } : {}),
     account_reference_prefix: String(stored?.account_reference_prefix || '').trim().slice(0, 24),
     has_consumer_key: hasKey,
     has_consumer_secret: hasSecret,
@@ -174,14 +176,15 @@ export function normalizeKenyaPhone(raw: string): string | null {
 }
 
 export function darajaTimestampNow(date = new Date()): string {
+  const eat = new Date(date.getTime() + 3 * 3600_000);
   const pad = (n: number) => String(n).padStart(2, '0');
   return (
-    String(date.getFullYear()) +
-    pad(date.getMonth() + 1) +
-    pad(date.getDate()) +
-    pad(date.getHours()) +
-    pad(date.getMinutes()) +
-    pad(date.getSeconds())
+    String(eat.getUTCFullYear()) +
+    pad(eat.getUTCMonth() + 1) +
+    pad(eat.getUTCDate()) +
+    pad(eat.getUTCHours()) +
+    pad(eat.getUTCMinutes()) +
+    pad(eat.getUTCSeconds())
   );
 }
 
@@ -299,6 +302,7 @@ export async function initiateTenantStkPush(params: {
   uid: string;
   env: DarajaEnv;
   shortcode: string;
+  storeShortcode?: string;
   shortcodeType: DarajaShortcodeType;
   consumerKey: string;
   consumerSecret: string;
@@ -320,52 +324,87 @@ export async function initiateTenantStkPush(params: {
     consumerKey: params.consumerKey,
     consumerSecret: params.consumerSecret,
   });
-  const timestamp = darajaTimestampNow();
-  const password = buildDarajaPassword(params.shortcode, params.passkey, timestamp);
-  const txType =
-    params.shortcodeType === 'till' ? 'CustomerBuyGoodsOnline' : 'CustomerPayBillOnline';
+  const cleanShortcode = params.shortcode.trim();
+  const cleanStoreShortcode = String(params.storeShortcode || '').trim();
+  const isSandbox174379 = params.env === 'sandbox' && cleanShortcode === '174379';
+  const primaryTxType: 'CustomerBuyGoodsOnline' | 'CustomerPayBillOnline' =
+    isSandbox174379
+      ? 'CustomerPayBillOnline'
+      : params.shortcodeType === 'till'
+        ? 'CustomerBuyGoodsOnline'
+        : 'CustomerPayBillOnline';
   const amountInt = Math.max(1, Math.round(params.amount));
-  const payload = {
-    BusinessShortCode: params.shortcode,
-    Password: password,
-    Timestamp: timestamp,
-    TransactionType: txType,
-    Amount: amountInt,
-    PartyA: params.phone,
-    PartyB: params.shortcode,
-    PhoneNumber: params.phone,
-    CallBackURL: params.callbackUrl,
-    AccountReference: params.accountReference.slice(0, 12) || 'MazePOS',
-    TransactionDesc: params.transactionDesc.slice(0, 20) || 'POS Checkout',
+
+  const sendStk = async (txType: 'CustomerBuyGoodsOnline' | 'CustomerPayBillOnline') => {
+    const businessShortCode =
+      txType === 'CustomerBuyGoodsOnline' && cleanStoreShortcode
+        ? cleanStoreShortcode
+        : cleanShortcode;
+    const timestamp = darajaTimestampNow();
+    const password = buildDarajaPassword(businessShortCode, params.passkey, timestamp);
+    const payload = {
+      BusinessShortCode: businessShortCode,
+      Password: password,
+      Timestamp: timestamp,
+      TransactionType: txType,
+      Amount: amountInt,
+      PartyA: params.phone,
+      PartyB: cleanShortcode,
+      PhoneNumber: params.phone,
+      CallBackURL: params.callbackUrl,
+      AccountReference: params.accountReference.slice(0, 12) || 'MazePOS',
+      TransactionDesc: params.transactionDesc.slice(0, 20) || 'POS Checkout',
+    };
+
+    const resp = await fetch(`${darajaBaseUrl(params.env)}/mpesa/stkpush/v1/processrequest`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    });
+    const data = (await resp.json().catch(() => ({}))) as {
+      CheckoutRequestID?: string;
+      MerchantRequestID?: string;
+      ResponseCode?: string;
+      CustomerMessage?: string;
+      errorMessage?: string;
+    };
+    return { resp, data, businessShortCode, txType };
   };
 
-  const resp = await fetch(`${darajaBaseUrl(params.env)}/mpesa/stkpush/v1/processrequest`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(payload),
-  });
-  const data = (await resp.json().catch(() => ({}))) as {
-    CheckoutRequestID?: string;
-    MerchantRequestID?: string;
-    ResponseCode?: string;
-    CustomerMessage?: string;
-    errorMessage?: string;
-  };
-  if (!resp.ok || !data.CheckoutRequestID) {
+  let attempt = await sendStk(primaryTxType);
+  if (
+    (!attempt.resp.ok || !attempt.data.CheckoutRequestID) &&
+    params.env === 'sandbox' &&
+    primaryTxType === 'CustomerBuyGoodsOnline' &&
+    /invalid\s*transaction\s*type/i.test(attempt.data.errorMessage || '')
+  ) {
+    attempt = await sendStk('CustomerPayBillOnline');
+  }
+
+  if (!attempt.resp.ok || !attempt.data.CheckoutRequestID) {
+    const rawMsg = attempt.data.errorMessage || attempt.data.CustomerMessage || '';
+    if (/invalid\s*transaction\s*type/i.test(rawMsg)) {
+      if (params.shortcodeType === 'pochi') {
+        throw new Error(
+          'Safaricom Daraja STK Push requires a Paybill or Buy Goods Store/Till shortcode. Use Scan-to-Pay QR for Pochi numbers.'
+        );
+      }
+      throw new Error(
+        `Safaricom rejected ${attempt.txType} for shortcode ${attempt.businessShortCode}. Check M-Pesa Daraja Setup: switch Channel Type between Paybill and Buy Goods (Till), or enter your Store / Head Office number if using a Buy Goods Till.`
+      );
+    }
     throw new Error(
-      data.errorMessage ||
-        data.CustomerMessage ||
-        `Safaricom STK Push rejected (${resp.status})`
+      rawMsg || `Safaricom STK Push rejected (${attempt.resp.status})`
     );
   }
   return {
-    checkoutRequestId: data.CheckoutRequestID,
-    merchantRequestId: data.MerchantRequestID,
-    customerMessage: data.CustomerMessage,
-    responseCode: data.ResponseCode,
+    checkoutRequestId: attempt.data.CheckoutRequestID,
+    merchantRequestId: attempt.data.MerchantRequestID,
+    customerMessage: attempt.data.CustomerMessage,
+    responseCode: attempt.data.ResponseCode,
   };
 }
 
@@ -373,6 +412,7 @@ export async function queryTenantStkStatus(params: {
   uid: string;
   env: DarajaEnv;
   shortcode: string;
+  storeShortcode?: string;
   consumerKey: string;
   consumerSecret: string;
   passkey: string;
@@ -388,8 +428,12 @@ export async function queryTenantStkStatus(params: {
     consumerKey: params.consumerKey,
     consumerSecret: params.consumerSecret,
   });
+  const businessShortCode =
+    params.env === 'sandbox' && params.shortcode.trim() === '174379'
+      ? '174379'
+      : String(params.storeShortcode || '').trim() || params.shortcode.trim();
   const timestamp = darajaTimestampNow();
-  const password = buildDarajaPassword(params.shortcode, params.passkey, timestamp);
+  const password = buildDarajaPassword(businessShortCode, params.passkey, timestamp);
 
   const resp = await fetch(`${darajaBaseUrl(params.env)}/mpesa/stkpushquery/v1/query`, {
     method: 'POST',
@@ -398,7 +442,7 @@ export async function queryTenantStkStatus(params: {
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
-      BusinessShortCode: params.shortcode,
+      BusinessShortCode: businessShortCode,
       Password: password,
       Timestamp: timestamp,
       CheckoutRequestID: params.checkoutRequestId,

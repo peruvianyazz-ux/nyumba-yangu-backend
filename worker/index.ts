@@ -5457,6 +5457,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const darajaEnv = sanitizeDarajaEnv(body.env);
         const shortcodeType = sanitizeShortcodeType(body.shortcode_type);
         const shortcode = String(body.shortcode || '').trim().slice(0, 24);
+        const storeShortcode = String(body.store_shortcode || '').trim().slice(0, 24);
         const acctPrefix = String(body.account_reference_prefix || '').trim().slice(0, 24);
         const clearCreds = body.clear_credentials === true;
         const rawQrImg =
@@ -5507,6 +5508,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             env: darajaEnv,
             shortcode_type: shortcodeType,
             shortcode,
+            store_shortcode: storeShortcode,
             account_reference_prefix: acctPrefix,
             webhook_token: webhookToken,
             static_qr_image_url: staticQrImg,
@@ -5616,6 +5618,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             uid: user.uid,
             env: cfg.env,
             shortcode: cfg.shortcode,
+            storeShortcode: cfg.store_shortcode,
             shortcodeType: cfg.shortcode_type,
             consumerKey: secrets.consumer_key,
             consumerSecret: secrets.consumer_secret,
@@ -5689,6 +5692,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               uid: user.uid,
               env: state.daraja_config.env,
               shortcode: state.daraja_config.shortcode,
+              storeShortcode: state.daraja_config.store_shortcode,
               consumerKey: secrets.consumer_key,
               consumerSecret: secrets.consumer_secret,
               passkey: secrets.passkey,
