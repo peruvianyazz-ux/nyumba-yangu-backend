@@ -6,6 +6,7 @@ import {
   ConflictError,
   HouseholdStore,
   USERS_KEY,
+  USER_RECORD_PREFIX,
   encodePayload,
   fingerprint,
   type KvClient,
@@ -1490,6 +1491,119 @@ test('adminLaunchTestAccounts updates untouched dev19/dev20 to ISPs/Energy while
   assert.equal(refreshedDev18.vendor_profile?.business_type, 'Food');
   assert.equal(refreshedDev19.vendor_profile?.business_type, 'ISPs');
   assert.equal(refreshedDev20.vendor_profile?.business_type, 'Energy');
+});
+
+test('Safety buffer, promo offers, live catalog verification, DeKUT Nyeri launchpad, and demand analytics work end-to-end', async () => {
+  const dekutHits = searchKenyaTowns('DeKUT');
+  assert.ok(dekutHits.some((h) => h.county === 'Nyeri' && h.town.includes('DeKUT')));
+
+  const kv = new MemoryKvClient();
+  const store = new HouseholdStore(kv);
+  const merchant = makeTestUser({
+    uid: 'vendor_dekut_01',
+    username: 'dekut_mart',
+    role: 'vendor',
+    vendor_profile: {
+      shop_name: 'DeKUT Campus Minimart',
+      county: 'Nyeri',
+      town: 'DeKUT / Bomas',
+      exact_location: 'Opposite DeKUT Main Gate',
+      contact_info: '+254712345001',
+      business_type: 'Groceries',
+      stock_safety_buffer: 3,
+      price_visibility: 'geo_radius',
+      price_radius_km: 10,
+      erp_connector_type: 'odoo',
+      batch_sync_interval_min: 15,
+    },
+  });
+
+  await kv.saveIfUnchanged(
+    USERS_KEY,
+    fingerprint(null),
+    encodePayload({ users: [merchant] }, false)
+  );
+
+  // Saving SKU automatically records verified catalog pricing & applies safety buffer on public feed
+  await store.bulkSaveVendorSkus(
+    merchant,
+    [
+      {
+        sku_code: 'DKT-01',
+        barcode: '6161100999888',
+        name: 'Exe All Purpose Flour 2kg',
+        brand: 'Exe',
+        category: 'Groceries',
+        unit: 'pkt',
+        cost_price: 170,
+        sell_price: 215,
+        promo_price: 195,
+        promo_label: 'Student Week Deal',
+        units_remaining: 18,
+        reorder_level: 5,
+        published: true,
+      },
+    ],
+    []
+  );
+
+  const feed = await store.getVendorFeed(null);
+  assert.equal(feed.changed, true);
+  const listed = feed.listings.find((l) => l.vendor_uid === 'vendor_dekut_01');
+  assert.ok(listed);
+  assert.equal(listed.units_remaining, 15); // 18 raw - 3 safety buffer
+  assert.equal(listed.promo_price, 195);
+  assert.equal(listed.promo_label, 'Student Week Deal');
+  assert.equal(listed.price_visibility, 'geo_radius');
+
+  // Verify barcode product updates directory live on Page 1
+  const verRes = await store.verifyCatalogProduct(merchant, {
+    product: 'DeKUT Special Chai Masala 100g',
+    barcode: '6169990001112',
+    price: 120,
+    store: 'DeKUT Campus Minimart',
+    county: 'Nyeri',
+    department: 'Groceries',
+    unit: 'pkt',
+  });
+  assert.equal(verRes.ok, true);
+
+  const searchRes = await store.searchCatalogWithVerified({
+    q: 'DeKUT Special Chai Masala',
+    page: 1,
+    limit: 20,
+  });
+  const hit = searchRes.items.find((i) => i.barcode === '6169990001112');
+  assert.ok(hit);
+  assert.equal(hit.verified, true);
+  assert.equal(hit.verified_price, 120);
+  assert.equal(hit.verified_source, 'barcode');
+
+  // Demand signal tracking increments merchant analytics & trial views
+  await store.recordMarketSignal(null, {
+    kind: 'search',
+    query: 'Exe Flour',
+    county: 'Nyeri',
+  });
+  await store.recordMarketSignal(null, {
+    kind: 'trip_add',
+    vendor_uid: 'vendor_dekut_01',
+    product: 'Exe All Purpose Flour 2kg',
+    county: 'Nyeri',
+  });
+
+  const shardedRaw = await kv.get(USER_RECORD_PREFIX + 'vendor_dekut_01');
+  const refreshedMerchant = shardedRaw
+    ? (JSON.parse(shardedRaw) as StoredUserRecord)
+    : merchant;
+
+  const bizState = await store.getBusinessState(refreshedMerchant);
+  assert.ok(bizState.demand_analytics);
+  assert.equal(bizState.demand_analytics.trip_adds, 1);
+  assert.ok(bizState.demand_analytics.local_searches.some((s) => s.query === 'Exe Flour'));
+  assert.equal(bizState.profile?.trial_plan?.current_views, 1);
+  assert.ok(bizState.profile?.trial_plan?.last_stock_update_at);
+  assert.ok(bizState.profile?.trial_plan?.last_promo_posted_at);
 });
 
 

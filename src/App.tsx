@@ -755,6 +755,7 @@ export default function App() {
     async (payload: {
       product: string;
       brand?: string;
+      barcode?: string;
       qty: number;
       unit: string;
       store: string;
@@ -762,6 +763,8 @@ export default function App() {
       anonymous: boolean;
       date?: string;
       entry_type?: 'purchase' | 'subscription';
+      county?: string;
+      department?: string;
       image_url?: string;
     }) => {
       const s = sessionRef.current;

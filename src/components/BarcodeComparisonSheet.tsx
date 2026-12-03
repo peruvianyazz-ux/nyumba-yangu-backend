@@ -1,15 +1,19 @@
 import React, { useMemo, useState } from 'react';
 import {
   CheckCircle2,
+  Lock,
   MapPin,
   MessageCircle,
   Plus,
   ScanBarcode,
+  ShieldCheck,
   ShoppingBag,
+  Tag,
   Users,
   X,
 } from 'lucide-react';
-import { formatKes } from '../shared/summaryCore.ts';
+import { canShopperSeeFullPrice, formatKes } from '../shared/summaryCore.ts';
+import type { ConsumerLocationPreference } from '../shared/kenyaLocations.ts';
 import { compareCatalogAndVendorPrices } from '../shared/canonicalProduct.ts';
 import type {
   ExtraCatalogItem,
@@ -33,6 +37,7 @@ interface BarcodeComparisonSheetProps {
   extraCatalog?: ExtraCatalogItem[];
   householdProducts?: Product[];
   trips: ShoppingTrip[];
+  consumerLocation?: ConsumerLocationPreference | null;
   onClose: () => void;
   onAddToTrip?: (
     tripId: string,
@@ -50,6 +55,14 @@ interface BarcodeComparisonSheetProps {
   ) => void;
   onMessageUser?: (targetUid: string, targetUsername: string, topic?: string) => void;
   onScanAnother?: () => void;
+  onVerifyPrice?: (prefill: {
+    product: string;
+    brand?: string;
+    barcode?: string;
+    unit: string;
+    price?: number;
+    store?: string;
+  }) => void;
 }
 
 export const BarcodeComparisonSheet: React.FC<BarcodeComparisonSheetProps> = ({
@@ -63,10 +76,12 @@ export const BarcodeComparisonSheet: React.FC<BarcodeComparisonSheetProps> = ({
   extraCatalog = [],
   householdProducts = [],
   trips,
+  consumerLocation = null,
   onClose,
   onAddToTrip,
   onMessageUser,
   onScanAnother,
+  onVerifyPrice,
 }) => {
   const activeTrips = useMemo(() => trips.filter((t) => !t.done), [trips]);
   const [selectedTripId, setSelectedTripId] = useState<string>(activeTrips[0]?.id || trips[0]?.id || '');
@@ -184,7 +199,32 @@ export const BarcodeComparisonSheet: React.FC<BarcodeComparisonSheetProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+            {onVerifyPrice && (
+              <button
+                type="button"
+                onClick={() => {
+                  const suggestedPrice =
+                    canonicalHeader.lowestVendorPrice ||
+                    catalogMatches[0]?.verified_price ||
+                    catalogMatches[0]?.ref_price ||
+                    crowdOffers[0]?.entry.price ||
+                    undefined;
+                  onVerifyPrice({
+                    product: canonicalHeader.title,
+                    brand: canonicalHeader.brand || undefined,
+                    barcode: canonicalHeader.barcode || barcode || undefined,
+                    unit: canonicalHeader.unit || 'unit(s)',
+                    price: suggestedPrice || undefined,
+                    store: storeOffers[0]?.listing.shop_name || crowdOffers[0]?.entry.store || undefined,
+                  });
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-emerald-300 bg-emerald-50 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+              >
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                Verify Price
+              </button>
+            )}
             {onScanAnother && (
               <button
                 type="button"
@@ -290,6 +330,10 @@ export const BarcodeComparisonSheet: React.FC<BarcodeComparisonSheetProps> = ({
                         ? 'bg-amber-50 text-amber-900 border-amber-200'
                         : 'bg-red-50 text-red-800 border-red-200';
 
+                  const priceVis = canShopperSeeFullPrice(listing, consumerLocation);
+                  const effectiveOfferPrice =
+                    listing.promo_price && listing.promo_price > 0 ? listing.promo_price : listing.price;
+
                   return (
                     <div
                       key={listing.id}
@@ -333,9 +377,15 @@ export const BarcodeComparisonSheet: React.FC<BarcodeComparisonSheetProps> = ({
                                 {listing.item_mode}
                               </span>
                             )}
-                            {idx === 0 && offer.inStock && (
+                            {idx === 0 && offer.inStock && priceVis.visible && (
                               <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-bold">
                                 BEST PRICE
+                              </span>
+                            )}
+                            {(listing.promo_price || listing.promo_label) && (
+                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-500 text-white text-[10px] font-bold">
+                                <Tag className="w-2.5 h-2.5" />
+                                {listing.promo_label || 'OFFER'}
                               </span>
                             )}
                             {offer.matchType === 'exact_barcode' && (
@@ -374,12 +424,31 @@ export const BarcodeComparisonSheet: React.FC<BarcodeComparisonSheetProps> = ({
 
                       <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
                         <div className="text-left sm:text-right">
-                          <p className="text-sm font-extrabold text-slate-900 tabular-nums">
-                            {formatKes(listing.price)}{' '}
-                            <span className="text-[11px] font-normal text-slate-500">
-                              / {listing.unit}
-                            </span>
-                          </p>
+                          {priceVis.visible ? (
+                            <p className="text-sm font-extrabold text-slate-900 tabular-nums">
+                              {formatKes(effectiveOfferPrice)}{' '}
+                              <span className="text-[11px] font-normal text-slate-500">
+                                / {listing.unit}
+                              </span>
+                              {listing.promo_price && listing.promo_price > 0 && listing.price > listing.promo_price && (
+                                <span className="block text-[10px] text-slate-400 line-through">
+                                  {formatKes(listing.price)}
+                                </span>
+                              )}
+                            </p>
+                          ) : listing.promo_price && listing.promo_price > 0 ? (
+                            <p className="text-sm font-extrabold text-amber-700 tabular-nums">
+                              Offer {formatKes(listing.promo_price)}
+                              <span className="block text-[10px] font-normal text-slate-500">
+                                Shelf price local/hidden
+                              </span>
+                            </p>
+                          ) : (
+                            <p className="inline-flex items-center gap-1 text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-0.5">
+                              <Lock className="w-3 h-3" />
+                              In-store price
+                            </p>
+                          )}
                           <span
                             className={`inline-block mt-0.5 px-2 py-0.5 rounded-md border text-[11px] font-semibold ${toneClasses}`}
                           >
@@ -388,10 +457,10 @@ export const BarcodeComparisonSheet: React.FC<BarcodeComparisonSheetProps> = ({
                         </div>
 
                         <div className="flex items-center gap-1.5">
-                          {onAddToTrip && (
+                          {onAddToTrip && (priceVis.visible || (listing.promo_price && listing.promo_price > 0)) && (
                             <button
                               type="button"
-                              onClick={() => triggerAddToTrip(listing.price, listing)}
+                              onClick={() => triggerAddToTrip(effectiveOfferPrice, listing)}
                               title={`Add from ${listing.shop_name} to Shopping Trip`}
                               className="p-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-blue-50 text-[#1F5FCF]"
                             >
@@ -406,7 +475,9 @@ export const BarcodeComparisonSheet: React.FC<BarcodeComparisonSheetProps> = ({
                                 onMessageUser(
                                   listing.vendor_uid,
                                   listing.vendor_username,
-                                  `Stock inquiry: ${canonicalHeader.title} (${formatKes(listing.price)})`
+                                  `Stock inquiry: ${canonicalHeader.title} (${
+                                    priceVis.visible ? formatKes(effectiveOfferPrice) : 'Price & Stock check'
+                                  })`
                                 );
                               }}
                               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-semibold"

@@ -6,7 +6,11 @@ import {
   ChevronLeft,
   ChevronRight,
   CheckSquare,
+  CreditCard,
+  ExternalLink,
   Flag,
+  Flame,
+  Lock,
   MapPin,
   Megaphone,
   MessageCircle,
@@ -19,22 +23,26 @@ import {
   Search,
   Share2,
   ShieldAlert,
+  ShieldCheck,
+  Sparkles,
   Store,
   Tag,
   Trash2,
   X,
 } from 'lucide-react';
 import {
+  canShopperSeeFullPrice,
   formatDisplayDate,
   formatKes,
   formatMoney,
   formatQty,
   getStockAvailabilityBadge,
   isAdLive,
+  mergeVerifiedCatalogItem,
   todayIsoDate,
 } from '../shared/summaryCore.ts';
 import { UNITS } from '../shared/syncCore.ts';
-import { api } from '../lib/api.ts';
+import { api, clearCatalogCache } from '../lib/api.ts';
 import {
   getCatalogUniverseStats,
   searchKenyaCatalog500k,
@@ -79,8 +87,14 @@ import { SponsoredAdBanner } from './SponsoredAdBanner.tsx';
 import { StoreAvatar } from './StoreIconPicker.tsx';
 import { CONSUMER_GALLERY_BANNERS } from '../lib/visualAssets.ts';
 
-type MarketSubTab = 'market' | 'share' | 'vendors';
+type MarketSubTab = 'market' | 'share' | 'vendors' | 'promotions';
 const CATALOG_PAGE_SIZE = 40;
+
+function safeExternalLink(raw?: string): string | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  return /^https?:\/\//i.test(trimmed) ? trimmed : null;
+}
 
 interface MarketPricesViewProps {
   prices: MarketPriceEntry[];
@@ -117,6 +131,7 @@ interface MarketPricesViewProps {
   onSharePrice: (payload: {
     product: string;
     brand?: string;
+    barcode?: string;
     qty: number;
     unit: string;
     store: string;
@@ -124,6 +139,8 @@ interface MarketPricesViewProps {
     anonymous: boolean;
     date?: string;
     entry_type?: 'purchase' | 'subscription';
+    county?: string;
+    department?: string;
     image_url?: string;
   }) => Promise<void>;
   onUpdatePrice?: (payload: {
@@ -214,6 +231,40 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
   const [selectedTripId, setSelectedTripId] = useState('');
   const [justAddedKey, setJustAddedKey] = useState<string | null>(null);
   const [scannerOpen, setScannerOpen] = useState(false);
+  const [scannerTarget, setScannerTarget] = useState<'radar' | 'share' | 'verify'>('radar');
+  const [catalogRefreshSeq, setCatalogRefreshSeq] = useState(0);
+  const [promoSearch, setPromoSearch] = useState('');
+  const [verifyModal, setVerifyModal] = useState<{
+    open: boolean;
+    product: string;
+    brand: string;
+    barcode: string;
+    unit: string;
+    store: string;
+    price: string;
+    department: string;
+    county: string;
+    image_url: string;
+    also_share_crowd: boolean;
+    saving: boolean;
+    error: string;
+    success: string;
+  }>({
+    open: false,
+    product: '',
+    brand: '',
+    barcode: '',
+    unit: 'unit(s)',
+    store: '',
+    price: '',
+    department: 'Shopping',
+    county: consumerLocation?.county || '',
+    image_url: '',
+    also_share_crowd: true,
+    saving: false,
+    error: '',
+    success: '',
+  });
   const [radarState, setRadarState] = useState<{
     open: boolean;
     barcode?: string;
@@ -321,11 +372,35 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
   ) => {
     if (!onAddToTrip) return;
     onAddToTrip(defaultTripId, item);
+    if (item.vendor_listing_id) {
+      const matchedListing = vendorListings.find((v) => v.id === item.vendor_listing_id);
+      void api.trackMarketSignal(token, {
+        kind: 'trip_add',
+        vendor_uid: matchedListing?.vendor_uid,
+        product: item.product,
+        county: item.destination_county || consumerLocation?.county,
+        town: item.destination_town || consumerLocation?.town,
+      });
+    }
     setJustAddedKey(key);
     window.setTimeout(() => {
       setJustAddedKey((cur) => (cur === key ? null : cur));
     }, 1800);
   };
+
+  useEffect(() => {
+    const activeQuery = (subTab === 'vendors' ? vendorSearch : subTab === 'promotions' ? promoSearch : search).trim();
+    if (activeQuery.length < 3) return;
+    const timer = window.setTimeout(() => {
+      void api.trackMarketSignal(token, {
+        kind: 'search',
+        query: activeQuery,
+        county: countyFilter !== 'All' ? countyFilter : consumerLocation?.county,
+        town: consumerLocation?.town,
+      });
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [search, vendorSearch, promoSearch, subTab, countyFilter, consumerLocation?.county, consumerLocation?.town, token]);
 
   useEffect(() => {
     if (crowdOnly || subTab !== 'market') return;
@@ -363,7 +438,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [search, department, effectiveCatalogCounty, page, crowdOnly, subTab]);
+  }, [search, department, effectiveCatalogCounty, page, crowdOnly, subTab, catalogRefreshSeq]);
 
   // Share tab state: selectable planner picked items + recent logged purchases + manual entry
   const pickedPlannerCandidates = useMemo(
@@ -416,6 +491,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
   const [shareForm, setShareForm] = useState({
     product: '',
     brand: '',
+    barcode: '',
     qty: '1',
     unit: 'unit(s)',
     store: '',
@@ -546,12 +622,21 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
     name: string;
     department: Exclude<MarketplaceDepartment, 'All'>;
     brand: string;
+    barcode?: string;
     unit: string;
     specs?: string;
     ref_price: number | null;
     store_hint: string;
+    county?: string;
     is_new?: boolean;
     image_url?: string;
+    verified?: boolean;
+    verified_price?: number;
+    verified_source?: 'business' | 'barcode' | 'crowd';
+    verified_count?: number;
+    verified_store?: string;
+    verified_county?: string;
+    verified_updated?: string;
   };
 
   const departmentCounts = useMemo(() => {
@@ -571,33 +656,82 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
     if (crowdOnly) return [];
     const list: DirectoryCatalogRow[] = [];
     const seen = new Set<string>();
+    const q = search.trim().toLowerCase();
 
-    // Show matching household products on page 1 when searching or browsing All
+    // 1. Live newly logged / scanned items on page 1 (from vendor shelves & verified barcode shares)
     if (page === 1) {
-      const q = search.trim().toLowerCase();
-      for (const p of products) {
-        const dept = mapRawDepartment(p.category, p.name);
+      for (const v of vendorListings) {
+        const dept = mapRawDepartment(v.business_type || v.category, v.product);
         if (department !== 'All' && dept !== department) continue;
-        if (q && !`${p.name} ${p.brand || ''} ${p.category}`.toLowerCase().includes(q)) continue;
-        const key = p.name.trim().toLowerCase();
-        if (!key || seen.has(key)) continue;
+        if (countyFilter !== 'All' && v.county !== countyFilter) continue;
+        if (q && !`${v.product} ${v.brand || ''} ${v.barcode || ''} ${v.shop_name} ${v.town}`.toLowerCase().includes(q)) {
+          continue;
+        }
+        const priceVis = canShopperSeeFullPrice(v, consumerLocation);
+        if (!priceVis.visible && !v.promo_price) continue;
+        const key = `${v.product.trim().toLowerCase()}|${(v.brand || '').toLowerCase()}|${v.unit}`;
+        if (!v.product.trim() || seen.has(key)) continue;
+        seen.add(key);
+        const livePrice = v.promo_price && v.promo_price > 0 ? v.promo_price : v.price;
+        list.push({
+          id: `vdir:${v.id}`,
+          name: v.product,
+          department: dept,
+          brand: v.brand || '',
+          ...(v.barcode ? { barcode: v.barcode } : {}),
+          unit: v.unit || 'unit(s)',
+          ...(v.specs ? { specs: v.specs } : {}),
+          ref_price: livePrice,
+          store_hint: `${v.shop_name} · ${v.town}`,
+          county: v.county,
+          is_new: true,
+          ...(v.image_url ? { image_url: v.image_url } : {}),
+          verified: true,
+          verified_price: livePrice,
+          verified_source: 'business',
+          verified_count: 1,
+          verified_store: v.shop_name,
+          verified_county: v.county,
+          verified_updated: v.updated ? v.updated.slice(0, 10) : todayIsoDate(),
+        });
+        if (list.length >= 6) break;
+      }
+
+      for (const mp of prices) {
+        if (!mp.barcode && !mp.verified) continue;
+        const dept = mapRawDepartment(productCatMap.get(mp.product.toLowerCase()), mp.product);
+        if (department !== 'All' && dept !== department) continue;
+        if (q && !`${mp.product} ${mp.brand || ''} ${mp.barcode || ''} ${mp.store}`.toLowerCase().includes(q)) {
+          continue;
+        }
+        const key = `${mp.product.trim().toLowerCase()}|${(mp.brand || '').toLowerCase()}|${mp.unit || 'unit(s)'}`;
+        if (!mp.product.trim() || seen.has(key)) continue;
         seen.add(key);
         list.push({
-          id: `base:${p.name}`,
-          name: p.name,
+          id: `mpdir:${mp.id}`,
+          name: mp.product,
           department: dept,
-          brand: p.brand || '',
-          unit: 'unit(s)',
-          ref_price: null,
-          store_hint: p.category || 'Kenyan Retail',
-          is_new: false,
-          ...(p.image_url ? { image_url: p.image_url } : {}),
+          brand: mp.brand || '',
+          ...(mp.barcode ? { barcode: mp.barcode } : {}),
+          unit: mp.unit || 'unit(s)',
+          ref_price: mp.price,
+          store_hint: mp.store,
+          is_new: true,
+          ...(mp.image_url ? { image_url: mp.image_url } : {}),
+          verified: true,
+          verified_price: mp.price,
+          verified_source: mp.barcode ? 'barcode' : 'crowd',
+          verified_count: 1,
+          verified_store: mp.store,
+          verified_updated: mp.date || todayIsoDate(),
         });
-        if (list.length >= 8) break;
+        if (list.length >= 10) break;
       }
     }
 
-    for (const item of catalogSearchRes.items) {
+    // 2. Catalog items enriched with live verified store/barcode/crowd updates
+    for (const rawItem of catalogSearchRes.items) {
+      const item = mergeVerifiedCatalogItem(rawItem, [], vendorListings, prices);
       const key = `${item.name.trim().toLowerCase()}|${(item.brand || '').toLowerCase()}|${item.unit}`;
       if (seen.has(key)) continue;
       seen.add(key);
@@ -606,16 +740,55 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
         name: item.name,
         department: mapRawDepartment(item.department, item.name),
         brand: item.brand || '',
+        ...(item.barcode ? { barcode: item.barcode } : {}),
         unit: item.unit || 'unit(s)',
         ...(item.specs ? { specs: item.specs } : {}),
-        ref_price: typeof item.ref_price === 'number' ? item.ref_price : null,
-        store_hint: item.store_hint || 'Kenyan Market',
+        ref_price:
+          typeof item.verified_price === 'number'
+            ? item.verified_price
+            : typeof item.ref_price === 'number'
+              ? item.ref_price
+              : null,
+        store_hint: item.verified_store || item.store_hint || 'Kenyan Market',
+        ...(item.verified_county || item.county ? { county: item.verified_county || item.county } : {}),
         is_new: true,
         ...(item.image_url ? { image_url: item.image_url } : {}),
+        ...(item.verified ? { verified: true } : {}),
+        ...(typeof item.verified_price === 'number' ? { verified_price: item.verified_price } : {}),
+        ...(item.verified_source ? { verified_source: item.verified_source } : {}),
+        ...(typeof item.verified_count === 'number' ? { verified_count: item.verified_count } : {}),
+        ...(item.verified_store ? { verified_store: item.verified_store } : {}),
+        ...(item.verified_county ? { verified_county: item.verified_county } : {}),
+        ...(item.verified_updated ? { verified_updated: item.verified_updated } : {}),
       });
     }
+
+    // 3. Household logged products fallback on page 1
+    if (page === 1) {
+      for (const p of products) {
+        const dept = mapRawDepartment(p.category, p.name);
+        if (department !== 'All' && dept !== department) continue;
+        if (q && !`${p.name} ${p.brand || ''} ${p.category}`.toLowerCase().includes(q)) continue;
+        const key = `${p.name.trim().toLowerCase()}|${(p.brand || '').toLowerCase()}|unit(s)`;
+        if (!p.name.trim() || seen.has(key)) continue;
+        seen.add(key);
+        list.push({
+          id: `base:${p.name}`,
+          name: p.name,
+          department: dept,
+          brand: p.brand || '',
+          unit: 'unit(s)',
+          ref_price: null,
+          store_hint: p.category || 'Household Log',
+          is_new: false,
+          ...(p.image_url ? { image_url: p.image_url } : {}),
+        });
+        if (list.length >= CATALOG_PAGE_SIZE + 8) break;
+      }
+    }
+
     return list;
-  }, [crowdOnly, page, search, products, department, catalogSearchRes.items]);
+  }, [crowdOnly, page, search, products, department, countyFilter, consumerLocation, catalogSearchRes.items, vendorListings, prices, productCatMap]);
 
   const totalCatalogMatches = catalogSearchRes.total || paginatedCatalogRows.length;
   const totalCatalogPages = Math.max(1, catalogSearchRes.total_pages || Math.ceil(totalCatalogMatches / CATALOG_PAGE_SIZE));
@@ -734,6 +907,75 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
 
   const activeAds = useMemo(() => ads.filter((a) => isAdLive(a)), [ads]);
 
+  const promoVendorOffers = useMemo(
+    () =>
+      vendorListings.filter(
+        (v) =>
+          (typeof v.promo_price === 'number' && v.promo_price > 0) ||
+          Boolean(v.promo_label && v.promo_label.trim())
+      ),
+    [vendorListings]
+  );
+
+  const filteredPromoAds = useMemo(() => {
+    const q = promoSearch.trim().toLowerCase();
+    const tq = townFilter.trim().toLowerCase();
+    return activeAds.filter((a) => {
+      if (countyFilter !== 'All' && a.county && a.county !== countyFilter) return false;
+      if (
+        tq &&
+        !(a.town || '').toLowerCase().includes(tq) &&
+        !(a.exact_location || '').toLowerCase().includes(tq)
+      ) {
+        return false;
+      }
+      if (
+        locScope === 'county_only' &&
+        consumerLocation?.county &&
+        countyFilter === 'All' &&
+        a.county &&
+        a.county.toLowerCase() !== consumerLocation.county.toLowerCase()
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      return `${a.title} ${a.description} ${a.shop_name || a.sponsor} ${a.offer_policy || ''} ${a.county || ''} ${a.town || ''}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [activeAds, promoSearch, countyFilter, townFilter, locScope, consumerLocation]);
+
+  const filteredPromoSkuOffers = useMemo(() => {
+    const q = promoSearch.trim().toLowerCase();
+    const tq = townFilter.trim().toLowerCase();
+    return promoVendorOffers.filter((v) => {
+      if (countyFilter !== 'All' && v.county !== countyFilter) return false;
+      if (
+        tq &&
+        !v.town.toLowerCase().includes(tq) &&
+        !(v.exact_location || '').toLowerCase().includes(tq)
+      ) {
+        return false;
+      }
+      if (
+        locScope === 'county_only' &&
+        consumerLocation?.county &&
+        countyFilter === 'All' &&
+        v.county.toLowerCase() !== consumerLocation.county.toLowerCase()
+      ) {
+        return false;
+      }
+      const dept = mapRawDepartment(v.business_type || v.category, v.product);
+      if (department !== 'All' && dept !== department) return false;
+      if (!q) return true;
+      return `${v.product} ${v.brand || ''} ${v.promo_label || ''} ${v.shop_name} ${v.town} ${v.county}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [promoVendorOffers, promoSearch, countyFilter, townFilter, locScope, consumerLocation, department]);
+
+  const totalPromoCount = activeAds.length + promoVendorOffers.length;
+
   const toggleCandidate = (key: string) => {
     setSelectedCandidateKeys((prev) => {
       const next = new Set(prev);
@@ -838,17 +1080,23 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
       await onSharePrice({
         product,
         brand,
+        ...(shareForm.barcode.trim() ? { barcode: shareForm.barcode.trim() } : {}),
         qty,
         unit: shareForm.unit,
         store,
         price,
         anonymous: shareForm.anonymous,
         date: shareForm.date || todayIsoDate(),
+        ...(consumerLocation?.county ? { county: consumerLocation.county } : {}),
+        department: productCatMap.get(product.toLowerCase()) || undefined,
         ...(thumb ? { image_url: thumb } : {}),
       });
+      clearCatalogCache();
+      setCatalogRefreshSeq((n) => n + 1);
       setShareForm({
         product: '',
         brand: '',
+        barcode: '',
         qty: '1',
         unit: 'unit(s)',
         store: '',
@@ -858,13 +1106,92 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
         image_url: '',
         error: '',
         saving: false,
-        success: 'Price shared to Community Marketplace!',
+        success: 'Price shared & Kenyan Market Directory updated!',
       });
     } catch (err) {
       setShareForm((s) => ({
         ...s,
         saving: false,
         error: err instanceof Error ? err.message : 'Could not share price',
+      }));
+    }
+  };
+
+  const openVerifyModalWith = (prefill: {
+    product?: string;
+    brand?: string;
+    barcode?: string;
+    unit?: string;
+    store?: string;
+    price?: number | null;
+    department?: string;
+    county?: string;
+    image_url?: string;
+  }) => {
+    setVerifyModal({
+      open: true,
+      product: prefill.product || '',
+      brand: prefill.brand || '',
+      barcode: prefill.barcode || '',
+      unit: prefill.unit || 'unit(s)',
+      store: prefill.store || '',
+      price: typeof prefill.price === 'number' && prefill.price > 0 ? String(prefill.price) : '',
+      department: prefill.department || 'Shopping',
+      county: prefill.county || consumerLocation?.county || '',
+      image_url: prefill.image_url || '',
+      also_share_crowd: true,
+      saving: false,
+      error: '',
+      success: '',
+    });
+  };
+
+  const handleVerifyDirectorySubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const product = verifyModal.product.trim();
+    const store = verifyModal.store.trim();
+    const price = Number(verifyModal.price);
+    if (!product) {
+      setVerifyModal((m) => ({ ...m, error: 'Product name is required.' }));
+      return;
+    }
+    if (!store) {
+      setVerifyModal((m) => ({ ...m, error: 'Store or branch name is required.' }));
+      return;
+    }
+    if (!Number.isFinite(price) || price <= 0) {
+      setVerifyModal((m) => ({ ...m, error: 'Enter a valid verified price in KES.' }));
+      return;
+    }
+    setVerifyModal((m) => ({ ...m, saving: true, error: '', success: '' }));
+    try {
+      await api.verifyCatalogProduct(token || null, {
+        product,
+        brand: verifyModal.brand.trim() || undefined,
+        barcode: verifyModal.barcode.trim() || undefined,
+        unit: verifyModal.unit || 'unit(s)',
+        store,
+        price,
+        department: verifyModal.department || 'Shopping',
+        county: verifyModal.county.trim() || undefined,
+        also_share_crowd: verifyModal.also_share_crowd,
+        image_url: verifyModal.image_url || undefined,
+      });
+      clearCatalogCache();
+      setCatalogRefreshSeq((n) => n + 1);
+      setVerifyModal((m) => ({
+        ...m,
+        saving: false,
+        success: 'Verified! Kenyan Market Directory updated immediately.',
+      }));
+      window.setTimeout(() => {
+        setVerifyModal((m) => ({ ...m, open: false, success: '' }));
+      }, 1000);
+    } catch (err) {
+      setVerifyModal((m) => ({
+        ...m,
+        saving: false,
+        error: err instanceof Error ? err.message : 'Could not verify price right now.',
       }));
     }
   };
@@ -1080,6 +1407,14 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                 </button>
                 <button
                   type="button"
+                  onClick={() => setSubTab('promotions')}
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold shadow-md min-h-[42px] transition-colors"
+                >
+                  <Flame className="w-3.5 h-3.5" />
+                  Promotions &amp; Offers{totalPromoCount > 0 ? ` (${totalPromoCount})` : ''}
+                </button>
+                <button
+                  type="button"
                   onClick={() => setSubTab('share')}
                   className="px-4 py-2.5 rounded-full bg-white/95 hover:bg-white text-slate-900 text-xs font-bold shadow-sm min-h-[42px] transition-colors"
                 >
@@ -1132,6 +1467,10 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
               {(
                 [
                   { id: 'vendors' as const, label: 'Vendor Prices' },
+                  {
+                    id: 'promotions' as const,
+                    label: totalPromoCount > 0 ? `Promotions & Offers (${totalPromoCount})` : 'Promotions & Offers',
+                  },
                   { id: 'market' as const, label: 'Market Prices' },
                   { id: 'share' as const, label: 'Share Prices' },
                 ] as const
@@ -1146,7 +1485,9 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                       active
                         ? btn.id === 'vendors'
                           ? { background: 'linear-gradient(135deg, #16a34a 0%, #10b981 100%)' }
-                          : { background: 'linear-gradient(135deg, #0284c7 0%, #2563eb 100%)' }
+                          : btn.id === 'promotions'
+                            ? { background: 'linear-gradient(135deg, #d97706 0%, #f59e0b 100%)' }
+                            : { background: 'linear-gradient(135deg, #0284c7 0%, #2563eb 100%)' }
                         : undefined
                     }
                     className={`px-[18px] py-2 rounded-full border text-xs font-semibold min-h-[38px] whitespace-nowrap shrink-0 transition-all duration-150 ${
@@ -1176,8 +1517,8 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
             </div>
           </div>
 
-          {/* Compact Category Selector Button + Horizontally Scrollable Glass Pill Filters (Market & Vendors) */}
-          {(subTab === 'market' || subTab === 'vendors') && (
+          {/* Compact Category Selector Button + Horizontally Scrollable Glass Pill Filters (Market, Vendors & Promotions) */}
+          {(subTab === 'market' || subTab === 'vendors' || subTab === 'promotions') && (
             <div className="mt-4 space-y-3">
               {/* Consumer Location Access & One-Click Trip Target Strip */}
               <div className="rounded-2xl border border-sky-200/80 bg-white/80 backdrop-blur-md p-3 flex flex-col gap-2.5 shadow-xs">
@@ -2130,16 +2471,31 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
               {!crowdOnly && (
                 <div className="mt-6 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600">
-                      Kenyan Market Directory ({totalCatalogMatches.toLocaleString()} matches ·{' '}
-                      {(catalogSearchRes.catalog_universe_total || universeStats.total).toLocaleString()} total)
-                      {extraCatalogLoading || catalogFetching ? ' · Updating...' : ''}
-                    </h3>
-                    {totalCatalogPages > 1 && (
-                      <span className="text-xs font-semibold text-slate-600 tabular-nums">
-                        Page {safePage} of {totalCatalogPages.toLocaleString()}
-                      </span>
-                    )}
+                    <div>
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                        Kenyan Market Directory ({totalCatalogMatches.toLocaleString()} matches ·{' '}
+                        {(catalogSearchRes.catalog_universe_total || universeStats.total).toLocaleString()} total)
+                        {extraCatalogLoading || catalogFetching ? ' · Updating...' : ''}
+                      </h3>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        Catalog estimates update live as businesses log products or barcodes are scanned &amp; verified.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => openVerifyModalWith({})}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-emerald-300 bg-emerald-50 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
+                      >
+                        <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                        Log / Verify Product
+                      </button>
+                      {totalCatalogPages > 1 && (
+                        <span className="text-xs font-semibold text-slate-600 tabular-nums">
+                          Page {safePage} of {totalCatalogPages.toLocaleString()}
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   {paginatedCatalogRows.length === 0 ? (
@@ -2156,6 +2512,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                           product: item.name,
                           brand: item.brand,
                           unit: item.unit,
+                          barcode: item.barcode,
                           imageUrl: item.image_url,
                           vendorListings,
                           products,
@@ -2163,6 +2520,12 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                           purchases,
                           extraCatalog,
                         });
+                        const sourceLabel =
+                          item.verified_source === 'business'
+                            ? 'Business Verified'
+                            : item.verified_source === 'barcode'
+                              ? 'Barcode Verified'
+                              : 'Crowd Verified';
                         return (
                           <div
                             key={item.id}
@@ -2170,7 +2533,9 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                               background: 'rgba(255, 255, 255, 0.74)',
                               backdropFilter: 'blur(14px)',
                               WebkitBackdropFilter: 'blur(14px)',
-                              border: '1px solid rgba(255, 255, 255, 0.5)',
+                              border: item.verified
+                                ? '1px solid rgba(16, 185, 129, 0.45)'
+                                : '1px solid rgba(255, 255, 255, 0.5)',
                             }}
                             className="p-3 rounded-2xl flex flex-col justify-between gap-2.5 hover:bg-white/92 transition-all shadow-xs min-w-0"
                           >
@@ -2182,9 +2547,22 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                 size="md"
                               />
                               <div className="min-w-0 flex-1">
-                                <p className="text-sm font-semibold text-slate-900 truncate">
-                                  {item.name}
-                                </p>
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <p className="text-sm font-semibold text-slate-900 truncate">
+                                    {item.name}
+                                  </p>
+                                  {item.verified ? (
+                                    <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] font-bold text-emerald-800 shrink-0">
+                                      <ShieldCheck className="w-2.5 h-2.5 text-emerald-600" />
+                                      {sourceLabel}
+                                      {item.verified_count && item.verified_count > 1 ? ` ×${item.verified_count}` : ''}
+                                    </span>
+                                  ) : (
+                                    <span className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-amber-50 border border-amber-200/80 text-[10px] font-semibold text-amber-800 shrink-0">
+                                      Unverified Est.
+                                    </span>
+                                  )}
+                                </div>
                                 <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600">
                                   <span
                                     className={`px-2 py-0.5 rounded-full border text-[10px] font-semibold ${visual.badgeClass}`}
@@ -2197,7 +2575,14 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                     </span>
                                   )}
                                   <span className="text-slate-400">·</span>
-                                  <span className="truncate max-w-[140px]">{item.store_hint}</span>
+                                  <span className="truncate max-w-[140px]">
+                                    {item.verified_store || item.store_hint}
+                                  </span>
+                                  {item.verified_updated && (
+                                    <span className="text-[10px] text-slate-400">
+                                      ({item.verified_updated})
+                                    </span>
+                                  )}
                                 </div>
                                 {item.specs && (
                                   <p className="mt-0.5 text-[10px] text-slate-500 truncate">
@@ -2210,6 +2595,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                             <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-200/60">
                               {item.ref_price !== null ? (
                                 <span className="font-mono text-xs sm:text-sm font-bold text-slate-900 tabular-nums">
+                                  {item.verified ? '' : '~'}
                                   {formatMoney(item.ref_price)}
                                   <span className="text-[10px] font-normal text-slate-500">
                                     /{item.unit}
@@ -2217,7 +2603,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                 </span>
                               ) : (
                                 <span className="text-[11px] font-medium text-slate-500">
-                                  Reference SKU
+                                  Unlisted Ref.
                                 </span>
                               )}
                               <div className="flex items-center gap-1 flex-wrap">
@@ -2231,6 +2617,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                         unit: item.unit || 'unit(s)',
                                         est_price: item.ref_price ?? 0,
                                         qty: 1,
+                                        ...(item.verified_store ? { preferred_shop: item.verified_store } : {}),
                                         ...(itemThumb ? { image_url: itemThumb } : {}),
                                         ...(item.specs ? { specs_note: item.specs } : {}),
                                       })
@@ -2255,6 +2642,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                   onClick={() =>
                                     setRadarState({
                                       open: true,
+                                      barcode: item.barcode || undefined,
                                       queryName: item.name,
                                       brand: item.brand || undefined,
                                       unit: item.unit || undefined,
@@ -2266,24 +2654,23 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => {
-                                    setShareForm((s) => ({
-                                      ...s,
+                                  onClick={() =>
+                                    openVerifyModalWith({
                                       product: item.name,
-                                      brand: item.brand || '',
+                                      brand: item.brand || undefined,
+                                      barcode: item.barcode || undefined,
                                       unit: item.unit || 'unit(s)',
-                                      store: item.store_hint || '',
-                                      price: item.ref_price !== null ? String(item.ref_price) : '',
-                                      image_url: itemThumb || '',
-                                      error: '',
-                                      success: '',
-                                    }));
-                                    setSubTab('share');
-                                  }}
+                                      store: item.verified_store || item.store_hint || '',
+                                      price: item.ref_price,
+                                      department: item.department,
+                                      county: item.verified_county || item.county,
+                                      image_url: itemThumb,
+                                    })
+                                  }
                                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/90 border border-slate-200/80 text-[11px] font-semibold text-[#0284c7] hover:bg-blue-50 transition-colors"
                                 >
                                   <Tag className="w-3 h-3" />
-                                  Log
+                                  {item.verified ? 'Update' : 'Verify'}
                                 </button>
                               </div>
                             </div>
@@ -2569,6 +2956,32 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                 </div>
               </div>
 
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Barcode / EAN (Optional — verifies item in Kenyan Market Directory)
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={shareForm.barcode}
+                    onChange={(e) => setShareForm((s) => ({ ...s, barcode: e.target.value }))}
+                    placeholder="Scan or enter EAN/UPC barcode..."
+                    className="flex-1 min-h-[40px] rounded-xl border border-slate-300 px-3 text-sm font-mono"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setScannerTarget('share');
+                      setScannerOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 min-h-[40px] rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 shrink-0"
+                  >
+                    <ScanBarcode className="w-4 h-4 text-[#1F5FCF]" />
+                    Scan
+                  </button>
+                </div>
+              </div>
+
               <div className="grid grid-cols-3 gap-2.5">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Qty</label>
@@ -2706,6 +3119,9 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                 {filteredVendors.map((v) => {
                   const vertical = getBusinessVertical(v.business_type || v.category);
                   const customBadges = formatCustomFieldBadges(v.custom_fields, vertical.id, 6);
+                  const priceVis = canShopperSeeFullPrice(v, consumerLocation);
+                  const hasPromo = typeof v.promo_price === 'number' && v.promo_price > 0;
+                  const effectivePrice = hasPromo ? v.promo_price! : v.price;
                   const vendorThumb = resolveProductThumbnailUrl({
                     product: v.product,
                     brand: v.brand,
@@ -2749,11 +3165,44 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                 {v.item_mode}
                               </span>
                             )}
+                            {(hasPromo || v.promo_label) && (
+                              <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md bg-amber-500 text-white text-[10px] font-bold">
+                                <Flame className="w-2.5 h-2.5" />
+                                {v.promo_label || 'Offer'}
+                              </span>
+                            )}
                           </div>
-                          <span className="font-mono text-sm font-bold text-slate-900 tabular-nums shrink-0">
-                            {formatMoney(v.price)}
-                            <span className="text-[11px] font-normal text-slate-500">/{v.unit}</span>
-                          </span>
+                          {priceVis.visible ? (
+                            <div className="text-right shrink-0">
+                              <span className="font-mono text-sm font-bold text-slate-900 tabular-nums">
+                                {formatMoney(effectivePrice)}
+                                <span className="text-[11px] font-normal text-slate-500">/{v.unit}</span>
+                              </span>
+                              {hasPromo && v.price > v.promo_price! && (
+                                <span className="block font-mono text-[10px] text-slate-400 line-through">
+                                  {formatMoney(v.price)}
+                                </span>
+                              )}
+                            </div>
+                          ) : hasPromo ? (
+                            <div className="text-right shrink-0">
+                              <span className="font-mono text-sm font-bold text-amber-700 tabular-nums">
+                                {formatMoney(v.promo_price!)}
+                                <span className="text-[10px] font-normal text-slate-500">/{v.unit}</span>
+                              </span>
+                              <span className="block text-[10px] font-semibold text-amber-700">
+                                Promo price
+                              </span>
+                            </div>
+                          ) : (
+                            <span
+                              title={priceVis.reason}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-50 border border-amber-200 text-[11px] font-semibold text-amber-800 shrink-0"
+                            >
+                              <Lock className="w-3 h-3" />
+                              In-store price
+                            </span>
+                          )}
                         </div>
 
                         <div className="flex items-start gap-3">
@@ -2770,6 +3219,11 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                 <span className="font-normal text-slate-500"> · {v.brand}</span>
                               ) : null}
                             </h3>
+                            {!priceVis.visible && priceVis.reason && (
+                              <p className="mt-1 text-[10px] text-amber-700 font-medium">
+                                {priceVis.reason}
+                              </p>
+                            )}
                           </div>
                         </div>
 
@@ -2825,16 +3279,26 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                           );
                           const pillClass = stockBadge.badgeClass;
                           return (
-                            <span
-                              className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold tabular-nums ${pillClass}`}
-                            >
-                              {stockBadge.label}
-                            </span>
+                            <div className="flex flex-wrap items-center gap-1">
+                              <span
+                                className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold tabular-nums ${pillClass}`}
+                              >
+                                {stockBadge.label}
+                              </span>
+                              {v.has_safety_buffer && (
+                                <span
+                                  title="Retailer reserves a shelf safety buffer to avoid phantom stockouts"
+                                  className="text-[10px] font-medium text-slate-500"
+                                >
+                                  · Buffer-verified
+                                </span>
+                              )}
+                            </div>
                           );
                         })()}
 
                         <div className="flex items-center gap-1.5">
-                          {onAddToTrip && (
+                          {onAddToTrip && (priceVis.visible || hasPromo) && (
                             <button
                               type="button"
                               onClick={() =>
@@ -2842,7 +3306,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                   product: v.product,
                                   brand: v.brand || undefined,
                                   unit: v.unit || 'unit(s)',
-                                  est_price: v.price,
+                                  est_price: effectivePrice,
                                   qty: 1,
                                   preferred_shop: v.shop_name,
                                   vendor_listing_id: v.id,
@@ -2909,11 +3373,307 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
             )}
           </div>
         )}
+
+        {/* SUB-TAB 4: PROMOTIONS & OFFERS DIRECTORY */}
+        {subTab === 'promotions' && (
+          <div className="mt-4 space-y-5">
+            <div className="rounded-2xl border border-amber-200/80 bg-gradient-to-r from-amber-50/90 via-white/85 to-emerald-50/85 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-1">
+                <h3 className="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
+                  <Flame className="w-4 h-4 text-amber-600" />
+                  Business Promotions &amp; Live Store Offers
+                </h3>
+                <p className="text-xs text-slate-600">
+                  Direct promotions and SKU offers published by Kenyan shops for in-store pickup &amp; zero-commission pre-shopping plans.
+                </p>
+              </div>
+              <div className="relative w-full sm:w-64 shrink-0">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={promoSearch}
+                  onChange={(e) => setPromoSearch(e.target.value)}
+                  placeholder="Filter deals, shops, towns..."
+                  className="w-full min-h-[38px] rounded-full border border-amber-200 bg-white pl-9 pr-3 text-xs focus:border-amber-500 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            {filteredPromoAds.length === 0 && filteredPromoSkuOffers.length === 0 ? (
+              <div className="py-12 text-center rounded-2xl bg-white/75 border border-white/80 space-y-2">
+                <Megaphone className="w-8 h-8 text-amber-500 mx-auto" />
+                <p className="text-sm font-semibold text-slate-800">
+                  No promotions or special offers match this filter yet.
+                </p>
+                <p className="text-xs text-slate-500 max-w-md mx-auto">
+                  Verified businesses can publish Store Promotions in Maze® Business &rarr; Market &amp; Ads or attach Promo Prices directly on inventory SKUs.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-6">
+                {filteredPromoAds.length > 0 && (
+                  <div className="space-y-3">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-600 px-1">
+                      Published Business Campaigns ({filteredPromoAds.length})
+                    </h4>
+                    <div className="maze-bento-grid">
+                      {filteredPromoAds.map((ad) => {
+                        const extUrl = safeExternalLink(ad.link_url);
+                        return (
+                          <div
+                            key={ad.id}
+                            className="rounded-2xl border border-amber-200/80 bg-white/88 backdrop-blur-md p-4 flex flex-col justify-between gap-3 shadow-xs hover:shadow-md transition-all"
+                          >
+                            <div className="space-y-2.5">
+                              <div className="flex items-start justify-between gap-2">
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-bold uppercase">
+                                  <Sparkles className="w-3 h-3" />
+                                  Business Offer
+                                </span>
+                                {ad.updated && (
+                                  <span className="text-[10px] text-slate-400">
+                                    {ad.updated.slice(0, 10)}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="flex items-start gap-3">
+                                <ProductThumbnail
+                                  title={`${ad.title} ${ad.description}`}
+                                  imageUrl={ad.image_url}
+                                  size="lg"
+                                />
+                                <div className="min-w-0 flex-1">
+                                  <h5 className="text-sm font-bold text-slate-900 leading-snug break-words">
+                                    {ad.title}
+                                  </h5>
+                                  <p className="text-xs font-semibold text-[#2EAB48] mt-0.5 truncate">
+                                    {ad.shop_name || ad.sponsor}
+                                  </p>
+                                  {(ad.county || ad.town || ad.exact_location) && (
+                                    <p className="text-[11px] text-slate-500 flex items-start gap-1 mt-0.5">
+                                      <MapPin className="w-3 h-3 text-slate-400 shrink-0 mt-0.5" />
+                                      <span className="truncate">
+                                        {[ad.exact_location, ad.town, ad.county].filter(Boolean).join(' · ')}
+                                      </span>
+                                    </p>
+                                  )}
+                                </div>
+                              </div>
+                              <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-wrap">
+                                {ad.description}
+                              </p>
+                              {(ad.offer_policy || ad.payment_method) && (
+                                <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-2.5 space-y-1 text-[11px] text-slate-600">
+                                  {ad.offer_policy && (
+                                    <p className="flex items-start gap-1.5">
+                                      <ShieldCheck className="w-3.5 h-3.5 text-[#2EAB48] shrink-0 mt-0.5" />
+                                      <span>{ad.offer_policy}</span>
+                                    </p>
+                                  )}
+                                  {ad.payment_method && (
+                                    <p className="flex items-start gap-1.5">
+                                      <CreditCard className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
+                                      <span>{ad.payment_method}</span>
+                                    </p>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/70">
+                              {extUrl ? (
+                                <a
+                                  href={extUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                                >
+                                  <ExternalLink className="w-3 h-3" />
+                                  View Link
+                                </a>
+                              ) : (
+                                <span className="text-[11px] text-slate-400">
+                                  {ad.contact_info || 'Direct in-store offer'}
+                                </span>
+                              )}
+
+                              {ad.owner_uid && ad.owner_username && ad.owner_uid !== userUid && onMessageUser && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onMessageUser(
+                                      ad.owner_uid!,
+                                      ad.owner_username!,
+                                      `Promotion inquiry: ${ad.title}`,
+                                      {
+                                        shop_name: ad.shop_name || ad.sponsor,
+                                        role: 'vendor',
+                                      }
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-semibold shadow-xs"
+                                >
+                                  <MessageCircle className="w-3.5 h-3.5" />
+                                  Message Shop
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {filteredPromoSkuOffers.length > 0 && (
+                  <div className="space-y-3">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-600 px-1">
+                      Discounted Shelf Offers ({filteredPromoSkuOffers.length})
+                    </h4>
+                    <div className="maze-bento-grid">
+                      {filteredPromoSkuOffers.map((v) => {
+                        const vertical = getBusinessVertical(v.business_type || v.category);
+                        const dealPrice = v.promo_price && v.promo_price > 0 ? v.promo_price : v.price;
+                        const stockBadge = getStockAvailabilityBadge(
+                          v.units_remaining,
+                          v.initial_stock,
+                          v.stock_display_mode || 'exact'
+                        );
+                        const thumb = resolveProductThumbnailUrl({
+                          product: v.product,
+                          brand: v.brand,
+                          unit: v.unit,
+                          barcode: v.barcode,
+                          imageUrl: v.image_url,
+                          vendorListingId: v.id,
+                          vendorListings,
+                          products,
+                          marketPrices: prices,
+                          purchases,
+                          extraCatalog,
+                        });
+                        return (
+                          <div
+                            key={`promo:${v.id}`}
+                            className="rounded-2xl border border-emerald-200/80 bg-white/90 backdrop-blur-md p-4 flex flex-col justify-between gap-3 shadow-xs hover:shadow-md transition-all"
+                          >
+                            <div className="space-y-2">
+                              <div className="flex items-start justify-between gap-2">
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500 text-white text-[10px] font-bold">
+                                  <Flame className="w-3 h-3" />
+                                  {v.promo_label || 'Special Offer'}
+                                </span>
+                                <div className="text-right shrink-0">
+                                  <span className="font-mono text-sm font-extrabold text-[#248F3B] tabular-nums">
+                                    {formatMoney(dealPrice)}
+                                    <span className="text-[11px] font-normal text-slate-500">/{v.unit}</span>
+                                  </span>
+                                  {v.promo_price && v.promo_price > 0 && v.price > v.promo_price && (
+                                    <span className="block font-mono text-[10px] text-slate-400 line-through">
+                                      Was {formatMoney(v.price)}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className="flex items-start gap-3">
+                                <ProductThumbnail
+                                  title={v.product}
+                                  department={vertical.id}
+                                  imageUrl={thumb}
+                                  size="md"
+                                />
+                                <div className="min-w-0 flex-1">
+                                  <h5 className="text-sm font-bold text-slate-900 leading-snug break-words">
+                                    {v.product}
+                                  </h5>
+                                  <p className="text-xs font-semibold text-[#2EAB48] mt-0.5 truncate">
+                                    {v.shop_name}
+                                  </p>
+                                  <p className="text-[11px] text-slate-500 flex items-center gap-1 truncate">
+                                    <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
+                                    {v.exact_location}, {v.town}, {v.county}
+                                  </p>
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/70">
+                              <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${stockBadge.badgeClass}`}>
+                                {stockBadge.label}
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                {onAddToTrip && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      triggerQuickAddToTrip(`promo:${v.id}`, {
+                                        product: v.product,
+                                        brand: v.brand || undefined,
+                                        unit: v.unit || 'unit(s)',
+                                        est_price: dealPrice,
+                                        qty: 1,
+                                        preferred_shop: v.shop_name,
+                                        vendor_listing_id: v.id,
+                                        destination_county: v.county,
+                                        destination_town: v.town,
+                                        ...(thumb ? { image_url: thumb } : {}),
+                                        ...(v.specs ? { specs_note: v.specs } : {}),
+                                      })
+                                    }
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] shadow-xs"
+                                  >
+                                    {justAddedKey === `promo:${v.id}` ? (
+                                      <>
+                                        <Check className="w-3.5 h-3.5" />
+                                        Added
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Plus className="w-3.5 h-3.5" />
+                                        Trip
+                                      </>
+                                    )}
+                                  </button>
+                                )}
+                                {v.allow_message !== false && v.vendor_uid !== userUid && onMessageUser && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onMessageUser(
+                                        v.vendor_uid,
+                                        v.vendor_username,
+                                        `Offer inquiry (${v.shop_name}): ${v.product} at ${formatMoney(dealPrice)}`,
+                                        {
+                                          shop_name: v.shop_name,
+                                          icon: v.vendor_icon,
+                                          role: 'vendor',
+                                        }
+                                      )
+                                    }
+                                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#2EAB48] text-white text-xs font-semibold hover:bg-[#248F3B] shadow-xs"
+                                  >
+                                    <MessageCircle className="w-3.5 h-3.5" />
+                                    Message
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
         </div>
       </div>
 
       {/* Expandable Sponsored Promotions Grid (Market & Share Views) */}
-      {subTab !== 'vendors' && activeAds.length > 0 && (
+      {subTab !== 'vendors' && subTab !== 'promotions' && activeAds.length > 0 && (
         <SponsoredAdBanner
           ads={activeAds}
           heading="Sponsored Offers"
@@ -2938,9 +3698,22 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
       <BarcodeScannerModal
         open={scannerOpen}
         accent="blue"
-        onClose={() => setScannerOpen(false)}
+        onClose={() => {
+          setScannerOpen(false);
+          setScannerTarget('radar');
+        }}
         onDetected={(barcode) => {
           setScannerOpen(false);
+          if (scannerTarget === 'share') {
+            setShareForm((s) => ({ ...s, barcode }));
+            setScannerTarget('radar');
+            return;
+          }
+          if (scannerTarget === 'verify') {
+            setVerifyModal((m) => ({ ...m, barcode }));
+            setScannerTarget('radar');
+            return;
+          }
           setRadarState({ open: true, barcode });
         }}
       />
@@ -2956,11 +3729,17 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
         extraCatalog={extraCatalog}
         householdProducts={products}
         trips={trips}
+        consumerLocation={consumerLocation}
         onClose={() => setRadarState({ open: false })}
         onAddToTrip={onAddToTrip}
         onMessageUser={onMessageUser}
+        onVerifyPrice={(prefill) => {
+          setRadarState({ open: false });
+          openVerifyModalWith(prefill);
+        }}
         onScanAnother={() => {
           setRadarState({ open: false });
+          setScannerTarget('radar');
           setScannerOpen(true);
         }}
       />
@@ -3384,6 +4163,205 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                 className="px-4 py-2 rounded-xl bg-[#D97706] text-white text-xs font-semibold hover:bg-amber-700 disabled:opacity-60 min-h-[40px]"
               >
                 {reportModal.saving ? 'Reporting...' : 'Submit Report'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Verify / Update Kenyan Market Directory Modal */}
+      {verifyModal.open && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 backdrop-blur-sm p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Verify or Update Kenyan Market Directory Price"
+        >
+          <form
+            onSubmit={handleVerifyDirectorySubmit}
+            className="w-full max-w-lg bg-white rounded-2xl border border-slate-200 flex flex-col max-h-[90vh] shadow-2xl"
+          >
+            <div className="p-5 border-b border-slate-200 flex items-center justify-between shrink-0">
+              <div>
+                <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-[#2EAB48]" />
+                  Verify Kenyan Market Price
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Replaces unverified reference estimates with a real shop or barcode-scanned price.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setVerifyModal((m) => ({ ...m, open: false }))}
+                aria-label="Close verify price modal"
+                className="text-slate-400 hover:text-slate-700 p-1"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-3.5 text-xs">
+              {verifyModal.error && (
+                <p className="text-xs text-[#D92B2B] bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                  {verifyModal.error}
+                </p>
+              )}
+              {verifyModal.success && (
+                <p className="text-xs text-[#248F3B] bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
+                  {verifyModal.success}
+                </p>
+              )}
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Product Name *</label>
+                <input
+                  type="text"
+                  value={verifyModal.product}
+                  onChange={(e) => setVerifyModal((m) => ({ ...m, product: e.target.value }))}
+                  placeholder="e.g. Pembe Maize Meal 2kg"
+                  required
+                  className="w-full min-h-[40px] rounded-xl border border-slate-300 px-3 text-sm"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Brand (Optional)</label>
+                  <input
+                    type="text"
+                    value={verifyModal.brand}
+                    onChange={(e) => setVerifyModal((m) => ({ ...m, brand: e.target.value }))}
+                    placeholder="e.g. Pembe, Tuzo"
+                    className="w-full min-h-[40px] rounded-xl border border-slate-300 px-3 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Barcode / EAN (Optional)</label>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={verifyModal.barcode}
+                      onChange={(e) => setVerifyModal((m) => ({ ...m, barcode: e.target.value }))}
+                      placeholder="616..."
+                      className="flex-1 min-h-[40px] rounded-xl border border-slate-300 px-3 text-sm font-mono"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setScannerTarget('verify');
+                        setScannerOpen(true);
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 min-h-[40px] rounded-xl border border-slate-300 bg-slate-50 font-semibold text-slate-700 hover:bg-slate-100 shrink-0"
+                    >
+                      <ScanBarcode className="w-4 h-4 text-[#1F5FCF]" />
+                      Scan
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Verified Price (KES) *</label>
+                  <input
+                    type="number"
+                    step="any"
+                    min="1"
+                    value={verifyModal.price}
+                    onChange={(e) => setVerifyModal((m) => ({ ...m, price: e.target.value }))}
+                    placeholder="185"
+                    required
+                    className="w-full min-h-[40px] rounded-xl border border-slate-300 px-3 text-sm font-mono font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Unit</label>
+                  <select
+                    value={verifyModal.unit}
+                    onChange={(e) => setVerifyModal((m) => ({ ...m, unit: e.target.value }))}
+                    className="w-full min-h-[40px] rounded-xl border border-slate-300 px-2.5 text-sm bg-white"
+                  >
+                    {UNITS.map((u) => (
+                      <option key={u} value={u}>
+                        {u}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Department</label>
+                  <select
+                    value={verifyModal.department}
+                    onChange={(e) => setVerifyModal((m) => ({ ...m, department: e.target.value }))}
+                    className="w-full min-h-[40px] rounded-xl border border-slate-300 px-2.5 text-sm bg-white"
+                  >
+                    {BUSINESS_VERTICALS.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.shortLabel}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Shop / Branch *</label>
+                  <input
+                    type="text"
+                    value={verifyModal.store}
+                    onChange={(e) => setVerifyModal((m) => ({ ...m, store: e.target.value }))}
+                    placeholder="e.g. Magunas Nyeri / Mama Njeri Shop"
+                    required
+                    className="w-full min-h-[40px] rounded-xl border border-slate-300 px-3 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">County</label>
+                  <select
+                    value={verifyModal.county}
+                    onChange={(e) => setVerifyModal((m) => ({ ...m, county: e.target.value }))}
+                    className="w-full min-h-[40px] rounded-xl border border-slate-300 px-2.5 text-sm bg-white"
+                  >
+                    <option value="">Select County...</option>
+                    {KENYA_COUNTIES.map((c) => (
+                      <option key={c.code} value={c.name}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <label className="inline-flex items-center gap-2 text-xs text-slate-600 cursor-pointer pt-1">
+                <input
+                  type="checkbox"
+                  checked={verifyModal.also_share_crowd}
+                  onChange={(e) =>
+                    setVerifyModal((m) => ({ ...m, also_share_crowd: e.target.checked }))
+                  }
+                  className="rounded border-slate-300 text-[#2EAB48]"
+                />
+                Also publish price report to Community Market Prices feed
+              </label>
+            </div>
+
+            <div className="p-4 border-t border-slate-200 flex justify-end gap-2 shrink-0 bg-white rounded-b-2xl">
+              <button
+                type="button"
+                onClick={() => setVerifyModal((m) => ({ ...m, open: false }))}
+                className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[40px]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={verifyModal.saving}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-bold disabled:opacity-60 min-h-[40px]"
+              >
+                <ShieldCheck className="w-4 h-4" />
+                {verifyModal.saving ? 'Saving...' : 'Verify & Update Directory'}
               </button>
             </div>
           </form>

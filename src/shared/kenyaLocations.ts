@@ -409,7 +409,7 @@ const RAW_KENYA_COUNTIES: ReadonlyArray<{ name: string; code: string; towns: rea
       'Kiamariga', 'Ragati', 'Kangocho', 'Kanjuri', 'Sagana Border (Nyeri)', 'Kiharo', 'Iria-ini', 'Gakindu',
       'Karaba (Mukurweini)', 'Gikondi', 'Rutune', 'Tambaya', 'Ngaini', 'Mukurweini Town', 'Kigumo (Mukurweini)', 'Gura',
       'Kiawaithanji', 'Kinunga', 'Kiawarigi', 'Ngandu', 'Ngorano', 'Gatung’ang’a', 'Kiandu', 'Muthinga',
-      'Kagumo Stage', 'Kamwenja', 'Nyeri Hill', 'Mathari', 'Dedan Kimathi Univ Area', 'Nyeri View', 'Blue Valley (Nyeri)',
+      'Kagumo Stage', 'Kamwenja', 'Nyeri Hill', 'Mathari', 'Dedan Kimathi Univ Area', 'DeKUT / Bomas', 'DeKUT / Embassy', 'DeKUT Gate A', 'DeKUT Gate B', 'Nyeri CBD', 'Nyeri View', 'Blue Valley (Nyeri)',
       'Chaka Ranch Area', 'Kiganjo', 'Marua', 'Karicheni', 'Ndiriti', 'Kiamathaga', 'Mweiga Stage', 'Kamariki',
       'Kinyaiti', 'Kabaru', 'Kiamutiga', 'Nairutia', 'Lamuria', 'Ngobit (Nyeri)', 'Watuka', 'Embaringo',
       'Charity', 'Bellevue (Kieni)', 'Narumoru Town', 'Gakawa', 'Tigithi', 'Solio', 'Mbiriri', 'Kiamuya',
@@ -1099,6 +1099,9 @@ const KENYA_GEO_ANCHORS: KenyaGeoAnchor[] = [
   { county: 'Makueni', town: 'Mtito Andei', lat: -2.6897, lng: 38.1667 },
   { county: 'Nyandarua', town: 'Ol Kalou', lat: -0.2643, lng: 36.3788 },
   { county: 'Nyeri', town: 'Nyeri Town', lat: -0.4197, lng: 36.9476 },
+  { county: 'Nyeri', town: 'DeKUT / Bomas', lat: -0.3976, lng: 36.9609 },
+  { county: 'Nyeri', town: 'DeKUT / Embassy', lat: -0.3995, lng: 36.9635 },
+  { county: 'Nyeri', town: 'Kingongo', lat: -0.4092, lng: 36.9548 },
   { county: 'Nyeri', town: 'Karatina', lat: -0.4832, lng: 37.1274 },
   { county: 'Kirinyaga', town: 'Kerugoya', lat: -0.4989, lng: 37.2803 },
   { county: 'Kirinyaga', town: 'Sagana', lat: -0.6656, lng: 37.2064 },
@@ -1265,3 +1268,47 @@ export function locationMatchScore(
   }
   return score;
 }
+
+export function resolveKenyaCoords(
+  county?: string,
+  town?: string,
+  lat?: number,
+  lng?: number
+): { lat: number; lng: number } | null {
+  if (typeof lat === 'number' && Number.isFinite(lat) && typeof lng === 'number' && Number.isFinite(lng)) {
+    return { lat, lng };
+  }
+  const t = String(town || '').trim().toLowerCase();
+  const c = String(county || '').trim().toLowerCase();
+  if (t) {
+    const exactTown = KENYA_GEO_ANCHORS.find(
+      (a) =>
+        a.town.toLowerCase() === t &&
+        (!c || a.county.toLowerCase() === c)
+    );
+    if (exactTown) return { lat: exactTown.lat, lng: exactTown.lng };
+    const partialTown = KENYA_GEO_ANCHORS.find(
+      (a) =>
+        (a.town.toLowerCase().includes(t) || t.includes(a.town.toLowerCase().replace(/\s+(cbd|town|city)$/i, ''))) &&
+        (!c || a.county.toLowerCase() === c)
+    );
+    if (partialTown) return { lat: partialTown.lat, lng: partialTown.lng };
+  }
+  if (c) {
+    const countyAnchor = KENYA_GEO_ANCHORS.find((a) => a.county.toLowerCase() === c);
+    if (countyAnchor) return { lat: countyAnchor.lat, lng: countyAnchor.lng };
+  }
+  return null;
+}
+
+export function estimateDistanceBetweenLocationsKm(
+  locA: { county?: string; town?: string; lat?: number; lng?: number } | null | undefined,
+  locB: { county?: string; town?: string; lat?: number; lng?: number } | null | undefined
+): number | null {
+  if (!locA || !locB) return null;
+  const coordsA = resolveKenyaCoords(locA.county, locA.town, locA.lat, locA.lng);
+  const coordsB = resolveKenyaCoords(locB.county, locB.town, locB.lat, locB.lng);
+  if (!coordsA || !coordsB) return null;
+  return Number(haversineKm(coordsA.lat, coordsA.lng, coordsB.lat, coordsB.lng).toFixed(1));
+}
+

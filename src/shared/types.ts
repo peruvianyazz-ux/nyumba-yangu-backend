@@ -175,9 +175,55 @@ export interface MarketPriceEntry {
   allow_message?: boolean;
   entry_type?: 'purchase' | 'subscription';
   image_url?: string;
+  verified?: boolean;
+  source_kind?: 'crowd' | 'business' | 'barcode';
 }
 
 export type StockDisplayMode = 'exact' | 'relative';
+export type PriceVisibilityMode = 'public' | 'promo_only' | 'geo_radius';
+export type ErpConnectorType = 'custom_rest' | 'odoo' | 'erpnext' | 'ms_dynamics' | 'ipay_pesapal';
+export type VendorTrialTier = 'micro' | 'sme' | 'chain';
+
+export interface VendorTrialPlan {
+  status: 'trial_active' | 'milestone_reached' | 'subscribed' | 'paused';
+  tier: VendorTrialTier;
+  started_at: string;
+  expires_at: string;
+  view_limit: number;
+  current_views: number;
+  locked_discount_pct: number;
+  agreement_accepted_at?: string;
+  last_stock_update_at?: string;
+  last_promo_posted_at?: string;
+}
+
+export interface BusinessDemandAnalytics {
+  period_views: number;
+  trip_adds: number;
+  local_searches: Array<{ query: string; count: number; county?: string }>;
+  top_viewed_skus: Array<{ product: string; views: number; trip_adds: number }>;
+  updated?: string;
+}
+
+export interface VerifiedCatalogRecord {
+  id: string;
+  key: string;
+  name: string;
+  brand?: string;
+  barcode?: string;
+  department: string;
+  category?: string;
+  unit: string;
+  canonical_key?: string;
+  specs?: string;
+  verified_price: number;
+  verified_source: 'business' | 'barcode' | 'crowd';
+  verified_count: number;
+  verified_store: string;
+  verified_county?: string;
+  verified_updated: string;
+  image_url?: string;
+}
 
 export type EtimsIntegrationMode = 'disabled' | 'oscu' | 'vscu';
 export type KraTaxTypeCode = 'A' | 'B' | 'C' | 'D' | 'E';
@@ -272,6 +318,14 @@ export interface VendorProfile {
   accepted_payment_channels?: SalePaymentMethod[];
   mpesa_till_or_paybill?: string;
   bank_account_hint?: string;
+  stock_safety_buffer?: number;
+  price_visibility?: PriceVisibilityMode;
+  price_radius_km?: number;
+  erp_connector_type?: ErpConnectorType;
+  batch_sync_interval_min?: number;
+  trial_plan?: VendorTrialPlan;
+  lat?: number;
+  lng?: number;
 }
 
 export interface VendorSku {
@@ -289,7 +343,10 @@ export interface VendorSku {
   image_url?: string;
   cost_price: number;
   sell_price: number;
+  promo_price?: number;
+  promo_label?: string;
   units_remaining: number;
+  stock_safety_buffer?: number;
   initial_stock?: number;
   reorder_level: number;
   published: boolean;
@@ -451,9 +508,16 @@ export interface VendorListing {
   custom_fields?: Record<string, string>;
   image_url?: string;
   price: number;
+  promo_price?: number;
+  promo_label?: string;
   units_remaining: number;
   initial_stock?: number;
   stock_display_mode?: StockDisplayMode;
+  price_visibility?: PriceVisibilityMode;
+  price_radius_km?: number;
+  has_safety_buffer?: boolean;
+  lat?: number;
+  lng?: number;
   updated: string;
 }
 
@@ -662,6 +726,13 @@ export interface ExtraCatalogItem {
   store_hint: string;
   county?: string;
   image_url?: string;
+  verified?: boolean;
+  verified_price?: number;
+  verified_source?: 'business' | 'barcode' | 'crowd';
+  verified_count?: number;
+  verified_store?: string;
+  verified_county?: string;
+  verified_updated?: string;
 }
 
 export interface TransportRoute {

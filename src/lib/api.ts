@@ -2,11 +2,13 @@ import type {
   ActiveSessionInfo,
   AdminAccountSummary,
   AdminOverviewResponse,
+  BusinessDemandAnalytics,
   BusinessTaxRegime,
   CatalogSearchResponse,
   ChatMessage,
   ChatThreadSummary,
   EncryptedFileMeta,
+  ErpConnectorType,
   EtimsIntegrationMode,
   EtimsQueueItem,
   EtimsReceiptMetadata,
@@ -18,6 +20,7 @@ import type {
   MpesaPaymentRecord,
   Policies,
   PosConnectorStatus,
+  PriceVisibilityMode,
   SalePaymentMethod,
   SearchableUser,
   SessionInfo,
@@ -34,6 +37,8 @@ import type {
   VendorSku,
   VendorStaffMember,
   VendorStaffRole,
+  VendorTrialPlan,
+  VerifiedCatalogRecord,
   VaultEnvelope,
 } from '../shared/types.ts';
 import type { TestAccountsStatusResponse } from '../shared/testAccounts.ts';
@@ -201,6 +206,14 @@ function cachedPublicGet<T>(
     });
   inFlightPublicGets.set(cacheKey, pending);
   return pending;
+}
+
+export function clearCatalogCache(): void {
+  for (const key of Array.from(shortPublicGetCache.keys())) {
+    if (key.startsWith('catalog:')) {
+      shortPublicGetCache.delete(key);
+    }
+  }
 }
 
 export const api = {
@@ -664,10 +677,49 @@ export const api = {
     if (params?.page) qs.set('page', String(params.page));
     if (params?.limit) qs.set('limit', String(params.limit));
     const url = `/api/catalog/search${qs.toString() ? `?${qs.toString()}` : ''}`;
-    return cachedPublicGet<CatalogSearchResponse>(`catalog:${url}`, 15_000, () =>
+    return cachedPublicGet<CatalogSearchResponse>(`catalog:${url}`, 10_000, () =>
       requestJson<CatalogSearchResponse>('GET', url)
     );
   },
+
+  verifyCatalogProduct: (
+    token: string | null,
+    payload: {
+      product: string;
+      brand?: string;
+      barcode?: string;
+      unit: string;
+      store: string;
+      price: number;
+      department?: string;
+      county?: string;
+      specs?: string;
+      anonymous?: boolean;
+      also_share_crowd?: boolean;
+      image_url?: string;
+    }
+  ) =>
+    requestJson<{ ok: boolean; record: VerifiedCatalogRecord | null }>(
+      'POST',
+      '/api/catalog/verify',
+      payload,
+      token
+    ),
+
+  trackMarketSignal: (
+    token: string | null,
+    payload: {
+      kind: 'search' | 'view' | 'trip_add';
+      query?: string;
+      county?: string;
+      town?: string;
+      vendor_uid?: string;
+      product?: string;
+    }
+  ) =>
+    requestJson<{ ok: boolean }>('POST', '/api/market/signal', payload, token).catch(() => ({
+      ok: false,
+    })),
 
   fetchRoutes: async (params?: {
     q?: string;
@@ -707,6 +759,7 @@ export const api = {
     payload: {
       product: string;
       brand?: string;
+      barcode?: string;
       qty: number;
       unit: string;
       store: string;
@@ -715,6 +768,8 @@ export const api = {
       date?: string;
       entry_type?: 'purchase' | 'subscription';
       image_url?: string;
+      county?: string;
+      department?: string;
     }
   ) =>
     requestJson<{ ok: boolean; entry: MarketPriceEntry; rev: number }>(
@@ -904,6 +959,7 @@ export const api = {
       pos: PosConnectorStatus;
       etims_config?: EtimsVendorConfig;
       etims_queue?: EtimsQueueItem[];
+      demand_analytics?: BusinessDemandAnalytics;
     }>('GET', '/api/business/state', undefined, token),
 
   bulkSaveSkus: (token: string | null, upserts: Partial<VendorSku>[], deleteIds: string[] = []) =>

@@ -4,10 +4,12 @@ import {
   roundHalfUp2,
 } from './etims.ts';
 import { CADENCE_DAYS, NO_DEPLETE_CATEGORIES, NO_DEPLETE_NAMES } from './syncCore.ts';
+import { estimateDistanceBetweenLocationsKm, type ConsumerLocationPreference } from './kenyaLocations.ts';
 import type {
   BusinessTaxBreakdownSummary,
   BusinessTaxRegime,
   EtimsVendorConfig,
+  ExtraCatalogItem,
   HouseholdData,
   KraTaxTypeCode,
   MarketPriceEntry,
@@ -26,6 +28,7 @@ import type {
   VendorRestockPurchase,
   VendorSale,
   VendorSku,
+  VerifiedCatalogRecord,
 } from './types.ts';
 
 export function todayIsoDate(): string {
@@ -916,4 +919,203 @@ export function getStockAvailabilityBadge(
     badgeClass: 'bg-[#ECF9F0] text-[#248F3B] border border-[#BCE6C6]',
   };
 }
+
+export function computeBufferedPublicUnits(
+  unitsRemaining: number,
+  safetyBuffer?: number | null
+): number {
+  const raw = Number.isFinite(unitsRemaining) ? Math.max(0, unitsRemaining) : 0;
+  const buf =
+    typeof safetyBuffer === 'number' && Number.isFinite(safetyBuffer)
+      ? Math.max(0, Math.round(safetyBuffer))
+      : 0;
+  return Math.max(0, raw - buf);
+}
+
+export interface PriceVisibilityResult {
+  visible: boolean;
+  displayPrice: number | null;
+  reason?: string;
+  distanceKm?: number | null;
+}
+
+export function canShopperSeeFullPrice(
+  listing: Pick<
+    VendorListing,
+    | 'price'
+    | 'promo_price'
+    | 'promo_label'
+    | 'price_visibility'
+    | 'price_radius_km'
+    | 'county'
+    | 'town'
+    | 'lat'
+    | 'lng'
+  >,
+  shopperLocation?: ConsumerLocationPreference | null
+): PriceVisibilityResult {
+  const mode = listing.price_visibility || 'public';
+  const hasPromo =
+    (typeof listing.promo_price === 'number' && Number.isFinite(listing.promo_price) && listing.promo_price > 0) ||
+    Boolean(listing.promo_label?.trim());
+
+  if (mode === 'public') {
+    return {
+      visible: true,
+      displayPrice: hasPromo && listing.promo_price ? listing.promo_price : listing.price,
+    };
+  }
+
+  if (mode === 'promo_only') {
+    if (hasPromo) {
+      return {
+        visible: true,
+        displayPrice: listing.promo_price && listing.promo_price > 0 ? listing.promo_price : listing.price,
+      };
+    }
+    return {
+      visible: false,
+      displayPrice: null,
+      reason: 'Promo-only pricing mode (ask shop for shelf price)',
+    };
+  }
+
+  // mode === 'geo_radius'
+  if (hasPromo && listing.promo_price && listing.promo_price > 0) {
+    return {
+      visible: true,
+      displayPrice: listing.promo_price,
+    };
+  }
+
+  const radiusKm =
+    typeof listing.price_radius_km === 'number' && Number.isFinite(listing.price_radius_km) && listing.price_radius_km > 0
+      ? listing.price_radius_km
+      : 10;
+
+  if (!shopperLocation || !shopperLocation.county) {
+    return {
+      visible: false,
+      displayPrice: null,
+      reason: `Local shoppers within ${radiusKm} km`,
+    };
+  }
+
+  const dist = estimateDistanceBetweenLocationsKm(shopperLocation, {
+    county: listing.county,
+    town: listing.town,
+    lat: listing.lat,
+    lng: listing.lng,
+  });
+
+  if (dist !== null) {
+    if (dist <= radiusKm) {
+      return { visible: true, displayPrice: listing.price, distanceKm: dist };
+    }
+    return {
+      visible: false,
+      displayPrice: null,
+      distanceKm: dist,
+      reason: `Outside ${radiusKm} km shop radius (~${Math.round(dist)} km away)`,
+    };
+  }
+
+  const sameCounty =
+    shopperLocation.county.trim().toLowerCase() === String(listing.county || '').trim().toLowerCase();
+  if (sameCounty) {
+    return { visible: true, displayPrice: listing.price, distanceKm: null };
+  }
+
+  return {
+    visible: false,
+    displayPrice: null,
+    reason: `Restricted to ${listing.town || listing.county} (${radiusKm} km radius)`,
+  };
+}
+
+export function mergeVerifiedCatalogItem(
+  item: ExtraCatalogItem,
+  verifiedRecords: VerifiedCatalogRecord[] = [],
+  vendorListings: VendorListing[] = [],
+  marketPrices: MarketPriceEntry[] = []
+): ExtraCatalogItem {
+  if (item.verified && typeof item.verified_price === 'number') {
+    return item;
+  }
+
+  const normName = item.name.trim().toLowerCase();
+  const normBarcode = String(item.barcode || '').trim().toLowerCase();
+  const normCanon = String(item.canonical_key || '').trim().toLowerCase();
+
+  // 1. Check persisted verified catalog records
+  const matchedRec = verifiedRecords.find((r) => {
+    if (normBarcode && r.barcode && r.barcode.trim().toLowerCase() === normBarcode) return true;
+    if (normCanon && r.canonical_key && r.canonical_key.trim().toLowerCase() === normCanon) return true;
+    return r.name.trim().toLowerCase() === normName;
+  });
+  if (matchedRec) {
+    return {
+      ...item,
+      ref_price: matchedRec.verified_price,
+      store_hint: matchedRec.verified_store || item.store_hint,
+      county: matchedRec.verified_county || item.county,
+      image_url: matchedRec.image_url || item.image_url,
+      verified: true,
+      verified_price: matchedRec.verified_price,
+      verified_source: matchedRec.verified_source,
+      verified_count: matchedRec.verified_count,
+      verified_store: matchedRec.verified_store,
+      verified_county: matchedRec.verified_county,
+      verified_updated: matchedRec.verified_updated,
+    };
+  }
+
+  // 2. Check live vendor shelf listings
+  const matchedVendor = vendorListings.find((v) => {
+    if (v.price <= 0) return false;
+    if (normBarcode && v.barcode && v.barcode.trim().toLowerCase() === normBarcode) return true;
+    if (normCanon && v.canonical_key && v.canonical_key.trim().toLowerCase() === normCanon) return true;
+    return v.product.trim().toLowerCase() === normName;
+  });
+  if (matchedVendor && canShopperSeeFullPrice(matchedVendor, null).visible) {
+    return {
+      ...item,
+      ref_price: matchedVendor.promo_price && matchedVendor.promo_price > 0 ? matchedVendor.promo_price : matchedVendor.price,
+      store_hint: `${matchedVendor.shop_name} (${matchedVendor.town})`,
+      county: matchedVendor.county || item.county,
+      image_url: matchedVendor.image_url || item.image_url,
+      verified: true,
+      verified_price: matchedVendor.promo_price && matchedVendor.promo_price > 0 ? matchedVendor.promo_price : matchedVendor.price,
+      verified_source: matchedVendor.barcode ? 'barcode' : 'business',
+      verified_count: 1,
+      verified_store: matchedVendor.shop_name,
+      verified_county: matchedVendor.county,
+      verified_updated: matchedVendor.updated,
+    };
+  }
+
+  // 3. Check crowd/barcode market entries
+  const matchedCrowd = marketPrices.find((p) => {
+    if (p.price <= 0) return false;
+    if (normBarcode && p.barcode && p.barcode.trim().toLowerCase() === normBarcode) return true;
+    return p.product.trim().toLowerCase() === normName;
+  });
+  if (matchedCrowd) {
+    return {
+      ...item,
+      ref_price: matchedCrowd.price,
+      store_hint: matchedCrowd.store || item.store_hint,
+      image_url: matchedCrowd.image_url || item.image_url,
+      verified: true,
+      verified_price: matchedCrowd.price,
+      verified_source: matchedCrowd.barcode || matchedCrowd.source_kind === 'barcode' ? 'barcode' : 'crowd',
+      verified_count: 1,
+      verified_store: matchedCrowd.store,
+      verified_updated: matchedCrowd.date,
+    };
+  }
+
+  return item;
+}
+
 

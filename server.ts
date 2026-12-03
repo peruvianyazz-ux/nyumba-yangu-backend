@@ -994,6 +994,7 @@ app.get(
 app.get(
   '/api/catalog/search',
   wrap(async (req, res) => {
+    const store = getStore();
     const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
     const department = typeof req.query.department === 'string' ? req.query.department.trim() : '';
     const county = typeof req.query.county === 'string' ? req.query.county.trim() : '';
@@ -1001,8 +1002,35 @@ app.get(
       typeof req.query.canonical_key === 'string' ? req.query.canonical_key.trim() : '';
     const page = typeof req.query.page === 'string' ? Number.parseInt(req.query.page, 10) || 1 : 1;
     const limit = typeof req.query.limit === 'string' ? Number.parseInt(req.query.limit, 10) || 40 : 40;
-    res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=600');
-    res.json(searchKenyaCatalog500k({ q, department, county, canonicalKey, page, limit }));
+    res.setHeader('Cache-Control', 'public, max-age=15, s-maxage=30');
+    res.json(await store.searchCatalogWithVerified({ q, department, county, canonicalKey, page, limit }));
+  })
+);
+
+app.post(
+  '/api/catalog/verify',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json(await store.verifyCatalogProduct(user, body));
+  })
+);
+
+app.post(
+  '/api/market/signal',
+  wrap(async (req, res) => {
+    const store = getStore();
+    const body = (req.body || {}) as Record<string, unknown>;
+    const kind = body.kind === 'trip_add' || body.kind === 'view' ? body.kind : 'search';
+    res.json(
+      await store.recordMarketSignal(null, {
+        kind,
+        query: typeof body.query === 'string' ? body.query : undefined,
+        county: typeof body.county === 'string' ? body.county : undefined,
+        town: typeof body.town === 'string' ? body.town : undefined,
+        vendor_uid: typeof body.vendor_uid === 'string' ? body.vendor_uid : undefined,
+        product: typeof body.product === 'string' ? body.product : undefined,
+      })
+    );
   })
 );
 

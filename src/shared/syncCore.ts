@@ -572,11 +572,21 @@ export function normalizeMarketEntry(
   const entryDate = String(payload.date || todayIso).trim().slice(0, 10) || todayIso;
   const entryType = payload.entry_type === 'subscription' ? 'subscription' : 'purchase';
 
+  const rawBarcode = String(payload.barcode ?? '').trim().slice(0, 64);
+  const sourceKind =
+    payload.source_kind === 'business' || payload.source_kind === 'barcode'
+      ? payload.source_kind
+      : rawBarcode
+      ? 'barcode'
+      : 'crowd';
+  const verified = payload.verified === undefined ? true : Boolean(payload.verified);
+
   const imageUrl = sanitizeProductPhotoDataUrl(payload.image_url);
   const entry: MarketPriceEntry = {
     id: entryId,
     product,
     brand,
+    ...(rawBarcode ? { barcode: rawBarcode } : {}),
     qty,
     unit,
     store,
@@ -585,6 +595,8 @@ export function normalizeMarketEntry(
     date: entryDate,
     anonymous,
     entry_type: entryType,
+    verified,
+    source_kind: sourceKind,
     ...(imageUrl ? { image_url: imageUrl } : {}),
   };
   if (ownerUid) {

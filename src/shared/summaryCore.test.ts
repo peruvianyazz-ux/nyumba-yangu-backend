@@ -313,3 +313,103 @@ test('cleanImageUrl and normalizeAd reject XSS SVG URIs and enforce live status 
   assert.equal(isAdLive(liveAd), true);
   assert.equal(liveAd.offer_policy, 'Valid weekends');
 });
+
+import {
+  canShopperSeeFullPrice,
+  computeBufferedPublicUnits,
+  mergeVerifiedCatalogItem,
+} from './summaryCore.ts';
+
+test('computeBufferedPublicUnits enforces phantom inventory safety buffer and floors at 0', () => {
+  assert.equal(computeBufferedPublicUnits(12, 3), 9);
+  assert.equal(computeBufferedPublicUnits(2, 5), 0);
+  assert.equal(computeBufferedPublicUnits(10, 0), 10);
+  assert.equal(computeBufferedPublicUnits(10, undefined), 10);
+});
+
+test('canShopperSeeFullPrice enforces promo_only and geo_radius anti-scraping rules', () => {
+  const baseListing = {
+    price: 230,
+    county: 'Nyeri',
+    town: 'DeKUT / Bomas',
+    price_visibility: 'promo_only' as const,
+  };
+  const nyeriLoc = {
+    county: 'Nyeri',
+    town: 'Nyeri Town',
+    source: 'manual' as const,
+    updatedAt: '2026-12-03T00:00:00Z',
+  };
+  const mombasaLoc = {
+    county: 'Mombasa',
+    town: 'Nyali',
+    source: 'manual' as const,
+    updatedAt: '2026-12-03T00:00:00Z',
+  };
+  const hiddenShelf = canShopperSeeFullPrice(baseListing, nyeriLoc);
+  assert.equal(hiddenShelf.visible, false);
+  assert.equal(hiddenShelf.displayPrice, null);
+
+  const visiblePromo = canShopperSeeFullPrice(
+    { ...baseListing, promo_price: 199, promo_label: 'Weekend Deal' },
+    mombasaLoc
+  );
+  assert.equal(visiblePromo.visible, true);
+  assert.equal(visiblePromo.displayPrice, 199);
+
+  const geoListing = {
+    price: 230,
+    county: 'Nyeri',
+    town: 'DeKUT / Bomas',
+    price_visibility: 'geo_radius' as const,
+    price_radius_km: 12,
+  };
+  const nearbyNyeri = canShopperSeeFullPrice(geoListing, nyeriLoc);
+  assert.equal(nearbyNyeri.visible, true);
+  assert.equal(nearbyNyeri.displayPrice, 230);
+
+  const farMombasa = canShopperSeeFullPrice(geoListing, mombasaLoc);
+  assert.equal(farMombasa.visible, false);
+  assert.equal(farMombasa.displayPrice, null);
+});
+
+test('mergeVerifiedCatalogItem upgrades unverified blueprint price with verified business/barcode price', () => {
+  const unverified = {
+    id: 'cat_pembe_2kg',
+    name: 'Pembe Maize Meal 2kg',
+    barcode: '6161100123456',
+    department: 'Groceries',
+    category: 'Groceries',
+    store_hint: 'Quickmart',
+    unit: 'pkt',
+    ref_price: 185,
+  };
+
+  const upgraded = mergeVerifiedCatalogItem(
+    unverified,
+    [
+      {
+        id: 'ver_1',
+        key: 'barcode:6161100123456',
+        name: 'Pembe Maize Meal 2kg',
+        barcode: '6161100123456',
+        department: 'Groceries',
+        unit: 'pkt',
+        verified_price: 205,
+        verified_source: 'barcode',
+        verified_count: 2,
+        verified_store: 'DeKUT MiniMart',
+        verified_county: 'Nyeri',
+        verified_updated: '2026-12-03',
+      },
+    ],
+    [],
+    []
+  );
+
+  assert.equal(upgraded.verified, true);
+  assert.equal(upgraded.verified_price, 205);
+  assert.equal(upgraded.ref_price, 205);
+  assert.equal(upgraded.verified_source, 'barcode');
+  assert.equal(upgraded.verified_store, 'DeKUT MiniMart');
+});

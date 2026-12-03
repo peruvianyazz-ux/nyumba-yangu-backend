@@ -2,14 +2,15 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { buildCanonicalProductKey } from '../src/shared/canonicalProduct.ts';
+import { buildCanonicalProductKey, normalizeBarcode } from '../src/shared/canonicalProduct.ts';
 import {
   buildSpecsFromCustomFields,
   normalizeBusinessVerticalId,
 } from '../src/shared/businessVerticals.ts';
 import { verifyFirebaseIdToken } from '../src/shared/firebaseVerify.ts';
 import { sanitizeCustomFields, sanitizeProductPhotoDataUrl } from '../src/lib/imageCompression.ts';
-import { isValidKenyanCounty } from '../src/shared/kenyaLocations.ts';
+import { searchKenyaCatalog500k } from '../src/shared/kenyaCatalog500k.ts';
+import { isValidKenyanCounty, resolveKenyaCoords } from '../src/shared/kenyaLocations.ts';
 import { isPitchRecordId } from '../src/shared/pitchSeedData.ts';
 import {
   buildTestAccountSpecs,
@@ -24,7 +25,7 @@ import {
   hashPasswordArgon2id,
   verifyPasswordHash,
 } from '../src/shared/passwordHash.ts';
-import { isAdLive } from '../src/shared/summaryCore.ts';
+import { computeBufferedPublicUnits, isAdLive, mergeVerifiedCatalogItem } from '../src/shared/summaryCore.ts';
 import {
   applyChanges,
   cloneValue,
@@ -67,11 +68,14 @@ import {
   type ActiveSessionInfo,
   type AdminAccountSummary,
   type AdminOverviewResponse,
+  type BusinessDemandAnalytics,
   type ChatMessage,
   type ChatThreadSummary,
+  type ErpConnectorType,
   type EtimsQueueItem,
   type EtimsReceiptMetadata,
   type EtimsVendorConfig,
+  type ExtraCatalogItem,
   type HouseholdData,
   type KraTaxTypeCode,
   type LocalEvent,
@@ -80,6 +84,7 @@ import {
   type Policies,
   type PosConnectorStatus,
   type PosSyncEvent,
+  type PriceVisibilityMode,
   type SalePaymentMethod,
   type SearchableUser,
   type SponsoredAd,
@@ -92,6 +97,9 @@ import {
   type VendorSale,
   type VendorSku,
   type VendorStaffMember,
+  type VendorTrialPlan,
+  type VendorTrialTier,
+  type VerifiedCatalogRecord,
   type VaultEnvelope,
   type EncryptedVaultRecord,
   type EncryptedFileMeta,
@@ -131,6 +139,8 @@ export const MARK_PREFIX = `${KEY_PREFIX}hh:msgmark:`;
 export const MARKET_PRICES_KEY = `${KEY_PREFIX}market:prices`;
 export const MARKET_REV_KEY = `${KEY_PREFIX}market:rev`;
 export const MARKET_ADS_KEY = `${KEY_PREFIX}market:ads`;
+export const VERIFIED_CATALOG_KEY = `${KEY_PREFIX}catalog:verified`;
+export const MARKET_DEMAND_KEY = `${KEY_PREFIX}market:demand`;
 export const MPESA_PAYMENTS_KEY = `${KEY_PREFIX}mpesa:payments`;
 export const EVENTS_KEY = `${KEY_PREFIX}maze:events`;
 export const VENDOR_STATE_PREFIX = `${KEY_PREFIX}vendor:state:`;
@@ -752,6 +762,72 @@ function normalizeVendorProfile(raw: unknown, requireFields = false): VendorProf
     : undefined;
   const mpesa_till_or_paybill = String(rec.mpesa_till_or_paybill ?? '').trim().slice(0, 40) || undefined;
   const bank_account_hint = String(rec.bank_account_hint ?? '').trim().slice(0, 80) || undefined;
+  const stock_safety_buffer =
+    rec.stock_safety_buffer !== undefined && Number.isFinite(Number(rec.stock_safety_buffer))
+      ? Math.max(0, Math.min(500, Math.round(Number(rec.stock_safety_buffer))))
+      : undefined;
+  const price_visibility: PriceVisibilityMode | undefined =
+    rec.price_visibility === 'promo_only' ||
+    rec.price_visibility === 'geo_radius' ||
+    rec.price_visibility === 'public'
+      ? rec.price_visibility
+      : undefined;
+  const price_radius_km =
+    rec.price_radius_km !== undefined && Number.isFinite(Number(rec.price_radius_km))
+      ? Math.max(1, Math.min(500, Math.round(Number(rec.price_radius_km))))
+      : undefined;
+  const erp_connector_type: ErpConnectorType | undefined =
+    rec.erp_connector_type === 'odoo' ||
+    rec.erp_connector_type === 'erpnext' ||
+    rec.erp_connector_type === 'ms_dynamics' ||
+    rec.erp_connector_type === 'ipay_pesapal' ||
+    rec.erp_connector_type === 'custom_rest'
+      ? rec.erp_connector_type
+      : undefined;
+  const batch_sync_interval_min =
+    rec.batch_sync_interval_min !== undefined && Number.isFinite(Number(rec.batch_sync_interval_min))
+      ? Math.max(0, Math.min(1440, Math.round(Number(rec.batch_sync_interval_min))))
+      : undefined;
+  const rawLat = Number(rec.lat);
+  const rawLng = Number(rec.lng);
+  const resolvedGeo = resolveKenyaCoords(
+    county,
+    town,
+    Number.isFinite(rawLat) && rawLat !== 0 ? rawLat : undefined,
+    Number.isFinite(rawLng) && rawLng !== 0 ? rawLng : undefined
+  );
+  let trial_plan: VendorTrialPlan | undefined;
+  if (rec.trial_plan && typeof rec.trial_plan === 'object') {
+    const tp = rec.trial_plan as Record<string, unknown>;
+    const tier: VendorTrialTier =
+      tp.tier === 'sme' || tp.tier === 'chain' ? tp.tier : 'micro';
+    const status =
+      tp.status === 'milestone_reached' || tp.status === 'subscribed' || tp.status === 'paused'
+        ? tp.status
+        : 'trial_active';
+    const viewLimit = Number.isFinite(Number(tp.view_limit)) ? Math.max(50, Math.round(Number(tp.view_limit))) : 500;
+    const currentViews = Number.isFinite(Number(tp.current_views)) ? Math.max(0, Math.round(Number(tp.current_views))) : 0;
+    trial_plan = {
+      status,
+      tier,
+      started_at: String(tp.started_at || nowUtcIso()).slice(0, 32),
+      expires_at: String(tp.expires_at || new Date(Date.now() + 90 * 86_400_000).toISOString()).slice(0, 32),
+      view_limit: viewLimit,
+      current_views: currentViews,
+      locked_discount_pct: Number.isFinite(Number(tp.locked_discount_pct))
+        ? Math.max(0, Math.min(100, Math.round(Number(tp.locked_discount_pct))))
+        : 50,
+      ...(typeof tp.agreement_accepted_at === 'string' && tp.agreement_accepted_at.trim()
+        ? { agreement_accepted_at: tp.agreement_accepted_at.trim().slice(0, 32) }
+        : {}),
+      ...(typeof tp.last_stock_update_at === 'string' && tp.last_stock_update_at.trim()
+        ? { last_stock_update_at: tp.last_stock_update_at.trim().slice(0, 32) }
+        : {}),
+      ...(typeof tp.last_promo_posted_at === 'string' && tp.last_promo_posted_at.trim()
+        ? { last_promo_posted_at: tp.last_promo_posted_at.trim().slice(0, 32) }
+        : {}),
+    };
+  }
 
   if (requireFields) {
     if (!county || !isValidKenyanCounty(county)) {
@@ -764,7 +840,22 @@ function normalizeVendorProfile(raw: unknown, requireFields = false): VendorProf
       throw new ApiError(400, 'Enter your exact shop/stall street or building location');
     }
   }
-  if (!county && !town && !exact_location && !shop_name && !contact_info && !icon && !stock_display_mode && !business_type) return null;
+  if (
+    !county &&
+    !town &&
+    !exact_location &&
+    !shop_name &&
+    !contact_info &&
+    !icon &&
+    !stock_display_mode &&
+    !business_type &&
+    stock_safety_buffer === undefined &&
+    !price_visibility &&
+    !erp_connector_type &&
+    !trial_plan
+  ) {
+    return null;
+  }
   return {
     shop_name,
     county,
@@ -780,6 +871,13 @@ function normalizeVendorProfile(raw: unknown, requireFields = false): VendorProf
     ...(accepted_payment_channels?.length ? { accepted_payment_channels } : {}),
     ...(mpesa_till_or_paybill ? { mpesa_till_or_paybill } : {}),
     ...(bank_account_hint ? { bank_account_hint } : {}),
+    ...(stock_safety_buffer !== undefined ? { stock_safety_buffer } : {}),
+    ...(price_visibility ? { price_visibility } : {}),
+    ...(price_radius_km !== undefined ? { price_radius_km } : {}),
+    ...(erp_connector_type ? { erp_connector_type } : {}),
+    ...(batch_sync_interval_min !== undefined ? { batch_sync_interval_min } : {}),
+    ...(trial_plan ? { trial_plan } : {}),
+    ...(resolvedGeo ? { lat: resolvedGeo.lat, lng: resolvedGeo.lng } : {}),
   };
 }
 
@@ -2951,6 +3049,7 @@ export class HouseholdStore {
       id: entry.id,
       product: entry.product,
       brand: entry.brand || '',
+      ...(entry.barcode ? { barcode: entry.barcode } : {}),
       qty: entry.qty,
       unit: entry.unit,
       store: entry.store,
@@ -2962,6 +3061,8 @@ export class HouseholdStore {
       owner_uid: !isAnon ? entry.owner_uid : undefined,
       allow_message: allowMsg,
       entry_type: entry.entry_type || 'purchase',
+      verified: entry.verified !== false,
+      ...(entry.source_kind ? { source_kind: entry.source_kind } : {}),
       ...(entry.image_url ? { image_url: entry.image_url } : {}),
     };
   }
@@ -3039,6 +3140,20 @@ export class HouseholdStore {
       try {
         await this.kv.saveIfUnchanged(MARKET_PRICES_KEY, fingerprint(raw), encodePayload({ entries }, true));
         const rev = await this.kv.bump(MARKET_REV_KEY);
+        await this.upsertVerifiedCatalogItems([
+          {
+            name: entry.product,
+            brand: entry.brand || undefined,
+            barcode: entry.barcode,
+            department: normalizeBusinessVerticalId(String(payload.category || payload.department || 'Shopping')),
+            unit: entry.unit,
+            verified_price: entry.price,
+            verified_source: entry.barcode || entry.source_kind === 'barcode' ? 'barcode' : 'crowd',
+            verified_store: entry.store,
+            verified_county: typeof payload.county === 'string' ? payload.county.trim() : undefined,
+            image_url: entry.image_url,
+          },
+        ]).catch(() => undefined);
         return {
           entry: this.sanitizePriceForViewer(entry, user, new Map([[user.uid, Boolean(user.msg_visible)]])),
           rev,
@@ -3160,6 +3275,20 @@ export class HouseholdStore {
           encodePayload({ entries }, true)
         );
         const rev = await this.kv.bump(MARKET_REV_KEY);
+        await this.upsertVerifiedCatalogItems([
+          {
+            name: updated.product,
+            brand: updated.brand || undefined,
+            barcode: updated.barcode,
+            department: normalizeBusinessVerticalId(String(payload.category || payload.department || 'Shopping')),
+            unit: updated.unit,
+            verified_price: updated.price,
+            verified_source: updated.barcode || updated.source_kind === 'barcode' ? 'barcode' : 'crowd',
+            verified_store: updated.store,
+            verified_county: typeof payload.county === 'string' ? payload.county.trim() : undefined,
+            image_url: updated.image_url,
+          },
+        ]).catch(() => undefined);
         const ownerRec = updated.owner_uid ? await this.userByUid(updated.owner_uid) : null;
         const visibleByUid = new Map<string, boolean>();
         if (ownerRec && !ownerRec.pending) {
@@ -3269,6 +3398,7 @@ export class HouseholdStore {
       throw new ApiError(400, err instanceof Error ? err.message : 'Invalid ad submission');
     }
     const res = await this.mutateAds(user, (ads) => [ad, ...ads], true);
+    await this.stampVendorActivity(user.uid, { last_promo_posted_at: nowUtcIso() }).catch(() => undefined);
     return { ad, rev: res.rev };
   }
 
@@ -3316,6 +3446,7 @@ export class HouseholdStore {
       },
       true
     );
+    await this.stampVendorActivity(user.uid, { last_promo_posted_at: nowUtcIso() }).catch(() => undefined);
 
     const consumerKey = (process.env.MPESA_CONSUMER_KEY || '').trim();
     const consumerSecret = (process.env.MPESA_CONSUMER_SECRET || '').trim();
@@ -4392,10 +4523,11 @@ export class HouseholdStore {
   private cachedVendorListings: VendorListing[] = [];
 
   private async rebuildPublicVendorListings(user: StoredUserRecord, skus: VendorSku[]): Promise<number> {
-    const profile = user.vendor_profile;
-    const hasMandatoryLocation = Boolean(
-      profile && profile.county && profile.town && profile.exact_location
-    );
+      const profile = user.vendor_profile;
+      const hasMandatoryLocation = Boolean(
+        profile && profile.county && profile.town && profile.exact_location
+      );
+      const storeGeo = profile ? resolveKenyaCoords(profile.county, profile.town, profile.lat, profile.lng) : null;
 
     for (let attempt = 0; attempt < 4; attempt += 1) {
       const raw = await this.kv.get(VENDOR_LISTINGS_KEY);
@@ -4408,6 +4540,11 @@ export class HouseholdStore {
               const canonicalKey =
                 (sku.canonical_key || '').trim() ||
                 buildCanonicalProductKey(sku.name, sku.brand, sku.unit);
+              const safetyBuffer =
+                sku.stock_safety_buffer !== undefined
+                  ? Math.max(0, Math.round(sku.stock_safety_buffer))
+                  : Math.max(0, Math.round(profile?.stock_safety_buffer ?? 0));
+              const publicUnits = computeBufferedPublicUnits(sku.units_remaining, safetyBuffer);
               return {
                 id: `${user.uid}:${sku.id}`,
                 vendor_uid: user.uid,
@@ -4431,9 +4568,17 @@ export class HouseholdStore {
                 category: sku.category,
                 unit: sku.unit,
                 price: sku.sell_price,
-                units_remaining: Math.max(0, sku.units_remaining),
+                ...(typeof sku.promo_price === 'number' && sku.promo_price > 0
+                  ? { promo_price: sku.promo_price }
+                  : {}),
+                ...(sku.promo_label ? { promo_label: sku.promo_label } : {}),
+                units_remaining: publicUnits,
                 ...(sku.initial_stock !== undefined ? { initial_stock: sku.initial_stock } : {}),
                 ...(profile?.stock_display_mode ? { stock_display_mode: profile.stock_display_mode } : {}),
+                ...(profile?.price_visibility ? { price_visibility: profile.price_visibility } : {}),
+                ...(profile?.price_radius_km ? { price_radius_km: profile.price_radius_km } : {}),
+                ...(safetyBuffer > 0 ? { has_safety_buffer: true } : {}),
+                ...(storeGeo ? { lat: storeGeo.lat, lng: storeGeo.lng } : {}),
                 updated: sku.updated || nowUtcIso(),
               };
             })
@@ -4501,6 +4646,9 @@ export class HouseholdStore {
       const iconByUid = new Map<string, string>();
       const modeByUid = new Map<string, 'exact' | 'relative'>();
       const bizTypeByUid = new Map<string, string>();
+      const visByUid = new Map<string, PriceVisibilityMode>();
+      const radiusByUid = new Map<string, number>();
+      const geoByUid = new Map<string, { lat: number; lng: number }>();
       for (const u of vendorUsers.values()) {
         if (u.vendor_profile?.icon) iconByUid.set(u.uid, u.vendor_profile.icon);
         if (
@@ -4512,6 +4660,19 @@ export class HouseholdStore {
         if (u.vendor_profile?.business_type) {
           bizTypeByUid.set(u.uid, normalizeBusinessVerticalId(u.vendor_profile.business_type));
         }
+        if (u.vendor_profile?.price_visibility) {
+          visByUid.set(u.uid, u.vendor_profile.price_visibility);
+        }
+        if (u.vendor_profile?.price_radius_km) {
+          radiusByUid.set(u.uid, u.vendor_profile.price_radius_km);
+        }
+        const g = resolveKenyaCoords(
+          u.vendor_profile?.county,
+          u.vendor_profile?.town,
+          u.vendor_profile?.lat,
+          u.vendor_profile?.lng
+        );
+        if (g) geoByUid.set(u.uid, g);
       }
       hydrated = rawListings.map((l) => {
         const latestIcon = iconByUid.get(l.vendor_uid) || l.vendor_icon;
@@ -4520,6 +4681,9 @@ export class HouseholdStore {
           bizTypeByUid.get(l.vendor_uid) ||
           (l.business_type ? normalizeBusinessVerticalId(l.business_type) : undefined) ||
           normalizeBusinessVerticalId(l.category);
+        const latestVis = visByUid.get(l.vendor_uid) || l.price_visibility;
+        const latestRadius = radiusByUid.get(l.vendor_uid) || l.price_radius_km;
+        const latestGeo = geoByUid.get(l.vendor_uid);
         const cKey = (l.canonical_key || '').trim() || buildCanonicalProductKey(l.product, l.brand, l.unit);
         return {
           ...l,
@@ -4527,6 +4691,9 @@ export class HouseholdStore {
           ...(cKey ? { canonical_key: cKey } : {}),
           ...(latestIcon ? { vendor_icon: latestIcon } : {}),
           stock_display_mode: latestMode,
+          ...(latestVis ? { price_visibility: latestVis } : {}),
+          ...(latestRadius ? { price_radius_km: latestRadius } : {}),
+          ...(latestGeo ? { lat: latestGeo.lat, lng: latestGeo.lng } : {}),
         };
       });
       this.cachedVendorFeedRev = rev;
@@ -4572,8 +4739,24 @@ export class HouseholdStore {
       Boolean(state.etims_cmc_enc),
       state.etims_cmc_masked || undefined
     );
+    let profile = user.vendor_profile || null;
+    if (profile && !profile.trial_plan) {
+      profile = {
+        ...profile,
+        trial_plan: this.defaultTrialPlan(
+          state.skus[0]?.updated,
+          ads[0]?.updated
+        ),
+      };
+    }
+    const demand_analytics = await this.getDemandAnalyticsForVendor(user).catch(() => ({
+      period_views: 0,
+      trip_adds: 0,
+      local_searches: [],
+      top_viewed_skus: [],
+    }));
     return {
-      profile: user.vendor_profile || null,
+      profile,
       msg_visible: Boolean(user.msg_visible),
       skus: state.skus,
       restocks: state.restocks,
@@ -4584,6 +4767,7 @@ export class HouseholdStore {
       pos,
       etims_config,
       etims_queue: state.etims_queue || [],
+      demand_analytics,
     };
   }
 
@@ -4660,6 +4844,17 @@ export class HouseholdStore {
           String(r.pkg_unit_cd || existingSku?.pkg_unit_cd || '').trim().toUpperCase().slice(0, 5) || undefined;
         const qtyUnitCd =
           String(r.qty_unit_cd || existingSku?.qty_unit_cd || '').trim().toUpperCase().slice(0, 5) || undefined;
+        const skuSafetyBuffer =
+          r.stock_safety_buffer !== undefined &&
+          r.stock_safety_buffer !== '' &&
+          Number.isFinite(Number(r.stock_safety_buffer))
+            ? Math.max(0, Math.min(500, Math.round(Number(r.stock_safety_buffer))))
+            : undefined;
+        const promoPriceNum =
+          r.promo_price !== undefined && r.promo_price !== '' && Number.isFinite(Number(r.promo_price))
+            ? Math.max(0, Number(r.promo_price))
+            : undefined;
+        const promoLabel = String(r.promo_label || '').trim().slice(0, 40) || undefined;
         const sku: VendorSku = {
           id,
           sku_code: skuCode,
@@ -4675,7 +4870,10 @@ export class HouseholdStore {
           unit: cleanUnit,
           cost_price: cost,
           sell_price: sell,
+          ...(promoPriceNum && promoPriceNum > 0 ? { promo_price: promoPriceNum } : {}),
+          ...(promoLabel ? { promo_label: promoLabel } : {}),
           units_remaining: roundedUnits,
+          ...(skuSafetyBuffer !== undefined ? { stock_safety_buffer: skuSafetyBuffer } : {}),
           initial_stock: initialStock,
           reorder_level: Math.max(0, Math.round(reorder)),
           published: r.published === undefined ? true : Boolean(r.published),
@@ -4697,6 +4895,36 @@ export class HouseholdStore {
     });
 
     const rev = await this.rebuildPublicVendorListings(user, skus);
+    const hasPromoSku = skus.some(
+      (s) => s.published !== false && ((s.promo_price && s.promo_price > 0) || Boolean(s.promo_label?.trim()))
+    );
+    await this.stampVendorActivity(user.uid, {
+      last_stock_update_at: stamp,
+      ...(hasPromoSku ? { last_promo_posted_at: stamp } : {}),
+    }).catch(() => undefined);
+
+    // Sync published SKU prices into the Verified Kenyan Market Directory (respecting anti-scraping settings)
+    const allowDirSync = (user.vendor_profile?.price_visibility || 'public') === 'public';
+    const dirUpdates = skus
+      .filter((s) => s.published !== false && ((allowDirSync && s.sell_price > 0) || (s.promo_price && s.promo_price > 0)))
+      .slice(0, 120)
+      .map((s) => ({
+        name: s.name,
+        brand: s.brand,
+        barcode: s.barcode,
+        department: normalizeBusinessVerticalId(s.category),
+        unit: s.unit,
+        specs: s.specs,
+        verified_price: s.promo_price && s.promo_price > 0 ? s.promo_price : s.sell_price,
+        verified_source: (s.barcode ? 'barcode' : 'business') as 'barcode' | 'business',
+        verified_store: user.vendor_profile?.shop_name || user.username,
+        verified_county: user.vendor_profile?.county,
+        image_url: s.image_url,
+      }));
+    if (dirUpdates.length > 0) {
+      await this.upsertVerifiedCatalogItems(dirUpdates).catch(() => undefined);
+    }
+
     return { skus, vendor_rev: rev };
   }
 
@@ -4827,6 +5055,28 @@ export class HouseholdStore {
     });
 
     await this.rebuildPublicVendorListings(user, result.skus);
+    await this.stampVendorActivity(user.uid, { last_stock_update_at: stamp }).catch(() => undefined);
+    const vp = user.vendor_profile;
+    if (vp) {
+      const pubSkus = result.skus.filter((s) => s.published && s.sell_price > 0).slice(0, 60);
+      if (pubSkus.length > 0) {
+        await this.upsertVerifiedCatalogItems(
+          pubSkus.map((s) => ({
+            name: s.name,
+            brand: s.brand,
+            barcode: s.barcode,
+            department: s.category || vp.business_type || 'Shopping',
+            unit: s.unit || 'unit(s)',
+            specs: s.specs,
+            verified_price: s.promo_price && s.promo_price > 0 ? s.promo_price : s.sell_price,
+            verified_source: 'business',
+            verified_store: vp.shop_name || user.username,
+            verified_county: vp.county,
+            image_url: s.image_url,
+          }))
+        ).catch(() => undefined);
+      }
+    }
     return result;
   }
 
@@ -6202,6 +6452,28 @@ export class HouseholdStore {
 
     if (summary.applied > 0) {
       await this.rebuildPublicVendorListings(vendor, summary.skus);
+      await this.stampVendorActivity(vendor.uid, { last_stock_update_at: summary.last_sync }).catch(() => undefined);
+      if ((vendor.vendor_profile?.price_visibility || 'public') === 'public') {
+        const dirUpdates = summary.skus
+          .filter((s) => s.published !== false && s.sell_price > 0)
+          .slice(0, 60)
+          .map((s) => ({
+            name: s.name,
+            brand: s.brand,
+            barcode: s.barcode,
+            department: normalizeBusinessVerticalId(s.category),
+            unit: s.unit,
+            specs: s.specs,
+            verified_price: s.promo_price && s.promo_price > 0 ? s.promo_price : s.sell_price,
+            verified_source: (s.barcode ? 'barcode' : 'business') as 'barcode' | 'business',
+            verified_store: vendor.vendor_profile?.shop_name || vendor.username,
+            verified_county: vendor.vendor_profile?.county,
+            image_url: s.image_url,
+          }));
+        if (dirUpdates.length > 0) {
+          await this.upsertVerifiedCatalogItems(dirUpdates).catch(() => undefined);
+        }
+      }
     }
 
     return {
@@ -6209,6 +6481,399 @@ export class HouseholdStore {
       duplicate: summary.duplicate,
       unmatched: summary.unmatched,
       last_sync: summary.last_sync,
+    };
+  }
+
+  private defaultTrialPlan(lastStockAt?: string, lastPromoAt?: string): VendorTrialPlan {
+    const now = new Date();
+    const expires = new Date(now.getTime() + 90 * 86_400_000);
+    return {
+      status: 'trial_active',
+      tier: 'micro',
+      started_at: now.toISOString(),
+      expires_at: expires.toISOString(),
+      view_limit: 500,
+      current_views: 0,
+      locked_discount_pct: 50,
+      ...(lastStockAt ? { last_stock_update_at: lastStockAt } : {}),
+      ...(lastPromoAt ? { last_promo_posted_at: lastPromoAt } : {}),
+    };
+  }
+
+  private async stampVendorActivity(
+    uid: string,
+    patch: Partial<Pick<VendorTrialPlan, 'last_stock_update_at' | 'last_promo_posted_at' | 'current_views' | 'status'>>
+  ) {
+    await this.mutateUserRecord(uid, (target) => {
+      if (!target.vendor_profile) return { changed: false, result: undefined };
+      const cur = target.vendor_profile.trial_plan || this.defaultTrialPlan();
+      target.vendor_profile = {
+        ...target.vendor_profile,
+        trial_plan: {
+          ...cur,
+          ...patch,
+        },
+      };
+      return { changed: true, result: undefined };
+    });
+  }
+
+  private async upsertVerifiedCatalogItems(
+    inputs: Array<{
+      name: string;
+      brand?: string;
+      barcode?: string;
+      department: string;
+      unit: string;
+      specs?: string;
+      verified_price: number;
+      verified_source: 'business' | 'barcode' | 'crowd';
+      verified_store: string;
+      verified_county?: string;
+      image_url?: string;
+    }>
+  ): Promise<VerifiedCatalogRecord[]> {
+    const cleanInputs = inputs.filter((i) => i.name.trim() && Number.isFinite(i.verified_price) && i.verified_price > 0);
+    if (cleanInputs.length === 0) return [];
+    const now = todayIso();
+
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const raw = await this.kv.get(VERIFIED_CATALOG_KEY);
+      const doc = decodePayload<{ items?: VerifiedCatalogRecord[] }>(raw) || {};
+      const list = Array.isArray(doc.items) ? [...doc.items] : [];
+
+      for (const inp of cleanInputs) {
+        const cleanName = inp.name.trim().slice(0, 100);
+        const cleanBrand = inp.brand?.trim().slice(0, 60) || undefined;
+        const cleanUnit = inp.unit.trim().slice(0, 20) || 'unit(s)';
+        const cleanBarcode = normalizeBarcode(inp.barcode || '');
+        const canonicalKey = buildCanonicalProductKey(cleanName, cleanBrand, cleanUnit) || undefined;
+        const key = cleanBarcode
+          ? `bc:${cleanBarcode}`
+          : canonicalKey
+          ? `ck:${canonicalKey}`
+          : `nm:${cleanName.toLowerCase()}`;
+
+        const idx = list.findIndex(
+          (r) =>
+            r.key === key ||
+            (cleanBarcode && r.barcode === cleanBarcode) ||
+            (canonicalKey && r.canonical_key === canonicalKey) ||
+            r.name.trim().toLowerCase() === cleanName.toLowerCase()
+        );
+        const existing = idx >= 0 ? list[idx] : undefined;
+        const nextRec: VerifiedCatalogRecord = {
+          id: existing?.id || `ver_${crypto.randomBytes(5).toString('hex')}`,
+          key,
+          name: cleanName,
+          ...(cleanBrand || existing?.brand ? { brand: cleanBrand || existing?.brand } : {}),
+          ...(cleanBarcode || existing?.barcode ? { barcode: cleanBarcode || existing?.barcode } : {}),
+          department: normalizeBusinessVerticalId(inp.department || existing?.department || 'Shopping'),
+          unit: cleanUnit,
+          ...(canonicalKey || existing?.canonical_key ? { canonical_key: canonicalKey || existing?.canonical_key } : {}),
+          ...(inp.specs || existing?.specs ? { specs: inp.specs || existing?.specs } : {}),
+          verified_price: Math.round(inp.verified_price * 100) / 100,
+          verified_source: inp.verified_source,
+          verified_count: (existing?.verified_count || 0) + 1,
+          verified_store: inp.verified_store.trim().slice(0, 80) || 'Verified Kenyan Shop',
+          ...(inp.verified_county || existing?.verified_county
+            ? { verified_county: inp.verified_county || existing?.verified_county }
+            : {}),
+          verified_updated: now,
+          ...(inp.image_url || existing?.image_url ? { image_url: inp.image_url || existing?.image_url } : {}),
+        };
+        if (idx >= 0) {
+          list.splice(idx, 1);
+        }
+        list.unshift(nextRec);
+      }
+
+      const trimmed = list.slice(0, 2000);
+      try {
+        await this.kv.saveIfUnchanged(VERIFIED_CATALOG_KEY, fingerprint(raw), encodePayload({ items: trimmed }, true));
+        return trimmed;
+      } catch (err) {
+        if (err instanceof ConflictError && attempt < 3) continue;
+        throw err;
+      }
+    }
+    return [];
+  }
+
+  async verifyCatalogProduct(user: StoredUserRecord, payload: Record<string, unknown>) {
+    const name = String(payload.product || payload.name || '').trim().slice(0, 100);
+    if (!name) throw new ApiError(400, 'Enter or scan a product name');
+    const price = Number(payload.price ?? payload.verified_price ?? -1);
+    if (!Number.isFinite(price) || price <= 0) {
+      throw new ApiError(400, 'Enter a valid verified price in KES');
+    }
+    const storeName =
+      String(payload.store || user.vendor_profile?.shop_name || '').trim().slice(0, 80) ||
+      'Verified Market Entry';
+    const brand = String(payload.brand || '').trim().slice(0, 60) || undefined;
+    const unit = String(payload.unit || 'unit(s)').trim().slice(0, 20) || 'unit(s)';
+    const barcode = normalizeBarcode(String(payload.barcode || ''));
+    const county = String(payload.county || user.vendor_profile?.county || '').trim().slice(0, 50) || undefined;
+    const department = normalizeBusinessVerticalId(String(payload.department || payload.category || 'Shopping'));
+    const sourceKind: 'business' | 'barcode' | 'crowd' =
+      barcode ? 'barcode' : user.role === 'vendor' ? 'business' : 'crowd';
+
+    const updatedList = await this.upsertVerifiedCatalogItems([
+      {
+        name,
+        brand,
+        barcode: barcode || undefined,
+        department,
+        unit,
+        specs: typeof payload.specs === 'string' ? payload.specs.trim().slice(0, 200) : undefined,
+        verified_price: price,
+        verified_source: sourceKind,
+        verified_store: storeName,
+        verified_county: county,
+        image_url: sanitizeProductPhotoDataUrl(payload.image_url),
+      },
+    ]);
+
+    if (payload.also_share_crowd !== false) {
+      await this.shareMarketPrice(user, {
+        product: name,
+        brand: brand || '',
+        barcode: barcode || undefined,
+        qty: 1,
+        unit,
+        store: storeName,
+        price,
+        anonymous: Boolean(payload.anonymous),
+        verified: true,
+        source_kind: sourceKind,
+        county,
+        department,
+        image_url: payload.image_url,
+      }).catch(() => undefined);
+    }
+
+    return { ok: true, record: updatedList[0] || null };
+  }
+
+  async searchCatalogWithVerified(opts: {
+    q?: string;
+    department?: string;
+    county?: string;
+    canonicalKey?: string;
+    page?: number;
+    limit?: number;
+  }) {
+    const base = searchKenyaCatalog500k(opts);
+    const [verRaw, pricesRaw, vendorFeed] = await Promise.all([
+      this.kv.get(VERIFIED_CATALOG_KEY),
+      this.kv.get(MARKET_PRICES_KEY),
+      this.getVendorFeed(null, { limit: 300 }).catch(() => ({ changed: true as const, listings: [] as VendorListing[] })),
+    ]);
+    const verifiedRecords = decodePayload<{ items?: VerifiedCatalogRecord[] }>(verRaw)?.items || [];
+    const marketPrices = decodePayload<{ entries?: MarketPriceEntry[] }>(pricesRaw)?.entries || [];
+    const vendorListings = vendorFeed.changed ? vendorFeed.listings : [];
+
+    const mergedItems: ExtraCatalogItem[] = base.items.map((item) =>
+      mergeVerifiedCatalogItem(item, verifiedRecords, vendorListings, marketPrices)
+    );
+
+    // On page 1, include matching verified/scanned/logged items not already listed on this page
+    const pageNum = opts.page || 1;
+    if (pageNum === 1) {
+      const q = (opts.q || '').trim().toLowerCase();
+      const deptFilter = opts.department && opts.department !== 'All' ? normalizeBusinessVerticalId(opts.department) : '';
+      const countyFilter = (opts.county || '').trim().toLowerCase();
+      const seenKeys = new Set(
+        mergedItems.map((i) => `${i.name.trim().toLowerCase()}|${(i.barcode || '').toLowerCase()}`)
+      );
+
+      const extraVerified: ExtraCatalogItem[] = [];
+      for (const rec of verifiedRecords) {
+        if (deptFilter && normalizeBusinessVerticalId(rec.department) !== deptFilter) continue;
+        if (countyFilter && rec.verified_county && rec.verified_county.toLowerCase() !== countyFilter) continue;
+        if (q) {
+          const hay = `${rec.name} ${rec.brand || ''} ${rec.barcode || ''} ${rec.verified_store} ${rec.department}`.toLowerCase();
+          if (!q.split(/\s+/).every((tok) => hay.includes(tok))) continue;
+        }
+        const k = `${rec.name.trim().toLowerCase()}|${(rec.barcode || '').toLowerCase()}`;
+        if (seenKeys.has(k)) continue;
+        seenKeys.add(k);
+        extraVerified.push({
+          id: rec.id,
+          name: rec.name,
+          ...(rec.barcode ? { barcode: rec.barcode } : {}),
+          department: rec.department,
+          category: rec.department,
+          ...(rec.brand ? { brand: rec.brand } : {}),
+          unit: rec.unit || 'unit(s)',
+          ...(rec.canonical_key ? { canonical_key: rec.canonical_key } : {}),
+          ...(rec.specs ? { specs: rec.specs } : {}),
+          ref_price: rec.verified_price,
+          store_hint: rec.verified_store,
+          ...(rec.verified_county ? { county: rec.verified_county } : {}),
+          ...(rec.image_url ? { image_url: rec.image_url } : {}),
+          verified: true,
+          verified_price: rec.verified_price,
+          verified_source: rec.verified_source,
+          verified_count: rec.verified_count,
+          verified_store: rec.verified_store,
+          verified_county: rec.verified_county,
+          verified_updated: rec.verified_updated,
+        });
+        if (extraVerified.length >= 12) break;
+      }
+      if (extraVerified.length > 0) {
+        const limit = opts.limit || 40;
+        const combined = [...extraVerified, ...mergedItems].slice(0, limit);
+        return {
+          ...base,
+          items: combined,
+          total: base.total + extraVerified.length,
+        };
+      }
+    }
+
+    return {
+      ...base,
+      items: mergedItems,
+    };
+  }
+
+  async recordMarketSignal(
+    _user: StoredUserRecord | null,
+    payload: {
+      kind: 'search' | 'view' | 'trip_add';
+      query?: string;
+      county?: string;
+      town?: string;
+      vendor_uid?: string;
+      product?: string;
+    }
+  ) {
+    const kind =
+      payload.kind === 'trip_add' || payload.kind === 'view' ? payload.kind : 'search';
+    const cleanQuery = String(payload.query || '').trim().slice(0, 80);
+    const cleanCounty = String(payload.county || '').trim().slice(0, 50);
+    const cleanVendorUid = String(payload.vendor_uid || '').trim().slice(0, 60);
+    const cleanProduct = String(payload.product || '').trim().slice(0, 100);
+    if (!cleanQuery && !cleanVendorUid && !cleanProduct) return { ok: true };
+
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const raw = await this.kv.get(MARKET_DEMAND_KEY);
+      const doc = decodePayload<{
+        searches?: Record<string, { query: string; count: number; county?: string }>;
+        vendors?: Record<
+          string,
+          {
+            views: number;
+            trip_adds: number;
+            skus: Record<string, { product: string; views: number; trip_adds: number }>;
+          }
+        >;
+      }>(raw) || { searches: {}, vendors: {} };
+
+      const searches = { ...(doc.searches || {}) };
+      const vendors = { ...(doc.vendors || {}) };
+
+      if (kind === 'search' && cleanQuery.length >= 2) {
+        const sKey = `${cleanCounty.toLowerCase()}:${cleanQuery.toLowerCase()}`;
+        const prev = searches[sKey] || { query: cleanQuery, count: 0, ...(cleanCounty ? { county: cleanCounty } : {}) };
+        searches[sKey] = {
+          query: cleanQuery,
+          count: prev.count + 1,
+          ...(cleanCounty ? { county: cleanCounty } : {}),
+        };
+      }
+
+      if (cleanVendorUid && (kind === 'view' || kind === 'trip_add')) {
+        const vRec = vendors[cleanVendorUid] || { views: 0, trip_adds: 0, skus: {} };
+        if (kind === 'view') vRec.views += 1;
+        if (kind === 'trip_add') vRec.trip_adds += 1;
+        if (cleanProduct) {
+          const pKey = cleanProduct.toLowerCase();
+          const prevSku = vRec.skus[pKey] || { product: cleanProduct, views: 0, trip_adds: 0 };
+          vRec.skus[pKey] = {
+            product: cleanProduct,
+            views: prevSku.views + (kind === 'view' ? 1 : 0),
+            trip_adds: prevSku.trip_adds + (kind === 'trip_add' ? 1 : 0),
+          };
+        }
+        vendors[cleanVendorUid] = vRec;
+      }
+
+      // Keep map bounded
+      const searchEntries = Object.entries(searches)
+        .sort((a, b) => b[1].count - a[1].count)
+        .slice(0, 250);
+      const boundedDoc = {
+        searches: Object.fromEntries(searchEntries),
+        vendors,
+      };
+      try {
+        await this.kv.saveIfUnchanged(MARKET_DEMAND_KEY, fingerprint(raw), encodePayload(boundedDoc, true));
+        break;
+      } catch (err) {
+        if (err instanceof ConflictError && attempt < 2) continue;
+        break;
+      }
+    }
+
+    if (cleanVendorUid && (kind === 'view' || kind === 'trip_add')) {
+      await this.mutateUserRecord(cleanVendorUid, (target) => {
+        if (!target.vendor_profile) return { changed: false, result: undefined };
+        const cur = target.vendor_profile.trial_plan || this.defaultTrialPlan();
+        const nextViews = cur.current_views + 1;
+        const nextStatus =
+          cur.status === 'trial_active' && nextViews >= cur.view_limit
+            ? 'milestone_reached'
+            : cur.status;
+        target.vendor_profile = {
+          ...target.vendor_profile,
+          trial_plan: {
+            ...cur,
+            current_views: nextViews,
+            status: nextStatus,
+          },
+        };
+        return { changed: true, result: undefined };
+      }).catch(() => undefined);
+    }
+
+    return { ok: true };
+  }
+
+  private async getDemandAnalyticsForVendor(user: StoredUserRecord): Promise<BusinessDemandAnalytics> {
+    const raw = await this.kv.get(MARKET_DEMAND_KEY);
+    const doc = decodePayload<{
+      searches?: Record<string, { query: string; count: number; county?: string }>;
+      vendors?: Record<
+        string,
+        {
+          views: number;
+          trip_adds: number;
+          skus: Record<string, { product: string; views: number; trip_adds: number }>;
+        }
+      >;
+    }>(raw);
+
+    const shopCounty = (user.vendor_profile?.county || '').trim().toLowerCase();
+    const allSearches = Object.values(doc?.searches || {});
+    const local_searches = allSearches
+      .filter((s) => !shopCounty || !s.county || s.county.toLowerCase() === shopCounty)
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 10);
+
+    const vStats = doc?.vendors?.[user.uid];
+    const top_viewed_skus = Object.values(vStats?.skus || {})
+      .sort((a, b) => b.trip_adds + b.views - (a.trip_adds + a.views))
+      .slice(0, 8);
+
+    return {
+      period_views: vStats?.views || user.vendor_profile?.trial_plan?.current_views || 0,
+      trip_adds: vStats?.trip_adds || 0,
+      local_searches,
+      top_viewed_skus,
+      updated: nowUtcIso(),
     };
   }
 

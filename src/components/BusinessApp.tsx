@@ -2,19 +2,24 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   ArrowLeftRight,
+  Award,
   Banknote,
   BarChart3,
   Barcode,
   Building2,
   Camera,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Clock,
   Copy,
   CreditCard,
   Database,
   Download,
   FileDown,
+  FileText,
+  Flame,
   Home,
   KeyRound,
   LayoutGrid,
@@ -38,6 +43,7 @@ import {
   Smartphone,
   Sparkles,
   Store,
+  Tag,
   Ticket,
   Trash2,
   TrendingUp,
@@ -51,7 +57,7 @@ import {
   X,
   CalendarDays,
 } from 'lucide-react';
-import { ApiHttpError, api } from '../lib/api.ts';
+import { ApiHttpError, api, clearCatalogCache } from '../lib/api.ts';
 import { getAppPlatform } from '../lib/appPlatform.ts';
 import { useExtraKenyanCatalog } from '../lib/extraCatalog.ts';
 import { compressProductPhotoHd } from '../lib/imageCompression.ts';
@@ -82,6 +88,7 @@ import {
 } from '../shared/etims.ts';
 import {
   analyzeSkuIntelligence,
+  computeBufferedPublicUnits,
   formatDisplayDate,
   formatMoney,
   formatQty,
@@ -111,6 +118,8 @@ const ALL_VENDOR_CATEGORIES = Array.from(
   ])
 );
 import type {
+  BusinessDemandAnalytics,
+  ErpConnectorType,
   EtimsQueueItem,
   EtimsVendorConfig,
   EventCategory,
@@ -119,6 +128,7 @@ import type {
   LocalEvent,
   MarketPriceEntry,
   PosConnectorStatus,
+  PriceVisibilityMode,
   SalePaymentMethod,
   SessionInfo,
   SponsoredAd,
@@ -131,10 +141,12 @@ import type {
   VendorSale,
   VendorSku,
   VendorStaffMember,
+  VendorTrialTier,
   VerticalQuickAction,
 } from '../shared/types.ts';
 import { BarcodeScannerModal } from './BarcodeScannerModal.tsx';
 import { BusinessTypeSelectorGrid } from './BusinessTypeSelectorGrid.tsx';
+import { PartnerBriefModal } from './PartnerBriefModal.tsx';
 import {
   EditRestockModal,
   EditSaleModal,
@@ -213,6 +225,9 @@ interface SkuDraftRow {
   unit: string;
   cost_price: string;
   sell_price: string;
+  promo_price: string;
+  promo_label: string;
+  stock_safety_buffer: string;
   units_remaining: string;
   initial_stock?: number;
   reorder_level: string;
@@ -242,6 +257,11 @@ function toSkuDraft(s: VendorSku): SkuDraftRow {
     unit: s.unit || 'unit(s)',
     cost_price: String(s.cost_price ?? 0),
     sell_price: String(s.sell_price ?? 0),
+    promo_price:
+      typeof s.promo_price === 'number' && s.promo_price > 0 ? String(s.promo_price) : '',
+    promo_label: s.promo_label || '',
+    stock_safety_buffer:
+      typeof s.stock_safety_buffer === 'number' ? String(s.stock_safety_buffer) : '',
     units_remaining: String(s.units_remaining ?? 0),
     initial_stock: s.initial_stock,
     reorder_level: String(s.reorder_level ?? 5),
@@ -517,6 +537,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
   // POS Modal & Vertical Quick Action Modals state
   const [posModalOpen, setPosModalOpen] = useState(false);
+  const [briefModalOpen, setBriefModalOpen] = useState(false);
+  const [demandAnalytics, setDemandAnalytics] = useState<BusinessDemandAnalytics | null>(null);
   const [revealedPosKey, setRevealedPosKey] = useState<string | null>(null);
   const [manualPosKey, setManualPosKey] = useState('');
   const [csvText, setCsvText] = useState('');
@@ -578,6 +600,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       if (bizRes.profile) {
         setProfile(bizRes.profile);
       }
+      setDemandAnalytics(bizRes.demand_analytics || null);
       const nextSkus = bizRes.skus || [];
       setSkus(nextSkus);
       setSkuDrafts(nextSkus.map(toSkuDraft));
@@ -659,6 +682,18 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         contact_info: (profile.contact_info || '').trim(),
         ...(profile.icon ? { icon: profile.icon } : {}),
         ...(profile.stock_display_mode ? { stock_display_mode: profile.stock_display_mode } : {}),
+        ...(typeof profile.stock_safety_buffer === 'number'
+          ? { stock_safety_buffer: Math.max(0, Math.floor(profile.stock_safety_buffer)) }
+          : {}),
+        ...(profile.price_visibility ? { price_visibility: profile.price_visibility } : {}),
+        ...(typeof profile.price_radius_km === 'number'
+          ? { price_radius_km: Math.max(1, Math.min(250, Math.round(profile.price_radius_km))) }
+          : {}),
+        ...(profile.erp_connector_type ? { erp_connector_type: profile.erp_connector_type } : {}),
+        ...(typeof profile.batch_sync_interval_min === 'number'
+          ? { batch_sync_interval_min: Math.max(0, Math.round(profile.batch_sync_interval_min)) }
+          : {}),
+        ...(profile.trial_plan ? { trial_plan: profile.trial_plan } : {}),
         ...(profile.mpesa_till_or_paybill?.trim()
           ? { mpesa_till_or_paybill: profile.mpesa_till_or_paybill.trim() }
           : {}),
@@ -677,10 +712,42 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         vendor_profile: res.vendor_profile || cleanProfile,
       });
       setEditingLocation(false);
-      onNotify('Shop location saved — your store is active.');
+      onNotify('Shop location & visibility safeguards saved — your store is active.');
       await onRefreshVendorMarket();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Failed to save shop location', 'err');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveProfileControls = async (patch: Partial<VendorProfile>, notice: string) => {
+    const nextProfile: VendorProfile = {
+      ...profile,
+      ...patch,
+      business_type: activeVerticalId,
+    };
+    setProfile(nextProfile);
+    if (!locationComplete) {
+      onNotify(`${notice} (Save your shop location to publish publicly.)`);
+      return;
+    }
+    setSaving(true);
+    try {
+      const res = await api.updateProfileSettings(session.token, {
+        enable_vendor: true,
+        vendor_profile: nextProfile,
+      });
+      const persisted = res.vendor_profile || nextProfile;
+      setProfile(persisted);
+      onUpdateSessionProfile({
+        role: res.role,
+        vendor_profile: persisted,
+      });
+      await onRefreshVendorMarket();
+      onNotify(notice);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to save store settings', 'err');
     } finally {
       setSaving(false);
     }
@@ -810,6 +877,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         unit: vertical.fields.defaultUnit,
         cost_price: '0',
         sell_price: '0',
+        promo_price: '',
+        promo_label: '',
+        stock_safety_buffer: '',
         units_remaining: '0',
         initial_stock: 0,
         reorder_level: '5',
@@ -864,6 +934,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         const cleanBrand = d.brand.trim();
         const sug = suggestCanonicalTitle(cleanName, cleanBrand, d.unit);
         const cleanSpecs = buildSpecsFromCustomFields(d.custom_fields, d.specs);
+        const parsedPromoPrice = Number(d.promo_price);
+        const parsedBuffer = Number(d.stock_safety_buffer);
         return {
           ...(d.isNew ? {} : { id: d.id }),
           sku_code: d.sku_code.trim() || cleanName.slice(0, 8).toUpperCase(),
@@ -879,6 +951,13 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           unit: d.unit,
           cost_price: Math.max(0, Number(d.cost_price || 0)),
           sell_price: Math.max(0, Number(d.sell_price || 0)),
+          ...(d.promo_price.trim() && Number.isFinite(parsedPromoPrice) && parsedPromoPrice > 0
+            ? { promo_price: parsedPromoPrice }
+            : {}),
+          ...(d.promo_label.trim() ? { promo_label: d.promo_label.trim() } : {}),
+          ...(d.stock_safety_buffer.trim() && Number.isFinite(parsedBuffer) && parsedBuffer >= 0
+            ? { stock_safety_buffer: Math.floor(parsedBuffer) }
+            : {}),
           units_remaining: nextUnits,
           initial_stock: initStock,
           reorder_level: Math.max(0, Number(d.reorder_level || 0)),
@@ -889,6 +968,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         };
       });
       const res = await api.bulkSaveSkus(session.token, upserts, deletedSkuIds);
+      clearCatalogCache();
       const savedSkus = res.skus || [];
       setSkus(savedSkus);
       setSkuDrafts(savedSkus.map(toSkuDraft));
@@ -897,7 +977,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         setSaleRows([emptySaleRow()]);
       }
       await onRefreshVendorMarket();
-      onNotify(`Saved ${savedSkus.length} SKU(s) & updated Vendor Prices`);
+      onNotify(`Saved ${savedSkus.length} SKU(s) & updated Kenyan Market verified prices`);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Failed to save inventory changes', 'err');
     } finally {
@@ -1361,6 +1441,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           unit: action.prefill?.unit || vertical.fields.defaultUnit,
           cost_price: '0',
           sell_price: '0',
+          promo_price: '',
+          promo_label: '',
+          stock_safety_buffer: '',
           units_remaining: '0',
           initial_stock: 0,
           reorder_level: '5',
@@ -1927,6 +2010,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
             image_url: '',
             cost_price: '0',
             sell_price: canonical.suggestedPrice ? String(canonical.suggestedPrice) : '0',
+            promo_price: '',
+            promo_label: '',
+            stock_safety_buffer: '',
             units_remaining: '1',
             initial_stock: 1,
             reorder_level: '5',
@@ -2034,6 +2120,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
             image_url: '',
             cost_price: '0',
             sell_price: canonical.suggestedPrice ? String(canonical.suggestedPrice) : '0',
+            promo_price: '',
+            promo_label: '',
+            stock_safety_buffer: '',
             units_remaining: '1',
             initial_stock: 1,
             reorder_level: '5',
@@ -3621,6 +3710,73 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   >
                     Relative Availability
                   </button>
+                </div>
+              </div>
+
+              {/* Phantom Inventory Safety Buffer & Anti-Scraping Price Controls */}
+              <div className="sm:col-span-2 lg:col-span-3 grid grid-cols-1 md:grid-cols-2 gap-3 rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5">
+                <div>
+                  <label className="block text-xs font-bold text-slate-900 mb-1">
+                    Phantom Inventory Safety Buffer (Storewide)
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      min="0"
+                      max="500"
+                      value={profile.stock_safety_buffer ?? 0}
+                      onChange={(e) =>
+                        setProfile((p) => ({
+                          ...p,
+                          stock_safety_buffer: Math.max(0, Math.floor(Number(e.target.value || 0))),
+                        }))
+                      }
+                      className="w-24 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-sm font-semibold tabular-nums"
+                    />
+                    <span className="text-[11px] text-slate-600">
+                      units held back from public stock counts to prevent damaged/trolley shelf misses.
+                    </span>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-900 mb-1">
+                    Anti-Price-Scraping Visibility
+                  </label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      value={profile.price_visibility || 'public'}
+                      onChange={(e) =>
+                        setProfile((p) => ({
+                          ...p,
+                          price_visibility: e.target.value as PriceVisibilityMode,
+                        }))
+                      }
+                      className="flex-1 min-w-[180px] rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold"
+                    >
+                      <option value="public">Public Prices (All Shoppers)</option>
+                      <option value="promo_only">Stock + Promo Offers Only (Hide Shelf Prices)</option>
+                      <option value="geo_radius">Local Radius Only (Hide Outside Catchment)</option>
+                    </select>
+                    {(profile.price_visibility || 'public') === 'geo_radius' && (
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="number"
+                          min="1"
+                          max="250"
+                          value={profile.price_radius_km ?? 15}
+                          onChange={(e) =>
+                            setProfile((p) => ({
+                              ...p,
+                              price_radius_km: Math.max(1, Math.min(250, Number(e.target.value || 15))),
+                            }))
+                          }
+                          className="w-16 rounded-xl border border-slate-300 bg-white px-2 py-1.5 text-xs font-semibold tabular-nums"
+                        />
+                        <span className="text-[11px] text-slate-600 font-semibold">km</span>
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
 
@@ -5377,6 +5533,63 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     ))}
                                   </select>
                                 </div>
+                                <div>
+                                  <label className="block text-[10px] font-semibold text-amber-700 mb-0.5">
+                                    Promo Price (Optional)
+                                  </label>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="any"
+                                    placeholder="Offer price"
+                                    value={row.promo_price}
+                                    onChange={(e) =>
+                                      setSkuDrafts((prev) =>
+                                        prev.map((d) =>
+                                          d.id === row.id ? { ...d, promo_price: e.target.value } : d
+                                        )
+                                      )
+                                    }
+                                    className="w-full rounded-lg border border-amber-300 bg-amber-50/40 px-2.5 py-1.5 tabular-nums"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[10px] font-semibold text-amber-700 mb-0.5">
+                                    Offer Tag / Buffer
+                                  </label>
+                                  <div className="flex items-center gap-1">
+                                    <input
+                                      type="text"
+                                      placeholder="Weekend Deal"
+                                      value={row.promo_label}
+                                      onChange={(e) =>
+                                        setSkuDrafts((prev) =>
+                                          prev.map((d) =>
+                                            d.id === row.id ? { ...d, promo_label: e.target.value } : d
+                                          )
+                                        )
+                                      }
+                                      className="flex-1 min-w-0 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-[11px]"
+                                    />
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      title="Per-SKU Safety Buffer"
+                                      placeholder={String(profile.stock_safety_buffer ?? 0)}
+                                      value={row.stock_safety_buffer}
+                                      onChange={(e) =>
+                                        setSkuDrafts((prev) =>
+                                          prev.map((d) =>
+                                            d.id === row.id
+                                              ? { ...d, stock_safety_buffer: e.target.value }
+                                              : d
+                                          )
+                                        )
+                                      }
+                                      className="w-14 rounded-lg border border-slate-300 bg-white px-1.5 py-1.5 text-[11px] tabular-nums"
+                                    />
+                                  </div>
+                                </div>
                               </div>
 
                               {/* Bottom Row: Velocity Metric Left + Thumb-Friendly Stepper Right */}
@@ -5953,6 +6166,72 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                                 </option>
                                               ))}
                                             </select>
+                                          </div>
+                                          <div>
+                                            <label className="block text-[10px] font-semibold text-amber-700 mb-0.5">
+                                              Promo Price (KES · Optional)
+                                            </label>
+                                            <input
+                                              type="number"
+                                              min="0"
+                                              step="any"
+                                              value={row.promo_price}
+                                              placeholder="Featured in Offers tab"
+                                              onChange={(e) =>
+                                                setSkuDrafts((prev) =>
+                                                  prev.map((d) =>
+                                                    d.id === row.id ? { ...d, promo_price: e.target.value } : d
+                                                  )
+                                                )
+                                              }
+                                              className="w-full rounded-lg border border-amber-300 bg-amber-50/40 px-2.5 py-1.5 tabular-nums"
+                                            />
+                                          </div>
+                                          <div>
+                                            <label className="block text-[10px] font-semibold text-amber-700 mb-0.5">
+                                              Promo Tag / Offer Label
+                                            </label>
+                                            <input
+                                              type="text"
+                                              value={row.promo_label}
+                                              placeholder="e.g. Weekend Deal, Flash Offer"
+                                              onChange={(e) =>
+                                                setSkuDrafts((prev) =>
+                                                  prev.map((d) =>
+                                                    d.id === row.id ? { ...d, promo_label: e.target.value } : d
+                                                  )
+                                                )
+                                              }
+                                              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+                                            />
+                                          </div>
+                                          <div>
+                                            <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                                              SKU Safety Buffer (Public Stock:{' '}
+                                              {computeBufferedPublicUnits(
+                                                Number(row.units_remaining || 0),
+                                                row.stock_safety_buffer.trim()
+                                                  ? Number(row.stock_safety_buffer)
+                                                  : profile.stock_safety_buffer
+                                              )}
+                                              )
+                                            </label>
+                                            <input
+                                              type="number"
+                                              min="0"
+                                              value={row.stock_safety_buffer}
+                                              placeholder={`Store default (${profile.stock_safety_buffer ?? 0})`}
+                                              onChange={(e) =>
+                                                setSkuDrafts((prev) =>
+                                                  prev.map((d) =>
+                                                    d.id === row.id
+                                                      ? { ...d, stock_safety_buffer: e.target.value }
+                                                      : d
+                                                  )
+                                                )
+                                              }
+                                              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 tabular-nums"
+                                            />
                                           </div>
                                           <div>
                                             <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
@@ -7232,7 +7511,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         ? 'Update headline, policy, accepted payment, or poster image for your existing promotion.'
                         : appPlatform === 'android_twa'
                         ? 'View and edit your store promotions here. Publishing new ad boosts is managed on the web dashboard.'
-                        : 'Pay KES 100 via Safaricom M-Pesa STK Push to publish your store offer directly in Household Summary and Vendor Prices.'}
+                        : 'Pay KES 100 via Safaricom M-Pesa STK Push to publish a store campaign in the Promotions & Offers tab — or add free Promo Prices directly on individual SKUs in Inventory.'}
                     </p>
 
                     {adStatusNotice && (
@@ -7731,6 +8010,229 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         </div>
                       )}
                     </div>
+
+                    {/* Local Shopper Demand & Foot-Traffic Signals */}
+                    <div className="bento-glass p-5 space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                            <Flame className="w-4 h-4 text-amber-600" />
+                            Local Shopper Demand &amp; Foot-Traffic Signals
+                          </h3>
+                          <p className="text-xs text-slate-500">
+                            Pre-shopping trip saves &amp; live local searches driving walk-in shoppers to your physical aisles (zero delivery commission).
+                          </p>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+                          <p className="text-xs font-semibold text-slate-500">Product Views</p>
+                          <p className="text-xl font-bold text-slate-900 mt-0.5 tabular-nums">
+                            {demandAnalytics?.period_views ?? 0}
+                          </p>
+                        </div>
+                        <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5">
+                          <p className="text-xs font-semibold text-[#248F3B]">Add-to-Trip Intent</p>
+                          <p className="text-xl font-bold text-[#248F3B] mt-0.5 tabular-nums">
+                            {demandAnalytics?.trip_adds ?? 0}
+                          </p>
+                        </div>
+                        <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-3.5">
+                          <p className="text-xs font-semibold text-[#1F5FCF]">
+                            {profile.county || 'County'} Searches
+                          </p>
+                          <p className="text-xl font-bold text-[#1F5FCF] mt-0.5 tabular-nums">
+                            {(demandAnalytics?.local_searches || []).reduce((acc, s) => acc + s.count, 0)}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                        <div className="rounded-xl border border-slate-200 p-3 space-y-1.5">
+                          <p className="font-bold text-slate-800">Top Local Search Terms</p>
+                          {(demandAnalytics?.local_searches || []).length === 0 ? (
+                            <p className="text-slate-500">Local search terms will appear as nearby shoppers browse.</p>
+                          ) : (
+                            <div className="flex flex-wrap gap-1.5">
+                              {demandAnalytics!.local_searches.map((t) => (
+                                <span
+                                  key={`${t.county || 'all'}-${t.query}`}
+                                  className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2.5 py-1 font-medium text-slate-800"
+                                >
+                                  {t.query}
+                                  <strong className="text-[#248F3B]">({t.count})</strong>
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                        <div className="rounded-xl border border-slate-200 p-3 space-y-1.5">
+                          <p className="font-bold text-slate-800">Most Demanded Store Products</p>
+                          {(demandAnalytics?.top_viewed_skus || []).length === 0 ? (
+                            <p className="text-slate-500">Top items added to shopper trips will appear here.</p>
+                          ) : (
+                            <div className="space-y-1">
+                              {demandAnalytics!.top_viewed_skus.map((p) => (
+                                <div key={p.product} className="flex items-center justify-between">
+                                  <span className="truncate font-medium text-slate-700">{p.product}</span>
+                                  <span className="font-bold text-slate-900 tabular-nums shrink-0 ml-2">
+                                    {p.trip_adds} trips · {p.views} views
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Founding Partner 90-Day / 500-View Trial & 50% Rate-Lock Tracker */}
+                    {(() => {
+                      const trial = profile.trial_plan || {
+                        status: 'trial_active' as const,
+                        tier: 'micro' as VendorTrialTier,
+                        started_at: new Date().toISOString(),
+                        expires_at: new Date(Date.now() + 90 * 86400_000).toISOString(),
+                        view_limit: 500,
+                        current_views: 0,
+                        locked_discount_pct: 50,
+                      };
+                      const viewPct = Math.min(
+                        100,
+                        Math.round(((trial.current_views || 0) / Math.max(1, trial.view_limit || 500)) * 100)
+                      );
+                      return (
+                        <div className="bento-glass p-5 space-y-4 border border-emerald-200/80">
+                          <div className="flex flex-wrap items-start justify-between gap-3">
+                            <div>
+                              <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                                <Award className="w-4 h-4 text-[#2EAB48]" />
+                                Founding Partner Pilot · 90-Day / {trial.view_limit || 500}-View Free Trial
+                              </h3>
+                              <p className="text-xs text-slate-600 mt-0.5">
+                                {trial.locked_discount_pct || 50}% Founding Partner rate lock for 12 months when active (keep stock updated &amp; post weekly offers).
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setBriefModalOpen(true)}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shrink-0"
+                            >
+                              <FileText className="w-3.5 h-3.5" />
+                              1-Page E2EE &amp; Partner Brief
+                            </button>
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between text-xs font-semibold">
+                              <span className="text-slate-700">
+                                Trial View Quota: {trial.current_views || 0} / {trial.view_limit || 500} views
+                              </span>
+                              <span className="text-[#248F3B] tabular-nums">{viewPct}% used</span>
+                            </div>
+                            <div className="w-full h-2.5 rounded-full bg-slate-200 overflow-hidden">
+                              <div
+                                className="h-full bg-[#2EAB48] transition-all"
+                                style={{ width: `${viewPct}%` }}
+                              />
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                            <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 flex items-center gap-2">
+                              {trial.last_stock_update_at ? (
+                                <CheckCircle2 className="w-4 h-4 text-[#2EAB48] shrink-0" />
+                              ) : (
+                                <Clock className="w-4 h-4 text-amber-600 shrink-0" />
+                              )}
+                              <div>
+                                <p className="font-bold text-slate-900">Recent Inventory Sync</p>
+                                <p className="text-[11px] text-slate-500">
+                                  {trial.last_stock_update_at
+                                    ? `Updated ${new Date(trial.last_stock_update_at).toLocaleDateString()}`
+                                    : 'Save or restock SKUs to activate'}
+                                </p>
+                              </div>
+                            </div>
+                            <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 flex items-center gap-2">
+                              {trial.last_promo_posted_at ? (
+                                <CheckCircle2 className="w-4 h-4 text-[#2EAB48] shrink-0" />
+                              ) : (
+                                <Tag className="w-4 h-4 text-amber-600 shrink-0" />
+                              )}
+                              <div>
+                                <p className="font-bold text-slate-900">Weekly Promo / Offer</p>
+                                <p className="text-[11px] text-slate-500">
+                                  {trial.last_promo_posted_at
+                                    ? `Last posted ${new Date(trial.last_promo_posted_at).toLocaleDateString()}`
+                                    : 'Set a SKU promo price or store offer'}
+                                </p>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <p className="text-xs font-bold text-slate-800">
+                              Select Store Tier (50% Founding Lock Applied After Free Trial):
+                            </p>
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                              {(
+                                [
+                                  {
+                                    id: 'micro' as VendorTrialTier,
+                                    label: 'Micro / Estate',
+                                    std: 'KES 500–1,000/mo',
+                                    locked: 'KES 250–500/mo',
+                                  },
+                                  {
+                                    id: 'sme' as VendorTrialTier,
+                                    label: 'SME & Minimarts',
+                                    std: 'KES 1,500–3,000/mo',
+                                    locked: 'KES 750–1,500/mo',
+                                  },
+                                  {
+                                    id: 'chain' as VendorTrialTier,
+                                    label: 'Regional Chains',
+                                    std: 'KES 5,000–15,000+/mo',
+                                    locked: 'KES 2,500–7,500+/mo',
+                                  },
+                                ]
+                              ).map((tOpt) => {
+                                const selected = (trial.tier || 'micro') === tOpt.id;
+                                return (
+                                  <button
+                                    key={tOpt.id}
+                                    type="button"
+                                    disabled={saving}
+                                    onClick={() =>
+                                      void handleSaveProfileControls(
+                                        {
+                                          trial_plan: {
+                                            ...trial,
+                                            tier: tOpt.id,
+                                          },
+                                        },
+                                        `Founding Partner tier set to ${tOpt.label} (50% rate lock)`
+                                      )
+                                    }
+                                    className={`text-left rounded-xl border p-3 transition-all ${
+                                      selected
+                                        ? 'border-[#2EAB48] bg-emerald-50/80 shadow-xs'
+                                        : 'border-slate-200 bg-white hover:border-slate-300'
+                                    }`}
+                                  >
+                                    <p className="text-xs font-bold text-slate-900">{tOpt.label}</p>
+                                    <p className="text-[11px] font-bold text-[#248F3B] mt-0.5">
+                                      {tOpt.locked}
+                                    </p>
+                                    <p className="text-[10px] text-slate-500 line-through">{tOpt.std}</p>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
                 ) : (
                   <SummaryView
@@ -8033,6 +8535,25 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
                     <button
                       type="button"
+                      onClick={() => setBriefModalOpen(true)}
+                      className="bento-glass p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
+                    >
+                      <div
+                        className="w-9 h-9 rounded-xl border flex items-center justify-center"
+                        style={{
+                          background: vertical.theme.tintBgCss,
+                          borderColor: vertical.theme.tintBorderCss,
+                        }}
+                      >
+                        <FileText className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
+                      </div>
+                      <span className="text-xs font-bold text-slate-900">
+                        1-Page E2EE &amp; Partner Brief
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={() => onOpenAccount(session.admin ? 'admin' : 'help')}
                       className="bento-glass p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
                     >
@@ -8232,6 +8753,92 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   </div>
                 </div>
               )}
+            </div>
+
+            {/* ERP / POS Plug-in & Scheduled Read-Only Batch Sync Cadence */}
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h3 className="text-xs font-bold uppercase text-slate-800">
+                    ERP Plug-In &amp; Read-Only Batch Sync Cadence
+                  </h3>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Recommended: push read-only catalog batches every 15–30 minutes instead of hooking into live checkout tills.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setBriefModalOpen(true)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-[11px] font-semibold text-slate-800 hover:bg-slate-100"
+                >
+                  <FileText className="w-3.5 h-3.5 text-[#2EAB48]" />
+                  Architecture Brief
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    ERP / POS Vendor Connector
+                  </label>
+                  <select
+                    value={profile.erp_connector_type || 'custom_rest'}
+                    onChange={(e) =>
+                      setProfile((p) => ({
+                        ...p,
+                        erp_connector_type: e.target.value as ErpConnectorType,
+                      }))
+                    }
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
+                  >
+                    <option value="custom_rest">Custom Read-Only REST / CSV</option>
+                    <option value="odoo">Odoo ERP Plug-in</option>
+                    <option value="erpnext">ERPNext / Frappe Connector</option>
+                    <option value="ms_dynamics">Microsoft Dynamics 365 / NAV</option>
+                    <option value="ipay_pesapal">iPay / PesaPal POS Integration</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Batch Sync Interval
+                  </label>
+                  <select
+                    value={String(profile.batch_sync_interval_min ?? 30)}
+                    onChange={(e) =>
+                      setProfile((p) => ({
+                        ...p,
+                        batch_sync_interval_min: Number(e.target.value),
+                      }))
+                    }
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
+                  >
+                    <option value="15">Every 15 Minutes (Read-Only Batch)</option>
+                    <option value="30">Every 30 Minutes (Recommended Default)</option>
+                    <option value="60">Every 60 Minutes (Low Bandwidth)</option>
+                    <option value="0">Manual CSV / Webhook Only</option>
+                  </select>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <p className="text-[11px] text-slate-600">
+                  <strong>E2EE Isolation:</strong> Cost prices &amp; private ledgers stay encrypted; only public availability is cached.
+                </p>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() =>
+                    void handleSaveProfileControls(
+                      {
+                        erp_connector_type: profile.erp_connector_type || 'custom_rest',
+                        batch_sync_interval_min: profile.batch_sync_interval_min ?? 30,
+                      },
+                      'ERP connector & read-only batch cadence saved'
+                    )
+                  }
+                  className="px-3.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold"
+                >
+                  Save Connector Policy
+                </button>
+              </div>
             </div>
 
             <div className="space-y-2">
@@ -8985,6 +9592,14 @@ Body:
         }
         onClose={() => setBarcodeScannerState((prev) => ({ ...prev, open: false }))}
         onDetected={handleDetectedBarcode}
+      />
+
+      <PartnerBriefModal
+        open={briefModalOpen}
+        shopName={profile.shop_name || session.username}
+        profile={profile}
+        onClose={() => setBriefModalOpen(false)}
+        onNotify={(msg) => onNotify(msg)}
       />
     </div>
   );
