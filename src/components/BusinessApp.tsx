@@ -123,12 +123,18 @@ import {
 } from '../shared/summaryCore.ts';
 import {
   CATEGORIES,
-  SUBSCRIPTION_TIERS,
+  SUBSCRIPTION_TIER_ORDER,
   UNITS,
   defaultPricingConfig,
   normalizePlatformPricing,
   resolveAdTierSpec,
+  resolveSubscriptionTierSpec,
 } from '../shared/syncCore.ts';
+import {
+  applySubscriptionDiscount,
+  resolveEffectiveBusinessEntitlements,
+  resolveFreeSkuLimitForVertical,
+} from '../shared/subscriptionEntitlements.ts';
 import {
   BUSINESS_VERTICALS,
   buildSpecsFromCustomFields,
@@ -163,6 +169,8 @@ import type {
   BankSettlementStatus,
   BankTransferRail,
   BusinessDemandAnalytics,
+  BusinessEntitlementSummary,
+  BusinessSubscriptionPayment,
   C2bPoolTransaction,
   CardTerminalMode,
   CardTerminalProfile,
@@ -199,6 +207,7 @@ import type {
   SignedOfflineLicense,
   SponsoredAd,
   StockDisplayMode,
+  SubscriptionPaymentMethod,
   SubscriptionTierId,
   TransportDispatchRecord,
   UnifiedCardPaymentResult,
@@ -210,6 +219,7 @@ import type {
   VendorSale,
   VendorSku,
   VendorStaffMember,
+  VendorSubscriptionOverride,
   VendorTrialTier,
   VerticalQuickAction,
 } from '../shared/types.ts';
@@ -676,8 +686,32 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       return null;
     }
   });
-  const [subscriptionTier, setSubscriptionTier] = useState<SubscriptionTierId>('starter');
+  const [subscriptionTier, setSubscriptionTier] = useState<SubscriptionTierId>('free');
   const [subscriptionBilling, setSubscriptionBilling] = useState<'monthly' | 'annual'>('monthly');
+  const [subscriptionPaidUntil, setSubscriptionPaidUntil] = useState<string | null>(null);
+  const [subscriptionOverride, setSubscriptionOverride] =
+    useState<VendorSubscriptionOverride | null>(null);
+  const [serverEntitlements, setServerEntitlements] = useState<BusinessEntitlementSummary | null>(
+    null
+  );
+  const [subscriptionPayments, setSubscriptionPayments] = useState<BusinessSubscriptionPayment[]>(
+    []
+  );
+  const [subCheckoutTarget, setSubCheckoutTarget] = useState<{
+    tier: SubscriptionTierId;
+    billing: 'monthly' | 'annual';
+  } | null>(null);
+  const [subPayMethod, setSubPayMethod] = useState<SubscriptionPaymentMethod>('mpesa_stk');
+  const [subPhone, setSubPhone] = useState('');
+  const [subReference, setSubReference] = useState('');
+  const [subNotes, setSubNotes] = useState('');
+  const [subCheckoutNotice, setSubCheckoutNotice] = useState<{
+    tone: 'ok' | 'warn' | 'err';
+    text: string;
+  } | null>(null);
+  const [subPollingPaymentId, setSubPollingPaymentId] = useState<string | null>(null);
+  const subPollTimerRef = useRef<number | null>(null);
+  const [skuQuotaWarning, setSkuQuotaWarning] = useState<string | null>(null);
   const [licenseLastSeenMs, setLicenseLastSeenMs] = useState<number>(() => {
     try {
       return Number(localStorage.getItem(`maze_license_last_seen_${session.uid}`) || 0) || 0;
@@ -926,6 +960,18 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       if (bizRes.subscription_billing) {
         setSubscriptionBilling(bizRes.subscription_billing);
       }
+      if (bizRes.subscription_paid_until !== undefined) {
+        setSubscriptionPaidUntil(bizRes.subscription_paid_until || null);
+      }
+      if (bizRes.subscription_override !== undefined) {
+        setSubscriptionOverride(bizRes.subscription_override || null);
+      }
+      if (bizRes.subscription_payments) {
+        setSubscriptionPayments(bizRes.subscription_payments);
+      }
+      if (bizRes.entitlements) {
+        setServerEntitlements(bizRes.entitlements);
+      }
       const serverNow = bizRes.server_now_ms || Date.now();
       setLicenseLastSeenMs((prev) => {
         const nextLastSeen = updateMonotonicLastSeen(
@@ -1082,6 +1128,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       if (cardEcrPollTimerRef.current) {
         window.clearInterval(cardEcrPollTimerRef.current);
       }
+      if (subPollTimerRef.current) {
+        window.clearInterval(subPollTimerRef.current);
+      }
     };
   }, []);
 
@@ -1091,6 +1140,35 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   );
   const vertical = useMemo(() => getBusinessVertical(activeVerticalId), [activeVerticalId]);
   const [showRowBarcodes, setShowRowBarcodes] = useState(vertical.fields.showBarcode);
+
+  const effectiveEntitlements = useMemo<BusinessEntitlementSummary>(() => {
+    return resolveEffectiveBusinessEntitlements({
+      uid: session.uid,
+      username: session.username,
+      admin: session.admin,
+      businessType: activeVerticalId,
+      storedTier: serverEntitlements?.stored_tier ?? subscriptionTier,
+      billing: serverEntitlements?.billing ?? subscriptionBilling,
+      paidUntil: subscriptionPaidUntil ?? serverEntitlements?.paid_until ?? null,
+      pricing: platformPricing,
+      override: subscriptionOverride,
+      skuCount: skus.length,
+      staff,
+    });
+  }, [
+    activeVerticalId,
+    platformPricing,
+    serverEntitlements,
+    session.admin,
+    session.uid,
+    session.username,
+    skus.length,
+    staff,
+    subscriptionBilling,
+    subscriptionOverride,
+    subscriptionPaidUntil,
+    subscriptionTier,
+  ]);
 
   useEffect(() => {
     setShowRowBarcodes(vertical.fields.showBarcode);
@@ -1434,13 +1512,18 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       setSkus(savedSkus);
       setSkuDrafts(savedSkus.map(toSkuDraft));
       setDeletedSkuIds([]);
+      setSkuQuotaWarning(null);
       if (saleRows.length === 0) {
         setSaleRows([emptySaleRow()]);
       }
       await onRefreshVendorMarket();
       onNotify(`Saved ${savedSkus.length} SKU(s) & updated Kenyan Market verified prices`);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Failed to save inventory changes', 'err');
+      const msg = err instanceof Error ? err.message : 'Failed to save inventory changes';
+      if ((err instanceof ApiHttpError && err.status === 402) || /allows up to .* SKUs/i.test(msg)) {
+        setSkuQuotaWarning(msg);
+      }
+      onNotify(msg, 'err');
     } finally {
       setSaving(false);
     }
@@ -2762,6 +2845,39 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     }
   };
 
+  const applyActivatedSubscriptionLicense = useCallback(
+    (
+      license: SignedOfflineLicense,
+      tier: SubscriptionTierId,
+      billing: 'monthly' | 'annual',
+      serverNowMs?: number,
+      entitlements?: BusinessEntitlementSummary | null
+    ) => {
+      setOfflineLicense(license);
+      setSubscriptionTier(tier);
+      setSubscriptionBilling(billing);
+      if (entitlements) {
+        setServerEntitlements(entitlements);
+        setSubscriptionPaidUntil(entitlements.paid_until ?? null);
+      } else if (license?.payload?.expires_at_ms) {
+        setSubscriptionPaidUntil(new Date(license.payload.expires_at_ms).toISOString());
+      }
+      const nextLastSeen = updateMonotonicLastSeen(
+        licenseLastSeenMsRef.current,
+        serverNowMs || Date.now()
+      );
+      licenseLastSeenMsRef.current = nextLastSeen;
+      setLicenseLastSeenMs(nextLastSeen);
+      try {
+        localStorage.setItem(`maze_offline_license_${session.uid}`, JSON.stringify(license));
+        localStorage.setItem(`maze_license_last_seen_${session.uid}`, String(nextLastSeen));
+      } catch {
+        // ignore quota issues
+      }
+    },
+    [session.uid]
+  );
+
   const handleRefreshLicenseToken = async () => {
     setLicenseBusy(true);
     try {
@@ -2769,21 +2885,13 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         tier: subscriptionTier,
         billing: subscriptionBilling,
       });
-      setOfflineLicense(res.license);
-      setSubscriptionTier(res.tier);
-      setSubscriptionBilling(res.billing);
-      const nextLastSeen = updateMonotonicLastSeen(
-        licenseLastSeenMsRef.current,
-        res.server_now_ms || Date.now()
+      applyActivatedSubscriptionLicense(
+        res.license,
+        res.tier,
+        res.billing,
+        res.server_now_ms,
+        res.entitlements
       );
-      licenseLastSeenMsRef.current = nextLastSeen;
-      setLicenseLastSeenMs(nextLastSeen);
-      try {
-        localStorage.setItem(`maze_offline_license_${session.uid}`, JSON.stringify(res.license));
-        localStorage.setItem(`maze_license_last_seen_${session.uid}`, String(nextLastSeen));
-      } catch {
-        // ignore quota issues
-      }
       onNotify('Signed offline license refreshed (5-day grace window active)');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Failed to refresh offline license', 'err');
@@ -2792,34 +2900,163 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     }
   };
 
+  const handleRefreshSubscriptionPayment = useCallback(
+    async (paymentId: string) => {
+      try {
+        const res = await api.getBusinessSubscriptionPaymentStatus(session.token, paymentId);
+        if (res.entitlements) {
+          setServerEntitlements(res.entitlements);
+          setSubscriptionPaidUntil(res.entitlements.paid_until ?? null);
+        }
+        if (res.payment) {
+          setSubscriptionPayments((prev) => [
+            res.payment,
+            ...prev.filter((p) => p.id !== res.payment.id),
+          ]);
+        }
+        if (res.payment.status === 'paid' && res.license) {
+          if (subPollTimerRef.current) {
+            window.clearInterval(subPollTimerRef.current);
+            subPollTimerRef.current = null;
+          }
+          setSubPollingPaymentId(null);
+          applyActivatedSubscriptionLicense(
+            res.license,
+            res.payment.tier,
+            res.payment.billing,
+            Date.now(),
+            res.entitlements
+          );
+          setSubCheckoutTarget(null);
+          const msg = `Subscription confirmed (${res.payment.mpesa_receipt || res.payment.reference || res.payment.method.toUpperCase()})! ${res.payment.tier.toUpperCase()} plan is active.`;
+          setSubCheckoutNotice({ tone: 'ok', text: msg });
+          onNotify(msg);
+          return true;
+        }
+        if (res.payment.status === 'failed' || res.payment.status === 'cancelled') {
+          if (subPollTimerRef.current) {
+            window.clearInterval(subPollTimerRef.current);
+            subPollTimerRef.current = null;
+          }
+          setSubPollingPaymentId(null);
+          setSubCheckoutNotice({
+            tone: 'err',
+            text: res.payment.notes || 'Payment request was cancelled or rejected.',
+          });
+          return true;
+        }
+      } catch {
+        // ignore transient poll failures
+      }
+      return false;
+    },
+    [applyActivatedSubscriptionLicense, onNotify, session.token]
+  );
+
+  const startSubscriptionPaymentPolling = useCallback(
+    (paymentId: string) => {
+      if (subPollTimerRef.current) {
+        window.clearInterval(subPollTimerRef.current);
+      }
+      setSubPollingPaymentId(paymentId);
+      let attempts = 0;
+      subPollTimerRef.current = window.setInterval(async () => {
+        attempts += 1;
+        const done = await handleRefreshSubscriptionPayment(paymentId);
+        if (done) return;
+        if (attempts >= 30) {
+          if (subPollTimerRef.current) {
+            window.clearInterval(subPollTimerRef.current);
+            subPollTimerRef.current = null;
+          }
+          setSubPollingPaymentId(null);
+          setSubCheckoutNotice({
+            tone: 'warn',
+            text: 'Waiting for M-Pesa callback confirmation. Click "Check Status" below once you enter your PIN.',
+          });
+        }
+      }, 3000);
+    },
+    [handleRefreshSubscriptionPayment]
+  );
+
   const handleCheckoutSubscription = async (
     targetTier: SubscriptionTierId,
     billing: 'monthly' | 'annual'
   ) => {
+    if (isStoreApp) {
+      setSubCheckoutNotice({
+        tone: 'warn',
+        text: 'To comply with Google Play & Microsoft Store billing policies, Maze® Business subscriptions are paid on the Maze® Web Dashboard.',
+      });
+      return;
+    }
+    if (subPayMethod === 'mpesa_stk' && !subPhone.trim()) {
+      setSubCheckoutNotice({
+        tone: 'err',
+        text: 'Enter your Safaricom M-Pesa phone number (e.g. 0712 345 678) for STK Push.',
+      });
+      return;
+    }
     setLicenseBusy(true);
+    setSubCheckoutNotice(null);
     try {
       const res = await api.checkoutBusinessSubscription(session.token, {
         tier: targetTier,
         billing,
+        method: subPayMethod,
+        ...(subPayMethod === 'mpesa_stk' ? { phone: subPhone.trim() } : {}),
+        ...(subPayMethod !== 'mpesa_stk' && subReference.trim()
+          ? { reference: subReference.trim() }
+          : {}),
+        ...(subNotes.trim() ? { notes: subNotes.trim() } : {}),
+        source_platform: appPlatform,
       });
-      setOfflineLicense(res.license);
-      setSubscriptionTier(res.tier);
-      setSubscriptionBilling(res.billing);
-      const nextLastSeen = updateMonotonicLastSeen(
-        licenseLastSeenMsRef.current,
-        res.server_now_ms || Date.now()
-      );
-      licenseLastSeenMsRef.current = nextLastSeen;
-      setLicenseLastSeenMs(nextLastSeen);
-      try {
-        localStorage.setItem(`maze_offline_license_${session.uid}`, JSON.stringify(res.license));
-        localStorage.setItem(`maze_license_last_seen_${session.uid}`, String(nextLastSeen));
-      } catch {
-        // ignore quota issues
+      if (res.entitlements) {
+        setServerEntitlements(res.entitlements);
       }
-      onNotify(`Activated ${targetTier.toUpperCase()} (${billing}) license · KES ${res.amount_kes}`);
+      if (res.payment) {
+        const pay = res.payment;
+        setSubscriptionPayments((prev) => [pay, ...prev.filter((p) => p.id !== pay.id)]);
+      }
+      if (res.pending && res.payment) {
+        setSubCheckoutNotice({
+          tone: subPayMethod === 'mpesa_stk' ? 'warn' : 'ok',
+          text:
+            res.customer_message ||
+            (subPayMethod === 'mpesa_stk'
+              ? `M-Pesa STK Push sent for KES ${formatMoney(res.amount_kes)}. Enter your PIN on phone ${subPhone.trim()}.`
+              : `Submitted ${subPayMethod.replace('_', ' ')} invoice for KES ${formatMoney(res.amount_kes)}. Waiting for Admin confirmation.`),
+        });
+        if (subPayMethod === 'mpesa_stk') {
+          startSubscriptionPaymentPolling(res.payment.id);
+        } else {
+          setSubReference('');
+          setSubNotes('');
+          setSubCheckoutTarget(null);
+        }
+        onNotify(
+          subPayMethod === 'mpesa_stk'
+            ? 'M-Pesa STK prompt sent — enter PIN to activate plan'
+            : 'Subscription invoice submitted for Admin approval'
+        );
+      } else if (res.license) {
+        applyActivatedSubscriptionLicense(
+          res.license,
+          res.tier,
+          res.billing,
+          res.server_now_ms,
+          res.entitlements
+        );
+        setSubCheckoutTarget(null);
+        const okText = `Activated ${targetTier.toUpperCase()} (${billing}) license · KES ${formatMoney(res.amount_kes)}`;
+        setSubCheckoutNotice({ tone: 'ok', text: okText });
+        onNotify(okText);
+      }
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Subscription checkout failed', 'err');
+      const msg = err instanceof Error ? err.message : 'Subscription checkout failed';
+      setSubCheckoutNotice({ tone: 'err', text: msg });
+      onNotify(msg, 'err');
     } finally {
       setLicenseBusy(false);
     }
@@ -7121,6 +7358,82 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       </button>
                     </div>
                   </div>
+
+                  {/* Dynamic Subscription SKU Quota Bar */}
+                  <div
+                    className={`rounded-xl border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs ${
+                      effectiveEntitlements.exempt
+                        ? 'border-[#BCE6C6] bg-[#ECF9F0]/80 text-[#248F3B]'
+                        : effectiveEntitlements.at_sku_cap
+                        ? 'border-red-300 bg-red-50 text-[#D92B2B]'
+                        : effectiveEntitlements.near_sku_cap
+                        ? 'border-amber-300 bg-amber-50 text-amber-900'
+                        : 'border-slate-200 bg-slate-50/80 text-slate-700'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
+                      <span className="font-bold uppercase tracking-wide text-[10px] px-2 py-0.5 rounded-md bg-white border border-slate-200 text-slate-800">
+                        {effectiveEntitlements.exempt
+                          ? 'EXEMPT'
+                          : effectiveEntitlements.effective_tier.toUpperCase()}
+                      </span>
+                      {effectiveEntitlements.exempt ? (
+                        <span className="font-semibold">
+                          Unlimited SKUs &amp; Tills ({effectiveEntitlements.exempt_reason === 'admin' ? 'Admin' : 'Test Account'})
+                        </span>
+                      ) : (
+                        <>
+                          <span className="font-mono font-semibold tabular-nums">
+                            SKUs: {skus.length} /{' '}
+                            {effectiveEntitlements.max_skus === null
+                              ? 'Unlimited'
+                              : effectiveEntitlements.max_skus.toLocaleString()}
+                          </span>
+                          <span className="text-[11px] opacity-80">
+                            · {vertical.shortLabel} quota
+                            {effectiveEntitlements.comped ? ' · Promotional Free Override' : ''}
+                            {effectiveEntitlements.discount_pct > 0
+                              ? ` · ${effectiveEntitlements.discount_pct}% Founding Discount`
+                              : ''}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                    {!effectiveEntitlements.exempt &&
+                      (effectiveEntitlements.near_sku_cap ||
+                        effectiveEntitlements.at_sku_cap ||
+                        skuQuotaWarning) && (
+                        <button
+                          type="button"
+                          onClick={() => setTab('more')}
+                          className="px-3 py-1 rounded-lg bg-slate-900 text-white text-[11px] font-bold hover:bg-slate-800 shrink-0"
+                        >
+                          {effectiveEntitlements.at_sku_cap ? 'Upgrade to Add More SKUs' : 'Upgrade Plan'}
+                        </button>
+                      )}
+                  </div>
+
+                  {skuQuotaWarning && (
+                    <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-[#D92B2B] flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-medium">{skuQuotaWarning}</span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setTab('more')}
+                          className="px-2.5 py-1 rounded-lg bg-[#D92B2B] text-white text-[11px] font-bold hover:opacity-90"
+                        >
+                          View Plans
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSkuQuotaWarning(null)}
+                          className="text-[11px] font-semibold underline"
+                        >
+                          Dismiss
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
                   <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3">
                     <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 flex-1 min-w-0">
@@ -12872,47 +13185,95 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   </div>
                 </section>
 
-                {/* Subscription License, Offline Resilience & Encrypted .mazebackup Vault */}
+                {/* Dynamic 5-Tier Subscription, Offline Resilience & Encrypted .mazebackup Vault */}
                 {(() => {
                   const licState = evaluateOfflineLicenseState({
                     license: offlineLicense,
                     nowMs: Date.now(),
                     lastSeenMs: licenseLastSeenMs,
                   });
-                  const activePlan =
-                    platformPricing.subscription_tiers[subscriptionTier] ||
-                    SUBSCRIPTION_TIERS[subscriptionTier];
+                  const currentTierId = effectiveEntitlements.effective_tier;
+                  const activePlan = resolveSubscriptionTierSpec(currentTierId, platformPricing);
+                  const freeVerticalSkuCap = resolveFreeSkuLimitForVertical(
+                    activeVerticalId,
+                    platformPricing
+                  );
+                  const discountPct = effectiveEntitlements.discount_pct || 0;
+                  const checkoutSpec = subCheckoutTarget
+                    ? resolveSubscriptionTierSpec(subCheckoutTarget.tier, platformPricing)
+                    : null;
+                  const checkoutBaseKes =
+                    checkoutSpec && subCheckoutTarget
+                      ? subCheckoutTarget.billing === 'annual'
+                        ? checkoutSpec.annual_kes
+                        : checkoutSpec.monthly_kes
+                      : 0;
+                  const checkoutDiscounted = applySubscriptionDiscount(checkoutBaseKes, discountPct);
                   return (
                     <section className="bento-glass p-4 sm:p-5 space-y-4">
                       <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div>
+                        <div className="space-y-1">
                           <div className="flex flex-wrap items-center gap-2">
                             <h3 className="text-sm font-bold text-slate-900">
-                              POS Subscription, Offline Resilience &amp; Vault Backup
+                              POS Subscription Plans, Offline License &amp; Vault Backup
                             </h3>
                             <span
                               className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                                licState.status === 'valid'
+                                effectiveEntitlements.exempt
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : licState.status === 'valid'
                                   ? 'bg-[#ECF9F0] text-[#248F3B]'
                                   : licState.status === 'grace_period'
-                                    ? 'bg-amber-50 text-[#D97706]'
-                                    : 'bg-slate-100 text-slate-700'
+                                  ? 'bg-amber-50 text-[#D97706]'
+                                  : 'bg-slate-100 text-slate-700'
                               }`}
                             >
-                              {activePlan.label} ·{' '}
-                              {licState.status === 'valid'
-                                ? `${licState.days_remaining}d left`
-                                : licState.status === 'grace_period'
-                                  ? `Grace ${licState.grace_days_remaining}d`
-                                  : licState.status.replace('_', ' ')}
+                              {effectiveEntitlements.exempt
+                                ? `EXEMPT (${effectiveEntitlements.exempt_reason === 'admin' ? 'Admin' : 'Test Lab'})`
+                                : `${activePlan.label} · ${
+                                    licState.status === 'valid'
+                                      ? `${licState.days_remaining}d left`
+                                      : licState.status === 'grace_period'
+                                      ? `Grace ${licState.grace_days_remaining}d`
+                                      : currentTierId === 'free'
+                                      ? 'Free Tier'
+                                      : licState.status.replace('_', ' ')
+                                  }`}
                             </span>
+                            {effectiveEntitlements.comped && !effectiveEntitlements.exempt && (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-indigo-100 text-indigo-800">
+                                Promo Comp Active
+                              </span>
+                            )}
+                            {discountPct > 0 && !effectiveEntitlements.exempt && (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-amber-100 text-amber-800">
+                                Founding Partner {discountPct}% OFF
+                              </span>
+                            )}
                           </div>
-                          <p className="text-xs text-slate-500 mt-0.5">
-                            Up to {offlineLicense?.payload.max_tills ?? activePlan.max_tills} till(s) &amp;{' '}
-                            {offlineLicense?.payload.max_branches ?? activePlan.max_branches} branch(es) · Signed HMAC-SHA256 offline continuity with 5-day grace &amp; clock rollback protection.
+                          <p className="text-xs text-slate-500 font-mono tabular-nums">
+                            {effectiveEntitlements.exempt
+                              ? 'Unlimited SKUs, tills, POS users, managers & branches (subscription fee permanently waived).'
+                              : `Quota (${vertical.shortLabel}): ${skus.length}/${
+                                  effectiveEntitlements.max_skus ?? '∞'
+                                } SKUs · ${effectiveEntitlements.active_cashier_count}/${
+                                  effectiveEntitlements.max_users ?? '∞'
+                                } Users · ${effectiveEntitlements.max_tills ?? '∞'} Tills · ${
+                                  effectiveEntitlements.active_manager_count
+                                }/${effectiveEntitlements.max_managers ?? '∞'} Managers · ${
+                                  effectiveEntitlements.max_branches ?? '∞'
+                                } Branches`}
                           </p>
-                          {licState.reason && (
-                            <p className="text-[11px] font-medium text-amber-800 mt-1">
+                          {effectiveEntitlements.comped && effectiveEntitlements.comp_reason && (
+                            <p className="text-[11px] font-medium text-indigo-700">
+                              Promotional Override: {effectiveEntitlements.comp_reason}
+                              {effectiveEntitlements.comp_expires_at
+                                ? ` (until ${effectiveEntitlements.comp_expires_at.slice(0, 10)})`
+                                : ''}
+                            </p>
+                          )}
+                          {licState.reason && !effectiveEntitlements.exempt && currentTierId !== 'free' && (
+                            <p className="text-[11px] font-medium text-amber-800">
                               {licState.reason}
                             </p>
                           )}
@@ -12943,54 +13304,357 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                        {(['starter', 'growth', 'enterprise'] as SubscriptionTierId[]).map((tid) => {
-                          const plan =
-                            platformPricing.subscription_tiers[tid] || SUBSCRIPTION_TIERS[tid];
-                          const isCurrent = subscriptionTier === tid;
-                          return (
-                            <div
-                              key={tid}
-                              className={`rounded-xl border p-3 text-xs space-y-2 ${
-                                isCurrent
-                                  ? 'border-[#2EAB48] bg-[#ECF9F0]/60'
-                                  : 'border-slate-200 bg-white'
-                              }`}
-                            >
-                              <div className="flex items-center justify-between gap-1">
-                                <span className="font-bold text-slate-900">{plan.label}</span>
-                                <span className="font-mono font-bold text-[#248F3B] tabular-nums">
-                                  KES {plan.monthly_kes}/mo
-                                </span>
+                      {isStoreApp && !effectiveEntitlements.exempt && (
+                        <div className="rounded-xl border border-amber-200 bg-amber-50/90 px-3.5 py-3 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-2">
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <p className="font-bold">
+                              Subscriptions &amp; Plan Upgrades are Completed on Maze® Web
+                            </p>
+                            <p className="text-[11px] text-amber-900">
+                              Per Google Play &amp; Microsoft Store policy, subscription payments happen on the Maze® Web Dashboard. Pay on the Web, then tap &ldquo;Refresh License&rdquo; here to sync immediately.
+                            </p>
+                          </div>
+                          <a
+                            href={webDashboardUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#2EAB48] hover:bg-[#248F3B] text-white text-[11px] font-bold shrink-0"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            Open Web Dashboard
+                          </a>
+                        </div>
+                      )}
+
+                      {subCheckoutNotice && (
+                        <div
+                          className={`rounded-xl border px-3.5 py-2.5 text-xs ${
+                            subCheckoutNotice.tone === 'ok'
+                              ? 'bg-[#ECF9F0] border-[#BCE6C6] text-[#248F3B]'
+                              : subCheckoutNotice.tone === 'warn'
+                              ? 'bg-amber-50 border-amber-200 text-amber-900'
+                              : 'bg-red-50 border-red-200 text-[#D92B2B]'
+                          }`}
+                        >
+                          {subCheckoutNotice.text}
+                        </div>
+                      )}
+
+                      {!effectiveEntitlements.exempt && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+                          {SUBSCRIPTION_TIER_ORDER.map((tid) => {
+                            const plan = resolveSubscriptionTierSpec(tid, platformPricing);
+                            const isCurrent = currentTierId === tid;
+                            const isFree = tid === 'free';
+                            const skuCapDisplay = isFree
+                              ? `${freeVerticalSkuCap} SKUs (${vertical.shortLabel})`
+                              : plan.max_skus === null
+                              ? 'Unlimited SKUs'
+                              : `${plan.max_skus.toLocaleString()} SKUs`;
+                            const monthlyCalc = applySubscriptionDiscount(plan.monthly_kes, discountPct);
+                            const annualCalc = applySubscriptionDiscount(plan.annual_kes, discountPct);
+                            return (
+                              <div
+                                key={tid}
+                                className={`rounded-xl border p-3 text-xs flex flex-col justify-between gap-2 ${
+                                  isCurrent
+                                    ? 'border-[#2EAB48] bg-[#ECF9F0]/60'
+                                    : 'border-slate-200 bg-white'
+                                }`}
+                              >
+                                <div className="space-y-1">
+                                  <div className="flex items-center justify-between gap-1">
+                                    <span className="font-bold text-slate-900">{plan.label}</span>
+                                    <span className="font-mono font-bold text-[#248F3B] tabular-nums text-[11px]">
+                                      {isFree ? (
+                                        'Free'
+                                      ) : discountPct > 0 ? (
+                                        <>
+                                          <s className="text-slate-400 mr-1">
+                                            {formatMoney(plan.monthly_kes)}
+                                          </s>
+                                          KES {formatMoney(monthlyCalc.final_amount_kes)}/mo
+                                        </>
+                                      ) : (
+                                        `KES ${formatMoney(plan.monthly_kes)}/mo`
+                                      )}
+                                    </span>
+                                  </div>
+                                  <p className="text-[11px] text-slate-600 leading-snug">
+                                    {plan.tagline}
+                                  </p>
+                                  <ul className="text-[10px] font-mono text-slate-600 space-y-0.5 pt-0.5">
+                                    <li>• {skuCapDisplay}</li>
+                                    <li>
+                                      • {plan.max_tills ?? 'Unlimited'} Till
+                                      {plan.max_tills === 1 ? '' : 's'} ·{' '}
+                                      {plan.max_users ?? 'Unlimited'} User
+                                      {plan.max_users === 1 ? '' : 's'}
+                                    </li>
+                                    <li>
+                                      • {plan.max_managers ?? 'Unlimited'} Manager
+                                      {plan.max_managers === 1 ? '' : 's'} ·{' '}
+                                      {plan.max_branches ?? 'Unlimited'} Branch
+                                      {plan.max_branches === 1 ? '' : 'es'}
+                                    </li>
+                                    {!isFree && (
+                                      <li className="text-slate-500">
+                                        Annual: KES {formatMoney(annualCalc.final_amount_kes)}/yr
+                                      </li>
+                                    )}
+                                  </ul>
+                                </div>
+
+                                {isFree ? (
+                                  <div className="pt-1 text-[10px] font-semibold text-slate-500">
+                                    {isCurrent ? 'Current Active Plan' : 'Baseline Free Plan'}
+                                  </div>
+                                ) : isStoreApp ? (
+                                  <a
+                                    href={webDashboardUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#BCE6C6] bg-[#ECF9F0] text-[#248F3B] font-semibold hover:bg-[#DDF5E4]"
+                                  >
+                                    <ExternalLink className="w-3 h-3" />
+                                    Pay on Web
+                                  </a>
+                                ) : (
+                                  <div className="flex items-center gap-1.5 pt-0.5">
+                                    <button
+                                      type="button"
+                                      disabled={licenseBusy || !isOnline}
+                                      onClick={() => {
+                                        setSubCheckoutTarget({ tier: tid, billing: 'monthly' });
+                                        setSubCheckoutNotice(null);
+                                      }}
+                                      className="flex-1 px-2 py-1.5 rounded-lg bg-slate-900 text-white font-semibold hover:bg-slate-800 disabled:opacity-50"
+                                    >
+                                      {isCurrent && subscriptionBilling === 'monthly'
+                                        ? 'Renew Mo'
+                                        : 'Monthly'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={licenseBusy || !isOnline}
+                                      onClick={() => {
+                                        setSubCheckoutTarget({ tier: tid, billing: 'annual' });
+                                        setSubCheckoutNotice(null);
+                                      }}
+                                      className="flex-1 px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold hover:bg-slate-50 disabled:opacity-50"
+                                    >
+                                      Annual
+                                    </button>
+                                  </div>
+                                )}
                               </div>
-                              <p className="text-[11px] text-slate-600">{plan.tagline}</p>
-                              <p className="text-[10px] font-mono text-slate-500">
-                                {plan.max_tills} Tills · {plan.max_branches} Branches · KES {plan.annual_kes}/yr
-                              </p>
-                              <div className="flex items-center gap-1.5 pt-0.5">
-                                <button
-                                  type="button"
-                                  disabled={licenseBusy || !isOnline}
-                                  onClick={() => void handleCheckoutSubscription(tid, 'monthly')}
-                                  className="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-900 text-white font-semibold hover:bg-slate-800 disabled:opacity-50"
-                                >
-                                  {isCurrent && subscriptionBilling === 'monthly'
-                                    ? 'Renew Monthly'
-                                    : 'Select Monthly'}
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={licenseBusy || !isOnline}
-                                  onClick={() => void handleCheckoutSubscription(tid, 'annual')}
-                                  className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold hover:bg-slate-50 disabled:opacity-50"
-                                >
-                                  Annual
-                                </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {!isStoreApp &&
+                        !effectiveEntitlements.exempt &&
+                        subCheckoutTarget &&
+                        checkoutSpec && (
+                          <div className="rounded-xl border border-slate-300 bg-slate-50/90 p-4 space-y-3 text-xs">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div>
+                                <p className="font-bold text-slate-900">
+                                  Checkout: {checkoutSpec.label} (
+                                  {subCheckoutTarget.billing === 'annual' ? 'Annual' : 'Monthly'})
+                                </p>
+                                <p className="text-[11px] text-slate-600 font-mono tabular-nums">
+                                  Amount Due: KES{' '}
+                                  <strong>{formatMoney(checkoutDiscounted.final_amount_kes)}</strong>
+                                  {checkoutDiscounted.discount_pct > 0
+                                    ? ` (Base KES ${formatMoney(checkoutDiscounted.base_amount_kes)} − ${checkoutDiscounted.discount_pct}% Founding Partner Discount)`
+                                    : ''}
+                                </p>
                               </div>
+                              <button
+                                type="button"
+                                onClick={() => setSubCheckoutTarget(null)}
+                                className="px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-slate-600 hover:text-slate-900 font-semibold"
+                              >
+                                Close
+                              </button>
                             </div>
-                          );
-                        })}
-                      </div>
+
+                            <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+                              {(
+                                [
+                                  ['mpesa_stk', 'M-Pesa STK Push'],
+                                  ['cash', 'Cash (Admin Approval)'],
+                                  ['mpesa_manual', 'Manual M-Pesa'],
+                                  ['bank_transfer', 'Bank Transfer'],
+                                  ['card', 'Card / PDQ'],
+                                ] as Array<[SubscriptionPaymentMethod, string]>
+                              ).map(([mKey, mLabel]) => (
+                                <button
+                                  key={mKey}
+                                  type="button"
+                                  onClick={() => setSubPayMethod(mKey)}
+                                  className={`px-2.5 py-2 rounded-lg border font-semibold text-[11px] text-left transition-colors ${
+                                    subPayMethod === mKey
+                                      ? 'border-[#2EAB48] bg-[#ECF9F0] text-[#248F3B]'
+                                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                                  }`}
+                                >
+                                  {mLabel}
+                                </button>
+                              ))}
+                            </div>
+
+                            {subPayMethod === 'mpesa_stk' ? (
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                <div>
+                                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                                    Safaricom M-Pesa Phone Number *
+                                  </label>
+                                  <input
+                                    type="tel"
+                                    value={subPhone}
+                                    onChange={(e) => setSubPhone(e.target.value)}
+                                    placeholder="e.g. 0712 345 678"
+                                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-mono"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                                    Optional Note
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={subNotes}
+                                    onChange={(e) => setSubNotes(e.target.value)}
+                                    placeholder="e.g. Branch renewal"
+                                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                                  />
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                <div>
+                                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                                    {subPayMethod === 'cash'
+                                      ? 'Cash Receipt / Voucher Ref (Optional)'
+                                      : 'Transaction Code / Bank Reference'}
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={subReference}
+                                    onChange={(e) => setSubReference(e.target.value)}
+                                    placeholder={
+                                      subPayMethod === 'cash'
+                                        ? 'e.g. Paid at Nairobi office'
+                                        : 'e.g. SLK84210AB or EFT Ref'
+                                    }
+                                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-mono"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                                    Payment Notes for Admin Review
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={subNotes}
+                                    onChange={(e) => setSubNotes(e.target.value)}
+                                    placeholder="Name of payer or deposit details"
+                                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                                  />
+                                </div>
+                              </div>
+                            )}
+
+                            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                              <p className="text-[11px] text-slate-500">
+                                {subPayMethod === 'mpesa_stk'
+                                  ? 'Instant M-Pesa STK prompt will unlock your upgraded quota automatically upon PIN confirmation.'
+                                  : 'Manual/Cash/Bank/Card payments create an invoice queued for Admin verification ("Mark as Paid").'}
+                              </p>
+                              <button
+                                type="button"
+                                disabled={licenseBusy || !isOnline || Boolean(subPollingPaymentId)}
+                                onClick={() =>
+                                  void handleCheckoutSubscription(
+                                    subCheckoutTarget.tier,
+                                    subCheckoutTarget.billing
+                                  )
+                                }
+                                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white font-bold text-xs disabled:opacity-50"
+                              >
+                                {licenseBusy
+                                  ? 'Processing...'
+                                  : subPollingPaymentId
+                                  ? 'Waiting for M-Pesa PIN...'
+                                  : checkoutDiscounted.final_amount_kes === 0
+                                  ? 'Activate Free Plan Override'
+                                  : subPayMethod === 'mpesa_stk'
+                                  ? `Send M-Pesa STK (KES ${formatMoney(checkoutDiscounted.final_amount_kes)})`
+                                  : `Submit ${subPayMethod.replace('_', ' ').toUpperCase()} Invoice`}
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                      {subscriptionPayments.length > 0 && (
+                        <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                              Recent Subscription Invoices ({subscriptionPayments.length})
+                            </span>
+                          </div>
+                          <div className="divide-y divide-slate-100 max-h-48 overflow-y-auto">
+                            {subscriptionPayments.slice(0, 6).map((inv) => (
+                              <div
+                                key={inv.id}
+                                className="py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                              >
+                                <div className="min-w-0">
+                                  <p className="font-semibold text-slate-800">
+                                    {inv.tier.toUpperCase()} ({inv.billing}) · KES{' '}
+                                    <span className="font-mono tabular-nums">
+                                      {formatMoney(inv.amount_kes)}
+                                    </span>{' '}
+                                    <span className="text-[11px] text-slate-500 uppercase">
+                                      · {inv.method.replace('_', ' ')}
+                                    </span>
+                                  </p>
+                                  <p className="text-[10px] text-slate-500 font-mono">
+                                    {inv.mpesa_receipt || inv.reference || inv.id.slice(0, 10)} ·{' '}
+                                    {inv.created_at.slice(0, 10)}
+                                    {inv.notes ? ` · ${inv.notes}` : ''}
+                                  </p>
+                                </div>
+                                <div className="flex items-center gap-2 shrink-0">
+                                  <span
+                                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                                      inv.status === 'paid'
+                                        ? 'bg-[#ECF9F0] text-[#248F3B]'
+                                        : inv.status === 'pending'
+                                        ? 'bg-amber-50 text-amber-800'
+                                        : 'bg-red-50 text-[#D92B2B]'
+                                    }`}
+                                  >
+                                    {inv.status}
+                                  </span>
+                                  {inv.status === 'pending' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleRefreshSubscriptionPayment(inv.id)}
+                                      className="px-2 py-1 rounded-lg border border-slate-200 text-[10px] font-semibold text-slate-700 hover:bg-slate-50"
+                                    >
+                                      Check Status
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
 
                       <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/80">
                         <div className="text-xs text-slate-600">
@@ -13439,6 +14103,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         open={staffModalOpen}
         staff={staff}
         saving={saving}
+        entitlements={effectiveEntitlements}
+        onGoToPlans={() => {
+          setStaffModalOpen(false);
+          setTab('more');
+        }}
         onClose={() => setStaffModalOpen(false)}
         onSaveStaff={handleSaveStaff}
         onLockToCashier={(member) => {

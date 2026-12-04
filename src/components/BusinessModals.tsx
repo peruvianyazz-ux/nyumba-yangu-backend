@@ -34,10 +34,12 @@ import {
 } from '../shared/cardEcr.ts';
 import { formatDisplayDate, formatMoney, formatQty, formatZReportWhatsAppDigest, computeCashDenominationsTotal } from '../shared/summaryCore.ts';
 import { printThermalReceiptDocument, printZReportThermal } from '../lib/pdfGenerator.ts';
+import { ApiHttpError } from '../lib/api.ts';
 import { ProductThumbnail } from './ProductThumbnail.tsx';
 import type {
   BankSettlementStatus,
   BankTransferRail,
+  BusinessEntitlementSummary,
   BusinessTaxRegime,
   CardTerminalMode,
   CardTerminalProfile,
@@ -760,6 +762,8 @@ export const StaffManagerModal: React.FC<{
   open: boolean;
   staff: VendorStaffMember[];
   saving: boolean;
+  entitlements?: BusinessEntitlementSummary | null;
+  onGoToPlans?: () => void;
   onClose: () => void;
   onSaveStaff: (payload: {
     action: 'save' | 'delete';
@@ -770,12 +774,13 @@ export const StaffManagerModal: React.FC<{
     active?: boolean;
   }) => Promise<void>;
   onLockToCashier: (member: VendorStaffMember) => void;
-}> = ({ open, staff, saving, onClose, onSaveStaff, onLockToCashier }) => {
+}> = ({ open, staff, saving, entitlements, onGoToPlans, onClose, onSaveStaff, onLockToCashier }) => {
   const [editId, setEditId] = useState('');
   const [name, setName] = useState('');
   const [role, setRole] = useState<VendorStaffRole>('cashier');
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
+  const [quotaError, setQuotaError] = useState(false);
 
   if (!open) return null;
 
@@ -785,6 +790,7 @@ export const StaffManagerModal: React.FC<{
     setRole('cashier');
     setPin('');
     setError('');
+    setQuotaError(false);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -813,6 +819,10 @@ export const StaffManagerModal: React.FC<{
       });
       resetForm();
     } catch (err) {
+      const isQuota =
+        (err instanceof ApiHttpError && err.status === 402) ||
+        (err instanceof Error && /upgrade|plan allows|single-user/i.test(err.message));
+      setQuotaError(isQuota);
       setError(err instanceof Error ? err.message : 'Failed to save staff member');
     }
   };
@@ -846,6 +856,43 @@ export const StaffManagerModal: React.FC<{
         </div>
 
         <div className="p-5 overflow-y-auto space-y-5 flex-1 min-h-0">
+          {entitlements && (
+            <div
+              className={`rounded-xl border px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2 ${
+                entitlements.exempt
+                  ? 'border-[#BCE6C6] bg-[#ECF9F0] text-[#248F3B]'
+                  : entitlements.max_users !== null && entitlements.max_users <= 1
+                  ? 'border-amber-200 bg-amber-50 text-amber-900'
+                  : 'border-slate-200 bg-slate-50 text-slate-700'
+              }`}
+            >
+              <div className="space-y-0.5">
+                <p className="font-bold">
+                  {entitlements.exempt
+                    ? `EXEMPT · Unlimited Staff & Tills (${
+                        entitlements.exempt_reason === 'admin' ? 'Admin' : 'Test Account'
+                      })`
+                    : `${entitlements.effective_tier.toUpperCase()} Plan Staff Quota`}
+                </p>
+                {!entitlements.exempt && (
+                  <p className="text-[11px] font-mono tabular-nums">
+                    Users/Tills: {entitlements.active_cashier_count} / {entitlements.max_users ?? '∞'} · Managers:{' '}
+                    {entitlements.active_manager_count} / {entitlements.max_managers ?? '∞'}
+                  </p>
+                )}
+              </div>
+              {!entitlements.exempt && onGoToPlans && (
+                <button
+                  type="button"
+                  onClick={onGoToPlans}
+                  className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-[11px] font-bold hover:bg-slate-800 shrink-0"
+                >
+                  Upgrade Plan
+                </button>
+              )}
+            </div>
+          )}
+
           <div className="space-y-2">
             <h4 className="text-xs font-bold uppercase tracking-wide text-slate-500">
               Configured Staff ({staff.length})
@@ -921,9 +968,18 @@ export const StaffManagerModal: React.FC<{
               {editId ? 'Update Staff Member' : 'Add Cashier / Manager'}
             </h4>
             {error && (
-              <p className="text-xs text-[#D92B2B] bg-red-50 border border-red-200 rounded-lg px-3 py-2">
-                {error}
-              </p>
+              <div className="text-xs text-[#D92B2B] bg-red-50 border border-red-200 rounded-lg px-3 py-2 space-y-1.5">
+                <p>{error}</p>
+                {quotaError && onGoToPlans && (
+                  <button
+                    type="button"
+                    onClick={onGoToPlans}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#D92B2B] text-white text-[11px] font-bold hover:opacity-90"
+                  >
+                    View Subscription Plans
+                  </button>
+                )}
+              </div>
             )}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <div>

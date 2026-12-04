@@ -1057,7 +1057,7 @@ export interface BusinessTaxBreakdownSummary {
   unfiscalized_count: number;
 }
 
-export type SubscriptionTierId = 'starter' | 'growth' | 'enterprise';
+export type SubscriptionTierId = 'free' | 'starter' | 'growth' | 'business' | 'enterprise';
 
 export interface SubscriptionTierSpec {
   id: SubscriptionTierId;
@@ -1065,9 +1065,11 @@ export interface SubscriptionTierSpec {
   tagline: string;
   monthly_kes: number;
   annual_kes: number;
-  max_tills: number;
-  max_branches: number;
-  max_skus: number;
+  max_tills: number | null;
+  max_users: number | null;
+  max_managers: number | null;
+  max_branches: number | null;
+  max_skus: number | null;
   sync_interval_min: number;
   trial_days: number;
   offline_grace_days?: number;
@@ -1079,8 +1081,108 @@ export interface PlatformPricingConfig {
   event_boost_kes: number;
   event_boost_days: number;
   subscription_tiers: Record<SubscriptionTierId, SubscriptionTierSpec>;
+  free_sku_limits_by_vertical: Record<string, number>;
   updated?: string;
   updated_by?: string;
+}
+
+export type PlatformStkPurpose = 'subscriptions' | 'ads' | 'events' | 'general' | string;
+
+export interface PlatformStkProfile {
+  purpose: PlatformStkPurpose;
+  label: string;
+  description?: string;
+  enabled: boolean;
+  env: DarajaEnv;
+  shortcode_type: DarajaShortcodeType;
+  shortcode: string;
+  store_shortcode?: string;
+  account_reference_prefix?: string;
+  has_consumer_key: boolean;
+  has_consumer_secret: boolean;
+  has_passkey: boolean;
+  consumer_key_masked?: string;
+  passkey_masked?: string;
+  callback_url?: string;
+  uses_env_fallback?: boolean;
+  updated?: string;
+}
+
+export type SubscriptionPaymentMethod =
+  | 'mpesa_stk'
+  | 'mpesa_manual'
+  | 'cash'
+  | 'bank_transfer'
+  | 'card';
+
+export type SubscriptionPaymentStatus = 'pending' | 'paid' | 'failed' | 'cancelled';
+
+export interface BusinessSubscriptionPayment {
+  id: string;
+  uid: string;
+  username: string;
+  shop_name?: string;
+  business_type?: string;
+  tier: SubscriptionTierId;
+  billing: 'monthly' | 'annual';
+  method: SubscriptionPaymentMethod;
+  amount_kes: number;
+  base_amount_kes: number;
+  discount_pct: number;
+  discount_kes: number;
+  status: SubscriptionPaymentStatus;
+  phone?: string;
+  checkout_request_id?: string;
+  merchant_request_id?: string;
+  mpesa_receipt?: string;
+  reference?: string;
+  notes?: string;
+  source_platform?: AppPlatform | string;
+  created_at: string;
+  updated_at: string;
+  paid_at?: string;
+  marked_paid_by?: string;
+}
+
+export interface VendorSubscriptionOverride {
+  uid: string;
+  username?: string;
+  shop_name?: string;
+  business_type?: string;
+  comp_free_tier?: SubscriptionTierId | null;
+  expires_at?: string | null;
+  discount_pct?: number;
+  reason?: string;
+  granted_by?: string;
+  granted_at?: string;
+}
+
+export interface BusinessEntitlementSummary {
+  uid: string;
+  business_type: string;
+  exempt: boolean;
+  exempt_reason?: 'admin' | 'dev_test_account' | null;
+  comped: boolean;
+  comp_expires_at?: string | null;
+  comp_reason?: string | null;
+  discount_pct: number;
+  stored_tier: SubscriptionTierId;
+  effective_tier: SubscriptionTierId;
+  billing: 'monthly' | 'annual';
+  paid_until?: string | null;
+  is_paid_active: boolean;
+  max_skus: number | null;
+  base_free_sku_limit: number;
+  max_tills: number | null;
+  max_users: number | null;
+  max_managers: number | null;
+  max_branches: number | null;
+  sku_count: number;
+  active_staff_count: number;
+  active_cashier_count: number;
+  active_manager_count: number;
+  near_sku_cap: boolean;
+  at_sku_cap: boolean;
 }
 
 export interface Policies {
@@ -1244,6 +1346,12 @@ export interface AdminAccountSummary {
   shop_name?: string | null;
   auth_provider?: string;
   created: string;
+  exempt?: boolean;
+  effective_tier?: SubscriptionTierId;
+  paid_until?: string | null;
+  sku_count?: number;
+  staff_count?: number;
+  override?: VendorSubscriptionOverride | null;
 }
 
 export interface AdminOverviewStats {
@@ -1267,6 +1375,97 @@ export interface AdminOverviewResponse {
   recent_market_prices: MarketPriceEntry[];
   recent_vendor_listings: VendorListing[];
   recent_events: LocalEvent[];
+}
+
+export interface AdminVendorDirectoryRow {
+  uid: string;
+  username: string;
+  shop_name: string;
+  business_type: string;
+  county?: string;
+  town?: string;
+  exempt: boolean;
+  exempt_reason?: 'admin' | 'dev_test_account' | null;
+  effective_tier: SubscriptionTierId;
+  stored_tier: SubscriptionTierId;
+  billing: 'monthly' | 'annual';
+  paid_until?: string | null;
+  is_paid_active: boolean;
+  comped: boolean;
+  discount_pct: number;
+  max_skus: number | null;
+  max_users: number | null;
+  max_tills: number | null;
+  max_managers: number | null;
+  sku_count: number;
+  staff_count: number;
+  manager_count: number;
+  sku_utilization_pct: number;
+  near_sku_cap: boolean;
+  override: VendorSubscriptionOverride | null;
+  created: string;
+}
+
+export interface AdminDeepSummaryResponse {
+  ok: boolean;
+  generated_at: string;
+  revenue: {
+    subscriptions_collected_kes: number;
+    subscriptions_pending_kes: number;
+    subscriptions_paid_count: number;
+    subscriptions_pending_count: number;
+    ads_collected_kes: number;
+    ads_paid_count: number;
+    events_collected_kes: number;
+    events_paid_count: number;
+    total_platform_collected_kes: number;
+    mrr_estimate_kes: number;
+    arr_estimate_kes: number;
+    discount_granted_kes: number;
+    by_channel: Array<{
+      method: SubscriptionPaymentMethod | string;
+      label: string;
+      collected_kes: number;
+      pending_kes: number;
+      paid_count: number;
+      pending_count: number;
+    }>;
+    by_tier: Array<{
+      tier: SubscriptionTierId;
+      label: string;
+      collected_kes: number;
+      paid_count: number;
+      active_businesses: number;
+    }>;
+    by_month: Array<{
+      month: string;
+      subscriptions_kes: number;
+      ads_events_kes: number;
+      total_kes: number;
+    }>;
+  };
+  cohorts: {
+    total_businesses: number;
+    free_businesses: number;
+    paid_businesses: number;
+    comped_businesses: number;
+    discounted_businesses: number;
+    exempt_accounts: number;
+    near_cap_businesses: number;
+    conversion_rate_pct: number;
+    by_vertical: Array<{
+      business_type: string;
+      free_sku_cap: number;
+      total_businesses: number;
+      paid_or_comped: number;
+      total_skus: number;
+    }>;
+  };
+  vendors: AdminVendorDirectoryRow[];
+  subscription_payments: BusinessSubscriptionPayment[];
+  overrides: VendorSubscriptionOverride[];
+  recent_mpesa_payments: MpesaPaymentRecord[];
+  pricing: PlatformPricingConfig;
 }
 
 export interface VaultEnvelope {

@@ -643,56 +643,137 @@ export const AD_TIERS: Record<AdTierId, AdTierSpec> = {
 export const DEFAULT_EVENT_BOOST_KES = 250;
 export const DEFAULT_EVENT_BOOST_DAYS = 14;
 
+export const SUBSCRIPTION_TIER_ORDER: SubscriptionTierId[] = [
+  'free',
+  'starter',
+  'growth',
+  'business',
+  'enterprise',
+];
+
+export const DEFAULT_FREE_SKU_LIMITS_BY_VERTICAL: Record<string, number> = {
+  ISPs: 35,
+  'Travelling & Transport': 45,
+  Services: 50,
+  'Events & Planners': 50,
+  'Real Estate': 60,
+  Energy: 75,
+  Electronics: 90,
+  Food: 100,
+  Furniture: 120,
+  Kitchen: 150,
+  'Home Accessories': 160,
+  Fashion: 180,
+  'Clothes & Shoes': 180,
+  'Utilities & Tools': 180,
+  School: 200,
+  'Agrovet & Farm': 220,
+  'Building & Construction': 240,
+  Shopping: 300,
+  Groceries: 300,
+  'Pharmacy & Chemists': 300,
+  'Wholesalers & Distributors': 300,
+};
+
 export const SUBSCRIPTION_TIERS: Record<SubscriptionTierId, SubscriptionTierSpec> = {
+  free: {
+    id: 'free',
+    label: 'Free',
+    tagline: 'Single user starter POS with dynamic vertical SKU cap',
+    monthly_kes: 0,
+    annual_kes: 0,
+    max_tills: 1,
+    max_users: 1,
+    max_managers: 0,
+    max_branches: 1,
+    max_skus: 300,
+    sync_interval_min: 60,
+    trial_days: 0,
+    offline_grace_days: 5,
+    features: [
+      'Up to 300 SKUs base (scaled lower for service/low-SKU categories)',
+      '1 Counter Till · Single Owner User (0 extra cashiers/managers)',
+      'Core POS, Receipts & KRA eTIMS Tax Rules',
+    ],
+  },
   starter: {
     id: 'starter',
-    label: 'Duka Starter',
-    tagline: 'Single counter shop, kiosk, salon, or clinic',
-    monthly_kes: 450,
-    annual_kes: 4500,
-    max_tills: 1,
+    label: 'Starter',
+    tagline: 'Growing shops, salons, electronics & neighborhood counters',
+    monthly_kes: 500,
+    annual_kes: 5000,
+    max_tills: 3,
+    max_users: 3,
+    max_managers: 0,
     max_branches: 1,
-    max_skus: 250,
+    max_skus: 1000,
     sync_interval_min: 30,
-    trial_days: 30,
+    trial_days: 14,
+    offline_grace_days: 5,
     features: [
-      '1 Counter Till + 4-digit Cashier PIN lock',
-      'Up to 250 SKUs & barcode scanner POS',
-      'KRA eTIMS Tax Rules & 5-day offline grace',
+      'Up to 1,000 SKUs across your store catalog',
+      'Up to 3 Counter Tills & 3 POS Users (Cashiers)',
+      'KRA eTIMS Tax Engine + 5-Day Offline Continuity',
     ],
   },
   growth: {
     id: 'growth',
-    label: 'Shop Growth',
-    tagline: 'Multi-cashier minimarts, agrovets & pharmacies',
-    monthly_kes: 1400,
-    annual_kes: 14000,
-    max_tills: 4,
-    max_branches: 2,
-    max_skus: 2500,
+    label: 'Growth',
+    tagline: 'Multi-counter minimarts, agrovets, pharmacies & hospitality',
+    monthly_kes: 1500,
+    annual_kes: 15000,
+    max_tills: 6,
+    max_users: 6,
+    max_managers: 1,
+    max_branches: 3,
+    max_skus: 5000,
     sync_interval_min: 10,
-    trial_days: 30,
+    trial_days: 14,
+    offline_grace_days: 5,
     features: [
-      'Up to 4 Counter Tills · Staff Z-Reports',
-      'Up to 2,500 SKUs across 2 branches',
-      'BYO M-Pesa Daraja STK/C2B + Card PDQ + Batch Sync',
+      'Up to 5,000 SKUs across up to 3 branches',
+      'Up to 6 Counter Tills + 6 Users + 1 Store Manager',
+      'Direct M-Pesa Daraja STK/C2B + Card PDQ + Batch Sync',
+    ],
+  },
+  business: {
+    id: 'business',
+    label: 'Business',
+    tagline: 'High-volume supermarkets, hardware yards & wholesalers',
+    monthly_kes: 5000,
+    annual_kes: 50000,
+    max_tills: 15,
+    max_users: 15,
+    max_managers: 2,
+    max_branches: 10,
+    max_skus: null,
+    sync_interval_min: 5,
+    trial_days: 14,
+    offline_grace_days: 7,
+    features: [
+      'Unlimited SKUs with high-throughput POS sync',
+      'Up to 15 Counter Tills + 15 Users + 2 Managers',
+      'Priority eTIMS OSCU/VSCU + Multi-Branch Z-Reports',
     ],
   },
   enterprise: {
     id: 'enterprise',
-    label: 'Supermarket Enterprise',
-    tagline: 'Multi-branch supermarkets, wholesalers & SACCO fleets',
-    monthly_kes: 3800,
-    annual_kes: 38000,
-    max_tills: 25,
-    max_branches: 15,
-    max_skus: 50000,
+    label: 'Enterprise',
+    tagline: 'Unlimited SKUs, tills, staff & branches for national chains',
+    monthly_kes: 10000,
+    annual_kes: 100000,
+    max_tills: null,
+    max_users: null,
+    max_managers: null,
+    max_branches: null,
+    max_skus: null,
     sync_interval_min: 1,
     trial_days: 30,
+    offline_grace_days: 14,
     features: [
-      'Up to 25 Tills across 15 branches',
-      '50,000+ SKUs · 3-Layer Category/Finance Act Tax Engine',
-      'Priority eTIMS OSCU/VSCU + ERP REST/Odoo Sync',
+      'Unlimited SKUs, Counter Tills, Users, Managers & Branches',
+      'Full ERP REST/Odoo Connectors + Dedicated eTIMS Queue',
+      'Priority Executive Support & Custom Audit Controls',
     ],
   },
 };
@@ -707,14 +788,26 @@ export function defaultPricingConfig(): PlatformPricingConfig {
     event_boost_kes: DEFAULT_EVENT_BOOST_KES,
     event_boost_days: DEFAULT_EVENT_BOOST_DAYS,
     subscription_tiers: {
+      free: { ...SUBSCRIPTION_TIERS.free, features: [...SUBSCRIPTION_TIERS.free.features] },
       starter: { ...SUBSCRIPTION_TIERS.starter, features: [...SUBSCRIPTION_TIERS.starter.features] },
       growth: { ...SUBSCRIPTION_TIERS.growth, features: [...SUBSCRIPTION_TIERS.growth.features] },
+      business: { ...SUBSCRIPTION_TIERS.business, features: [...SUBSCRIPTION_TIERS.business.features] },
       enterprise: {
         ...SUBSCRIPTION_TIERS.enterprise,
         features: [...SUBSCRIPTION_TIERS.enterprise.features],
       },
     },
+    free_sku_limits_by_vertical: { ...DEFAULT_FREE_SKU_LIMITS_BY_VERTICAL },
   };
+}
+
+function normalizeNullableLimit(rawVal: unknown, fallback: number | null, minVal: number, maxVal: number): number | null {
+  if (rawVal === null || rawVal === '' || rawVal === 'unlimited') return null;
+  if (rawVal === undefined) return fallback;
+  const num = Number(rawVal);
+  if (!Number.isFinite(num)) return fallback;
+  if (num < 0) return null;
+  return Math.max(minVal, Math.min(maxVal, Math.round(num)));
 }
 
 export function normalizePlatformPricing(
@@ -756,38 +849,60 @@ export function normalizePlatformPricing(
     src.subscription_tiers && typeof src.subscription_tiers === 'object'
       ? (src.subscription_tiers as Record<string, unknown>)
       : {};
-  for (const id of ['starter', 'growth', 'enterprise'] as SubscriptionTierId[]) {
+  for (const id of SUBSCRIPTION_TIER_ORDER) {
     const def = base.subscription_tiers[id];
     const row = rawSubs[id] && typeof rawSubs[id] === 'object' ? (rawSubs[id] as Record<string, unknown>) : {};
     const monthly = Number(row.monthly_kes ?? def.monthly_kes);
     const annual = Number(row.annual_kes ?? def.annual_kes);
-    const maxTills = Number(row.max_tills ?? def.max_tills);
-    const maxBranches = Number(row.max_branches ?? def.max_branches);
-    const maxSkus = Number(row.max_skus ?? def.max_skus);
     const syncMin = Number(row.sync_interval_min ?? def.sync_interval_min);
     const trialDays = Number(row.trial_days ?? def.trial_days);
+    const graceDays = Number(row.offline_grace_days ?? def.offline_grace_days ?? 5);
     const feats = Array.isArray(row.features)
-      ? row.features.map((f) => String(f || '').trim().slice(0, 120)).filter(Boolean).slice(0, 6)
+      ? row.features.map((f) => String(f || '').trim().slice(0, 140)).filter(Boolean).slice(0, 8)
       : def.features;
     base.subscription_tiers[id] = {
       id,
       label: String(row.label || def.label).trim().slice(0, 60) || def.label,
       tagline: String(row.tagline || def.tagline).trim().slice(0, 140) || def.tagline,
-      monthly_kes: Number.isFinite(monthly) && monthly >= 0 ? Math.round(monthly) : def.monthly_kes,
-      annual_kes: Number.isFinite(annual) && annual >= 0 ? Math.round(annual) : def.annual_kes,
-      max_tills: Number.isFinite(maxTills) && maxTills >= 1 ? Math.min(500, Math.round(maxTills)) : def.max_tills,
-      max_branches:
-        Number.isFinite(maxBranches) && maxBranches >= 1
-          ? Math.min(500, Math.round(maxBranches))
-          : def.max_branches,
-      max_skus: Number.isFinite(maxSkus) && maxSkus >= 10 ? Math.min(500000, Math.round(maxSkus)) : def.max_skus,
+      monthly_kes: id === 'free' ? 0 : Number.isFinite(monthly) && monthly >= 0 ? Math.round(monthly) : def.monthly_kes,
+      annual_kes: id === 'free' ? 0 : Number.isFinite(annual) && annual >= 0 ? Math.round(annual) : def.annual_kes,
+      max_tills: normalizeNullableLimit(row.max_tills, def.max_tills, 1, 5000),
+      max_users: normalizeNullableLimit(row.max_users, def.max_users, 1, 5000),
+      max_managers: normalizeNullableLimit(row.max_managers, def.max_managers, 0, 500),
+      max_branches: normalizeNullableLimit(row.max_branches, def.max_branches, 1, 1000),
+      max_skus: normalizeNullableLimit(row.max_skus, def.max_skus, 5, 500000),
       sync_interval_min:
         Number.isFinite(syncMin) && syncMin >= 1 ? Math.min(1440, Math.round(syncMin)) : def.sync_interval_min,
       trial_days:
         Number.isFinite(trialDays) && trialDays >= 0 ? Math.min(365, Math.round(trialDays)) : def.trial_days,
+      offline_grace_days:
+        Number.isFinite(graceDays) && graceDays >= 0 ? Math.min(90, Math.round(graceDays)) : (def.offline_grace_days ?? 5),
       features: feats.length > 0 ? feats : def.features,
     };
   }
+
+  const rawVertCaps =
+    src.free_sku_limits_by_vertical && typeof src.free_sku_limits_by_vertical === 'object'
+      ? (src.free_sku_limits_by_vertical as Record<string, unknown>)
+      : {};
+  const nextVertCaps: Record<string, number> = { ...DEFAULT_FREE_SKU_LIMITS_BY_VERTICAL };
+  for (const [key, defVal] of Object.entries(DEFAULT_FREE_SKU_LIMITS_BY_VERTICAL)) {
+    const rawNum = Number(rawVertCaps[key]);
+    if (Number.isFinite(rawNum) && rawNum >= 5) {
+      nextVertCaps[key] = Math.min(10000, Math.round(rawNum));
+    } else {
+      nextVertCaps[key] = defVal;
+    }
+  }
+  for (const [extraKey, rawExtra] of Object.entries(rawVertCaps)) {
+    if (extraKey in nextVertCaps) continue;
+    const cleanKey = String(extraKey || '').trim().slice(0, 60);
+    const num = Number(rawExtra);
+    if (cleanKey && Number.isFinite(num) && num >= 5) {
+      nextVertCaps[cleanKey] = Math.min(10000, Math.round(num));
+    }
+  }
+  base.free_sku_limits_by_vertical = nextVertCaps;
 
   if (nowIso) base.updated = nowIso;
   else if (typeof src.updated === 'string' && src.updated) base.updated = src.updated;
@@ -804,12 +919,19 @@ export function resolveAdTierSpec(
   return pricing?.ad_tiers?.[id] || AD_TIERS[id];
 }
 
+export function normalizeSubscriptionTierId(rawTier?: unknown): SubscriptionTierId {
+  if (rawTier === 'starter') return 'starter';
+  if (rawTier === 'growth') return 'growth';
+  if (rawTier === 'business') return 'business';
+  if (rawTier === 'enterprise') return 'enterprise';
+  return 'free';
+}
+
 export function resolveSubscriptionTierSpec(
   rawTier?: unknown,
   pricing?: PlatformPricingConfig | null
 ): SubscriptionTierSpec {
-  const id: SubscriptionTierId =
-    rawTier === 'growth' ? 'growth' : rawTier === 'enterprise' ? 'enterprise' : 'starter';
+  const id = normalizeSubscriptionTierId(rawTier);
   return pricing?.subscription_tiers?.[id] || SUBSCRIPTION_TIERS[id];
 }
 

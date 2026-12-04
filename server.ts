@@ -1121,7 +1121,7 @@ app.post(
   '/api/events/feature-request',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
-    res.json(await store.requestEventFeature(user, body));
+    res.json(await store.requestEventFeature(user, body, resolveRequestBaseUrl(req)));
   })
 );
 
@@ -1208,7 +1208,29 @@ app.post(
   '/api/business/subscription/checkout',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
-    res.json(await store.checkoutBusinessSubscription(user, body));
+    res.json(await store.checkoutBusinessSubscription(user, body, resolveRequestBaseUrl(req)));
+  })
+);
+
+app.get(
+  '/api/business/subscription/payments',
+  wrap(async (req, res) => {
+    const { store, user } = await requireSession(req);
+    res.json(await store.listBusinessSubscriptionPayments(user));
+  })
+);
+
+app.get(
+  '/api/business/subscription/payment-status/:id',
+  wrap(async (req, res) => {
+    const { store, user } = await requireSession(req);
+    res.json(
+      await store.getBusinessSubscriptionPaymentStatus(
+        user,
+        String(req.params.id || ''),
+        resolveRequestBaseUrl(req)
+      )
+    );
   })
 );
 
@@ -1312,7 +1334,7 @@ app.post(
   '/api/business/ads/publish-request',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
-    res.json(await store.requestAdPublish(user, body));
+    res.json(await store.requestAdPublish(user, body, resolveRequestBaseUrl(req)));
   })
 );
 
@@ -1327,6 +1349,15 @@ app.get(
 // Safaricom Daraja M-Pesa Express Webhook Callback (unauthenticated)
 app.post(
   '/api/mpesa/callback',
+  wrap(async (req, res) => {
+    const store = getStore();
+    const body = (req.body || {}) as Record<string, unknown>;
+    res.json(await store.handleMpesaCallback(body));
+  })
+);
+
+app.post(
+  '/api/mpesa/platform-callback/:purpose',
   wrap(async (req, res) => {
     const store = getStore();
     const body = (req.body || {}) as Record<string, unknown>;
@@ -1776,6 +1807,78 @@ app.post(
     const { store, user, body } = await requireSession(req);
     if (!user.admin) throw new ApiError(403, 'Not allowed');
     res.json(await store.adminSavePricing(user, body));
+  })
+);
+
+app.get(
+  '/api/admin/deep-summary',
+  wrap(async (req, res) => {
+    const { store, user } = await requireSession(req);
+    res.json(await store.adminGetDeepSummary(user));
+  })
+);
+
+app.get(
+  '/api/admin/subscription-payments',
+  wrap(async (req, res) => {
+    const { store, user } = await requireSession(req);
+    const payments = await store.adminListSubscriptionPayments(user, {
+      status: typeof req.query.status === 'string' ? req.query.status : undefined,
+      method: typeof req.query.method === 'string' ? req.query.method : undefined,
+      q: typeof req.query.q === 'string' ? req.query.q : undefined,
+    });
+    res.json({ ok: true, payments });
+  })
+);
+
+app.post(
+  '/api/admin/subscription-payments/resolve',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json(await store.adminResolveSubscriptionPayment(user, body));
+  })
+);
+
+app.post(
+  '/api/admin/vendor-override',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json(await store.adminSetVendorOverride(user, body));
+  })
+);
+
+app.get(
+  '/api/admin/platform-stk',
+  wrap(async (req, res) => {
+    const { store, user } = await requireSession(req);
+    const profiles = await store.adminGetPlatformStkProfiles(user, resolveRequestBaseUrl(req));
+    res.json({ ok: true, profiles });
+  })
+);
+
+app.post(
+  '/api/admin/platform-stk',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    const profiles = await store.adminSavePlatformStkProfile(
+      user,
+      body,
+      resolveRequestBaseUrl(req)
+    );
+    res.json({ ok: true, profiles });
+  })
+);
+
+app.delete(
+  '/api/admin/platform-stk/:purpose',
+  wrap(async (req, res) => {
+    const { store, user } = await requireSession(req);
+    const profiles = await store.adminDeletePlatformStkProfile(
+      user,
+      String(req.params.purpose || ''),
+      resolveRequestBaseUrl(req)
+    );
+    res.json({ ok: true, profiles });
   })
 );
 

@@ -53,12 +53,34 @@ import {
   normalizeMarketEntry,
   normalizePlatformPricing,
   normalizePolicies,
+  normalizeSubscriptionTierId,
   resolveAdTierSpec,
   resolveEventBoostPricing,
   resolveSubscriptionTierSpec,
   stripStaticProducts,
   withStaticProducts,
 } from '../src/shared/syncCore.ts';
+import {
+  applySubscriptionDiscount,
+  assertWithinSkuQuota,
+  assertWithinStaffQuota,
+  QuotaExceededError,
+  resolveEffectiveBusinessEntitlements,
+  tierRank,
+} from '../src/shared/subscriptionEntitlements.ts';
+import {
+  listPublicPlatformStkProfiles,
+  normalizeStkPurposeKey,
+  queryPlatformStkStatus,
+  triggerPlatformStkPush,
+  upsertStoredPlatformStkProfile,
+  type PlatformStkEnvFallback,
+  type StoredPlatformStkProfile,
+} from '../src/shared/platformStk.ts';
+import {
+  buildAdminDeepSummary,
+  type VendorUsageSummaryInput,
+} from '../src/shared/adminBilling.ts';
 import { signOfflineLicense } from '../src/shared/offlineLicense.ts';
 import { gzipDecompressJsonBase64 } from '../src/lib/compress.ts';
 import {
@@ -122,9 +144,12 @@ import {
   ANNOUNCEMENTS_THREAD_ID,
   type ActiveSessionInfo,
   type AdminAccountSummary,
+  type AdminDeepSummaryResponse,
   type AdminOverviewResponse,
   type BasketTripDemandItem,
   type BusinessDemandAnalytics,
+  type BusinessEntitlementSummary,
+  type BusinessSubscriptionPayment,
   type C2bPoolTransaction,
   type ChatMessage,
   type ChatThreadSummary,
@@ -147,6 +172,7 @@ import {
   type MerchantQrResult,
   type MpesaPaymentRecord,
   type PlatformPricingConfig,
+  type PlatformStkProfile,
   type Policies,
   type PosAuditEvent,
   type PosConnectorStatus,
@@ -156,6 +182,7 @@ import {
   type ShiftCashMovement,
   type ShiftCashMovementType,
   type SignedOfflineLicense,
+  type SubscriptionPaymentMethod,
   type SubscriptionTierId,
   type UnifiedCardPaymentResult,
   type PriceVisibilityMode,
@@ -176,6 +203,7 @@ import {
   type VendorSale,
   type VendorSku,
   type VendorStaffMember,
+  type VendorSubscriptionOverride,
   type VendorTrialPlan,
   type VendorTrialTier,
   type VerifiedCatalogRecord,
@@ -229,6 +257,9 @@ export const POS_KEY_HASH_PREFIX = `${KEY_PREFIX}vendor:poskey:`;
 export const DARAJA_WH_PREFIX = `${KEY_PREFIX}vendor:daraja_wh:`;
 export const CARD_ECR_WH_PREFIX = `${KEY_PREFIX}vendor:card_ecr_wh:`;
 export const POLICIES_KEY = `${KEY_PREFIX}app:policies`;
+export const SUBSCRIPTION_PAYMENTS_KEY = `${KEY_PREFIX}sys:sub_payments`;
+export const VENDOR_OVERRIDES_KEY = `${KEY_PREFIX}sys:vendor_overrides`;
+export const PLATFORM_STK_PROFILES_KEY = `${KEY_PREFIX}sys:platform_stk_profiles`;
 export const LEGACY_PITCH_PURGE_KEY = `${KEY_PREFIX}migration:purge_legacy_pitch_v1`;
 export const MAX_ENCRYPTED_BLOB_WIRE_BYTES = 2 * 1024 * 1024 + 4096;
 const FILE_ID_RE = /^[A-Za-z0-9_-]{12,64}$/;
@@ -252,7 +283,7 @@ export const SIGNUP_IP_LIMIT = 10;
 export const MAX_MSG_BODY = 2000;
 export const MAX_MSG_BATCH = 50;
 export const MAX_MSG_THREAD = 500;
-export const MAX_VENDOR_SKUS = 1000;
+export const MAX_VENDOR_SKUS = 100_000;
 export const MAX_VENDOR_LOGS = 2000;
 export const MAX_POS_EVENTS = 200;
 export const WRONG_LOGIN = 'Wrong username or password.';
@@ -700,6 +731,8 @@ interface VendorStateDocument {
   license?: SignedOfflineLicense | null;
   subscription_tier?: SubscriptionTierId;
   subscription_billing?: 'monthly' | 'annual';
+  subscription_paid_until?: string | null;
+  subscription_override?: VendorSubscriptionOverride | null;
   batch_ids_seen?: string[];
 }
 
@@ -3537,7 +3570,11 @@ export class HouseholdStore {
     return { ad, rev: res.rev };
   }
 
-  async requestAdPublish(user: StoredUserRecord, payload: Record<string, unknown>) {
+  async requestAdPublish(
+    user: StoredUserRecord,
+    payload: Record<string, unknown>,
+    baseUrl = ''
+  ) {
     if (user.role !== 'vendor' && !user.admin) {
       throw new ApiError(403, 'Vendor account required');
     }
@@ -3589,75 +3626,36 @@ export class HouseholdStore {
     );
     await this.stampVendorActivity(user.uid, { last_promo_posted_at: nowUtcIso() }).catch(() => undefined);
 
-    const consumerKey = (process.env.MPESA_CONSUMER_KEY || '').trim();
-    const consumerSecret = (process.env.MPESA_CONSUMER_SECRET || '').trim();
-    const shortcode = (process.env.MPESA_SHORTCODE || '').trim();
-    const passkey = (process.env.MPESA_PASSKEY || '').trim();
-    const callbackUrl = (process.env.MPESA_CALLBACK_URL || '').trim();
-
-    if (!consumerKey || !consumerSecret || !shortcode || !passkey || !callbackUrl) {
-      throw new ApiError(
-        503,
-        'M-Pesa Express payment gateway is not configured on this server yet. Your ad draft has been saved as Unpaid.',
-        'mpesa_not_configured'
-      );
-    }
-
-    const darajaBase =
-      (process.env.MPESA_ENV || 'sandbox').toLowerCase() === 'production'
-        ? 'https://api.safaricom.co.ke'
-        : 'https://sandbox.safaricom.co.ke';
-
-    const authToken = Buffer.from(`${consumerKey}:${consumerSecret}`).toString('base64');
-    const oauthResp = await fetch(`${darajaBase}/oauth/v1/generate?grant_type=client_credentials`, {
-      method: 'GET',
-      headers: { Authorization: `Basic ${authToken}` },
-      signal: AbortSignal.timeout(12_000),
-    });
-    const oauthJson = (await oauthResp.json().catch(() => ({}))) as { access_token?: string; errorMessage?: string };
-    if (!oauthResp.ok || !oauthJson.access_token) {
-      throw new ApiError(502, oauthJson.errorMessage || 'Could not authenticate with Safaricom Daraja');
-    }
-
-    const timestamp = darajaTimestamp();
-    const stkPassword = Buffer.from(`${shortcode}${passkey}${timestamp}`).toString('base64');
-    const stkResp = await fetch(`${darajaBase}/mpesa/stkpush/v1/processrequest`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${oauthJson.access_token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        BusinessShortCode: shortcode,
-        Password: stkPassword,
-        Timestamp: timestamp,
-        TransactionType: 'CustomerPayBillOnline',
-        Amount: feeKes,
-        PartyA: phone,
-        PartyB: shortcode,
-        PhoneNumber: phone,
-        CallBackURL: callbackUrl,
-        AccountReference: 'MAZE-AD',
-        TransactionDesc: `Maze Ad ${ad.id}`.slice(0, 20),
-      }),
-      signal: AbortSignal.timeout(15_000),
-    });
-
-    const stkJson = (await stkResp.json().catch(() => ({}))) as {
-      CheckoutRequestID?: string;
-      MerchantRequestID?: string;
-      ResponseCode?: string;
-      CustomerMessage?: string;
-      errorMessage?: string;
-    };
-    if (!stkResp.ok || !stkJson.CheckoutRequestID) {
-      throw new ApiError(502, stkJson.errorMessage || 'Safaricom M-Pesa Express STK push failed');
+    const stkMap = await this.loadPlatformStkProfilesMap();
+    let stkRes: Awaited<ReturnType<typeof triggerPlatformStkPush>>;
+    try {
+      stkRes = await triggerPlatformStkPush({
+        purpose: 'ads',
+        storedMap: stkMap,
+        kekSecret: this.platformDarajaKekSecret(),
+        envFallback: this.platformStkEnvFallback(),
+        baseUrl,
+        phone,
+        amount: feeKes,
+        transactionDesc: `Maze Ad ${ad.id}`.slice(0, 20),
+      });
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      const status = (err as { status?: number })?.status;
+      if (code === 'mpesa_not_configured' || status === 503) {
+        throw new ApiError(
+          503,
+          'M-Pesa Express payment gateway is not configured on this server yet. Your ad draft has been saved as Unpaid.',
+          'mpesa_not_configured'
+        );
+      }
+      throw new ApiError(502, err instanceof Error ? err.message : 'Safaricom M-Pesa Express STK push failed');
     }
 
     const stamp = nowUtcIso();
     const payment: MpesaPaymentRecord = {
-      checkout_request_id: stkJson.CheckoutRequestID,
-      merchant_request_id: stkJson.MerchantRequestID,
+      checkout_request_id: stkRes.checkoutRequestId,
+      merchant_request_id: stkRes.merchantRequestId,
       ad_id: ad.id,
       owner_uid: user.uid,
       phone,
@@ -3686,7 +3684,7 @@ export class HouseholdStore {
       checkout_request_id: payment.checkout_request_id,
       merchant_request_id: payment.merchant_request_id,
       amount_kes: feeKes,
-      customer_message: stkJson.CustomerMessage || 'Check your phone to enter your M-Pesa PIN.',
+      customer_message: stkRes.customerMessage || 'Check your phone to enter your M-Pesa PIN.',
     };
   }
 
@@ -3728,6 +3726,41 @@ export class HouseholdStore {
         if (err instanceof ConflictError && attempt < 3) continue;
         throw err;
       }
+    }
+
+    // Check if checkout matches a pending Business Subscription STK invoice
+    let matchedSubPayment: BusinessSubscriptionPayment | null = null;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const raw = await this.kv.get(SUBSCRIPTION_PAYMENTS_KEY);
+      const list = decodePayload<BusinessSubscriptionPayment[]>(raw) || [];
+      const idx = list.findIndex((p) => p.checkout_request_id === checkoutId);
+      if (idx < 0) break;
+      const cur = list[idx];
+      const nextStatus = resultCode === 0 ? 'paid' : 'failed';
+      const updatedRec: BusinessSubscriptionPayment = {
+        ...cur,
+        status: nextStatus,
+        ...(mpesaReceipt ? { mpesa_receipt: mpesaReceipt, reference: mpesaReceipt } : {}),
+        ...(resultCode === 0 ? { paid_at: stamp, marked_paid_by: 'mpesa_stk_callback' } : { notes: resultDesc || cur.notes }),
+        updated_at: stamp,
+      };
+      list[idx] = updatedRec;
+      try {
+        await this.kv.saveIfUnchanged(SUBSCRIPTION_PAYMENTS_KEY, fingerprint(raw), encodePayload(list.slice(0, 1000), true));
+        matchedSubPayment = updatedRec;
+        break;
+      } catch (err) {
+        if (err instanceof ConflictError && attempt < 3) continue;
+        throw err;
+      }
+    }
+
+    if (matchedSubPayment && matchedSubPayment.status === 'paid') {
+      await this.activatePaidSubscriptionForUid(
+        matchedSubPayment.uid,
+        matchedSubPayment.tier,
+        matchedSubPayment.billing
+      ).catch(() => undefined);
     }
 
     if (resultCode === 0 && matchedAdId) {
@@ -3988,84 +4021,47 @@ export class HouseholdStore {
     throw new ApiError(409, 'Events store busy, please try again');
   }
 
-  async requestEventFeature(user: StoredUserRecord, payload: Record<string, unknown>) {
+  async requestEventFeature(
+    user: StoredUserRecord,
+    payload: Record<string, unknown>,
+    baseUrl = ''
+  ) {
     const phone = normalizeKenyaMsisdn(payload.phone);
     const event = await this.saveEvent(user, payload);
     const policies = await this.getPolicies();
     const eventBoost = resolveEventBoostPricing(policies.pricing);
     const feeKes = eventBoost.amount_kes;
 
-    const consumerKey = (process.env.MPESA_CONSUMER_KEY || '').trim();
-    const consumerSecret = (process.env.MPESA_CONSUMER_SECRET || '').trim();
-    const shortcode = (process.env.MPESA_SHORTCODE || '').trim();
-    const passkey = (process.env.MPESA_PASSKEY || '').trim();
-    const callbackUrl = (process.env.MPESA_CALLBACK_URL || '').trim();
-
-    if (!consumerKey || !consumerSecret || !shortcode || !passkey || !callbackUrl) {
-      throw new ApiError(
-        503,
-        'M-Pesa Express payment gateway is not configured on this server yet. Your event was posted cleanly as a free community listing.',
-        'mpesa_not_configured'
-      );
-    }
-
-    const darajaBase =
-      (process.env.MPESA_ENV || 'sandbox').toLowerCase() === 'production'
-        ? 'https://api.safaricom.co.ke'
-        : 'https://sandbox.safaricom.co.ke';
-
-    const authToken = Buffer.from(`${consumerKey}:${consumerSecret}`).toString('base64');
-    const oauthResp = await fetch(`${darajaBase}/oauth/v1/generate?grant_type=client_credentials`, {
-      method: 'GET',
-      headers: { Authorization: `Basic ${authToken}` },
-      signal: AbortSignal.timeout(12_000),
-    });
-    const oauthJson = (await oauthResp.json().catch(() => ({}))) as {
-      access_token?: string;
-      errorMessage?: string;
-    };
-    if (!oauthResp.ok || !oauthJson.access_token) {
-      throw new ApiError(502, oauthJson.errorMessage || 'Could not authenticate with Safaricom Daraja');
-    }
-
-    const timestamp = darajaTimestamp();
-    const stkPassword = Buffer.from(`${shortcode}${passkey}${timestamp}`).toString('base64');
-    const stkResp = await fetch(`${darajaBase}/mpesa/stkpush/v1/processrequest`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${oauthJson.access_token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        BusinessShortCode: shortcode,
-        Password: stkPassword,
-        Timestamp: timestamp,
-        TransactionType: 'CustomerPayBillOnline',
-        Amount: feeKes,
-        PartyA: phone,
-        PartyB: shortcode,
-        PhoneNumber: phone,
-        CallBackURL: callbackUrl,
-        AccountReference: 'MAZE-EVENT',
-        TransactionDesc: `Maze Event ${event.id}`.slice(0, 20),
-      }),
-      signal: AbortSignal.timeout(15_000),
-    });
-
-    const stkJson = (await stkResp.json().catch(() => ({}))) as {
-      CheckoutRequestID?: string;
-      MerchantRequestID?: string;
-      CustomerMessage?: string;
-      errorMessage?: string;
-    };
-    if (!stkResp.ok || !stkJson.CheckoutRequestID) {
-      throw new ApiError(502, stkJson.errorMessage || 'Safaricom M-Pesa Express STK push failed');
+    const stkMap = await this.loadPlatformStkProfilesMap();
+    let stkRes: Awaited<ReturnType<typeof triggerPlatformStkPush>>;
+    try {
+      stkRes = await triggerPlatformStkPush({
+        purpose: 'events',
+        storedMap: stkMap,
+        kekSecret: this.platformDarajaKekSecret(),
+        envFallback: this.platformStkEnvFallback(),
+        baseUrl,
+        phone,
+        amount: feeKes,
+        transactionDesc: `Maze Event ${event.id}`.slice(0, 20),
+      });
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      const status = (err as { status?: number })?.status;
+      if (code === 'mpesa_not_configured' || status === 503) {
+        throw new ApiError(
+          503,
+          'M-Pesa Express payment gateway is not configured on this server yet. Your event was posted cleanly as a free community listing.',
+          'mpesa_not_configured'
+        );
+      }
+      throw new ApiError(502, err instanceof Error ? err.message : 'Safaricom M-Pesa Express STK push failed');
     }
 
     const stamp = nowUtcIso();
     const payment: MpesaPaymentRecord = {
-      checkout_request_id: stkJson.CheckoutRequestID,
-      merchant_request_id: stkJson.MerchantRequestID,
+      checkout_request_id: stkRes.checkoutRequestId,
+      merchant_request_id: stkRes.merchantRequestId,
       ad_id: `event:${event.id}`,
       owner_uid: user.uid,
       phone,
@@ -4094,7 +4090,7 @@ export class HouseholdStore {
       checkout_request_id: payment.checkout_request_id,
       merchant_request_id: payment.merchant_request_id,
       amount_kes: feeKes,
-      customer_message: stkJson.CustomerMessage || 'Check your phone to enter your M-Pesa PIN.',
+      customer_message: stkRes.customerMessage || 'Check your phone to enter your M-Pesa PIN.',
     };
   }
 
@@ -4608,8 +4604,10 @@ export class HouseholdStore {
       shift_seq_counter: 0,
       shift_movements: [],
       pos_audit_events: [],
-      subscription_tier: 'starter',
+      subscription_tier: 'free',
       subscription_billing: 'monthly',
+      subscription_paid_until: null,
+      subscription_override: null,
       license: null,
       batch_ids_seen: [],
     };
@@ -4647,8 +4645,10 @@ export class HouseholdStore {
       shift_seq_counter: Number(doc.shift_seq_counter || 0) || 0,
       shift_movements: Array.isArray(doc.shift_movements) ? doc.shift_movements : [],
       pos_audit_events: Array.isArray(doc.pos_audit_events) ? doc.pos_audit_events : [],
-      subscription_tier: doc.subscription_tier || 'starter',
+      subscription_tier: doc.subscription_tier ? normalizeSubscriptionTierId(doc.subscription_tier) : 'free',
       subscription_billing: doc.subscription_billing === 'annual' ? 'annual' : 'monthly',
+      subscription_paid_until: doc.subscription_paid_until || null,
+      subscription_override: doc.subscription_override || null,
       license: doc.license || null,
       batch_ids_seen: Array.isArray(doc.batch_ids_seen) ? doc.batch_ids_seen : [],
     };
@@ -4691,8 +4691,10 @@ export class HouseholdStore {
         shift_seq_counter: Number(parsed.shift_seq_counter || 0) || 0,
         shift_movements: Array.isArray(parsed.shift_movements) ? parsed.shift_movements : [],
         pos_audit_events: Array.isArray(parsed.pos_audit_events) ? parsed.pos_audit_events : [],
-        subscription_tier: parsed.subscription_tier || 'starter',
+        subscription_tier: parsed.subscription_tier ? normalizeSubscriptionTierId(parsed.subscription_tier) : 'free',
         subscription_billing: parsed.subscription_billing === 'annual' ? 'annual' : 'monthly',
+        subscription_paid_until: parsed.subscription_paid_until || null,
+        subscription_override: parsed.subscription_override || null,
         license: parsed.license || null,
         batch_ids_seen: Array.isArray(parsed.batch_ids_seen) ? parsed.batch_ids_seen : [],
       };
@@ -5005,15 +5007,15 @@ export class HouseholdStore {
         JSON.stringify({ p: user.vendor_profile || null, m: Boolean(user.msg_visible) })
       )}`;
     }
+    const entitlements = await this.computeUserEntitlements(user, state);
     let offlineLicense = state.license || null;
-    const subTier: SubscriptionTierId = state.subscription_tier || 'starter';
+    const subTier: SubscriptionTierId = entitlements.effective_tier;
     const subBilling: 'monthly' | 'annual' = state.subscription_billing || 'monthly';
-    if (!offlineLicense) {
+    if (!offlineLicense || offlineLicense.payload.tier !== subTier) {
       try {
         offlineLicense = await this.issueSignedLicense(user.uid, subTier, subBilling);
         await this.mutateVendorState(user.uid, (doc) => {
           doc.license = offlineLicense;
-          doc.subscription_tier = subTier;
           doc.subscription_billing = subBilling;
           return { changed: true, result: null };
         });
@@ -5021,6 +5023,8 @@ export class HouseholdStore {
         offlineLicense = null;
       }
     }
+    const allSubPayments = await this.loadSubscriptionPaymentsList();
+    const userSubPayments = allSubPayments.filter((p) => p.uid === user.uid).slice(0, 30);
     return {
       unchanged: false as const,
       state_version,
@@ -5048,6 +5052,10 @@ export class HouseholdStore {
       offline_license: offlineLicense,
       subscription_tier: subTier,
       subscription_billing: subBilling,
+      subscription_paid_until: entitlements.paid_until || null,
+      subscription_override: state.subscription_override || null,
+      subscription_payments: userSubPayments,
+      entitlements,
       server_now_ms: Date.now(),
     };
   }
@@ -5077,17 +5085,53 @@ export class HouseholdStore {
     );
     const rows = Array.isArray(upserts) ? upserts : [];
     const stamp = nowUtcIso();
+    const policies = await this.getPolicies();
+    const overridesMap = await this.loadVendorOverridesMap();
+
+    const preparedRows: Array<{ id: string; raw: Record<string, unknown>; name: string }> = [];
+    for (const raw of rows) {
+      if (!raw || typeof raw !== 'object') continue;
+      const r = raw as Record<string, unknown>;
+      const name = String(r.name ?? '').trim().slice(0, 100);
+      if (!name) continue;
+      const id = String(r.id || '').trim() || crypto.randomBytes(5).toString('hex');
+      preparedRows.push({ id, raw: r, name });
+    }
 
     const skus = await this.mutateVendorState(user.uid, (doc) => {
+      const remainingAfterDeleteIds = new Set(
+        doc.skus.filter((s) => !cleanDeletes.has(s.id)).map((s) => s.id)
+      );
+      const entitlements = resolveEffectiveBusinessEntitlements({
+        uid: user.uid,
+        username: user.username,
+        admin: user.admin,
+        businessType: user.vendor_profile?.business_type,
+        storedTier: doc.subscription_tier,
+        billing: doc.subscription_billing,
+        paidUntil: this.resolveVendorPaidUntil(user, doc),
+        pricing: policies.pricing,
+        override: overridesMap[user.uid] || doc.subscription_override || null,
+        skuCount: doc.skus.length,
+        staff: (doc.staff || []).map(({ pin_salt: _s, pin_hash: _h, ...pub }) => pub),
+      });
+      try {
+        assertWithinSkuQuota({
+          entitlements,
+          existingSkuIdsAfterDelete: remainingAfterDeleteIds,
+          incomingUpsertIds: preparedRows.map((p) => p.id),
+        });
+      } catch (err) {
+        if (err instanceof QuotaExceededError) {
+          throw new ApiError(402, err.message, 'quota_exceeded');
+        }
+        throw err;
+      }
+
       if (cleanDeletes.size > 0) {
         doc.skus = doc.skus.filter((s) => !cleanDeletes.has(s.id));
       }
-      for (const raw of rows) {
-        if (!raw || typeof raw !== 'object') continue;
-        const r = raw as Record<string, unknown>;
-        const name = String(r.name ?? '').trim().slice(0, 100);
-        if (!name) continue;
-        const id = String(r.id || '').trim() || crypto.randomBytes(5).toString('hex');
+      for (const { id, raw: r, name } of preparedRows) {
         const skuCode =
           String(r.sku_code || '').trim().slice(0, 40) ||
           name.replace(/[^A-Za-z0-9]+/g, '-').toUpperCase().slice(0, 16);
@@ -6661,6 +6705,8 @@ export class HouseholdStore {
   async saveStaffMember(user: StoredUserRecord, payload: Record<string, unknown>): Promise<VendorStaffMember[]> {
     const action = payload.action === 'delete' ? 'delete' : 'save';
     const stamp = nowUtcIso();
+    const policies = await this.getPolicies();
+    const overridesMap = await this.loadVendorOverridesMap();
     return this.mutateVendorState(user.uid, (doc) => {
       doc.staff = doc.staff || [];
       if (action === 'delete') {
@@ -6675,6 +6721,34 @@ export class HouseholdStore {
       const name = String(payload.name || '').trim().slice(0, 60);
       if (!name) throw new ApiError(400, 'Staff member name is required');
       const role = payload.role === 'manager' || payload.role === 'owner' ? payload.role : 'cashier';
+      const active = payload.active === undefined ? true : Boolean(payload.active);
+
+      const entitlements = resolveEffectiveBusinessEntitlements({
+        uid: user.uid,
+        username: user.username,
+        admin: user.admin,
+        businessType: user.vendor_profile?.business_type,
+        storedTier: doc.subscription_tier,
+        billing: doc.subscription_billing,
+        paidUntil: this.resolveVendorPaidUntil(user, doc),
+        pricing: policies.pricing,
+        override: overridesMap[user.uid] || doc.subscription_override || null,
+        skuCount: doc.skus.length,
+        staff: doc.staff.map(({ pin_salt: _s, pin_hash: _h, ...pub }) => pub),
+      });
+      try {
+        assertWithinStaffQuota({
+          entitlements,
+          existingStaff: doc.staff.map(({ pin_salt: _s, pin_hash: _h, ...pub }) => pub),
+          nextMember: { id, role, active },
+        });
+      } catch (err) {
+        if (err instanceof QuotaExceededError) {
+          throw new ApiError(402, err.message, 'quota_exceeded');
+        }
+        throw err;
+      }
+
       const pinRaw = typeof payload.pin === 'string' ? payload.pin.trim() : '';
       const existing = doc.staff.find((s) => s.id === id);
       if (!existing && !/^\d{4}$/.test(pinRaw)) {
@@ -6690,7 +6764,7 @@ export class HouseholdStore {
         shop_uid: user.uid,
         name,
         role,
-        active: payload.active === undefined ? true : Boolean(payload.active),
+        active,
         created: existing?.created || stamp,
         pin_salt: pinSalt,
         pin_hash: pinHash,
@@ -10140,6 +10214,77 @@ export class HouseholdStore {
     return (await this.kv.get(kvKey)) || generated;
   }
 
+  private platformDarajaKekSecret(): string | undefined {
+    return (process.env.DARAJA_KEK_SECRET || process.env.ETIMS_KEK_SECRET || '').trim() || undefined;
+  }
+
+  private platformStkEnvFallback(): PlatformStkEnvFallback {
+    return {
+      MPESA_ENV: process.env.MPESA_ENV,
+      MPESA_SHORTCODE: process.env.MPESA_SHORTCODE,
+      MPESA_STORE_SHORTCODE: process.env.MPESA_STORE_SHORTCODE,
+      MPESA_SHORTCODE_TYPE: process.env.MPESA_SHORTCODE_TYPE,
+      MPESA_CONSUMER_KEY: process.env.MPESA_CONSUMER_KEY,
+      MPESA_CONSUMER_SECRET: process.env.MPESA_CONSUMER_SECRET,
+      MPESA_PASSKEY: process.env.MPESA_PASSKEY,
+      MPESA_CALLBACK_URL: process.env.MPESA_CALLBACK_URL,
+    };
+  }
+
+  private async loadPlatformStkProfilesMap(): Promise<Record<string, StoredPlatformStkProfile>> {
+    const raw = await this.kv.get(PLATFORM_STK_PROFILES_KEY);
+    return decodePayload<Record<string, StoredPlatformStkProfile>>(raw) || {};
+  }
+
+  private async loadSubscriptionPaymentsList(): Promise<BusinessSubscriptionPayment[]> {
+    const raw = await this.kv.get(SUBSCRIPTION_PAYMENTS_KEY);
+    return decodePayload<BusinessSubscriptionPayment[]>(raw) || [];
+  }
+
+  private async loadVendorOverridesMap(): Promise<Record<string, VendorSubscriptionOverride>> {
+    const raw = await this.kv.get(VENDOR_OVERRIDES_KEY);
+    return decodePayload<Record<string, VendorSubscriptionOverride>>(raw) || {};
+  }
+
+  private resolveVendorPaidUntil(user: StoredUserRecord, state: VendorStateDocument): string | null {
+    if (state.subscription_paid_until) return state.subscription_paid_until;
+    if (user.vendor_profile?.trial_plan?.subscription_paid_until) {
+      return user.vendor_profile.trial_plan.subscription_paid_until;
+    }
+    if (
+      state.license?.payload?.tier &&
+      state.license.payload.tier !== 'free' &&
+      state.license.payload.tier === state.subscription_tier &&
+      Number.isFinite(state.license.payload.expires_at_ms)
+    ) {
+      return new Date(state.license.payload.expires_at_ms).toISOString();
+    }
+    return null;
+  }
+
+  private async computeUserEntitlements(
+    user: StoredUserRecord,
+    state?: VendorStateDocument,
+    pricing?: PlatformPricingConfig
+  ): Promise<BusinessEntitlementSummary> {
+    const st = state || (await this.loadVendorState(user.uid));
+    const pr = pricing || (await this.getPricingConfig());
+    const overrides = await this.loadVendorOverridesMap();
+    return resolveEffectiveBusinessEntitlements({
+      uid: user.uid,
+      username: user.username,
+      admin: user.admin,
+      businessType: user.vendor_profile?.business_type,
+      storedTier: st.subscription_tier,
+      billing: st.subscription_billing,
+      paidUntil: this.resolveVendorPaidUntil(user, st),
+      pricing: pr,
+      override: overrides[user.uid] || st.subscription_override || null,
+      skuCount: st.skus.length,
+      staff: (st.staff || []).map(({ pin_salt: _s, pin_hash: _h, ...pub }) => pub),
+    });
+  }
+
   private async issueSignedLicense(
     uid: string,
     tier: SubscriptionTierId,
@@ -10156,14 +10301,90 @@ export class HouseholdStore {
         v: 1,
         uid,
         tier: spec.id,
-        max_tills: spec.max_tills,
-        max_branches: spec.max_branches,
+        max_tills: spec.max_tills ?? 9999,
+        max_branches: spec.max_branches ?? 9999,
         issued_at_ms: nowMs,
         expires_at_ms: nowMs + durationDays * 86_400_000,
         grace_days: spec.offline_grace_days ?? 5,
       },
       secret
     );
+  }
+
+  private async activatePaidSubscriptionForUid(
+    uid: string,
+    tierId: SubscriptionTierId,
+    billing: 'monthly' | 'annual'
+  ): Promise<{ license: SignedOfflineLicense; entitlements: BusinessEntitlementSummary }> {
+    const pricing = await this.getPricingConfig();
+    const spec = resolveSubscriptionTierSpec(tierId, pricing);
+    const stamp = nowUtcIso();
+    const durationMs = (billing === 'annual' ? 365 : 30) * 86_400_000;
+    const targetUser = await this.userByUid(uid);
+    const curState = await this.loadVendorState(uid);
+    const curPaidUntilMs = Date.parse(
+      (targetUser ? this.resolveVendorPaidUntil(targetUser, curState) : curState.subscription_paid_until) || ''
+    );
+    const baseStartMs =
+      curState.subscription_tier === tierId && Number.isFinite(curPaidUntilMs) && curPaidUntilMs > Date.now()
+        ? curPaidUntilMs
+        : Date.now();
+    const paidUntilIso = new Date(baseStartMs + durationMs).toISOString();
+
+    const license = await this.issueSignedLicense(uid, tierId, billing, pricing);
+    const nextLicense: SignedOfflineLicense = await signOfflineLicense(
+      {
+        ...license.payload,
+        expires_at_ms: Math.max(license.payload.expires_at_ms, Date.parse(paidUntilIso)),
+      },
+      await this.licenseHmacSecret()
+    );
+
+    await this.mutateVendorState(uid, (doc) => {
+      doc.license = nextLicense;
+      doc.subscription_tier = tierId;
+      doc.subscription_billing = billing;
+      doc.subscription_paid_until = tierId === 'free' ? null : paidUntilIso;
+      return { changed: true, result: null };
+    });
+
+    await this.mutateUserRecord(uid, (target) => {
+      if (!target.vendor_profile) return { changed: false, result: null };
+      target.vendor_profile = {
+        ...target.vendor_profile,
+        trial_plan: {
+          ...(target.vendor_profile.trial_plan || this.defaultTrialPlan()),
+          status: tierId === 'free' ? 'paused' : 'subscribed',
+          tier:
+            tierId === 'business' || tierId === 'enterprise'
+              ? 'chain'
+              : tierId === 'growth'
+                ? 'sme'
+                : 'micro',
+          subscription_active: tierId !== 'free',
+          subscription_paid_until: tierId === 'free' ? undefined : paidUntilIso,
+          last_billed_at: stamp,
+          monthly_fee_kes: spec.monthly_kes,
+          notes: `${spec.label} (${billing})`,
+        },
+      };
+      return { changed: true, result: null };
+    }).catch(() => undefined);
+
+    const updatedUser = await this.userByUid(uid);
+    const updatedState = await this.loadVendorState(uid);
+    const entitlements = updatedUser
+      ? await this.computeUserEntitlements(updatedUser, updatedState, pricing)
+      : resolveEffectiveBusinessEntitlements({
+          uid,
+          storedTier: tierId,
+          billing,
+          paidUntil: paidUntilIso,
+          pricing,
+          skuCount: updatedState.skus.length,
+        });
+
+    return { license: nextLicense, entitlements };
   }
 
   async getPricingConfig(): Promise<PlatformPricingConfig> {
@@ -10182,7 +10403,7 @@ export class HouseholdStore {
       payload.pricing && typeof payload.pricing === 'object' && !Array.isArray(payload.pricing)
         ? (payload.pricing as Partial<PlatformPricingConfig>)
         : (payload as Partial<PlatformPricingConfig>);
-    const nextPricing = normalizePlatformPricing(pricingInput, stamp);
+    const nextPricing = normalizePlatformPricing(pricingInput, stamp, user.username);
     const nextPolicies = normalizePolicies(
       {
         ...existing,
@@ -10211,17 +10432,14 @@ export class HouseholdStore {
       throw new ApiError(403, 'Vendor account required');
     }
     const state = await this.loadVendorState(user.uid);
-    const tier: SubscriptionTierId =
-      payload.tier === 'growth' || payload.tier === 'enterprise' || payload.tier === 'starter'
-        ? payload.tier
-        : state.subscription_tier || 'starter';
+    const pricing = await this.getPricingConfig();
+    const entitlements = await this.computeUserEntitlements(user, state, pricing);
+    const tier: SubscriptionTierId = entitlements.effective_tier;
     const billing: 'monthly' | 'annual' =
       payload.billing === 'annual' ? 'annual' : state.subscription_billing || 'monthly';
-    const pricing = await this.getPricingConfig();
     const license = await this.issueSignedLicense(user.uid, tier, billing, pricing);
     await this.mutateVendorState(user.uid, (doc) => {
       doc.license = license;
-      doc.subscription_tier = tier;
       doc.subscription_billing = billing;
       return { changed: true, result: null };
     });
@@ -10230,55 +10448,681 @@ export class HouseholdStore {
       license,
       tier,
       billing,
+      entitlements,
       server_now_ms: Date.now(),
     };
   }
 
-  async checkoutBusinessSubscription(user: StoredUserRecord, payload: Record<string, unknown>) {
+  async listBusinessSubscriptionPayments(user: StoredUserRecord) {
     if (user.role !== 'vendor' && !user.admin) {
       throw new ApiError(403, 'Vendor account required');
     }
-    const tierId: SubscriptionTierId =
-      payload.tier === 'growth' || payload.tier === 'enterprise' ? payload.tier : 'starter';
+    const all = await this.loadSubscriptionPaymentsList();
+    const payments = all.filter((p) => p.uid === user.uid).slice(0, 50);
+    const entitlements = await this.computeUserEntitlements(user);
+    return { ok: true, payments, entitlements };
+  }
+
+  async getBusinessSubscriptionPaymentStatus(
+    user: StoredUserRecord,
+    paymentId: string,
+    baseUrl = ''
+  ) {
+    const cleanId = String(paymentId || '').trim();
+    const all = await this.loadSubscriptionPaymentsList();
+    let payment = all.find((p) => p.id === cleanId) || null;
+    if (!payment) throw new ApiError(404, 'Subscription payment record not found');
+    if (payment.uid !== user.uid && !user.admin) throw new ApiError(403, 'Not allowed');
+
+    if (
+      payment.status === 'pending' &&
+      payment.method === 'mpesa_stk' &&
+      payment.checkout_request_id
+    ) {
+      try {
+        const stkMap = await this.loadPlatformStkProfilesMap();
+        const qRes = await queryPlatformStkStatus({
+          purpose: 'subscriptions',
+          storedMap: stkMap,
+          kekSecret: this.platformDarajaKekSecret(),
+          envFallback: this.platformStkEnvFallback(),
+          baseUrl,
+          checkoutRequestId: payment.checkout_request_id,
+        });
+        if (!qRes.pending && qRes.resultCode !== undefined) {
+          const stamp = nowUtcIso();
+          const nextStatus = qRes.resultCode === 0 ? 'paid' : 'failed';
+          for (let attempt = 0; attempt < 4; attempt += 1) {
+            const raw = await this.kv.get(SUBSCRIPTION_PAYMENTS_KEY);
+            const list = decodePayload<BusinessSubscriptionPayment[]>(raw) || [];
+            const idx = list.findIndex((p) => p.id === cleanId);
+            if (idx < 0) break;
+            list[idx] = {
+              ...list[idx],
+              status: nextStatus,
+              ...(qRes.resultCode === 0
+                ? { paid_at: stamp, marked_paid_by: 'mpesa_stk_query' }
+                : { notes: qRes.resultDesc || list[idx].notes }),
+              updated_at: stamp,
+            };
+            try {
+              await this.kv.saveIfUnchanged(
+                SUBSCRIPTION_PAYMENTS_KEY,
+                fingerprint(raw),
+                encodePayload(list.slice(0, 1000), true)
+              );
+              payment = list[idx];
+              break;
+            } catch (err) {
+              if (err instanceof ConflictError && attempt < 3) continue;
+              throw err;
+            }
+          }
+          if (nextStatus === 'paid') {
+            await this.activatePaidSubscriptionForUid(payment.uid, payment.tier, payment.billing);
+          }
+        }
+      } catch {
+        // Non-fatal: keep polling cleanly
+      }
+    }
+
+    const ownerUser = (await this.userByUid(payment.uid)) || user;
+    const ownerState = await this.loadVendorState(payment.uid);
+    const entitlements = await this.computeUserEntitlements(ownerUser, ownerState);
+    return {
+      ok: true,
+      payment,
+      license: ownerState.license || null,
+      entitlements,
+    };
+  }
+
+  async checkoutBusinessSubscription(
+    user: StoredUserRecord,
+    payload: Record<string, unknown>,
+    baseUrl = ''
+  ) {
+    if (user.role !== 'vendor' && !user.admin) {
+      throw new ApiError(403, 'Vendor account required');
+    }
+    const sourcePlatform = String(payload.source_platform || 'web').trim().toLowerCase();
+    if (sourcePlatform === 'android_twa' || sourcePlatform === 'windows') {
+      throw new ApiError(
+        403,
+        'Play Store and Microsoft Store policy requires completing Maze® subscriptions and billing on the Maze® Web Dashboard.',
+        'web_billing_required'
+      );
+    }
+
+    const tierId = normalizeSubscriptionTierId(payload.tier);
     const billing: 'monthly' | 'annual' = payload.billing === 'annual' ? 'annual' : 'monthly';
+    const rawMethod = String(payload.method || 'mpesa_stk').trim().toLowerCase();
+    const method: SubscriptionPaymentMethod =
+      rawMethod === 'cash' ||
+      rawMethod === 'mpesa_manual' ||
+      rawMethod === 'bank_transfer' ||
+      rawMethod === 'card'
+        ? rawMethod
+        : 'mpesa_stk';
+
     const pricing = await this.getPricingConfig();
     const spec = resolveSubscriptionTierSpec(tierId, pricing);
-    const amountKes = billing === 'annual' ? spec.annual_kes : spec.monthly_kes;
-    const stamp = nowUtcIso();
-    const license = await this.issueSignedLicense(user.uid, tierId, billing, pricing);
+    const curState = await this.loadVendorState(user.uid);
+    const curEntitlements = await this.computeUserEntitlements(user, curState, pricing);
+    const baseAmountKes = billing === 'annual' ? spec.annual_kes : spec.monthly_kes;
+    const disc = applySubscriptionDiscount(baseAmountKes, curEntitlements.discount_pct);
 
-    await this.mutateVendorState(user.uid, (doc) => {
-      doc.license = license;
-      doc.subscription_tier = tierId;
-      doc.subscription_billing = billing;
-      return { changed: true, result: null };
-    });
+    const compCoversTarget =
+      curEntitlements.comped &&
+      tierRank(curEntitlements.effective_tier) >= tierRank(tierId);
 
-    await this.mutateUserRecord(user.uid, (target) => {
-      if (!target.vendor_profile) return { changed: false, result: null };
-      target.vendor_profile = {
-        ...target.vendor_profile,
-        trial_plan: {
-          ...(target.vendor_profile.trial_plan || this.defaultTrialPlan()),
-          tier: tierId === 'starter' ? 'micro' : tierId === 'growth' ? 'sme' : 'chain',
-          subscription_active: true,
-          subscription_paid_until: new Date(license.payload.expires_at_ms).toISOString(),
-          last_billed_at: stamp,
-          monthly_fee_kes: spec.monthly_kes,
-          notes: `${spec.label} (${billing})`,
-        },
+    // Free plan, admin/dev exempt, comped cover, or 100% founding discount activates immediately without payment
+    if (
+      tierId === 'free' ||
+      curEntitlements.exempt ||
+      compCoversTarget ||
+      disc.final_amount_kes === 0
+    ) {
+      const targetTier = curEntitlements.exempt ? 'enterprise' : tierId;
+      const { license, entitlements } = await this.activatePaidSubscriptionForUid(
+        user.uid,
+        targetTier,
+        billing
+      );
+      return {
+        ok: true,
+        pending: false,
+        tier: entitlements.effective_tier,
+        billing,
+        amount_kes: 0,
+        base_amount_kes: baseAmountKes,
+        discount_pct: disc.discount_pct,
+        license,
+        entitlements,
+        server_now_ms: Date.now(),
       };
-      return { changed: true, result: null };
-    }).catch(() => undefined);
+    }
+
+    const stamp = nowUtcIso();
+    const payId = `sub_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
+    const reference = String(payload.reference || '').trim().slice(0, 80) || undefined;
+    const notes = String(payload.notes || '').trim().slice(0, 240) || undefined;
+    let phone: string | undefined;
+    let checkoutRequestId: string | undefined;
+    let merchantRequestId: string | undefined;
+    let customerMessage: string | undefined;
+
+    if (method === 'mpesa_stk') {
+      phone = normalizeKenyaMsisdn(payload.phone);
+      const stkMap = await this.loadPlatformStkProfilesMap();
+      try {
+        const stkRes = await triggerPlatformStkPush({
+          purpose: 'subscriptions',
+          storedMap: stkMap,
+          kekSecret: this.platformDarajaKekSecret(),
+          envFallback: this.platformStkEnvFallback(),
+          baseUrl,
+          phone,
+          amount: disc.final_amount_kes,
+          transactionDesc: `Maze ${spec.label}`.slice(0, 20),
+        });
+        checkoutRequestId = stkRes.checkoutRequestId;
+        merchantRequestId = stkRes.merchantRequestId;
+        customerMessage =
+          stkRes.customerMessage || 'Check your phone to enter your M-Pesa PIN.';
+      } catch (err) {
+        const code = (err as { code?: string })?.code;
+        const status = (err as { status?: number })?.status;
+        if (code === 'mpesa_not_configured' || status === 503) {
+          throw new ApiError(
+            503,
+            'Platform M-Pesa STK gateway for Subscriptions is not configured yet. Choose Cash, Manual M-Pesa, or Bank Transfer, or ask Admin to configure Platform M-Pesa STK Profiles.',
+            'mpesa_not_configured'
+          );
+        }
+        throw new ApiError(
+          502,
+          err instanceof Error ? err.message : 'Safaricom M-Pesa STK push failed'
+        );
+      }
+    } else if (payload.phone) {
+      phone = String(payload.phone).trim().slice(0, 24);
+    }
+
+    const payment: BusinessSubscriptionPayment = {
+      id: payId,
+      uid: user.uid,
+      username: user.username,
+      shop_name: user.vendor_profile?.shop_name || user.username,
+      business_type: normalizeBusinessVerticalId(user.vendor_profile?.business_type),
+      tier: tierId,
+      billing,
+      method,
+      amount_kes: disc.final_amount_kes,
+      base_amount_kes: disc.base_amount_kes,
+      discount_pct: disc.discount_pct,
+      discount_kes: disc.discount_kes,
+      status: 'pending',
+      ...(phone ? { phone } : {}),
+      ...(checkoutRequestId ? { checkout_request_id: checkoutRequestId } : {}),
+      ...(merchantRequestId ? { merchant_request_id: merchantRequestId } : {}),
+      ...(reference ? { reference } : {}),
+      ...(notes ? { notes } : {}),
+      source_platform: 'web',
+      created_at: stamp,
+      updated_at: stamp,
+    };
+
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const raw = await this.kv.get(SUBSCRIPTION_PAYMENTS_KEY);
+      const list = decodePayload<BusinessSubscriptionPayment[]>(raw) || [];
+      list.unshift(payment);
+      try {
+        await this.kv.saveIfUnchanged(
+          SUBSCRIPTION_PAYMENTS_KEY,
+          fingerprint(raw),
+          encodePayload(list.slice(0, 1000), true)
+        );
+        break;
+      } catch (err) {
+        if (err instanceof ConflictError && attempt < 3) continue;
+        throw err;
+      }
+    }
 
     return {
       ok: true,
+      pending: true,
       tier: tierId,
       billing,
-      amount_kes: amountKes,
-      license,
+      amount_kes: disc.final_amount_kes,
+      base_amount_kes: disc.base_amount_kes,
+      discount_pct: disc.discount_pct,
+      payment,
+      customer_message:
+        customerMessage ||
+        'Payment submitted and awaiting Admin verification. Your plan upgrades immediately once marked as Paid.',
+      entitlements: curEntitlements,
       server_now_ms: Date.now(),
     };
+  }
+
+  async adminGetPlatformStkProfiles(
+    admin: StoredUserRecord,
+    baseUrl = ''
+  ): Promise<PlatformStkProfile[]> {
+    this.requireAdmin(admin);
+    const map = await this.loadPlatformStkProfilesMap();
+    return listPublicPlatformStkProfiles({
+      storedMap: map,
+      kekSecret: this.platformDarajaKekSecret(),
+      envFallback: this.platformStkEnvFallback(),
+      baseUrl,
+    });
+  }
+
+  async adminSavePlatformStkProfile(
+    admin: StoredUserRecord,
+    payload: Record<string, unknown>,
+    baseUrl = ''
+  ): Promise<PlatformStkProfile[]> {
+    this.requireAdmin(admin);
+    const stamp = nowUtcIso();
+    let updatedMap: Record<string, StoredPlatformStkProfile> = {};
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const raw = await this.kv.get(PLATFORM_STK_PROFILES_KEY);
+      const cur = decodePayload<Record<string, StoredPlatformStkProfile>>(raw) || {};
+      updatedMap = upsertStoredPlatformStkProfile({
+        storedMap: cur,
+        payload,
+        kekSecret: this.platformDarajaKekSecret(),
+        nowIso: stamp,
+      });
+      try {
+        await this.kv.saveIfUnchanged(
+          PLATFORM_STK_PROFILES_KEY,
+          fingerprint(raw),
+          encodePayload(updatedMap, true)
+        );
+        break;
+      } catch (err) {
+        if (err instanceof ConflictError && attempt < 3) continue;
+        throw err;
+      }
+    }
+    return listPublicPlatformStkProfiles({
+      storedMap: updatedMap,
+      kekSecret: this.platformDarajaKekSecret(),
+      envFallback: this.platformStkEnvFallback(),
+      baseUrl,
+    });
+  }
+
+  async adminDeletePlatformStkProfile(
+    admin: StoredUserRecord,
+    purposeRaw: string,
+    baseUrl = ''
+  ): Promise<PlatformStkProfile[]> {
+    this.requireAdmin(admin);
+    const purpose = normalizeStkPurposeKey(purposeRaw);
+    let updatedMap: Record<string, StoredPlatformStkProfile> = {};
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const raw = await this.kv.get(PLATFORM_STK_PROFILES_KEY);
+      const cur = decodePayload<Record<string, StoredPlatformStkProfile>>(raw) || {};
+      delete cur[purpose];
+      updatedMap = cur;
+      try {
+        await this.kv.saveIfUnchanged(
+          PLATFORM_STK_PROFILES_KEY,
+          fingerprint(raw),
+          encodePayload(updatedMap, true)
+        );
+        break;
+      } catch (err) {
+        if (err instanceof ConflictError && attempt < 3) continue;
+        throw err;
+      }
+    }
+    return listPublicPlatformStkProfiles({
+      storedMap: updatedMap,
+      kekSecret: this.platformDarajaKekSecret(),
+      envFallback: this.platformStkEnvFallback(),
+      baseUrl,
+    });
+  }
+
+  async adminListSubscriptionPayments(
+    admin: StoredUserRecord,
+    opts?: { status?: string; method?: string; q?: string }
+  ): Promise<BusinessSubscriptionPayment[]> {
+    this.requireAdmin(admin);
+    const list = await this.loadSubscriptionPaymentsList();
+    const statusF = String(opts?.status || '').trim().toLowerCase();
+    const methodF = String(opts?.method || '').trim().toLowerCase();
+    const q = String(opts?.q || '').trim().toLowerCase();
+    return list.filter((p) => {
+      if (statusF && statusF !== 'all' && p.status !== statusF) return false;
+      if (methodF && methodF !== 'all' && p.method !== methodF) return false;
+      if (q) {
+        const hay = `${p.username} ${p.shop_name || ''} ${p.reference || ''} ${p.mpesa_receipt || ''} ${p.phone || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }
+
+  async adminResolveSubscriptionPayment(
+    admin: StoredUserRecord,
+    payload: Record<string, unknown>
+  ) {
+    this.requireAdmin(admin);
+    const action = String(payload.action || 'mark_paid').trim();
+    const stamp = nowUtcIso();
+
+    if (action === 'record_direct') {
+      const targetUid = String(payload.uid || '').trim();
+      if (!targetUid) throw new ApiError(400, 'Target business UID is required');
+      const targetUser = await this.userByUid(targetUid);
+      if (!targetUser) throw new ApiError(404, 'Business account not found');
+      const tierId = normalizeSubscriptionTierId(payload.tier);
+      const billing: 'monthly' | 'annual' = payload.billing === 'annual' ? 'annual' : 'monthly';
+      const rawMethod = String(payload.method || 'cash').trim().toLowerCase();
+      const method: SubscriptionPaymentMethod =
+        rawMethod === 'mpesa_manual' ||
+        rawMethod === 'bank_transfer' ||
+        rawMethod === 'card' ||
+        rawMethod === 'mpesa_stk'
+          ? rawMethod
+          : 'cash';
+
+      const pricing = await this.getPricingConfig();
+      const spec = resolveSubscriptionTierSpec(tierId, pricing);
+      const curEnt = await this.computeUserEntitlements(targetUser, undefined, pricing);
+      const baseAmount = billing === 'annual' ? spec.annual_kes : spec.monthly_kes;
+      const customAmtRaw =
+        payload.amount_kes !== undefined && payload.amount_kes !== ''
+          ? Number(payload.amount_kes)
+          : undefined;
+      const disc = applySubscriptionDiscount(baseAmount, curEnt.discount_pct);
+      const finalAmt =
+        customAmtRaw !== undefined && Number.isFinite(customAmtRaw) && customAmtRaw >= 0
+          ? Math.round(customAmtRaw)
+          : disc.final_amount_kes;
+
+      const payment: BusinessSubscriptionPayment = {
+        id: `sub_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`,
+        uid: targetUser.uid,
+        username: targetUser.username,
+        shop_name: targetUser.vendor_profile?.shop_name || targetUser.username,
+        business_type: normalizeBusinessVerticalId(targetUser.vendor_profile?.business_type),
+        tier: tierId,
+        billing,
+        method,
+        amount_kes: finalAmt,
+        base_amount_kes: disc.base_amount_kes,
+        discount_pct: disc.discount_pct,
+        discount_kes: Math.max(0, disc.base_amount_kes - finalAmt),
+        status: 'paid',
+        reference: String(payload.reference || '').trim().slice(0, 80) || undefined,
+        notes: String(payload.notes || '').trim().slice(0, 240) || undefined,
+        mpesa_receipt:
+          method === 'mpesa_manual' || method === 'mpesa_stk'
+            ? String(payload.reference || '').trim().slice(0, 60) || undefined
+            : undefined,
+        source_platform: 'admin_console',
+        created_at: stamp,
+        updated_at: stamp,
+        paid_at: stamp,
+        marked_paid_by: admin.username,
+      };
+
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        const raw = await this.kv.get(SUBSCRIPTION_PAYMENTS_KEY);
+        const list = decodePayload<BusinessSubscriptionPayment[]>(raw) || [];
+        list.unshift(payment);
+        try {
+          await this.kv.saveIfUnchanged(
+            SUBSCRIPTION_PAYMENTS_KEY,
+            fingerprint(raw),
+            encodePayload(list.slice(0, 1000), true)
+          );
+          break;
+        } catch (err) {
+          if (err instanceof ConflictError && attempt < 3) continue;
+          throw err;
+        }
+      }
+
+      const { license, entitlements } = await this.activatePaidSubscriptionForUid(
+        targetUser.uid,
+        tierId,
+        billing
+      );
+      return { ok: true, payment, license, entitlements };
+    }
+
+    const paymentId = String(payload.payment_id || '').trim();
+    if (!paymentId) throw new ApiError(400, 'payment_id is required');
+
+    let updatedPayment: BusinessSubscriptionPayment | null = null;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const raw = await this.kv.get(SUBSCRIPTION_PAYMENTS_KEY);
+      const list = decodePayload<BusinessSubscriptionPayment[]>(raw) || [];
+      const idx = list.findIndex((p) => p.id === paymentId);
+      if (idx < 0) throw new ApiError(404, 'Subscription payment invoice not found');
+      const cur = list[idx];
+      const nextStatus = action === 'reject' ? 'cancelled' : 'paid';
+      const ref = String(payload.reference || cur.reference || '').trim().slice(0, 80) || undefined;
+      const notes = String(payload.notes || cur.notes || '').trim().slice(0, 240) || undefined;
+      const next: BusinessSubscriptionPayment = {
+        ...cur,
+        status: nextStatus,
+        ...(ref ? { reference: ref } : {}),
+        ...(notes ? { notes } : {}),
+        ...(nextStatus === 'paid' && cur.method === 'mpesa_manual' && ref ? { mpesa_receipt: ref } : {}),
+        ...(nextStatus === 'paid' ? { paid_at: cur.paid_at || stamp, marked_paid_by: admin.username } : {}),
+        updated_at: stamp,
+      };
+      list[idx] = next;
+      try {
+        await this.kv.saveIfUnchanged(
+          SUBSCRIPTION_PAYMENTS_KEY,
+          fingerprint(raw),
+          encodePayload(list.slice(0, 1000), true)
+        );
+        updatedPayment = next;
+        break;
+      } catch (err) {
+        if (err instanceof ConflictError && attempt < 3) continue;
+        throw err;
+      }
+    }
+
+    if (!updatedPayment) throw new ApiError(404, 'Subscription payment invoice not found');
+
+    if (updatedPayment.status === 'paid') {
+      const { license, entitlements } = await this.activatePaidSubscriptionForUid(
+        updatedPayment.uid,
+        updatedPayment.tier,
+        updatedPayment.billing
+      );
+      return { ok: true, payment: updatedPayment, license, entitlements };
+    }
+
+    return { ok: true, payment: updatedPayment };
+  }
+
+  async adminSetVendorOverride(
+    admin: StoredUserRecord,
+    payload: Record<string, unknown>
+  ) {
+    this.requireAdmin(admin);
+    const uid = String(payload.uid || '').trim();
+    if (!uid) throw new ApiError(400, 'Business uid is required');
+    const targetUser = await this.userByUid(uid);
+    if (!targetUser) throw new ApiError(404, 'Business account not found');
+
+    const clear = payload.clear === true;
+    const compTierRaw = payload.comp_free_tier;
+    const compTier =
+      !clear && compTierRaw && String(compTierRaw) !== 'none'
+        ? normalizeSubscriptionTierId(compTierRaw)
+        : null;
+    const rawDiscount = clear ? 0 : Number(payload.discount_pct ?? 0);
+    const discountPct = Number.isFinite(rawDiscount)
+      ? Math.max(0, Math.min(100, Math.round(rawDiscount)))
+      : 0;
+    const expiresAt =
+      !clear && typeof payload.expires_at === 'string' && payload.expires_at.trim()
+        ? payload.expires_at.trim().slice(0, 40)
+        : null;
+    const reason =
+      !clear && typeof payload.reason === 'string' && payload.reason.trim()
+        ? payload.reason.trim().slice(0, 200)
+        : undefined;
+
+    const stamp = nowUtcIso();
+    const isEmpty = clear || ((!compTier || compTier === 'free') && discountPct === 0);
+    const overrideObj: VendorSubscriptionOverride | null = isEmpty
+      ? null
+      : {
+          uid,
+          username: targetUser.username,
+          shop_name: targetUser.vendor_profile?.shop_name || targetUser.username,
+          business_type: normalizeBusinessVerticalId(targetUser.vendor_profile?.business_type),
+          comp_free_tier: compTier && compTier !== 'free' ? compTier : null,
+          expires_at: expiresAt,
+          discount_pct: discountPct,
+          reason,
+          granted_by: admin.username,
+          granted_at: stamp,
+        };
+
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const raw = await this.kv.get(VENDOR_OVERRIDES_KEY);
+      const map = decodePayload<Record<string, VendorSubscriptionOverride>>(raw) || {};
+      if (overrideObj) map[uid] = overrideObj;
+      else delete map[uid];
+      try {
+        await this.kv.saveIfUnchanged(
+          VENDOR_OVERRIDES_KEY,
+          fingerprint(raw),
+          encodePayload(map, true)
+        );
+        break;
+      } catch (err) {
+        if (err instanceof ConflictError && attempt < 3) continue;
+        throw err;
+      }
+    }
+
+    const pricing = await this.getPricingConfig();
+    const curState = await this.loadVendorState(uid);
+    const updatedEnt = resolveEffectiveBusinessEntitlements({
+      uid: targetUser.uid,
+      username: targetUser.username,
+      admin: targetUser.admin,
+      businessType: targetUser.vendor_profile?.business_type,
+      storedTier: curState.subscription_tier,
+      billing: curState.subscription_billing,
+      paidUntil: this.resolveVendorPaidUntil(targetUser, curState),
+      pricing,
+      override: overrideObj,
+      skuCount: curState.skus.length,
+      staff: (curState.staff || []).map(({ pin_salt: _s, pin_hash: _h, ...pub }) => pub),
+    });
+    const freshLicense = await this.issueSignedLicense(
+      uid,
+      updatedEnt.effective_tier,
+      curState.subscription_billing || 'monthly',
+      pricing
+    );
+    await this.mutateVendorState(uid, (doc) => {
+      doc.subscription_override = overrideObj;
+      doc.license = freshLicense;
+      return { changed: true, result: null };
+    });
+
+    return { ok: true, override: overrideObj, entitlements: updatedEnt, license: freshLicense };
+  }
+
+  private async listAllActiveUsers(extraUids: string[] = []): Promise<StoredUserRecord[]> {
+    await this.ensureShardedAuth();
+    const shardKeys = Array.from(
+      { length: ACCOUNT_SHARD_COUNT },
+      (_, i) => `${DIR_ACCOUNTS_SHARD_PREFIX}${i}`
+    );
+    const shardRaws = await this.kv.getMany(shardKeys);
+    const uidSet = new Set<string>(extraUids.filter(Boolean));
+    for (const r of shardRaws) {
+      if (!r) continue;
+      const list = decodePayload<AdminAccountSummary[]>(r) || [];
+      for (const acc of list) {
+        if (acc?.uid) uidSet.add(acc.uid);
+      }
+    }
+    if (uidSet.size === 0) return [];
+    const userMap = await this.usersByUids(Array.from(uidSet));
+    return Array.from(userMap.values());
+  }
+
+  async adminGetDeepSummary(admin: StoredUserRecord): Promise<AdminDeepSummaryResponse> {
+    this.requireAdmin(admin);
+    const [subPayments, overridesMap, pricing, adsDoc, eventsRaw, mpesaRaw] =
+      await Promise.all([
+        this.loadSubscriptionPaymentsList(),
+        this.loadVendorOverridesMap(),
+        this.getPricingConfig(),
+        this.kv.get(MARKET_ADS_KEY),
+        this.kv.get(EVENTS_KEY),
+        this.kv.get(MPESA_PAYMENTS_KEY),
+      ]);
+    const extraUids = [
+      ...subPayments.map((p) => p.uid),
+      ...Object.keys(overridesMap),
+    ];
+    const allUsers = await this.listAllActiveUsers(extraUids);
+
+    const vendorUsers = allUsers.filter((u) => u.role === 'vendor' || u.admin);
+    const vendorStates = await Promise.all(
+      vendorUsers.map((u) => this.loadVendorState(u.uid).catch(() => this.emptyVendorState()))
+    );
+
+    const vendorsInput: VendorUsageSummaryInput[] = vendorUsers.map((u, idx) => {
+      const st = vendorStates[idx];
+      const staff = st.staff || [];
+      return {
+        uid: u.uid,
+        username: u.username,
+        admin: Boolean(u.admin),
+        approved: u.approved !== false,
+        created: u.created,
+        vendorProfile: u.vendor_profile || null,
+        storedTier: st.subscription_tier || 'free',
+        billing: st.subscription_billing || 'monthly',
+        paidUntil: this.resolveVendorPaidUntil(u, st),
+        skuCount: st.skus.length,
+        staffCount: staff.filter((s) => s.active !== false).length,
+        managerCount: staff.filter((s) => s.active !== false && s.role === 'manager').length,
+        override: overridesMap[u.uid] || st.subscription_override || null,
+      };
+    });
+
+    const ads = decodePayload<{ ads?: SponsoredAd[] }>(adsDoc)?.ads || [];
+    const events = decodePayload<LocalEvent[]>(eventsRaw) || [];
+    const mpesaPayments = decodePayload<MpesaPaymentRecord[]>(mpesaRaw) || [];
+
+    return buildAdminDeepSummary({
+      vendorsInput,
+      subscriptionPayments: subPayments,
+      overrides: Object.values(overridesMap),
+      mpesaPayments,
+      ads,
+      events,
+      pricing,
+      nowIso: nowUtcIso(),
+    });
   }
 
   async recordCompactSalesBatch(user: StoredUserRecord, payload: Record<string, unknown>) {

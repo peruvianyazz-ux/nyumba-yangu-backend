@@ -883,7 +883,7 @@ test('Worker concurrent sign-in succeeds for admin and dev1 without cross-reques
   // First request fails mid-DDL without poisoning module-level shared promises for subsequent requests
   const failedInitResp = await workerApp.fetch(new Request('https://example.workers.dev/api/policies'), env);
   assert.equal(failedInitResp.status, 500);
-  assert.equal(kv.get('schema:extended_v8'), undefined);
+  assert.equal(kv.get('schema:extended_v9'), undefined);
 
   // Burst concurrent sign-ins for admin and dev1 must all resolve independently
   const [adminRes, dev1Res, policiesRes] = await Promise.all([
@@ -919,7 +919,7 @@ test('Worker concurrent sign-in succeeds for admin and dev1 without cross-reques
   assert.ok(dev1Json.token);
 
   assert.equal(policiesRes.status, 200);
-  assert.equal(kv.get('schema:extended_v8')?.v, '1');
+  assert.equal(kv.get('schema:extended_v9')?.v, '1');
 
   // Guard against re-introducing cross-request promise caches in Worker code
   const workerSource = fs.readFileSync(path.join(process.cwd(), 'worker/index.ts'), 'utf8');
@@ -2824,16 +2824,26 @@ test('Admin dynamic pricing updates Ads, Events, and Subscriptions while preserv
     (err: unknown) => (err as { status?: number })?.status === 403
   );
 
-  // Subscription checkout issues signed HMAC license reflecting configured tier limits
+  // Subscription cash checkout creates a pending invoice; Admin mark_paid issues signed HMAC license with Growth limits (6 tills, 3 branches)
   const checkout = await store.checkoutBusinessSubscription(vendor, {
     tier: 'growth',
     billing: 'annual',
+    method: 'cash',
+    reference: 'OFFICE-CASH-15K',
   });
-  assert.equal(checkout.tier, 'growth');
-  assert.equal(checkout.billing, 'annual');
-  assert.equal(checkout.license.payload.max_tills, 4);
-  assert.equal(checkout.license.payload.max_branches, 2);
-  assert.ok(checkout.license.sig.length > 20);
+  assert.equal(checkout.pending, true);
+  assert.equal(checkout.amount_kes, 15000);
+  assert.ok(checkout.payment?.id);
+
+  const resolved = await store.adminResolveSubscriptionPayment(admin, {
+    action: 'mark_paid',
+    payment_id: checkout.payment!.id,
+    reference: 'RCV-CASH-01',
+  });
+  assert.equal(resolved.payment.status, 'paid');
+  assert.equal(resolved.license?.payload.max_tills, 6);
+  assert.equal(resolved.license?.payload.max_branches, 3);
+  assert.ok((resolved.license?.sig.length || 0) > 20);
 });
 
 test('3-layer KRA tax hierarchy, Finance Act scheduled rules, and Smart CSV parser resolve tax tiers accurately', () => {
@@ -3249,5 +3259,740 @@ test('Daraja C2B webhook idempotency, unclaimed pool claim, duplicate reference 
   assert.equal((zRep.shift.breakdown || []).length, 1);
   assert.equal(zRep.shift.breakdown![0].capture_mode, 'DARAJA_AUTO');
 });
+
+test('5-tier subscription entitlements, admin/dev1-21 exemptions, dynamic vertical Free SKU caps, and MAX_VENDOR_SKUS scaling', async () => {
+  const kv = new MemoryKvClient();
+  const store = new HouseholdStore(kv);
+
+  const admin = makeTestUser({
+    uid: 'usr_admin_ent',
+    username: 'admin',
+    admin: true,
+    role: 'admin',
+    vendor_profile: { business_type: 'Shopping', shop_name: 'Maze Admin Shop', county: 'Nairobi', town: 'CBD', exact_location: 'Tom Mboya' },
+  });
+  const dev1Spec = buildTestAccountSpecs()[0];
+  const dev1 = makeTestUser({
+    uid: dev1Spec.uid,
+    username: dev1Spec.username,
+    role: 'vendor',
+    vendor_profile: dev1Spec.vendor_profile,
+  });
+  const dev21 = makeTestUser({
+    uid: 'usr_test_dev21',
+    username: 'dev21',
+    role: 'vendor',
+    vendor_profile: { business_type: 'Electronics', shop_name: 'Dev21 Tech', county: 'Nairobi', town: 'CBD', exact_location: 'Moi Ave' },
+  });
+  const ispVendor = makeTestUser({
+    uid: 'ven_isp_01',
+    username: 'fiber_kenya',
+    role: 'vendor',
+    vendor_profile: { business_type: 'ISPs', shop_name: 'Fiber Kenya', county: 'Nairobi', town: 'Kilimani', exact_location: 'Argwings' },
+  });
+  const retailVendor = makeTestUser({
+    uid: 'ven_retail_01',
+    username: 'duka_kubwa',
+    role: 'vendor',
+    vendor_profile: { business_type: 'Groceries', shop_name: 'Duka Kubwa', county: 'Kiambu', town: 'Thika', exact_location: 'Kenyatta Hwy' },
+  });
+
+  const putUser = async (u: StoredUserRecord) => {
+    await kv.set(USER_RECORD_PREFIX + u.uid, JSON.stringify(u));
+    return u;
+  };
+  await Promise.all([putUser(admin), putUser(dev1), putUser(dev21), putUser(ispVendor), putUser(retailVendor)]);
+
+  // Admin and dev1..dev21 are permanently exempt with unlimited enterprise quotas
+  const adminState = await store.getBusinessState(admin);
+  assert.equal(adminState.entitlements?.exempt, true);
+  assert.equal(adminState.entitlements?.effective_tier, 'enterprise');
+  assert.equal(adminState.entitlements?.max_skus, null);
+
+  const dev21State = await store.getBusinessState(dev21);
+  assert.equal(dev21State.entitlements?.exempt, true);
+  assert.equal(dev21State.entitlements?.effective_tier, 'enterprise');
+
+  // dev1 can create 40+ SKUs even if vertical is Electronics/ISP and add multiple managers + cashiers
+  const dev1Many = Array.from({ length: 40 }, (_, i) => ({
+    sku_code: `DEV-${i + 1}`,
+    name: `Dev Item ${i + 1}`,
+    category: 'Shopping',
+    unit: 'unit(s)',
+    cost_price: 50,
+    sell_price: 100,
+    units_remaining: 10,
+  }));
+  const dev1Saved = await store.bulkSaveVendorSkus(dev1, dev1Many, []);
+  assert.equal(dev1Saved.skus.length, 40);
+  await store.saveStaffMember(dev1, { action: 'save', name: 'Mgr One', role: 'manager', pin: '1111' });
+  await store.saveStaffMember(dev1, { action: 'save', name: 'Mgr Two', role: 'manager', pin: '2222' });
+  const dev1Staff = await store.saveStaffMember(dev1, { action: 'save', name: 'Cashier Dev', role: 'cashier', pin: '3333' });
+  assert.equal(dev1Staff.length, 3);
+
+  // ISP on Free tier is dynamically capped at 35 SKUs, and Free single-user blocks adding a cashier (402)
+  const isp35 = Array.from({ length: 35 }, (_, i) => ({
+    sku_code: `ISP-${i + 1}`,
+    name: `Fiber Plan ${i + 1}`,
+    category: 'ISPs',
+    unit: 'month',
+    cost_price: 1000,
+    sell_price: 2500,
+    units_remaining: 100,
+  }));
+  const saved35 = await store.bulkSaveVendorSkus(ispVendor, isp35, []);
+  assert.equal(saved35.skus.length, 35);
+
+  await assert.rejects(
+    () =>
+      store.bulkSaveVendorSkus(
+        ispVendor,
+        [{ sku_code: 'ISP-36', name: 'Fiber 36', category: 'ISPs', unit: 'month', cost_price: 100, sell_price: 200, units_remaining: 5 }],
+        []
+      ),
+    (err: unknown) => (err as { status?: number; code?: string })?.status === 402 && (err as { code?: string })?.code === 'quota_exceeded'
+  );
+
+  await assert.rejects(
+    () => store.saveStaffMember(ispVendor, { action: 'save', name: 'Extra Cashier', role: 'cashier', pin: '1234' }),
+    (err: unknown) => (err as { status?: number; code?: string })?.status === 402
+  );
+
+  // Retail Groceries on Free tier keeps 300 SKUs, so 45 SKUs succeeds easily
+  const groc45 = Array.from({ length: 45 }, (_, i) => ({
+    sku_code: `GRC-${i + 1}`,
+    name: `Grocery Item ${i + 1}`,
+    category: 'Groceries',
+    unit: 'kg',
+    cost_price: 50,
+    sell_price: 80,
+    units_remaining: 20,
+  }));
+  const grocSaved = await store.bulkSaveVendorSkus(retailVendor, groc45, []);
+  assert.equal(grocSaved.skus.length, 45);
+
+  // Admin raises ISPs Free SKU cap dynamically to 38 -> ISP can now add 3 more SKUs immediately
+  const curPricing = await store.getPricingConfig();
+  await store.adminSavePricing(admin, {
+    ...curPricing,
+    free_sku_limits_by_vertical: {
+      ...curPricing.free_sku_limits_by_vertical,
+      ISPs: 38,
+    },
+  });
+  const saved37 = await store.bulkSaveVendorSkus(
+    ispVendor,
+    [
+      { sku_code: 'ISP-36', name: 'Fiber 36', category: 'ISPs', unit: 'month', cost_price: 100, sell_price: 200, units_remaining: 5 },
+      { sku_code: 'ISP-37', name: 'Fiber 37', category: 'ISPs', unit: 'month', cost_price: 100, sell_price: 200, units_remaining: 5 },
+    ],
+    []
+  );
+  assert.equal(saved37.skus.length, 37);
+
+  // Activate Starter -> allows 3 cashiers (4th blocked) and 0 managers (blocked)
+  await store.adminResolveSubscriptionPayment(admin, {
+    action: 'record_direct',
+    uid: ispVendor.uid,
+    tier: 'starter',
+    billing: 'monthly',
+    method: 'cash',
+    reference: 'CASH-STR-01',
+  });
+  await store.saveStaffMember(ispVendor, { action: 'save', name: 'C1', role: 'cashier', pin: '1001' });
+  await store.saveStaffMember(ispVendor, { action: 'save', name: 'C2', role: 'cashier', pin: '1002' });
+  await store.saveStaffMember(ispVendor, { action: 'save', name: 'C3', role: 'cashier', pin: '1003' });
+  await assert.rejects(
+    () => store.saveStaffMember(ispVendor, { action: 'save', name: 'C4', role: 'cashier', pin: '1004' }),
+    (err: unknown) => (err as { status?: number })?.status === 402
+  );
+  await assert.rejects(
+    () => store.saveStaffMember(ispVendor, { action: 'save', name: 'M1', role: 'manager', pin: '9001' }),
+    (err: unknown) => (err as { status?: number })?.status === 402
+  );
+
+  // Upgrade to Growth -> 1 manager allowed (2nd blocked) and >1,000 SKUs (1,150) allowed cleanly
+  await store.adminResolveSubscriptionPayment(admin, {
+    action: 'record_direct',
+    uid: ispVendor.uid,
+    tier: 'growth',
+    billing: 'monthly',
+    method: 'cash',
+    reference: 'CASH-GRW-01',
+  });
+  await store.saveStaffMember(ispVendor, { action: 'save', name: 'M1', role: 'manager', pin: '9001' });
+  await assert.rejects(
+    () => store.saveStaffMember(ispVendor, { action: 'save', name: 'M2', role: 'manager', pin: '9002' }),
+    (err: unknown) => (err as { status?: number })?.status === 402
+  );
+  const growthBatch = Array.from({ length: 1150 }, (_, i) => ({
+    sku_code: `GRW-${i + 1}`,
+    name: `Growth Node ${i + 1}`,
+    category: 'ISPs',
+    unit: 'month',
+    cost_price: 200,
+    sell_price: 500,
+    units_remaining: 50,
+  }));
+  const growthSaved = await store.bulkSaveVendorSkus(ispVendor, growthBatch, []);
+  assert.equal(growthSaved.skus.length, 37 + 1150);
+
+  // Upgrade to Business -> 2 managers & 5,200 SKUs (beyond 5,000 Growth cap) allowed cleanly
+  await store.adminResolveSubscriptionPayment(admin, {
+    action: 'record_direct',
+    uid: retailVendor.uid,
+    tier: 'business',
+    billing: 'monthly',
+    method: 'bank_transfer',
+    reference: 'EFT-BIZ-01',
+  });
+  await store.saveStaffMember(retailVendor, { action: 'save', name: 'BM1', role: 'manager', pin: '8001' });
+  await store.saveStaffMember(retailVendor, { action: 'save', name: 'BM2', role: 'manager', pin: '8002' });
+  const bizBatch = Array.from({ length: 5200 }, (_, i) => ({
+    sku_code: `BIZ-${i + 1}`,
+    name: `Wholesale Pack ${i + 1}`,
+    category: 'Groceries',
+    unit: 'unit(s)',
+    cost_price: 100,
+    sell_price: 150,
+    units_remaining: 10,
+  }));
+  const bizSaved = await store.bulkSaveVendorSkus(retailVendor, bizBatch, []);
+  assert.equal(bizSaved.skus.length, 45 + 5200);
+});
+
+test('Store policy 403 guard, multi-purpose encrypted Platform STK Vault, Founding Discounts, Promo Comps & Admin Deep Summary', async () => {
+  const kv = new MemoryKvClient();
+  const store = new HouseholdStore(kv);
+  const admin = makeTestUser({ uid: 'adm_stk_1', username: 'admin', admin: true, role: 'admin' });
+  const foundingVendor = makeTestUser({
+    uid: 'ven_founder_1',
+    username: 'nairobi_founder',
+    role: 'vendor',
+    vendor_profile: { business_type: 'Pharmacy & Chemists', shop_name: 'Nairobi Care Pharmacy', county: 'Nairobi', town: 'Westlands', exact_location: 'Woodvale' },
+  });
+  const promoVendor = makeTestUser({
+    uid: 'ven_promo_1',
+    username: 'kisumu_trial',
+    role: 'vendor',
+    vendor_profile: { business_type: 'Food', shop_name: 'Lakeside Bistro', county: 'Kisumu', town: 'Milimani', exact_location: 'State House Rd' },
+  });
+
+  await Promise.all([
+    kv.set(USER_RECORD_PREFIX + admin.uid, JSON.stringify(admin)),
+    kv.set(USER_RECORD_PREFIX + foundingVendor.uid, JSON.stringify(foundingVendor)),
+    kv.set(USER_RECORD_PREFIX + promoVendor.uid, JSON.stringify(promoVendor)),
+  ]);
+
+  // 1. Play Store & Microsoft Store billing guard returns 403 web_billing_required
+  await assert.rejects(
+    () =>
+      store.checkoutBusinessSubscription(foundingVendor, {
+        tier: 'starter',
+        billing: 'monthly',
+        method: 'mpesa_stk',
+        phone: '0712345678',
+        source_platform: 'windows',
+      }),
+    (err: unknown) => (err as { status?: number; code?: string })?.status === 403 && (err as { code?: string })?.code === 'web_billing_required'
+  );
+  await assert.rejects(
+    () =>
+      store.checkoutBusinessSubscription(foundingVendor, {
+        tier: 'growth',
+        billing: 'monthly',
+        method: 'cash',
+        source_platform: 'android_twa',
+      }),
+    (err: unknown) => (err as { status?: number; code?: string })?.status === 403 && (err as { code?: string })?.code === 'web_billing_required'
+  );
+
+  // 2. Multi-purpose encrypted Platform STK profiles (Subscriptions + Ads BuyGoods Till HO) never leak raw secrets
+  await store.adminSavePlatformStkProfile(
+    admin,
+    {
+      purpose: 'subscriptions',
+      label: 'Maze Subscriptions STK',
+      enabled: true,
+      env: 'sandbox',
+      shortcode_type: 'paybill',
+      shortcode: '174379',
+      account_reference_prefix: 'MZSUB',
+      consumer_key: 'sub_secret_consumer_key_123',
+      consumer_secret: 'sub_secret_val_456',
+      passkey: 'sub_passkey_789',
+    },
+    'https://maze.example.com'
+  );
+  const profiles = await store.adminSavePlatformStkProfile(
+    admin,
+    {
+      purpose: 'ads',
+      label: 'Maze Promos Till',
+      enabled: true,
+      env: 'production',
+      shortcode_type: 'till',
+      shortcode: '6543210',
+      store_shortcode: '9988776',
+      account_reference_prefix: 'MZAD',
+      consumer_key: 'ad_secret_consumer_key_999',
+      consumer_secret: 'ad_secret_val_888',
+      passkey: 'ad_passkey_777',
+    },
+    'https://maze.example.com'
+  );
+  const subProf = profiles.find((p) => p.purpose === 'subscriptions')!;
+  const adProf = profiles.find((p) => p.purpose === 'ads')!;
+  assert.equal(subProf.enabled, true);
+  assert.equal(subProf.has_consumer_key, true);
+  assert.equal(JSON.stringify(profiles).includes('sub_secret_consumer_key_123'), false);
+  assert.equal(adProf.shortcode_type, 'till');
+  assert.equal(adProf.store_shortcode, '9988776');
+
+  // 3. Founding business 50% discount lowers Starter 500 KES/mo to 250 KES, paid via Platform STK + callback
+  await store.adminSetVendorOverride(admin, {
+    uid: foundingVendor.uid,
+    discount_pct: 50,
+    reason: 'Founding Partner Cohort Q4',
+  });
+
+  const origFetch = globalThis.fetch;
+  let capturedStkBody: Record<string, unknown> | null = null;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes('/oauth/v1/generate')) {
+      return new Response(JSON.stringify({ access_token: 'mock_daraja_token', expires_in: '3599' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (url.includes('/mpesa/stkpush/v1/processrequest')) {
+      capturedStkBody = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+      return new Response(
+        JSON.stringify({
+          MerchantRequestID: 'mr_sub_001',
+          CheckoutRequestID: 'ws_CO_SUB_50PCT_01',
+          ResponseCode: '0',
+          CustomerMessage: 'Success. Request accepted for processing',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    throw new Error(`Unexpected fetch URL in test: ${url}`);
+  }) as typeof fetch;
+
+  try {
+    const stkCheckout = await store.checkoutBusinessSubscription(
+      foundingVendor,
+      {
+        tier: 'starter',
+        billing: 'monthly',
+        method: 'mpesa_stk',
+        phone: '0712345678',
+        source_platform: 'web',
+      },
+      'https://maze.example.com'
+    );
+    assert.equal(stkCheckout.pending, true);
+    assert.equal(stkCheckout.amount_kes, 250);
+    assert.equal(stkCheckout.discount_pct, 50);
+    assert.equal(capturedStkBody?.['Amount'], 250);
+    assert.equal(capturedStkBody?.['TransactionType'], 'CustomerPayBillOnline');
+
+    // M-Pesa callback settles the subscription automatically
+    await store.handleMpesaCallback({
+      Body: {
+        stkCallback: {
+          CheckoutRequestID: 'ws_CO_SUB_50PCT_01',
+          ResultCode: 0,
+          ResultDesc: 'Success',
+          CallbackMetadata: { Item: [{ Name: 'MpesaReceiptNumber', Value: 'SLK77FOUND01' }] },
+        },
+      },
+    });
+    const statusAfter = await store.getBusinessSubscriptionPaymentStatus(foundingVendor, stkCheckout.payment!.id);
+    assert.equal(statusAfter.payment.status, 'paid');
+    assert.equal(statusAfter.payment.mpesa_receipt, 'SLK77FOUND01');
+    assert.equal(statusAfter.entitlements.effective_tier, 'starter');
+    assert.equal(statusAfter.entitlements.is_paid_active, true);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+
+  // 4. Promotional Free Comp Override grants higher Business tier temporarily without payment
+  await store.adminSetVendorOverride(admin, {
+    uid: promoVendor.uid,
+    comp_free_tier: 'business',
+    expires_at: '2028-01-01T00:00:00Z',
+    reason: '60-day Kisumu Showcase Promo',
+  });
+  const promoState = await store.getBusinessState(promoVendor);
+  assert.equal(promoState.entitlements?.comped, true);
+  assert.equal(promoState.entitlements?.effective_tier, 'business');
+  assert.equal(promoState.entitlements?.max_skus, null);
+  assert.equal(promoState.entitlements?.max_managers, 2);
+
+  // 5. Admin Deep Summary reflects collected revenue, discounts granted, paid & comped cohorts
+  const deep = await store.adminGetDeepSummary(admin);
+  assert.equal(deep.revenue.subscriptions_collected_kes, 250);
+  assert.equal(deep.revenue.discount_granted_kes, 250);
+  assert.equal(deep.revenue.subscriptions_paid_count, 1);
+  assert.equal(deep.cohorts.comped_businesses, 1);
+  assert.equal(deep.cohorts.discounted_businesses, 1);
+});
+
+test('Cloudflare Worker enforces D1 parity for exemptions, ISP 35-SKU quota, 403 store guard, Admin Mark-as-Paid & Deep Summary', async () => {
+  const kv = new Map<string, { v: string; expires_at: number | null }>();
+  const users = new Map<string, Record<string, unknown>>();
+  const sessions = new Map<string, Record<string, unknown>>();
+  const vendorStates = new Map<string, { payload: string; updated: string }>();
+  const subPayments = new Map<string, Record<string, unknown>>();
+  const vendorOverrides = new Map<string, Record<string, unknown>>();
+
+  const adminHash = await hashPasswordArgon2id('AdminPass!2026', { m: 1024, t: 1, p: 1 });
+  const dev1Spec = buildTestAccountSpecs()[0];
+  const dev1Hash = await hashPasswordArgon2id(TEST_ACCOUNT_DEFAULT_PASSWORD, { m: 1024, t: 1, p: 1 });
+  const ispHash = await hashPasswordArgon2id('IspPass!2026', { m: 1024, t: 1, p: 1 });
+
+  users.set('usr_w_admin', {
+    uid: 'usr_w_admin',
+    username: 'admin',
+    salt: '',
+    iterations: 0,
+    hash: adminHash,
+    admin: 1,
+    role: 'admin',
+    msg_visible: 1,
+    vendor_profile: JSON.stringify({ business_type: 'Shopping', shop_name: 'HQ', county: 'Nairobi', town: 'CBD', exact_location: 'Kenyatta' }),
+    approved: 1,
+    email: 'admin@maze.co.ke',
+    email_verified: 1,
+    pending: 0,
+    pending_email: null,
+    created: '2026-12-01',
+    created_ts: 1764547200,
+    previous_usernames: '[]',
+    firebase_uid: null,
+    phone_number: null,
+    auth_provider: 'password',
+    has_local_password: 1,
+  });
+  users.set(dev1Spec.uid, {
+    uid: dev1Spec.uid,
+    username: dev1Spec.username,
+    salt: '',
+    iterations: 0,
+    hash: dev1Hash,
+    admin: 0,
+    role: 'vendor',
+    msg_visible: 1,
+    vendor_profile: JSON.stringify(dev1Spec.vendor_profile),
+    approved: 1,
+    email: dev1Spec.email,
+    email_verified: 1,
+    pending: 0,
+    pending_email: null,
+    created: '2026-12-01',
+    created_ts: 1764547200,
+    previous_usernames: '[]',
+    firebase_uid: null,
+    phone_number: null,
+    auth_provider: 'password',
+    has_local_password: 1,
+  });
+  users.set('usr_w_isp', {
+    uid: 'usr_w_isp',
+    username: 'w_isp_net',
+    salt: '',
+    iterations: 0,
+    hash: ispHash,
+    admin: 0,
+    role: 'vendor',
+    msg_visible: 1,
+    vendor_profile: JSON.stringify({ business_type: 'ISPs', shop_name: 'Rift Fiber', county: 'Nakuru', town: 'Nakuru', exact_location: 'Kenyatta Ave' }),
+    approved: 1,
+    email: 'isp@maze.co.ke',
+    email_verified: 1,
+    pending: 0,
+    pending_email: null,
+    created: '2026-12-01',
+    created_ts: 1764547200,
+    previous_usernames: '[]',
+    firebase_uid: null,
+    phone_number: null,
+    auth_provider: 'password',
+    has_local_password: 1,
+  });
+
+  const makeStmt = (sql: string, params: unknown[] = []) => ({
+    bind(...nextParams: unknown[]) {
+      return makeStmt(sql, nextParams);
+    },
+    async first<T = Record<string, unknown>>(): Promise<T | null> {
+      if (sql.includes('FROM kv_store WHERE k = ?')) {
+        const row = kv.get(String(params[0] || ''));
+        return (row ? { v: row.v, expires_at: row.expires_at } : null) as T | null;
+      }
+      if (sql.includes('SELECT * FROM users WHERE username = ?')) {
+        const needle = String(params[0] || '').trim().toLowerCase();
+        for (const u of users.values()) {
+          if (String(u.username || '').toLowerCase() === needle) return u as T;
+        }
+        return null;
+      }
+      if (sql.includes('SELECT * FROM users WHERE uid = ?')) {
+        return (users.get(String(params[0] || '')) || null) as T | null;
+      }
+      if (sql.includes('FROM sessions s JOIN users u ON s.uid = u.uid')) {
+        const sess = sessions.get(String(params[0] || ''));
+        if (!sess) return null;
+        return (users.get(String(sess.uid || '')) || null) as T | null;
+      }
+      if (sql.includes('FROM vendor_states WHERE uid = ?')) {
+        const row = vendorStates.get(String(params[0] || ''));
+        return (row ? { payload: row.payload, updated: row.updated } : null) as T | null;
+      }
+      if (sql.includes('FROM subscription_payments WHERE id = ?')) {
+        return (subPayments.get(String(params[0] || '')) || null) as T | null;
+      }
+      if (sql.includes('FROM vendor_subscription_overrides WHERE uid = ?')) {
+        return (vendorOverrides.get(String(params[0] || '')) || null) as T | null;
+      }
+      return null;
+    },
+    async all<T = Record<string, unknown>>() {
+      if (sql.includes('FROM users')) {
+        return { results: Array.from(users.values()) as T[] };
+      }
+      if (sql.includes('FROM vendor_states')) {
+        const rows = Array.from(vendorStates.entries()).map(([uid, r]) => ({
+          uid,
+          payload: r.payload,
+          updated: r.updated,
+        }));
+        return { results: rows as T[] };
+      }
+      if (sql.includes('FROM subscription_payments WHERE uid = ?')) {
+        const targetUid = String(params[0] || '');
+        return {
+          results: Array.from(subPayments.values()).filter((p) => p.uid === targetUid) as T[],
+        };
+      }
+      if (sql.includes('FROM subscription_payments')) {
+        return { results: Array.from(subPayments.values()) as T[] };
+      }
+      if (sql.includes('FROM vendor_subscription_overrides')) {
+        return { results: Array.from(vendorOverrides.values()) as T[] };
+      }
+      return { results: [] as T[] };
+    },
+    async run() {
+      if (sql.startsWith('INSERT OR REPLACE INTO kv_store')) {
+        kv.set(String(params[0] || ''), {
+          v: String(params[1] || ''),
+          expires_at: typeof params[2] === 'number' ? params[2] : null,
+        });
+      } else if (sql.startsWith('INSERT OR IGNORE INTO kv_store')) {
+        const key = String(params[0] || '');
+        if (!kv.has(key)) kv.set(key, { v: String(params[1] || ''), expires_at: null });
+      } else if (sql.startsWith('DELETE FROM kv_store WHERE k = ?')) {
+        kv.delete(String(params[0] || ''));
+      } else if (sql.startsWith('INSERT INTO sessions')) {
+        sessions.set(String(params[0] || ''), { digest: params[0], id: params[1], uid: params[2], expires: params[3] });
+      } else if (sql.startsWith('INSERT OR REPLACE INTO vendor_states')) {
+        vendorStates.set(String(params[0] || ''), { payload: String(params[1] || ''), updated: String(params[2] || '') });
+      } else if (sql.startsWith('INSERT INTO vendor_states')) {
+        const uid = String(params[0] || '');
+        if (vendorStates.has(uid)) return { success: true, meta: { changes: 0 } };
+        vendorStates.set(uid, { payload: String(params[1] || ''), updated: String(params[2] || '') });
+      } else if (sql.startsWith('UPDATE vendor_states SET payload = ?, updated = ? WHERE uid = ? AND updated = ?')) {
+        const uid = String(params[2] || '');
+        const existing = vendorStates.get(uid);
+        if (!existing || existing.updated !== String(params[3] || '')) return { success: true, meta: { changes: 0 } };
+        vendorStates.set(uid, { payload: String(params[0] || ''), updated: String(params[1] || '') });
+      } else if (sql.startsWith('INSERT OR REPLACE INTO subscription_payments')) {
+        const cols = [
+          'id', 'uid', 'username', 'shop_name', 'business_type', 'tier', 'billing', 'method',
+          'amount_kes', 'base_amount_kes', 'discount_pct', 'discount_kes', 'status', 'phone',
+          'checkout_request_id', 'merchant_request_id', 'mpesa_receipt', 'reference', 'notes',
+          'source_platform', 'created_at', 'updated_at', 'paid_at', 'marked_paid_by',
+        ];
+        const row: Record<string, unknown> = {};
+        cols.forEach((c, idx) => {
+          row[c] = params[idx] ?? null;
+        });
+        subPayments.set(String(row.id || ''), row);
+      } else if (sql.startsWith('INSERT OR REPLACE INTO vendor_subscription_overrides')) {
+        const cols = [
+          'uid', 'username', 'shop_name', 'business_type', 'comp_free_tier',
+          'expires_at', 'discount_pct', 'reason', 'granted_by', 'granted_at',
+        ];
+        const row: Record<string, unknown> = {};
+        cols.forEach((c, idx) => {
+          row[c] = params[idx] ?? null;
+        });
+        vendorOverrides.set(String(row.uid || ''), row);
+      } else if (sql.startsWith('DELETE FROM vendor_subscription_overrides WHERE uid = ?')) {
+        vendorOverrides.delete(String(params[0] || ''));
+      }
+      return { success: true, meta: { changes: 1 } };
+    },
+  });
+
+  const env = {
+    DB: {
+      prepare(sql: string) {
+        return makeStmt(sql);
+      },
+      async batch(statements: Array<ReturnType<typeof makeStmt>>) {
+        const out = [];
+        for (const st of statements) out.push(await st.run());
+        return out;
+      },
+    },
+  } as unknown as Parameters<typeof workerApp.fetch>[1];
+
+  const signIn = async (username: string, password: string) => {
+    const res = await workerApp.fetch(
+      new Request('https://maze.workers.dev/api/sign-in', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password }),
+      }),
+      env
+    );
+    assert.equal(res.status, 200);
+    return ((await res.json()) as { token: string }).token;
+  };
+
+  const adminToken = await signIn('admin', 'AdminPass!2026');
+  const dev1Token = await signIn(dev1Spec.username, TEST_ACCOUNT_DEFAULT_PASSWORD);
+  const ispToken = await signIn('w_isp_net', 'IspPass!2026');
+
+  // dev1 state returns exempt: true, effective_tier: 'enterprise'
+  const dev1StateRes = await workerApp.fetch(
+    new Request('https://maze.workers.dev/api/business/state', {
+      headers: { Authorization: `Bearer ${dev1Token}` },
+    }),
+    env
+  );
+  assert.equal(dev1StateRes.status, 200);
+  const dev1State = (await dev1StateRes.json()) as { entitlements: { exempt: boolean; effective_tier: string } };
+  assert.equal(dev1State.entitlements.exempt, true);
+  assert.equal(dev1State.entitlements.effective_tier, 'enterprise');
+
+  // ISP vendor Free tier caps at 35 SKUs -> saving 36 returns HTTP 402
+  const isp36Res = await workerApp.fetch(
+    new Request('https://maze.workers.dev/api/business/skus/bulk', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ispToken}` },
+      body: JSON.stringify({
+        upserts: Array.from({ length: 36 }, (_, i) => ({
+          sku_code: `WISP-${i + 1}`,
+          name: `Plan ${i + 1}`,
+          category: 'ISPs',
+          unit: 'month',
+          cost_price: 100,
+          sell_price: 200,
+          units_remaining: 10,
+        })),
+      }),
+    }),
+    env
+  );
+  assert.equal(isp36Res.status, 402);
+
+  // Store Policy Guard blocks windows & android_twa subscription checkout (403 web_billing_required)
+  const storeGuardRes = await workerApp.fetch(
+    new Request('https://maze.workers.dev/api/business/subscription/checkout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ispToken}` },
+      body: JSON.stringify({ tier: 'starter', billing: 'monthly', method: 'cash', source_platform: 'windows' }),
+    }),
+    env
+  );
+  assert.equal(storeGuardRes.status, 403);
+  const storeGuardJson = (await storeGuardRes.json()) as { code: string };
+  assert.equal(storeGuardJson.code, 'web_billing_required');
+
+  // Cash checkout on web creates pending invoice, Admin marks paid -> ISP Starter (1,000 SKUs) unlocks
+  const cashRes = await workerApp.fetch(
+    new Request('https://maze.workers.dev/api/business/subscription/checkout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ispToken}` },
+      body: JSON.stringify({ tier: 'starter', billing: 'monthly', method: 'cash', reference: 'NAK-CASH-01', source_platform: 'web' }),
+    }),
+    env
+  );
+  assert.equal(cashRes.status, 200);
+  const cashData = (await cashRes.json()) as { pending: boolean; payment: { id: string } };
+  assert.equal(cashData.pending, true);
+
+  const markPaidRes = await workerApp.fetch(
+    new Request('https://maze.workers.dev/api/admin/subscription-payments/resolve', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ action: 'mark_paid', payment_id: cashData.payment.id, reference: 'ADMIN-OK-01' }),
+    }),
+    env
+  );
+  assert.equal(markPaidRes.status, 200);
+
+  // Retry 36 SKUs now succeeds on Starter
+  const retry36Res = await workerApp.fetch(
+    new Request('https://maze.workers.dev/api/business/skus/bulk', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ispToken}` },
+      body: JSON.stringify({
+        upserts: Array.from({ length: 36 }, (_, i) => ({
+          sku_code: `WISP-${i + 1}`,
+          name: `Plan ${i + 1}`,
+          category: 'ISPs',
+          unit: 'month',
+          cost_price: 100,
+          sell_price: 200,
+          units_remaining: 10,
+        })),
+      }),
+    }),
+    env
+  );
+  assert.equal(retry36Res.status, 200);
+
+  // Admin Platform STK + Deep Summary parity on Worker
+  const stkSaveRes = await workerApp.fetch(
+    new Request('https://maze.workers.dev/api/admin/platform-stk', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({
+        purpose: 'subscriptions',
+        label: 'Worker Sub STK',
+        enabled: true,
+        env: 'sandbox',
+        shortcode_type: 'paybill',
+        shortcode: '174379',
+        consumer_key: 'w_key',
+        consumer_secret: 'w_sec',
+        passkey: 'w_pk',
+      }),
+    }),
+    env
+  );
+  assert.equal(stkSaveRes.status, 200);
+
+  const deepRes = await workerApp.fetch(
+    new Request('https://maze.workers.dev/api/admin/deep-summary', {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    }),
+    env
+  );
+  assert.equal(deepRes.status, 200);
+  const deepJson = (await deepRes.json()) as {
+    revenue: { subscriptions_collected_kes: number; subscriptions_paid_count: number };
+  };
+  assert.equal(deepJson.revenue.subscriptions_collected_kes, 500);
+  assert.equal(deepJson.revenue.subscriptions_paid_count, 1);
+});
+
 
 

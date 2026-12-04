@@ -2043,6 +2043,9 @@ export default function App() {
           const res = await api.adminSavePolicies(session.token, next);
           setPolicies(res.policies);
         }}
+        onPricingUpdated={(nextPricing) => {
+          setPolicies((prev) => ({ ...prev, pricing: nextPricing }));
+        }}
         onOpenDownloads={openDownloads}
         onDataMutated={() => {
           updateCache((cur) => ({ ...cur, rev: null, marketRev: null, vendorRev: null }));

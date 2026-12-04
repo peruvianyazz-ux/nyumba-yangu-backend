@@ -2,12 +2,15 @@ import type {
   ActiveSessionInfo,
   AdTierId,
   AdminAccountSummary,
+  AdminDeepSummaryResponse,
   AdminOverviewResponse,
   BankSettlementStatus,
   BankTransferRail,
   BasketOptimizeResponse,
   BasketTripDemandItem,
   BusinessDemandAnalytics,
+  BusinessEntitlementSummary,
+  BusinessSubscriptionPayment,
   BusinessTaxRegime,
   C2bPoolTransaction,
   CardTerminalProfile,
@@ -37,6 +40,8 @@ import type {
   MerchantQrResult,
   MpesaPaymentRecord,
   PlatformPricingConfig,
+  PlatformStkProfile,
+  PlatformStkPurpose,
   Policies,
   PosAuditEvent,
   PosConnectorStatus,
@@ -54,6 +59,7 @@ import type {
   SignedOfflineLicense,
   SponsoredAd,
   SponsoredAdStatus,
+  SubscriptionPaymentMethod,
   SubscriptionTierId,
   SyncConflict,
   TransportDispatchRecord,
@@ -67,6 +73,7 @@ import type {
   VendorSku,
   VendorStaffMember,
   VendorStaffRole,
+  VendorSubscriptionOverride,
   VendorTrialPlan,
   VerifiedCatalogRecord,
   VaultEnvelope,
@@ -1011,6 +1018,10 @@ export const api = {
       offline_license?: SignedOfflineLicense | null;
       subscription_tier?: SubscriptionTierId;
       subscription_billing?: 'monthly' | 'annual';
+      subscription_paid_until?: string | null;
+      subscription_override?: VendorSubscriptionOverride | null;
+      subscription_payments?: BusinessSubscriptionPayment[];
+      entitlements?: BusinessEntitlementSummary;
       server_now_ms?: number;
     }>('GET', `/api/business/state${query}`, undefined, token);
   },
@@ -1842,21 +1853,158 @@ export const api = {
       license: SignedOfflineLicense;
       tier: SubscriptionTierId;
       billing: 'monthly' | 'annual';
+      entitlements?: BusinessEntitlementSummary;
       server_now_ms: number;
     }>('POST', '/api/business/license/refresh', payload, token),
 
+  listBusinessSubscriptionPayments: (token: string | null) =>
+    requestJson<{
+      ok: boolean;
+      payments: BusinessSubscriptionPayment[];
+      entitlements: BusinessEntitlementSummary;
+    }>('GET', '/api/business/subscription/payments', undefined, token),
+
+  getBusinessSubscriptionPaymentStatus: (token: string | null, paymentId: string) =>
+    requestJson<{
+      ok: boolean;
+      payment: BusinessSubscriptionPayment;
+      license: SignedOfflineLicense | null;
+      entitlements: BusinessEntitlementSummary;
+    }>(
+      'GET',
+      `/api/business/subscription/payment-status/${encodeURIComponent(paymentId)}`,
+      undefined,
+      token
+    ),
+
   checkoutBusinessSubscription: (
     token: string | null,
-    payload: { tier: SubscriptionTierId; billing: 'monthly' | 'annual' }
+    payload: {
+      tier: SubscriptionTierId;
+      billing: 'monthly' | 'annual';
+      method?: SubscriptionPaymentMethod;
+      phone?: string;
+      reference?: string;
+      notes?: string;
+      source_platform?: 'web' | 'android_twa' | 'windows';
+    }
   ) =>
     requestJson<{
       ok: boolean;
+      pending?: boolean;
       tier: SubscriptionTierId;
       billing: 'monthly' | 'annual';
       amount_kes: number;
-      license: SignedOfflineLicense;
+      base_amount_kes?: number;
+      discount_pct?: number;
+      payment?: BusinessSubscriptionPayment;
+      customer_message?: string;
+      license?: SignedOfflineLicense;
+      entitlements?: BusinessEntitlementSummary;
       server_now_ms: number;
     }>('POST', '/api/business/subscription/checkout', payload, token),
+
+  adminDeepSummary: (token: string | null) =>
+    requestJson<AdminDeepSummaryResponse>('GET', '/api/admin/deep-summary', undefined, token),
+
+  adminListSubscriptionPayments: (
+    token: string | null,
+    opts?: { status?: string; method?: string; q?: string }
+  ) => {
+    const qs = new URLSearchParams();
+    if (opts?.status) qs.set('status', opts.status);
+    if (opts?.method) qs.set('method', opts.method);
+    if (opts?.q) qs.set('q', opts.q);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return requestJson<{ ok: boolean; payments: BusinessSubscriptionPayment[] }>(
+      'GET',
+      `/api/admin/subscription-payments${suffix}`,
+      undefined,
+      token
+    );
+  },
+
+  adminResolveSubscriptionPayment: (
+    token: string | null,
+    payload:
+      | { action: 'mark_paid' | 'reject'; payment_id: string; reference?: string; notes?: string }
+      | {
+          action: 'record_direct';
+          uid: string;
+          tier: SubscriptionTierId;
+          billing: 'monthly' | 'annual';
+          method: SubscriptionPaymentMethod;
+          amount_kes?: number;
+          reference?: string;
+          notes?: string;
+        }
+  ) =>
+    requestJson<{
+      ok: boolean;
+      payment: BusinessSubscriptionPayment;
+      license?: SignedOfflineLicense;
+      entitlements?: BusinessEntitlementSummary;
+    }>('POST', '/api/admin/subscription-payments/resolve', payload, token),
+
+  adminSetVendorOverride: (
+    token: string | null,
+    payload: {
+      uid: string;
+      comp_free_tier?: SubscriptionTierId | 'none' | null;
+      expires_at?: string | null;
+      discount_pct?: number;
+      reason?: string;
+      clear?: boolean;
+    }
+  ) =>
+    requestJson<{
+      ok: boolean;
+      override: VendorSubscriptionOverride | null;
+      entitlements: BusinessEntitlementSummary;
+      license: SignedOfflineLicense;
+    }>('POST', '/api/admin/vendor-override', payload, token),
+
+  adminGetPlatformStkProfiles: (token: string | null) =>
+    requestJson<{ ok: boolean; profiles: PlatformStkProfile[] }>(
+      'GET',
+      '/api/admin/platform-stk',
+      undefined,
+      token
+    ),
+
+  adminSavePlatformStkProfile: (
+    token: string | null,
+    payload: {
+      purpose: PlatformStkPurpose;
+      label?: string;
+      description?: string;
+      enabled?: boolean;
+      env?: DarajaEnv;
+      shortcode_type?: DarajaShortcodeType;
+      shortcode?: string;
+      store_shortcode?: string;
+      account_reference_prefix?: string;
+      callback_url?: string;
+      consumer_key?: string;
+      consumer_secret?: string;
+      passkey?: string;
+      clear_credentials?: boolean;
+    }
+  ) =>
+    requestJson<{ ok: boolean; profiles: PlatformStkProfile[] }>(
+      'POST',
+      '/api/admin/platform-stk',
+      payload,
+      token
+    ),
+
+  adminDeletePlatformStkProfile: (token: string | null, purpose: string) =>
+    requestJson<{ ok: boolean; profiles: PlatformStkProfile[] }>(
+      'DELETE',
+      `/api/admin/platform-stk/${encodeURIComponent(purpose)}`,
+      undefined,
+      token
+    ),
 
   optimizeConsumerBasket: (
     token: string | null,
