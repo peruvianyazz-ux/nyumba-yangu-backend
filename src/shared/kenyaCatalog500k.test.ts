@@ -8,10 +8,10 @@ import {
   searchKenyaCatalog500k,
 } from './kenyaCatalog500k.ts';
 
-test('catalog universe exceeds 500,000 authentic Kenyan items across all 18 departments', () => {
+test('catalog universe exceeds 500,000 authentic Kenyan items across all 20 departments', () => {
   const stats = getCatalogUniverseStats();
   assert.ok(stats.total >= 500_000, `Expected >= 500,000 items, got ${stats.total}`);
-  assert.equal(CATALOG_DEPARTMENTS.length, 18);
+  assert.equal(CATALOG_DEPARTMENTS.length, 20);
   assert.equal(FIFTEEN_DEPARTMENTS, CATALOG_DEPARTMENTS);
   for (const dept of CATALOG_DEPARTMENTS) {
     assert.ok((stats.departmentCounts[dept] || 0) > 0, `Department ${dept} should be populated`);
@@ -26,7 +26,7 @@ test('searchKenyaCatalog500k finds "rice pishori" and "pishori rice" identically
   assert.equal(res1.items[0].canonical_key, res2.items[0].canonical_key);
 });
 
-test('searchKenyaCatalog500k returns authentic items with specs across Transport, Food, Groceries, Services, ISPs, and Energy', () => {
+test('searchKenyaCatalog500k returns authentic items with specs across Transport, Food, Groceries, Services, ISPs, Energy, Agrovet, and Pharmacy', () => {
   const trv = searchKenyaCatalog500k({ q: 'Nairobi Mombasa', department: 'Travelling & Transport', limit: 5 });
   assert.ok(trv.items.length > 0);
   assert.ok((trv.items[0].specs || '').length > 0);
@@ -52,6 +52,12 @@ test('searchKenyaCatalog500k returns authentic items with specs across Transport
 
   const whsBale = searchKenyaCatalog500k({ q: 'Maize Meal', department: 'Wholesalers & Distributors', limit: 5 });
   assert.ok(whsBale.items.length > 0, 'Expected Maize Meal wholesale matches');
+
+  const agro = searchKenyaCatalog500k({ q: 'DAP', department: 'Agrovet & Farm', limit: 5 });
+  assert.ok(agro.items.length > 0, 'Expected DAP fertilizer matches in Agrovet & Farm department');
+
+  const pharm = searchKenyaCatalog500k({ q: 'Paracetamol', department: 'Pharmacy & Chemists', limit: 5 });
+  assert.ok(pharm.items.length > 0, 'Expected Paracetamol matches in Pharmacy & Chemists department');
 
   const hydrated = getKenyaCatalogItemById(trv.items[0].id);
   assert.ok(hydrated);

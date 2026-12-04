@@ -30,8 +30,10 @@ import {
   computeCashDenominationsTotal,
   isAdLive,
   mergeVerifiedCatalogItem,
+  optimizeConsumerBasket,
   sanitizeAuditEventsInput,
   sanitizeDenominations,
+  shouldSkipRelativeListingWrite,
   sortLiveAds,
   summarizeBusiness,
   summarizeElaborateZReport,
@@ -49,10 +51,16 @@ import {
   mergeStoredPolicies,
   normalizeAd,
   normalizeMarketEntry,
+  normalizePlatformPricing,
   normalizePolicies,
+  resolveAdTierSpec,
+  resolveEventBoostPricing,
+  resolveSubscriptionTierSpec,
   stripStaticProducts,
   withStaticProducts,
 } from '../src/shared/syncCore.ts';
+import { signOfflineLicense } from '../src/shared/offlineLicense.ts';
+import { gzipDecompressJsonBase64 } from '../src/lib/compress.ts';
 import {
   decryptDarajaSecrets,
   encryptDarajaSecrets,
@@ -104,8 +112,10 @@ import {
   sanitizeBankSettlementStatus,
   sanitizeBankTransferRail,
   sanitizeCaptureMode,
+  sanitizeCategoryTaxRules,
   sanitizePublicEtimsConfig,
   sanitizeSalePaymentMethod,
+  sanitizeScheduledTaxRules,
   transmitOscuSalesReceipt,
 } from '../src/shared/etimsCrypto.ts';
 import {
@@ -113,10 +123,14 @@ import {
   type ActiveSessionInfo,
   type AdminAccountSummary,
   type AdminOverviewResponse,
+  type BasketTripDemandItem,
   type BusinessDemandAnalytics,
   type C2bPoolTransaction,
   type ChatMessage,
   type ChatThreadSummary,
+  type CompactBatchPayload,
+  type CompactBatchSaleLine,
+  type ConsumerLocationPreference,
   type DarajaEnv,
   type DarajaShortcodeType,
   type ErpConnectorType,
@@ -132,6 +146,7 @@ import {
   type MerchantDarajaConfig,
   type MerchantQrResult,
   type MpesaPaymentRecord,
+  type PlatformPricingConfig,
   type Policies,
   type PosAuditEvent,
   type PosConnectorStatus,
@@ -140,6 +155,8 @@ import {
   type RegisterShift,
   type ShiftCashMovement,
   type ShiftCashMovementType,
+  type SignedOfflineLicense,
+  type SubscriptionTierId,
   type UnifiedCardPaymentResult,
   type PriceVisibilityMode,
   type SaleCaptureMode,
@@ -680,6 +697,10 @@ interface VendorStateDocument {
   shift_seq_counter?: number;
   shift_movements?: ShiftCashMovement[];
   pos_audit_events?: PosAuditEvent[];
+  license?: SignedOfflineLicense | null;
+  subscription_tier?: SubscriptionTierId;
+  subscription_billing?: 'monthly' | 'annual';
+  batch_ids_seen?: string[];
 }
 
 function hashStaffPin(pin: string, salt: string): string {
@@ -3522,12 +3543,9 @@ export class HouseholdStore {
     }
     const phone = normalizeKenyaMsisdn(payload.phone);
     const adId = String(payload.id || '').trim() || `ad_${crypto.randomBytes(5).toString('hex')}`;
-    const tierSpec = getAdTierSpec(payload.ad_tier);
-    const envStarterFee = Number.parseInt(process.env.MPESA_AD_FEE_KES || '', 10);
-    const feeKes =
-      tierSpec.id === 'starter' && Number.isFinite(envStarterFee) && envStarterFee > 0
-        ? envStarterFee
-        : tierSpec.amount_kes;
+    const policies = await this.getPolicies();
+    const tierSpec = resolveAdTierSpec(payload.ad_tier, policies.pricing);
+    const feeKes = tierSpec.amount_kes;
     const profile = user.vendor_profile;
 
     let ad: SponsoredAd;
@@ -3973,7 +3991,9 @@ export class HouseholdStore {
   async requestEventFeature(user: StoredUserRecord, payload: Record<string, unknown>) {
     const phone = normalizeKenyaMsisdn(payload.phone);
     const event = await this.saveEvent(user, payload);
-    const feeKes = Math.max(1, Number.parseInt(process.env.MPESA_AD_FEE_KES || '100', 10) || 100);
+    const policies = await this.getPolicies();
+    const eventBoost = resolveEventBoostPricing(policies.pricing);
+    const feeKes = eventBoost.amount_kes;
 
     const consumerKey = (process.env.MPESA_CONSUMER_KEY || '').trim();
     const consumerSecret = (process.env.MPESA_CONSUMER_SECRET || '').trim();
@@ -4198,9 +4218,16 @@ export class HouseholdStore {
 
   async adminSavePolicies(user: StoredUserRecord, payload: Record<string, unknown>): Promise<Policies> {
     this.requireAdmin(user);
+    const existing = await this.getPolicies();
     let doc: Policies;
     try {
-      doc = normalizePolicies(payload, nowUtcIso().slice(0, 19));
+      doc = normalizePolicies(
+        {
+          ...payload,
+          pricing: payload.pricing ?? existing.pricing,
+        },
+        nowUtcIso().slice(0, 19)
+      );
     } catch (err) {
       throw new ApiError(400, err instanceof Error ? err.message : 'Invalid policies');
     }
@@ -4581,6 +4608,10 @@ export class HouseholdStore {
       shift_seq_counter: 0,
       shift_movements: [],
       pos_audit_events: [],
+      subscription_tier: 'starter',
+      subscription_billing: 'monthly',
+      license: null,
+      batch_ids_seen: [],
     };
   }
 
@@ -4616,6 +4647,10 @@ export class HouseholdStore {
       shift_seq_counter: Number(doc.shift_seq_counter || 0) || 0,
       shift_movements: Array.isArray(doc.shift_movements) ? doc.shift_movements : [],
       pos_audit_events: Array.isArray(doc.pos_audit_events) ? doc.pos_audit_events : [],
+      subscription_tier: doc.subscription_tier || 'starter',
+      subscription_billing: doc.subscription_billing === 'annual' ? 'annual' : 'monthly',
+      license: doc.license || null,
+      batch_ids_seen: Array.isArray(doc.batch_ids_seen) ? doc.batch_ids_seen : [],
     };
   }
 
@@ -4656,6 +4691,10 @@ export class HouseholdStore {
         shift_seq_counter: Number(parsed.shift_seq_counter || 0) || 0,
         shift_movements: Array.isArray(parsed.shift_movements) ? parsed.shift_movements : [],
         pos_audit_events: Array.isArray(parsed.pos_audit_events) ? parsed.pos_audit_events : [],
+        subscription_tier: parsed.subscription_tier || 'starter',
+        subscription_billing: parsed.subscription_billing === 'annual' ? 'annual' : 'monthly',
+        license: parsed.license || null,
+        batch_ids_seen: Array.isArray(parsed.batch_ids_seen) ? parsed.batch_ids_seen : [],
       };
       const { changed, result } = fn(doc);
       if (!changed) return result;
@@ -4966,6 +5005,22 @@ export class HouseholdStore {
         JSON.stringify({ p: user.vendor_profile || null, m: Boolean(user.msg_visible) })
       )}`;
     }
+    let offlineLicense = state.license || null;
+    const subTier: SubscriptionTierId = state.subscription_tier || 'starter';
+    const subBilling: 'monthly' | 'annual' = state.subscription_billing || 'monthly';
+    if (!offlineLicense) {
+      try {
+        offlineLicense = await this.issueSignedLicense(user.uid, subTier, subBilling);
+        await this.mutateVendorState(user.uid, (doc) => {
+          doc.license = offlineLicense;
+          doc.subscription_tier = subTier;
+          doc.subscription_billing = subBilling;
+          return { changed: true, result: null };
+        });
+      } catch {
+        offlineLicense = null;
+      }
+    }
     return {
       unchanged: false as const,
       state_version,
@@ -4990,6 +5045,10 @@ export class HouseholdStore {
       shift_movements: (state.shift_movements || []).slice(0, 120),
       pos_audit_events: (state.pos_audit_events || []).slice(0, 150),
       demand_analytics,
+      offline_license: offlineLicense,
+      subscription_tier: subTier,
+      subscription_billing: subBilling,
+      server_now_ms: Date.now(),
     };
   }
 
@@ -5070,9 +5129,18 @@ export class HouseholdStore {
           String(r.canonical_key || '').trim() || buildCanonicalProductKey(name, cleanBrand, cleanUnit);
         const cleanCategory = String(r.category || 'General').trim().slice(0, 50);
         const vertDefaults = getEtimsVerticalDefaults(cleanCategory);
-        const taxTyCd = r.tax_ty_cd
-          ? normalizeKraTaxType(r.tax_ty_cd, vertDefaults.defaultTaxTyCd)
-          : existingSku?.tax_ty_cd;
+        const explicitTaxOverride =
+          r.tax_override === true
+            ? true
+            : r.tax_override === false
+              ? false
+              : existingSku?.tax_override;
+        const taxTyCd =
+          explicitTaxOverride === false
+            ? undefined
+            : r.tax_ty_cd
+              ? normalizeKraTaxType(r.tax_ty_cd, vertDefaults.defaultTaxTyCd)
+              : existingSku?.tax_ty_cd;
         const itemClsCd =
           String(r.item_cls_cd || existingSku?.item_cls_cd || '').trim().slice(0, 10) || undefined;
         const kraItemCd =
@@ -5121,6 +5189,7 @@ export class HouseholdStore {
               ? { linked_event_id: existingSku.linked_event_id }
               : {}),
           ...(taxTyCd ? { tax_ty_cd: taxTyCd } : {}),
+          ...(explicitTaxOverride !== undefined ? { tax_override: explicitTaxOverride } : {}),
           ...(itemClsCd ? { item_cls_cd: itemClsCd } : {}),
           ...(kraItemCd ? { kra_item_cd: kraItemCd } : {}),
           ...(pkgUnitCd ? { pkg_unit_cd: pkgUnitCd } : {}),
@@ -5439,6 +5508,7 @@ export class HouseholdStore {
             pendingQueueItem: null as EtimsQueueItem | null,
             etimsCmcEnc: doc.etims_cmc_enc || null,
             eventTicketDeltas: [] as Array<{ eventId: string; soldDelta: number }>,
+            needsPublicListingWrite: false,
           },
         };
       }
@@ -5463,6 +5533,8 @@ export class HouseholdStore {
       let sumSplitWallet = 0;
       let sumSplitBank = 0;
 
+      const stockDisplayMode = user.vendor_profile?.stock_display_mode === 'relative' ? 'relative' : 'exact';
+      let needsPublicListingWrite = false;
       for (const raw of itemsRaw) {
         if (!raw || typeof raw !== 'object') continue;
         const r = raw as Record<string, unknown>;
@@ -5477,8 +5549,16 @@ export class HouseholdStore {
           r.unit_price !== undefined && Number(r.unit_price) >= 0
             ? Number(r.unit_price)
             : sku.sell_price;
+        const prevUnits = sku.units_remaining;
         sku.units_remaining = Math.max(0, Math.round((sku.units_remaining - qty) * 1000) / 1000);
         sku.updated = stamp;
+        const safetyBuf =
+          sku.stock_safety_buffer !== undefined
+            ? sku.stock_safety_buffer
+            : user.vendor_profile?.stock_safety_buffer ?? 0;
+        if (!shouldSkipRelativeListingWrite(prevUnits, sku.units_remaining, sku.reorder_level, safetyBuf, stockDisplayMode)) {
+          needsPublicListingWrite = true;
+        }
 
         if (typeof r.receipt_id === 'string' && r.receipt_id.trim()) {
           batchReceiptId = r.receipt_id.trim().slice(0, 48);
@@ -5507,9 +5587,10 @@ export class HouseholdStore {
         if (creditDueDate) batchCreditDueDate = creditDueDate;
         if (cashierName) batchCashierName = cashierName;
 
+        const resolvedTax = effectiveTaxTypeForSku(sku, cfg.tax_regime, cfg.default_tax_ty_cd, cfg, cleanDate);
         const taxTyCd = r.tax_ty_cd
-          ? normalizeKraTaxType(r.tax_ty_cd, effectiveTaxTypeForSku(sku, cfg.tax_regime, cfg.default_tax_ty_cd))
-          : effectiveTaxTypeForSku(sku, cfg.tax_regime, cfg.default_tax_ty_cd);
+          ? normalizeKraTaxType(r.tax_ty_cd, resolvedTax)
+          : resolvedTax;
         const taxCalc = calculateEtimsLineTax({
           qty,
           unitPrice,
@@ -5838,6 +5919,7 @@ export class HouseholdStore {
           pendingQueueItem,
           etimsCmcEnc: doc.etims_cmc_enc || null,
           eventTicketDeltas,
+          needsPublicListingWrite,
         },
       };
     });
@@ -5922,7 +6004,9 @@ export class HouseholdStore {
       commit.etims_queue = updated.etims_queue;
     }
 
-    await this.rebuildPublicVendorListings(user, commit.skus);
+    if (commit.needsPublicListingWrite) {
+      await this.rebuildPublicVendorListings(user, commit.skus);
+    }
     return {
       skus: commit.skus,
       sales: commit.sales,
@@ -6688,7 +6772,7 @@ export class HouseholdStore {
     if (action === 'inject') {
       throw new ApiError(
         410,
-        'Legacy pitch demo seeding has been retired. Use Admin > Development Test Accounts (dev1-dev20) instead.'
+        'Legacy pitch demo seeding has been retired. Use Admin > Development Test Accounts (dev1-dev21) instead.'
       );
     }
 
@@ -7884,6 +7968,14 @@ export class HouseholdStore {
           prices_tax_inclusive: pricesTaxInclusive,
           catering_or_levy_pct: levyPct,
           auto_fiscalize_pos: autoFiscalizePos,
+          category_tax_rules:
+            payload.category_tax_rules !== undefined
+              ? sanitizeCategoryTaxRules(payload.category_tax_rules)
+              : prevCfg.category_tax_rules,
+          scheduled_tax_rules:
+            payload.scheduled_tax_rules !== undefined
+              ? sanitizeScheduledTaxRules(payload.scheduled_tax_rules)
+              : prevCfg.scheduled_tax_rules,
         },
         Boolean(doc.etims_cmc_enc),
         doc.etims_cmc_masked || undefined
@@ -10029,5 +10121,364 @@ export class HouseholdStore {
     });
 
     return { ok: true };
+  }
+
+  // ---------- Dynamic Admin Pricing, Signed Offline License, Compact Batch Sync & Basket Optimizer ----------
+  private async licenseHmacSecret(): Promise<string> {
+    const envSecret = (
+      process.env.MAZE_LICENSE_SECRET ||
+      process.env.DARAJA_KEK_SECRET ||
+      process.env.ETIMS_KEK_SECRET ||
+      ''
+    ).trim();
+    if (envSecret) return envSecret;
+    const kvKey = `${KEY_PREFIX}sys:license_hmac_key`;
+    const existing = await this.kv.get(kvKey);
+    if (existing) return existing;
+    const generated = crypto.randomBytes(32).toString('hex');
+    await this.kv.set(kvKey, generated);
+    return (await this.kv.get(kvKey)) || generated;
+  }
+
+  private async issueSignedLicense(
+    uid: string,
+    tier: SubscriptionTierId,
+    billing: 'monthly' | 'annual' = 'monthly',
+    pricing?: PlatformPricingConfig
+  ): Promise<SignedOfflineLicense> {
+    const pol = pricing ? { pricing } : await this.getPolicies();
+    const spec = resolveSubscriptionTierSpec(tier, pol.pricing);
+    const nowMs = Date.now();
+    const durationDays = billing === 'annual' ? 365 : 30;
+    const secret = await this.licenseHmacSecret();
+    return signOfflineLicense(
+      {
+        v: 1,
+        uid,
+        tier: spec.id,
+        max_tills: spec.max_tills,
+        max_branches: spec.max_branches,
+        issued_at_ms: nowMs,
+        expires_at_ms: nowMs + durationDays * 86_400_000,
+        grace_days: spec.offline_grace_days ?? 5,
+      },
+      secret
+    );
+  }
+
+  async getPricingConfig(): Promise<PlatformPricingConfig> {
+    const policies = await this.getPolicies();
+    return normalizePlatformPricing(policies.pricing, policies.updated || nowUtcIso().slice(0, 19));
+  }
+
+  async adminSavePricing(
+    user: StoredUserRecord,
+    payload: Record<string, unknown>
+  ): Promise<{ policies: Policies; pricing: PlatformPricingConfig }> {
+    this.requireAdmin(user);
+    const existing = await this.getPolicies();
+    const stamp = nowUtcIso().slice(0, 19);
+    const pricingInput =
+      payload.pricing && typeof payload.pricing === 'object' && !Array.isArray(payload.pricing)
+        ? (payload.pricing as Partial<PlatformPricingConfig>)
+        : (payload as Partial<PlatformPricingConfig>);
+    const nextPricing = normalizePlatformPricing(pricingInput, stamp);
+    const nextPolicies = normalizePolicies(
+      {
+        ...existing,
+        pricing: nextPricing,
+      },
+      stamp
+    );
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const raw = await this.kv.get(POLICIES_KEY);
+      try {
+        await this.kv.saveIfUnchanged(POLICIES_KEY, fingerprint(raw), encodePayload(nextPolicies, true));
+        return { policies: nextPolicies, pricing: nextPolicies.pricing! };
+      } catch (err) {
+        if (err instanceof ConflictError && attempt < 3) continue;
+        if (err instanceof ConflictError) {
+          throw new ApiError(409, 'Pricing storage is busy. Try again.');
+        }
+        throw err;
+      }
+    }
+    return { policies: nextPolicies, pricing: nextPolicies.pricing! };
+  }
+
+  async refreshBusinessLicense(user: StoredUserRecord, payload: Record<string, unknown> = {}) {
+    if (user.role !== 'vendor' && !user.admin) {
+      throw new ApiError(403, 'Vendor account required');
+    }
+    const state = await this.loadVendorState(user.uid);
+    const tier: SubscriptionTierId =
+      payload.tier === 'growth' || payload.tier === 'enterprise' || payload.tier === 'starter'
+        ? payload.tier
+        : state.subscription_tier || 'starter';
+    const billing: 'monthly' | 'annual' =
+      payload.billing === 'annual' ? 'annual' : state.subscription_billing || 'monthly';
+    const pricing = await this.getPricingConfig();
+    const license = await this.issueSignedLicense(user.uid, tier, billing, pricing);
+    await this.mutateVendorState(user.uid, (doc) => {
+      doc.license = license;
+      doc.subscription_tier = tier;
+      doc.subscription_billing = billing;
+      return { changed: true, result: null };
+    });
+    return {
+      ok: true,
+      license,
+      tier,
+      billing,
+      server_now_ms: Date.now(),
+    };
+  }
+
+  async checkoutBusinessSubscription(user: StoredUserRecord, payload: Record<string, unknown>) {
+    if (user.role !== 'vendor' && !user.admin) {
+      throw new ApiError(403, 'Vendor account required');
+    }
+    const tierId: SubscriptionTierId =
+      payload.tier === 'growth' || payload.tier === 'enterprise' ? payload.tier : 'starter';
+    const billing: 'monthly' | 'annual' = payload.billing === 'annual' ? 'annual' : 'monthly';
+    const pricing = await this.getPricingConfig();
+    const spec = resolveSubscriptionTierSpec(tierId, pricing);
+    const amountKes = billing === 'annual' ? spec.annual_kes : spec.monthly_kes;
+    const stamp = nowUtcIso();
+    const license = await this.issueSignedLicense(user.uid, tierId, billing, pricing);
+
+    await this.mutateVendorState(user.uid, (doc) => {
+      doc.license = license;
+      doc.subscription_tier = tierId;
+      doc.subscription_billing = billing;
+      return { changed: true, result: null };
+    });
+
+    await this.mutateUserRecord(user.uid, (target) => {
+      if (!target.vendor_profile) return { changed: false, result: null };
+      target.vendor_profile = {
+        ...target.vendor_profile,
+        trial_plan: {
+          ...(target.vendor_profile.trial_plan || this.defaultTrialPlan()),
+          tier: tierId === 'starter' ? 'micro' : tierId === 'growth' ? 'sme' : 'chain',
+          subscription_active: true,
+          subscription_paid_until: new Date(license.payload.expires_at_ms).toISOString(),
+          last_billed_at: stamp,
+          monthly_fee_kes: spec.monthly_kes,
+          notes: `${spec.label} (${billing})`,
+        },
+      };
+      return { changed: true, result: null };
+    }).catch(() => undefined);
+
+    return {
+      ok: true,
+      tier: tierId,
+      billing,
+      amount_kes: amountKes,
+      license,
+      server_now_ms: Date.now(),
+    };
+  }
+
+  async recordCompactSalesBatch(user: StoredUserRecord, payload: Record<string, unknown>) {
+    if (user.role !== 'vendor' && !user.admin) {
+      throw new ApiError(403, 'Vendor account required');
+    }
+    let batch: CompactBatchPayload;
+    if (typeof payload.payload_gz_b64 === 'string' && payload.payload_gz_b64.trim()) {
+      batch = await gzipDecompressJsonBase64<CompactBatchPayload>(payload.payload_gz_b64.trim());
+    } else if (payload && typeof payload === 'object' && Array.isArray(payload.lines)) {
+      batch = payload as unknown as CompactBatchPayload;
+    } else {
+      throw new ApiError(400, 'Provide payload_gz_b64 or compact batch lines');
+    }
+
+    const batchId = String(batch.batch_id || '').trim() || `bat_${crypto.randomBytes(5).toString('hex')}`;
+    const branchId = String(batch.branch_id || 'main').trim().slice(0, 48) || 'main';
+    const businessDate = /^\d{4}-\d{2}-\d{2}$/.test(String(batch.business_date || ''))
+      ? String(batch.business_date)
+      : todayIso();
+    const lines: CompactBatchSaleLine[] = Array.isArray(batch.lines) ? batch.lines : [];
+    if (lines.length === 0) {
+      throw new ApiError(400, 'Compact batch contains zero sale lines');
+    }
+
+    const stamp = nowUtcIso();
+    const stockDisplayMode = user.vendor_profile?.stock_display_mode === 'relative' ? 'relative' : 'exact';
+
+    const commit = await this.mutateVendorState(user.uid, (doc) => {
+      const seen = new Set(doc.batch_ids_seen || []);
+      if (seen.has(batchId)) {
+        return {
+          changed: false,
+          result: {
+            idempotent_replay: true,
+            batch_id: batchId,
+            applied_lines: 0,
+            skus: doc.skus,
+            sales: doc.sales,
+            needsListingRebuild: false,
+          },
+        };
+      }
+
+      const cfg = sanitizePublicEtimsConfig(
+        doc.etims_config,
+        Boolean(doc.etims_cmc_enc),
+        doc.etims_cmc_masked || undefined
+      );
+      const added: VendorSale[] = [];
+      let needsListingRebuild = false;
+
+      for (const ln of lines) {
+        if (!ln || typeof ln !== 'object') continue;
+        const sku = doc.skus.find((s) => s.id === ln.s);
+        if (!sku) continue;
+        const qty = Number(ln.q || 0);
+        if (!Number.isFinite(qty) || qty <= 0) continue;
+        const unitPrice = Number(ln.p ?? sku.sell_price);
+        const total = roundHalfUp2(Number.isFinite(unitPrice) && unitPrice >= 0 ? qty * unitPrice : qty * sku.sell_price);
+        const cogs = roundHalfUp2(qty * sku.cost_price);
+        const prevUnits = sku.units_remaining;
+        sku.units_remaining = Math.max(0, Math.round((sku.units_remaining - qty) * 1000) / 1000);
+        sku.updated = stamp;
+
+        const safetyBuf =
+          sku.stock_safety_buffer !== undefined
+            ? sku.stock_safety_buffer
+            : user.vendor_profile?.stock_safety_buffer ?? 0;
+        if (!shouldSkipRelativeListingWrite(prevUnits, sku.units_remaining, sku.reorder_level, safetyBuf, stockDisplayMode)) {
+          needsListingRebuild = true;
+        }
+
+        const taxTyCd = ln.t
+          ? normalizeKraTaxType(ln.t, effectiveTaxTypeForSku(sku, cfg.tax_regime, cfg.default_tax_ty_cd, cfg, businessDate))
+          : effectiveTaxTypeForSku(sku, cfg.tax_regime, cfg.default_tax_ty_cd, cfg, businessDate);
+        const taxCalc = calculateEtimsLineTax({
+          qty,
+          unitPrice: total / qty,
+          taxTyCd,
+          taxInclusive: cfg.prices_tax_inclusive,
+        });
+        const pm: SalePaymentMethod = sanitizeSalePaymentMethod(
+          ln.m === 'c'
+            ? 'cash'
+            : ln.m === 'm'
+              ? 'mpesa'
+              : ln.m === 'k'
+                ? 'card'
+                : ln.m === 'b'
+                  ? 'bank_transfer'
+                  : ln.m === 'r'
+                    ? 'credit'
+                    : ln.m === 'w'
+                      ? 'wallet_qr'
+                      : 'split',
+          'cash'
+        );
+        const receiptId = String(ln.r || `${batchId}_${added.length}`).slice(0, 48);
+        const lineDate = ln.ts ? new Date(ln.ts).toISOString().slice(0, 10) : businessDate;
+        added.push({
+          id: crypto.randomBytes(5).toString('hex'),
+          receipt_id: receiptId,
+          receipt_no: receiptId,
+          sku_id: sku.id,
+          sku_name: sku.name,
+          ...(sku.image_url ? { image_url: sku.image_url } : {}),
+          qty,
+          unit_price: roundHalfUp2(total / qty),
+          catalog_unit_price: sku.sell_price,
+          cost_price: sku.cost_price,
+          total,
+          profit: roundHalfUp2(total - cogs),
+          channel: 'pos',
+          date: lineDate,
+          created_at: ln.ts ? new Date(ln.ts).toISOString() : stamp,
+          payment_method: pm,
+          capture_mode: 'OFFLINE_MANUAL',
+          cash_amount: pm === 'cash' ? total : 0,
+          mpesa_amount: pm === 'mpesa' ? total : 0,
+          card_amount: pm === 'card' ? total : 0,
+          wallet_amount: pm === 'wallet_qr' ? total : 0,
+          bank_amount: pm === 'bank_transfer' ? total : 0,
+          paid: pm !== 'credit',
+          tax_ty_cd: taxTyCd,
+          taxable_amount: taxCalc.taxblAmt,
+          tax_amount: taxCalc.taxAmt,
+          rcpt_ty_cd: 'S',
+          note: `Batch ${branchId} (${batchId})`,
+        });
+      }
+
+      doc.sales = [...added, ...doc.sales].slice(0, MAX_VENDOR_LOGS);
+      doc.batch_ids_seen = [batchId, ...(doc.batch_ids_seen || [])].slice(0, 200);
+      return {
+        changed: true,
+        result: {
+          idempotent_replay: false,
+          batch_id: batchId,
+          applied_lines: added.length,
+          skus: doc.skus,
+          sales: doc.sales,
+          needsListingRebuild,
+        },
+      };
+    });
+
+    if (commit.needsListingRebuild) {
+      await this.rebuildPublicVendorListings(user, commit.skus);
+    }
+
+    return {
+      ok: true,
+      batch_id: commit.batch_id,
+      idempotent_replay: commit.idempotent_replay,
+      applied_lines: commit.applied_lines,
+      skus: commit.skus,
+      sales: commit.sales,
+    };
+  }
+
+  async optimizeConsumerBasketRoute(
+    _user: StoredUserRecord | null,
+    payload: Record<string, unknown>
+  ) {
+    const rawItems = Array.isArray(payload.trip_items) ? payload.trip_items : [];
+    const tripItems: BasketTripDemandItem[] = rawItems
+      .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+      .map((x) => ({
+        product: String(x.product || '').trim().slice(0, 120),
+        qty: Math.max(1, Number(x.qty || 1) || 1),
+        unit: typeof x.unit === 'string' ? x.unit.slice(0, 20) : undefined,
+        est_price: x.est_price !== undefined ? Number(x.est_price) || 0 : undefined,
+      }))
+      .filter((x) => x.product.length > 0);
+
+    const loc =
+      payload.consumer_location && typeof payload.consumer_location === 'object'
+        ? (payload.consumer_location as ConsumerLocationPreference)
+        : null;
+    const maxDistanceKm =
+      payload.max_distance_km !== undefined && Number.isFinite(Number(payload.max_distance_km))
+        ? Number(payload.max_distance_km)
+        : undefined;
+    const limit =
+      payload.limit !== undefined && Number.isFinite(Number(payload.limit))
+        ? Number(payload.limit)
+        : 6;
+
+    const feed = await this.getVendorFeed(null, {
+      county: loc?.county || undefined,
+      limit: 500,
+    });
+    const vendorListings = feed.changed ? feed.listings : [];
+    return optimizeConsumerBasket({
+      tripItems,
+      vendorListings,
+      consumerLocation: loc,
+      maxDistanceKm,
+      limit,
+    });
   }
 }

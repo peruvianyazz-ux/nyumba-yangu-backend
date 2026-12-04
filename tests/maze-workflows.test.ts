@@ -80,6 +80,24 @@ import {
 } from '../src/shared/types.ts';
 import { hashPasswordArgon2id } from '../src/shared/passwordHash.ts';
 import { TEST_ACCOUNT_DEFAULT_PASSWORD, buildTestAccountSpecs } from '../src/shared/testAccounts.ts';
+import {
+  evaluateOfflineLicenseState,
+  signOfflineLicense,
+  updateMonotonicLastSeen,
+  verifyOfflineLicenseSignature,
+} from '../src/shared/offlineLicense.ts';
+import {
+  buildCategoryTaxTemplateForVertical,
+  effectiveTaxTypeForSku,
+  getEffectiveTaxDetailsForSku,
+  parseInventoryCsvWithTax,
+} from '../src/shared/etims.ts';
+import {
+  optimizeConsumerBasket,
+  shouldSkipRelativeListingWrite,
+} from '../src/shared/summaryCore.ts';
+import { gzipCompressJsonBase64 } from '../src/lib/compress.ts';
+import { decryptMazeBackup, encryptMazeBackup } from '../src/lib/backupVault.ts';
 import workerApp from '../worker/index.ts';
 
 class MemoryKvClient implements KvClient {
@@ -157,8 +175,8 @@ function makeTestUser(overrides: Partial<StoredUserRecord> = {}): StoredUserReco
   };
 }
 
-test('All 19 business verticals expose tailored quick actions for Events, Transport, and Wholesalers', () => {
-  assert.equal(BUSINESS_VERTICALS.length, 19);
+test('All 21 business verticals expose tailored quick actions for Events, Transport, Wholesalers, Agrovet, and Pharmacy', () => {
+  assert.equal(BUSINESS_VERTICALS.length, 21);
   for (const v of BUSINESS_VERTICALS) {
     assert.ok(Array.isArray(v.quickActions) && v.quickActions.length >= 3, `${v.id} missing quickActions`);
   }
@@ -865,7 +883,7 @@ test('Worker concurrent sign-in succeeds for admin and dev1 without cross-reques
   // First request fails mid-DDL without poisoning module-level shared promises for subsequent requests
   const failedInitResp = await workerApp.fetch(new Request('https://example.workers.dev/api/policies'), env);
   assert.equal(failedInitResp.status, 500);
-  assert.equal(kv.get('schema:extended_v7'), undefined);
+  assert.equal(kv.get('schema:extended_v8'), undefined);
 
   // Burst concurrent sign-ins for admin and dev1 must all resolve independently
   const [adminRes, dev1Res, policiesRes] = await Promise.all([
@@ -901,7 +919,7 @@ test('Worker concurrent sign-in succeeds for admin and dev1 without cross-reques
   assert.ok(dev1Json.token);
 
   assert.equal(policiesRes.status, 200);
-  assert.equal(kv.get('schema:extended_v7')?.v, '1');
+  assert.equal(kv.get('schema:extended_v8')?.v, '1');
 
   // Guard against re-introducing cross-request promise caches in Worker code
   const workerSource = fs.readFileSync(path.join(process.cwd(), 'worker/index.ts'), 'utf8');
@@ -910,16 +928,16 @@ test('Worker concurrent sign-in succeeds for admin and dev1 without cross-reques
   assert.equal(gateSource.includes('waitQueue'), false);
 });
 
-test('Policies v3, EULA, and mergeStoredPolicies align with Email/Google verification, 19 verticals, and 100+ towns/county', () => {
-  assert.equal(POLICIES_SCHEMA_REVISION, 3);
+test('Policies v4, EULA, and mergeStoredPolicies align with Email/Google verification, 21 verticals, and 100+ towns/county', () => {
+  assert.equal(POLICIES_SCHEMA_REVISION, 4);
   assert.match(DEFAULT_PRIVACY_POLICY, /Email.*Google Sign-In/i);
   assert.match(DEFAULT_PRIVACY_POLICY, /Data Protection Act/i);
   assert.match(DEFAULT_TERMS_OF_SERVICE, /End-User License Agreement \(EULA\)/i);
-  assert.match(DEFAULT_TERMS_OF_SERVICE, /19 business categories/i);
+  assert.match(DEFAULT_TERMS_OF_SERVICE, /21 business categories/i);
   assert.match(DEFAULT_AD_POLICY, /M-Pesa Express/i);
   assert.match(DEFAULT_SETUP_GUIDE, /6-digit Email verification/i);
 
-  // Legacy stored policies without policy_revision < 3 upgrade text automatically while keeping download URL/version
+  // Legacy stored policies without policy_revision < 4 upgrade text automatically while keeping download URL/version
   const upgraded = mergeStoredPolicies({
     policy_revision: 2,
     latest_android_version: '2.5.0',
@@ -928,20 +946,20 @@ test('Policies v3, EULA, and mergeStoredPolicies align with Email/Google verific
     terms_of_service: 'Very old v1 terms.',
     updated: '2025-01-01T00:00:00',
   });
-  assert.equal(upgraded.policy_revision, 3);
+  assert.equal(upgraded.policy_revision, 4);
   assert.equal(upgraded.latest_android_version, '2.5.0');
   assert.equal(upgraded.android_download_url, 'https://example.com/custom.apk');
   assert.equal(upgraded.privacy_policy, DEFAULT_PRIVACY_POLICY);
   assert.equal(upgraded.terms_of_service, DEFAULT_TERMS_OF_SERVICE);
 
-  // Custom v3 edits are preserved intact
-  const customV3 = mergeStoredPolicies({
-    policy_revision: 3,
-    privacy_policy: 'Custom admin v3 policy',
-    terms_of_service: 'Custom admin v3 EULA',
+  // Custom v4 edits are preserved intact
+  const customV4 = mergeStoredPolicies({
+    policy_revision: 4,
+    privacy_policy: 'Custom admin v4 policy',
+    terms_of_service: 'Custom admin v4 EULA',
   });
-  assert.equal(customV3.privacy_policy, 'Custom admin v3 policy');
-  assert.equal(customV3.terms_of_service, 'Custom admin v3 EULA');
+  assert.equal(customV4.privacy_policy, 'Custom admin v4 policy');
+  assert.equal(customV4.terms_of_service, 'Custom admin v4 EULA');
 });
 
 test('Admin Console governance: overview stats, account filters, role/verify/suspend/delete, and content moderation', async () => {
@@ -1516,7 +1534,7 @@ test('adminLaunchTestAccounts updates untouched dev19/dev20 to ISPs/Energy while
   );
 
   const launchStatus = await store.adminManageTestAccounts(adminUser, 'launch');
-  assert.equal(launchStatus.active_count, 20);
+  assert.equal(launchStatus.active_count, 21);
 
   const refreshedDev18 = await store.signIn('dev18', TEST_ACCOUNT_DEFAULT_PASSWORD);
   const refreshedDev19 = await store.signIn('dev19', TEST_ACCOUNT_DEFAULT_PASSWORD);
@@ -2750,3 +2768,343 @@ test('Peer DM messaging allows consumer inquiries to vendors with msg_visible fa
   assert.equal(buyerInbox.messages.length, 2);
   assert.equal(buyerInbox.messages[1].body, 'Yes, 25+ bales at 5% wholesale tier discount.');
 });
+
+test('Admin dynamic pricing updates Ads, Events, and Subscriptions while preserving policy edits', async () => {
+  const kv = new MemoryKvClient();
+  const store = new HouseholdStore(kv);
+  const admin = makeTestUser({ uid: 'adm_price_1', username: 'admin', admin: true, role: 'admin' });
+  const vendor = makeTestUser({ uid: 'ven_price_1', username: 'agro_shop', role: 'vendor' });
+
+  await store.adminSavePricing(admin, {
+    ad_tiers: {
+      starter: {
+        id: 'starter',
+        label: 'Starter Boost',
+        badge: 'Starter',
+        amount_kes: 750,
+        duration_days: 10,
+        priority_rank: 1,
+        description: 'Custom rate',
+      },
+      growth: {
+        id: 'growth',
+        label: 'Growth Spotlight',
+        badge: 'Growth',
+        amount_kes: 1900,
+        duration_days: 21,
+        priority_rank: 2,
+        description: 'Custom growth rate',
+      },
+      featured: {
+        id: 'featured',
+        label: 'Featured Hero',
+        badge: 'Featured',
+        amount_kes: 4200,
+        duration_days: 45,
+        priority_rank: 3,
+        description: 'Custom featured rate',
+      },
+    },
+    event_boost_kes: 1200,
+    event_boost_days: 21,
+  });
+
+  // Updating legal text in savePolicies must preserve pricing
+  await store.adminSavePolicies(admin, {
+    privacy_policy: 'Updated privacy copy v4',
+  });
+  const livePricing = await store.getPricingConfig();
+  assert.equal(livePricing.ad_tiers.starter.amount_kes, 750);
+  assert.equal(livePricing.ad_tiers.starter.duration_days, 10);
+  assert.equal(livePricing.event_boost_kes, 1200);
+
+  // Non-admin cannot change pricing
+  await assert.rejects(
+    () => store.adminSavePricing(vendor, { event_boost_kes: 1 }),
+    (err: unknown) => (err as { status?: number })?.status === 403
+  );
+
+  // Subscription checkout issues signed HMAC license reflecting configured tier limits
+  const checkout = await store.checkoutBusinessSubscription(vendor, {
+    tier: 'growth',
+    billing: 'annual',
+  });
+  assert.equal(checkout.tier, 'growth');
+  assert.equal(checkout.billing, 'annual');
+  assert.equal(checkout.license.payload.max_tills, 4);
+  assert.equal(checkout.license.payload.max_branches, 2);
+  assert.ok(checkout.license.sig.length > 20);
+});
+
+test('3-layer KRA tax hierarchy, Finance Act scheduled rules, and Smart CSV parser resolve tax tiers accurately', () => {
+  const agroRules = buildCategoryTaxTemplateForVertical('Agrovet & Farm');
+  assert.equal(agroRules['Livestock Feeds & Veterinary Care']?.tax_ty_cd, 'A');
+  assert.equal(agroRules['Seeds & Fertilizers']?.tax_ty_cd, 'C');
+
+  const config = {
+    tax_regime: 'vat_registered' as const,
+    default_tax_ty_cd: 'B' as const,
+    category_tax_rules: agroRules,
+    scheduled_tax_rules: [
+      {
+        id: 'fin_2027',
+        name: 'Finance Act Crop Seeds Relief',
+        category: 'Seeds & Fertilizers',
+        tax_ty_cd: 'A' as const,
+        effective_from: '2027-07-01',
+        active: true,
+      },
+    ],
+  };
+
+  // Before Finance Act effective date -> uses Category Inheritance ('C' Zero-Rated)
+  assert.equal(
+    effectiveTaxTypeForSku(
+      { category: 'Seeds & Fertilizers', tax_override: false },
+      'vat_registered',
+      'B',
+      config,
+      '2027-06-30'
+    ),
+    'C'
+  );
+  // On/After Finance Act effective date -> Scheduled rule takes over ('A' Exempt)
+  const schedDetail = getEffectiveTaxDetailsForSku(
+    { category: 'Seeds & Fertilizers', tax_override: false },
+    config,
+    '2027-07-01'
+  );
+  assert.equal(schedDetail.taxTyCd, 'A');
+  assert.equal(schedDetail.source, 'scheduled_rule');
+
+  // Layer 3 explicit SKU override always wins
+  assert.equal(
+    effectiveTaxTypeForSku(
+      { category: 'Seeds & Fertilizers', tax_ty_cd: 'B', tax_override: true },
+      'vat_registered',
+      'B',
+      config,
+      '2027-07-01'
+    ),
+    'B'
+  );
+
+  // Smart CSV parser handles explicit bands vs empty (inherit)
+  const csv = [
+    'SKU Code,Product,Category,Unit,Cost,Sell Price,Stock,Reorder,Tax Band',
+    'AGR-001,DAP Fertilizer 50kg,Seeds & Fertilizers,50kg bag,2900,3400,20,4,Zero',
+    'AGR-002,Dairy Meal 70kg,Livestock Feeds & Veterinary Care,70kg bag,2400,2950,15,3,',
+    'PHM-001,Amoxicillin 500mg,Antibiotics & Rx,pack,150,250,40,10,A',
+  ].join('\n');
+  const parsed = parseInventoryCsvWithTax(csv, { defaultCategory: 'Agrovet & Farm', defaultUnit: 'unit(s)' });
+  assert.equal(parsed.rows.length, 3);
+  assert.equal(parsed.rows[0].tax_ty_cd, 'C');
+  assert.equal(parsed.rows[0].tax_override, true);
+  assert.equal(parsed.rows[1].tax_ty_cd, undefined);
+  assert.equal(parsed.rows[1].tax_override, false);
+  assert.equal(parsed.rows[2].tax_ty_cd, 'A');
+});
+
+test('Compact gzipped batch sync deduplicates replays and skips relative listing churn', async () => {
+  const kv = new MemoryKvClient();
+  const store = new HouseholdStore(kv);
+  const shopOwner = makeTestUser({
+    uid: 'ven_batch_1',
+    username: 'kiosk_batch',
+    role: 'vendor',
+    vendor_profile: {
+      business_type: 'Duka / Kiosk',
+      shop_name: 'Kiosk Express',
+      county: 'Kiambu',
+      town: 'Ruaka',
+      exact_location: 'Limuru Rd',
+      contact_info: '0700111222',
+      stock_display_mode: 'relative',
+    },
+  });
+
+  const savedSkus = await store.bulkSaveVendorSkus(
+    shopOwner,
+    [
+      {
+        sku_code: 'KSK-1',
+        name: 'Fresh Milk 500ml',
+        category: 'Groceries',
+        unit: 'pkt',
+        cost_price: 55,
+        sell_price: 65,
+        units_remaining: 100,
+        initial_stock: 100,
+        reorder_level: 10,
+        published: true,
+      },
+    ],
+    []
+  );
+  const milkSku = savedSkus.skus[0];
+
+  // Relative listing tier skips minor stock drops while updating when tier boundary crosses
+  assert.equal(shouldSkipRelativeListingWrite(100, 99, 10, 0, 'relative'), true);
+  assert.equal(shouldSkipRelativeListingWrite(100, 9, 10, 0, 'relative'), false);
+  assert.equal(shouldSkipRelativeListingWrite(100, 99, 10, 0, 'exact'), false);
+
+  const gzPayload = await gzipCompressJsonBase64({
+    batch_id: 'batch_ruaka_001',
+    business_date: '2026-12-04',
+    branch_id: 'ruaka_main',
+    lines: [{ s: milkSku.id, q: 3, p: 65, m: 'c', r: 'MZ-B-101' }],
+  });
+
+  const first = await store.recordCompactSalesBatch(shopOwner, { payload_gz_b64: gzPayload });
+  assert.equal(first.idempotent_replay, false);
+  assert.equal(first.applied_lines, 1);
+  assert.equal(first.skus[0].units_remaining, 97);
+
+  // Replaying identical batch_id is idempotent and does NOT double-deduct stock
+  const replay = await store.recordCompactSalesBatch(shopOwner, { payload_gz_b64: gzPayload });
+  assert.equal(replay.idempotent_replay, true);
+  assert.equal(replay.skus[0].units_remaining, 97);
+});
+
+test('HMAC-SHA256 offline license validates grace days, rejects tampering, and encrypts .mazebackup archives', async () => {
+  const secret = 'test-hmac-secret-for-maze-offline-license';
+  const now = Date.now();
+  const DAY_MS = 86_400_000;
+  const license = await signOfflineLicense(
+    {
+      v: 1,
+      uid: 'usr_lic_1',
+      tier: 'enterprise',
+      max_tills: 25,
+      max_branches: 10,
+      issued_at_ms: now - 10 * DAY_MS,
+      expires_at_ms: now - 2 * DAY_MS,
+      grace_days: 5,
+    },
+    secret
+  );
+
+  assert.equal(await verifyOfflineLicenseSignature(license, secret), true);
+  const tampered = { ...license, payload: { ...license.payload, max_tills: 999 } };
+  assert.equal(await verifyOfflineLicenseSignature(tampered, secret), false);
+
+  // 2 days past expiry with 5-day grace -> allowed in grace_period (3 days remaining)
+  const inGrace = evaluateOfflineLicenseState({
+    license,
+    signatureValid: true,
+    nowMs: now,
+    lastSeenMs: now - 60_000,
+  });
+  assert.equal(inGrace.allowed, true);
+  assert.equal(inGrace.status, 'grace_period');
+  assert.equal(inGrace.grace_days_remaining, 3);
+
+  // Clock rollback behind lastSeenMs triggers clock_tampered lockout
+  const rolledBack = evaluateOfflineLicenseState({
+    license,
+    signatureValid: true,
+    nowMs: now - 2 * DAY_MS,
+    lastSeenMs: updateMonotonicLastSeen(0, now),
+  });
+  assert.equal(rolledBack.allowed, false);
+  assert.equal(rolledBack.status, 'clock_tampered');
+
+  // Encrypted .mazebackup round-trip
+  const archive = await encryptMazeBackup(
+    { skus: [{ id: 's1', name: 'Test SKU' }], total: 4200 },
+    'StrongVaultPass#2026',
+    { shop_name: 'Kiosk Express', sku_count: 1 }
+  );
+  assert.equal(archive.format, 'maze-backup-v1');
+  const restored = await decryptMazeBackup<{ skus: Array<{ id: string }>; total: number }>(
+    JSON.stringify(archive),
+    'StrongVaultPass#2026'
+  );
+  assert.equal(restored.data.total, 4200);
+  assert.equal(restored.data.skus[0].id, 's1');
+  await assert.rejects(() => decryptMazeBackup(archive, 'WrongPassphrase'));
+});
+
+test('Multi-store Consumer Basket Optimizer ranks single-stop and 2-store split options by coverage & savings', () => {
+  const listings: VendorListing[] = [
+    {
+      id: 'l_naivas_sugar',
+      vendor_uid: 'v_naivas',
+      vendor_username: 'naivas_ruaka',
+      allow_message: true,
+      shop_name: 'Naivas Ruaka',
+      county: 'Kiambu',
+      town: 'Ruaka',
+      exact_location: 'Two Rivers Wing',
+      contact_info: '0711000111',
+      product: 'Kabras Sugar 2kg',
+      category: 'Groceries',
+      unit: '2kg pkt',
+      price: 295,
+      units_remaining: 40,
+      updated: '2026-12-04T06:00:00Z',
+    },
+    {
+      id: 'l_naivas_oil',
+      vendor_uid: 'v_naivas',
+      vendor_username: 'naivas_ruaka',
+      allow_message: true,
+      shop_name: 'Naivas Ruaka',
+      county: 'Kiambu',
+      town: 'Ruaka',
+      exact_location: 'Two Rivers Wing',
+      contact_info: '0711000111',
+      product: 'Fresh Fri Cooking Oil 2L',
+      category: 'Groceries',
+      unit: '2L bottle',
+      price: 580,
+      units_remaining: 25,
+      updated: '2026-12-04T06:00:00Z',
+    },
+    {
+      id: 'l_agro_milk',
+      vendor_uid: 'v_ruaka_mart',
+      vendor_username: 'ruaka_mart',
+      allow_message: true,
+      shop_name: 'Ruaka Farmers Mini-Mart',
+      county: 'Kiambu',
+      town: 'Ruaka',
+      exact_location: 'Limuru Rd Stage',
+      contact_info: '0722000222',
+      product: 'Brookside Fresh Milk 500ml',
+      category: 'Groceries',
+      unit: '500ml pkt',
+      price: 62,
+      units_remaining: 60,
+      updated: '2026-12-04T06:00:00Z',
+    },
+  ];
+
+  const result = optimizeConsumerBasket({
+    tripItems: [
+      { product: 'Kabras Sugar 2kg', qty: 2, est_price: 330 },
+      { product: 'Fresh Fri Cooking Oil 2L', qty: 1, est_price: 640 },
+      { product: 'Brookside Fresh Milk 500ml', qty: 3, est_price: 70 },
+    ],
+    vendorListings: listings,
+    consumerLocation: {
+      county: 'Kiambu',
+      town: 'Ruaka',
+      source: 'manual',
+      updatedAt: '2026-12-04T06:00:00Z',
+    },
+    maxDistanceKm: 25,
+    limit: 5,
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.total_requested, 3);
+  assert.ok(result.options.length >= 2);
+  // Top-ranked option covers all 3 items across a 2-store split in Ruaka at lower total than est_price baseline
+  const best = result.options[0];
+  assert.equal(best.matched_count, 3);
+  assert.equal(best.coverage_pct, 100);
+  assert.equal(best.estimated_total_kes, 295 * 2 + 580 + 62 * 3);
+  assert.ok(best.baseline_savings_kes > 0);
+});
+

@@ -1879,6 +1879,295 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
       unitOptions: ['carton', 'bale', 'sack', 'pallet', 'crate', 'drum', 'kg', 'litre', 'unit(s)'],
     },
   },
+  {
+    id: 'Agrovet & Farm',
+    shortLabel: 'Agrovet & Farm',
+    gridLabel: 'Agrovet & Farm',
+    businessSubtitle: 'Seeds, Fertilizers, Feeds & Vet Meds',
+    appTitle: 'Maze® Agrovet & Farm',
+    heroEyebrow: 'Certified Seeds, Fertilizers & Livestock Health',
+    heroHeadline: 'Manage DAP/CAN bags, livestock vaccines, dosage specs, batch expiry, and KRA zero-rated farm inputs.',
+    moreTagline: 'Crop Nutrition, Vet Meds & Feeds',
+    moreHeadline: 'Track NPK/fertilizer bags, livestock withdrawal periods, batch expiries, and seasonal planting demand.',
+    heroImage: '/assets/aistudio/agrovet_farm_shop.jpg',
+    heroAlt: 'Kenyan agrovet supply shop stocked with certified seeds, fertilizer bags, knapsack sprayers, and animal health products',
+    galleryImages: ['/assets/aistudio/agrovet_farm_shop.jpg'],
+    purchaseMode: 'resale',
+    allowPhotoUpload: true,
+    itemModes: [
+      'Fertilizers & Crop Inputs',
+      'Certified Seeds & Seedlings',
+      'Livestock Feeds & Supplements',
+      'Veterinary Meds & Acaricides',
+      'Farm Tools & Irrigation',
+    ],
+    customFields: [
+      {
+        key: 'crop_or_livestock',
+        label: 'Target Crop / Animal',
+        type: 'text',
+        placeholder: 'e.g. Maize / Dairy Cattle / Layers Poultry',
+      },
+      {
+        key: 'active_ingredient_npk',
+        label: 'Active Ingredient / NPK Formula',
+        type: 'text',
+        placeholder: 'e.g. 18-46-0 DAP · Amitraz 12.5% · Albendazole 10%',
+      },
+      {
+        key: 'dosage_dilution',
+        label: 'Dosage / Mixing Rate',
+        type: 'text',
+        placeholder: 'e.g. 50ml per 20L knapsack · 1 bag per acre',
+      },
+      {
+        key: 'withdrawal_phi_days',
+        label: 'Milk / Meat Withdrawal or PHI',
+        type: 'text',
+        placeholder: 'e.g. Milk 3 days · Harvest PHI 14 days',
+      },
+      {
+        key: 'batch_expiry',
+        label: 'PCPB / KVB Batch & Expiry',
+        type: 'text',
+        placeholder: 'e.g. LOT-AG26 · Exp Dec 2027',
+      },
+    ],
+    quickActions: [
+      {
+        id: 'agro_pos',
+        label: 'Agrovet Counter POS',
+        subtitle: 'Ring up bags, doses & sprayers',
+        kind: 'pos_checkout',
+        accent: 'primary',
+      },
+      {
+        id: 'agro_add_input',
+        label: 'Add Farm Input',
+        subtitle: 'Log seed, feed, chemical & expiry',
+        kind: 'quick_sku',
+        accent: 'slate',
+        prefill: {
+          category: 'Agrovet & Farm',
+          unit: 'bag',
+          item_mode: 'Fertilizers & Crop Inputs',
+        },
+      },
+      {
+        id: 'agro_restock',
+        label: 'Log Mill / Distributor Stock',
+        subtitle: 'Record Unga Farm Care, Yara & Vet intake',
+        kind: 'quick_expense',
+        accent: 'amber',
+        prefill: {
+          category: 'Agrovet & Farm',
+          expense_mode: 'resale_stock',
+        },
+      },
+      {
+        id: 'agro_barcode',
+        label: 'Scan Sacks & Packs',
+        subtitle: 'Scan EAN-13 bag or bottle barcode',
+        kind: 'scan_barcode',
+        accent: 'slate',
+      },
+    ],
+    theme: {
+      primaryHex: '#15803D',
+      primaryHoverHex: '#166534',
+      gradientCss: 'linear-gradient(135deg, #15803D 0%, #22C55E 100%)',
+      activeShadowCss: '0 4px 14px rgba(21, 128, 61, 0.34)',
+      tintBgCss: 'rgba(240, 253, 244, 0.94)',
+      tintBorderCss: '#BBF7D0',
+      tintTextHex: '#14532D',
+      heroDarkHex: '#052E16',
+      heroOverlayGradient:
+        'linear-gradient(90deg, rgba(5,46,22,0.94) 0%, rgba(21,128,61,0.82) 55%, rgba(16,185,129,0.28) 100%)',
+      heroTaglineColorHex: '#86EFAC',
+    },
+    fields: {
+      codeLabel: 'Agro Input / PCPB Code',
+      codePlaceholder: 'AGR-DAP-50KG',
+      showBarcode: true,
+      barcodeToggleLabel: 'Scan Agro Pack Barcode',
+      nameLabel: 'Seed, Fertilizer, Feed or Vet Line',
+      namePlaceholder: 'e.g. Yara DAP Planting Fertilizer 50kg Bag',
+      specsLabel: 'NPK / Dosage & Expiry Notes',
+      specsPlaceholder: 'e.g. 18:46:0 · Maize planting · 1 bag/acre · Exp Nov 2027',
+      specSuggestions: ['50kg Factory Sealed', 'KEPHIS Certified Seed', '7-Day Milk Withdrawal'],
+      costLabel: 'Distributor Cost (KES)',
+      priceLabel: 'Farmer Retail Price (KES)',
+      stockLabel: 'Bags / Bottles / Packs in Store',
+      alertLabel: 'Seasonal Reorder Level',
+      publishLabel: 'Publish to Farmer Directory',
+      addButtonLabel: 'Add Agrovet Input',
+      emptyStateCopy:
+        'No agrovet products listed yet. Add certified maize seeds, DAP/CAN fertilizers, dairy meal, dewormers, or sprayers.',
+      inventoryHeading: 'Agrovet & Farm Stock Ledger',
+      inventorySubheading:
+        'Monitor bag counts, vet drug batch expiries, withdrawal warnings, and agricultural VAT-exempt/zero-rated tax rules.',
+      posHeading: 'Agrovet Counter & Field POS',
+      posSubheading:
+        'Sell full 50kg sacks or measured litres/doses with Cash, M-Pesa Till, or cooperative credit.',
+      restockHeading: 'Seed House, Fertilizer & Vet Wholesale Receiving',
+      restockSubheading:
+        'Log incoming deliveries from Kenya Seed, Yara, Unga Farm Care, or Ultravetis.',
+      purchaseSupplierLabel: 'Agro Distributor / Manufacturer',
+      purchaseItemLabel: 'Inbound Agrovet Input',
+      purchaseDefaultAddToSkus: true,
+      defaultUnit: 'bag',
+      unitOptions: ['bag', '2kg pack', '50kg bag', '25kg bag', 'L', 'ml', 'sachet', 'dose', 'kg', 'unit(s)'],
+    },
+  },
+  {
+    id: 'Pharmacy & Chemists',
+    shortLabel: 'Pharmacy & Chemists',
+    gridLabel: 'Pharmacy / Chemist',
+    businessSubtitle: 'OTC Medicines, Rx Dispensary & Care',
+    appTitle: 'Maze® Pharmacy & Chemist',
+    heroEyebrow: 'PPB-Ready Dispensary, Batch Expiry & Care POS',
+    heroHeadline: 'Track active molecules, OTC vs Prescription schedules, batch expiries, and VAT-exempt medicine compliance.',
+    moreTagline: 'Dispensary, Batch & OTC Control',
+    moreHeadline: 'Manage strips, packs, cold-chain storage alerts, KRA Group A tax-exempt medicines, and fast counter POS.',
+    heroImage: '/assets/aistudio/pharmacy_chemist_shop.jpg',
+    heroAlt: 'Clean modern Kenyan community pharmacy and chemist dispensary counter with organized medicine shelves',
+    galleryImages: ['/assets/aistudio/pharmacy_chemist_shop.jpg'],
+    purchaseMode: 'resale',
+    allowPhotoUpload: true,
+    itemModes: [
+      'OTC — Over the Counter',
+      'Rx — Prescription Only',
+      'Supplements & Wellness',
+      'Medical Device / First Aid',
+      'Mother, Baby & Skincare',
+    ],
+    customFields: [
+      {
+        key: 'active_molecule',
+        label: 'Generic / Active Molecule',
+        type: 'text',
+        placeholder: 'e.g. Paracetamol 500mg · Amoxicillin 500mg',
+      },
+      {
+        key: 'strength_form',
+        label: 'Strength & Dosage Form',
+        type: 'text',
+        placeholder: 'e.g. 500mg Tablets · 100ml Suspension Syrup',
+      },
+      {
+        key: 'dispense_schedule',
+        label: 'Dispense Classification',
+        type: 'select',
+        options: [
+          'OTC — Over the Counter',
+          'Rx — Prescription Only (PPB Verified)',
+          'Supplements & Wellness',
+          'Medical Device / First Aid',
+        ],
+      },
+      {
+        key: 'batch_expiry',
+        label: 'Batch Number & Expiry Date',
+        type: 'text',
+        placeholder: 'e.g. B2608 · Exp Sep 2027',
+      },
+      {
+        key: 'storage_condition',
+        label: 'Storage / Cold-Chain Rule',
+        type: 'select',
+        options: [
+          'Cool & Dry (< 25°C)',
+          'Refrigerated Cold Chain (2°C – 8°C)',
+          'Protect From Direct Light',
+        ],
+      },
+    ],
+    quickActions: [
+      {
+        id: 'phm_pos',
+        label: 'Dispensary POS',
+        subtitle: 'Dispense strips, packs & eTIMS receipts',
+        kind: 'pos_checkout',
+        accent: 'primary',
+      },
+      {
+        id: 'phm_add_med',
+        label: 'Add Medicine / Item',
+        subtitle: 'Log molecule, batch & expiry date',
+        kind: 'quick_sku',
+        accent: 'slate',
+        prefill: {
+          category: 'Pharmacy & Chemists',
+          unit: 'strip',
+          item_mode: 'OTC — Over the Counter',
+        },
+      },
+      {
+        id: 'phm_restock',
+        label: 'Receive Pharma Wholesaler',
+        subtitle: 'Log Phillips, Surgipharm or Dawa batch',
+        kind: 'quick_expense',
+        accent: 'amber',
+        prefill: {
+          category: 'Pharmacy & Chemists',
+          expense_mode: 'resale_stock',
+        },
+      },
+      {
+        id: 'phm_barcode',
+        label: 'Scan Medicine Box',
+        subtitle: 'Scan pack barcode & verify batch',
+        kind: 'scan_barcode',
+        accent: 'slate',
+      },
+    ],
+    theme: {
+      primaryHex: '#0D9488',
+      primaryHoverHex: '#0F766E',
+      gradientCss: 'linear-gradient(135deg, #0D9488 0%, #14B8A6 100%)',
+      activeShadowCss: '0 4px 14px rgba(13, 148, 136, 0.34)',
+      tintBgCss: 'rgba(240, 253, 250, 0.94)',
+      tintBorderCss: '#99F6E4',
+      tintTextHex: '#115E59',
+      heroDarkHex: '#042F2E',
+      heroOverlayGradient:
+        'linear-gradient(90deg, rgba(4,47,46,0.95) 0%, rgba(13,148,136,0.82) 55%, rgba(20,184,166,0.28) 100%)',
+      heroTaglineColorHex: '#5EEAD4',
+    },
+    fields: {
+      codeLabel: 'Chemist SKU / PPB Code',
+      codePlaceholder: 'PHM-PCM-500',
+      showBarcode: true,
+      barcodeToggleLabel: 'Scan Pack EAN / Batch Barcode',
+      nameLabel: 'Medicine, Supplement or Medical Supply',
+      namePlaceholder: 'e.g. Paracetamol 500mg Caplets (10s Strip)',
+      specsLabel: 'Strength, Batch & Schedule Summary',
+      specsPlaceholder: 'e.g. OTC · 500mg 10s Strip · Cool & Dry · Exp Nov 2027',
+      specSuggestions: ['OTC — 10s Blister Strip', 'Rx — Prescription Required', 'Cold Chain 2–8°C'],
+      costLabel: 'Pharma Wholesale Cost (KES)',
+      priceLabel: 'Dispensing Price (KES)',
+      stockLabel: 'Packs / Strips / Bottles in Stock',
+      alertLabel: 'Minimum Stock / Expiry Alert',
+      publishLabel: 'Publish to Chemist Directory',
+      addButtonLabel: 'Add Pharmacy Item',
+      emptyStateCopy:
+        'No dispensary items listed yet. Add OTC pain relief, supplements, bandages, BP monitors, or prescription lines with batch expiry.',
+      inventoryHeading: 'Dispensary, Batch Expiry & OTC Stock Control',
+      inventorySubheading:
+        'Keep full packs and blister strips organized with storage conditions, Rx/OTC tags, and KRA eTIMS Tax Band A defaults.',
+      posHeading: 'Chemist & Pharmacy Counter POS',
+      posSubheading:
+        'Fast strip/box checkout via M-Pesa, Cash, or Card with VAT-Exempt pharmaceutical tax breakdown.',
+      restockHeading: 'Pharmaceutical Wholesaler Receiving & Input Log',
+      restockSubheading:
+        'Record inbound batches from licensed pharma distributors with batch lots and expiry dates.',
+      purchaseSupplierLabel: 'Licensed Pharma Distributor',
+      purchaseItemLabel: 'Medicine / Device Batch',
+      purchaseDefaultAddToSkus: true,
+      defaultUnit: 'strip',
+      unitOptions: ['strip', 'box', 'bottle', 'sachet', 'tube', 'vial', 'pack', 'unit(s)'],
+    },
+  },
 ] as const;
 
 const VERTICAL_MAP: ReadonlyMap<string, BusinessVerticalConfig> = new Map(
@@ -1895,6 +2184,27 @@ export function normalizeBusinessVerticalId(raw?: unknown): BusinessVerticalId {
     if (v.id.toLowerCase() === lower || v.shortLabel.toLowerCase() === lower || v.gridLabel.toLowerCase() === lower) {
       return v.id;
     }
+  }
+  if (
+    lower.includes('agrovet') ||
+    lower.includes('agro-vet') ||
+    lower.includes('fertilizer') ||
+    lower.includes('pesticide') ||
+    lower.includes('livestock') ||
+    lower.includes('veterinary') ||
+    (lower.includes('farm') && (lower.includes('input') || lower.includes('vet') || lower.includes('feed') || lower.includes('seed')))
+  ) {
+    return 'Agrovet & Farm';
+  }
+  if (
+    lower.includes('pharmacy') ||
+    lower.includes('chemist') ||
+    lower.includes('medicine') ||
+    lower.includes('dispensary') ||
+    lower.includes('medical supply') ||
+    lower.includes('prescription')
+  ) {
+    return 'Pharmacy & Chemists';
   }
   if (lower.includes('hardware') || lower.includes('construct')) return 'Building & Construction';
   if (lower.includes('cloth') || lower.includes('shoe') || lower.includes('apparel')) return 'Clothes & Shoes';

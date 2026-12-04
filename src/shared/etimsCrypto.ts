@@ -8,10 +8,12 @@ import {
 import type {
   BankSettlementStatus,
   BankTransferRail,
+  CategoryTaxRule,
   EtimsReceiptMetadata,
   EtimsVendorConfig,
   SaleCaptureMode,
   SalePaymentMethod,
+  ScheduledTaxRule,
   VendorSale,
 } from './types.ts';
 
@@ -149,6 +151,57 @@ export function findDuplicatePaymentReference(
   });
 }
 
+export function sanitizeCategoryTaxRules(
+  raw: unknown
+): Record<string, CategoryTaxRule> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, CategoryTaxRule> = {};
+  for (const [key, val] of Object.entries(raw as Record<string, unknown>).slice(0, 80)) {
+    if (!val || typeof val !== 'object') continue;
+    const rec = val as Record<string, unknown>;
+    const cat = String(rec.category || key || '').trim().slice(0, 60);
+    if (!cat) continue;
+    const itemCls = String(rec.item_cls_cd || '').trim().slice(0, 12) || undefined;
+    const note = String(rec.note || '').trim().slice(0, 140) || undefined;
+    const updated = String(rec.updated || '').trim().slice(0, 32) || undefined;
+    out[cat] = {
+      category: cat,
+      tax_ty_cd: normalizeKraTaxType(rec.tax_ty_cd, 'B'),
+      ...(itemCls ? { item_cls_cd: itemCls } : {}),
+      ...(note ? { note } : {}),
+      ...(updated ? { updated } : {}),
+    };
+  }
+  return out;
+}
+
+export function sanitizeScheduledTaxRules(raw: unknown): ScheduledTaxRule[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ScheduledTaxRule[] = [];
+  const seen = new Set<string>();
+  for (const entry of raw.slice(0, 40)) {
+    if (!entry || typeof entry !== 'object') continue;
+    const rec = entry as Record<string, unknown>;
+    const effective = String(rec.effective_from || '').trim().slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(effective)) continue;
+    const name = String(rec.name || '').trim().slice(0, 80);
+    if (!name) continue;
+    const id = String(rec.id || '').trim().slice(0, 48) || `sch_${out.length + 1}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const category = String(rec.category || '').trim().slice(0, 60) || undefined;
+    out.push({
+      id,
+      name,
+      ...(category ? { category } : {}),
+      tax_ty_cd: normalizeKraTaxType(rec.tax_ty_cd, 'B'),
+      effective_from: effective,
+      active: rec.active !== false,
+    });
+  }
+  return out;
+}
+
 export function sanitizePublicEtimsConfig(
   stored: Partial<EtimsVendorConfig> | null | undefined,
   hasEncryptedCmc: boolean,
@@ -161,6 +214,8 @@ export function sanitizePublicEtimsConfig(
       ? stored.tax_regime
       : 'vat_registered';
   const env = stored?.env === 'production' ? 'production' : 'sandbox';
+  const categoryTaxRules = sanitizeCategoryTaxRules(stored?.category_tax_rules);
+  const scheduledTaxRules = sanitizeScheduledTaxRules(stored?.scheduled_tax_rules);
   return {
     mode,
     tax_regime: taxRegime,
@@ -180,6 +235,8 @@ export function sanitizePublicEtimsConfig(
     auto_fiscalize_pos: stored?.auto_fiscalize_pos !== false,
     last_invc_no: Math.max(0, Math.round(Number(stored?.last_invc_no || 0) || 0)),
     last_synced_at: stored?.last_synced_at || null,
+    category_tax_rules: categoryTaxRules,
+    scheduled_tax_rules: scheduledTaxRules,
   };
 }
 

@@ -5,9 +5,12 @@ import type {
   AdTierSpec,
   HouseholdData,
   MarketPriceEntry,
+  PlatformPricingConfig,
   Policies,
   Product,
   SponsoredAd,
+  SubscriptionTierId,
+  SubscriptionTierSpec,
   SyncChange,
   SyncConflict,
 } from './types.ts';
@@ -637,10 +640,196 @@ export const AD_TIERS: Record<AdTierId, AdTierSpec> = {
   },
 };
 
+export const DEFAULT_EVENT_BOOST_KES = 250;
+export const DEFAULT_EVENT_BOOST_DAYS = 14;
+
+export const SUBSCRIPTION_TIERS: Record<SubscriptionTierId, SubscriptionTierSpec> = {
+  starter: {
+    id: 'starter',
+    label: 'Duka Starter',
+    tagline: 'Single counter shop, kiosk, salon, or clinic',
+    monthly_kes: 450,
+    annual_kes: 4500,
+    max_tills: 1,
+    max_branches: 1,
+    max_skus: 250,
+    sync_interval_min: 30,
+    trial_days: 30,
+    features: [
+      '1 Counter Till + 4-digit Cashier PIN lock',
+      'Up to 250 SKUs & barcode scanner POS',
+      'KRA eTIMS Tax Rules & 5-day offline grace',
+    ],
+  },
+  growth: {
+    id: 'growth',
+    label: 'Shop Growth',
+    tagline: 'Multi-cashier minimarts, agrovets & pharmacies',
+    monthly_kes: 1400,
+    annual_kes: 14000,
+    max_tills: 4,
+    max_branches: 2,
+    max_skus: 2500,
+    sync_interval_min: 10,
+    trial_days: 30,
+    features: [
+      'Up to 4 Counter Tills · Staff Z-Reports',
+      'Up to 2,500 SKUs across 2 branches',
+      'BYO M-Pesa Daraja STK/C2B + Card PDQ + Batch Sync',
+    ],
+  },
+  enterprise: {
+    id: 'enterprise',
+    label: 'Supermarket Enterprise',
+    tagline: 'Multi-branch supermarkets, wholesalers & SACCO fleets',
+    monthly_kes: 3800,
+    annual_kes: 38000,
+    max_tills: 25,
+    max_branches: 15,
+    max_skus: 50000,
+    sync_interval_min: 1,
+    trial_days: 30,
+    features: [
+      'Up to 25 Tills across 15 branches',
+      '50,000+ SKUs · 3-Layer Category/Finance Act Tax Engine',
+      'Priority eTIMS OSCU/VSCU + ERP REST/Odoo Sync',
+    ],
+  },
+};
+
+export function defaultPricingConfig(): PlatformPricingConfig {
+  return {
+    ad_tiers: {
+      starter: { ...AD_TIERS.starter },
+      growth: { ...AD_TIERS.growth },
+      featured: { ...AD_TIERS.featured },
+    },
+    event_boost_kes: DEFAULT_EVENT_BOOST_KES,
+    event_boost_days: DEFAULT_EVENT_BOOST_DAYS,
+    subscription_tiers: {
+      starter: { ...SUBSCRIPTION_TIERS.starter, features: [...SUBSCRIPTION_TIERS.starter.features] },
+      growth: { ...SUBSCRIPTION_TIERS.growth, features: [...SUBSCRIPTION_TIERS.growth.features] },
+      enterprise: {
+        ...SUBSCRIPTION_TIERS.enterprise,
+        features: [...SUBSCRIPTION_TIERS.enterprise.features],
+      },
+    },
+  };
+}
+
+export function normalizePlatformPricing(
+  raw: unknown,
+  nowIso = '',
+  updatedBy?: string
+): PlatformPricingConfig {
+  const base = defaultPricingConfig();
+  if (!raw || typeof raw !== 'object') {
+    return { ...base, ...(nowIso ? { updated: nowIso } : {}), ...(updatedBy ? { updated_by: updatedBy } : {}) };
+  }
+  const src = raw as Record<string, unknown>;
+  const rawAds = src.ad_tiers && typeof src.ad_tiers === 'object' ? (src.ad_tiers as Record<string, unknown>) : {};
+  for (const id of ['starter', 'growth', 'featured'] as AdTierId[]) {
+    const def = base.ad_tiers[id];
+    const row = rawAds[id] && typeof rawAds[id] === 'object' ? (rawAds[id] as Record<string, unknown>) : {};
+    const amt = Number(row.amount_kes ?? def.amount_kes);
+    const days = Number(row.duration_days ?? def.duration_days);
+    const rank = Number(row.priority_rank ?? def.priority_rank);
+    base.ad_tiers[id] = {
+      id,
+      label: String(row.label || def.label).trim().slice(0, 60) || def.label,
+      badge: String(row.badge || def.badge).trim().slice(0, 30) || def.badge,
+      amount_kes: Number.isFinite(amt) && amt >= 1 ? Math.round(amt) : def.amount_kes,
+      duration_days: Number.isFinite(days) && days >= 1 ? Math.min(365, Math.round(days)) : def.duration_days,
+      priority_rank: Number.isFinite(rank) && rank >= 1 ? Math.min(10, Math.round(rank)) : def.priority_rank,
+      description: String(row.description || def.description).trim().slice(0, 160) || def.description,
+    };
+  }
+
+  const boostKes = Number(src.event_boost_kes ?? base.event_boost_kes);
+  const boostDays = Number(src.event_boost_days ?? base.event_boost_days);
+  base.event_boost_kes =
+    Number.isFinite(boostKes) && boostKes >= 1 ? Math.round(boostKes) : DEFAULT_EVENT_BOOST_KES;
+  base.event_boost_days =
+    Number.isFinite(boostDays) && boostDays >= 1 ? Math.min(365, Math.round(boostDays)) : DEFAULT_EVENT_BOOST_DAYS;
+
+  const rawSubs =
+    src.subscription_tiers && typeof src.subscription_tiers === 'object'
+      ? (src.subscription_tiers as Record<string, unknown>)
+      : {};
+  for (const id of ['starter', 'growth', 'enterprise'] as SubscriptionTierId[]) {
+    const def = base.subscription_tiers[id];
+    const row = rawSubs[id] && typeof rawSubs[id] === 'object' ? (rawSubs[id] as Record<string, unknown>) : {};
+    const monthly = Number(row.monthly_kes ?? def.monthly_kes);
+    const annual = Number(row.annual_kes ?? def.annual_kes);
+    const maxTills = Number(row.max_tills ?? def.max_tills);
+    const maxBranches = Number(row.max_branches ?? def.max_branches);
+    const maxSkus = Number(row.max_skus ?? def.max_skus);
+    const syncMin = Number(row.sync_interval_min ?? def.sync_interval_min);
+    const trialDays = Number(row.trial_days ?? def.trial_days);
+    const feats = Array.isArray(row.features)
+      ? row.features.map((f) => String(f || '').trim().slice(0, 120)).filter(Boolean).slice(0, 6)
+      : def.features;
+    base.subscription_tiers[id] = {
+      id,
+      label: String(row.label || def.label).trim().slice(0, 60) || def.label,
+      tagline: String(row.tagline || def.tagline).trim().slice(0, 140) || def.tagline,
+      monthly_kes: Number.isFinite(monthly) && monthly >= 0 ? Math.round(monthly) : def.monthly_kes,
+      annual_kes: Number.isFinite(annual) && annual >= 0 ? Math.round(annual) : def.annual_kes,
+      max_tills: Number.isFinite(maxTills) && maxTills >= 1 ? Math.min(500, Math.round(maxTills)) : def.max_tills,
+      max_branches:
+        Number.isFinite(maxBranches) && maxBranches >= 1
+          ? Math.min(500, Math.round(maxBranches))
+          : def.max_branches,
+      max_skus: Number.isFinite(maxSkus) && maxSkus >= 10 ? Math.min(500000, Math.round(maxSkus)) : def.max_skus,
+      sync_interval_min:
+        Number.isFinite(syncMin) && syncMin >= 1 ? Math.min(1440, Math.round(syncMin)) : def.sync_interval_min,
+      trial_days:
+        Number.isFinite(trialDays) && trialDays >= 0 ? Math.min(365, Math.round(trialDays)) : def.trial_days,
+      features: feats.length > 0 ? feats : def.features,
+    };
+  }
+
+  if (nowIso) base.updated = nowIso;
+  else if (typeof src.updated === 'string' && src.updated) base.updated = src.updated;
+  if (updatedBy) base.updated_by = updatedBy;
+  else if (typeof src.updated_by === 'string' && src.updated_by) base.updated_by = src.updated_by;
+  return base;
+}
+
+export function resolveAdTierSpec(
+  rawTier?: unknown,
+  pricing?: PlatformPricingConfig | null
+): AdTierSpec {
+  const id: AdTierId = rawTier === 'growth' ? 'growth' : rawTier === 'featured' ? 'featured' : 'starter';
+  return pricing?.ad_tiers?.[id] || AD_TIERS[id];
+}
+
+export function resolveSubscriptionTierSpec(
+  rawTier?: unknown,
+  pricing?: PlatformPricingConfig | null
+): SubscriptionTierSpec {
+  const id: SubscriptionTierId =
+    rawTier === 'growth' ? 'growth' : rawTier === 'enterprise' ? 'enterprise' : 'starter';
+  return pricing?.subscription_tiers?.[id] || SUBSCRIPTION_TIERS[id];
+}
+
+export function resolveEventBoostPricing(
+  pricing?: PlatformPricingConfig | null
+): { amount_kes: number; duration_days: number } {
+  return {
+    amount_kes:
+      Number.isFinite(Number(pricing?.event_boost_kes)) && Number(pricing?.event_boost_kes) >= 1
+        ? Math.round(Number(pricing?.event_boost_kes))
+        : DEFAULT_EVENT_BOOST_KES,
+    duration_days:
+      Number.isFinite(Number(pricing?.event_boost_days)) && Number(pricing?.event_boost_days) >= 1
+        ? Math.round(Number(pricing?.event_boost_days))
+        : DEFAULT_EVENT_BOOST_DAYS,
+  };
+}
+
 export function getAdTierSpec(rawTier?: unknown): AdTierSpec {
-  if (rawTier === 'growth') return AD_TIERS.growth;
-  if (rawTier === 'featured') return AD_TIERS.featured;
-  return AD_TIERS.starter;
+  return resolveAdTierSpec(rawTier, null);
 }
 
 export function normalizeAd(
@@ -709,7 +898,7 @@ export function normalizeAd(
   };
 }
 
-export const POLICIES_SCHEMA_REVISION = 3;
+export const POLICIES_SCHEMA_REVISION = 4;
 
 export const DEFAULT_SETUP_GUIDE =
   '1. Lightweight Android App (.apk under 15 MB)\n' +
@@ -722,12 +911,12 @@ export const DEFAULT_SETUP_GUIDE =
   '3. Web & Installable PWA (iPhone / iPad / Chrome / Edge)\n' +
   '- Open Maze® Household (/) or Maze® Business (/business) on the web and tap "Install App".\n' +
   '- Local changes cache immediately and sync automatically across your connected devices.\n\n' +
-  '4. Consumer Smart Shopping, Trip Planner & Calendar\n' +
-  '- Compare live vendor stock and community prices across 500,000+ canonical East African products before leaving home.\n' +
+  '4. Consumer Smart Shopping, Basket Optimizer & Calendar\n' +
+  '- Compare live vendor stock and community prices across 500,000+ canonical East African products and optimize single-store or 2-store split Shopping Trip baskets before leaving home.\n' +
   '- Plan trips across 100+ towns per county across all 47 Kenyan counties with Travelling & Transport route fare estimates, track Bought / Depleted / Planned dates on the Calendar, and export A4 PDF expenditure statements.\n\n' +
-  '5. Maze® Business (18 Industry Workspaces), POS & KRA eTIMS\n' +
-  '- Choose your business category (Shopping, Groceries, Food, Travelling & Transport, Events & Planners, Real Estate, ISPs, Energy, Building & Construction, Electronics, Clothes & Shoes, Fashion, Services, Furniture, Home Accessories, Kitchen, School, or Utilities & Tools) to open tailored inventory, SACCO dispatch, ISP packages, solar/fuel meters, or ticketing forms.\n' +
-  '- Store owners configure County, searchable Town/Area, and Exact Location, compress product photos to HD WebP thumbnails, lock counter tills with 4-digit Cashier PINs, process Cash/M-Pesa/Card/Wallet QR/Bank Transfers with optional KRA eTIMS OSCU/VSCU fiscalization, and publish M-Pesa Express sponsored ads.';
+  '5. Maze® Business (21 Industry Workspaces), POS & KRA eTIMS\n' +
+  '- Choose your business category (Shopping, Groceries, Food, Agrovet & Farm, Pharmacy & Chemists, Wholesalers & Distributors, Travelling & Transport, Events & Planners, Real Estate, ISPs, Energy, Building & Construction, Electronics, Clothes & Shoes, Fashion, Services, Furniture, Home Accessories, Kitchen, School, or Utilities & Tools) to open tailored inventory, agrovet/pharmacy batch tracking, SACCO dispatch, ISP packages, solar/fuel meters, or ticketing forms.\n' +
+  '- Store owners configure County, searchable Town/Area, and Exact Location, inherit category/Finance Act tax rules via KRA eTIMS OSCU/VSCU, lock counter tills with 4-digit Cashier PINs, process Cash/M-Pesa/Card/Wallet QR/Bank Transfers, export password-encrypted .mazebackup archives, and publish M-Pesa Express sponsored ads.';
 
 export const DEFAULT_PRIVACY_POLICY =
   'Maze® (Nyumba Yangu & Maze® Business), operated by Maze Technologies (Sole Proprietorship, P.O. Box 00100, Nairobi, Kenya), respects your privacy and complies with the Kenya Data Protection Act, 2019, as well as Google Play and Microsoft Store data safety standards.\n\n' +
@@ -747,20 +936,20 @@ export const DEFAULT_PRIVACY_POLICY =
   '- Merchant cost prices, profit margins, restock invoices, SACCO fuel/commission/maintenance costs, 4-digit cashier PIN hashes, and POS sales ledgers remain private to the business workspace.\n' +
   '- Community Market Prices & Local Events: Never post phone numbers, personal names, or photos of private individuals without consent. Every listing and community price includes an in-app Report button for prompt admin review.\n\n' +
   '5. Your Rights, Data Export & Permanent Deletion\n' +
-  '- You may export A4 PDF statements or permanently delete your account, public listings, messages, encrypted files, and synced cloud records anytime via Account Settings -> Delete Account & Cloud Data.';
+  '- You may export A4 PDF statements, password-encrypted local backups, or permanently delete your account, public listings, messages, encrypted files, and synced cloud records anytime via Account Settings -> Delete Account & Cloud Data.';
 
 export const DEFAULT_TERMS_OF_SERVICE =
   'Maze® Household & Maze® Business — Terms of Service & End-User License Agreement (EULA)\n' +
   'Effective: 2026  |  Maze Technologies (Sole Proprietorship), P.O. Box 00100, Nairobi, Kenya\n\n' +
   '1. EULA License Grant, Dual Applications & Successor Assignment\n' +
-  '- Software License: Maze Technologies grants you a personal or commercial, non-exclusive, revocable, non-transferable license to use Maze® Household (Web, Android APK, Windows Desktop) for personal planning/expense records and Maze® Business for store, hospitality, SACCO transport, real estate, service, or event operations.\n' +
-  '- Restrictions: You agree not to reverse-engineer authentication or encryption controls, scrape or bulk-harvest catalog/vendor feeds without authorization, automate spam registrations, or circumvent cashier PIN and POS permissions.\n' +
+  '- Software License: Maze Technologies grants you a personal or commercial, non-exclusive, revocable, non-transferable license to use Maze® Household (Web, Android APK, Windows Desktop) for personal planning/expense records and Maze® Business for store, agrovet, pharmacy/chemist, hospitality, SACCO transport, real estate, service, or event operations.\n' +
+  '- Restrictions: You agree not to reverse-engineer authentication, offline license signatures, or encryption controls, scrape or bulk-harvest catalog/vendor feeds without authorization, automate spam registrations, or circumvent cashier PIN and POS permissions.\n' +
   '- Successor Assignment: All platform rights, trademarks, and active user agreements with Maze Technologies transfer automatically to any incorporated or successor legal entity operating Maze®.\n\n' +
   '2. Neutral Price & Availability Platform Disclaimer (No Transaction Custody)\n' +
-  '- Maze® does not buy, sell, store, ship, or hold escrow funds between consumers and vendors for listed shop goods, transport fares, rentals, or event tickets. Purchases occur directly at the vendor premises or via the vendor/organizer.\n' +
-  '- Canonical catalog suggestions, Kenyan route fare estimates, stock badges, and community prices are informational planning tools; always confirm final availability and fare directly with the merchant or SACCO operator.\n\n' +
-  '3. Vendor, Wholesale, Transport, Real Estate, ISP, Energy & Event Listings Conduct\n' +
-  '- Merchants publishing across any of the 19 business categories must list genuine goods, wholesale bulk stock, connectivity plans, petroleum/LPG/solar energy products, services, properties, or events with truthful KES prices, specifications, and accurate Kenyan County/Town locations.\n' +
+  '- Maze® does not buy, sell, store, ship, dispense prescription medicines, or hold escrow funds between consumers and vendors for listed shop goods, veterinary inputs, pharmacy items, transport fares, rentals, or event tickets. Purchases occur directly at the licensed vendor premises or via the vendor/organizer.\n' +
+  '- Canonical catalog suggestions, Kenyan route fare estimates, stock badges, and community prices are informational planning tools; always confirm final availability, regulatory compliance, and fare directly with the licensed merchant or SACCO operator.\n\n' +
+  '3. Vendor, Wholesale, Agrovet, Pharmacy, Transport, Real Estate, ISP, Energy & Event Listings Conduct\n' +
+  '- Merchants publishing across any of the 21 business categories must list genuine goods, licensed agrovet/veterinary products, PPB-compliant pharmacy products, wholesale bulk stock, connectivity plans, petroleum/LPG/solar energy products, services, properties, or events with truthful KES prices, specifications, and accurate Kenyan County/Town locations.\n' +
   '- You warrant that product photos and descriptions uploaded for public listings are owned or licensed by you and do not infringe intellectual property, depict private individuals without consent, or contain illegal, counterfeit, or misleading items.\n' +
   '- Administrators may remove violating listings/events/market entries or suspend accounts without prior notice to protect marketplace integrity.\n\n' +
   '4. Paid Promotions via M-Pesa Express, E2EE Recovery & Account Security\n' +
@@ -786,6 +975,7 @@ export function defaultPolicies(): Policies {
     android_download_url: DEFAULT_DOWNLOAD_URL,
     updated: '',
     policy_revision: POLICIES_SCHEMA_REVISION,
+    pricing: defaultPricingConfig(),
   };
 }
 
@@ -802,7 +992,7 @@ export function mergeStoredPolicies(stored?: Partial<Policies> | null): Policies
       }
     }
   } else {
-    // Preserve admin release version & download link while upgrading older policy/EULA text to v2 defaults
+    // Preserve admin release version, download link, and any custom pricing while upgrading older policy/EULA text
     if (typeof stored.latest_android_version === 'string' && stored.latest_android_version.trim()) {
       base.latest_android_version = stored.latest_android_version.trim();
     }
@@ -813,6 +1003,7 @@ export function mergeStoredPolicies(stored?: Partial<Policies> | null): Policies
       base.updated = stored.updated;
     }
   }
+  base.pricing = normalizePlatformPricing(stored.pricing || base.pricing);
   base.policy_revision = POLICIES_SCHEMA_REVISION;
   base.android_download_url = resolveLiveDownloadUrl(base.android_download_url);
   return base;
@@ -861,5 +1052,6 @@ export function normalizePolicies(payload: Record<string, unknown>, nowIso: stri
     android_download_url: url,
     updated: nowIso,
     policy_revision: POLICIES_SCHEMA_REVISION,
+    pricing: normalizePlatformPricing(payload.pricing, nowIso),
   };
 }

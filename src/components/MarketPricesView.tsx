@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Bus,
+  Calculator,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -24,6 +25,7 @@ import {
   Share2,
   ShieldAlert,
   ShieldCheck,
+  ShoppingCart,
   Sparkles,
   Store,
   Tag,
@@ -39,6 +41,7 @@ import {
   getStockAvailabilityBadge,
   isAdLive,
   mergeVerifiedCatalogItem,
+  optimizeConsumerBasket,
   sortLiveAds,
   todayIsoDate,
 } from '../shared/summaryCore.ts';
@@ -58,6 +61,9 @@ import {
 } from '../shared/kenyaLocations.ts';
 import { estimateKenyaCorridorFare, searchKenyaRoutes } from '../shared/kenyaTransportRoutes.ts';
 import type {
+  BasketOptimizeResponse,
+  BasketStoreOption,
+  BasketTripDemandItem,
   CatalogSearchResponse,
   LocalEvent,
   MarketPriceEntry,
@@ -298,6 +304,12 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
     return openTrips[0]?.id || '';
   }, [selectedTripId, openTrips]);
 
+  const [basketOptimizerOpen, setBasketOptimizerOpen] = useState(false);
+  const [basketOptimizing, setBasketOptimizing] = useState(false);
+  const [basketCustomItemsText, setBasketCustomItemsText] = useState('');
+  const [basketResult, setBasketResult] = useState<BasketOptimizeResponse | null>(null);
+  const [basketError, setBasketError] = useState('');
+
   const effectiveCatalogCounty =
     countyFilter !== 'All'
       ? countyFilter
@@ -391,6 +403,98 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
     window.setTimeout(() => {
       setJustAddedKey((cur) => (cur === key ? null : cur));
     }, 1800);
+  };
+
+  const buildDemandItemsForOptimizer = (customOverrideText?: string): BasketTripDemandItem[] => {
+    const rawCustom = (customOverrideText !== undefined ? customOverrideText : basketCustomItemsText)
+      .split(/\r?\n|,/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (rawCustom.length > 0) {
+      return rawCustom.map((line, idx) => {
+        const matchQty = line.match(/^(.*?)\s*[x*]\s*(\d+(?:\.\d+)?)$/i);
+        const product = matchQty ? matchQty[1].trim() : line;
+        const qty = matchQty ? Math.max(1, Number(matchQty[2] || 1)) : 1;
+        return {
+          id: `custom_${idx}`,
+          product,
+          qty,
+        };
+      });
+    }
+    const tripSpecific = defaultTripId
+      ? plannerItems.filter((i) => !i.picked && i.trip_id === defaultTripId)
+      : [];
+    const sourceItems =
+      tripSpecific.length > 0 ? tripSpecific : plannerItems.filter((i) => !i.picked);
+    return sourceItems.map((it) => ({
+      id: it.id,
+      product: it.product,
+      brand: it.brand,
+      qty: Math.max(1, Number(it.qty || 1)),
+      unit: it.unit,
+      est_price: Number(it.est_price || 0) || undefined,
+    }));
+  };
+
+  const handleRunBasketOptimizer = async (customOverrideText?: string) => {
+    const demand = buildDemandItemsForOptimizer(customOverrideText);
+    setBasketError('');
+    if (demand.length === 0) {
+      setBasketResult({ ok: true, total_requested: 0, options: [] });
+      setBasketError(
+        'Your active shopping list has no pending items yet. Enter items below (one per line) to compare single-store vs 2-store splits.'
+      );
+      return;
+    }
+    setBasketOptimizing(true);
+    try {
+      const maxDist = gpsRadiusKm > 0 ? gpsRadiusKm : 100;
+      const res = await api
+        .optimizeConsumerBasket(token, {
+          trip_items: demand,
+          consumer_location: consumerLocation,
+          max_distance_km: maxDist,
+          limit: 6,
+        })
+        .catch(() =>
+          optimizeConsumerBasket({
+            tripItems: demand,
+            vendorListings,
+            consumerLocation,
+            maxDistanceKm: maxDist,
+            limit: 6,
+          })
+        );
+      setBasketResult(res);
+    } catch (err) {
+      setBasketError(err instanceof Error ? err.message : 'Unable to optimize basket right now');
+    } finally {
+      setBasketOptimizing(false);
+    }
+  };
+
+  const handleApplyBasketOptionToTrip = (option: BasketStoreOption) => {
+    if (!onAddToTrip) return;
+    option.lines.forEach((line, idx) => {
+      const matchedListing = vendorListings.find((v) => v.id === line.matched_listing_id);
+      onAddToTrip(defaultTripId, {
+        product: line.matched_product || line.demand_product,
+        brand: matchedListing?.brand,
+        unit: line.unit || 'unit(s)',
+        est_price: line.unit_price,
+        qty: line.qty,
+        preferred_shop: matchedListing?.shop_name || option.primary_shop_name,
+        vendor_listing_id: line.matched_listing_id,
+        destination_county: matchedListing?.county || option.primary_county,
+        destination_town: matchedListing?.town || option.primary_town,
+        image_url: matchedListing?.image_url,
+      });
+      if (idx === 0) {
+        setJustAddedKey(`opt_${option.rank}`);
+      }
+    });
+    setBasketOptimizerOpen(false);
   };
 
   useEffect(() => {
@@ -1732,6 +1836,18 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                         )}
                       </div>
                     )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBasketOptimizerOpen(true);
+                        void handleRunBasketOptimizer();
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#2EAB48] hover:bg-[#248F3B] text-white text-[11px] font-semibold shadow-xs whitespace-nowrap transition-colors"
+                    >
+                      <Calculator className="w-3.5 h-3.5" />
+                      Optimize Basket
+                    </button>
                   </div>
                 </div>
 
@@ -3871,6 +3987,169 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
           setScannerOpen(true);
         }}
       />
+
+      {/* Multi-Store Consumer Basket Optimizer Modal */}
+      {basketOptimizerOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 backdrop-blur-sm p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Multi-Store Basket Optimizer"
+        >
+          <div className="w-full max-w-2xl bg-white rounded-2xl border border-slate-200 flex flex-col max-h-[90vh] shadow-2xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3 shrink-0">
+              <div>
+                <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                  <ShoppingCart className="w-4 h-4 text-[#2EAB48]" />
+                  Multi-Store Basket Optimizer
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Compares single-store baskets vs smart 2-store splits across verified nearby shops.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBasketOptimizerOpen(false)}
+                aria-label="Close basket optimizer"
+                className="p-1.5 text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-4 text-xs flex-1 min-h-0">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="font-semibold text-slate-700">
+                    Shopping List Items ({buildDemandItemsForOptimizer().length} item(s))
+                  </label>
+                  <span className="text-[11px] text-slate-500">
+                    Leave blank to use active Trip / Planner items, or type custom items (e.g. Sugar x2)
+                  </span>
+                </div>
+                <textarea
+                  rows={2}
+                  value={basketCustomItemsText}
+                  onChange={(e) => setBasketCustomItemsText(e.target.value)}
+                  placeholder="Optional override: e.g. Cooking Oil 2L, Sugar 2kg x 2, Fresh Milk 500ml"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                />
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-slate-500">
+                    Area: {consumerLocation ? `${consumerLocation.town}, ${consumerLocation.county}` : 'All Kenya'}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={basketOptimizing}
+                    onClick={() => void handleRunBasketOptimizer()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-semibold disabled:opacity-50"
+                  >
+                    <Calculator className="w-3.5 h-3.5" />
+                    {basketOptimizing ? 'Optimizing...' : 'Find Cheapest Store Route'}
+                  </button>
+                </div>
+              </div>
+
+              {basketError && (
+                <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-amber-800 font-medium">
+                  {basketError}
+                </p>
+              )}
+
+              {basketResult && basketResult.options.length === 0 && !basketError && (
+                <div className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-slate-500">
+                  No verified nearby vendor stocks matched those items right now. Try broadening your location scope to All Kenya.
+                </div>
+              )}
+
+              {basketResult && basketResult.options.length > 0 && (
+                <div className="space-y-3">
+                  {basketResult.options.map((opt) => (
+                    <div
+                      key={`${opt.mode}_${opt.rank}_${opt.primary_vendor_uid}`}
+                      className={`rounded-xl border p-3.5 space-y-2.5 ${
+                        opt.rank === 1
+                          ? 'border-[#2EAB48] bg-[#ECF9F0]/55'
+                          : 'border-slate-200 bg-white'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="px-2 py-0.5 rounded-md bg-slate-900 text-white font-mono text-[10px] font-bold">
+                              #{opt.rank}
+                            </span>
+                            <span className="text-xs font-bold text-slate-900">
+                              {opt.mode === 'two_store_split' && opt.secondary_shop_name
+                                ? `${opt.primary_shop_name} + ${opt.secondary_shop_name}`
+                                : opt.primary_shop_name}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-md bg-blue-50 text-[#1F5FCF] text-[10px] font-bold">
+                              {opt.mode === 'two_store_split' ? '2-Store Split' : 'Single Stop'}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-600 mt-0.5">
+                            {opt.primary_town}, {opt.primary_county}
+                            {opt.distance_km != null ? ` · ~${opt.distance_km.toFixed(1)} km` : ''} ·{' '}
+                            {opt.matched_count}/{opt.total_requested} items ({opt.coverage_pct}% match)
+                          </p>
+                        </div>
+                        <div className="text-right tabular-nums">
+                          <p className="text-sm font-extrabold text-slate-900">
+                            {formatMoney(opt.estimated_total_kes)}
+                          </p>
+                          {opt.baseline_savings_kes > 0 && (
+                            <p className="text-[11px] font-bold text-[#248F3B]">
+                              Save {formatMoney(opt.baseline_savings_kes)}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="divide-y divide-slate-200/70 rounded-lg border border-slate-200 bg-white">
+                        {opt.lines.map((line, idx) => (
+                          <div
+                            key={`${line.matched_listing_id}_${idx}`}
+                            className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-[11px]"
+                          >
+                            <span className="text-slate-700 truncate">
+                              <strong className="text-slate-900">{line.qty}×</strong>{' '}
+                              {line.matched_product}{' '}
+                              <span className="text-slate-400">({line.stock_badge})</span>
+                            </span>
+                            <span className="font-mono font-semibold text-slate-900 tabular-nums shrink-0">
+                              {formatMoney(line.line_total)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+
+                      {opt.missing_items.length > 0 && (
+                        <p className="text-[11px] text-amber-800">
+                          Not stocked here: {opt.missing_items.join(', ')}
+                        </p>
+                      )}
+
+                      {onAddToTrip && (
+                        <div className="flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() => handleApplyBasketOptionToTrip(opt)}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            Apply Option #{opt.rank} to Trip
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Admin Moderation Modal */}
       {modModal.entry && (

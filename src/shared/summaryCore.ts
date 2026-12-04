@@ -7,6 +7,10 @@ import {
 import { CADENCE_DAYS, NO_DEPLETE_CATEGORIES, NO_DEPLETE_NAMES } from './syncCore.ts';
 import { estimateDistanceBetweenLocationsKm, type ConsumerLocationPreference } from './kenyaLocations.ts';
 import type {
+  BasketOptimizeResponse,
+  BasketStoreMatchLine,
+  BasketStoreOption,
+  BasketTripDemandItem,
   BusinessTaxBreakdownSummary,
   BusinessTaxRegime,
   C2bPoolTransaction,
@@ -37,6 +41,7 @@ import type {
   StatementResult,
   StatementRow,
   StockDisplayMode,
+  StockThresholdLevel,
   SubscriptionFrequency,
   SubscriptionRecord,
   VendorListing,
@@ -528,7 +533,8 @@ export function summarizeBusiness(
     const taxTyCd: KraTaxTypeCode =
       taxRegime !== 'vat_registered'
         ? 'D'
-        : s.tax_ty_cd || effectiveTaxTypeForSku(sku, taxRegime, defaultTaxTyCd);
+        : s.tax_ty_cd ||
+          effectiveTaxTypeForSku(sku, taxRegime, defaultTaxTyCd, options?.etimsConfig || undefined, s.date);
 
     let lineTaxable = 0;
     let lineTax = 0;
@@ -2014,6 +2020,331 @@ export function sanitizeAuditEventsInput(
   }
   return out;
 }
+
+/**
+ * Relative stock threshold bucket:
+ *  0 = Out of Stock (buffered <= 0)
+ *  1 = Low Stock (< 10 or <= reorderLevel)
+ *  2 = In Stock (>= 10 and > reorderLevel)
+ */
+export function computePublicStockThreshold(
+  unitsRemaining: number,
+  reorderLevel?: number | null,
+  safetyBuffer?: number | null
+): StockThresholdLevel {
+  const buffered = computeBufferedPublicUnits(unitsRemaining, safetyBuffer);
+  if (buffered <= 0) return 0;
+  const reorder = Number.isFinite(Number(reorderLevel)) ? Math.max(0, Number(reorderLevel)) : 5;
+  if (buffered < 10 || buffered <= reorder) return 1;
+  return 2;
+}
+
+export function shouldSkipRelativeListingWrite(
+  prevUnits: number,
+  nextUnits: number,
+  reorderLevel?: number | null,
+  safetyBuffer?: number | null,
+  stockDisplayMode: StockDisplayMode = 'relative'
+): boolean {
+  if (stockDisplayMode !== 'relative') return false;
+  const prevBucket = computePublicStockThreshold(prevUnits, reorderLevel, safetyBuffer);
+  const nextBucket = computePublicStockThreshold(nextUnits, reorderLevel, safetyBuffer);
+  return prevBucket === nextBucket;
+}
+
+function tokenizeBasketName(text: string): string[] {
+  return normalizeProductNameKey(text)
+    .split(/\s+/)
+    .filter((t) => t.length >= 2);
+}
+
+function scoreListingMatchForDemand(demand: BasketTripDemandItem, listing: VendorListing): number {
+  const dKey = normalizeProductNameKey(demand.product);
+  const lKey = normalizeProductNameKey(listing.product);
+  if (!dKey || !lKey) return 0;
+  if (dKey === lKey) return 100;
+  if (lKey.includes(dKey) || dKey.includes(lKey)) return 85;
+  const dTokens = tokenizeBasketName(demand.product);
+  const lTokens = new Set(tokenizeBasketName(`${listing.product} ${listing.brand || ''}`));
+  if (dTokens.length === 0) return 0;
+  let hits = 0;
+  for (const tok of dTokens) {
+    if (lTokens.has(tok)) hits += 1;
+  }
+  const ratio = hits / dTokens.length;
+  if (hits >= 1 && ratio >= 0.5) {
+    return Math.round(ratio * 75);
+  }
+  return 0;
+}
+
+export function optimizeConsumerBasket(params: {
+  tripItems: BasketTripDemandItem[];
+  vendorListings: VendorListing[];
+  consumerLocation?: ConsumerLocationPreference | null;
+  maxDistanceKm?: number;
+  limit?: number;
+}): BasketOptimizeResponse {
+  const demandItems = (params.tripItems || []).filter((i) => i && String(i.product || '').trim());
+  if (demandItems.length === 0) {
+    return { ok: true, total_requested: 0, options: [] };
+  }
+
+  // Group visible in-stock listings by vendor
+  const byVendor = new Map<
+    string,
+    {
+      vendor_uid: string;
+      shop_name: string;
+      town: string;
+      county: string;
+      distanceKm: number | null;
+      listings: Array<{ listing: VendorListing; effectivePrice: number; stockBadge: string }>;
+    }
+  >();
+
+  // Compute baseline highest/est price per demand item index for savings benchmark
+  const baselinePrices = demandItems.map((d) => {
+    const qty = Math.max(1, Number(d.qty || 1));
+    const est = Number(d.est_price || 0);
+    return est > 0 ? est * qty : 0;
+  });
+
+  const matchedMaxLinePrice = demandItems.map(() => 0);
+
+  for (const listing of params.vendorListings || []) {
+    const available = computeBufferedPublicUnits(listing.units_remaining, 0);
+    if (available <= 0) continue;
+    const vis = canShopperSeeFullPrice(listing, params.consumerLocation || null);
+    if (!vis.visible || vis.displayPrice == null || vis.displayPrice <= 0) continue;
+    const dist =
+      vis.distanceKm ??
+      (params.consumerLocation?.county
+        ? estimateDistanceBetweenLocationsKm(params.consumerLocation, {
+            county: listing.county,
+            town: listing.town,
+            lat: listing.lat,
+            lng: listing.lng,
+          })
+        : null);
+    if (
+      typeof params.maxDistanceKm === 'number' &&
+      params.maxDistanceKm > 0 &&
+      dist !== null &&
+      dist > params.maxDistanceKm
+    ) {
+      continue;
+    }
+
+    const badge = getStockAvailabilityBadge(
+      listing.units_remaining,
+      listing.initial_stock,
+      listing.stock_display_mode || 'exact'
+    ).label;
+
+    const existing = byVendor.get(listing.vendor_uid) || {
+      vendor_uid: listing.vendor_uid,
+      shop_name: listing.shop_name,
+      town: listing.town,
+      county: listing.county,
+      distanceKm: dist,
+      listings: [],
+    };
+    existing.listings.push({
+      listing,
+      effectivePrice: vis.displayPrice,
+      stockBadge: badge,
+    });
+    byVendor.set(listing.vendor_uid, existing);
+  }
+
+  // Best match per vendor per demand item
+  const vendorBestMatches = new Map<
+    string,
+    Array<{ line: BasketStoreMatchLine; score: number } | null>
+  >();
+
+  for (const [vendorUid, store] of byVendor.entries()) {
+    const rowMatches: Array<{ line: BasketStoreMatchLine; score: number } | null> = [];
+    demandItems.forEach((d, idx) => {
+      let best: { line: BasketStoreMatchLine; score: number } | null = null;
+      const qty = Math.max(1, Number(d.qty || 1));
+      for (const cand of store.listings) {
+        const sc = scoreListingMatchForDemand(d, cand.listing);
+        if (sc <= 0) continue;
+        const lineTotal = roundHalfUp2(cand.effectivePrice * qty);
+        if (
+          !best ||
+          sc > best.score ||
+          (sc === best.score && lineTotal < best.line.line_total)
+        ) {
+          best = {
+            score: sc,
+            line: {
+              demand_product: d.product,
+              qty,
+              unit: cand.listing.unit || d.unit || 'unit(s)',
+              matched_listing_id: cand.listing.id,
+              matched_product: cand.listing.product,
+              unit_price: cand.effectivePrice,
+              line_total: lineTotal,
+              in_stock: true,
+              stock_badge: cand.stockBadge,
+            },
+          };
+        }
+      }
+      if (best && best.line.line_total > matchedMaxLinePrice[idx]) {
+        matchedMaxLinePrice[idx] = best.line.line_total;
+      }
+      rowMatches.push(best);
+    });
+    if (rowMatches.some((m) => m !== null)) {
+      vendorBestMatches.set(vendorUid, rowMatches);
+    }
+  }
+
+  const singleOptions: BasketStoreOption[] = [];
+  const vendorsList = Array.from(byVendor.values()).filter((s) => vendorBestMatches.has(s.vendor_uid));
+
+  for (const store of vendorsList) {
+    const matches = vendorBestMatches.get(store.vendor_uid)!;
+    const lines: BasketStoreMatchLine[] = [];
+    const missing: string[] = [];
+    let totalKes = 0;
+    let baselineForMatched = 0;
+    demandItems.forEach((d, idx) => {
+      const m = matches[idx];
+      if (m) {
+        lines.push(m.line);
+        totalKes += m.line.line_total;
+        const b = baselinePrices[idx] > 0 ? baselinePrices[idx] : matchedMaxLinePrice[idx];
+        baselineForMatched += b;
+      } else {
+        missing.push(d.product);
+      }
+    });
+    const matchedCount = lines.length;
+    if (matchedCount === 0) continue;
+    singleOptions.push({
+      rank: 0,
+      mode: 'single_store',
+      primary_vendor_uid: store.vendor_uid,
+      primary_shop_name: store.shop_name,
+      primary_town: store.town,
+      primary_county: store.county,
+      matched_count: matchedCount,
+      total_requested: demandItems.length,
+      coverage_pct: Math.round((matchedCount / demandItems.length) * 100),
+      missing_items: missing,
+      estimated_total_kes: roundHalfUp2(totalKes),
+      baseline_savings_kes: roundHalfUp2(Math.max(0, baselineForMatched - totalKes)),
+      distance_km: store.distanceKm,
+      lines,
+    });
+  }
+
+  // Sort single stores: higher coverage -> lower price -> nearer distance
+  singleOptions.sort((a, b) => {
+    if (b.matched_count !== a.matched_count) return b.matched_count - a.matched_count;
+    if (a.estimated_total_kes !== b.estimated_total_kes) {
+      return a.estimated_total_kes - b.estimated_total_kes;
+    }
+    return (a.distance_km ?? 9999) - (b.distance_km ?? 9999);
+  });
+
+  // Check top pairs for 2-store split optimization when >1 items requested and >=2 stores matched
+  const splitOptions: BasketStoreOption[] = [];
+  const topCandidates = vendorsList.slice(0, 12);
+  if (demandItems.length > 1 && topCandidates.length >= 2) {
+    for (let i = 0; i < topCandidates.length; i += 1) {
+      for (let j = i + 1; j < topCandidates.length; j += 1) {
+        const sA = topCandidates[i];
+        const sB = topCandidates[j];
+        const mA = vendorBestMatches.get(sA.vendor_uid)!;
+        const mB = vendorBestMatches.get(sB.vendor_uid)!;
+        const lines: BasketStoreMatchLine[] = [];
+        const missing: string[] = [];
+        let totalKes = 0;
+        let baselineForMatched = 0;
+        let fromA = 0;
+        let fromB = 0;
+        demandItems.forEach((d, idx) => {
+          const a = mA[idx];
+          const b = mB[idx];
+          const chosen =
+            a && b
+              ? a.line.line_total <= b.line.line_total
+                ? { m: a, src: 'A' as const }
+                : { m: b, src: 'B' as const }
+              : a
+                ? { m: a, src: 'A' as const }
+                : b
+                  ? { m: b, src: 'B' as const }
+                  : null;
+          if (chosen) {
+            lines.push(chosen.m.line);
+            totalKes += chosen.m.line.line_total;
+            const base = baselinePrices[idx] > 0 ? baselinePrices[idx] : matchedMaxLinePrice[idx];
+            baselineForMatched += base;
+            if (chosen.src === 'A') fromA += 1;
+            else fromB += 1;
+          } else {
+            missing.push(d.product);
+          }
+        });
+        if (fromA === 0 || fromB === 0) continue; // not an actual split improvement
+        const primary = fromA >= fromB ? sA : sB;
+        const secondary = fromA >= fromB ? sB : sA;
+        splitOptions.push({
+          rank: 0,
+          mode: 'two_store_split',
+          primary_vendor_uid: primary.vendor_uid,
+          primary_shop_name: primary.shop_name,
+          primary_town: primary.town,
+          primary_county: primary.county,
+          secondary_vendor_uid: secondary.vendor_uid,
+          secondary_shop_name: secondary.shop_name,
+          secondary_town: secondary.town,
+          matched_count: lines.length,
+          total_requested: demandItems.length,
+          coverage_pct: Math.round((lines.length / demandItems.length) * 100),
+          missing_items: missing,
+          estimated_total_kes: roundHalfUp2(totalKes),
+          baseline_savings_kes: roundHalfUp2(Math.max(0, baselineForMatched - totalKes)),
+          distance_km: primary.distanceKm,
+          lines,
+        });
+      }
+    }
+  }
+
+  splitOptions.sort((a, b) => {
+    if (b.matched_count !== a.matched_count) return b.matched_count - a.matched_count;
+    return a.estimated_total_kes - b.estimated_total_kes;
+  });
+
+  const combined: BasketStoreOption[] = [
+    ...singleOptions.slice(0, 4),
+    ...splitOptions.slice(0, 3),
+  ]
+    .sort((a, b) => {
+      if (b.matched_count !== a.matched_count) return b.matched_count - a.matched_count;
+      if (a.estimated_total_kes !== b.estimated_total_kes) {
+        return a.estimated_total_kes - b.estimated_total_kes;
+      }
+      return a.mode === 'single_store' ? -1 : 1;
+    })
+    .slice(0, Math.max(1, params.limit || 6))
+    .map((opt, idx) => ({ ...opt, rank: idx + 1 }));
+
+  return {
+    ok: true,
+    total_requested: demandItems.length,
+    options: combined,
+  };
+}
+
 
 
 

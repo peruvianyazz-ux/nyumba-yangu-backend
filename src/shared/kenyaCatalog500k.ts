@@ -21,6 +21,8 @@ export const CATALOG_DEPARTMENTS: readonly MarketplaceDepartment[] = [
   'ISPs',
   'Energy',
   'Wholesalers & Distributors',
+  'Agrovet & Farm',
+  'Pharmacy & Chemists',
 ] as const;
 
 export const FIFTEEN_DEPARTMENTS = CATALOG_DEPARTMENTS;
@@ -1978,6 +1980,112 @@ const EXTRA_SCALE_BLUEPRINTS: readonly CatalogBlueprint[] = [
     countySpecific: true,
     barcodePrefix: '6164009',
   },
+  {
+    code: 'AGR-SEEDS-FERT',
+    department: 'Agrovet & Farm',
+    category: 'Seeds & Fertilizers',
+    family: 'Kenyan Certified Seeds & Crop Fertilizers',
+    brands: ['Kenya Seed Co', 'Yara', 'MEA Fertilizers', 'SeedCo', 'Syngenta', 'Bayer EA', 'Pannar'],
+    variants: [
+      'DAP Planting Fertilizer 18-46-0',
+      'CAN Top-Dressing Fertilizer 26%N',
+      'NPK 17-17-17 Balanced Crop Fertilizer',
+      'Hybrid H614D Highland Maize Seed',
+      'Hybrid H6213 Maize Seed',
+      'SC Duma 43 Early Maturity Maize',
+      'KSC Certified Rosecoco Bean Seed',
+      'Cabbage Copenhagen Market Seed',
+    ],
+    attributes: ['Eldoret', 'Nakuru Town', 'Kitale', 'Nyeri', 'Meru', 'Thika', 'Kisii', 'Bungoma', 'Embu'],
+    packs: [
+      { label: '2kg Pack', unit: '2kg pack', mult: 0.25 },
+      { label: '10kg Bag', unit: 'bag', mult: 0.9 },
+      { label: '25kg Bag', unit: '25kg bag', mult: 1.9 },
+      { label: '50kg Bag', unit: '50kg bag', mult: 3.4 },
+    ],
+    basePrice: 1150,
+    storeHint: 'Agrovets, Farmers Centres & NCPB Depots',
+    barcodePrefix: '6165001',
+  },
+  {
+    code: 'AGR-VET-FEEDS',
+    department: 'Agrovet & Farm',
+    category: 'Livestock Feeds & Veterinary Care',
+    family: 'Kenyan Animal Health, Acaricides & Dairy Feeds',
+    brands: ['Unga Farm Care', 'Pembe Feeds', 'Ultravetis', 'Norbrook', 'Cooper Kenya', 'Bimeda'],
+    variants: [
+      'High-Yield Dairy Meal',
+      'Chick & Duck Starter Mash',
+      'Layers Complete Mash',
+      'Albendazole 10% Livestock Dewormer',
+      'Triatix Amitraz Tick Dip Acaricide',
+      'Dairy Lick Salt Mineral Block',
+      'Knapsack Crop Sprayer 16L Heavy Duty',
+    ],
+    attributes: ['Dairy & Beef', 'Poultry Layers', 'Horticulture', 'Zero Withdrawal Pack', '14-Day PHI Spec'],
+    packs: [
+      { label: '500ml Bottle', unit: 'ml', mult: 0.32 },
+      { label: '1L Bottle', unit: 'L', mult: 0.6 },
+      { label: '2kg Mineral Block', unit: 'kg', mult: 0.28 },
+      { label: '50kg Feed Sack', unit: '50kg bag', mult: 1.45 },
+      { label: '16L Unit', unit: 'unit(s)', mult: 1.6 },
+    ],
+    basePrice: 1850,
+    storeHint: 'Agrovets, Veterinary Clinics & Farmers Co-ops',
+    barcodePrefix: '6165002',
+  },
+  {
+    code: 'PHM-OTC-RX',
+    department: 'Pharmacy & Chemists',
+    category: 'OTC & Prescription Medicines',
+    family: 'Kenyan Community Pharmacy Essentials',
+    brands: ['Dawa Life Sciences', 'Cosmos Kenya', 'GSK', 'Universal Corp', 'Beta Healthcare', 'Pfizer'],
+    variants: [
+      'Paracetamol 500mg Caplets (OTC)',
+      'Ibuprofen 400mg Tablets (OTC)',
+      'Cetirizine 10mg Antihistamine (OTC)',
+      'Omeprazole 20mg Gastro Capsules (OTC)',
+      'Amoxicillin 500mg Capsules (Rx)',
+      'Coartem / Artemether-Lumefantrine 24s (OTC/Rx)',
+      'Oral Rehydration Salts ORS + Zinc Kit (OTC)',
+      'Piriton Chlorpheniramine Syrup',
+    ],
+    attributes: ['Cool & Dry <25°C', 'PPB Listed Pack', 'Adult Strength', 'Paediatric Care'],
+    packs: [
+      { label: '10-Tablet Strip', unit: 'strip', mult: 0.15 },
+      { label: '20-Tablet Pack', unit: 'pack', mult: 0.28 },
+      { label: '100ml Bottle', unit: 'bottle', mult: 0.42 },
+      { label: 'Dispensing Box (10x10)', unit: 'box', mult: 1.3 },
+    ],
+    basePrice: 520,
+    storeHint: 'Registered Community Pharmacies & Chemists',
+    barcodePrefix: '6166001',
+  },
+  {
+    code: 'PHM-FIRSTAID-DIAG',
+    department: 'Pharmacy & Chemists',
+    category: 'Medical Devices & First Aid',
+    family: 'Diagnostics, Bandages & Wellness Devices',
+    brands: ['Omron', 'Accu-Chek', 'Beurer', 'Elastoplast', 'Dettol Care', 'Johnson & Johnson'],
+    variants: [
+      'Digital Blood Pressure Monitor',
+      'Blood Glucose Meter + 50 Test Strips',
+      'Infrared Digital Thermometer',
+      'Sterile Crepe Bandage & Gauze First Aid Kit',
+      'Antiseptic Solution 500ml',
+      'Vitamin C 1000mg + Zinc Effervescent',
+      'Fingertip Pulse Oximeter',
+    ],
+    attributes: ['Home & Clinic Care', 'CE/KEBS Approved', 'Warranty Sealed', 'Sterile Sealed'],
+    packs: [
+      { label: 'Single Tube / Bottle', unit: 'bottle', mult: 0.35 },
+      { label: 'Travel Pack', unit: 'pack', mult: 0.55 },
+      { label: 'Complete Kit', unit: 'unit(s)', mult: 1.9 },
+    ],
+    basePrice: 1450,
+    storeHint: 'Pharmacies, Chemists & Medical Supply Stores',
+    barcodePrefix: '6166002',
+  },
 ];
 
 const ALL_BLUEPRINTS: readonly CatalogBlueprint[] = [...BLUEPRINTS, ...EXTRA_SCALE_BLUEPRINTS];
@@ -2088,6 +2196,10 @@ function materializeBlueprintItem(
     const brandInVariant = variant.toLowerCase().includes(brand.toLowerCase());
     name = `${brandInVariant ? '' : `${brand} `}${variant} ${pack.label}`.trim();
     specs = `${attr} · Pack/Size: ${pack.label} · Category: ${bp.category}`;
+    if (bp.code === 'AGR-SEEDS-FERT') {
+      const hub = MAJOR_KENYA_HUBS.find((h) => h.town === attr);
+      county = hub?.county;
+    }
   }
 
   const brandAdj = 1 + ((bIdx % 5) - 2) * 0.04;

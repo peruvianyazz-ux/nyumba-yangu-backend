@@ -3,14 +3,14 @@ import type { VendorProfile } from './types.ts';
 
 export const TEST_ACCOUNT_UID_PREFIX = 'test_dev_';
 export const TEST_ACCOUNT_DEFAULT_PASSWORD = 'development';
-export const TEST_ACCOUNT_COUNT = 20;
+export const TEST_ACCOUNT_COUNT = 21;
 
 export function isTestAccountUid(uid?: string | null): boolean {
   return typeof uid === 'string' && uid.startsWith(TEST_ACCOUNT_UID_PREFIX);
 }
 
 export function isTestAccountUsername(username?: string | null): boolean {
-  return /^dev([1-9]|1\d|20)$/i.test(String(username || '').trim());
+  return /^dev([1-9]|1\d|2[01])$/i.test(String(username || '').trim());
 }
 
 export interface TestAccountSpec {
@@ -192,12 +192,12 @@ const TEST_ACCOUNT_BLUEPRINTS: ReadonlyArray<{
     icon: 'icon:solar-energy',
   },
   {
-    business_type: 'Real Estate',
-    shop_name: 'Dev 17 Syokimau Apartments & Plots',
-    county: 'Machakos',
-    town: 'Syokimau',
-    exact_location: 'Mombasa Rd, Gateway Plaza',
-    icon: 'icon:real-estate',
+    business_type: 'Agrovet & Farm',
+    shop_name: 'Dev 17 Eldoret Mavuno Agrovet & Feeds',
+    county: 'Uasin Gishu',
+    town: 'Eldoret',
+    exact_location: 'Oginga Odinga Rd, Agro Hub 3',
+    icon: 'icon:fruit-stand',
   },
   {
     business_type: 'Wholesalers & Distributors',
@@ -222,6 +222,14 @@ const TEST_ACCOUNT_BLUEPRINTS: ReadonlyArray<{
     town: 'Kakamega',
     exact_location: 'Mumias Rd, Solar & Fuel Depot',
     icon: 'icon:solar-energy',
+  },
+  {
+    business_type: 'Pharmacy & Chemists',
+    shop_name: 'Dev 21 Westlands Care Chemist & Pharmacy',
+    county: 'Nairobi',
+    town: 'Westlands',
+    exact_location: 'Ring Rd Westlands, Medical Suite 1',
+    icon: 'icon:hardware-hammer',
   },
 ];
 

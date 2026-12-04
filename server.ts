@@ -1035,6 +1035,22 @@ app.post(
   })
 );
 
+app.post(
+  '/api/consumer/basket-optimize',
+  wrap(async (req, res) => {
+    const store = getStore();
+    let user = null;
+    try {
+      const auth = await requireSession(req);
+      user = auth.user;
+    } catch {
+      user = null;
+    }
+    const body = (req.body || {}) as Record<string, unknown>;
+    res.json(await store.optimizeConsumerBasketRoute(user, body));
+  })
+);
+
 app.get(
   '/api/routes',
   wrap(async (req, res) => {
@@ -1169,6 +1185,30 @@ app.post(
         body.audit_events
       )
     );
+  })
+);
+
+app.post(
+  '/api/business/sales/batch',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json(await store.recordCompactSalesBatch(user, body));
+  })
+);
+
+app.post(
+  '/api/business/license/refresh',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json(await store.refreshBusinessLicense(user, body));
+  })
+);
+
+app.post(
+  '/api/business/subscription/checkout',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json(await store.checkoutBusinessSubscription(user, body));
   })
 );
 
@@ -1696,6 +1736,15 @@ app.get(
 );
 
 app.get(
+  '/api/pricing',
+  wrap(async (_req, res) => {
+    const store = getStore();
+    res.setHeader('Cache-Control', 'public, max-age=30, s-maxage=60');
+    res.json({ pricing: await store.getPricingConfig() });
+  })
+);
+
+app.get(
   '/api/admin/policies',
   wrap(async (req, res) => {
     const { store, user } = await requireSession(req);
@@ -1718,6 +1767,15 @@ app.post(
         ? (body.policies as Record<string, unknown>)
         : body;
     res.json({ policies: await store.adminSavePolicies(user, payload) });
+  })
+);
+
+app.post(
+  '/api/admin/pricing',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    if (!user.admin) throw new ApiError(403, 'Not allowed');
+    res.json(await store.adminSavePricing(user, body));
   })
 );
 

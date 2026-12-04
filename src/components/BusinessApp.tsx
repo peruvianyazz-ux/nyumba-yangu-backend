@@ -90,6 +90,8 @@ import { KENYA_COUNTIES } from '../shared/kenyaLocations.ts';
 import { compareCatalogAndVendorPrices, normalizeBarcode, suggestCanonicalTitle } from '../shared/canonicalProduct.ts';
 import { CATALOG_DEPARTMENTS } from '../shared/kenyaCatalog500k.ts';
 import { DEFAULT_PRODUCTS } from '../shared/catalog.ts';
+import { gzipCompressJsonBase64 } from '../lib/compress.ts';
+import { encryptMazeBackup, decryptMazeBackup } from '../lib/backupVault.ts';
 import {
   ETIMS_PAYMENT_LABELS,
   ETIMS_TAX_TYPE_LABELS,
@@ -97,9 +99,15 @@ import {
   calculateEtimsReceiptTotals,
   defaultEtimsConfig,
   effectiveTaxTypeForSku,
+  getEffectiveTaxDetailsForSku,
   getEtimsVerticalDefaults,
   isValidKraPin,
+  parseInventoryCsvWithTax,
 } from '../shared/etims.ts';
+import {
+  evaluateOfflineLicenseState,
+  updateMonotonicLastSeen,
+} from '../shared/offlineLicense.ts';
 import {
   analyzeSkuIntelligence,
   computeBufferedPublicUnits,
@@ -113,7 +121,14 @@ import {
   summarizeShiftPayments,
   todayIsoDate,
 } from '../shared/summaryCore.ts';
-import { AD_TIERS, CATEGORIES, UNITS, getAdTierSpec } from '../shared/syncCore.ts';
+import {
+  CATEGORIES,
+  SUBSCRIPTION_TIERS,
+  UNITS,
+  defaultPricingConfig,
+  normalizePlatformPricing,
+  resolveAdTierSpec,
+} from '../shared/syncCore.ts';
 import {
   BUSINESS_VERTICALS,
   buildSpecsFromCustomFields,
@@ -152,7 +167,9 @@ import type {
   CardTerminalMode,
   CardTerminalProfile,
   CashDenominations,
+  CategoryTaxRule,
   CloudEcrProviderId,
+  CompactBatchPayload,
   DarajaEnv,
   DarajaShortcodeType,
   ElaborateZReportSummary,
@@ -167,6 +184,7 @@ import type {
   MerchantCardEcrConfig,
   MerchantDarajaConfig,
   MerchantQrResult,
+  PlatformPricingConfig,
   PosAuditEvent,
   PosConnectorStatus,
   PosStkPaymentAttempt,
@@ -174,11 +192,14 @@ import type {
   RegisterShift,
   SaleCaptureMode,
   SalePaymentMethod,
+  ScheduledTaxRule,
   SessionInfo,
   ShiftCashMovement,
   ShiftCashMovementType,
+  SignedOfflineLicense,
   SponsoredAd,
   StockDisplayMode,
+  SubscriptionTierId,
   TransportDispatchRecord,
   UnifiedCardPaymentResult,
   VendorBankAccount,
@@ -319,6 +340,7 @@ interface SkuDraftRow {
   published: boolean;
   contact_info: string;
   tax_ty_cd: KraTaxTypeCode;
+  tax_override?: boolean;
   item_cls_cd: string;
 }
 
@@ -353,6 +375,7 @@ function toSkuDraft(s: VendorSku): SkuDraftRow {
     published: Boolean(s.published),
     contact_info: s.contact_info || '',
     tax_ty_cd: s.tax_ty_cd || etimsDef.defaultTaxTyCd,
+    tax_override: s.tax_override === true,
     item_cls_cd: s.item_cls_cd || etimsDef.itemClsCd,
   };
 }
@@ -479,6 +502,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const [skuFilter, setSkuFilter] = useState('');
   const [lowStockOnly, setLowStockOnly] = useState(false);
   const [expandedDesktopSkuIds, setExpandedDesktopSkuIds] = useState<Record<string, boolean>>({});
+  const [selectedSkuIds, setSelectedSkuIds] = useState<string[]>([]);
+  const [bulkTaxBand, setBulkTaxBand] = useState<KraTaxTypeCode>('B');
 
   const [restocks, setRestocks] = useState<VendorRestockPurchase[]>([]);
   const [restockDate, setRestockDate] = useState(todayIsoDate());
@@ -640,6 +665,32 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const [offlinePosBatches, setOfflinePosBatches] = useState<OfflinePosBatch[]>(() =>
     loadOfflinePosSalesQueue(session.uid)
   );
+  const [platformPricing, setPlatformPricing] = useState<PlatformPricingConfig>(() =>
+    defaultPricingConfig()
+  );
+  const [offlineLicense, setOfflineLicense] = useState<SignedOfflineLicense | null>(() => {
+    try {
+      const raw = localStorage.getItem(`maze_offline_license_${session.uid}`);
+      return raw ? (JSON.parse(raw) as SignedOfflineLicense) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [subscriptionTier, setSubscriptionTier] = useState<SubscriptionTierId>('starter');
+  const [subscriptionBilling, setSubscriptionBilling] = useState<'monthly' | 'annual'>('monthly');
+  const [licenseLastSeenMs, setLicenseLastSeenMs] = useState<number>(() => {
+    try {
+      return Number(localStorage.getItem(`maze_license_last_seen_${session.uid}`) || 0) || 0;
+    } catch {
+      return 0;
+    }
+  });
+  const [licenseBusy, setLicenseBusy] = useState(false);
+  const [backupModalMode, setBackupModalMode] = useState<'export' | 'restore' | null>(null);
+  const [backupPassword, setBackupPassword] = useState('');
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [batchSyncBusy, setBatchSyncBusy] = useState(false);
+  const restoreBackupInputRef = useRef<HTMLInputElement | null>(null);
 
   // Staff & Cashier Lock Mode
   const [staff, setStaff] = useState<VendorStaffMember[]>([]);
@@ -850,6 +901,33 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           }
         }
       }
+      if (bizRes.offline_license) {
+        setOfflineLicense(bizRes.offline_license);
+        try {
+          localStorage.setItem(
+            `maze_offline_license_${session.uid}`,
+            JSON.stringify(bizRes.offline_license)
+          );
+        } catch {
+          // ignore quota issues
+        }
+      }
+      if (bizRes.subscription_tier) {
+        setSubscriptionTier(bizRes.subscription_tier);
+      }
+      if (bizRes.subscription_billing) {
+        setSubscriptionBilling(bizRes.subscription_billing);
+      }
+      const nextLastSeen = updateMonotonicLastSeen(
+        licenseLastSeenMs,
+        bizRes.server_now_ms || Date.now()
+      );
+      setLicenseLastSeenMs(nextLastSeen);
+      try {
+        localStorage.setItem(`maze_license_last_seen_${session.uid}`, String(nextLastSeen));
+      } catch {
+        // ignore quota issues
+      }
       setLastSyncedAt(
         new Date().toLocaleTimeString([], {
           hour: '2-digit',
@@ -858,17 +936,21 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         })
       );
     },
-    []
+    [licenseLastSeenMs, session.uid]
   );
 
   const loadState = useCallback(async () => {
     setLoading(true);
     try {
       lastSyncAttemptRef.current = Date.now();
-      const [bizRes, evtRes] = await Promise.all([
+      const [bizRes, evtRes, priceRes] = await Promise.all([
         api.getBusinessState(session.token),
         api.fetchEvents().catch(() => ({ events: [] as LocalEvent[] })),
+        api.getPricing().catch(() => null),
       ]);
+      if (priceRes?.pricing) {
+        setPlatformPricing(normalizePlatformPricing(priceRes.pricing, priceRes.pricing.updated));
+      }
       applyBusinessStateSnapshot(bizRes, { isDelta: false });
       setEvents(evtRes.events || []);
       setSaleRows((cur) => (cur.length > 0 ? cur : [emptySaleRow()]));
@@ -1247,6 +1329,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         published: true,
         contact_info: profile.contact_info || '',
         tax_ty_cd: etimsConfig.default_tax_ty_cd || etimsDef.defaultTaxTyCd,
+        tax_override: false,
         item_cls_cd: etimsDef.itemClsCd,
       },
       ...prev,
@@ -1325,6 +1408,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           published: d.published,
           contact_info: d.contact_info.trim(),
           tax_ty_cd: d.tax_ty_cd || getEtimsVerticalDefaults(d.category).defaultTaxTyCd,
+          tax_override: Boolean(d.tax_override),
           ...(d.item_cls_cd.trim() ? { item_cls_cd: d.item_cls_cd.trim() } : {}),
         };
       });
@@ -1379,9 +1463,12 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       'Days of Cover',
       'Market Avg (KES)',
       'Reorder Capital (KES)',
+      'Tax Band',
+      'Tax Rule Mode',
     ];
     const rows = skus.map((s) => {
       const intel = skuIntelligence[s.id];
+      const taxDetails = getEffectiveTaxDetailsForSku(s, etimsConfig, todayIsoDate());
       return [
         s.sku_code,
         s.barcode || '',
@@ -1399,6 +1486,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         intel && intel.daysOfCover !== null ? intel.daysOfCover : '',
         intel && intel.marketAvgPrice !== null ? intel.marketAvgPrice : '',
         intel ? intel.reorderCapitalNeeded : 0,
+        taxDetails.taxTyCd,
+        s.tax_override ? 'Override' : 'Inherited',
       ]
         .map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`)
         .join(',');
@@ -1411,7 +1500,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     a.download = `maze-inventory-${todayIsoDate()}.csv`;
     a.click();
     URL.revokeObjectURL(url);
-    onNotify('Inventory Intelligence CSV exported');
+    onNotify('Inventory Intelligence CSV exported (including KRA Tax Bands)');
   };
 
   const handleImportInventoryCsv = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1425,115 +1514,129 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     }
     try {
       const rawText = await file.text();
-      const lines = rawText
-        .split(/\r?\n/)
-        .map((l) => l.trim())
-        .filter(Boolean);
-      if (lines.length === 0) {
-        onNotify('CSV file is empty.', 'err');
+      const parsed = parseInventoryCsvWithTax(rawText, {
+        defaultCategory: vertical.id || 'Shopping',
+        defaultUnit: vertical.fields.defaultUnit || 'unit(s)',
+      });
+      if (parsed.rows.length === 0) {
+        onNotify(
+          parsed.errors[0]?.message || 'CSV file is empty or has no valid SKU rows.',
+          'err'
+        );
         return;
       }
-      const parseCsvLine = (line: string): string[] => {
-        const out: string[] = [];
-        let cur = '';
-        let inQuotes = false;
-        for (let i = 0; i < line.length; i += 1) {
-          const ch = line[i];
-          if (ch === '"') {
-            if (inQuotes && line[i + 1] === '"') {
-              cur += '"';
-              i += 1;
-            } else {
-              inQuotes = !inQuotes;
-            }
-          } else if (ch === ',' && !inQuotes) {
-            out.push(cur.trim());
-            cur = '';
-          } else {
-            cur += ch;
-          }
-        }
-        out.push(cur.trim());
-        return out;
-      };
-      const firstCells = parseCsvLine(lines[0]).map((c) => c.toLowerCase());
-      const hasHeader =
-        firstCells.some((c) => c.includes('product') || c.includes('name') || c.includes('sku'));
-      const dataLines = hasHeader ? lines.slice(1) : lines;
-      const findCol = (needle: string[], fallbackIdx: number) => {
-        if (!hasHeader) return fallbackIdx;
-        const idx = firstCells.findIndex((c) => needle.some((n) => c.includes(n)));
-        return idx >= 0 ? idx : -1;
-      };
-      const iCode = findCol(['sku', 'code'], 0);
-      const iBarcode = findCol(['barcode'], -1);
-      const iName = findCol(['product', 'name', 'item'], 1);
-      const iBrand = findCol(['brand'], -1);
-      const iSpecs = findCol(['spec', 'detail', 'size', 'note'], -1);
-      const iCat = findCol(['category', 'dept'], 2);
-      const iUnit = findCol(['unit'], 3);
-      const iCost = findCol(['cost'], 4);
-      const iSell = findCol(['sell', 'price'], 5);
-      const iStock = findCol(['stock', 'qty', 'available'], 6);
-      const iReorder = findCol(['reorder', 'alert'], 7);
 
-      const imported: Partial<VendorSku>[] = [];
-      for (const line of dataLines) {
-        const cols = parseCsvLine(line);
-        const name = (iName >= 0 ? cols[iName] : cols[1] || cols[0] || '').trim();
-        if (!name) continue;
-        const rawCode = iCode >= 0 ? (cols[iCode] || '').trim() : '';
+      const imported: Partial<VendorSku>[] = parsed.rows.map((row) => {
         const existing = skus.find(
           (s) =>
-            (rawCode && s.sku_code.toLowerCase() === rawCode.toLowerCase()) ||
-            s.name.toLowerCase() === name.toLowerCase()
+            (row.sku_code && s.sku_code.toLowerCase() === row.sku_code.toLowerCase()) ||
+            s.name.toLowerCase() === row.name.toLowerCase()
         );
-        const uploadedStock = Math.max(0, Number((iStock >= 0 ? cols[iStock] : cols[6]) || 0) || 0);
-        const impBrand = (iBrand >= 0 ? cols[iBrand] : existing?.brand) || '';
-        const impUnit = (iUnit >= 0 ? cols[iUnit] : '') || existing?.unit || 'unit(s)';
-        const impSpecs = (iSpecs >= 0 ? cols[iSpecs] : existing?.specs) || '';
-        const impCanon = suggestCanonicalTitle(name, impBrand, impUnit).canonicalKey;
-        imported.push({
+        const impCanon = suggestCanonicalTitle(
+          row.name,
+          row.brand || existing?.brand || '',
+          row.unit || existing?.unit || 'unit(s)'
+        ).canonicalKey;
+        const resolvedTax = row.tax_ty_cd
+          ? row.tax_ty_cd
+          : getEffectiveTaxDetailsForSku(
+              { category: row.category || existing?.category || vertical.id, tax_override: false },
+              etimsConfig,
+              todayIsoDate()
+            ).taxTyCd;
+        return {
           ...(existing ? { id: existing.id } : {}),
-          sku_code:
-            rawCode ||
-            existing?.sku_code ||
-            name.replace(/[^A-Za-z0-9]+/g, '-').toUpperCase().slice(0, 16),
-          barcode: (iBarcode >= 0 ? cols[iBarcode] : existing?.barcode) || '',
-          name,
-          brand: impBrand,
+          sku_code: row.sku_code || existing?.sku_code || row.name.slice(0, 8).toUpperCase(),
+          barcode: row.barcode || existing?.barcode || '',
+          name: row.name,
+          brand: row.brand || existing?.brand || '',
           ...(impCanon ? { canonical_key: impCanon } : {}),
-          ...(impSpecs ? { specs: impSpecs } : {}),
-          category: (iCat >= 0 ? cols[iCat] : '') || existing?.category || 'Shopping',
-          unit: impUnit,
-          cost_price: Math.max(0, Number((iCost >= 0 ? cols[iCost] : cols[4]) || 0) || 0),
-          sell_price: Math.max(0, Number((iSell >= 0 ? cols[iSell] : cols[5]) || 0) || 0),
-          units_remaining: uploadedStock,
-          initial_stock: uploadedStock,
-          reorder_level: Math.max(
-            0,
-            Math.round(Number((iReorder >= 0 ? cols[iReorder] : cols[7]) || existing?.reorder_level || 5) || 5)
-          ),
+          ...(row.specs || existing?.specs ? { specs: row.specs || existing?.specs } : {}),
+          category: row.category || existing?.category || vertical.id,
+          unit: row.unit || existing?.unit || vertical.fields.defaultUnit,
+          cost_price: row.cost_price,
+          sell_price: row.sell_price,
+          units_remaining: row.units_remaining,
+          initial_stock: row.units_remaining,
+          reorder_level: row.reorder_level || existing?.reorder_level || 5,
           published: true,
           contact_info: profile.contact_info || existing?.contact_info || '',
-        });
-      }
-      if (imported.length === 0) {
-        onNotify('No valid SKU rows found in CSV.', 'err');
-        return;
-      }
+          tax_ty_cd: resolvedTax,
+          tax_override: row.tax_override === true,
+        };
+      });
+
       setSaving(true);
       const res = await api.bulkSaveSkus(session.token, imported, []);
       const savedSkus = res.skus || [];
       setSkus(savedSkus);
       setSkuDrafts(savedSkus.map(toSkuDraft));
       await onRefreshVendorMarket();
-      onNotify(`Imported ${imported.length} SKU(s) with baseline initial stock`);
+      onNotify(
+        `Imported ${imported.length} SKU(s) with Category/CSV Tax Rules${
+          parsed.errors.length > 0 ? ` (${parsed.errors.length} skipped)` : ''
+        }`
+      );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Failed to import inventory CSV', 'err');
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleApplyBulkTax = async (mode: 'override' | 'inherit', band?: KraTaxTypeCode) => {
+    if (selectedSkuIds.length === 0) return;
+    const selectedSet = new Set(selectedSkuIds);
+    const nextDrafts = skuDrafts.map((d) => {
+      if (!selectedSet.has(d.id)) return d;
+      if (mode === 'inherit') {
+        const inherited = getEffectiveTaxDetailsForSku(
+          { category: d.category, tax_override: false },
+          etimsConfig,
+          todayIsoDate()
+        );
+        return { ...d, tax_override: false, tax_ty_cd: inherited.taxTyCd };
+      }
+      const nextBand = band || bulkTaxBand;
+      return { ...d, tax_override: true, tax_ty_cd: nextBand };
+    });
+    setSkuDrafts(nextDrafts);
+
+    const savedTargets = nextDrafts.filter((d) => selectedSet.has(d.id) && !d.isNew);
+    if (savedTargets.length > 0 && locationComplete) {
+      setSaving(true);
+      try {
+        const upserts: Partial<VendorSku>[] = savedTargets.map((d) => ({
+          id: d.id,
+          sku_code: d.sku_code,
+          name: d.name,
+          category: d.category,
+          unit: d.unit,
+          cost_price: Math.max(0, Number(d.cost_price || 0)),
+          sell_price: Math.max(0, Number(d.sell_price || 0)),
+          units_remaining: Math.max(0, Number(d.units_remaining || 0)),
+          reorder_level: Math.max(0, Number(d.reorder_level || 0)),
+          published: d.published,
+          tax_ty_cd: d.tax_ty_cd,
+          tax_override: mode === 'override',
+        }));
+        const res = await api.bulkSaveSkus(session.token, upserts, []);
+        if (res.skus) {
+          setSkus(res.skus);
+          setSkuDrafts(res.skus.map(toSkuDraft));
+        }
+      } catch (err) {
+        onNotify(err instanceof Error ? err.message : 'Bulk tax update failed', 'err');
+      } finally {
+        setSaving(false);
+      }
+    }
+    setSelectedSkuIds([]);
+    onNotify(
+      mode === 'inherit'
+        ? `Reset ${selectedSkuIds.length} SKU(s) to inherit Category VAT Rules`
+        : `Applied Band ${band || bulkTaxBand} override to ${selectedSkuIds.length} SKU(s)`
+    );
   };
 
   // Multi-item Restock / Purchase & Expense handler
@@ -2630,6 +2733,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     prices_tax_inclusive?: boolean;
     catering_or_levy_pct?: number;
     auto_fiscalize_pos?: boolean;
+    category_tax_rules?: Record<string, CategoryTaxRule>;
+    scheduled_tax_rules?: ScheduledTaxRule[];
   }) => {
     setSaving(true);
     try {
@@ -2639,6 +2744,206 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       onNotify(`Saved KRA eTIMS settings (${res.etims_config.mode.toUpperCase()})`);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleRefreshLicenseToken = async () => {
+    setLicenseBusy(true);
+    try {
+      const res = await api.refreshBusinessLicense(session.token, {
+        tier: subscriptionTier,
+        billing: subscriptionBilling,
+      });
+      setOfflineLicense(res.license);
+      setSubscriptionTier(res.tier);
+      setSubscriptionBilling(res.billing);
+      const nextLastSeen = updateMonotonicLastSeen(licenseLastSeenMs, res.server_now_ms || Date.now());
+      setLicenseLastSeenMs(nextLastSeen);
+      try {
+        localStorage.setItem(`maze_offline_license_${session.uid}`, JSON.stringify(res.license));
+        localStorage.setItem(`maze_license_last_seen_${session.uid}`, String(nextLastSeen));
+      } catch {
+        // ignore quota issues
+      }
+      onNotify('Signed offline license refreshed (5-day grace window active)');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to refresh offline license', 'err');
+    } finally {
+      setLicenseBusy(false);
+    }
+  };
+
+  const handleCheckoutSubscription = async (
+    targetTier: SubscriptionTierId,
+    billing: 'monthly' | 'annual'
+  ) => {
+    setLicenseBusy(true);
+    try {
+      const res = await api.checkoutBusinessSubscription(session.token, {
+        tier: targetTier,
+        billing,
+      });
+      setOfflineLicense(res.license);
+      setSubscriptionTier(res.tier);
+      setSubscriptionBilling(res.billing);
+      const nextLastSeen = updateMonotonicLastSeen(licenseLastSeenMs, res.server_now_ms || Date.now());
+      setLicenseLastSeenMs(nextLastSeen);
+      try {
+        localStorage.setItem(`maze_offline_license_${session.uid}`, JSON.stringify(res.license));
+        localStorage.setItem(`maze_license_last_seen_${session.uid}`, String(nextLastSeen));
+      } catch {
+        // ignore quota issues
+      }
+      onNotify(`Activated ${targetTier.toUpperCase()} (${billing}) license · KES ${res.amount_kes}`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Subscription checkout failed', 'err');
+    } finally {
+      setLicenseBusy(false);
+    }
+  };
+
+  const handleFlushCompactBatchSync = async () => {
+    if (offlinePosBatches.length === 0) {
+      onNotify('No queued offline POS batches to compress and sync.');
+      return;
+    }
+    setBatchSyncBusy(true);
+    try {
+      const remaining: OfflinePosBatch[] = [];
+      let syncedTotal = 0;
+      for (const batch of offlinePosBatches) {
+        const receiptNo = `MZ-B-${Date.now().toString(36).toUpperCase().slice(-5)}`;
+        const toPmCode = (pm: unknown): string => {
+          if (pm === 'mpesa') return 'm';
+          if (pm === 'card') return 'k';
+          if (pm === 'bank_transfer') return 'b';
+          if (pm === 'credit') return 'r';
+          if (pm === 'wallet_qr') return 'w';
+          if (pm === 'split') return 's';
+          return 'c';
+        };
+        const lines = batch.items.map((it) => {
+          const skuId = String(it.sku_id || '');
+          const sku = skus.find((s) => s.id === skuId);
+          const qty = Math.max(0.01, Number(it.qty || 1));
+          const unitPrice = Number(it.unit_price || sku?.sell_price || 0);
+          return {
+            s: skuId,
+            q: qty,
+            p: unitPrice,
+            m: toPmCode(it.payment_method),
+            r: receiptNo,
+          };
+        });
+        const compactPayload: CompactBatchPayload = {
+          batch_id: `compact_${batch.id || Date.now().toString(36)}`,
+          business_date: batch.date || todayIsoDate(),
+          branch_id: 'main',
+          lines,
+        };
+        try {
+          const payloadGzB64 = await gzipCompressJsonBase64(compactPayload);
+          const res = await api.submitCompactSalesBatch(session.token, {
+            payload_gz_b64: payloadGzB64,
+          });
+          if (res.skus) {
+            setSkus(res.skus);
+            setSkuDrafts(res.skus.map(toSkuDraft));
+          }
+          if (res.sales) setSales(res.sales);
+          syncedTotal += 1;
+        } catch {
+          remaining.push(batch);
+        }
+      }
+      setOfflinePosBatches(remaining);
+      saveOfflinePosSalesQueue(session.uid, remaining);
+      if (syncedTotal > 0) {
+        await onRefreshVendorMarket();
+        onNotify(`Gzipped & synced ${syncedTotal} compact POS batch(es) to D1`);
+      } else {
+        onNotify('Compact batch sync failed — check network connection.', 'err');
+      }
+    } finally {
+      setBatchSyncBusy(false);
+    }
+  };
+
+  const handleExportMazeBackup = async () => {
+    if (backupPassword.trim().length < 6) {
+      onNotify('Enter an archive password of at least 6 characters.', 'err');
+      return;
+    }
+    setBackupBusy(true);
+    try {
+      const snapshot = {
+        profile,
+        skus,
+        restocks,
+        sales,
+        etims_config: etimsConfig,
+        exported_at: new Date().toISOString(),
+      };
+      const envelope = await encryptMazeBackup(snapshot, backupPassword, {
+        shop_name: profile.shop_name || session.username,
+        sku_count: skus.length,
+        sales_count: sales.length,
+        restock_count: restocks.length,
+      });
+      const blob = new Blob([JSON.stringify(envelope, null, 2)], {
+        type: 'application/json;charset=utf-8;',
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${(profile.shop_name || session.username || 'maze')
+        .replace(/[^a-z0-9]+/gi, '-')
+        .toLowerCase()}-${todayIsoDate()}.mazebackup`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setBackupModalMode(null);
+      setBackupPassword('');
+      onNotify(`Encrypted .mazebackup downloaded (${skus.length} SKUs, ${sales.length} sales)`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to create encrypted backup', 'err');
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const handleImportMazeBackupFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!backupPassword.trim()) {
+      onNotify('Enter the backup decryption password first.', 'err');
+      return;
+    }
+    setBackupBusy(true);
+    try {
+      const text = await file.text();
+      const { data } = await decryptMazeBackup<{
+        skus?: VendorSku[];
+        etims_config?: EtimsVendorConfig;
+      }>(text, backupPassword);
+      const restoredSkus = Array.isArray(data?.skus) ? data.skus : [];
+      if (restoredSkus.length > 0 && locationComplete) {
+        const res = await api.bulkSaveSkus(session.token, restoredSkus, []);
+        if (res.skus) {
+          setSkus(res.skus);
+          setSkuDrafts(res.skus.map(toSkuDraft));
+        }
+      } else if (restoredSkus.length > 0) {
+        setSkus(restoredSkus);
+        setSkuDrafts(restoredSkus.map(toSkuDraft));
+      }
+      setBackupModalMode(null);
+      setBackupPassword('');
+      onNotify(`Decrypted & restored ${restoredSkus.length} SKU(s) from .mazebackup`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not decrypt backup file', 'err');
+    } finally {
+      setBackupBusy(false);
     }
   };
 
@@ -2772,7 +3077,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       const taxTyCd = effectiveTaxTypeForSku(
         sku,
         etimsConfig.tax_regime,
-        etimsConfig.default_tax_ty_cd
+        etimsConfig.default_tax_ty_cd,
+        etimsConfig,
+        saleDate
       );
       return calculateEtimsLineTax({
         qty: Math.max(0, Number(r.qty || 0)),
@@ -2785,7 +3092,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       itemCount: valid.length,
       totals: calculateEtimsReceiptTotals(calcs),
     };
-  }, [etimsConfig.default_tax_ty_cd, etimsConfig.prices_tax_inclusive, etimsConfig.tax_regime, saleRows, skus]);
+  }, [etimsConfig, saleDate, saleRows, skus]);
 
   const saleDraftTotal = saleCartSummary.totals.totAmt;
 
@@ -3252,7 +3559,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       const taxTyCd = effectiveTaxTypeForSku(
         sku,
         etimsConfig.tax_regime,
-        etimsConfig.default_tax_ty_cd
+        etimsConfig.default_tax_ty_cd,
+        etimsConfig,
+        saleDate
       );
       const taxCalc = calculateEtimsLineTax({
         qty: Number(r.qty),
@@ -4303,7 +4612,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       setSaving(true);
       setAdStatusNotice(null);
       try {
-        const selectedTierSpec = getAdTierSpec(existingDraft?.ad_tier || adTier);
+        const selectedTierSpec = resolveAdTierSpec(existingDraft?.ad_tier || adTier, platformPricing);
         const res = await api.submitVendorAd(session.token, {
           title: titleVal,
           description: descVal,
@@ -4348,7 +4657,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     setSaving(true);
     setAdStatusNotice(null);
     try {
-      const selectedTierSpec = getAdTierSpec(existingDraft?.ad_tier || adTier);
+      const selectedTierSpec = resolveAdTierSpec(existingDraft?.ad_tier || adTier, platformPricing);
       const res = await api.requestAdPublish(session.token, {
         ...(existingDraft ? { id: existingDraft.id } : {}),
         title: titleVal,
@@ -6851,6 +7160,51 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     </div>
                   </div>
 
+                  {selectedSkuIds.length > 0 && (
+                    <div className="rounded-xl border border-indigo-200 bg-indigo-50/80 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="font-bold text-indigo-950">
+                        {selectedSkuIds.length} SKU(s) selected for bulk KRA tax action
+                      </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <select
+                          value={bulkTaxBand}
+                          onChange={(e) => setBulkTaxBand(e.target.value as KraTaxTypeCode)}
+                          aria-label="Bulk KRA Tax Band"
+                          className="rounded-lg border border-indigo-300 bg-white px-2.5 py-1.5 text-xs font-semibold"
+                        >
+                          {Object.values(ETIMS_TAX_TYPE_LABELS).map((t) => (
+                            <option key={t.code} value={t.code}>
+                              {t.label}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={() => void handleApplyBulkTax('override', bulkTaxBand)}
+                          className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold"
+                        >
+                          Apply Band {bulkTaxBand} Override
+                        </button>
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={() => void handleApplyBulkTax('inherit')}
+                          className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold hover:bg-slate-50"
+                        >
+                          Reset to Inherited Rule
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedSkuIds([])}
+                          className="px-2 py-1 text-slate-500 hover:text-slate-900 font-medium"
+                        >
+                          Clear
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   {filteredSkus.length === 0 ? (
                     <div className="rounded-xl border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500">
                       {vertical.fields.emptyStateCopy}
@@ -6963,12 +7317,51 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     </button>
                                   </div>
                                   <div className="flex flex-wrap items-center gap-1.5">
+                                    <label className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 cursor-pointer">
+                                      <input
+                                        type="checkbox"
+                                        checked={selectedSkuIds.includes(row.id)}
+                                        onChange={(e) =>
+                                          setSelectedSkuIds((prev) =>
+                                            e.target.checked
+                                              ? Array.from(new Set([...prev, row.id]))
+                                              : prev.filter((id) => id !== row.id)
+                                          )
+                                        }
+                                        className="rounded border-slate-300"
+                                      />
+                                      Select
+                                    </label>
                                     <span className="font-mono text-[11px] font-semibold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-md">
                                       {row.sku_code || vertical.fields.codePlaceholder}
                                     </span>
                                     <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${badgeClass}`}>
                                       {badge.label}
                                     </span>
+                                    {(() => {
+                                      const taxInfo = getEffectiveTaxDetailsForSku(
+                                        {
+                                          category: row.category,
+                                          tax_ty_cd: row.tax_ty_cd,
+                                          tax_override: row.tax_override,
+                                        },
+                                        etimsConfig,
+                                        todayIsoDate()
+                                      );
+                                      return (
+                                        <span
+                                          title={taxInfo.ruleLabel}
+                                          className={`px-2 py-0.5 rounded-md text-[10px] font-semibold ${
+                                            taxInfo.source === 'sku_override'
+                                              ? 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+                                              : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                          }`}
+                                        >
+                                          Band {taxInfo.taxTyCd} ·{' '}
+                                          {taxInfo.source === 'sku_override' ? 'Override' : 'Inherited'}
+                                        </span>
+                                      );
+                                    })()}
                                     <span
                                       className={`text-[11px] font-bold tabular-nums ${
                                         liveMargin >= 15
@@ -7226,16 +7619,47 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   />
                                 </div>
                                 <div className="col-span-2">
-                                  <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
-                                    KRA eTIMS Tax Band
-                                  </label>
+                                  <div className="flex items-center justify-between gap-2 mb-0.5">
+                                    <label className="block text-[10px] font-semibold text-slate-500">
+                                      KRA eTIMS Tax Band ({row.tax_override ? 'SKU Override' : 'Category Inherited'})
+                                    </label>
+                                    {row.tax_override && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setSkuDrafts((prev) =>
+                                            prev.map((d) =>
+                                              d.id === row.id
+                                                ? {
+                                                    ...d,
+                                                    tax_override: false,
+                                                    tax_ty_cd: getEffectiveTaxDetailsForSku(
+                                                      { category: d.category, tax_override: false },
+                                                      etimsConfig,
+                                                      todayIsoDate()
+                                                    ).taxTyCd,
+                                                  }
+                                                : d
+                                            )
+                                          )
+                                        }
+                                        className="text-[10px] font-semibold text-[#1F5FCF] hover:underline"
+                                      >
+                                        Reset to Inherited
+                                      </button>
+                                    )}
+                                  </div>
                                   <select
                                     value={row.tax_ty_cd}
                                     onChange={(e) =>
                                       setSkuDrafts((prev) =>
                                         prev.map((d) =>
                                           d.id === row.id
-                                            ? { ...d, tax_ty_cd: e.target.value as KraTaxTypeCode }
+                                            ? {
+                                                ...d,
+                                                tax_ty_cd: e.target.value as KraTaxTypeCode,
+                                                tax_override: true,
+                                              }
                                             : d
                                         )
                                       )
@@ -7409,7 +7833,25 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         <table className="w-full text-xs">
                           <thead>
                             <tr className="border-b border-slate-200 text-left text-slate-500">
-                              <th className="py-2 pr-2">{vertical.fields.codeLabel}</th>
+                              <th className="py-2 pr-2">
+                                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    aria-label="Select all visible SKUs"
+                                    checked={
+                                      filteredSkus.length > 0 &&
+                                      filteredSkus.every((s) => selectedSkuIds.includes(s.id))
+                                    }
+                                    onChange={(e) =>
+                                      setSelectedSkuIds(
+                                        e.target.checked ? filteredSkus.map((s) => s.id) : []
+                                      )
+                                    }
+                                    className="rounded border-slate-300"
+                                  />
+                                  <span>{vertical.fields.codeLabel}</span>
+                                </label>
+                              </th>
                               <th className="py-2 pr-2">{vertical.fields.nameLabel}</th>
                               <th className="py-2 pr-2">Category &amp; Unit</th>
                               <th className="py-2 pr-2 text-right">{vertical.fields.costLabel}</th>
@@ -7442,19 +7884,34 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                 <React.Fragment key={row.id}>
                                   <tr className={low ? 'bg-amber-50/50' : ''}>
                                     <td className="py-1.5 pr-2 space-y-1">
-                                      <input
-                                        type="text"
-                                        value={row.sku_code}
-                                        onChange={(e) =>
-                                          setSkuDrafts((prev) =>
-                                            prev.map((d) =>
-                                              d.id === row.id ? { ...d, sku_code: e.target.value } : d
+                                      <div className="flex items-center gap-1.5">
+                                        <input
+                                          type="checkbox"
+                                          aria-label={`Select ${row.name || row.sku_code}`}
+                                          checked={selectedSkuIds.includes(row.id)}
+                                          onChange={(e) =>
+                                            setSelectedSkuIds((prev) =>
+                                              e.target.checked
+                                                ? Array.from(new Set([...prev, row.id]))
+                                                : prev.filter((id) => id !== row.id)
                                             )
-                                          )
-                                        }
-                                        placeholder={vertical.fields.codePlaceholder}
-                                        className="w-24 rounded border border-slate-300 px-1.5 py-1 bg-white font-mono"
-                                      />
+                                          }
+                                          className="rounded border-slate-300"
+                                        />
+                                        <input
+                                          type="text"
+                                          value={row.sku_code}
+                                          onChange={(e) =>
+                                            setSkuDrafts((prev) =>
+                                              prev.map((d) =>
+                                                d.id === row.id ? { ...d, sku_code: e.target.value } : d
+                                              )
+                                            )
+                                          }
+                                          placeholder={vertical.fields.codePlaceholder}
+                                          className="w-20 rounded border border-slate-300 px-1.5 py-1 bg-white font-mono"
+                                        />
+                                      </div>
                                       {(vertical.fields.showBarcode || showRowBarcodes) && (
                                         <div className="flex items-center gap-1">
                                           <input
@@ -7860,16 +8317,47 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                             </div>
                                           ))}
                                           <div>
-                                            <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
-                                              KRA Tax Code
-                                            </label>
+                                            <div className="flex items-center justify-between gap-2 mb-0.5">
+                                              <label className="block text-[10px] font-semibold text-slate-500">
+                                                KRA Tax ({row.tax_override ? 'Override' : 'Inherited'})
+                                              </label>
+                                              {row.tax_override && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    setSkuDrafts((prev) =>
+                                                      prev.map((d) =>
+                                                        d.id === row.id
+                                                          ? {
+                                                              ...d,
+                                                              tax_override: false,
+                                                              tax_ty_cd: getEffectiveTaxDetailsForSku(
+                                                                { category: d.category, tax_override: false },
+                                                                etimsConfig,
+                                                                todayIsoDate()
+                                                              ).taxTyCd,
+                                                            }
+                                                          : d
+                                                      )
+                                                    )
+                                                  }
+                                                  className="text-[10px] font-semibold text-[#1F5FCF] hover:underline"
+                                                >
+                                                  Inherit
+                                                </button>
+                                              )}
+                                            </div>
                                             <select
                                               value={row.tax_ty_cd}
                                               onChange={(e) =>
                                                 setSkuDrafts((prev) =>
                                                   prev.map((d) =>
                                                     d.id === row.id
-                                                      ? { ...d, tax_ty_cd: e.target.value as KraTaxTypeCode }
+                                                      ? {
+                                                          ...d,
+                                                          tax_ty_cd: e.target.value as KraTaxTypeCode,
+                                                          tax_override: true,
+                                                        }
                                                       : d
                                                   )
                                                 )
@@ -8428,7 +8916,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           const rowTaxBand = effectiveTaxTypeForSku(
                             rowSku,
                             etimsConfig.tax_regime,
-                            etimsConfig.default_tax_ty_cd
+                            etimsConfig.default_tax_ty_cd,
+                            etimsConfig,
+                            saleDate
                           );
                           return (
                             <div
@@ -10672,7 +11162,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                               Choose Advertisement Tier
                             </span>
                             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                              {Object.values(AD_TIERS).map((tier) => {
+                              {Object.values(platformPricing.ad_tiers).map((tier) => {
                                 const selected = adTier === tier.id;
                                 return (
                                   <button
@@ -10803,7 +11293,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                               <Smartphone className="w-4 h-4" />
                               {saving
                                 ? 'Sending STK Push...'
-                                : `Pay Ksh ${getAdTierSpec(adTier).amount_kes} (${getAdTierSpec(adTier).duration_days}d) & Publish via M-Pesa`}
+                                : `Pay Ksh ${resolveAdTierSpec(adTier, platformPricing).amount_kes} (${resolveAdTierSpec(adTier, platformPricing).duration_days}d) & Publish via M-Pesa`}
                             </>
                           )}
                         </button>
@@ -10821,7 +11311,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                               <div className="flex items-center gap-1 shrink-0">
                                 {ad.ad_tier && (
                                   <span className="px-1.5 py-0.5 rounded bg-blue-50 text-[#1F5FCF] text-[10px] font-bold">
-                                    {getAdTierSpec(ad.ad_tier).label}
+                                    {resolveAdTierSpec(ad.ad_tier, platformPricing).label}
                                   </span>
                                 )}
                                 <span
@@ -12284,6 +12774,214 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   </div>
                 </section>
 
+                {/* Subscription License, Offline Resilience & Encrypted .mazebackup Vault */}
+                {(() => {
+                  const licState = evaluateOfflineLicenseState({
+                    license: offlineLicense,
+                    nowMs: Date.now(),
+                    lastSeenMs: licenseLastSeenMs,
+                  });
+                  const activePlan =
+                    platformPricing.subscription_tiers[subscriptionTier] ||
+                    SUBSCRIPTION_TIERS[subscriptionTier];
+                  return (
+                    <section className="bento-glass p-4 sm:p-5 space-y-4">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="text-sm font-bold text-slate-900">
+                              POS Subscription, Offline Resilience &amp; Vault Backup
+                            </h3>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                                licState.status === 'valid'
+                                  ? 'bg-[#ECF9F0] text-[#248F3B]'
+                                  : licState.status === 'grace_period'
+                                    ? 'bg-amber-50 text-[#D97706]'
+                                    : 'bg-slate-100 text-slate-700'
+                              }`}
+                            >
+                              {activePlan.label} ·{' '}
+                              {licState.status === 'valid'
+                                ? `${licState.days_remaining}d left`
+                                : licState.status === 'grace_period'
+                                  ? `Grace ${licState.grace_days_remaining}d`
+                                  : licState.status.replace('_', ' ')}
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-500 mt-0.5">
+                            Up to {offlineLicense?.payload.max_tills ?? activePlan.max_tills} till(s) &amp;{' '}
+                            {offlineLicense?.payload.max_branches ?? activePlan.max_branches} branch(es) · Signed HMAC-SHA256 offline continuity with 5-day grace &amp; clock rollback protection.
+                          </p>
+                          {licState.reason && (
+                            <p className="text-[11px] font-medium text-amber-800 mt-1">
+                              {licState.reason}
+                            </p>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={licenseBusy || !isOnline}
+                            onClick={() => void handleRefreshLicenseToken()}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                          >
+                            <RefreshCw className={`w-3.5 h-3.5 ${licenseBusy ? 'animate-spin' : ''}`} />
+                            Refresh License
+                          </button>
+                          {offlinePosBatches.length > 0 && (
+                            <button
+                              type="button"
+                              disabled={batchSyncBusy || !isOnline}
+                              onClick={() => void handleFlushCompactBatchSync()}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-semibold disabled:opacity-50"
+                            >
+                              <Upload className="w-3.5 h-3.5" />
+                              {batchSyncBusy
+                                ? 'Compressing...'
+                                : `Sync Gzipped Batch (${offlinePosBatches.length})`}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        {(['starter', 'growth', 'enterprise'] as SubscriptionTierId[]).map((tid) => {
+                          const plan =
+                            platformPricing.subscription_tiers[tid] || SUBSCRIPTION_TIERS[tid];
+                          const isCurrent = subscriptionTier === tid;
+                          return (
+                            <div
+                              key={tid}
+                              className={`rounded-xl border p-3 text-xs space-y-2 ${
+                                isCurrent
+                                  ? 'border-[#2EAB48] bg-[#ECF9F0]/60'
+                                  : 'border-slate-200 bg-white'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="font-bold text-slate-900">{plan.label}</span>
+                                <span className="font-mono font-bold text-[#248F3B] tabular-nums">
+                                  KES {plan.monthly_kes}/mo
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-slate-600">{plan.tagline}</p>
+                              <p className="text-[10px] font-mono text-slate-500">
+                                {plan.max_tills} Tills · {plan.max_branches} Branches · KES {plan.annual_kes}/yr
+                              </p>
+                              <div className="flex items-center gap-1.5 pt-0.5">
+                                <button
+                                  type="button"
+                                  disabled={licenseBusy || !isOnline}
+                                  onClick={() => void handleCheckoutSubscription(tid, 'monthly')}
+                                  className="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-900 text-white font-semibold hover:bg-slate-800 disabled:opacity-50"
+                                >
+                                  {isCurrent && subscriptionBilling === 'monthly'
+                                    ? 'Renew Monthly'
+                                    : 'Select Monthly'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={licenseBusy || !isOnline}
+                                  onClick={() => void handleCheckoutSubscription(tid, 'annual')}
+                                  className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold hover:bg-slate-50 disabled:opacity-50"
+                                >
+                                  Annual
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/80">
+                        <div className="text-xs text-slate-600">
+                          <span className="font-semibold text-slate-900">
+                            Encrypted Offline Ledger (.mazebackup):
+                          </span>{' '}
+                          AES-GCM-256 + PBKDF2 password-locked portable snapshot of SKUs, sales &amp; restocks.
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setBackupModalMode((m) => (m === 'export' ? null : 'export'))
+                            }
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            Export .mazebackup
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setBackupModalMode((m) => (m === 'restore' ? null : 'restore'))
+                            }
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                          >
+                            <Upload className="w-3.5 h-3.5" />
+                            Restore .mazebackup
+                          </button>
+                        </div>
+                      </div>
+
+                      {backupModalMode && (
+                        <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-3 flex flex-wrap items-center gap-2 text-xs">
+                          <input
+                            type="password"
+                            value={backupPassword}
+                            onChange={(e) => setBackupPassword(e.target.value)}
+                            placeholder={
+                              backupModalMode === 'export'
+                                ? 'Set archive password (min 6 chars)'
+                                : 'Enter archive password to decrypt'
+                            }
+                            className="flex-1 min-w-[200px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                          />
+                          {backupModalMode === 'export' ? (
+                            <button
+                              type="button"
+                              disabled={backupBusy}
+                              onClick={() => void handleExportMazeBackup()}
+                              className="px-3.5 py-1.5 rounded-lg bg-indigo-600 text-white font-semibold hover:bg-indigo-700 disabled:opacity-50"
+                            >
+                              {backupBusy ? 'Encrypting...' : 'Download Encrypted Backup'}
+                            </button>
+                          ) : (
+                            <>
+                              <input
+                                ref={restoreBackupInputRef}
+                                type="file"
+                                accept=".mazebackup,application/json"
+                                onChange={handleImportMazeBackupFile}
+                                className="hidden"
+                              />
+                              <button
+                                type="button"
+                                disabled={backupBusy}
+                                onClick={() => restoreBackupInputRef.current?.click()}
+                                className="px-3.5 py-1.5 rounded-lg bg-indigo-600 text-white font-semibold hover:bg-indigo-700 disabled:opacity-50"
+                              >
+                                {backupBusy ? 'Decrypting...' : 'Choose .mazebackup File'}
+                              </button>
+                            </>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setBackupModalMode(null);
+                              setBackupPassword('');
+                            }}
+                            className="px-2.5 py-1.5 text-slate-600 hover:text-slate-900 font-semibold"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      )}
+                    </section>
+                  );
+                })()}
+
                 {/* Quick Actions (2-column) */}
                 <section className="space-y-2.5">
                   <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500 px-1">
@@ -12592,6 +13290,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         config={etimsConfig}
         queue={etimsQueue}
         saving={saving}
+        businessType={vertical.id}
         onClose={() => setShowEtimsModal(false)}
         onSaveConfig={handleSaveEtimsConfig}
         onSyncQueue={handleSyncEtimsQueue}

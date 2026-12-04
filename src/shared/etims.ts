@@ -1,10 +1,13 @@
 import { normalizeBusinessVerticalId, type BusinessVerticalId } from './businessVerticals.ts';
 import type {
   BusinessTaxRegime,
+  CategoryTaxRule,
   EtimsVendorConfig,
   KraPaymentTypeCode,
   KraTaxTypeCode,
   SalePaymentMethod,
+  ScheduledTaxRule,
+  TaxResolutionSource,
   VendorSku,
 } from './types.ts';
 
@@ -208,7 +211,66 @@ export const ETIMS_VERTICAL_DEFAULTS: Record<BusinessVerticalId, EtimsVerticalDe
     defaultTaxTyCd: 'B',
     label: 'Wholesale Cartons, Bales, Sacks & Pallets',
   },
+  'Agrovet & Farm': {
+    verticalId: 'Agrovet & Farm',
+    itemClsCd: '10161500',
+    pkgUnitCd: 'BG',
+    qtyUnitCd: 'KG',
+    itemTyCd: '2',
+    defaultTaxTyCd: 'A',
+    label: 'Fertilizers, Certified Seeds, Livestock Feeds & Vet Meds',
+  },
+  'Pharmacy & Chemists': {
+    verticalId: 'Pharmacy & Chemists',
+    itemClsCd: '51101500',
+    pkgUnitCd: 'PK',
+    qtyUnitCd: 'U',
+    itemTyCd: '2',
+    defaultTaxTyCd: 'A',
+    label: 'OTC & Prescription Medicines, Vaccines & Medical Devices',
+  },
 };
+
+export const STARTER_CATEGORY_TAX_TEMPLATES: Record<string, Record<string, CategoryTaxRule>> = {
+  Shopping: {
+    Shopping: { category: 'Shopping', tax_ty_cd: 'B', note: 'Standard supermarket packaged goods (16%)' },
+    Groceries: { category: 'Groceries', tax_ty_cd: 'C', note: 'Fresh produce & unprocessed maize/milk staples (0%)' },
+    'Pharmacy & Chemists': { category: 'Pharmacy & Chemists', tax_ty_cd: 'A', note: 'OTC/medical section (Exempt)' },
+    'Agrovet & Farm': { category: 'Agrovet & Farm', tax_ty_cd: 'A', note: 'Fertilizers & farm inputs (Exempt)' },
+    Energy: { category: 'Energy', tax_ty_cd: 'E', note: 'Fuel & LPG aisle (8% Special)' },
+  },
+  'Agrovet & Farm': {
+    'Agrovet & Farm': { category: 'Agrovet & Farm', tax_ty_cd: 'A', note: 'Qualifying fertilizers, seeds, feeds & vet meds (Exempt)' },
+    'Seeds & Fertilizers': { category: 'Seeds & Fertilizers', tax_ty_cd: 'C', note: 'Agricultural inputs zero-rated under VAT Act' },
+    'Livestock Feeds & Veterinary Care': { category: 'Livestock Feeds & Veterinary Care', tax_ty_cd: 'A', note: 'Veterinary medicaments & animal feeds' },
+    'Utilities & Tools': { category: 'Utilities & Tools', tax_ty_cd: 'B', note: 'Knapsack sprayers & general hardware tools (16%)' },
+  },
+  'Pharmacy & Chemists': {
+    'Pharmacy & Chemists': { category: 'Pharmacy & Chemists', tax_ty_cd: 'A', note: 'Registered pharmaceutical medicaments (Exempt)' },
+    'OTC & Prescription Medicines': { category: 'OTC & Prescription Medicines', tax_ty_cd: 'A', note: 'PPB medicinal preparations (Exempt)' },
+    'Medical Devices & First Aid': { category: 'Medical Devices & First Aid', tax_ty_cd: 'A', note: 'Diagnostics, bandages & first-aid kits' },
+    Fashion: { category: 'Fashion', tax_ty_cd: 'B', note: 'Cosmetics, fragrances & beauty retail (16%)' },
+    Shopping: { category: 'Shopping', tax_ty_cd: 'B', note: 'General toiletries & non-medicinal retail (16%)' },
+  },
+};
+
+export function buildCategoryTaxTemplateForVertical(
+  verticalOrCategory?: string
+): Record<string, CategoryTaxRule> {
+  const id = normalizeBusinessVerticalId(verticalOrCategory);
+  if (STARTER_CATEGORY_TAX_TEMPLATES[id]) {
+    return { ...STARTER_CATEGORY_TAX_TEMPLATES[id] };
+  }
+  const def = getEtimsVerticalDefaults(id);
+  return {
+    [id]: {
+      category: id,
+      tax_ty_cd: def.defaultTaxTyCd,
+      item_cls_cd: def.itemClsCd,
+      note: def.label,
+    },
+  };
+}
 
 export function defaultEtimsConfig(overrides?: Partial<EtimsVendorConfig>): EtimsVendorConfig {
   return {
@@ -226,6 +288,8 @@ export function defaultEtimsConfig(overrides?: Partial<EtimsVendorConfig>): Etim
     auto_fiscalize_pos: true,
     last_invc_no: 0,
     last_synced_at: null,
+    category_tax_rules: {},
+    scheduled_tax_rules: [],
     ...overrides,
   };
 }
@@ -247,21 +311,276 @@ export function normalizeKraTaxType(raw: unknown, fallback: KraTaxTypeCode = 'B'
   return fallback;
 }
 
-export function effectiveTaxTypeForSku(
-  sku: Pick<VendorSku, 'tax_ty_cd' | 'category'> | undefined,
-  regime: BusinessTaxRegime = 'vat_registered',
-  businessDefaultTax: KraTaxTypeCode = 'B'
-): KraTaxTypeCode {
+export function getEffectiveTaxDetailsForSku(
+  sku: Pick<VendorSku, 'tax_ty_cd' | 'tax_override' | 'category'> | undefined,
+  config?: Pick<
+    EtimsVendorConfig,
+    'tax_regime' | 'default_tax_ty_cd' | 'category_tax_rules' | 'scheduled_tax_rules'
+  >,
+  refDateIso?: string
+): {
+  taxTyCd: KraTaxTypeCode;
+  source: TaxResolutionSource;
+  ruleLabel: string;
+} {
+  const regime = config?.tax_regime || 'vat_registered';
+  const businessDefaultTax = config?.default_tax_ty_cd || 'B';
   if (regime !== 'vat_registered') {
-    return 'D';
+    return {
+      taxTyCd: 'D',
+      source: 'non_vat_regime',
+      ruleLabel: regime === 'turnover_tax' ? 'Turnover Tax (3% — Non-VAT Band D)' : 'Non-VAT Registered (Band D)',
+    };
   }
-  if (sku?.tax_ty_cd) {
-    return normalizeKraTaxType(sku.tax_ty_cd, businessDefaultTax);
+
+  // Layer 3: Explicit SKU Override (tax_override === true or legacy explicit sku.tax_ty_cd)
+  if (sku?.tax_override === true && sku?.tax_ty_cd) {
+    const code = normalizeKraTaxType(sku.tax_ty_cd, businessDefaultTax);
+    return {
+      taxTyCd: code,
+      source: 'sku_override',
+      ruleLabel: `SKU Override (Band ${code})`,
+    };
   }
-  if (sku?.category) {
-    return getEtimsVerticalDefaults(sku.category).defaultTaxTyCd;
+
+  const skuCat = String(sku?.category || '').trim();
+  const skuCatLower = skuCat.toLowerCase();
+  const todayIso = (refDateIso || new Date().toISOString().slice(0, 10)).slice(0, 10);
+
+  // Layer 1b/2b: Scheduled Finance Act / Tax Window Effective-Date Rules (category-scoped first, then store-wide)
+  const scheduled = (config?.scheduled_tax_rules || [])
+    .filter((r) => r && r.active !== false && String(r.effective_from || '').slice(0, 10) <= todayIso)
+    .sort((a, b) => String(b.effective_from || '').localeCompare(String(a.effective_from || '')));
+  if (skuCatLower) {
+    const catScheduled = scheduled.find(
+      (r) => String(r.category || '').trim().toLowerCase() === skuCatLower
+    );
+    if (catScheduled) {
+      const code = normalizeKraTaxType(catScheduled.tax_ty_cd, businessDefaultTax);
+      return {
+        taxTyCd: code,
+        source: 'scheduled_rule',
+        ruleLabel: `${catScheduled.name || 'Scheduled Tax Rule'} (${catScheduled.effective_from})`,
+      };
+    }
   }
-  return businessDefaultTax;
+  const globalScheduled = scheduled.find((r) => !String(r.category || '').trim());
+  if (globalScheduled && !sku?.tax_ty_cd) {
+    const code = normalizeKraTaxType(globalScheduled.tax_ty_cd, businessDefaultTax);
+    return {
+      taxTyCd: code,
+      source: 'scheduled_rule',
+      ruleLabel: `${globalScheduled.name || 'Finance Act Rule'} (${globalScheduled.effective_from})`,
+    };
+  }
+
+  // Layer 2: Category Inheritance Rules (if SKU didn't explicitly set a non-overridden legacy band, OR if tax_override is explicitly false)
+  const rules = config?.category_tax_rules || {};
+  if (skuCat && (sku?.tax_override === false || !sku?.tax_ty_cd)) {
+    const exactRule =
+      rules[skuCat] ||
+      Object.values(rules).find((r) => String(r.category || '').trim().toLowerCase() === skuCatLower);
+    if (exactRule) {
+      const code = normalizeKraTaxType(exactRule.tax_ty_cd, businessDefaultTax);
+      return {
+        taxTyCd: code,
+        source: 'category_rule',
+        ruleLabel: `Inherited from ${exactRule.category} (Band ${code})`,
+      };
+    }
+  }
+
+  // Legacy direct tax_ty_cd on SKU when no tax_override flag was explicitly false
+  if (sku?.tax_ty_cd && sku?.tax_override !== false) {
+    const code = normalizeKraTaxType(sku.tax_ty_cd, businessDefaultTax);
+    return {
+      taxTyCd: code,
+      source: 'sku_override',
+      ruleLabel: `Item Band ${code}`,
+    };
+  }
+
+  // Vertical Default for known department
+  if (skuCat) {
+    const vertDef = getEtimsVerticalDefaults(skuCat);
+    return {
+      taxTyCd: vertDef.defaultTaxTyCd,
+      source: 'vertical_default',
+      ruleLabel: `Default for ${vertDef.verticalId} (Band ${vertDef.defaultTaxTyCd})`,
+    };
+  }
+
+  // Layer 1: Store Fallback
+  const fallback = normalizeKraTaxType(businessDefaultTax, 'B');
+  return {
+    taxTyCd: fallback,
+    source: 'store_default',
+    ruleLabel: `Store Default (Band ${fallback})`,
+  };
+}
+
+export function effectiveTaxTypeForSku(
+  sku: Pick<VendorSku, 'tax_ty_cd' | 'tax_override' | 'category'> | undefined,
+  regime: BusinessTaxRegime = 'vat_registered',
+  businessDefaultTax: KraTaxTypeCode = 'B',
+  config?: Partial<EtimsVendorConfig>,
+  refDateIso?: string
+): KraTaxTypeCode {
+  return getEffectiveTaxDetailsForSku(
+    sku,
+    {
+      tax_regime: regime,
+      default_tax_ty_cd: businessDefaultTax,
+      category_tax_rules: config?.category_tax_rules,
+      scheduled_tax_rules: config?.scheduled_tax_rules,
+    },
+    refDateIso
+  ).taxTyCd;
+}
+
+export interface ParsedCsvTaxRow {
+  rowNumber: number;
+  sku_code: string;
+  barcode?: string;
+  name: string;
+  brand?: string;
+  specs?: string;
+  category: string;
+  unit: string;
+  cost_price: number;
+  sell_price: number;
+  units_remaining: number;
+  reorder_level: number;
+  tax_ty_cd?: KraTaxTypeCode;
+  tax_override?: boolean;
+}
+
+export interface ParsedCsvInventoryResult {
+  rows: ParsedCsvTaxRow[];
+  errors: Array<{ rowNumber: number; message: string }>;
+}
+
+export function parseInventoryCsvWithTax(
+  rawText: string,
+  opts?: { defaultCategory?: string; defaultUnit?: string }
+): ParsedCsvInventoryResult {
+  const lines = String(rawText || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length === 0) {
+    return { rows: [], errors: [] };
+  }
+  const parseCsvLine = (line: string): string[] => {
+    const out: string[] = [];
+    let cur = '';
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i += 1) {
+      const ch = line[i];
+      if (ch === '"') {
+        if (inQuotes && line[i + 1] === '"') {
+          cur += '"';
+          i += 1;
+        } else {
+          inQuotes = !inQuotes;
+        }
+      } else if (ch === ',' && !inQuotes) {
+        out.push(cur.trim());
+        cur = '';
+      } else {
+        cur += ch;
+      }
+    }
+    out.push(cur.trim());
+    return out;
+  };
+  const firstCells = parseCsvLine(lines[0]).map((c) => c.toLowerCase());
+  const hasHeader = firstCells.some(
+    (c) => c.includes('product') || c.includes('name') || c.includes('sku')
+  );
+  const dataLines = hasHeader ? lines.slice(1) : lines;
+  const findCol = (needle: string[], fallbackIdx: number) => {
+    if (!hasHeader) return fallbackIdx;
+    const idx = firstCells.findIndex((c) => needle.some((n) => c.includes(n)));
+    return idx >= 0 ? idx : -1;
+  };
+  const iCode = findCol(['sku', 'code'], 0);
+  const iBarcode = findCol(['barcode'], -1);
+  const iName = findCol(['product', 'name', 'item'], 1);
+  const iBrand = findCol(['brand'], -1);
+  const iSpecs = findCol(['spec', 'detail', 'size', 'note'], -1);
+  const iCat = findCol(['category', 'dept'], 2);
+  const iUnit = findCol(['unit'], 3);
+  const iCost = findCol(['cost'], 4);
+  const iSell = findCol(['sell', 'price'], 5);
+  const iStock = findCol(['stock', 'qty', 'available'], 6);
+  const iReorder = findCol(['reorder', 'alert'], 7);
+  const iTaxBand = findCol(['tax_ty', 'tax band', 'tax tier', 'vat band', 'tax'], -1);
+
+  const rows: ParsedCsvTaxRow[] = [];
+  const errors: Array<{ rowNumber: number; message: string }> = [];
+
+  dataLines.forEach((line, idx) => {
+    const rowNumber = hasHeader ? idx + 2 : idx + 1;
+    const cols = parseCsvLine(line);
+    const name = (iName >= 0 ? cols[iName] : cols[1] || cols[0] || '').trim();
+    if (!name) {
+      errors.push({ rowNumber, message: 'Missing product name' });
+      return;
+    }
+    const rawTaxCell = iTaxBand >= 0 ? (cols[iTaxBand] || '').trim().toUpperCase() : '';
+    let parsedTax: KraTaxTypeCode | undefined;
+    let taxOverride = false;
+    if (rawTaxCell && rawTaxCell !== 'INHERIT' && rawTaxCell !== 'AUTO') {
+      const firstChar = rawTaxCell.charAt(0);
+      if (['A', 'B', 'C', 'D', 'E'].includes(firstChar)) {
+        parsedTax = firstChar as KraTaxTypeCode;
+        taxOverride = true;
+      } else if (rawTaxCell.includes('16')) {
+        parsedTax = 'B';
+        taxOverride = true;
+      } else if (rawTaxCell.includes('EXEMPT')) {
+        parsedTax = 'A';
+        taxOverride = true;
+      } else if (rawTaxCell.includes('ZERO') || rawTaxCell === '0' || rawTaxCell === '0%') {
+        parsedTax = 'C';
+        taxOverride = true;
+      } else if (rawTaxCell.includes('8')) {
+        parsedTax = 'E';
+        taxOverride = true;
+      } else {
+        errors.push({ rowNumber, message: `Invalid tax band "${rawTaxCell}" (expected A, B, C, D, E or AUTO)` });
+      }
+    }
+
+    const rawCode = iCode >= 0 ? (cols[iCode] || '').trim() : '';
+    rows.push({
+      rowNumber,
+      sku_code:
+        rawCode ||
+        name
+          .replace(/[^A-Za-z0-9]+/g, '-')
+          .toUpperCase()
+          .slice(0, 16),
+      barcode: (iBarcode >= 0 ? cols[iBarcode] : '') || undefined,
+      name,
+      brand: (iBrand >= 0 ? cols[iBrand] : '') || undefined,
+      specs: (iSpecs >= 0 ? cols[iSpecs] : '') || undefined,
+      category: (iCat >= 0 ? cols[iCat] : '') || opts?.defaultCategory || 'Shopping',
+      unit: (iUnit >= 0 ? cols[iUnit] : '') || opts?.defaultUnit || 'unit(s)',
+      cost_price: Math.max(0, Number((iCost >= 0 ? cols[iCost] : cols[4]) || 0) || 0),
+      sell_price: Math.max(0, Number((iSell >= 0 ? cols[iSell] : cols[5]) || 0) || 0),
+      units_remaining: Math.max(0, Number((iStock >= 0 ? cols[iStock] : cols[6]) || 0) || 0),
+      reorder_level: Math.max(
+        0,
+        Math.round(Number((iReorder >= 0 ? cols[iReorder] : cols[7]) || 5) || 5)
+      ),
+      ...(parsedTax ? { tax_ty_cd: parsedTax } : {}),
+      tax_override: taxOverride,
+    });
+  });
+
+  return { rows, errors };
 }
 
 export function mapPaymentMethodToKraCode(method?: SalePaymentMethod | string): KraPaymentTypeCode {

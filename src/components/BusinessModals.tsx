@@ -21,6 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  buildCategoryTaxTemplateForVertical,
   ETIMS_PAYMENT_LABELS,
   ETIMS_TAX_TYPE_LABELS,
   isValidKraPin,
@@ -41,6 +42,7 @@ import type {
   CardTerminalMode,
   CardTerminalProfile,
   CashDenominations,
+  CategoryTaxRule,
   CloudEcrProviderId,
   DarajaEnv,
   DarajaShortcodeType,
@@ -55,6 +57,7 @@ import type {
   RegisterShift,
   SaleCaptureMode,
   SalePaymentMethod,
+  ScheduledTaxRule,
   ShiftCashMovement,
   ShiftCashMovementType,
   VendorRestockPurchase,
@@ -1688,6 +1691,7 @@ export const EtimsSettingsModal: React.FC<{
   config: EtimsVendorConfig;
   queue: EtimsQueueItem[];
   saving: boolean;
+  businessType?: string;
   onClose: () => void;
   onSaveConfig: (payload: {
     mode: EtimsIntegrationMode;
@@ -1703,6 +1707,8 @@ export const EtimsSettingsModal: React.FC<{
     prices_tax_inclusive?: boolean;
     catering_or_levy_pct?: number;
     auto_fiscalize_pos?: boolean;
+    category_tax_rules?: Record<string, CategoryTaxRule>;
+    scheduled_tax_rules?: ScheduledTaxRule[];
   }) => Promise<void>;
   onSyncQueue: () => Promise<void>;
   onNotify: (msg: string, tone?: 'ok' | 'err') => void;
@@ -1711,11 +1717,13 @@ export const EtimsSettingsModal: React.FC<{
   config,
   queue,
   saving,
+  businessType,
   onClose,
   onSaveConfig,
   onSyncQueue,
   onNotify,
 }) => {
+  const [activeSection, setActiveSection] = useState<'general' | 'categories' | 'scheduled'>('general');
   const [mode, setMode] = useState<EtimsIntegrationMode>(config.mode || 'disabled');
   const [taxRegime, setTaxRegime] = useState<BusinessTaxRegime>(
     config.tax_regime || 'vat_registered'
@@ -1735,11 +1743,25 @@ export const EtimsSettingsModal: React.FC<{
   );
   const [levyPct, setLevyPct] = useState(String(config.catering_or_levy_pct || 0));
   const [autoFiscalizePos, setAutoFiscalizePos] = useState(config.auto_fiscalize_pos !== false);
+  const [categoryRules, setCategoryRules] = useState<Record<string, CategoryTaxRule>>(
+    () => ({ ...(config.category_tax_rules || {}) })
+  );
+  const [scheduledRules, setScheduledRules] = useState<ScheduledTaxRule[]>(
+    () => [...(config.scheduled_tax_rules || [])]
+  );
+  const [newCatName, setNewCatName] = useState('');
+  const [newCatTaxCd, setNewCatTaxCd] = useState<KraTaxTypeCode>('B');
+  const [newCatNote, setNewCatNote] = useState('');
+  const [newSchedName, setNewSchedName] = useState('');
+  const [newSchedDate, setNewSchedDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [newSchedCat, setNewSchedCat] = useState('');
+  const [newSchedTaxCd, setNewSchedTaxCd] = useState<KraTaxTypeCode>('B');
   const [vscuProbeMsg, setVscuProbeMsg] = useState('');
   const [error, setError] = useState('');
 
   React.useEffect(() => {
     if (open) {
+      setActiveSection('general');
       setMode(config.mode || 'disabled');
       setTaxRegime(config.tax_regime || 'vat_registered');
       setTin(config.tin || '');
@@ -1753,6 +1775,15 @@ export const EtimsSettingsModal: React.FC<{
       setPricesTaxInclusive(config.prices_tax_inclusive !== false);
       setLevyPct(String(config.catering_or_levy_pct || 0));
       setAutoFiscalizePos(config.auto_fiscalize_pos !== false);
+      setCategoryRules({ ...(config.category_tax_rules || {}) });
+      setScheduledRules([...(config.scheduled_tax_rules || [])]);
+      setNewCatName('');
+      setNewCatTaxCd('B');
+      setNewCatNote('');
+      setNewSchedName('');
+      setNewSchedDate(new Date().toISOString().slice(0, 10));
+      setNewSchedCat('');
+      setNewSchedTaxCd('B');
       setVscuProbeMsg('');
       setError('');
     }
@@ -1824,6 +1855,8 @@ export const EtimsSettingsModal: React.FC<{
         prices_tax_inclusive: pricesTaxInclusive,
         catering_or_levy_pct: Math.max(0, Math.min(25, Number(levyPct || 0) || 0)),
         auto_fiscalize_pos: autoFiscalizePos,
+        category_tax_rules: categoryRules,
+        scheduled_tax_rules: scheduledRules,
       });
       onClose();
     } catch (err) {
@@ -1866,6 +1899,37 @@ export const EtimsSettingsModal: React.FC<{
               <span>{error}</span>
             </div>
           )}
+
+          {/* 3-Layer Tax Engine Section Tabs */}
+          <div className="flex flex-wrap items-center gap-1.5 pb-2 border-b border-slate-200">
+            {[
+              { id: 'general' as const, label: 'General & OSCU/VSCU' },
+              {
+                id: 'categories' as const,
+                label: `Category Inheritance (${Object.keys(categoryRules).length})`,
+              },
+              {
+                id: 'scheduled' as const,
+                label: `Finance Act Schedule (${scheduledRules.length})`,
+              },
+            ].map((sec) => (
+              <button
+                key={sec.id}
+                type="button"
+                onClick={() => setActiveSection(sec.id)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors ${
+                  activeSection === sec.id
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                }`}
+              >
+                {sec.label}
+              </button>
+            ))}
+          </div>
+
+          {activeSection === 'general' && (
+            <div className="space-y-4">
 
           {/* Integration Mode */}
           <div className="space-y-1.5">
@@ -2154,6 +2218,260 @@ export const EtimsSettingsModal: React.FC<{
               </div>
             )}
           </div>
+            </div>
+          )}
+
+          {activeSection === 'categories' && (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 p-3">
+                <div>
+                  <p className="font-bold text-slate-900">
+                    Layer 2: Category Tax Inheritance Matrix
+                  </p>
+                  <p className="text-[11px] text-slate-600 mt-0.5">
+                    Every SKU inherits its category&apos;s tax code automatically unless explicitly overridden on the SKU.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const starter = buildCategoryTaxTemplateForVertical(
+                      businessType || 'Supermarket & Mini-Mart'
+                    );
+                    setCategoryRules((prev) => ({ ...starter, ...prev }));
+                    onNotify(
+                      `Applied Kenya VAT starter rules for ${businessType || 'your shop'} (${Object.keys(starter).length} categories).`
+                    );
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-semibold shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Apply Starter Rules ({businessType || 'Store'})
+                </button>
+              </div>
+
+              {/* Add new category rule */}
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <input
+                  type="text"
+                  value={newCatName}
+                  onChange={(e) => setNewCatName(e.target.value)}
+                  placeholder="Category (e.g. Animal Feed & Minerals)"
+                  className="sm:col-span-5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                />
+                <select
+                  value={newCatTaxCd}
+                  onChange={(e) => setNewCatTaxCd(e.target.value as KraTaxTypeCode)}
+                  className="sm:col-span-3 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs"
+                >
+                  {Object.values(ETIMS_TAX_TYPE_LABELS).map((t) => (
+                    <option key={t.code} value={t.code}>
+                      {t.label}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  value={newCatNote}
+                  onChange={(e) => setNewCatNote(e.target.value)}
+                  placeholder="Note (e.g. VAT Exempt)"
+                  className="sm:col-span-3 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const cat = newCatName.trim();
+                    if (!cat) return;
+                    setCategoryRules((prev) => ({
+                      ...prev,
+                      [cat]: {
+                        category: cat,
+                        tax_ty_cd: newCatTaxCd,
+                        note: newCatNote.trim() || undefined,
+                        updated: new Date().toISOString().slice(0, 10),
+                      },
+                    }));
+                    setNewCatName('');
+                    setNewCatNote('');
+                  }}
+                  className="sm:col-span-1 inline-flex items-center justify-center rounded-lg bg-slate-900 text-white px-2 py-1.5 font-semibold hover:bg-slate-800"
+                >
+                  Add
+                </button>
+              </div>
+
+              {Object.keys(categoryRules).length === 0 ? (
+                <p className="text-[11px] text-slate-500 py-4 text-center border border-dashed border-slate-200 rounded-xl">
+                  No category rules defined yet. Click &quot;Apply Starter Rules&quot; above to seed Kenya VAT classifications in one click.
+                </p>
+              ) : (
+                <div className="max-h-64 overflow-y-auto divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white">
+                  {Object.entries(categoryRules).map(([catKey, rule]) => (
+                    <div
+                      key={catKey}
+                      className="flex flex-wrap items-center justify-between gap-2 px-3 py-2"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="font-semibold text-slate-900 truncate">{rule.category || catKey}</p>
+                        {rule.note && (
+                          <p className="text-[11px] text-slate-500 truncate">{rule.note}</p>
+                        )}
+                      </div>
+                      <select
+                        value={rule.tax_ty_cd}
+                        onChange={(e) =>
+                          setCategoryRules((prev) => ({
+                            ...prev,
+                            [catKey]: {
+                              ...rule,
+                              tax_ty_cd: e.target.value as KraTaxTypeCode,
+                              updated: new Date().toISOString().slice(0, 10),
+                            },
+                          }))
+                        }
+                        className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold"
+                      >
+                        {Object.values(ETIMS_TAX_TYPE_LABELS).map((t) => (
+                          <option key={t.code} value={t.code}>
+                            {t.label}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCategoryRules((prev) => {
+                            const next = { ...prev };
+                            delete next[catKey];
+                            return next;
+                          })
+                        }
+                        aria-label={`Remove ${catKey} rule`}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-[#D92B2B] hover:bg-red-50"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {activeSection === 'scheduled' && (
+            <div className="space-y-3">
+              <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3">
+                <p className="font-bold text-slate-900">
+                  Layer 3: Finance Act &amp; Effective-Date Tax Rules
+                </p>
+                <p className="text-[11px] text-slate-600 mt-0.5">
+                  Schedule rate changes ahead of KRA Finance Act commencement dates. Rules apply automatically on POS sales from their effective date onward (leave category blank for store-wide).
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <input
+                  type="text"
+                  value={newSchedName}
+                  onChange={(e) => setNewSchedName(e.target.value)}
+                  placeholder="Rule title (e.g. Finance Act Zero-Rate)"
+                  className="sm:col-span-4 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                />
+                <input
+                  type="date"
+                  value={newSchedDate}
+                  onChange={(e) => setNewSchedDate(e.target.value)}
+                  className="sm:col-span-3 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs font-mono"
+                />
+                <input
+                  type="text"
+                  value={newSchedCat}
+                  onChange={(e) => setNewSchedCat(e.target.value)}
+                  placeholder="Category (blank = all)"
+                  className="sm:col-span-2 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs"
+                />
+                <select
+                  value={newSchedTaxCd}
+                  onChange={(e) => setNewSchedTaxCd(e.target.value as KraTaxTypeCode)}
+                  className="sm:col-span-2 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs"
+                >
+                  {Object.values(ETIMS_TAX_TYPE_LABELS).map((t) => (
+                    <option key={t.code} value={t.code}>
+                      Band {t.code} ({t.ratePct}%)
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const name = newSchedName.trim();
+                    if (!name || !newSchedDate) return;
+                    setScheduledRules((prev) => [
+                      ...prev,
+                      {
+                        id: `sched_${Date.now().toString(36)}`,
+                        name,
+                        effective_from: newSchedDate,
+                        category: newSchedCat.trim() || undefined,
+                        tax_ty_cd: newSchedTaxCd,
+                        active: true,
+                      },
+                    ]);
+                    setNewSchedName('');
+                    setNewSchedCat('');
+                  }}
+                  className="sm:col-span-1 inline-flex items-center justify-center rounded-lg bg-slate-900 text-white px-2 py-1.5 font-semibold hover:bg-slate-800"
+                >
+                  Add
+                </button>
+              </div>
+
+              {scheduledRules.length === 0 ? (
+                <p className="text-[11px] text-slate-500 py-4 text-center border border-dashed border-slate-200 rounded-xl">
+                  No scheduled tax rules configured.
+                </p>
+              ) : (
+                <div className="max-h-60 overflow-y-auto divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white">
+                  {scheduledRules.map((sr) => (
+                    <div
+                      key={sr.id}
+                      className="flex flex-wrap items-center justify-between gap-2 px-3 py-2"
+                    >
+                      <label className="flex items-center gap-2 min-w-0 flex-1 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={sr.active}
+                          onChange={(e) =>
+                            setScheduledRules((prev) =>
+                              prev.map((x) => (x.id === sr.id ? { ...x, active: e.target.checked } : x))
+                            )
+                          }
+                          className="rounded border-slate-300 text-[#2EAB48]"
+                        />
+                        <div className="min-w-0">
+                          <p className="font-semibold text-slate-900 truncate">{sr.name}</p>
+                          <p className="text-[11px] text-slate-500 font-mono">
+                            Effective {sr.effective_from} · {sr.category ? `Category: ${sr.category}` : 'Store-wide'}
+                          </p>
+                        </div>
+                      </label>
+                      <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-800 font-mono font-semibold text-[11px]">
+                        Band {sr.tax_ty_cd} ({ETIMS_TAX_TYPE_LABELS[sr.tax_ty_cd]?.ratePct ?? 0}%)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setScheduledRules((prev) => prev.filter((x) => x.id !== sr.id))}
+                        aria-label={`Delete scheduled rule ${sr.name}`}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-[#D92B2B] hover:bg-red-50"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
             <button

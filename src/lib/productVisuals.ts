@@ -167,6 +167,14 @@ const DEPARTMENT_STYLES: Record<
     frameClass: 'bg-gradient-to-br from-slate-100/95 via-stone-50/90 to-white border-slate-300/80 shadow-xs',
     badgeClass: 'bg-slate-600/12 text-slate-900 border-slate-300/70',
   },
+  'Agrovet & Farm': {
+    frameClass: 'bg-gradient-to-br from-green-50/95 via-emerald-50/90 to-white border-green-300/80 shadow-xs',
+    badgeClass: 'bg-green-600/12 text-green-900 border-green-300/70',
+  },
+  'Pharmacy & Chemists': {
+    frameClass: 'bg-gradient-to-br from-teal-50/95 via-cyan-50/90 to-white border-teal-300/80 shadow-xs',
+    badgeClass: 'bg-teal-600/12 text-teal-900 border-teal-300/70',
+  },
 };
 
 interface PhraseVisualEntry {
@@ -977,6 +985,18 @@ const KEYWORD_RULES: KeywordVisualRule[] = [
     label: 'Wholesale & Depot Bulk',
     department: 'Wholesalers & Distributors',
   },
+  {
+    pattern: /\b(dap|can|npk|fertilizer|yara|kenya seed|h614d|dairy meal|layers mash|dewormer|acaricide|amitraz|albendazole|agrovet|knapsack sprayer|certified seed)\b/i,
+    iconKey: 'jembe',
+    label: 'Agrovet & Farm Inputs',
+    department: 'Agrovet & Farm',
+  },
+  {
+    pattern: /\b(amoxicillin|ibuprofen|cetirizine|omeprazole|coartem|ors|glucometer|bp monitor|pulse oximeter|thermometer|antibiotic|chemist|pharmacy|blister strip)\b/i,
+    iconKey: 'medicine',
+    label: 'Pharmacy & Medicine',
+    department: 'Pharmacy & Chemists',
+  },
 ];
 
 const DEPARTMENT_FALLBACK_ICON: Record<DepartmentTone, { iconKey: ProductIconKey; label: string }> = {
@@ -999,6 +1019,8 @@ const DEPARTMENT_FALLBACK_ICON: Record<DepartmentTone, { iconKey: ProductIconKey
   ISPs: { iconKey: 'electric', label: 'ISPs & Fiber Broadband' },
   Energy: { iconKey: 'gas', label: 'Energy, Fuel & Solar' },
   'Wholesalers & Distributors': { iconKey: 'basket', label: 'Wholesale & Distribution' },
+  'Agrovet & Farm': { iconKey: 'jembe', label: 'Agrovet & Farm' },
+  'Pharmacy & Chemists': { iconKey: 'medicine', label: 'Pharmacy & Chemists' },
 };
 
 export function getProductVisual(

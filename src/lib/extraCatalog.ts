@@ -28,7 +28,9 @@ export type MarketplaceDepartment =
   | 'Real Estate'
   | 'ISPs'
   | 'Energy'
-  | 'Wholesalers & Distributors';
+  | 'Wholesalers & Distributors'
+  | 'Agrovet & Farm'
+  | 'Pharmacy & Chemists';
 
 export const MARKETPLACE_DEPARTMENTS: ReadonlyArray<{
   id: MarketplaceDepartment;
@@ -111,6 +113,18 @@ export function mapRawDepartment(
   ) {
     return 'Wholesalers & Distributors';
   }
+  if (
+    dept === 'agrovet & farm' ||
+    /\b(agrovet|agro-vet|fertilizer|dap|can|npk|herbicide|pesticide|acaricide|dewormer|dairy meal|layers mash|knapsack sprayer|certified seed)\b/.test(dept)
+  ) {
+    return 'Agrovet & Farm';
+  }
+  if (
+    dept === 'pharmacy & chemists' ||
+    /\b(pharmacy|chemist|antibiotic|amoxicillin|paracetamol|azithromycin|omeprazole|ors|glucometer|bp monitor|first aid|prescription)\b/.test(dept)
+  ) {
+    return 'Pharmacy & Chemists';
+  }
 
   // 2. Real Estate & Property
   if (
@@ -137,6 +151,24 @@ export function mapRawDepartment(
     )
   ) {
     return 'Energy';
+  }
+
+  // 2d. Agrovet & Farm Inputs
+  if (
+    /\b(dap planting|can top-dressing|npk 17-17-17|fertilizer|hybrid h614|dairy meal|layers mash|starter mash|dewormer|albendazole|acaricide|amitraz|triatix|knapsack sprayer|certified.*seed)\b/i.test(
+      raw
+    )
+  ) {
+    return 'Agrovet & Farm';
+  }
+
+  // 2e. Pharmacy & Chemists
+  if (
+    /\b(paracetamol|ibuprofen|amoxicillin|azithromycin|omeprazole|cetirizine|coartem|oral rehydration|glucometer|bp monitor|pulse oximeter|crepe bandage|pharmacy|chemist)\b/i.test(
+      raw
+    )
+  ) {
+    return 'Pharmacy & Chemists';
   }
 
   // 3. Travel & Transport

@@ -5,15 +5,20 @@ import type {
   AdminOverviewResponse,
   BankSettlementStatus,
   BankTransferRail,
+  BasketOptimizeResponse,
+  BasketTripDemandItem,
   BusinessDemandAnalytics,
   BusinessTaxRegime,
   C2bPoolTransaction,
   CardTerminalProfile,
   CashDenominations,
   CatalogSearchResponse,
+  CategoryTaxRule,
   ChatMessage,
   ChatThreadSummary,
   CloudEcrProviderId,
+  CompactBatchPayload,
+  ConsumerLocationPreference,
   DarajaEnv,
   DarajaShortcodeType,
   ElaborateZReportSummary,
@@ -31,6 +36,7 @@ import type {
   MerchantDarajaConfig,
   MerchantQrResult,
   MpesaPaymentRecord,
+  PlatformPricingConfig,
   Policies,
   PosAuditEvent,
   PosConnectorStatus,
@@ -39,13 +45,16 @@ import type {
   RegisterShift,
   SaleCaptureMode,
   SalePaymentMethod,
+  ScheduledTaxRule,
   SearchableUser,
   SessionInfo,
   ShiftCashMovement,
   ShiftCashMovementType,
   ShiftPaymentSummary,
+  SignedOfflineLicense,
   SponsoredAd,
   SponsoredAdStatus,
+  SubscriptionTierId,
   SyncConflict,
   TransportDispatchRecord,
   TransportRoute,
@@ -999,6 +1008,10 @@ export const api = {
       shifts?: RegisterShift[];
       shift_movements?: ShiftCashMovement[];
       pos_audit_events?: PosAuditEvent[];
+      offline_license?: SignedOfflineLicense | null;
+      subscription_tier?: SubscriptionTierId;
+      subscription_billing?: 'monthly' | 'annual';
+      server_now_ms?: number;
     }>('GET', `/api/business/state${query}`, undefined, token);
   },
 
@@ -1267,6 +1280,8 @@ export const api = {
       prices_tax_inclusive?: boolean;
       catering_or_levy_pct?: number;
       auto_fiscalize_pos?: boolean;
+      category_tax_rules?: Record<string, CategoryTaxRule>;
+      scheduled_tax_rules?: ScheduledTaxRule[];
     }
   ) =>
     requestJson<{ etims_config: EtimsVendorConfig; etims_queue: EtimsQueueItem[] }>(
@@ -1779,6 +1794,11 @@ export const api = {
       requestJson<{ policies: Policies }>('GET', '/api/policies')
     ),
 
+  getPricing: () =>
+    cachedPublicGet<{ pricing: PlatformPricingConfig }>('pricing', 30_000, () =>
+      requestJson<{ pricing: PlatformPricingConfig }>('GET', '/api/pricing')
+    ),
+
   getReleases: () =>
     cachedPublicGet<ReleasesInfo>('releases', 60_000, () =>
       requestJson<ReleasesInfo>('GET', '/api/releases')
@@ -1789,6 +1809,68 @@ export const api = {
       'POST',
       '/api/admin/policies',
       { action: 'save', policies },
+      token
+    ),
+
+  adminSavePricing: (token: string | null, pricing: Partial<PlatformPricingConfig>) =>
+    requestJson<{ policies: Policies; pricing: PlatformPricingConfig }>(
+      'POST',
+      '/api/admin/pricing',
+      { pricing },
+      token
+    ),
+
+  submitCompactSalesBatch: (
+    token: string | null,
+    payload: { payload_gz_b64?: string } | CompactBatchPayload
+  ) =>
+    requestJson<{
+      ok: boolean;
+      batch_id: string;
+      idempotent_replay: boolean;
+      applied_lines: number;
+      skus: VendorSku[];
+      sales: VendorSale[];
+    }>('POST', '/api/business/sales/batch', payload, token),
+
+  refreshBusinessLicense: (
+    token: string | null,
+    payload: { tier?: SubscriptionTierId; billing?: 'monthly' | 'annual' } = {}
+  ) =>
+    requestJson<{
+      ok: boolean;
+      license: SignedOfflineLicense;
+      tier: SubscriptionTierId;
+      billing: 'monthly' | 'annual';
+      server_now_ms: number;
+    }>('POST', '/api/business/license/refresh', payload, token),
+
+  checkoutBusinessSubscription: (
+    token: string | null,
+    payload: { tier: SubscriptionTierId; billing: 'monthly' | 'annual' }
+  ) =>
+    requestJson<{
+      ok: boolean;
+      tier: SubscriptionTierId;
+      billing: 'monthly' | 'annual';
+      amount_kes: number;
+      license: SignedOfflineLicense;
+      server_now_ms: number;
+    }>('POST', '/api/business/subscription/checkout', payload, token),
+
+  optimizeConsumerBasket: (
+    token: string | null,
+    payload: {
+      trip_items: BasketTripDemandItem[];
+      consumer_location?: ConsumerLocationPreference | null;
+      max_distance_km?: number;
+      limit?: number;
+    }
+  ) =>
+    requestJson<BasketOptimizeResponse>(
+      'POST',
+      '/api/consumer/basket-optimize',
+      payload,
       token
     ),
 };

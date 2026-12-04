@@ -195,6 +195,11 @@ export interface VendorTrialPlan {
   agreement_accepted_at?: string;
   last_stock_update_at?: string;
   last_promo_posted_at?: string;
+  subscription_active?: boolean;
+  subscription_paid_until?: string;
+  last_billed_at?: string;
+  monthly_fee_kes?: number;
+  notes?: string;
 }
 
 export interface BusinessDemandAnalytics {
@@ -238,6 +243,31 @@ export type EtimsFiscalStatus =
   | 'credit_note'
   | 'failed';
 
+export interface CategoryTaxRule {
+  category: string;
+  tax_ty_cd: KraTaxTypeCode;
+  item_cls_cd?: string;
+  note?: string;
+  updated?: string;
+}
+
+export interface ScheduledTaxRule {
+  id: string;
+  name: string;
+  category?: string;
+  tax_ty_cd: KraTaxTypeCode;
+  effective_from: string; // YYYY-MM-DD
+  active: boolean;
+}
+
+export type TaxResolutionSource =
+  | 'non_vat_regime'
+  | 'sku_override'
+  | 'scheduled_rule'
+  | 'category_rule'
+  | 'vertical_default'
+  | 'store_default';
+
 export interface EtimsVendorConfig {
   mode: EtimsIntegrationMode;
   tax_regime: BusinessTaxRegime;
@@ -254,6 +284,8 @@ export interface EtimsVendorConfig {
   auto_fiscalize_pos: boolean;
   last_invc_no: number;
   last_synced_at?: string | null;
+  category_tax_rules?: Record<string, CategoryTaxRule>;
+  scheduled_tax_rules?: ScheduledTaxRule[];
 }
 
 export interface EtimsReceiptMetadata {
@@ -354,6 +386,7 @@ export interface VendorSku {
   contact_info?: string;
   linked_event_id?: string;
   tax_ty_cd?: KraTaxTypeCode;
+  tax_override?: boolean;
   item_cls_cd?: string;
   kra_item_cd?: string;
   pkg_unit_cd?: string;
@@ -1024,6 +1057,32 @@ export interface BusinessTaxBreakdownSummary {
   unfiscalized_count: number;
 }
 
+export type SubscriptionTierId = 'starter' | 'growth' | 'enterprise';
+
+export interface SubscriptionTierSpec {
+  id: SubscriptionTierId;
+  label: string;
+  tagline: string;
+  monthly_kes: number;
+  annual_kes: number;
+  max_tills: number;
+  max_branches: number;
+  max_skus: number;
+  sync_interval_min: number;
+  trial_days: number;
+  offline_grace_days?: number;
+  features: string[];
+}
+
+export interface PlatformPricingConfig {
+  ad_tiers: Record<AdTierId, AdTierSpec>;
+  event_boost_kes: number;
+  event_boost_days: number;
+  subscription_tiers: Record<SubscriptionTierId, SubscriptionTierSpec>;
+  updated?: string;
+  updated_by?: string;
+}
+
 export interface Policies {
   setup_guide: string;
   privacy_policy: string;
@@ -1033,6 +1092,7 @@ export interface Policies {
   android_download_url: string;
   updated: string;
   policy_revision?: number;
+  pricing?: PlatformPricingConfig;
 }
 
 export interface ChatMessage {
@@ -1106,6 +1166,8 @@ export type MarketplaceDepartment =
   | 'ISPs'
   | 'Energy'
   | 'Wholesalers & Distributors'
+  | 'Agrovet & Farm'
+  | 'Pharmacy & Chemists'
   // Legacy department names preserved for compatibility
   | 'Hardware & Construction'
   | 'Clothes & Fashion'
@@ -1337,5 +1399,125 @@ export interface LocalEvent {
 }
 
 export type AppPlatform = 'web' | 'windows' | 'android_twa';
+
+export type StockThresholdLevel = 0 | 1 | 2; // 0 = Out of Stock, 1 = Low Stock, 2 = In Stock
+
+export interface SignedOfflineLicensePayload {
+  v: 1;
+  uid: string;
+  tier: SubscriptionTierId;
+  max_tills: number;
+  max_branches: number;
+  issued_at_ms: number;
+  expires_at_ms: number;
+  grace_days: number;
+}
+
+export interface SignedOfflineLicense {
+  payload: SignedOfflineLicensePayload;
+  sig: string;
+}
+
+export type OfflineLicenseStatus =
+  | 'valid'
+  | 'grace_period'
+  | 'expired'
+  | 'clock_tampered'
+  | 'invalid_signature'
+  | 'missing';
+
+export interface ClockTamperCheckResult {
+  status: OfflineLicenseStatus;
+  allowed: boolean;
+  days_remaining: number;
+  grace_days_remaining: number;
+  reason?: string;
+}
+
+export type { ConsumerLocationPreference } from './kenyaLocations.ts';
+
+export interface CompactBatchSaleLine {
+  s?: string;
+  q?: number;
+  p?: number;
+  t?: KraTaxTypeCode;
+  m?: string;
+  r?: string;
+  ts?: number;
+  sku_id?: string;
+  sku_code?: string;
+  sku_name?: string;
+  qty?: number;
+  unit_price?: number;
+  cost_price?: number;
+  total?: number;
+  profit?: number;
+  payment_method?: SalePaymentMethod;
+  tax_ty_cd?: KraTaxTypeCode;
+  taxable_amount?: number;
+  tax_amount?: number;
+  date?: string;
+  receipt_no?: string;
+  cashier_name?: string;
+}
+
+export interface CompactBatchPayload {
+  batch_id: string;
+  business_date?: string;
+  batch_date?: string;
+  branch_id?: string;
+  receipt_count?: number;
+  items_gz_b64?: string;
+  lines?: CompactBatchSaleLine[];
+  items?: CompactBatchSaleLine[];
+}
+
+export interface BasketTripDemandItem {
+  id?: string;
+  product: string;
+  brand?: string;
+  qty: number;
+  unit?: string;
+  est_price?: number;
+}
+
+export interface BasketStoreMatchLine {
+  demand_product: string;
+  qty: number;
+  unit: string;
+  matched_listing_id: string;
+  matched_product: string;
+  unit_price: number;
+  line_total: number;
+  in_stock: boolean;
+  stock_badge: string;
+}
+
+export interface BasketStoreOption {
+  rank: number;
+  mode: 'single_store' | 'two_store_split';
+  primary_vendor_uid: string;
+  primary_shop_name: string;
+  primary_town: string;
+  primary_county: string;
+  secondary_vendor_uid?: string;
+  secondary_shop_name?: string;
+  secondary_town?: string;
+  matched_count: number;
+  total_requested: number;
+  coverage_pct: number;
+  missing_items: string[];
+  estimated_total_kes: number;
+  baseline_savings_kes: number;
+  distance_km?: number | null;
+  lines: BasketStoreMatchLine[];
+}
+
+export interface BasketOptimizeResponse {
+  ok: boolean;
+  total_requested: number;
+  options: BasketStoreOption[];
+}
+
 
 

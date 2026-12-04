@@ -31,8 +31,10 @@ import {
 import {
   computeCashDenominationsTotal,
   isAdLive,
+  optimizeConsumerBasket,
   sanitizeAuditEventsInput,
   sanitizeDenominations,
+  shouldSkipRelativeListingWrite,
   sortLiveAds,
   summarizeBusiness,
   summarizeElaborateZReport,
@@ -49,12 +51,18 @@ import {
   mergeStoredPolicies,
   normalizeAd,
   normalizeMarketEntry,
+  normalizePlatformPricing,
   normalizePolicies,
+  resolveAdTierSpec,
+  resolveEventBoostPricing,
   resolveLiveDownloadUrl,
+  resolveSubscriptionTierSpec,
   SEP,
   stripStaticProducts,
   withStaticProducts,
 } from '../src/shared/syncCore.ts';
+import { signOfflineLicense } from '../src/shared/offlineLicense.ts';
+import { gzipDecompressJsonBase64 } from '../src/lib/compress.ts';
 import {
   buildKraQrVerificationUrl,
   buildSaveTrnsSalesOsdcPayload,
@@ -76,8 +84,10 @@ import {
   sanitizeBankSettlementStatus,
   sanitizeBankTransferRail,
   sanitizeCaptureMode,
+  sanitizeCategoryTaxRules,
   sanitizePublicEtimsConfig,
   sanitizeSalePaymentMethod,
+  sanitizeScheduledTaxRules,
   transmitOscuSalesReceipt,
 } from '../src/shared/etimsCrypto.ts';
 import {
@@ -109,9 +119,13 @@ import {
   type ActiveSessionInfo,
   type AdminAccountSummary,
   type AdminOverviewResponse,
+  type BasketTripDemandItem,
   type C2bPoolTransaction,
   type ChatMessage,
   type ChatThreadSummary,
+  type CompactBatchPayload,
+  type CompactBatchSaleLine,
+  type ConsumerLocationPreference,
   type DarajaEnv,
   type EtimsQueueItem,
   type EtimsReceiptMetadata,
@@ -123,6 +137,7 @@ import {
   type MerchantCardEcrConfig,
   type MerchantDarajaConfig,
   type MpesaPaymentRecord,
+  type PlatformPricingConfig,
   type Policies,
   type PosAuditEvent,
   type PosConnectorStatus,
@@ -134,8 +149,10 @@ import {
   type SearchableUser,
   type ShiftCashMovement,
   type ShiftCashMovementType,
+  type SignedOfflineLicense,
   type SponsoredAd,
   type SponsoredAdStatus,
+  type SubscriptionTierId,
   type SyncChange,
   type TransportDispatchRecord,
   type BankSettlementStatus,
@@ -207,6 +224,7 @@ export interface Env {
   CARD_ECR_KEK_SECRET?: string;
   DARAJA_KEK_SECRET?: string;
   ETIMS_KEK_SECRET?: string;
+  MAZE_LICENSE_SECRET?: string;
   KRA_ETIMS_ENV?: string;
   KRA_ETIMS_OSCU_BASE_URL?: string;
 }
@@ -316,6 +334,10 @@ interface VendorStateDoc {
   shift_seq_counter?: number;
   shift_movements?: ShiftCashMovement[];
   pos_audit_events?: PosAuditEvent[];
+  license?: SignedOfflineLicense | null;
+  subscription_tier?: SubscriptionTierId;
+  subscription_billing?: 'monthly' | 'annual';
+  batch_ids_seen?: string[];
 }
 
 interface MarketPriceRow {
@@ -1455,6 +1477,10 @@ function emptyVendorStateDoc(): VendorStateDoc {
     shift_seq_counter: 0,
     shift_movements: [],
     pos_audit_events: [],
+    license: null,
+    subscription_tier: 'starter',
+    subscription_billing: 'monthly',
+    batch_ids_seen: [],
   };
 }
 
@@ -1490,6 +1516,10 @@ function parseVendorStateDoc(payload?: string | null): VendorStateDoc {
       shift_seq_counter: Number(doc.shift_seq_counter || 0) || 0,
       shift_movements: Array.isArray(doc.shift_movements) ? doc.shift_movements : [],
       pos_audit_events: Array.isArray(doc.pos_audit_events) ? doc.pos_audit_events : [],
+      license: doc.license || null,
+      subscription_tier: doc.subscription_tier || 'starter',
+      subscription_billing: doc.subscription_billing || 'monthly',
+      batch_ids_seen: Array.isArray(doc.batch_ids_seen) ? doc.batch_ids_seen : [],
     };
   } catch {
     return emptyVendorStateDoc();
@@ -1687,7 +1717,50 @@ async function syncTouchedVendorListingsEdge(
       await st.run();
     }
   }
+  await syncVendorListingsFtsEdge(db, user, skus, touchedIds).catch(() => undefined);
   return kvBump(db, 'vendor:rev');
+}
+
+async function syncVendorListingsFtsEdge(
+  db: D1Database,
+  user: DbUserRow,
+  skus: VendorSku[],
+  touchedIds: Set<string>
+): Promise<void> {
+  if (touchedIds.size === 0) return;
+  const profile = parseVendorProfile(user.vendor_profile);
+  const stmts: D1PreparedStatement[] = [];
+  for (const skuId of touchedIds) {
+    const listingId = `${user.uid}:${skuId}`;
+    const sku = skus.find((s) => s.id === skuId);
+    stmts.push(db.prepare('DELETE FROM vendor_listings_fts WHERE listing_id = ?').bind(listingId));
+    if (sku && sku.published !== false && profile?.county && profile?.town) {
+      stmts.push(
+        db
+          .prepare(
+            'INSERT INTO vendor_listings_fts (listing_id, product, brand, category, specs, shop_name, county, town) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+          )
+          .bind(
+            listingId,
+            sku.name,
+            sku.brand || '',
+            sku.category,
+            sku.specs || '',
+            profile.shop_name || user.username,
+            profile.county,
+            profile.town
+          )
+      );
+    }
+  }
+  if (stmts.length === 0) return;
+  if (typeof db.batch === 'function') {
+    for (let i = 0; i < stmts.length; i += 40) {
+      await db.batch(stmts.slice(i, i + 40));
+    }
+  } else {
+    for (const st of stmts) await st.run();
+  }
 }
 
 async function rebuildVendorListings(db: D1Database, user: DbUserRow, skus: VendorSku[]): Promise<number> {
@@ -1782,7 +1855,7 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
   if (extendedTablesEnsured) return;
 
   try {
-    const schemaMarker = await kvGet(db, 'schema:extended_v7');
+    const schemaMarker = await kvGet(db, 'schema:extended_v8');
     if (schemaMarker === '1') {
       extendedTablesEnsured = true;
       return;
@@ -1805,6 +1878,10 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
     "CREATE TABLE IF NOT EXISTS register_shifts (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, register_name TEXT NOT NULL DEFAULT 'Counter 1', z_report_seq TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'OPEN', opened_by_id TEXT, opened_by_name TEXT NOT NULL, closed_by_id TEXT, closed_by_name TEXT, verified_by_name TEXT, opened_at TEXT NOT NULL, closed_at TEXT, opening_float_kes REAL NOT NULL DEFAULT 0, expected_cash_kes REAL, declared_cash_kes REAL, cash_variance_kes REAL, denominations_json TEXT, closing_notes TEXT, z_report_snapshot_json TEXT)",
     'CREATE TABLE IF NOT EXISTS shift_cash_movements (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, shift_id TEXT NOT NULL, movement_type TEXT NOT NULL, amount_kes REAL NOT NULL, reason TEXT NOT NULL, recorded_by_id TEXT, recorded_by_name TEXT NOT NULL, authorized_by TEXT, created_at TEXT NOT NULL)',
     'CREATE TABLE IF NOT EXISTS pos_audit_events (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, shift_id TEXT, event_type TEXT NOT NULL, sku_id TEXT, sku_name TEXT, qty REAL, original_amount REAL, adjusted_amount REAL, delta_amount REAL, receipt_no TEXT, reason TEXT, staff_id TEXT, staff_name TEXT NOT NULL, created_at TEXT NOT NULL)',
+    'CREATE TABLE IF NOT EXISTS platform_config (config_key TEXT PRIMARY KEY, payload_json TEXT NOT NULL, updated_at TEXT NOT NULL)',
+    "CREATE TABLE IF NOT EXISTS daily_branch_summary (uid TEXT NOT NULL, branch_id TEXT NOT NULL DEFAULT 'main', business_date TEXT NOT NULL, receipt_count INTEGER NOT NULL DEFAULT 0, revenue_kes REAL NOT NULL DEFAULT 0, cost_kes REAL NOT NULL DEFAULT 0, profit_kes REAL NOT NULL DEFAULT 0, cash_kes REAL NOT NULL DEFAULT 0, mpesa_kes REAL NOT NULL DEFAULT 0, card_kes REAL NOT NULL DEFAULT 0, credit_kes REAL NOT NULL DEFAULT 0, tax_kes REAL NOT NULL DEFAULT 0, updated_at TEXT NOT NULL, PRIMARY KEY (uid, branch_id, business_date))",
+    'CREATE TABLE IF NOT EXISTS pos_receipt_batches (batch_id TEXT PRIMARY KEY, uid TEXT NOT NULL, branch_id TEXT NOT NULL, business_date TEXT NOT NULL, line_count INTEGER NOT NULL, gross_total_kes REAL NOT NULL, items_gz BLOB NOT NULL, created_at TEXT NOT NULL)',
+    'CREATE TABLE IF NOT EXISTS business_licenses (uid TEXT PRIMARY KEY, tier_id TEXT NOT NULL, billing TEXT NOT NULL, issued_at_ms INTEGER NOT NULL, expires_at_ms INTEGER NOT NULL, grace_days INTEGER NOT NULL DEFAULT 5, license_token TEXT NOT NULL, updated_at TEXT NOT NULL)',
   ];
   if (typeof db.batch === 'function') {
     await db.batch(createTableDdls.map((sql) => db.prepare(sql)));
@@ -1876,6 +1953,8 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
     'CREATE INDEX IF NOT EXISTS idx_register_shifts_tenant_opened ON register_shifts (tenant_id, opened_at DESC)',
     'CREATE INDEX IF NOT EXISTS idx_shift_movements_shift ON shift_cash_movements (shift_id, created_at DESC)',
     'CREATE INDEX IF NOT EXISTS idx_pos_audit_tenant_created ON pos_audit_events (tenant_id, created_at DESC)',
+    'CREATE INDEX IF NOT EXISTS idx_daily_branch_summary_uid_date ON daily_branch_summary (uid, business_date DESC)',
+    'CREATE INDEX IF NOT EXISTS idx_pos_receipt_batches_uid_date ON pos_receipt_batches (uid, business_date DESC)',
   ];
   for (const sql of indexDdls) {
     try {
@@ -1885,13 +1964,33 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
     }
   }
 
+  try {
+    await db
+      .prepare(
+        "CREATE VIRTUAL TABLE IF NOT EXISTS vendor_listings_fts USING fts5(listing_id UNINDEXED, product, brand, category, specs, shop_name, county, town, tokenize='unicode61')"
+      )
+      .run();
+    const hasFts = await db
+      .prepare('SELECT listing_id FROM vendor_listings_fts LIMIT 1')
+      .first<{ listing_id: string }>();
+    if (!hasFts) {
+      await db
+        .prepare(
+          "INSERT INTO vendor_listings_fts (listing_id, product, brand, category, specs, shop_name, county, town) SELECT id, product, COALESCE(brand, ''), category, COALESCE(specs, ''), shop_name, county, town FROM vendor_listings"
+        )
+        .run();
+    }
+  } catch {
+    // Non-fatal if FTS5 not enabled in local SQLite mock
+  }
+
   const purgedFlag = await kvGet(db, 'migration:purge_legacy_pitch_v1');
   if (purgedFlag !== '1') {
     await purgeLegacyPitchDataEdge(db, false);
     await kvSet(db, 'migration:purge_legacy_pitch_v1', '1', null);
   }
   try {
-    await kvSet(db, 'schema:extended_v7', '1', null);
+    await kvSet(db, 'schema:extended_v8', '1', null);
   } catch {
     // Non-fatal if kv_store write fails during bootstrap
   }
@@ -2165,6 +2264,66 @@ async function resolveWorkerCardKekSecret(env: Env): Promise<string> {
     .bind(kvKey, generated)
     .run();
   return (await kvGet(env.DB, kvKey)) || generated;
+}
+
+async function resolveWorkerLicenseSecret(env: Env): Promise<string> {
+  const configured = String(
+    env.MAZE_LICENSE_SECRET || env.DARAJA_KEK_SECRET || env.ETIMS_KEK_SECRET || ''
+  ).trim();
+  if (configured) return configured;
+  const kvKey = 'sys:license_hmac_key';
+  const existing = await kvGet(env.DB, kvKey);
+  if (existing) return existing;
+  const generated = randomHex(32);
+  await env.DB
+    .prepare('INSERT OR IGNORE INTO kv_store (k, v, expires_at) VALUES (?, ?, NULL)')
+    .bind(kvKey, generated)
+    .run();
+  return (await kvGet(env.DB, kvKey)) || generated;
+}
+
+async function issueWorkerSignedLicense(
+  env: Env,
+  uid: string,
+  tier: SubscriptionTierId,
+  billing: 'monthly' | 'annual' = 'monthly',
+  pricing?: PlatformPricingConfig
+): Promise<SignedOfflineLicense> {
+  const effectivePricing = pricing || (await getPolicies(env.DB)).pricing;
+  const spec = resolveSubscriptionTierSpec(tier, effectivePricing);
+  const nowMs = Date.now();
+  const durationDays = billing === 'annual' ? 365 : 30;
+  const secret = await resolveWorkerLicenseSecret(env);
+  const license = await signOfflineLicense(
+    {
+      v: 1,
+      uid,
+      tier: spec.id,
+      max_tills: spec.max_tills,
+      max_branches: spec.max_branches,
+      issued_at_ms: nowMs,
+      expires_at_ms: nowMs + durationDays * 86_400_000,
+      grace_days: spec.offline_grace_days ?? 5,
+    },
+    secret
+  );
+  await env.DB
+    .prepare(
+      'INSERT OR REPLACE INTO business_licenses (uid, tier_id, billing, issued_at_ms, expires_at_ms, grace_days, license_token, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    )
+    .bind(
+      uid,
+      spec.id,
+      billing,
+      license.payload.issued_at_ms,
+      license.payload.expires_at_ms,
+      license.payload.grace_days,
+      JSON.stringify(license),
+      nowUtcIso()
+    )
+    .run()
+    .catch(() => undefined);
+  return license;
 }
 
 async function hashStaffPinEdge(pin: string, salt: string): Promise<string> {
@@ -2542,6 +2701,14 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const hit = await edgeCacheGet(request);
         if (hit) return hit;
         return edgeCachePut(request, json({ policies: await getPolicies(env.DB) }), 120);
+      }
+
+      if (pathname === '/api/pricing' && request.method === 'GET') {
+        const hit = await edgeCacheGet(request);
+        if (hit) return hit;
+        const pol = await getPolicies(env.DB);
+        const pricing = normalizePlatformPricing(pol.pricing, pol.updated);
+        return edgeCachePut(request, json({ pricing }), 60);
       }
 
       if (pathname === '/api/releases' && request.method === 'GET') {
@@ -3924,9 +4091,51 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
         const whereSql = whereParts.length > 0 ? `WHERE ${whereParts.join(' AND ')}` : '';
         const sql = `SELECT * FROM vendor_listings ${whereSql} ORDER BY price ASC, updated DESC LIMIT ? OFFSET ?`;
-        const rows = await env.DB.prepare(sql)
-          .bind(...binds, limit, offset)
-          .all<VendorListingRow>();
+        let rows: { results: VendorListingRow[] };
+        const ftsTokens = q
+          ? q
+              .replace(/[^\w\s]/g, ' ')
+              .trim()
+              .split(/\s+/)
+              .filter(Boolean)
+              .map((tok) => `"${tok}"*`)
+              .join(' ')
+          : '';
+        if (ftsTokens) {
+          try {
+            const ftsWhere: string[] = ['id IN (SELECT listing_id FROM vendor_listings_fts WHERE vendor_listings_fts MATCH ?)'];
+            const ftsBinds: unknown[] = [ftsTokens];
+            if (canonicalKey) {
+              ftsWhere.push('canonical_key = ?');
+              ftsBinds.push(canonicalKey);
+            }
+            if (category) {
+              ftsWhere.push('LOWER(category) = LOWER(?)');
+              ftsBinds.push(category);
+            }
+            if (county) {
+              ftsWhere.push('LOWER(county) = LOWER(?)');
+              ftsBinds.push(county);
+            }
+            if (town) {
+              ftsWhere.push('LOWER(town) = LOWER(?)');
+              ftsBinds.push(town);
+            }
+            rows = await env.DB.prepare(
+              `SELECT * FROM vendor_listings WHERE ${ftsWhere.join(' AND ')} ORDER BY price ASC, updated DESC LIMIT ? OFFSET ?`
+            )
+              .bind(...ftsBinds, limit, offset)
+              .all<VendorListingRow>();
+          } catch {
+            rows = await env.DB.prepare(sql)
+              .bind(...binds, limit, offset)
+              .all<VendorListingRow>();
+          }
+        } else {
+          rows = await env.DB.prepare(sql)
+            .bind(...binds, limit, offset)
+            .all<VendorListingRow>();
+        }
 
         const listings: VendorListing[] = rows.results.map((r) => {
           let parsedCustomFields: Record<string, string> | undefined;
@@ -3987,6 +4196,76 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           );
         }
         return json({ changed: true, rev, listings }, 200, { 'Cache-Control': 'private, max-age=15' });
+      }
+
+      if (pathname === '/api/consumer/basket-optimize' && request.method === 'POST') {
+        await ensureExtendedTables(env.DB);
+        const rawItems = Array.isArray(body.trip_items) ? body.trip_items : [];
+        const tripItems: BasketTripDemandItem[] = rawItems
+          .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+          .map((x) => ({
+            product: String(x.product || '').trim().slice(0, 120),
+            qty: Math.max(1, Number(x.qty || 1) || 1),
+            unit: typeof x.unit === 'string' ? x.unit.slice(0, 20) : undefined,
+            est_price: x.est_price !== undefined ? Number(x.est_price) || 0 : undefined,
+          }))
+          .filter((x) => x.product.length > 0);
+        const loc =
+          body.consumer_location && typeof body.consumer_location === 'object'
+            ? (body.consumer_location as ConsumerLocationPreference)
+            : null;
+        const maxDistanceKm =
+          body.max_distance_km !== undefined && Number.isFinite(Number(body.max_distance_km))
+            ? Number(body.max_distance_km)
+            : undefined;
+        const limit =
+          body.limit !== undefined && Number.isFinite(Number(body.limit))
+            ? Number(body.limit)
+            : 6;
+        const rows = loc?.county
+          ? await env.DB.prepare('SELECT * FROM vendor_listings WHERE LOWER(county) = LOWER(?) AND units_remaining > 0 ORDER BY price ASC LIMIT 500')
+              .bind(loc.county)
+              .all<VendorListingRow>()
+          : await env.DB.prepare('SELECT * FROM vendor_listings WHERE units_remaining > 0 ORDER BY price ASC LIMIT 500')
+              .all<VendorListingRow>();
+        const vendorListings: VendorListing[] = rows.results.map((r) => ({
+          id: r.id,
+          vendor_uid: r.vendor_uid,
+          vendor_username: r.vendor_username,
+          ...(r.vendor_icon ? { vendor_icon: r.vendor_icon } : {}),
+          business_type: r.business_type
+            ? normalizeBusinessVerticalId(r.business_type)
+            : normalizeBusinessVerticalId(r.category),
+          shop_name: r.shop_name,
+          county: r.county,
+          town: r.town,
+          exact_location: r.exact_location,
+          contact_info: r.contact_info || undefined,
+          allow_message: Boolean(r.allow_message),
+          product: r.product,
+          brand: r.brand || undefined,
+          ...(r.barcode ? { barcode: r.barcode } : {}),
+          canonical_key:
+            (r.canonical_key || '').trim() || buildCanonicalProductKey(r.product, r.brand || undefined, r.unit),
+          ...(r.specs ? { specs: r.specs } : {}),
+          ...(r.image_url ? { image_url: r.image_url } : {}),
+          category: r.category,
+          unit: r.unit,
+          price: r.price,
+          units_remaining: r.units_remaining,
+          ...(r.initial_stock !== undefined && r.initial_stock !== null ? { initial_stock: r.initial_stock } : {}),
+          stock_display_mode: r.stock_display_mode === 'relative' ? 'relative' : 'exact',
+          updated: r.updated,
+        }));
+        return json(
+          optimizeConsumerBasket({
+            tripItems,
+            vendorListings,
+            consumerLocation: loc,
+            maxDistanceKm,
+            limit,
+          })
+        );
       }
 
       if (pathname === '/api/catalog/search' && request.method === 'GET') {
@@ -4430,7 +4709,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           expires_at: expiresAt,
         };
 
-        const feeKes = Math.max(1, Number.parseInt(env.MPESA_AD_FEE_KES || '100', 10) || 100);
+        const policies = await getPolicies(env.DB);
+        const eventBoost = resolveEventBoostPricing(policies.pricing);
+        const feeKes = eventBoost.amount_kes;
         const consumerKey = (env.MPESA_CONSUMER_KEY || '').trim();
         const consumerSecret = (env.MPESA_CONSUMER_SECRET || '').trim();
         const shortcode = (env.MPESA_SHORTCODE || '').trim();
@@ -4631,6 +4912,22 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           cardSecrets,
           baseUrl
         );
+        let offlineLicense = state.license || null;
+        const subTier: SubscriptionTierId = state.subscription_tier || 'starter';
+        const subBilling: 'monthly' | 'annual' = state.subscription_billing || 'monthly';
+        if (!offlineLicense) {
+          try {
+            offlineLicense = await issueWorkerSignedLicense(env, user.uid, subTier, subBilling);
+            await mutateVendorStateEdge(env.DB, user.uid, (doc) => {
+              doc.license = offlineLicense;
+              doc.subscription_tier = subTier;
+              doc.subscription_billing = subBilling;
+              return { changed: true, result: undefined };
+            });
+          } catch {
+            offlineLicense = null;
+          }
+        }
         return json({
           unchanged: false,
           state_version: version || 'init',
@@ -4654,6 +4951,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           shifts: (state.shifts || []).slice(0, 30),
           shift_movements: (state.shift_movements || []).slice(0, 120),
           pos_audit_events: (state.pos_audit_events || []).slice(0, 150),
+          offline_license: offlineLicense,
+          subscription_tier: subTier,
+          subscription_billing: subBilling,
+          server_now_ms: Date.now(),
         });
       }
 
@@ -4728,9 +5029,18 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               String(r.canonical_key || '').trim() || buildCanonicalProductKey(name, cleanBrand, cleanUnit);
             const cleanCategory = String(r.category || 'General').trim().slice(0, 50);
             const vertDefaults = getEtimsVerticalDefaults(cleanCategory);
-            const taxTyCd = r.tax_ty_cd
-              ? normalizeKraTaxType(r.tax_ty_cd, vertDefaults.defaultTaxTyCd)
-              : existingSku?.tax_ty_cd;
+            const explicitTaxOverride =
+              r.tax_override === true
+                ? true
+                : r.tax_override === false
+                  ? false
+                  : existingSku?.tax_override;
+            const taxTyCd =
+              explicitTaxOverride === false
+                ? undefined
+                : r.tax_ty_cd
+                  ? normalizeKraTaxType(r.tax_ty_cd, vertDefaults.defaultTaxTyCd)
+                  : existingSku?.tax_ty_cd;
             const itemClsCd =
               String(r.item_cls_cd || existingSku?.item_cls_cd || '').trim().slice(0, 10) || undefined;
             const kraItemCd =
@@ -4760,6 +5070,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               published: r.published === undefined ? true : Boolean(r.published),
               contact_info: String(r.contact_info || '').trim().slice(0, 80) || undefined,
               ...(taxTyCd ? { tax_ty_cd: taxTyCd } : {}),
+              ...(explicitTaxOverride !== undefined ? { tax_override: explicitTaxOverride } : {}),
               ...(itemClsCd ? { item_cls_cd: itemClsCd } : {}),
               ...(kraItemCd ? { kra_item_cd: kraItemCd } : {}),
               ...(pkgUnitCd ? { pkg_unit_cd: pkgUnitCd } : {}),
@@ -5065,6 +5376,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             let sumSplitWallet = 0;
             let sumSplitBank = 0;
 
+            const sellerProfile = parseVendorProfile(user.vendor_profile);
+            const stockDisplayMode = sellerProfile?.stock_display_mode === 'relative' ? 'relative' : 'exact';
             for (const raw of itemsRaw) {
               if (!raw || typeof raw !== 'object') continue;
               const r = raw as Record<string, unknown>;
@@ -5077,9 +5390,16 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               }
               const unitPrice =
                 r.unit_price !== undefined && Number(r.unit_price) >= 0 ? Number(r.unit_price) : sku.sell_price;
+              const prevUnits = sku.units_remaining;
               sku.units_remaining = Math.max(0, Math.round((sku.units_remaining - qty) * 1000) / 1000);
               sku.updated = stamp;
-              touchedSkuIds.add(sku.id);
+              const safetyBuf =
+                sku.stock_safety_buffer !== undefined
+                  ? sku.stock_safety_buffer
+                  : sellerProfile?.stock_safety_buffer ?? 0;
+              if (!shouldSkipRelativeListingWrite(prevUnits, sku.units_remaining, sku.reorder_level, safetyBuf, stockDisplayMode)) {
+                touchedSkuIds.add(sku.id);
+              }
 
               if (typeof r.receipt_id === 'string' && r.receipt_id.trim()) {
                 batchReceiptId = r.receipt_id.trim().slice(0, 48);
@@ -5111,9 +5431,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               if (creditDueDate) batchCreditDueDate = creditDueDate;
               if (cashierName) batchCashierName = cashierName;
 
+              const resolvedTax = effectiveTaxTypeForSku(sku, cfg.tax_regime, cfg.default_tax_ty_cd, cfg, cleanDate);
               const taxTyCd = r.tax_ty_cd
-                ? normalizeKraTaxType(r.tax_ty_cd, effectiveTaxTypeForSku(sku, cfg.tax_regime, cfg.default_tax_ty_cd))
-                : effectiveTaxTypeForSku(sku, cfg.tax_regime, cfg.default_tax_ty_cd);
+                ? normalizeKraTaxType(r.tax_ty_cd, resolvedTax)
+                : resolvedTax;
               const taxCalc = calculateEtimsLineTax({
                 qty,
                 unitPrice,
@@ -6406,12 +6727,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         }
         const phone = normalizeKenyaMsisdn(body.phone);
         const adId = String(body.id || '').trim() || `ad_${randomHex(5)}`;
-        const tierSpec = getAdTierSpec(body.ad_tier);
-        const envFee = Number.parseInt(env.MPESA_AD_FEE_KES || '', 10);
-        const feeKes =
-          tierSpec.id === 'starter' && Number.isFinite(envFee) && envFee > 0
-            ? envFee
-            : tierSpec.amount_kes;
+        const policies = await getPolicies(env.DB);
+        const tierSpec = resolveAdTierSpec(body.ad_tier, policies.pricing);
+        const feeKes = tierSpec.amount_kes;
         const profile = parseVendorProfile(user.vendor_profile);
 
         let ad: SponsoredAd;
@@ -7699,6 +8017,14 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               prices_tax_inclusive: body.prices_tax_inclusive === undefined ? true : Boolean(body.prices_tax_inclusive),
               catering_or_levy_pct: Math.max(0, Math.min(25, Number(body.catering_or_levy_pct || 0) || 0)),
               auto_fiscalize_pos: body.auto_fiscalize_pos === undefined ? true : Boolean(body.auto_fiscalize_pos),
+              category_tax_rules:
+                body.category_tax_rules !== undefined
+                  ? sanitizeCategoryTaxRules(body.category_tax_rules)
+                  : prevCfg.category_tax_rules,
+              scheduled_tax_rules:
+                body.scheduled_tax_rules !== undefined
+                  ? sanitizeScheduledTaxRules(body.scheduled_tax_rules)
+                  : prevCfg.scheduled_tax_rules,
             },
             Boolean(s.etims_cmc_enc),
             s.etims_cmc_masked || undefined
@@ -7722,6 +8048,306 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         }
 
         return json({ etims_config: nextCfg, etims_queue: state.etims_queue || [] });
+      }
+
+      if (pathname === '/api/business/sales/batch' && request.method === 'POST') {
+        await ensureExtendedTables(env.DB);
+        const { user } = await requireSession(request, env, body);
+        let batch: CompactBatchPayload;
+        if (typeof body.payload_gz_b64 === 'string' && body.payload_gz_b64.trim()) {
+          batch = await gzipDecompressJsonBase64<CompactBatchPayload>(body.payload_gz_b64.trim());
+        } else if (Array.isArray(body.lines)) {
+          batch = body as unknown as CompactBatchPayload;
+        } else {
+          return json({ error: 'Provide payload_gz_b64 or compact batch lines' }, 400);
+        }
+        const batchId = String(batch.batch_id || '').trim() || `bat_${randomHex(5)}`;
+        const branchId = String(batch.branch_id || 'main').trim().slice(0, 48) || 'main';
+        const businessDate = /^\d{4}-\d{2}-\d{2}$/.test(String(batch.business_date || ''))
+          ? String(batch.business_date)
+          : todayIso(env);
+        const lines: CompactBatchSaleLine[] = Array.isArray(batch.lines) ? batch.lines : [];
+        if (lines.length === 0) return json({ error: 'Compact batch contains zero sale lines' }, 400);
+
+        const stamp = nowUtcIso();
+        const sellerProfile = parseVendorProfile(user.vendor_profile);
+        const stockDisplayMode = sellerProfile?.stock_display_mode === 'relative' ? 'relative' : 'exact';
+        const touchedSkuIds = new Set<string>();
+        const { state: batchState, result: batchMeta } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
+          touchedSkuIds.clear();
+          const seen = new Set(s.batch_ids_seen || []);
+          if (seen.has(batchId)) {
+            return {
+              changed: false,
+              result: {
+                idempotent_replay: true,
+                applied_lines: 0,
+                gross_total_kes: 0,
+                cost_kes: 0,
+                tax_kes: 0,
+                cash_kes: 0,
+                mpesa_kes: 0,
+                card_kes: 0,
+                credit_kes: 0,
+              },
+            };
+          }
+          const cfg = sanitizePublicEtimsConfig(
+            s.etims_config,
+            Boolean(s.etims_cmc_enc),
+            s.etims_cmc_masked || undefined
+          );
+          const added: VendorSale[] = [];
+          let grossTotal = 0;
+          let costTotal = 0;
+          let taxTotal = 0;
+          let cashTotal = 0;
+          let mpesaTotal = 0;
+          let cardTotal = 0;
+          let creditTotal = 0;
+
+          for (const ln of lines) {
+            if (!ln || typeof ln !== 'object') continue;
+            const sku = s.skus.find((k) => k.id === ln.s);
+            if (!sku) continue;
+            const qty = Number(ln.q || 0);
+            if (!Number.isFinite(qty) || qty <= 0) continue;
+            const unitPrice = Number(ln.p ?? sku.sell_price);
+            const total = roundHalfUp2(
+              Number.isFinite(unitPrice) && unitPrice >= 0 ? qty * unitPrice : qty * sku.sell_price
+            );
+            const cogs = roundHalfUp2(qty * sku.cost_price);
+            const prevUnits = sku.units_remaining;
+            sku.units_remaining = Math.max(0, Math.round((sku.units_remaining - qty) * 1000) / 1000);
+            sku.updated = stamp;
+            const safetyBuf =
+              sku.stock_safety_buffer !== undefined
+                ? sku.stock_safety_buffer
+                : sellerProfile?.stock_safety_buffer ?? 0;
+            if (!shouldSkipRelativeListingWrite(prevUnits, sku.units_remaining, sku.reorder_level, safetyBuf, stockDisplayMode)) {
+              touchedSkuIds.add(sku.id);
+            }
+            const taxTyCd = ln.t
+              ? normalizeKraTaxType(ln.t, effectiveTaxTypeForSku(sku, cfg.tax_regime, cfg.default_tax_ty_cd, cfg, businessDate))
+              : effectiveTaxTypeForSku(sku, cfg.tax_regime, cfg.default_tax_ty_cd, cfg, businessDate);
+            const taxCalc = calculateEtimsLineTax({
+              qty,
+              unitPrice: total / qty,
+              taxTyCd,
+              taxInclusive: cfg.prices_tax_inclusive,
+            });
+            const pm: SalePaymentMethod = sanitizeSalePaymentMethod(
+              ln.m === 'c'
+                ? 'cash'
+                : ln.m === 'm'
+                  ? 'mpesa'
+                  : ln.m === 'k'
+                    ? 'card'
+                    : ln.m === 'b'
+                      ? 'bank_transfer'
+                      : ln.m === 'r'
+                        ? 'credit'
+                        : ln.m === 'w'
+                          ? 'wallet_qr'
+                          : 'split',
+              'cash'
+            );
+            grossTotal += total;
+            costTotal += cogs;
+            taxTotal += taxCalc.taxAmt;
+            if (pm === 'cash') cashTotal += total;
+            else if (pm === 'mpesa') mpesaTotal += total;
+            else if (pm === 'card') cardTotal += total;
+            else if (pm === 'credit') creditTotal += total;
+
+            const receiptId = String(ln.r || `${batchId}_${added.length}`).slice(0, 48);
+            const lineDate = ln.ts ? new Date(ln.ts).toISOString().slice(0, 10) : businessDate;
+            added.push({
+              id: randomHex(5),
+              receipt_id: receiptId,
+              receipt_no: receiptId,
+              sku_id: sku.id,
+              sku_name: sku.name,
+              ...(sku.image_url ? { image_url: sku.image_url } : {}),
+              qty,
+              unit_price: roundHalfUp2(total / qty),
+              catalog_unit_price: sku.sell_price,
+              cost_price: sku.cost_price,
+              total,
+              profit: roundHalfUp2(total - cogs),
+              channel: 'pos',
+              date: lineDate,
+              created_at: ln.ts ? new Date(ln.ts).toISOString() : stamp,
+              payment_method: pm,
+              capture_mode: 'OFFLINE_MANUAL',
+              cash_amount: pm === 'cash' ? total : 0,
+              mpesa_amount: pm === 'mpesa' ? total : 0,
+              card_amount: pm === 'card' ? total : 0,
+              wallet_amount: pm === 'wallet_qr' ? total : 0,
+              bank_amount: pm === 'bank_transfer' ? total : 0,
+              paid: pm !== 'credit',
+              tax_ty_cd: taxTyCd,
+              taxable_amount: taxCalc.taxblAmt,
+              tax_amount: taxCalc.taxAmt,
+              rcpt_ty_cd: 'S',
+              note: `Batch ${branchId} (${batchId})`,
+            });
+          }
+
+          s.sales = [...added, ...s.sales].slice(0, MAX_VENDOR_LOGS);
+          s.batch_ids_seen = [batchId, ...(s.batch_ids_seen || [])].slice(0, 200);
+          return {
+            changed: true,
+            result: {
+              idempotent_replay: false,
+              applied_lines: added.length,
+              gross_total_kes: roundHalfUp2(grossTotal),
+              cost_kes: roundHalfUp2(costTotal),
+              tax_kes: roundHalfUp2(taxTotal),
+              cash_kes: roundHalfUp2(cashTotal),
+              mpesa_kes: roundHalfUp2(mpesaTotal),
+              card_kes: roundHalfUp2(cardTotal),
+              credit_kes: roundHalfUp2(creditTotal),
+            },
+          };
+        });
+
+        if (!batchMeta.idempotent_replay) {
+          const rawGz =
+            typeof body.payload_gz_b64 === 'string' && body.payload_gz_b64.trim()
+              ? deflate(JSON.stringify(lines))
+              : deflate(JSON.stringify(lines));
+          await env.DB
+            .prepare(
+              'INSERT OR IGNORE INTO pos_receipt_batches (batch_id, uid, branch_id, business_date, line_count, gross_total_kes, items_gz, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+            )
+            .bind(batchId, user.uid, branchId, businessDate, batchMeta.applied_lines, batchMeta.gross_total_kes, rawGz, stamp)
+            .run()
+            .catch(() => undefined);
+
+          await env.DB
+            .prepare(
+              `INSERT INTO daily_branch_summary (uid, branch_id, business_date, receipt_count, revenue_kes, cost_kes, profit_kes, cash_kes, mpesa_kes, card_kes, credit_kes, tax_kes, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(uid, branch_id, business_date) DO UPDATE SET
+                 receipt_count = receipt_count + excluded.receipt_count,
+                 revenue_kes = revenue_kes + excluded.revenue_kes,
+                 cost_kes = cost_kes + excluded.cost_kes,
+                 profit_kes = profit_kes + excluded.profit_kes,
+                 cash_kes = cash_kes + excluded.cash_kes,
+                 mpesa_kes = mpesa_kes + excluded.mpesa_kes,
+                 card_kes = card_kes + excluded.card_kes,
+                 credit_kes = credit_kes + excluded.credit_kes,
+                 tax_kes = tax_kes + excluded.tax_kes,
+                 updated_at = excluded.updated_at`
+            )
+            .bind(
+              user.uid,
+              branchId,
+              businessDate,
+              batchMeta.applied_lines,
+              batchMeta.gross_total_kes,
+              batchMeta.cost_kes,
+              roundHalfUp2(batchMeta.gross_total_kes - batchMeta.cost_kes),
+              batchMeta.cash_kes,
+              batchMeta.mpesa_kes,
+              batchMeta.card_kes,
+              batchMeta.credit_kes,
+              batchMeta.tax_kes,
+              stamp
+            )
+            .run()
+            .catch(() => undefined);
+
+          if (touchedSkuIds.size > 0) {
+            await syncTouchedVendorListingsEdge(env.DB, user, batchState.skus, touchedSkuIds, false);
+          }
+        }
+
+        return json({
+          ok: true,
+          batch_id: batchId,
+          idempotent_replay: batchMeta.idempotent_replay,
+          applied_lines: batchMeta.applied_lines,
+          skus: batchState.skus,
+          sales: batchState.sales,
+        });
+      }
+
+      if (pathname === '/api/business/license/refresh' && request.method === 'POST') {
+        await ensureExtendedTables(env.DB);
+        const { user } = await requireSession(request, env, body);
+        if (user.role !== 'vendor' && !user.admin) return json({ error: 'Vendor account required' }, 403);
+        const curState = await loadVendorState(env.DB, user.uid);
+        const tier: SubscriptionTierId =
+          body.tier === 'growth' || body.tier === 'enterprise' || body.tier === 'starter'
+            ? body.tier
+            : curState.subscription_tier || 'starter';
+        const billing: 'monthly' | 'annual' =
+          body.billing === 'annual' ? 'annual' : curState.subscription_billing || 'monthly';
+        const license = await issueWorkerSignedLicense(env, user.uid, tier, billing);
+        await mutateVendorStateEdge(env.DB, user.uid, (s) => {
+          s.license = license;
+          s.subscription_tier = tier;
+          s.subscription_billing = billing;
+          return { changed: true, result: undefined };
+        });
+        return json({ ok: true, license, tier, billing, server_now_ms: Date.now() });
+      }
+
+      if (pathname === '/api/business/subscription/checkout' && request.method === 'POST') {
+        await ensureExtendedTables(env.DB);
+        const { user } = await requireSession(request, env, body);
+        if (user.role !== 'vendor' && !user.admin) return json({ error: 'Vendor account required' }, 403);
+        const tierId: SubscriptionTierId =
+          body.tier === 'growth' || body.tier === 'enterprise' ? body.tier : 'starter';
+        const billing: 'monthly' | 'annual' = body.billing === 'annual' ? 'annual' : 'monthly';
+        const policies = await getPolicies(env.DB);
+        const spec = resolveSubscriptionTierSpec(tierId, policies.pricing);
+        const amountKes = billing === 'annual' ? spec.annual_kes : spec.monthly_kes;
+        const license = await issueWorkerSignedLicense(env, user.uid, tierId, billing, policies.pricing);
+        await mutateVendorStateEdge(env.DB, user.uid, (s) => {
+          s.license = license;
+          s.subscription_tier = tierId;
+          s.subscription_billing = billing;
+          return { changed: true, result: undefined };
+        });
+        const prof = parseVendorProfile(user.vendor_profile);
+        if (prof) {
+          const nextProf = {
+            ...prof,
+            trial_plan: {
+              ...(prof.trial_plan || {
+                status: 'subscribed' as const,
+                started_at: nowUtcIso(),
+                expires_at: new Date(license.payload.expires_at_ms).toISOString(),
+                tier: 'micro' as const,
+                view_limit: 50000,
+                current_views: 0,
+                locked_discount_pct: 0,
+                subscription_active: true,
+                monthly_fee_kes: spec.monthly_kes,
+              }),
+              status: 'subscribed' as const,
+              tier:
+                tierId === 'starter'
+                  ? ('micro' as const)
+                  : tierId === 'growth'
+                    ? ('sme' as const)
+                    : ('chain' as const),
+              subscription_active: true,
+              subscription_paid_until: new Date(license.payload.expires_at_ms).toISOString(),
+              last_billed_at: nowUtcIso(),
+              monthly_fee_kes: spec.monthly_kes,
+              notes: `${spec.label} (${billing})`,
+            },
+          };
+          await env.DB.prepare('UPDATE users SET vendor_profile = ? WHERE uid = ?')
+            .bind(JSON.stringify(nextProf), user.uid)
+            .run()
+            .catch(() => undefined);
+        }
+        return json({ ok: true, tier: tierId, billing, amount_kes: amountKes, license, server_now_ms: Date.now() });
       }
 
       if (pathname === '/api/business/etims/fiscalize' && request.method === 'POST') {
@@ -9480,7 +10106,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
         if (action === 'inject') {
           return json(
-            { error: 'Legacy pitch demo seeding has been retired. Use Admin > Development Test Accounts (dev1–dev20) instead.' },
+            { error: 'Legacy pitch demo seeding has been retired. Use Admin > Development Test Accounts (dev1–dev21) instead.' },
             410
           );
         }
@@ -9618,20 +10244,56 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         if (request.method === 'GET' || body.action === 'get' || (!body.action && Object.keys(body).length === 0)) {
           return json({ policies: await getPolicies(env.DB) });
         }
+        const existingPolicies = await getPolicies(env.DB);
         const payload =
           body.policies && typeof body.policies === 'object' && !Array.isArray(body.policies)
             ? (body.policies as Record<string, unknown>)
             : body;
         let nextPolicies: Policies;
         try {
-          nextPolicies = normalizePolicies(payload, nowUtcIso().slice(0, 19));
+          nextPolicies = normalizePolicies(
+            {
+              ...payload,
+              pricing: payload.pricing ?? existingPolicies.pricing,
+            },
+            nowUtcIso().slice(0, 19)
+          );
         } catch (err) {
           return json({ error: err instanceof Error ? err.message : 'Invalid policies' }, 400);
         }
         await kvSet(env.DB, 'policies', encodeZ(nextPolicies), null);
         await edgeCacheDeleteByPath(request.url, '/api/policies');
+        await edgeCacheDeleteByPath(request.url, '/api/pricing');
         await edgeCacheDeleteByPath(request.url, '/api/releases');
         return json({ policies: nextPolicies });
+      }
+
+      if (pathname === '/api/admin/pricing' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        if (!user.admin) return json({ error: 'Not allowed' }, 403);
+        const existingPolicies = await getPolicies(env.DB);
+        const stamp = nowUtcIso().slice(0, 19);
+        const pricingInput =
+          body.pricing && typeof body.pricing === 'object' && !Array.isArray(body.pricing)
+            ? (body.pricing as Partial<PlatformPricingConfig>)
+            : (body as Partial<PlatformPricingConfig>);
+        const nextPricing = normalizePlatformPricing(pricingInput, stamp);
+        const nextPolicies = normalizePolicies(
+          {
+            ...existingPolicies,
+            pricing: nextPricing,
+          },
+          stamp
+        );
+        await kvSet(env.DB, 'policies', encodeZ(nextPolicies), null);
+        await env.DB
+          .prepare('INSERT OR REPLACE INTO platform_config (config_key, payload_json, updated_at) VALUES (?, ?, ?)')
+          .bind('pricing', JSON.stringify(nextPricing), stamp)
+          .run()
+          .catch(() => undefined);
+        await edgeCacheDeleteByPath(request.url, '/api/policies');
+        await edgeCacheDeleteByPath(request.url, '/api/pricing');
+        return json({ policies: nextPolicies, pricing: nextPolicies.pricing });
       }
 
       return json({ error: 'Not found' }, 404);

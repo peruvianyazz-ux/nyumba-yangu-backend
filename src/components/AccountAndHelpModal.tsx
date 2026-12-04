@@ -18,6 +18,7 @@ import {
   Shield,
   Sparkles,
   Star,
+  Tag,
   Trash2,
   Upload,
   User,
@@ -44,7 +45,9 @@ import {
   COMPANY_NAME,
   COPYRIGHT_NOTICE,
   defaultPolicies,
+  defaultPricingConfig,
   isBuiltinReleasePortalUrl,
+  normalizePlatformPricing,
   resolveLiveDownloadUrl,
   SUPPORT_EMAIL,
   SUPPORT_PHONE,
@@ -59,10 +62,13 @@ import {
   type ActiveSessionInfo,
   type AdminAccountSummary,
   type AdminOverviewResponse,
+  type AdTierId,
   type EncryptedFileMeta,
+  type PlatformPricingConfig,
   type Policies,
   type SessionInfo,
   type SponsoredAd,
+  type SubscriptionTierId,
   type SyncConflict,
 } from '../shared/types.ts';
 
@@ -135,7 +141,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
   const [loadingSessions, setLoadingSessions] = useState(false);
 
   // Admin Console state (strictly zero private household inspection)
-  const [adminSubTab, setAdminSubTab] = useState<'overview' | 'accounts' | 'moderation' | 'policies' | 'system'>('overview');
+  const [adminSubTab, setAdminSubTab] = useState<'overview' | 'accounts' | 'moderation' | 'pricing' | 'policies' | 'system'>('overview');
   const [adminOverview, setAdminOverview] = useState<AdminOverviewResponse | null>(null);
   const [loadingOverview, setLoadingOverview] = useState(false);
   const [adminAds, setAdminAds] = useState<SponsoredAd[]>([]);
@@ -163,6 +169,10 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
 
   const [policySubTab, setPolicySubTab] = useState<'setup' | 'privacy' | 'terms' | 'ads'>('terms');
   const [policyDraft, setPolicyDraft] = useState<Policies>(policies);
+  const [pricingDraft, setPricingDraft] = useState<PlatformPricingConfig>(() =>
+    normalizePlatformPricing(policies.pricing, policies.updated)
+  );
+  const [pricingSaving, setPricingSaving] = useState(false);
   const [testAccountsStatus, setTestAccountsStatus] = useState<TestAccountsStatusResponse | null>(null);
   const [testAccountsBusy, setTestAccountsBusy] = useState(false);
   const [showTestAccountsList, setShowTestAccountsList] = useState(false);
@@ -213,6 +223,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
       setTab(initialTab);
       setNewUsername(session.username);
       setPolicyDraft(policies);
+      setPricingDraft(normalizePlatformPricing(policies.pricing, policies.updated));
       setFeedback(null);
       setShowDeleteConfirm(false);
       setDeletePass('');
@@ -587,6 +598,30 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
     }
   };
 
+  const handleSavePricingSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFeedback(null);
+    setPricingSaving(true);
+    try {
+      const res = await api.adminSavePricing(session.token, pricingDraft);
+      const nextPricing = normalizePlatformPricing(res.pricing, res.pricing?.updated);
+      setPricingDraft(nextPricing);
+      setPolicyDraft((prev) => ({ ...prev, pricing: nextPricing }));
+      onDataMutated?.();
+      setFeedback({
+        type: 'ok',
+        text: 'Live platform ad, event boost, and business subscription pricing updated across all apps.',
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Could not save pricing configuration',
+      });
+    } finally {
+      setPricingSaving(false);
+    }
+  };
+
   const handleBroadcastAnnouncement = async (e: React.FormEvent) => {
     e.preventDefault();
     const text = announcementDraft.trim();
@@ -779,9 +814,9 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
         type: 'ok',
         text:
           action === 'launch'
-            ? `Authorized ${res.active_count}/${res.total_count} development test accounts (dev1–dev20, password: "${res.default_password_hint}") across all business mini-apps.`
+            ? `Authorized ${res.active_count}/${res.total_count} development test accounts (dev1–dev21, password: "${res.default_password_hint}") across all 21 business verticals.`
             : action === 'delete'
-              ? 'Deleted all development test accounts (dev1–dev20) and removed all their public/private test data.'
+              ? 'Deleted all development test accounts (dev1–dev21) and removed all their public/private test data.'
               : 'Purged all legacy pitch demo records from public and account stores.',
       });
       onDataMutated?.();
@@ -1593,6 +1628,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                       icon: UserCheck,
                     },
                     { id: 'moderation' as const, label: 'Moderation & Ads', icon: Sparkles },
+                    { id: 'pricing' as const, label: 'Pricing & Plans', icon: Tag },
                     { id: 'policies' as const, label: 'Policies & EULA', icon: Scale },
                     { id: 'system' as const, label: 'System & Test Lab', icon: Wrench },
                   ].map((item) => {
@@ -2460,6 +2496,386 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                 </form>
               )}
 
+              {/* SUB-TAB: PRICING, ADS & SUBSCRIPTION PLANS */}
+              {adminSubTab === 'pricing' && (
+                <form
+                  onSubmit={handleSavePricingSubmit}
+                  className="p-4 rounded-xl border border-slate-200 space-y-5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-sm font-bold text-slate-900">
+                        Live Platform Pricing: Ads, Promotions &amp; Subscription Tiers
+                      </h4>
+                      <p className="text-[11px] text-slate-500">
+                        Adjust rates, boost durations, and branch/till limits dynamically for M-Pesa STK checkout and merchant plans.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPricingDraft(defaultPricingConfig());
+                        setFeedback({
+                          type: 'ok',
+                          text: 'Loaded default pricing schedule. Click Save Live Pricing to publish.',
+                        });
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Reset Default Rates
+                    </button>
+                  </div>
+
+                  {/* Sponsored Ad Tiers */}
+                  <div className="space-y-2.5">
+                    <h5 className="text-xs font-bold uppercase tracking-wide text-slate-700">
+                      Sponsored Ad &amp; Promotion Tiers
+                    </h5>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      {(['starter', 'growth', 'featured'] as AdTierId[]).map((tierId) => {
+                        const tier = pricingDraft.ad_tiers[tierId];
+                        return (
+                          <div
+                            key={tierId}
+                            className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2.5"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-bold text-slate-900 uppercase font-mono">
+                                {tierId}
+                              </span>
+                              <span className="text-[11px] font-semibold text-indigo-700">
+                                Rank #{tier.priority_rank}
+                              </span>
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
+                                Display Name
+                              </label>
+                              <input
+                                type="text"
+                                value={tier.label}
+                                onChange={(e) =>
+                                  setPricingDraft((prev) => ({
+                                    ...prev,
+                                    ad_tiers: {
+                                      ...prev.ad_tiers,
+                                      [tierId]: { ...tier, label: e.target.value },
+                                    },
+                                  }))
+                                }
+                                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                              />
+                            </div>
+                            <div className="grid grid-cols-2 gap-2">
+                              <div>
+                                <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
+                                  Price (KES)
+                                </label>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  step={1}
+                                  value={tier.amount_kes}
+                                  onChange={(e) =>
+                                    setPricingDraft((prev) => ({
+                                      ...prev,
+                                      ad_tiers: {
+                                        ...prev.ad_tiers,
+                                        [tierId]: {
+                                          ...tier,
+                                          amount_kes: Math.max(0, Number(e.target.value) || 0),
+                                        },
+                                      },
+                                    }))
+                                  }
+                                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
+                                  Duration (Days)
+                                </label>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={365}
+                                  step={1}
+                                  value={tier.duration_days}
+                                  onChange={(e) =>
+                                    setPricingDraft((prev) => ({
+                                      ...prev,
+                                      ad_tiers: {
+                                        ...prev.ad_tiers,
+                                        [tierId]: {
+                                          ...tier,
+                                          duration_days: Math.max(1, Number(e.target.value) || 1),
+                                        },
+                                      },
+                                    }))
+                                  }
+                                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums"
+                                />
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Featured Event Boost */}
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2">
+                    <h5 className="text-xs font-bold uppercase tracking-wide text-slate-700">
+                      Featured Community Event Boost
+                    </h5>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
+                          Event Boost Fee (KES)
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          step={1}
+                          value={pricingDraft.event_boost_kes}
+                          onChange={(e) =>
+                            setPricingDraft((prev) => ({
+                              ...prev,
+                              event_boost_kes: Math.max(0, Number(e.target.value) || 0),
+                            }))
+                          }
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-mono tabular-nums"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
+                          Boost Duration (Days)
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={365}
+                          step={1}
+                          value={pricingDraft.event_boost_days}
+                          onChange={(e) =>
+                            setPricingDraft((prev) => ({
+                              ...prev,
+                              event_boost_days: Math.max(1, Number(e.target.value) || 1),
+                            }))
+                          }
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-mono tabular-nums"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Business POS Subscription Tiers */}
+                  <div className="space-y-2.5">
+                    <h5 className="text-xs font-bold uppercase tracking-wide text-slate-700">
+                      Business POS Subscription Tiers (Offline License Allowances)
+                    </h5>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      {(['starter', 'growth', 'enterprise'] as SubscriptionTierId[]).map((subId) => {
+                        const sub = pricingDraft.subscription_tiers[subId];
+                        return (
+                          <div
+                            key={subId}
+                            className="rounded-xl border border-slate-200 bg-white p-3 space-y-2.5"
+                          >
+                            <div className="flex items-center justify-between">
+                              <span className="text-xs font-bold text-slate-900 uppercase font-mono">
+                                {subId}
+                              </span>
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
+                                Plan Name
+                              </label>
+                              <input
+                                type="text"
+                                value={sub.label}
+                                onChange={(e) =>
+                                  setPricingDraft((prev) => ({
+                                    ...prev,
+                                    subscription_tiers: {
+                                      ...prev.subscription_tiers,
+                                      [subId]: { ...sub, label: e.target.value },
+                                    },
+                                  }))
+                                }
+                                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                              />
+                            </div>
+                            <div className="grid grid-cols-2 gap-2">
+                              <div>
+                                <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
+                                  Monthly (KES)
+                                </label>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  step={1}
+                                  value={sub.monthly_kes}
+                                  onChange={(e) =>
+                                    setPricingDraft((prev) => ({
+                                      ...prev,
+                                      subscription_tiers: {
+                                        ...prev.subscription_tiers,
+                                        [subId]: {
+                                          ...sub,
+                                          monthly_kes: Math.max(0, Number(e.target.value) || 0),
+                                        },
+                                      },
+                                    }))
+                                  }
+                                  className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs font-mono tabular-nums"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
+                                  Annual (KES)
+                                </label>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  step={1}
+                                  value={sub.annual_kes}
+                                  onChange={(e) =>
+                                    setPricingDraft((prev) => ({
+                                      ...prev,
+                                      subscription_tiers: {
+                                        ...prev.subscription_tiers,
+                                        [subId]: {
+                                          ...sub,
+                                          annual_kes: Math.max(0, Number(e.target.value) || 0),
+                                        },
+                                      },
+                                    }))
+                                  }
+                                  className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs font-mono tabular-nums"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
+                                  Max Tills
+                                </label>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  step={1}
+                                  value={sub.max_tills}
+                                  onChange={(e) =>
+                                    setPricingDraft((prev) => ({
+                                      ...prev,
+                                      subscription_tiers: {
+                                        ...prev.subscription_tiers,
+                                        [subId]: {
+                                          ...sub,
+                                          max_tills: Math.max(1, Number(e.target.value) || 1),
+                                        },
+                                      },
+                                    }))
+                                  }
+                                  className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs font-mono tabular-nums"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
+                                  Max Branches
+                                </label>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  step={1}
+                                  value={sub.max_branches}
+                                  onChange={(e) =>
+                                    setPricingDraft((prev) => ({
+                                      ...prev,
+                                      subscription_tiers: {
+                                        ...prev.subscription_tiers,
+                                        [subId]: {
+                                          ...sub,
+                                          max_branches: Math.max(1, Number(e.target.value) || 1),
+                                        },
+                                      },
+                                    }))
+                                  }
+                                  className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs font-mono tabular-nums"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
+                                  Max SKUs
+                                </label>
+                                <input
+                                  type="number"
+                                  min={50}
+                                  step={50}
+                                  value={sub.max_skus}
+                                  onChange={(e) =>
+                                    setPricingDraft((prev) => ({
+                                      ...prev,
+                                      subscription_tiers: {
+                                        ...prev.subscription_tiers,
+                                        [subId]: {
+                                          ...sub,
+                                          max_skus: Math.max(50, Number(e.target.value) || 50),
+                                        },
+                                      },
+                                    }))
+                                  }
+                                  className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs font-mono tabular-nums"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
+                                  Trial (Days)
+                                </label>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={90}
+                                  step={1}
+                                  value={sub.trial_days}
+                                  onChange={(e) =>
+                                    setPricingDraft((prev) => ({
+                                      ...prev,
+                                      subscription_tiers: {
+                                        ...prev.subscription_tiers,
+                                        [subId]: {
+                                          ...sub,
+                                          trial_days: Math.max(0, Number(e.target.value) || 0),
+                                        },
+                                      },
+                                    }))
+                                  }
+                                  className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs font-mono tabular-nums"
+                                />
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200">
+                    <span className="text-[11px] font-mono text-slate-400">
+                      Updated {pricingDraft.updated || policies.updated || 'pending'}
+                      {pricingDraft.updated_by ? ` by @${pricingDraft.updated_by}` : ''}
+                    </span>
+                    <button
+                      type="submit"
+                      disabled={pricingSaving}
+                      className="px-4 py-2 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] disabled:opacity-50 min-h-[40px]"
+                    >
+                      {pricingSaving ? 'Saving...' : 'Save Live Platform Pricing'}
+                    </button>
+                  </div>
+                </form>
+              )}
+
               {/* SUB-TAB 5: SYSTEM, TEST ACCOUNTS & LEGACY MIGRATION */}
               {adminSubTab === 'system' && (
                 <div className="space-y-5">
@@ -2467,16 +2883,16 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div>
                         <h4 className="text-sm font-bold text-slate-900">
-                          Development Test Accounts (dev1–dev20)
+                          Development Test Accounts (dev1–dev21)
                         </h4>
                         <p className="text-xs text-slate-600 mt-0.5">
-                          Authorize 20 test accounts (usernames{' '}
+                          Authorize 21 test accounts (usernames{' '}
                           <span className="font-mono font-semibold text-slate-800">dev1</span>–
-                          <span className="font-mono font-semibold text-slate-800">dev20</span>, default password{' '}
+                          <span className="font-mono font-semibold text-slate-800">dev21</span>, default password{' '}
                           <span className="font-mono font-semibold text-slate-800">
                             {testAccountsStatus?.default_password_hint || 'development'}
                           </span>
-                          ) across all 16 business mini-apps, listings, events, ads &amp; community prices. Delete anytime to wipe all test data.
+                          ) across all 21 business verticals, listings, events, ads &amp; community prices. Delete anytime to wipe all test data.
                         </p>
                       </div>
                       <span className="text-xs font-mono font-bold text-indigo-800 shrink-0">
@@ -2525,8 +2941,8 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                         {testAccountsBusy
                           ? 'Working...'
                           : (testAccountsStatus?.active_count || 0) > 0
-                            ? 'Relaunch / Sync dev1–dev20'
-                            : 'Authorize & Launch dev1–dev20'}
+                            ? 'Relaunch / Sync dev1–dev21'
+                            : 'Authorize & Launch dev1–dev21'}
                       </button>
                       <button
                         type="button"
@@ -2550,7 +2966,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                           onClick={() => setShowTestAccountsList((v) => !v)}
                           className="ml-auto text-xs font-semibold text-indigo-700 hover:underline px-2 py-1"
                         >
-                          {showTestAccountsList ? 'Hide Roster' : 'View dev1–dev20 Roster'}
+                          {showTestAccountsList ? 'Hide Roster' : 'View dev1–dev21 Roster'}
                         </button>
                       )}
                     </div>

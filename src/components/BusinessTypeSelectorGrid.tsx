@@ -218,6 +218,24 @@ export const VerticalIllustration: React.FC<{ id: BusinessVerticalId; accentHex:
           <path d="M4.5 21.5h19M7 21.5v2M14 21.5v2M21 21.5v2" />
         </svg>
       );
+    case 'Agrovet & Farm':
+      // Sprouting seedling & veterinary shield
+      return (
+        <svg {...props}>
+          <path d="M14 23V12" />
+          <path d="M14 14c-4.5 0-7-2.5-7-6.5 4.5 0 7 2.5 7 6.5Z" fill={accentHex} fillOpacity="0.24" />
+          <path d="M14 11c0-3.8 2.4-6.2 6.8-6.2 0 3.8-2.4 6.2-6.8 6.2Z" fill={accentHex} fillOpacity="0.16" />
+          <path d="M7.5 23h13" />
+        </svg>
+      );
+    case 'Pharmacy & Chemists':
+      // Medical cross inside rounded Rx badge
+      return (
+        <svg {...props}>
+          <rect x="5" y="5" width="18" height="18" rx="4.5" fill={accentHex} fillOpacity="0.14" />
+          <path d="M14 9v10M9 14h10" strokeWidth="2.4" />
+        </svg>
+      );
   }
 };
 
