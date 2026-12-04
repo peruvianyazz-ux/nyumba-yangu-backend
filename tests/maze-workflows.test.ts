@@ -3108,3 +3108,146 @@ test('Multi-store Consumer Basket Optimizer ranks single-stop and 2-store split 
   assert.ok(best.baseline_savings_kes > 0);
 });
 
+test('Daraja C2B webhook idempotency, unclaimed pool claim, duplicate reference 409 lock, and Z-Report audit breakdown', async () => {
+  const kv = new MemoryKvClient();
+  const store = new HouseholdStore(kv);
+  const vendor = makeTestUser({
+    uid: 'ven_c2b_01',
+    username: 'kileleshwa_c2b',
+    role: 'vendor',
+    vendor_profile: {
+      business_type: 'Shopping',
+      shop_name: 'Kileleshwa Mart',
+      county: 'Nairobi',
+      town: 'Kileleshwa',
+      exact_location: 'Othaya Rd',
+    },
+  });
+
+  const skuRes = await store.bulkSaveVendorSkus(
+    vendor,
+    [
+      {
+        sku_code: 'MLK-1L',
+        name: 'Fresh Milk 1L',
+        category: 'Groceries',
+        unit: 'pkt',
+        cost_price: 100,
+        sell_price: 150,
+        units_remaining: 20,
+        reorder_level: 5,
+        published: true,
+      },
+    ],
+    []
+  );
+  const milkId = skuRes.skus[0].id;
+
+  const darajaCfg = await store.saveMerchantDarajaConfig(vendor, {
+    enabled: false,
+    env: 'sandbox',
+    shortcode_type: 'till',
+    shortcode: '554433',
+  });
+  assert.ok(darajaCfg.webhook_token);
+  assert.ok(darajaCfg.c2b_confirmation_url?.includes(darajaCfg.webhook_token!));
+
+  // First C2B webhook arrives -> UNCLAIMED
+  await store.handleTenantDarajaCallback(darajaCfg.webhook_token!, {
+    TransID: 'SLK99C2B01',
+    TransAmount: '300.00',
+    BusinessShortCode: '554433',
+    BillRefNumber: 'POS-99',
+    FirstName: 'Wanjiku',
+    MSISDN: '254712000111',
+  });
+  // Duplicate C2B webhook replay -> idempotent, pool remains length 1
+  await store.handleTenantDarajaCallback(darajaCfg.webhook_token!, {
+    TransID: 'SLK99C2B01',
+    TransAmount: '300.00',
+    BusinessShortCode: '554433',
+    BillRefNumber: 'POS-99',
+  });
+
+  const poolBefore = await store.getShopUnclaimedMpesaC2b(vendor, true);
+  assert.equal(poolBefore.transactions.filter((x) => x.status === 'UNCLAIMED').length, 1);
+
+  // Claim via checkout receipt rcpt_c2b_1
+  const saleRes = await store.recordVendorSales(
+    vendor,
+    [
+      {
+        receipt_id: 'rcpt_c2b_1',
+        receipt_no: 'MZ-C2B1',
+        sku_id: milkId,
+        qty: 2,
+        unit_price: 150,
+        payment_method: 'wallet_qr',
+        capture_mode: 'DARAJA_AUTO',
+        c2b_trans_id: 'SLK99C2B01',
+        payment_provider: 'M-Pesa QR',
+        payment_reference: 'SLK99C2B01',
+      },
+    ],
+    '2026-12-04'
+  );
+  assert.equal(saleRes.sales.length, 1);
+  assert.equal(saleRes.sales[0].capture_mode, 'DARAJA_AUTO');
+
+  // Pool transaction is now CLAIMED
+  const poolAfter = await store.getShopUnclaimedMpesaC2b(vendor, false);
+  assert.equal(poolAfter.transactions.length, 0);
+
+  // Re-submitting same receipt_id is idempotent (no 409, no double stock deduction)
+  const retrySameReceipt = await store.recordVendorSales(
+    vendor,
+    [
+      {
+        receipt_id: 'rcpt_c2b_1',
+        receipt_no: 'MZ-C2B1',
+        sku_id: milkId,
+        qty: 2,
+        unit_price: 150,
+        payment_method: 'wallet_qr',
+        capture_mode: 'DARAJA_AUTO',
+        c2b_trans_id: 'SLK99C2B01',
+        payment_provider: 'M-Pesa QR',
+        payment_reference: 'SLK99C2B01',
+      },
+    ],
+    '2026-12-04'
+  );
+  assert.equal(retrySameReceipt.skus[0].units_remaining, 18);
+
+  // Submitting a NEW receipt reusing claimed SLK99C2B01 fails with 409 Conflict
+  await assert.rejects(
+    () =>
+      store.recordVendorSales(
+        vendor,
+        [
+          {
+            receipt_id: 'rcpt_c2b_2',
+            receipt_no: 'MZ-C2B2',
+            sku_id: milkId,
+            qty: 1,
+            unit_price: 150,
+            payment_method: 'mpesa',
+            capture_mode: 'MANUAL',
+            payment_reference: 'SLK99C2B01',
+          },
+        ],
+        '2026-12-04'
+      ),
+    (err: unknown) => (err as { status?: number })?.status === 409
+  );
+
+  // Z-Report endpoint reflects DARAJA_AUTO + KRA 05 + 0 unclaimed C2B
+  const zRep = await store.getShopZReport(vendor, '2026-12-04', '2026-12-04');
+  assert.equal(zRep.shift.kraMobileMoney05, 300);
+  assert.equal(zRep.shift.autoVerifiedTotal, 300);
+  assert.equal(zRep.unclaimed_c2b_count, 0);
+  assert.equal((zRep.shift.breakdown || []).length, 1);
+  assert.equal(zRep.shift.breakdown![0].capture_mode, 'DARAJA_AUTO');
+});
+
+

@@ -685,6 +685,14 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       return 0;
     }
   });
+  const licenseLastSeenMsRef = useRef<number>(licenseLastSeenMs);
+  licenseLastSeenMsRef.current = licenseLastSeenMs;
+  const initialLoadDoneRef = useRef(false);
+  const lastOfflineSyncFailRef = useRef(0);
+  const offlinePosBatchesRef = useRef<OfflinePosBatch[]>(offlinePosBatches);
+  offlinePosBatchesRef.current = offlinePosBatches;
+  const salePaymentReferenceRef = useRef(salePaymentReference);
+  salePaymentReferenceRef.current = salePaymentReference;
   const [licenseBusy, setLicenseBusy] = useState(false);
   const [backupModalMode, setBackupModalMode] = useState<'export' | 'restore' | null>(null);
   const [backupPassword, setBackupPassword] = useState('');
@@ -918,16 +926,20 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       if (bizRes.subscription_billing) {
         setSubscriptionBilling(bizRes.subscription_billing);
       }
-      const nextLastSeen = updateMonotonicLastSeen(
-        licenseLastSeenMs,
-        bizRes.server_now_ms || Date.now()
-      );
-      setLicenseLastSeenMs(nextLastSeen);
-      try {
-        localStorage.setItem(`maze_license_last_seen_${session.uid}`, String(nextLastSeen));
-      } catch {
-        // ignore quota issues
-      }
+      const serverNow = bizRes.server_now_ms || Date.now();
+      setLicenseLastSeenMs((prev) => {
+        const nextLastSeen = updateMonotonicLastSeen(
+          Math.max(prev, licenseLastSeenMsRef.current),
+          serverNow
+        );
+        licenseLastSeenMsRef.current = nextLastSeen;
+        try {
+          localStorage.setItem(`maze_license_last_seen_${session.uid}`, String(nextLastSeen));
+        } catch {
+          // ignore quota issues
+        }
+        return nextLastSeen;
+      });
       setLastSyncedAt(
         new Date().toLocaleTimeString([], {
           hour: '2-digit',
@@ -936,11 +948,13 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         })
       );
     },
-    [licenseLastSeenMs, session.uid]
+    [session.uid]
   );
 
   const loadState = useCallback(async () => {
-    setLoading(true);
+    if (!initialLoadDoneRef.current) {
+      setLoading(true);
+    }
     try {
       lastSyncAttemptRef.current = Date.now();
       const [bizRes, evtRes, priceRes] = await Promise.all([
@@ -954,6 +968,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       applyBusinessStateSnapshot(bizRes, { isDelta: false });
       setEvents(evtRes.events || []);
       setSaleRows((cur) => (cur.length > 0 ? cur : [emptySaleRow()]));
+      initialLoadDoneRef.current = true;
     } catch (err) {
       onNotify(
         err instanceof Error ? err.message : 'Unable to load store inventory yet.',
@@ -2757,7 +2772,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       setOfflineLicense(res.license);
       setSubscriptionTier(res.tier);
       setSubscriptionBilling(res.billing);
-      const nextLastSeen = updateMonotonicLastSeen(licenseLastSeenMs, res.server_now_ms || Date.now());
+      const nextLastSeen = updateMonotonicLastSeen(
+        licenseLastSeenMsRef.current,
+        res.server_now_ms || Date.now()
+      );
+      licenseLastSeenMsRef.current = nextLastSeen;
       setLicenseLastSeenMs(nextLastSeen);
       try {
         localStorage.setItem(`maze_offline_license_${session.uid}`, JSON.stringify(res.license));
@@ -2786,7 +2805,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       setOfflineLicense(res.license);
       setSubscriptionTier(res.tier);
       setSubscriptionBilling(res.billing);
-      const nextLastSeen = updateMonotonicLastSeen(licenseLastSeenMs, res.server_now_ms || Date.now());
+      const nextLastSeen = updateMonotonicLastSeen(
+        licenseLastSeenMsRef.current,
+        res.server_now_ms || Date.now()
+      );
+      licenseLastSeenMsRef.current = nextLastSeen;
       setLicenseLastSeenMs(nextLastSeen);
       try {
         localStorage.setItem(`maze_offline_license_${session.uid}`, JSON.stringify(res.license));
@@ -3144,7 +3167,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         const rows = (res.transactions || []).filter((tx) => tx.status === 'UNCLAIMED');
         setUnclaimedC2bPool(rows);
         if (allowAutoMatch && !c2bVerifiedLock && saleDraftTotal > 0) {
-          const refHint = salePaymentReference.trim().toUpperCase();
+          const refHint = salePaymentReferenceRef.current.trim().toUpperCase();
           const nowMs = Date.now();
           const match = rows.find((tx) => {
             if (Math.abs(tx.amount - saleDraftTotal) > 0.5) return false;
@@ -3160,7 +3183,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         // ignore transient polling failure
       }
     },
-    [applyC2bPaymentToCheckout, c2bVerifiedLock, isOnline, saleDraftTotal, salePaymentReference, session.token]
+    [applyC2bPaymentToCheckout, c2bVerifiedLock, isOnline, saleDraftTotal, session.token]
   );
 
   const handleSimulateSandboxC2b = async (amountOverride?: number) => {
@@ -3338,12 +3361,13 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
   const handleSyncOfflinePosBatches = useCallback(
     async (silent = false) => {
-      if (offlinePosBatches.length === 0) return;
+      const currentBatches = offlinePosBatchesRef.current;
+      if (currentBatches.length === 0) return;
       if (!silent) setSaving(true);
       const remaining: OfflinePosBatch[] = [];
       let syncedCount = 0;
       try {
-        for (const batch of offlinePosBatches) {
+        for (const batch of currentBatches) {
           try {
             const stampedItems = batch.items.map((item) => ({
               ...item,
@@ -3365,19 +3389,23 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
             remaining.push(batch);
           }
         }
-        setOfflinePosBatches(remaining);
-        saveOfflinePosSalesQueue(session.uid, remaining);
         if (syncedCount > 0) {
+          lastOfflineSyncFailRef.current = 0;
+          setOfflinePosBatches(remaining);
+          saveOfflinePosSalesQueue(session.uid, remaining);
           await onRefreshVendorMarket();
           onNotify(`Synced ${syncedCount} offline POS checkout(s) to server`);
-        } else if (!silent) {
-          onNotify('Could not sync offline checkouts yet — check connection.', 'err');
+        } else {
+          lastOfflineSyncFailRef.current = Date.now();
+          if (!silent) {
+            onNotify('Could not sync offline checkouts yet — check connection.', 'err');
+          }
         }
       } finally {
         if (!silent) setSaving(false);
       }
     },
-    [offlinePosBatches, onNotify, onRefreshVendorMarket, session.token, session.uid]
+    [onNotify, onRefreshVendorMarket, session.token, session.uid]
   );
 
   // Background C2B pool polling when QR / M-Pesa checkout is active
@@ -3400,6 +3428,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   // Automatic background offline POS sync when connection returns
   useEffect(() => {
     if (!isOnline || offlinePosBatches.length === 0 || autoSyncInFlightRef.current) return;
+    if (Date.now() - lastOfflineSyncFailRef.current < 30_000) return;
     autoSyncInFlightRef.current = true;
     void handleSyncOfflinePosBatches(true).finally(() => {
       autoSyncInFlightRef.current = false;
@@ -3408,7 +3437,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
   useEffect(() => {
     const onBrowserOnline = () => {
-      if (offlinePosBatches.length > 0 && !autoSyncInFlightRef.current) {
+      if (offlinePosBatchesRef.current.length > 0 && !autoSyncInFlightRef.current) {
         autoSyncInFlightRef.current = true;
         void handleSyncOfflinePosBatches(true).finally(() => {
           autoSyncInFlightRef.current = false;
@@ -3417,7 +3446,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     };
     window.addEventListener('online', onBrowserOnline);
     return () => window.removeEventListener('online', onBrowserOnline);
-  }, [handleSyncOfflinePosBatches, offlinePosBatches.length]);
+  }, [handleSyncOfflinePosBatches]);
 
   // Multi-item Sale handler (Combined 1-Receipt Checkout + 7 Kenya Payment Channels + Offline Queue)
 
@@ -12233,6 +12262,75 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           )}
                         </div>
                       </div>
+
+                      {(elaborateZReport.shift_summary.breakdown || []).length > 0 && (
+                        <div className="space-y-2 pt-1">
+                          <div>
+                            <h4 className="text-xs font-bold uppercase tracking-wide text-slate-700">
+                              Channel, Provider &amp; Capture-Mode Audit (Z-Report)
+                            </h4>
+                            <p className="text-[11px] text-slate-500">
+                              Groups checkout tenders by KRA code, provider, and verification source (Daraja/ECR auto vs manual/offline entry).
+                            </p>
+                          </div>
+                          <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+                            <table className="w-full text-left text-xs">
+                              <thead className="bg-slate-50 text-[11px] uppercase text-slate-500 border-b border-slate-200">
+                                <tr>
+                                  <th className="px-3 py-2">KRA Code</th>
+                                  <th className="px-3 py-2">Channel</th>
+                                  <th className="px-3 py-2">Provider</th>
+                                  <th className="px-3 py-2">Capture Mode</th>
+                                  <th className="px-3 py-2 text-right">Receipts</th>
+                                  <th className="px-3 py-2 text-right">Total KES</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-100">
+                                {(elaborateZReport.shift_summary.breakdown || []).map((row) => {
+                                  const isManualAudit =
+                                    row.capture_mode === 'MANUAL' && row.payment_method !== 'cash';
+                                  const isAuto =
+                                    row.capture_mode === 'DARAJA_AUTO' ||
+                                    row.capture_mode === 'ECR_CLOUD' ||
+                                    row.capture_mode === 'ECR_LOCAL';
+                                  return (
+                                    <tr key={row.key}>
+                                      <td className="px-3 py-2 font-mono font-bold text-slate-700">
+                                        {row.kra_code}
+                                      </td>
+                                      <td className="px-3 py-2 font-semibold uppercase text-slate-800">
+                                        {row.payment_method.replace('_', ' ')}
+                                      </td>
+                                      <td className="px-3 py-2 text-slate-700">{row.provider}</td>
+                                      <td className="px-3 py-2">
+                                        <span
+                                          className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                                            isAuto
+                                              ? 'bg-[#ECF9F0] text-[#248F3B] border border-[#BCE6C6]'
+                                              : isManualAudit
+                                                ? 'bg-amber-50 text-[#B45309] border border-amber-200'
+                                                : row.capture_mode === 'OFFLINE_MANUAL'
+                                                  ? 'bg-slate-100 text-slate-700 border border-slate-200'
+                                                  : 'bg-slate-50 text-slate-600 border border-slate-200'
+                                          }`}
+                                        >
+                                          {isManualAudit ? 'MANUAL (Audit!)' : row.capture_mode}
+                                        </span>
+                                      </td>
+                                      <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-700">
+                                        {row.tx_count}
+                                      </td>
+                                      <td className="px-3 py-2 text-right font-mono font-bold tabular-nums text-slate-900">
+                                        {formatMoney(row.total_amount)}
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      )}
 
                       {(elaborateZReport.shift_summary.cashierBreakdown || []).length > 0 && (
                         <div className="space-y-2 pt-1">
