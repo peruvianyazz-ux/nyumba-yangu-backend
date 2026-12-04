@@ -883,7 +883,7 @@ test('Worker concurrent sign-in succeeds for admin and dev1 without cross-reques
   // First request fails mid-DDL without poisoning module-level shared promises for subsequent requests
   const failedInitResp = await workerApp.fetch(new Request('https://example.workers.dev/api/policies'), env);
   assert.equal(failedInitResp.status, 500);
-  assert.equal(kv.get('schema:extended_v9'), undefined);
+  assert.equal(kv.get('schema:extended_v10'), undefined);
 
   // Burst concurrent sign-ins for admin and dev1 must all resolve independently
   const [adminRes, dev1Res, policiesRes] = await Promise.all([
@@ -919,7 +919,7 @@ test('Worker concurrent sign-in succeeds for admin and dev1 without cross-reques
   assert.ok(dev1Json.token);
 
   assert.equal(policiesRes.status, 200);
-  assert.equal(kv.get('schema:extended_v9')?.v, '1');
+  assert.equal(kv.get('schema:extended_v10')?.v, '1');
 
   // Guard against re-introducing cross-request promise caches in Worker code
   const workerSource = fs.readFileSync(path.join(process.cwd(), 'worker/index.ts'), 'utf8');
@@ -1140,6 +1140,7 @@ test('Auth and onboarding copy uses Email/Google verification only and trims unn
 test('Business POS multi-item cart queuing, 7-channel payments, KRA eTIMS VSCU/OSCU, fiscal lock, and credit note workflow', async () => {
   const kv = new MemoryKvClient();
   const store = new HouseholdStore(kv);
+  const admin = makeTestUser({ uid: 'adm_etims_1', username: 'admin', admin: true, role: 'admin' });
   const vendorUser: StoredUserRecord = makeTestUser({
     uid: 'usr_etims_vendor',
     username: 'nairobi_mart',
@@ -1152,6 +1153,17 @@ test('Business POS multi-item cart queuing, 7-channel payments, KRA eTIMS VSCU/O
       contact_info: '+254722111222',
       business_type: 'Shopping',
     },
+  });
+  await kv.set(USER_RECORD_PREFIX + admin.uid, JSON.stringify(admin));
+  await kv.set(USER_RECORD_PREFIX + vendorUser.uid, JSON.stringify(vendorUser));
+  await store.adminResolveSubscriptionPayment(admin, {
+    action: 'record_direct',
+    uid: vendorUser.uid,
+    tier: 'business',
+    billing: 'monthly',
+    method: 'cash',
+    reference: 'ETIMS-BIZ-01',
+    reason: 'Business plan required for KRA eTIMS test',
   });
 
   // 1. Configure KRA eTIMS in VSCU mode + verify cmcKey stays encrypted/masked in OSCU config
@@ -2824,25 +2836,26 @@ test('Admin dynamic pricing updates Ads, Events, and Subscriptions while preserv
     (err: unknown) => (err as { status?: number })?.status === 403
   );
 
-  // Subscription cash checkout creates a pending invoice; Admin mark_paid issues signed HMAC license with Growth limits (6 tills, 3 branches)
+  // Subscription cash checkout creates a pending invoice; Admin mark_paid issues signed HMAC license with Growth limits (6 tills, 2 branches)
   const checkout = await store.checkoutBusinessSubscription(vendor, {
     tier: 'growth',
     billing: 'annual',
     method: 'cash',
-    reference: 'OFFICE-CASH-15K',
+    reference: 'OFFICE-CASH-20K',
   });
   assert.equal(checkout.pending, true);
-  assert.equal(checkout.amount_kes, 15000);
+  assert.equal(checkout.amount_kes, 20000);
   assert.ok(checkout.payment?.id);
 
   const resolved = await store.adminResolveSubscriptionPayment(admin, {
     action: 'mark_paid',
     payment_id: checkout.payment!.id,
     reference: 'RCV-CASH-01',
+    reason: 'Cash verified at Nairobi counter',
   });
   assert.equal(resolved.payment.status, 'paid');
   assert.equal(resolved.license?.payload.max_tills, 6);
-  assert.equal(resolved.license?.payload.max_branches, 3);
+  assert.equal(resolved.license?.payload.max_branches, 2);
   assert.ok((resolved.license?.sig.length || 0) > 20);
 });
 
@@ -3330,8 +3343,8 @@ test('5-tier subscription entitlements, admin/dev1-21 exemptions, dynamic vertic
   const dev1Staff = await store.saveStaffMember(dev1, { action: 'save', name: 'Cashier Dev', role: 'cashier', pin: '3333' });
   assert.equal(dev1Staff.length, 3);
 
-  // ISP on Free tier is dynamically capped at 35 SKUs, and Free single-user blocks adding a cashier (402)
-  const isp35 = Array.from({ length: 35 }, (_, i) => ({
+  // ISP on Free tier is dynamically capped at 15 SKUs, and Free single-user blocks adding a cashier (402)
+  const isp15 = Array.from({ length: 15 }, (_, i) => ({
     sku_code: `ISP-${i + 1}`,
     name: `Fiber Plan ${i + 1}`,
     category: 'ISPs',
@@ -3340,14 +3353,14 @@ test('5-tier subscription entitlements, admin/dev1-21 exemptions, dynamic vertic
     sell_price: 2500,
     units_remaining: 100,
   }));
-  const saved35 = await store.bulkSaveVendorSkus(ispVendor, isp35, []);
-  assert.equal(saved35.skus.length, 35);
+  const saved15 = await store.bulkSaveVendorSkus(ispVendor, isp15, []);
+  assert.equal(saved15.skus.length, 15);
 
   await assert.rejects(
     () =>
       store.bulkSaveVendorSkus(
         ispVendor,
-        [{ sku_code: 'ISP-36', name: 'Fiber 36', category: 'ISPs', unit: 'month', cost_price: 100, sell_price: 200, units_remaining: 5 }],
+        [{ sku_code: 'ISP-16', name: 'Fiber 16', category: 'ISPs', unit: 'month', cost_price: 100, sell_price: 200, units_remaining: 5 }],
         []
       ),
     (err: unknown) => (err as { status?: number; code?: string })?.status === 402 && (err as { code?: string })?.code === 'quota_exceeded'
@@ -3358,7 +3371,7 @@ test('5-tier subscription entitlements, admin/dev1-21 exemptions, dynamic vertic
     (err: unknown) => (err as { status?: number; code?: string })?.status === 402
   );
 
-  // Retail Groceries on Free tier keeps 300 SKUs, so 45 SKUs succeeds easily
+  // Retail Groceries on Free tier caps at 100 SKUs, so 45 SKUs succeeds easily
   const groc45 = Array.from({ length: 45 }, (_, i) => ({
     sku_code: `GRC-${i + 1}`,
     name: `Grocery Item ${i + 1}`,
@@ -3371,26 +3384,26 @@ test('5-tier subscription entitlements, admin/dev1-21 exemptions, dynamic vertic
   const grocSaved = await store.bulkSaveVendorSkus(retailVendor, groc45, []);
   assert.equal(grocSaved.skus.length, 45);
 
-  // Admin raises ISPs Free SKU cap dynamically to 38 -> ISP can now add 3 more SKUs immediately
+  // Admin raises ISPs Free SKU cap dynamically to 18 -> ISP can now add 2 more SKUs immediately
   const curPricing = await store.getPricingConfig();
   await store.adminSavePricing(admin, {
     ...curPricing,
     free_sku_limits_by_vertical: {
       ...curPricing.free_sku_limits_by_vertical,
-      ISPs: 38,
+      ISPs: 18,
     },
   });
-  const saved37 = await store.bulkSaveVendorSkus(
+  const saved17 = await store.bulkSaveVendorSkus(
     ispVendor,
     [
-      { sku_code: 'ISP-36', name: 'Fiber 36', category: 'ISPs', unit: 'month', cost_price: 100, sell_price: 200, units_remaining: 5 },
-      { sku_code: 'ISP-37', name: 'Fiber 37', category: 'ISPs', unit: 'month', cost_price: 100, sell_price: 200, units_remaining: 5 },
+      { sku_code: 'ISP-16', name: 'Fiber 16', category: 'ISPs', unit: 'month', cost_price: 100, sell_price: 200, units_remaining: 5 },
+      { sku_code: 'ISP-17', name: 'Fiber 17', category: 'ISPs', unit: 'month', cost_price: 100, sell_price: 200, units_remaining: 5 },
     ],
     []
   );
-  assert.equal(saved37.skus.length, 37);
+  assert.equal(saved17.skus.length, 17);
 
-  // Activate Starter -> allows 3 cashiers (4th blocked) and 0 managers (blocked)
+  // Activate Starter -> allows 5 staff users / 3 tills (6th blocked) and 0 managers (blocked)
   await store.adminResolveSubscriptionPayment(admin, {
     action: 'record_direct',
     uid: ispVendor.uid,
@@ -3398,12 +3411,13 @@ test('5-tier subscription entitlements, admin/dev1-21 exemptions, dynamic vertic
     billing: 'monthly',
     method: 'cash',
     reference: 'CASH-STR-01',
+    reason: 'Paid starter in person',
   });
-  await store.saveStaffMember(ispVendor, { action: 'save', name: 'C1', role: 'cashier', pin: '1001' });
-  await store.saveStaffMember(ispVendor, { action: 'save', name: 'C2', role: 'cashier', pin: '1002' });
-  await store.saveStaffMember(ispVendor, { action: 'save', name: 'C3', role: 'cashier', pin: '1003' });
+  for (let i = 1; i <= 5; i += 1) {
+    await store.saveStaffMember(ispVendor, { action: 'save', name: `C${i}`, role: 'cashier', pin: `100${i}` });
+  }
   await assert.rejects(
-    () => store.saveStaffMember(ispVendor, { action: 'save', name: 'C4', role: 'cashier', pin: '1004' }),
+    () => store.saveStaffMember(ispVendor, { action: 'save', name: 'C6', role: 'cashier', pin: '1006' }),
     (err: unknown) => (err as { status?: number })?.status === 402
   );
   await assert.rejects(
@@ -3411,7 +3425,7 @@ test('5-tier subscription entitlements, admin/dev1-21 exemptions, dynamic vertic
     (err: unknown) => (err as { status?: number })?.status === 402
   );
 
-  // Upgrade to Growth -> 1 manager allowed (2nd blocked) and >1,000 SKUs (1,150) allowed cleanly
+  // Upgrade to Growth -> 1 manager allowed (2nd blocked) and up to 3,500 SKUs allowed (1,150 succeeds)
   await store.adminResolveSubscriptionPayment(admin, {
     action: 'record_direct',
     uid: ispVendor.uid,
@@ -3419,6 +3433,7 @@ test('5-tier subscription entitlements, admin/dev1-21 exemptions, dynamic vertic
     billing: 'monthly',
     method: 'cash',
     reference: 'CASH-GRW-01',
+    reason: 'Upgraded ISP to Growth',
   });
   await store.saveStaffMember(ispVendor, { action: 'save', name: 'M1', role: 'manager', pin: '9001' });
   await assert.rejects(
@@ -3435,9 +3450,9 @@ test('5-tier subscription entitlements, admin/dev1-21 exemptions, dynamic vertic
     units_remaining: 50,
   }));
   const growthSaved = await store.bulkSaveVendorSkus(ispVendor, growthBatch, []);
-  assert.equal(growthSaved.skus.length, 37 + 1150);
+  assert.equal(growthSaved.skus.length, 17 + 1150);
 
-  // Upgrade to Business -> 2 managers & 5,200 SKUs (beyond 5,000 Growth cap) allowed cleanly
+  // Upgrade to Business -> 2 managers & unlimited SKUs (5,200 beyond 3,500 Growth cap) allowed cleanly
   await store.adminResolveSubscriptionPayment(admin, {
     action: 'record_direct',
     uid: retailVendor.uid,
@@ -3445,6 +3460,7 @@ test('5-tier subscription entitlements, admin/dev1-21 exemptions, dynamic vertic
     billing: 'monthly',
     method: 'bank_transfer',
     reference: 'EFT-BIZ-01',
+    reason: 'Business annual wire confirmed',
   });
   await store.saveStaffMember(retailVendor, { action: 'save', name: 'BM1', role: 'manager', pin: '8001' });
   await store.saveStaffMember(retailVendor, { action: 'save', name: 'BM2', role: 'manager', pin: '8002' });
@@ -3549,10 +3565,11 @@ test('Store policy 403 guard, multi-purpose encrypted Platform STK Vault, Foundi
   assert.equal(adProf.shortcode_type, 'till');
   assert.equal(adProf.store_shortcode, '9988776');
 
-  // 3. Founding business 50% discount lowers Starter 500 KES/mo to 250 KES, paid via Platform STK + callback
+  // 3. Founding business 50% discount (explicitly lifetime_founding) lowers Starter 500 KES/mo to 250 KES, paid via Platform STK + callback
   await store.adminSetVendorOverride(admin, {
     uid: foundingVendor.uid,
     discount_pct: 50,
+    lifetime_founding: true,
     reason: 'Founding Partner Cohort Q4',
   });
 
@@ -3812,7 +3829,7 @@ test('Cloudflare Worker enforces D1 parity for exemptions, ISP 35-SKU quota, 403
         vendorStates.set(uid, { payload: String(params[0] || ''), updated: String(params[1] || '') });
       } else if (sql.startsWith('INSERT OR REPLACE INTO subscription_payments')) {
         const cols = [
-          'id', 'uid', 'username', 'shop_name', 'business_type', 'tier', 'billing', 'method',
+          'id', 'uid', 'username', 'shop_name', 'business_type', 'tier', 'billing', 'method', 'payment_purpose',
           'amount_kes', 'base_amount_kes', 'discount_pct', 'discount_kes', 'status', 'phone',
           'checkout_request_id', 'merchant_request_id', 'mpesa_receipt', 'reference', 'notes',
           'source_platform', 'created_at', 'updated_at', 'paid_at', 'marked_paid_by',
@@ -3825,7 +3842,7 @@ test('Cloudflare Worker enforces D1 parity for exemptions, ISP 35-SKU quota, 403
       } else if (sql.startsWith('INSERT OR REPLACE INTO vendor_subscription_overrides')) {
         const cols = [
           'uid', 'username', 'shop_name', 'business_type', 'comp_free_tier',
-          'expires_at', 'discount_pct', 'reason', 'granted_by', 'granted_at',
+          'expires_at', 'lifetime_founding', 'discount_pct', 'reason', 'granted_by', 'granted_at',
         ];
         const row: Record<string, unknown> = {};
         cols.forEach((c, idx) => {
@@ -3881,13 +3898,13 @@ test('Cloudflare Worker enforces D1 parity for exemptions, ISP 35-SKU quota, 403
   assert.equal(dev1State.entitlements.exempt, true);
   assert.equal(dev1State.entitlements.effective_tier, 'enterprise');
 
-  // ISP vendor Free tier caps at 35 SKUs -> saving 36 returns HTTP 402
-  const isp36Res = await workerApp.fetch(
+  // ISP vendor Free tier caps at 15 SKUs -> saving 16 returns HTTP 402
+  const isp16Res = await workerApp.fetch(
     new Request('https://maze.workers.dev/api/business/skus/bulk', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ispToken}` },
       body: JSON.stringify({
-        upserts: Array.from({ length: 36 }, (_, i) => ({
+        upserts: Array.from({ length: 16 }, (_, i) => ({
           sku_code: `WISP-${i + 1}`,
           name: `Plan ${i + 1}`,
           category: 'ISPs',
@@ -3900,7 +3917,7 @@ test('Cloudflare Worker enforces D1 parity for exemptions, ISP 35-SKU quota, 403
     }),
     env
   );
-  assert.equal(isp36Res.status, 402);
+  assert.equal(isp16Res.status, 402);
 
   // Store Policy Guard blocks windows & android_twa subscription checkout (403 web_billing_required)
   const storeGuardRes = await workerApp.fetch(
@@ -3915,7 +3932,7 @@ test('Cloudflare Worker enforces D1 parity for exemptions, ISP 35-SKU quota, 403
   const storeGuardJson = (await storeGuardRes.json()) as { code: string };
   assert.equal(storeGuardJson.code, 'web_billing_required');
 
-  // Cash checkout on web creates pending invoice, Admin marks paid -> ISP Starter (1,000 SKUs) unlocks
+  // Cash checkout on web creates pending invoice, Admin marks paid with ref + reason -> ISP Starter (1,000 SKUs) unlocks
   const cashRes = await workerApp.fetch(
     new Request('https://maze.workers.dev/api/business/subscription/checkout', {
       method: 'POST',
@@ -3932,19 +3949,24 @@ test('Cloudflare Worker enforces D1 parity for exemptions, ISP 35-SKU quota, 403
     new Request('https://maze.workers.dev/api/admin/subscription-payments/resolve', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
-      body: JSON.stringify({ action: 'mark_paid', payment_id: cashData.payment.id, reference: 'ADMIN-OK-01' }),
+      body: JSON.stringify({
+        action: 'mark_paid',
+        payment_id: cashData.payment.id,
+        reference: 'ADMIN-OK-01',
+        reason: 'Cash receipt verified',
+      }),
     }),
     env
   );
   assert.equal(markPaidRes.status, 200);
 
-  // Retry 36 SKUs now succeeds on Starter
-  const retry36Res = await workerApp.fetch(
+  // Retry 16 SKUs now succeeds on Starter
+  const retry16Res = await workerApp.fetch(
     new Request('https://maze.workers.dev/api/business/skus/bulk', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ispToken}` },
       body: JSON.stringify({
-        upserts: Array.from({ length: 36 }, (_, i) => ({
+        upserts: Array.from({ length: 16 }, (_, i) => ({
           sku_code: `WISP-${i + 1}`,
           name: `Plan ${i + 1}`,
           category: 'ISPs',
@@ -3957,7 +3979,7 @@ test('Cloudflare Worker enforces D1 parity for exemptions, ISP 35-SKU quota, 403
     }),
     env
   );
-  assert.equal(retry36Res.status, 200);
+  assert.equal(retry16Res.status, 200);
 
   // Admin Platform STK + Deep Summary parity on Worker
   const stkSaveRes = await workerApp.fetch(
@@ -3993,6 +4015,412 @@ test('Cloudflare Worker enforces D1 parity for exemptions, ISP 35-SKU quota, 403
   assert.equal(deepJson.revenue.subscriptions_collected_kes, 500);
   assert.equal(deepJson.revenue.subscriptions_paid_count, 1);
 });
+
+test('30-day Growth Trial, 3-stage non-destructive downgrade, staff auto-pause/restore, read-only Deni ledger, and feature gates', async () => {
+  const kv = new MemoryKvClient();
+  const store = new HouseholdStore(kv);
+  const admin = makeTestUser({ uid: 'adm_trial_1', username: 'admin', admin: true, role: 'admin' });
+  const nowMs = Date.now();
+  const dayMs = 24 * 60 * 60 * 1000;
+
+  // 1. User created via updateProfileSettings (vendor onboarding) auto-receives a 30-day Growth Trial
+  const freshUser = makeTestUser({
+    uid: 'ven_trial_fresh',
+    username: 'kibera_duka',
+    role: 'consumer',
+  });
+  await kv.saveIfUnchanged(USERS_KEY, fingerprint(null), encodePayload({ users: [admin, freshUser] }, false));
+  await kv.set(USER_RECORD_PREFIX + freshUser.uid, JSON.stringify(freshUser));
+
+  const onboardRes = await store.updateProfileSettings(freshUser, {
+    enable_vendor: true,
+    vendor_profile: {
+      shop_name: 'Kibera Express Duka',
+      business_type: 'Shopping',
+      county: 'Nairobi',
+      town: 'Kibera',
+      exact_location: 'Makina',
+    },
+  });
+  assert.ok(onboardRes.vendor_profile?.growth_trial_started_at);
+  assert.ok(onboardRes.vendor_profile?.growth_trial_ends_at);
+
+  const trialUser: StoredUserRecord = {
+    ...freshUser,
+    role: 'vendor',
+    vendor_profile: onboardRes.vendor_profile,
+  };
+  const trialState = await store.getBusinessState(trialUser);
+  assert.equal(trialState.entitlements?.on_growth_trial, true);
+  assert.equal(trialState.entitlements?.effective_tier, 'growth');
+  assert.equal(trialState.entitlements?.downgrade_stage, 'trial');
+  assert.equal(trialState.entitlements?.feature_gates?.daraja_stk_push, true);
+  assert.equal(trialState.entitlements?.feature_gates?.kra_etims, false);
+
+  // While on Growth Trial, vendor creates 160 SKUs (above 120 Free Retail cap), 2 cashiers + 1 manager, and an unpaid Deni credit sale
+  const trialSkus = Array.from({ length: 160 }, (_, i) => ({
+    sku_code: `TRL-${i + 1}`,
+    name: `Retail Item ${i + 1}`,
+    category: 'Shopping',
+    unit: 'unit(s)',
+    cost_price: 80,
+    sell_price: 120,
+    units_remaining: 25,
+  }));
+  const savedSkus = await store.bulkSaveVendorSkus(trialUser, trialSkus, []);
+  assert.equal(savedSkus.skus.length, 160);
+  await store.saveStaffMember(trialUser, { action: 'save', name: 'Trial Cashier 1', role: 'cashier', pin: '1111' });
+  await store.saveStaffMember(trialUser, { action: 'save', name: 'Trial Cashier 2', role: 'cashier', pin: '2222' });
+  await store.saveStaffMember(trialUser, { action: 'save', name: 'Trial Manager 1', role: 'manager', pin: '3333' });
+
+  const deniSaleRes = await store.recordVendorSales(trialUser, [
+    {
+      sku_id: savedSkus.skus[0].id,
+      qty: 2,
+      unit_price: 120,
+      payment_method: 'credit',
+      paid: false,
+      customer_name: 'Mama Boaz',
+      credit_due_date: '2027-01-15',
+    },
+  ]);
+  const creditSaleId = deniSaleRes.sales[0].id;
+
+  // 2. Stage 1 Soft Warning (trial ends in 2 days) & Stage 2 Grace Period (1 day past expiry -> all features still live)
+  const softWarnUser: StoredUserRecord = {
+    ...trialUser,
+    vendor_profile: {
+      ...trialUser.vendor_profile!,
+      growth_trial_started_at: new Date(nowMs - 28 * dayMs).toISOString(),
+      growth_trial_ends_at: new Date(nowMs + 2 * dayMs).toISOString(),
+    },
+  };
+  await kv.set(USER_RECORD_PREFIX + softWarnUser.uid, JSON.stringify(softWarnUser));
+  const softState = await store.getBusinessState(softWarnUser);
+  assert.equal(softState.entitlements?.downgrade_stage, 'soft_warning');
+  assert.equal(softState.entitlements?.effective_tier, 'growth');
+
+  const graceUser: StoredUserRecord = {
+    ...trialUser,
+    vendor_profile: {
+      ...trialUser.vendor_profile!,
+      growth_trial_started_at: new Date(nowMs - 31 * dayMs).toISOString(),
+      growth_trial_ends_at: new Date(nowMs - 1 * dayMs).toISOString(),
+    },
+  };
+  await kv.set(USER_RECORD_PREFIX + graceUser.uid, JSON.stringify(graceUser));
+  const graceState = await store.getBusinessState(graceUser);
+  assert.equal(graceState.entitlements?.downgrade_stage, 'grace_period');
+  assert.equal(graceState.entitlements?.effective_tier, 'growth');
+
+  // 3. Stage 3 Non-Destructive Downgrade (>3 days after trial end -> downgraded to Free)
+  const expiredUser: StoredUserRecord = {
+    ...trialUser,
+    vendor_profile: {
+      ...trialUser.vendor_profile!,
+      growth_trial_started_at: new Date(nowMs - 40 * dayMs).toISOString(),
+      growth_trial_ends_at: new Date(nowMs - 5 * dayMs).toISOString(),
+    },
+  };
+  await kv.set(USER_RECORD_PREFIX + expiredUser.uid, JSON.stringify(expiredUser));
+  const downgradedState = await store.getBusinessState(expiredUser);
+  assert.equal(downgradedState.entitlements?.downgrade_stage, 'downgraded');
+  assert.equal(downgradedState.entitlements?.effective_tier, 'free');
+  assert.equal(downgradedState.entitlements?.feature_gates?.credit_ledger_mode, 'read_only');
+
+  // Excess staff (cashiers & manager) are auto-paused (non-destructive)
+  assert.equal(
+    downgradedState.staff.filter((m) => m.status === 'paused_by_downgrade' && m.active === false).length,
+    3
+  );
+
+  // Existing SKU #1 remains editable & sellable in cash mode, while creating SKU #161 is blocked (402)
+  const editExisting = await store.bulkSaveVendorSkus(
+    expiredUser,
+    [
+      {
+        id: savedSkus.skus[0].id,
+        sku_code: savedSkus.skus[0].sku_code,
+        name: 'Retail Item 1 (Updated)',
+        category: 'Shopping',
+        unit: 'unit(s)',
+        cost_price: 80,
+        sell_price: 130,
+        units_remaining: 20,
+      },
+    ],
+    []
+  );
+  assert.equal(editExisting.skus.length, 160);
+  await store.recordVendorSales(expiredUser, [
+    { sku_id: savedSkus.skus[0].id, qty: 1, unit_price: 130, payment_method: 'cash' },
+  ]);
+  await assert.rejects(
+    () =>
+      store.bulkSaveVendorSkus(
+        expiredUser,
+        [{ sku_code: 'TRL-161', name: 'Blocked Over Cap', category: 'Shopping', unit: 'unit(s)', cost_price: 10, sell_price: 20, units_remaining: 5 }],
+        []
+      ),
+    (err: unknown) => (err as { status?: number })?.status === 402
+  );
+
+  // Read-only Credit Ledger: blocks new unpaid credit sale & supplier credit restock (402), but ALLOWS Deni repayment!
+  await assert.rejects(
+    () =>
+      store.recordVendorSales(expiredUser, [
+        {
+          sku_id: savedSkus.skus[1].id,
+          qty: 1,
+          unit_price: 120,
+          payment_method: 'credit',
+          paid: false,
+          customer_name: 'Blocked Credit Buyer',
+          credit_due_date: '2027-02-01',
+        },
+      ]),
+    (err: unknown) => (err as { status?: number })?.status === 402
+  );
+  await assert.rejects(
+    () =>
+      store.recordVendorRestocks(expiredUser, [
+        {
+          sku_id: savedSkus.skus[0].id,
+          item_name: savedSkus.skus[0].name,
+          category: 'Shopping',
+          unit: 'unit(s)',
+          qty: 5,
+          unit_cost: 80,
+          payment_status: 'credit',
+          paid: false,
+        },
+      ]),
+    (err: unknown) => (err as { status?: number })?.status === 402
+  );
+  const repayRes = await store.manageVendorSale(expiredUser, {
+    action: 'record_credit_payment',
+    id: creditSaleId,
+    amount: 100,
+    method: 'cash',
+  });
+  assert.equal(repayRes.sales.find((s) => s.id === creditSaleId)?.credit_paid_amount, 100);
+
+  // Shop Daraja STK Push & KRA eTIMS are gated (402) on Free plan
+  await assert.rejects(
+    () =>
+      store.initiateShopPosStkPush(expiredUser, {
+        phone: '0712345678',
+        amount: 200,
+      }),
+    (err: unknown) => (err as { status?: number })?.status === 402
+  );
+  await assert.rejects(
+    () =>
+      store.saveEtimsConfig(expiredUser, {
+        mode: 'vscu',
+        tin: 'P051234567A',
+        bhf_id: '00',
+      }),
+    (err: unknown) => (err as { status?: number })?.status === 402
+  );
+
+  // 4. Upgrading back to Growth auto-restores all paused staff without losing PINs or IDs
+  await store.adminResolveSubscriptionPayment(admin, {
+    action: 'record_direct',
+    uid: expiredUser.uid,
+    tier: 'growth',
+    billing: 'monthly',
+    method: 'cash',
+    reference: 'RESTORE-GRW-01',
+    reason: 'Paid Growth monthly renewal',
+  });
+  const refreshedRaw = await kv.get(USER_RECORD_PREFIX + expiredUser.uid);
+  const restoredUser = JSON.parse(refreshedRaw!) as StoredUserRecord;
+  const restoredState = await store.getBusinessState(restoredUser);
+  assert.equal(restoredState.entitlements?.effective_tier, 'growth');
+  assert.equal(
+    restoredState.staff.filter((m) => m.active === true && m.status === 'active').length,
+    3
+  );
+});
+
+test('Failed STK logs, mandatory override expiry/lifetime, mandatory cash reason/ref, and Admin Audit Log integrity', async () => {
+  const kv = new MemoryKvClient();
+  const store = new HouseholdStore(kv);
+  const admin = makeTestUser({ uid: 'adm_audit_1', username: 'admin', admin: true, role: 'admin' });
+  const vendor = makeTestUser({
+    uid: 'ven_audit_1',
+    username: 'nakuru_hardware',
+    role: 'vendor',
+    vendor_profile: {
+      business_type: 'Building & Construction',
+      shop_name: 'Rift Valley Hardware',
+      county: 'Nakuru',
+      town: 'Nakuru',
+      exact_location: 'Kenyatta Ave',
+    },
+  });
+  await kv.set(USER_RECORD_PREFIX + admin.uid, JSON.stringify(admin));
+  await kv.set(USER_RECORD_PREFIX + vendor.uid, JSON.stringify(vendor));
+
+  // Override without expiry OR lifetime_founding is rejected (400)
+  await assert.rejects(
+    () =>
+      store.adminSetVendorOverride(admin, {
+        uid: vendor.uid,
+        discount_pct: 25,
+        reason: 'Missing expiry',
+      }),
+    (err: unknown) => (err as { status?: number })?.status === 400
+  );
+
+  // Direct cash recording without reference OR reason/notes is rejected (400)
+  await assert.rejects(
+    () =>
+      store.adminResolveSubscriptionPayment(admin, {
+        action: 'record_direct',
+        uid: vendor.uid,
+        tier: 'starter',
+        billing: 'monthly',
+        method: 'cash',
+        reference: 'CSH-001',
+      }),
+    (err: unknown) => (err as { status?: number })?.status === 400
+  );
+
+  // Valid direct cash + valid lifetime founding override write immutable Admin Audit Logs
+  await store.adminSetVendorOverride(admin, {
+    uid: vendor.uid,
+    discount_pct: 20,
+    lifetime_founding: true,
+    reason: 'Nakuru Founding Beta Shop',
+  });
+  await store.adminResolveSubscriptionPayment(admin, {
+    action: 'record_direct',
+    uid: vendor.uid,
+    tier: 'starter',
+    billing: 'monthly',
+    method: 'cash',
+    reference: 'CSH-9988',
+    reason: 'Collected in cash at Nakuru',
+  });
+
+  // Failed M-Pesa STK push & failed callback write to failed_stk_logs with payment_purpose tracking
+  await store.adminSavePlatformStkProfile(admin, {
+    purpose: 'subscriptions',
+    label: 'Sub STK',
+    enabled: true,
+    env: 'sandbox',
+    shortcode_type: 'paybill',
+    shortcode: '174379',
+    consumer_key: 'k',
+    consumer_secret: 's',
+    passkey: 'p',
+    callback_url: 'https://maze.co.ke/api/mpesa/platform-callback/subscriptions',
+  });
+
+  const origFetch = globalThis.fetch;
+  try {
+    // 1. Simulate Safaricom STK Push API error -> logs to failed_stk_logs & throws 502
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ errorMessage: 'Sandbox STK gateway busy' }), {
+        status: 500,
+        headers: { 'content-type': 'application/json' },
+      })) as typeof fetch;
+
+    await assert.rejects(
+      () =>
+        store.checkoutBusinessSubscription(
+          vendor,
+          {
+            tier: 'growth',
+            billing: 'monthly',
+            method: 'mpesa_stk',
+            phone: '0712345678',
+            source_platform: 'web',
+          },
+          'https://maze.co.ke'
+        ),
+      (err: unknown) => (err as { status?: number })?.status === 502
+    );
+
+    // 2. Simulate STK Push accepted followed by Safaricom ResultCode 1032 callback failure
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/oauth/v1/generate')) {
+        return new Response(JSON.stringify({ access_token: 'tok_test_1', expires_in: '3599' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response(
+        JSON.stringify({
+          ResponseCode: '0',
+          CheckoutRequestID: 'ws_CO_SUB_FAIL_102',
+          MerchantRequestID: 'mr_sub_102',
+          CustomerMessage: 'Success. Request accepted for processing',
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    const pendingSub = await store.checkoutBusinessSubscription(
+      vendor,
+      {
+        tier: 'growth',
+        billing: 'monthly',
+        method: 'mpesa_stk',
+        phone: '0712345678',
+        source_platform: 'web',
+      },
+      'https://maze.co.ke'
+    );
+    assert.equal(pendingSub.payment?.payment_purpose, 'SUBSCRIPTION');
+    assert.equal(pendingSub.payment?.checkout_request_id, 'ws_CO_SUB_FAIL_102');
+
+    await store.handleMpesaCallback({
+      Body: {
+        stkCallback: {
+          CheckoutRequestID: 'ws_CO_SUB_FAIL_102',
+          MerchantRequestID: 'mr_sub_102',
+          ResultCode: 1032,
+          ResultDesc: 'Request cancelled by user',
+        },
+      },
+    });
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+
+  const deep = await store.adminGetDeepSummary(admin);
+  assert.ok(deep.admin_audit_logs.some((l) => l.action === 'subscription_override_set' && l.target_uid === vendor.uid));
+  assert.ok(deep.admin_audit_logs.some((l) => l.action === 'subscription_record_direct' && l.reference === 'CSH-9988'));
+  assert.ok(Array.isArray(deep.revenue.by_purpose) && deep.revenue.by_purpose.length >= 3);
+  assert.ok(deep.failed_stk_logs.length >= 2);
+  assert.equal(deep.failed_stk_logs[0].payment_purpose, 'SUBSCRIPTION');
+  assert.equal(deep.failed_stk_logs[0].result_code, 1032);
+});
+
+test('Play/MS Store policy compliance, WhatsApp receipt sharing, and CI APK/Windows build guards stay intact', () => {
+  const eventsSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/EventsSection.tsx'), 'utf8');
+  const bizAppSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/BusinessApp.tsx'), 'utf8');
+  const modalsSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/BusinessModals.tsx'), 'utf8');
+  const workflowSrc = fs.readFileSync(path.join(process.cwd(), '.github/workflows/build-apps.yml'), 'utf8');
+
+  // Zero clickable external payment/dashboard links inside Store UI
+  assert.equal(eventsSrc.includes('href={webAppUrl}'), false);
+  assert.equal(bizAppSrc.includes('href={webDashboardUrl}'), false);
+  assert.equal(bizAppSrc.includes('Pay on Web'), false);
+
+  // Free WhatsApp Receipt share button & paused staff badge present
+  assert.equal(modalsSrc.includes('WhatsApp Receipt'), true);
+  assert.equal(modalsSrc.includes('Paused (Plan Limit)'), true);
+
+  // CI workflow enforces APK image optimization & Windows native bindings
+  assert.equal(workflowSrc.includes('@rolldown/binding-win32-x64-msvc'), true);
+  assert.equal(workflowSrc.includes('PIL import Image'), true);
+});
+
 
 
 

@@ -2,7 +2,6 @@ import React, { useMemo, useState } from 'react';
 import {
   CalendarDays,
   Clock,
-  ExternalLink,
   Info,
   MapPin,
   Plus,
@@ -12,7 +11,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { DEFAULT_CLOUDFLARE_API_URL, api, getApiBaseUrl } from '../lib/api.ts';
+import { api } from '../lib/api.ts';
 import { getAppPlatform } from '../lib/appPlatform.ts';
 import { KENYA_COUNTIES } from '../shared/kenyaLocations.ts';
 import { formatKes } from '../shared/summaryCore.ts';
@@ -56,7 +55,6 @@ export const EventsSection: React.FC<EventsSectionProps> = ({
 }) => {
   const platform = getAppPlatform();
   const isStoreShell = platform === 'android_twa' || platform === 'windows';
-  const webAppUrl = getApiBaseUrl() || DEFAULT_CLOUDFLARE_API_URL;
   const [countyFilter, setCountyFilter] = useState<string>('All');
   const [modalOpen, setModalOpen] = useState(false);
 
@@ -647,22 +645,11 @@ export const EventsSection: React.FC<EventsSectionProps> = ({
               </div>
 
               {isStoreShell ? (
-                <div className="rounded-xl border border-sky-200 bg-sky-50/90 p-3 flex items-start justify-between gap-2 text-xs text-sky-950">
-                  <div className="flex items-start gap-2">
-                    <Info className="w-4 h-4 text-[#1F5FCF] shrink-0 mt-0.5" />
-                    <span>
-                      Community events post completely free here. Manage ad boosts &amp; billing on your Maze® Web Dashboard.
-                    </span>
-                  </div>
-                  <a
-                    href={webAppUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1F5FCF] text-white text-[11px] font-bold shrink-0"
-                  >
-                    <ExternalLink className="w-3 h-3" />
-                    Web App
-                  </a>
+                <div className="rounded-xl border border-sky-200 bg-sky-50/90 p-3 flex items-start gap-2 text-xs text-sky-950">
+                  <Info className="w-4 h-4 text-[#1F5FCF] shrink-0 mt-0.5" />
+                  <span>
+                    Community events post free here. Optional event boosts and billing settings are managed in your Maze® Web account.
+                  </span>
                 </div>
               ) : (
                 <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-3 space-y-2">

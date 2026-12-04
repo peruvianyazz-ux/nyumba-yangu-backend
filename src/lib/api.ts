@@ -1927,7 +1927,13 @@ export const api = {
   adminResolveSubscriptionPayment: (
     token: string | null,
     payload:
-      | { action: 'mark_paid' | 'reject'; payment_id: string; reference?: string; notes?: string }
+      | {
+          action: 'mark_paid' | 'reject';
+          payment_id: string;
+          reference?: string;
+          notes?: string;
+          reason?: string;
+        }
       | {
           action: 'record_direct';
           uid: string;
@@ -1937,6 +1943,7 @@ export const api = {
           amount_kes?: number;
           reference?: string;
           notes?: string;
+          reason?: string;
         }
   ) =>
     requestJson<{
@@ -1952,6 +1959,7 @@ export const api = {
       uid: string;
       comp_free_tier?: SubscriptionTierId | 'none' | null;
       expires_at?: string | null;
+      lifetime_founding?: boolean;
       discount_pct?: number;
       reason?: string;
       clear?: boolean;

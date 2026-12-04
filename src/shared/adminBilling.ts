@@ -8,13 +8,16 @@ import {
   resolveSubscriptionTierSpec,
 } from './syncCore.ts';
 import type {
+  AdminAuditLogEntry,
   AdminDeepSummaryResponse,
   AdminVendorDirectoryRow,
   BusinessSubscriptionPayment,
+  FailedStkLogEntry,
   LocalEvent,
   MpesaPaymentRecord,
   PlatformPricingConfig,
   SponsoredAd,
+  StkPaymentPurpose,
   SubscriptionPaymentMethod,
   SubscriptionTierId,
   VendorProfile,
@@ -31,9 +34,12 @@ export interface VendorUsageSummaryInput {
   storedTier: SubscriptionTierId | string | null | undefined;
   billing: 'monthly' | 'annual' | string | null | undefined;
   paidUntil?: string | null;
+  growthTrialStartedAt?: string | null;
+  growthTrialEndsAt?: string | null;
   skuCount: number;
   staffCount: number;
   managerCount: number;
+  pausedStaffCount?: number;
   override?: VendorSubscriptionOverride | null;
 }
 
@@ -45,11 +51,41 @@ const CHANNEL_LABELS: Record<SubscriptionPaymentMethod | string, string> = {
   card: 'Card / PDQ',
 };
 
+const PURPOSE_LABELS: Record<StkPaymentPurpose, string> = {
+  SUBSCRIPTION: 'POS Subscriptions',
+  AD_PROMOTION: 'Ad Promotions',
+  EVENT_BOOST: 'Event Boosts',
+  SMS_BUNDLE: 'SMS Bundles',
+  ONBOARDING_FEE: 'Onboarding Fees',
+  POS_SALE: 'Shop POS Checkouts',
+};
+
+const PLATFORM_PURPOSES: StkPaymentPurpose[] = [
+  'SUBSCRIPTION',
+  'AD_PROMOTION',
+  'EVENT_BOOST',
+  'SMS_BUNDLE',
+  'ONBOARDING_FEE',
+];
+
+function inferMpesaPurpose(mp: MpesaPaymentRecord): StkPaymentPurpose {
+  if (mp.payment_purpose) return mp.payment_purpose;
+  const adId = String(mp.ad_id || '');
+  if (adId.startsWith('sub:')) return 'SUBSCRIPTION';
+  if (adId.startsWith('event:')) return 'EVENT_BOOST';
+  if (adId.startsWith('sms:')) return 'SMS_BUNDLE';
+  if (adId.startsWith('onboarding:')) return 'ONBOARDING_FEE';
+  if (adId.startsWith('pos:')) return 'POS_SALE';
+  return 'AD_PROMOTION';
+}
+
 export function buildAdminDeepSummary(opts: {
   vendorsInput: VendorUsageSummaryInput[];
   subscriptionPayments: BusinessSubscriptionPayment[];
   overrides: VendorSubscriptionOverride[];
   mpesaPayments: MpesaPaymentRecord[];
+  failedStkLogs?: FailedStkLogEntry[];
+  adminAuditLogs?: AdminAuditLogEntry[];
   ads: SponsoredAd[];
   events: LocalEvent[];
   pricing: PlatformPricingConfig;
@@ -104,6 +140,26 @@ export function buildAdminDeepSummary(opts: {
     });
   }
 
+  const purposeMap = new Map<
+    StkPaymentPurpose,
+    {
+      purpose: StkPaymentPurpose;
+      label: string;
+      collected_kes: number;
+      paid_count: number;
+      failed_count: number;
+    }
+  >();
+  for (const purpose of PLATFORM_PURPOSES) {
+    purposeMap.set(purpose, {
+      purpose,
+      label: PURPOSE_LABELS[purpose],
+      collected_kes: 0,
+      paid_count: 0,
+      failed_count: 0,
+    });
+  }
+
   const monthMap = new Map<
     string,
     { month: string; subscriptions_kes: number; ads_events_kes: number; total_kes: number }
@@ -134,12 +190,20 @@ export function buildAdminDeepSummary(opts: {
     }
     const ch = channelMap.get(chKey)!;
 
+    const pPurpose = p.payment_purpose || 'SUBSCRIPTION';
+    const pRow = purposeMap.get(pPurpose);
+
     if (p.status === 'paid') {
       subscriptionsCollectedKes += amt;
       subscriptionsPaidCount += 1;
       discountGrantedKes += disc;
       ch.collected_kes += amt;
       ch.paid_count += 1;
+
+      if (pRow) {
+        pRow.collected_kes += amt;
+        pRow.paid_count += 1;
+      }
 
       const tRow = tierRevMap.get(p.tier);
       if (tRow) {
@@ -154,6 +218,8 @@ export function buildAdminDeepSummary(opts: {
       subscriptionsPendingCount += 1;
       ch.pending_kes += amt;
       ch.pending_count += 1;
+    } else if (p.status === 'failed' && pRow) {
+      pRow.failed_count += 1;
     }
   }
 
@@ -162,20 +228,51 @@ export function buildAdminDeepSummary(opts: {
   let eventsCollectedKes = 0;
   let eventsPaidCount = 0;
   const completedMpesaIds = new Set<string>();
+  const synthesizedFailedLogs: FailedStkLogEntry[] = [];
 
   for (const mp of opts.mpesaPayments) {
+    const purpose = inferMpesaPurpose(mp);
+    const pRow = purposeMap.get(purpose);
+    if (mp.status === 'failed') {
+      if (pRow && purpose !== 'SUBSCRIPTION') {
+        pRow.failed_count += 1;
+      }
+      synthesizedFailedLogs.push({
+        id: `stk_${mp.checkout_request_id}`,
+        checkout_request_id: mp.checkout_request_id,
+        owner_uid: mp.owner_uid,
+        payment_purpose: purpose,
+        phone: mp.phone,
+        amount_kes: Math.max(0, Math.round(Number(mp.amount || 0))),
+        result_code: mp.result_code,
+        error_message: mp.result_desc || 'M-Pesa STK payment failed or cancelled',
+        created_at: mp.updated || mp.created,
+      });
+      continue;
+    }
     if (mp.status !== 'completed') continue;
     completedMpesaIds.add(mp.ad_id);
     const amt = Math.max(0, Math.round(Number(mp.amount || 0)));
+    if (pRow && purpose !== 'SUBSCRIPTION') {
+      pRow.collected_kes += amt;
+      pRow.paid_count += 1;
+    }
     const mRow = ensureMonth(mp.updated || mp.created);
     mRow.ads_events_kes += amt;
     mRow.total_kes += amt;
-    if (String(mp.ad_id || '').startsWith('event:')) {
+    if (purpose === 'EVENT_BOOST') {
       eventsCollectedKes += amt;
       eventsPaidCount += 1;
-    } else {
+    } else if (purpose === 'AD_PROMOTION') {
       adsCollectedKes += amt;
       adsPaidCount += 1;
+    }
+  }
+
+  for (const f of opts.failedStkLogs || []) {
+    const pRow = purposeMap.get(f.payment_purpose);
+    if (pRow && !f.checkout_request_id) {
+      pRow.failed_count += 1;
     }
   }
 
@@ -190,6 +287,11 @@ export function buildAdminDeepSummary(opts: {
       const amt = Math.round(Number(ad.amount_kes || 0));
       adsCollectedKes += amt;
       adsPaidCount += 1;
+      const pRow = purposeMap.get('AD_PROMOTION');
+      if (pRow) {
+        pRow.collected_kes += amt;
+        pRow.paid_count += 1;
+      }
       const mRow = ensureMonth(ad.updated);
       mRow.ads_events_kes += amt;
       mRow.total_kes += amt;
@@ -200,6 +302,11 @@ export function buildAdminDeepSummary(opts: {
       const amt = Math.round(Number(opts.pricing.event_boost_kes || 250));
       eventsCollectedKes += amt;
       eventsPaidCount += 1;
+      const pRow = purposeMap.get('EVENT_BOOST');
+      if (pRow) {
+        pRow.collected_kes += amt;
+        pRow.paid_count += 1;
+      }
       const mRow = ensureMonth(evt.updated || evt.created);
       mRow.ads_events_kes += amt;
       mRow.total_kes += amt;
@@ -229,6 +336,9 @@ export function buildAdminDeepSummary(opts: {
   const vendorRows: AdminVendorDirectoryRow[] = [];
   let freeBusinesses = 0;
   let paidBusinesses = 0;
+  let trialBusinesses = 0;
+  let graceBusinesses = 0;
+  let downgradedBusinesses = 0;
   let compedBusinesses = 0;
   let discountedBusinesses = 0;
   let exemptAccounts = 0;
@@ -251,6 +361,10 @@ export function buildAdminDeepSummary(opts: {
       storedTier: item.storedTier,
       billing: item.billing,
       paidUntil: item.paidUntil,
+      growthTrialStartedAt:
+        item.growthTrialStartedAt ?? item.vendorProfile?.growth_trial_started_at ?? null,
+      growthTrialEndsAt:
+        item.growthTrialEndsAt ?? item.vendorProfile?.growth_trial_ends_at ?? null,
       pricing: opts.pricing,
       override: item.override,
       skuCount: item.skuCount,
@@ -264,6 +378,10 @@ export function buildAdminDeepSummary(opts: {
     if (ent.exempt) exemptAccounts += 1;
     if (ent.comped) compedBusinesses += 1;
     if (ent.discount_pct > 0) discountedBusinesses += 1;
+    if (ent.on_growth_trial && !ent.exempt) trialBusinesses += 1;
+    if (ent.downgrade_stage === 'grace_period' && !ent.exempt) graceBusinesses += 1;
+    if (ent.downgrade_stage === 'downgraded' && !ent.exempt) downgradedBusinesses += 1;
+
     if (ent.is_paid_active && !ent.exempt) {
       paidBusinesses += 1;
       const spec = resolveSubscriptionTierSpec(ent.effective_tier, opts.pricing);
@@ -307,6 +425,9 @@ export function buildAdminDeepSummary(opts: {
       billing: ent.billing,
       paid_until: ent.paid_until,
       is_paid_active: ent.is_paid_active,
+      on_growth_trial: ent.on_growth_trial,
+      trial_ends_at: ent.trial_ends_at,
+      downgrade_stage: ent.downgrade_stage,
       comped: ent.comped,
       discount_pct: ent.discount_pct,
       max_skus: ent.max_skus,
@@ -316,6 +437,7 @@ export function buildAdminDeepSummary(opts: {
       sku_count: item.skuCount,
       staff_count: item.staffCount,
       manager_count: item.managerCount,
+      paused_staff_count: item.pausedStaffCount ?? ent.paused_staff_count,
       sku_utilization_pct: utilPct,
       near_sku_cap: ent.near_sku_cap,
       override: item.override || null,
@@ -338,6 +460,21 @@ export function buildAdminDeepSummary(opts: {
     .sort((a, b) => a.month.localeCompare(b.month))
     .slice(-12);
 
+  const failedLogMap = new Map<string, FailedStkLogEntry>();
+  for (const log of [...(opts.failedStkLogs || []), ...synthesizedFailedLogs]) {
+    const key = log.checkout_request_id || log.id;
+    if (!failedLogMap.has(key)) {
+      failedLogMap.set(key, log);
+    }
+  }
+  const mergedFailedStkLogs = Array.from(failedLogMap.values())
+    .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))
+    .slice(0, 150);
+
+  const mergedAuditLogs = [...(opts.adminAuditLogs || [])]
+    .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))
+    .slice(0, 250);
+
   return {
     ok: true,
     generated_at: opts.nowIso,
@@ -357,12 +494,16 @@ export function buildAdminDeepSummary(opts: {
       discount_granted_kes: discountGrantedKes,
       by_channel: Array.from(channelMap.values()),
       by_tier: SUBSCRIPTION_TIER_ORDER.map((tid) => tierRevMap.get(tid)!),
+      by_purpose: PLATFORM_PURPOSES.map((pid) => purposeMap.get(pid)!),
       by_month: byMonth,
     },
     cohorts: {
       total_businesses: vendorRows.length,
       free_businesses: freeBusinesses,
       paid_businesses: paidBusinesses,
+      trial_businesses: trialBusinesses,
+      grace_businesses: graceBusinesses,
+      downgraded_businesses: downgradedBusinesses,
       comped_businesses: compedBusinesses,
       discounted_businesses: discountedBusinesses,
       exempt_accounts: exemptAccounts,
@@ -374,6 +515,9 @@ export function buildAdminDeepSummary(opts: {
     subscription_payments: payments.slice(0, 300),
     overrides: opts.overrides,
     recent_mpesa_payments: [...opts.mpesaPayments].slice(0, 100),
+    failed_stk_logs: mergedFailedStkLogs,
+    admin_audit_logs: mergedAuditLogs,
     pricing: opts.pricing,
   };
 }
+

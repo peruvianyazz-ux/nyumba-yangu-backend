@@ -31,6 +31,11 @@ jobs:
           fi
           npm install --no-save --legacy-peer-deps --no-audit --no-fund @capacitor/core @capacitor/cli @capacitor/android
 
+      - name: Install Image Optimizer (Pillow)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-pil
+
       - name: Build & Sign Dual Android APKs (<15 MB each)
         env:
           VITE_API_BASE_URL: https://nyumba-yangu-backend.peruvianyazz.workers.dev
@@ -72,6 +77,51 @@ jobs:
                 }
               }
             "
+            python3 - <<'PY'
+import io, os
+from PIL import Image, ImageOps
+
+assets_dir = 'dist/assets'
+if os.path.isdir(assets_dir):
+    before_total = 0
+    after_total = 0
+    for root, _, files in os.walk(assets_dir):
+        for fname in files:
+            ext = os.path.splitext(fname)[1].lower()
+            if ext not in ('.jpg', '.jpeg', '.png'):
+                continue
+            fpath = os.path.join(root, fname)
+            orig_size = os.path.getsize(fpath)
+            before_total += orig_size
+            try:
+                with Image.open(fpath) as im:
+                    im = ImageOps.exif_transpose(im)
+                    max_dim = 900
+                    w, h = im.size
+                    if max(w, h) > max_dim:
+                        scale = max_dim / float(max(w, h))
+                        im = im.resize((max(1, int(w * scale)), max(1, int(h * scale))), Image.Resampling.LANCZOS)
+                    buf = io.BytesIO()
+                    if ext in ('.jpg', '.jpeg'):
+                        if im.mode not in ('RGB', 'L'):
+                            im = im.convert('RGB')
+                        im.save(buf, format='JPEG', quality=72, optimize=True, progressive=True)
+                    else:
+                        if orig_size > 120000 and im.mode == 'RGBA':
+                            im = im.quantize(colors=256, method=Image.Quantize.FASTOCTREE)
+                        im.save(buf, format='PNG', optimize=True)
+                    data = buf.getvalue()
+                    if len(data) < orig_size:
+                        with open(fpath, 'wb') as out_f:
+                            out_f.write(data)
+                        after_total += len(data)
+                    else:
+                        after_total += orig_size
+            except Exception as err:
+                print(f'Skip optimizing {fpath}: {err}')
+                after_total += orig_size
+    print(f'Optimized dist/assets images: {before_total} -> {after_total} bytes')
+PY
 
             rm -rf android
             MAZE_APP_FLAVOR="$FLAVOR" VITE_APP_FLAVOR="$FLAVOR" npx cap add android
@@ -129,10 +179,32 @@ jobs:
         run: |
           rm -f package-lock.json
           npm install --include=optional --legacy-peer-deps --no-audit --no-fund --fetch-retries=5 --fetch-retry-mintimeout=5000
-          ROLLDOWN_WIN_VER=$(node -e "const p=require('./node_modules/rolldown/package.json'); console.log(p.optionalDependencies?.['@rolldown/binding-win32-x64-msvc'] || p.version)")
+          NATIVE_PKGS=$(node -e "
+            const fs = require('fs');
+            const specs = [
+              ['rolldown', '@rolldown/binding-win32-x64-msvc'],
+              ['@tailwindcss/oxide', '@tailwindcss/oxide-win32-x64-msvc'],
+              ['lightningcss', 'lightningcss-win32-x64-msvc'],
+              ['esbuild', '@esbuild/win32-x64'],
+            ];
+            const out = [];
+            for (const [parent, nativePkg] of specs) {
+              try {
+                const pkg = JSON.parse(fs.readFileSync('node_modules/' + parent + '/package.json', 'utf8'));
+                const ver = (pkg.optionalDependencies && pkg.optionalDependencies[nativePkg]) || pkg.version;
+                out.push(nativePkg + '@' + ver);
+              } catch {}
+            }
+            console.log(out.join(' '));
+          ")
           npm install --no-save --include=optional --legacy-peer-deps --no-audit --no-fund --fetch-retries=5 --fetch-retry-mintimeout=5000 \
-            electron@45.6.0 electron-builder@26.18.0 "@rolldown/binding-win32-x64-msvc@${ROLLDOWN_WIN_VER}"
-          node -e "require('@rolldown/binding-win32-x64-msvc'); console.log('Verified @rolldown/binding-win32-x64-msvc')"
+            electron@45.6.1 electron-builder@26.18.0 $NATIVE_PKGS
+          node -e "
+            for (const p of ['@rolldown/binding-win32-x64-msvc', '@tailwindcss/oxide-win32-x64-msvc', 'lightningcss-win32-x64-msvc', '@esbuild/win32-x64']) {
+              require.resolve(p);
+              console.log('Verified ' + p);
+            }
+          "
 
       - name: Build Dual Windows Installers (Consumer & Business)
         shell: bash

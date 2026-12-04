@@ -43,7 +43,7 @@ export function canonicalLicensePayloadString(payload: SignedOfflineLicensePaylo
     max_branches: Math.max(1, Math.round(Number(payload.max_branches || 1))),
     issued_at_ms: Math.round(Number(payload.issued_at_ms || 0)),
     expires_at_ms: Math.round(Number(payload.expires_at_ms || 0)),
-    grace_days: Math.max(0, Math.round(Number(payload.grace_days ?? 5))),
+    grace_days: Math.max(0, Math.round(Number(payload.grace_days ?? 3))),
   });
 }
 
@@ -77,7 +77,7 @@ export async function signOfflineLicense(
     max_branches: Math.max(1, Math.round(Number(payload.max_branches || 1))),
     issued_at_ms: Math.round(Number(payload.issued_at_ms || Date.now())),
     expires_at_ms: Math.round(Number(payload.expires_at_ms || Date.now() + 30 * DAY_MS)),
-    grace_days: Math.max(0, Math.round(Number(payload.grace_days ?? 5))),
+    grace_days: Math.max(0, Math.round(Number(payload.grace_days ?? 3))),
   };
   const key = await importHmacKey(cleanSecret);
   const sigBuf = await globalThis.crypto.subtle.sign(
@@ -172,7 +172,7 @@ export function evaluateOfflineLicenseState(opts: {
 
   const effectiveGraceDays = Math.max(
     0,
-    Math.round(opts.graceDays ?? p.grace_days ?? 5)
+    Math.round(opts.graceDays ?? p.grace_days ?? 3)
   );
   const expiresAt = Number(p.expires_at_ms || 0);
   if (nowMs <= expiresAt) {
@@ -200,6 +200,6 @@ export function evaluateOfflineLicenseState(opts: {
     allowed: false,
     days_remaining: 0,
     grace_days_remaining: 0,
-    reason: 'Subscription & 5-day offline grace window expired. Reconnect to renew or refresh.',
+    reason: 'Subscription & 3-day offline grace window expired. Reconnect to renew or refresh.',
   };
 }

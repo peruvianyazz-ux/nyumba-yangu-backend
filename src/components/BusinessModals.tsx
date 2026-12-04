@@ -8,6 +8,7 @@ import {
   FileWarning,
   KeyRound,
   Lock,
+  MessageCircle,
   Plus,
   Printer,
   QrCode,
@@ -706,6 +707,19 @@ export const PosReceiptModal: React.FC<{
               Credit Note
             </button>
           )}
+          <a
+            href={`https://wa.me/?text=${encodeURIComponent(buildPlainText())}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() => {
+              navigator.clipboard?.writeText(buildPlainText());
+              onNotify('Receipt formatted for WhatsApp and copied to clipboard');
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#BCE6C6] bg-[#ECF9F0] text-xs font-semibold text-[#248F3B] hover:bg-[#DDF5E4] min-h-[38px]"
+          >
+            <MessageCircle className="w-3.5 h-3.5" />
+            WhatsApp Receipt
+          </a>
           <button
             type="button"
             onClick={() => {
@@ -897,31 +911,49 @@ export const StaffManagerModal: React.FC<{
             <h4 className="text-xs font-bold uppercase tracking-wide text-slate-500">
               Configured Staff ({staff.length})
             </h4>
+            {staff.some((m) => m.status === 'paused_by_downgrade') && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-950">
+                Extra cashiers or managers paused after plan expiry retain their 4-digit PINs and sales history, and are automatically restored when your subscription is renewed.
+              </div>
+            )}
             {staff.length === 0 ? (
               <p className="text-xs text-slate-500 rounded-xl border border-dashed border-slate-300 p-4 text-center">
                 No cashiers added yet. Add a 4-digit PIN below to lock counter devices to Cashier Mode.
               </p>
             ) : (
               <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl">
-                {staff.map((m) => (
+                {staff.map((m) => {
+                  const isPausedByDowngrade = m.status === 'paused_by_downgrade';
+                  return (
                   <div
                     key={m.id}
-                    className="p-3 flex flex-wrap items-center justify-between gap-2 text-xs"
+                    className={`p-3 flex flex-wrap items-center justify-between gap-2 text-xs ${
+                      isPausedByDowngrade ? 'bg-amber-50/40' : ''
+                    }`}
                   >
                     <div>
-                      <p className="font-bold text-slate-900">
-                        {m.name}{' '}
-                        <span className="ml-1 font-semibold text-[#2EAB48] uppercase text-[10px]">
+                      <p className="font-bold text-slate-900 flex flex-wrap items-center gap-1.5">
+                        <span>{m.name}</span>
+                        <span className="font-semibold text-[#2EAB48] uppercase text-[10px]">
                           {m.role}
                         </span>
+                        {isPausedByDowngrade && (
+                          <span className="px-1.5 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-900 font-bold uppercase text-[10px]">
+                            Paused (Plan Limit)
+                          </span>
+                        )}
                       </p>
                       <p className="text-slate-500">
-                        {m.active ? 'Active PIN enabled' : 'Inactive'} · Added{' '}
-                        {new Date(m.created).toLocaleDateString()}
+                        {isPausedByDowngrade
+                          ? 'Paused by downgrade (auto-restores on renewal)'
+                          : m.active
+                          ? 'Active PIN enabled'
+                          : 'Inactive'}{' '}
+                        · Added {new Date(m.created).toLocaleDateString()}
                       </p>
                     </div>
                     <div className="flex items-center gap-1.5">
-                      {m.active && (
+                      {m.active && !isPausedByDowngrade && (
                         <button
                           type="button"
                           onClick={() => onLockToCashier(m)}
@@ -954,7 +986,8 @@ export const StaffManagerModal: React.FC<{
                       </button>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

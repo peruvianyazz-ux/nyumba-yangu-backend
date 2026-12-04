@@ -66,9 +66,12 @@ import {
   applySubscriptionDiscount,
   assertWithinSkuQuota,
   assertWithinStaffQuota,
+  computeDowngradeStaffTransition,
+  DEFAULT_OFFLINE_GRACE_DAYS,
   QuotaExceededError,
   resolveEffectiveBusinessEntitlements,
   tierRank,
+  TRIAL_DURATION_DAYS,
 } from '../src/shared/subscriptionEntitlements.ts';
 import {
   listPublicPlatformStkProfiles,
@@ -137,6 +140,7 @@ import {
   ANNOUNCEMENTS_THREAD_ID,
   type ActiveSessionInfo,
   type AdminAccountSummary,
+  type AdminAuditLogEntry,
   type AdminOverviewResponse,
   type BasketTripDemandItem,
   type BusinessEntitlementSummary,
@@ -151,6 +155,7 @@ import {
   type EtimsQueueItem,
   type EtimsReceiptMetadata,
   type EtimsVendorConfig,
+  type FailedStkLogEntry,
   type HouseholdData,
   type KraTaxTypeCode,
   type LocalEvent,
@@ -174,6 +179,7 @@ import {
   type SignedOfflineLicense,
   type SponsoredAd,
   type SponsoredAdStatus,
+  type StkPaymentPurpose,
   type SubscriptionPaymentMethod,
   type SubscriptionTierId,
   type SyncChange,
@@ -427,6 +433,7 @@ interface ShopStaffRow {
   pin_salt: string;
   pin_hash: string;
   active: number;
+  status?: string | null;
   created: string;
 }
 
@@ -437,6 +444,7 @@ interface MpesaPaymentRow {
   owner_uid: string;
   phone: string;
   amount: number;
+  payment_purpose?: string | null;
   status: string;
   mpesa_receipt: string | null;
   result_code: number | null;
@@ -882,6 +890,19 @@ function normalizeVendorProfile(raw: unknown, requireFields = false): VendorProf
         .filter((x): x is VendorBankAccount => Boolean(x))
     : undefined;
 
+  const growth_trial_started_at =
+    typeof rec.growth_trial_started_at === 'string' && rec.growth_trial_started_at.trim()
+      ? rec.growth_trial_started_at.trim().slice(0, 40)
+      : undefined;
+  const growth_trial_ends_at =
+    typeof rec.growth_trial_ends_at === 'string' && rec.growth_trial_ends_at.trim()
+      ? rec.growth_trial_ends_at.trim().slice(0, 40)
+      : undefined;
+  const trial_plan =
+    rec.trial_plan && typeof rec.trial_plan === 'object'
+      ? (rec.trial_plan as VendorProfile['trial_plan'])
+      : undefined;
+
   if (requireFields) {
     if (!county || !isValidKenyanCounty(county)) {
       throw new EdgeApiError(400, 'Select a valid Kenyan county (1-47)');
@@ -906,6 +927,30 @@ function normalizeVendorProfile(raw: unknown, requireFields = false): VendorProf
     ...(mpesa_till_or_paybill ? { mpesa_till_or_paybill } : {}),
     ...(bank_account_hint ? { bank_account_hint } : {}),
     ...(bank_accounts?.length ? { bank_accounts } : {}),
+    ...(trial_plan ? { trial_plan } : {}),
+    ...(growth_trial_started_at ? { growth_trial_started_at } : {}),
+    ...(growth_trial_ends_at ? { growth_trial_ends_at } : {}),
+  };
+}
+
+function attachGrowthTrialDatesEdge(
+  profile: VendorProfile | null,
+  existingProfile?: VendorProfile | null,
+  nowMs = Date.now()
+): VendorProfile | null {
+  if (!profile) return null;
+  const started =
+    existingProfile?.growth_trial_started_at ||
+    profile.growth_trial_started_at ||
+    new Date(nowMs).toISOString();
+  const ends =
+    existingProfile?.growth_trial_ends_at ||
+    profile.growth_trial_ends_at ||
+    new Date(nowMs + TRIAL_DURATION_DAYS * 86_400_000).toISOString();
+  return {
+    ...profile,
+    growth_trial_started_at: started,
+    growth_trial_ends_at: ends,
   };
 }
 
@@ -1887,7 +1932,7 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
   if (extendedTablesEnsured) return;
 
   try {
-    const schemaMarker = await kvGet(db, 'schema:extended_v9');
+    const schemaMarker = await kvGet(db, 'schema:extended_v10');
     if (schemaMarker === '1') {
       extendedTablesEnsured = true;
       return;
@@ -1899,9 +1944,9 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
   const createTableDdls = [
     'CREATE TABLE IF NOT EXISTS encrypted_vaults (user_id TEXT PRIMARY KEY, vault_salt TEXT NOT NULL, wrapped_dek_pw TEXT NOT NULL, wrapped_dek_recovery TEXT NOT NULL, vault_ciphertext TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1, updated_at INTEGER NOT NULL)',
     'CREATE TABLE IF NOT EXISTS encrypted_files (file_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, r2_key TEXT NOT NULL, size_bytes INTEGER NOT NULL, mime_type TEXT NOT NULL, created_at INTEGER NOT NULL)',
-    "CREATE TABLE IF NOT EXISTS shop_staff (id TEXT PRIMARY KEY, shop_uid TEXT NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'cashier', pin_salt TEXT NOT NULL, pin_hash TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, created TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS shop_staff (id TEXT PRIMARY KEY, shop_uid TEXT NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'cashier', pin_salt TEXT NOT NULL, pin_hash TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL DEFAULT 'active', created TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS ads (id TEXT PRIMARY KEY, owner_uid TEXT NOT NULL, owner_username TEXT, shop_name TEXT NOT NULL, county TEXT, town TEXT, exact_location TEXT, contact_info TEXT, title TEXT NOT NULL, description TEXT NOT NULL, offer_policy TEXT, payment_method TEXT, link_url TEXT, image_url TEXT, status TEXT NOT NULL DEFAULT 'unpaid', active INTEGER NOT NULL DEFAULT 0, amount_kes INTEGER NOT NULL DEFAULT 100, mpesa_receipt TEXT, updated TEXT NOT NULL)",
-    "CREATE TABLE IF NOT EXISTS mpesa_payments (checkout_request_id TEXT PRIMARY KEY, merchant_request_id TEXT, ad_id TEXT NOT NULL, owner_uid TEXT NOT NULL, phone TEXT NOT NULL, amount INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'pending', mpesa_receipt TEXT, result_code INTEGER, result_desc TEXT, created TEXT NOT NULL, updated TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS mpesa_payments (checkout_request_id TEXT PRIMARY KEY, merchant_request_id TEXT, ad_id TEXT NOT NULL, owner_uid TEXT NOT NULL, phone TEXT NOT NULL, amount INTEGER NOT NULL, payment_purpose TEXT NOT NULL DEFAULT 'AD_PROMOTION', status TEXT NOT NULL DEFAULT 'pending', mpesa_receipt TEXT, result_code INTEGER, result_desc TEXT, created TEXT NOT NULL, updated TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, owner_uid TEXT NOT NULL, owner_username TEXT NOT NULL, title TEXT NOT NULL, category TEXT NOT NULL, county TEXT NOT NULL, venue TEXT NOT NULL, event_date TEXT NOT NULL, event_time TEXT NOT NULL DEFAULT '10:00', entry_fee_kes INTEGER NOT NULL DEFAULT 0, description TEXT NOT NULL DEFAULT '', organizer_name TEXT NOT NULL, is_featured INTEGER NOT NULL DEFAULT 0, mpesa_receipt TEXT, created TEXT NOT NULL, updated TEXT NOT NULL, expires_at TEXT)",
     "CREATE TABLE IF NOT EXISTS canonical_catalog (id TEXT PRIMARY KEY, name TEXT NOT NULL, canonical_key TEXT NOT NULL, department TEXT NOT NULL, category TEXT NOT NULL, brand TEXT, unit TEXT NOT NULL DEFAULT 'unit(s)', specs TEXT, ref_price REAL NOT NULL DEFAULT 0, barcode TEXT, store_hint TEXT, county TEXT, search_text TEXT DEFAULT '')",
     'CREATE TABLE IF NOT EXISTS transport_routes (id TEXT PRIMARY KEY, origin_county TEXT NOT NULL, origin_town TEXT NOT NULL, destination_county TEXT NOT NULL, destination_town TEXT NOT NULL, mode TEXT NOT NULL, operator_hint TEXT, distance_km REAL NOT NULL DEFAULT 0, est_duration_min INTEGER NOT NULL DEFAULT 0, fare_min_kes REAL NOT NULL DEFAULT 0, fare_max_kes REAL NOT NULL DEFAULT 0, fare_typical_kes REAL NOT NULL DEFAULT 0, notes TEXT)',
@@ -1913,10 +1958,12 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
     'CREATE TABLE IF NOT EXISTS platform_config (config_key TEXT PRIMARY KEY, payload_json TEXT NOT NULL, updated_at TEXT NOT NULL)',
     "CREATE TABLE IF NOT EXISTS daily_branch_summary (uid TEXT NOT NULL, branch_id TEXT NOT NULL DEFAULT 'main', business_date TEXT NOT NULL, receipt_count INTEGER NOT NULL DEFAULT 0, revenue_kes REAL NOT NULL DEFAULT 0, cost_kes REAL NOT NULL DEFAULT 0, profit_kes REAL NOT NULL DEFAULT 0, cash_kes REAL NOT NULL DEFAULT 0, mpesa_kes REAL NOT NULL DEFAULT 0, card_kes REAL NOT NULL DEFAULT 0, credit_kes REAL NOT NULL DEFAULT 0, tax_kes REAL NOT NULL DEFAULT 0, updated_at TEXT NOT NULL, PRIMARY KEY (uid, branch_id, business_date))",
     'CREATE TABLE IF NOT EXISTS pos_receipt_batches (batch_id TEXT PRIMARY KEY, uid TEXT NOT NULL, branch_id TEXT NOT NULL, business_date TEXT NOT NULL, line_count INTEGER NOT NULL, gross_total_kes REAL NOT NULL, items_gz BLOB NOT NULL, created_at TEXT NOT NULL)',
-    'CREATE TABLE IF NOT EXISTS business_licenses (uid TEXT PRIMARY KEY, tier_id TEXT NOT NULL, billing TEXT NOT NULL, issued_at_ms INTEGER NOT NULL, expires_at_ms INTEGER NOT NULL, grace_days INTEGER NOT NULL DEFAULT 5, license_token TEXT NOT NULL, updated_at TEXT NOT NULL)',
-    "CREATE TABLE IF NOT EXISTS subscription_payments (id TEXT PRIMARY KEY, uid TEXT NOT NULL, username TEXT NOT NULL, shop_name TEXT, business_type TEXT, tier TEXT NOT NULL, billing TEXT NOT NULL, method TEXT NOT NULL, amount_kes INTEGER NOT NULL, base_amount_kes INTEGER NOT NULL, discount_pct INTEGER NOT NULL DEFAULT 0, discount_kes INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'pending', phone TEXT, checkout_request_id TEXT, merchant_request_id TEXT, mpesa_receipt TEXT, reference TEXT, notes TEXT, source_platform TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, paid_at TEXT, marked_paid_by TEXT)",
-    'CREATE TABLE IF NOT EXISTS vendor_subscription_overrides (uid TEXT PRIMARY KEY, username TEXT, shop_name TEXT, business_type TEXT, comp_free_tier TEXT, expires_at TEXT, discount_pct INTEGER NOT NULL DEFAULT 0, reason TEXT, granted_by TEXT, granted_at TEXT NOT NULL)',
+    'CREATE TABLE IF NOT EXISTS business_licenses (uid TEXT PRIMARY KEY, tier_id TEXT NOT NULL, billing TEXT NOT NULL, issued_at_ms INTEGER NOT NULL, expires_at_ms INTEGER NOT NULL, grace_days INTEGER NOT NULL DEFAULT 3, license_token TEXT NOT NULL, updated_at TEXT NOT NULL)',
+    "CREATE TABLE IF NOT EXISTS subscription_payments (id TEXT PRIMARY KEY, uid TEXT NOT NULL, username TEXT NOT NULL, shop_name TEXT, business_type TEXT, tier TEXT NOT NULL, billing TEXT NOT NULL, method TEXT NOT NULL, payment_purpose TEXT NOT NULL DEFAULT 'SUBSCRIPTION', amount_kes INTEGER NOT NULL, base_amount_kes INTEGER NOT NULL, discount_pct INTEGER NOT NULL DEFAULT 0, discount_kes INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'pending', phone TEXT, checkout_request_id TEXT, merchant_request_id TEXT, mpesa_receipt TEXT, reference TEXT, notes TEXT, source_platform TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, paid_at TEXT, marked_paid_by TEXT)",
+    'CREATE TABLE IF NOT EXISTS vendor_subscription_overrides (uid TEXT PRIMARY KEY, username TEXT, shop_name TEXT, business_type TEXT, comp_free_tier TEXT, expires_at TEXT, lifetime_founding INTEGER NOT NULL DEFAULT 0, discount_pct INTEGER NOT NULL DEFAULT 0, reason TEXT, granted_by TEXT, granted_at TEXT NOT NULL)',
     'CREATE TABLE IF NOT EXISTS vendor_quota_snapshot (uid TEXT PRIMARY KEY, sku_count INTEGER NOT NULL DEFAULT 0, staff_count INTEGER NOT NULL DEFAULT 0, manager_count INTEGER NOT NULL DEFAULT 0, paid_until TEXT, updated_at TEXT NOT NULL)',
+    'CREATE TABLE IF NOT EXISTS admin_audit_logs (id TEXT PRIMARY KEY, actor_uid TEXT NOT NULL, actor_username TEXT NOT NULL, action TEXT NOT NULL, target_uid TEXT, target_username TEXT, reference TEXT, reason TEXT, amount_kes INTEGER, details TEXT, created_at TEXT NOT NULL)',
+    'CREATE TABLE IF NOT EXISTS failed_stk_logs (id TEXT PRIMARY KEY, checkout_request_id TEXT, owner_uid TEXT NOT NULL, username TEXT, shop_name TEXT, payment_purpose TEXT NOT NULL, phone TEXT NOT NULL, amount_kes INTEGER NOT NULL, result_code INTEGER, error_message TEXT NOT NULL, created_at TEXT NOT NULL)',
   ];
   if (typeof db.batch === 'function') {
     await db.batch(createTableDdls.map((sql) => db.prepare(sql)));
@@ -1948,6 +1995,10 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
     'ALTER TABLE vendor_listings ADD COLUMN custom_fields TEXT',
     'ALTER TABLE vendor_listings ADD COLUMN image_url TEXT',
     'ALTER TABLE market_prices ADD COLUMN image_url TEXT',
+    "ALTER TABLE shop_staff ADD COLUMN status TEXT NOT NULL DEFAULT 'active'",
+    "ALTER TABLE mpesa_payments ADD COLUMN payment_purpose TEXT NOT NULL DEFAULT 'AD_PROMOTION'",
+    "ALTER TABLE subscription_payments ADD COLUMN payment_purpose TEXT NOT NULL DEFAULT 'SUBSCRIPTION'",
+    'ALTER TABLE vendor_subscription_overrides ADD COLUMN lifetime_founding INTEGER NOT NULL DEFAULT 0',
   ];
   for (const sql of alterColumns) {
     try {
@@ -1993,6 +2044,10 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
     'CREATE INDEX IF NOT EXISTS idx_sub_payments_uid_created ON subscription_payments (uid, created_at DESC)',
     'CREATE INDEX IF NOT EXISTS idx_sub_payments_status_created ON subscription_payments (status, created_at DESC)',
     'CREATE INDEX IF NOT EXISTS idx_sub_payments_checkout ON subscription_payments (checkout_request_id)',
+    'CREATE INDEX IF NOT EXISTS idx_admin_audit_created ON admin_audit_logs (created_at DESC)',
+    'CREATE INDEX IF NOT EXISTS idx_admin_audit_target ON admin_audit_logs (target_uid, created_at DESC)',
+    'CREATE INDEX IF NOT EXISTS idx_failed_stk_created ON failed_stk_logs (created_at DESC)',
+    'CREATE INDEX IF NOT EXISTS idx_failed_stk_purpose ON failed_stk_logs (payment_purpose, created_at DESC)',
   ];
   for (const sql of indexDdls) {
     try {
@@ -2028,7 +2083,7 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
     await kvSet(db, 'migration:purge_legacy_pitch_v1', '1', null);
   }
   try {
-    await kvSet(db, 'schema:extended_v9', '1', null);
+    await kvSet(db, 'schema:extended_v10', '1', null);
   } catch {
     // Non-fatal if kv_store write fails during bootstrap
   }
@@ -2370,6 +2425,7 @@ interface SubscriptionPaymentRow {
   tier: string;
   billing: string;
   method: string;
+  payment_purpose?: string | null;
   amount_kes: number;
   base_amount_kes: number;
   discount_pct: number;
@@ -2409,6 +2465,7 @@ function mapSubscriptionPaymentRow(r: SubscriptionPaymentRow): BusinessSubscript
     tier: normalizeSubscriptionTierId(r.tier),
     billing: r.billing === 'annual' ? 'annual' : 'monthly',
     method,
+    payment_purpose: (r.payment_purpose as StkPaymentPurpose) || 'SUBSCRIPTION',
     amount_kes: Number(r.amount_kes || 0),
     base_amount_kes: Number(r.base_amount_kes || 0),
     discount_pct: Number(r.discount_pct || 0),
@@ -2435,7 +2492,7 @@ async function insertSubscriptionPaymentEdge(
   await ensureExtendedTables(db);
   await db
     .prepare(
-      'INSERT OR REPLACE INTO subscription_payments (id, uid, username, shop_name, business_type, tier, billing, method, amount_kes, base_amount_kes, discount_pct, discount_kes, status, phone, checkout_request_id, merchant_request_id, mpesa_receipt, reference, notes, source_platform, created_at, updated_at, paid_at, marked_paid_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      'INSERT OR REPLACE INTO subscription_payments (id, uid, username, shop_name, business_type, tier, billing, method, payment_purpose, amount_kes, base_amount_kes, discount_pct, discount_kes, status, phone, checkout_request_id, merchant_request_id, mpesa_receipt, reference, notes, source_platform, created_at, updated_at, paid_at, marked_paid_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
     )
     .bind(
       p.id,
@@ -2446,6 +2503,7 @@ async function insertSubscriptionPaymentEdge(
       p.tier,
       p.billing,
       p.method,
+      p.payment_purpose || 'SUBSCRIPTION',
       p.amount_kes,
       p.base_amount_kes,
       p.discount_pct,
@@ -2473,6 +2531,7 @@ interface OverrideDbRow {
   business_type: string | null;
   comp_free_tier: string | null;
   expires_at: string | null;
+  lifetime_founding?: number | null;
   discount_pct: number;
   reason: string | null;
   granted_by: string | null;
@@ -2487,11 +2546,100 @@ function mapOverrideRow(r: OverrideDbRow): VendorSubscriptionOverride {
     business_type: r.business_type || undefined,
     comp_free_tier: r.comp_free_tier ? normalizeSubscriptionTierId(r.comp_free_tier) : null,
     expires_at: r.expires_at || null,
+    lifetime_founding: Boolean(r.lifetime_founding),
     discount_pct: Number(r.discount_pct || 0),
     reason: r.reason || undefined,
     granted_by: r.granted_by || undefined,
     granted_at: r.granted_at,
   };
+}
+
+async function appendAdminAuditLogEdge(db: D1Database, entry: AdminAuditLogEntry): Promise<void> {
+  await ensureExtendedTables(db);
+  await db
+    .prepare(
+      'INSERT INTO admin_audit_logs (id, actor_uid, actor_username, action, target_uid, target_username, reference, reason, amount_kes, details, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    )
+    .bind(
+      entry.id,
+      entry.actor_uid,
+      entry.actor_username,
+      entry.action,
+      entry.target_uid || null,
+      entry.target_username || null,
+      entry.reference || null,
+      entry.reason || null,
+      entry.amount_kes ?? null,
+      entry.details || null,
+      entry.created_at
+    )
+    .run()
+    .catch(() => undefined);
+}
+
+async function appendFailedStkLogEdge(db: D1Database, entry: FailedStkLogEntry): Promise<void> {
+  await ensureExtendedTables(db);
+  if (entry.checkout_request_id) {
+    const existing = await db
+      .prepare('SELECT id FROM failed_stk_logs WHERE checkout_request_id = ? LIMIT 1')
+      .bind(entry.checkout_request_id)
+      .first<{ id: string }>()
+      .catch(() => null);
+    if (existing?.id) return;
+  }
+  await db
+    .prepare(
+      'INSERT INTO failed_stk_logs (id, checkout_request_id, owner_uid, username, shop_name, payment_purpose, phone, amount_kes, result_code, error_message, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    )
+    .bind(
+      entry.id,
+      entry.checkout_request_id || null,
+      entry.owner_uid,
+      entry.username || null,
+      entry.shop_name || null,
+      entry.payment_purpose,
+      entry.phone,
+      Math.round(entry.amount_kes || 0),
+      entry.result_code ?? null,
+      entry.error_message.slice(0, 240),
+      entry.created_at
+    )
+    .run()
+    .catch(() => undefined);
+}
+
+async function reconcileStaffForEntitlementsEdge(
+  db: D1Database,
+  shopUid: string,
+  entitlements: BusinessEntitlementSummary,
+  staff: VendorStaffMember[]
+): Promise<VendorStaffMember[]> {
+  if (entitlements.exempt || staff.length === 0) return staff;
+  const tr = computeDowngradeStaffTransition({ staff, entitlements });
+  if (tr.pausedIds.length === 0 && tr.restoredIds.length === 0) return staff;
+  const pausedSet = new Set(tr.pausedIds);
+  const restoredSet = new Set(tr.restoredIds);
+  for (const pid of tr.pausedIds) {
+    await db
+      .prepare("UPDATE shop_staff SET active = 0, status = 'paused_by_downgrade' WHERE id = ? AND shop_uid = ?")
+      .bind(pid, shopUid)
+      .run()
+      .catch(() => undefined);
+  }
+  for (const rid of tr.restoredIds) {
+    await db
+      .prepare("UPDATE shop_staff SET active = 1, status = 'active' WHERE id = ? AND shop_uid = ?")
+      .bind(rid, shopUid)
+      .run()
+      .catch(() => undefined);
+  }
+  return staff.map((m) =>
+    pausedSet.has(m.id)
+      ? { ...m, active: false, status: 'paused_by_downgrade' as const }
+      : restoredSet.has(m.id)
+        ? { ...m, active: true, status: 'active' as const }
+        : m
+  );
 }
 
 async function loadVendorOverrideEdge(
@@ -2569,6 +2717,8 @@ async function computeVendorEntitlementsEdge(
     storedTier: st.subscription_tier,
     billing: st.subscription_billing,
     paidUntil: resolveVendorPaidUntilEdge(user, st),
+    growthTrialStartedAt: prof?.growth_trial_started_at || null,
+    growthTrialEndsAt: prof?.growth_trial_ends_at || null,
     pricing: pr,
     override: ov || st.subscription_override || null,
     skuCount: st.skus.length,
@@ -2597,7 +2747,7 @@ async function issueWorkerSignedLicense(
       max_branches: spec.max_branches ?? 9999,
       issued_at_ms: nowMs,
       expires_at_ms: nowMs + durationDays * 86_400_000,
-      grace_days: spec.offline_grace_days ?? 5,
+      grace_days: spec.offline_grace_days ?? DEFAULT_OFFLINE_GRACE_DAYS,
     },
     secret
   );
@@ -2715,20 +2865,14 @@ async function activatePaidSubscriptionEdge(
     }
   }
 
-  const [updatedUser, updatedState, staff] = await Promise.all([
+  const [updatedUser, updatedState, initialStaff] = await Promise.all([
     env.DB.prepare('SELECT * FROM users WHERE uid = ?').bind(uid).first<DbUserRow>(),
     loadVendorState(env.DB, uid),
     listShopStaffEdge(env.DB, uid),
   ]);
-  await upsertVendorQuotaSnapshotEdge(env.DB, uid, {
-    skuCount: updatedState.skus.length,
-    staffCount: staff.filter((s) => s.active !== false).length,
-    managerCount: staff.filter((s) => s.active !== false && s.role === 'manager').length,
-    paidUntil: tierId === 'free' ? null : paidUntilIso,
-  });
 
-  const entitlements = updatedUser
-    ? await computeVendorEntitlementsEdge(env.DB, updatedUser, updatedState, pricing, staff)
+  let entitlements = updatedUser
+    ? await computeVendorEntitlementsEdge(env.DB, updatedUser, updatedState, pricing, initialStaff)
     : resolveEffectiveBusinessEntitlements({
         uid,
         storedTier: tierId,
@@ -2736,8 +2880,20 @@ async function activatePaidSubscriptionEdge(
         paidUntil: tierId === 'free' ? null : paidUntilIso,
         pricing,
         skuCount: updatedState.skus.length,
-        staff,
+        staff: initialStaff,
       });
+
+  const staff = await reconcileStaffForEntitlementsEdge(env.DB, uid, entitlements, initialStaff);
+  if (staff !== initialStaff && updatedUser) {
+    entitlements = await computeVendorEntitlementsEdge(env.DB, updatedUser, updatedState, pricing, staff);
+  }
+
+  await upsertVendorQuotaSnapshotEdge(env.DB, uid, {
+    skuCount: updatedState.skus.length,
+    staffCount: staff.filter((s) => s.active !== false).length,
+    managerCount: staff.filter((s) => s.active !== false && s.role === 'manager').length,
+    paidUntil: tierId === 'free' ? null : paidUntilIso,
+  });
 
   return { license, entitlements };
 }
@@ -2885,15 +3041,16 @@ async function upsertExtendedAdEdge(db: D1Database, ad: SponsoredAd): Promise<vo
 async function listShopStaffEdge(db: D1Database, shopUid: string): Promise<VendorStaffMember[]> {
   await ensureExtendedTables(db);
   const rows = await db
-    .prepare('SELECT id, shop_uid, name, role, active, created FROM shop_staff WHERE shop_uid = ? ORDER BY created ASC')
+    .prepare('SELECT id, shop_uid, name, role, active, status, created FROM shop_staff WHERE shop_uid = ? ORDER BY created ASC')
     .bind(shopUid)
-    .all<{ id: string; shop_uid: string; name: string; role: 'owner' | 'manager' | 'cashier'; active: number; created: string }>();
+    .all<{ id: string; shop_uid: string; name: string; role: 'owner' | 'manager' | 'cashier'; active: number; status?: string | null; created: string }>();
   return rows.results.map((r) => ({
     id: r.id,
     shop_uid: r.shop_uid,
     name: r.name,
     role: r.role,
     active: Boolean(r.active),
+    status: r.status === 'paused_by_downgrade' ? 'paused_by_downgrade' : 'active',
     created: r.created,
   }));
 }
@@ -3343,9 +3500,13 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             400
           );
         }
-        const vendorProfile = body.vendor_profile
+        const rawVendorProfile = body.vendor_profile
           ? normalizeVendorProfile(body.vendor_profile, requestedRole === 'vendor')
           : null;
+        const vendorProfile =
+          requestedRole === 'vendor'
+            ? attachGrowthTrialDatesEdge(rawVendorProfile)
+            : rawVendorProfile;
         if (requestedRole === 'vendor' && !vendorProfile) {
           return json(
             {
@@ -3452,9 +3613,11 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         if (password.length < MIN_PASSWORD_LEN || password.length > MAX_PASSWORD_LEN) {
           return json({ error: `Password must be at least ${MIN_PASSWORD_LEN} characters` }, 400);
         }
-        const vendorProfile = body.vendor_profile
+        const rawVendorProfile = body.vendor_profile
           ? normalizeVendorProfile(body.vendor_profile, role === 'vendor')
           : null;
+        const vendorProfile =
+          role === 'vendor' ? attachGrowthTrialDatesEdge(rawVendorProfile) : rawVendorProfile;
         if (role === 'vendor' && !vendorProfile) {
           return json({ error: 'County, town, and exact location are required for vendor accounts' }, 400);
         }
@@ -3586,10 +3749,21 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         if (taken) return json({ error: 'That email is already registered' }, 400);
 
         const promoteAdmin = !(await hasActiveVerifiedAdminEdge(env.DB)) && !isTestAccountUid(user.uid);
+        const existingProf = parseVendorProfile(user.vendor_profile);
+        const nextProf =
+          user.role === 'vendor' && existingProf
+            ? attachGrowthTrialDatesEdge(existingProf, existingProf)
+            : existingProf;
         await env.DB.prepare(
-          'UPDATE users SET email = ?, email_verified = 1, pending = 0, pending_email = NULL, admin = CASE WHEN ? = 1 THEN 1 ELSE admin END, role = CASE WHEN ? = 1 THEN \'admin\' ELSE role END WHERE uid = ?'
+          'UPDATE users SET email = ?, email_verified = 1, pending = 0, pending_email = NULL, admin = CASE WHEN ? = 1 THEN 1 ELSE admin END, role = CASE WHEN ? = 1 THEN \'admin\' ELSE role END, vendor_profile = COALESCE(?, vendor_profile) WHERE uid = ?'
         )
-          .bind(user.pending_email, promoteAdmin ? 1 : 0, promoteAdmin ? 1 : 0, user.uid)
+          .bind(
+            user.pending_email,
+            promoteAdmin ? 1 : 0,
+            promoteAdmin ? 1 : 0,
+            nextProf ? JSON.stringify(nextProf) : null,
+            user.uid
+          )
           .run();
 
         const token = await createSession(request, env.DB, user.uid);
@@ -3804,11 +3978,18 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           nextRole = 'vendor';
           if (body.msg_visible === undefined) nextVisible = true;
         }
+        const existingProf = parseVendorProfile(user.vendor_profile);
         if ('vendor_profile' in body) {
-          nextProfile = normalizeVendorProfile(
+          const normalized = normalizeVendorProfile(
             body.vendor_profile,
             Boolean(body.enable_vendor || nextRole === 'vendor')
           );
+          nextProfile =
+            nextRole === 'vendor'
+              ? attachGrowthTrialDatesEdge(normalized, existingProf)
+              : normalized;
+        } else if (nextRole === 'vendor' && nextProfile) {
+          nextProfile = attachGrowthTrialDatesEdge(nextProfile, existingProf);
         }
 
         await env.DB.prepare(
@@ -5148,6 +5329,18 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         } catch (err) {
           const code = (err as { code?: string })?.code;
           const status = (err as { status?: number })?.status;
+          const msg = err instanceof Error ? err.message : 'Safaricom M-Pesa Express STK push failed';
+          await appendFailedStkLogEdge(env.DB, {
+            id: `fstk_${Date.now().toString(36)}_${randomHex(3)}`,
+            owner_uid: user.uid,
+            username: user.username,
+            shop_name: organizerName,
+            payment_purpose: 'EVENT_BOOST',
+            phone,
+            amount_kes: feeKes,
+            error_message: msg,
+            created_at: nowUtcIso(),
+          });
           if (code === 'mpesa_not_configured' || status === 503) {
             return json(
               {
@@ -5159,14 +5352,11 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               503
             );
           }
-          return json(
-            { error: err instanceof Error ? err.message : 'Safaricom M-Pesa Express STK push failed' },
-            502
-          );
+          return json({ error: msg }, 502);
         }
 
         await env.DB.prepare(
-          'INSERT OR REPLACE INTO mpesa_payments (checkout_request_id, merchant_request_id, ad_id, owner_uid, phone, amount, status, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+          'INSERT OR REPLACE INTO mpesa_payments (checkout_request_id, merchant_request_id, ad_id, owner_uid, phone, amount, payment_purpose, status, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         )
           .bind(
             stkRes.checkoutRequestId,
@@ -5175,6 +5365,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             user.uid,
             phone,
             feeKes,
+            'EVENT_BOOST',
             'pending',
             stamp,
             stamp
@@ -5304,7 +5495,15 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           baseUrl
         );
         const pricing = normalizePlatformPricing(policies.pricing, policies.updated);
-        const entitlements = await computeVendorEntitlementsEdge(env.DB, user, state, pricing, staff);
+        let currentStaff = staff;
+        let entitlements = await computeVendorEntitlementsEdge(env.DB, user, state, pricing, currentStaff);
+        if (!entitlements.exempt && currentStaff.length > 0) {
+          const reconciled = await reconcileStaffForEntitlementsEdge(env.DB, user.uid, entitlements, currentStaff);
+          if (reconciled !== currentStaff) {
+            currentStaff = reconciled;
+            entitlements = await computeVendorEntitlementsEdge(env.DB, user, state, pricing, currentStaff);
+          }
+        }
         let offlineLicense = state.license || null;
         const subTier: SubscriptionTierId = normalizeSubscriptionTierId(state.subscription_tier || 'free');
         const subBilling: 'monthly' | 'annual' = state.subscription_billing === 'annual' ? 'annual' : 'monthly';
@@ -5329,8 +5528,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         }
         await upsertVendorQuotaSnapshotEdge(env.DB, user.uid, {
           skuCount: state.skus.length,
-          staffCount: staff.filter((s) => s.active !== false).length,
-          managerCount: staff.filter((s) => s.active !== false && s.role === 'manager').length,
+          staffCount: currentStaff.filter((s) => s.active !== false).length,
+          managerCount: currentStaff.filter((s) => s.active !== false && s.role === 'manager').length,
           paidUntil: entitlements.paid_until,
         });
         const subscription_payments = (subPayRows.results || []).map(mapSubscriptionPaymentRow);
@@ -5343,7 +5542,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           restocks: state.restocks,
           sales: state.sales,
           dispatches: state.dispatches || [],
-          staff,
+          staff: currentStaff,
           ads,
           pos,
           etims_config,
@@ -5559,9 +5758,31 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             return json({ error: `Enter valid quantity & unit cost for "${itemName}"` }, 400);
           }
         }
+        const [restockPolicies, restockOverride, restockStaff] = await Promise.all([
+          getPolicies(env.DB),
+          loadVendorOverrideEdge(env.DB, user.uid),
+          listShopStaffEdge(env.DB, user.uid),
+        ]);
+        const restockPricing = normalizePlatformPricing(restockPolicies.pricing, restockPolicies.updated);
+        const restockProfile = parseVendorProfile(user.vendor_profile);
         const touchedSkuIds = new Set<string>();
         const { state, version } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
           touchedSkuIds.clear();
+          const entitlements = resolveEffectiveBusinessEntitlements({
+            uid: user.uid,
+            username: user.username,
+            admin: Boolean(user.admin),
+            businessType: restockProfile?.business_type,
+            storedTier: s.subscription_tier,
+            billing: s.subscription_billing,
+            paidUntil: resolveVendorPaidUntilEdge(user, s),
+            growthTrialStartedAt: restockProfile?.growth_trial_started_at || null,
+            growthTrialEndsAt: restockProfile?.growth_trial_ends_at || null,
+            pricing: restockPricing,
+            override: restockOverride || s.subscription_override || null,
+            skuCount: s.skus.length,
+            staff: restockStaff,
+          });
           const added: VendorRestockPurchase[] = [];
           for (const raw of itemsRaw) {
             if (!raw || typeof raw !== 'object') continue;
@@ -5581,6 +5802,13 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                 ? 'resale_stock'
                 : 'ingredient_supply';
             const customFields = sanitizeCustomFields(r.custom_fields);
+            if (r.payment_status === 'credit' && entitlements.feature_gates.credit_ledger_mode === 'read_only') {
+              throw new EdgeApiError(
+                402,
+                'Supplier credit purchases are locked in Read-Only mode on the Free plan. Pay directly or manage your plan on Maze Web.',
+                'quota_exceeded'
+              );
+            }
 
             let sku: VendorSku | undefined;
             if (addToSkus) {
@@ -5599,10 +5827,23 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                 }
                 sku.updated = stamp;
               } else {
+                const newId = randomHex(5);
+                try {
+                  assertWithinSkuQuota({
+                    entitlements,
+                    existingSkuIdsAfterDelete: new Set(s.skus.map((k) => k.id)),
+                    incomingUpsertIds: [newId],
+                  });
+                } catch (err) {
+                  if (err instanceof QuotaExceededError) {
+                    throw new EdgeApiError(402, err.message, 'quota_exceeded');
+                  }
+                  throw err;
+                }
                 const cleanBrand = String(r.brand || '').trim().slice(0, 60) || undefined;
                 const cleanUnit = String(r.unit || 'unit(s)').trim().slice(0, 20);
                 const newSku: VendorSku = {
-                  id: randomHex(5),
+                  id: newId,
                   sku_code: itemName.replace(/[^A-Za-z0-9]+/g, '-').toUpperCase().slice(0, 16),
                   canonical_key: buildCanonicalProductKey(itemName, cleanBrand, cleanUnit) || undefined,
                   specs: String(r.specs || '').trim().slice(0, 240) || undefined,
@@ -5779,6 +6020,12 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const reservedInvcNo = wantsAutoFiscalize
           ? await nextEtimsInvcNoEdge(env.DB, user.uid, preCfg.last_invc_no)
           : null;
+        const [salesPolicies, salesOverride, salesStaff] = await Promise.all([
+          getPolicies(env.DB),
+          loadVendorOverrideEdge(env.DB, user.uid),
+          listShopStaffEdge(env.DB, user.uid),
+        ]);
+        const salesPricing = normalizePlatformPricing(salesPolicies.pricing, salesPolicies.updated);
 
         const touchedSkuIds = new Set<string>();
         const { state: committedState, result: commitMeta, version: committedVersion } = await mutateVendorStateEdge(
@@ -6026,6 +6273,31 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               }
               if (!batchCreditPaid && !batchCreditDueDate) {
                 throw new EdgeApiError(400, 'Select a payment due date for unpaid Credit sales');
+              }
+              if (!batchCreditPaid) {
+                const profForSale = parseVendorProfile(user.vendor_profile);
+                const ent = resolveEffectiveBusinessEntitlements({
+                  uid: user.uid,
+                  username: user.username,
+                  admin: Boolean(user.admin),
+                  businessType: profForSale?.business_type,
+                  storedTier: s.subscription_tier,
+                  billing: s.subscription_billing,
+                  paidUntil: resolveVendorPaidUntilEdge(user, s),
+                  growthTrialStartedAt: profForSale?.growth_trial_started_at || null,
+                  growthTrialEndsAt: profForSale?.growth_trial_ends_at || null,
+                  pricing: salesPricing,
+                  override: salesOverride || s.subscription_override || null,
+                  skuCount: s.skus.length,
+                  staff: salesStaff,
+                });
+                if (ent.feature_gates.credit_ledger_mode === 'read_only') {
+                  throw new EdgeApiError(
+                    402,
+                    'New Deni/Credit sales are locked in Read-Only mode on the Free plan. Existing credit repayments remain enabled; manage your plan on Maze Web.',
+                    'quota_exceeded'
+                  );
+                }
               }
             }
 
@@ -7057,9 +7329,19 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const pinSalt = pinRaw ? randomHex(8) : existing!.pin_salt;
         const pinHash = pinRaw ? await hashStaffPinEdge(pinRaw, pinSalt) : existing!.pin_hash;
         await env.DB.prepare(
-          'INSERT OR REPLACE INTO shop_staff (id, shop_uid, name, role, pin_salt, pin_hash, active, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+          'INSERT OR REPLACE INTO shop_staff (id, shop_uid, name, role, pin_salt, pin_hash, active, status, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
         )
-          .bind(id, user.uid, name, role, pinSalt, pinHash, active, existing?.created || stamp)
+          .bind(
+            id,
+            user.uid,
+            name,
+            role,
+            pinSalt,
+            pinHash,
+            active,
+            active ? 'active' : existing?.status || 'active',
+            existing?.created || stamp
+          )
           .run();
         await touchVendorStateVersionEdge(env.DB, user.uid);
         const nextStaff = await listShopStaffEdge(env.DB, user.uid);
@@ -7255,6 +7537,18 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         } catch (err) {
           const code = (err as { code?: string })?.code;
           const status = (err as { status?: number })?.status;
+          const msg = err instanceof Error ? err.message : 'Safaricom M-Pesa Express STK push failed';
+          await appendFailedStkLogEdge(env.DB, {
+            id: `fstk_${Date.now().toString(36)}_${randomHex(3)}`,
+            owner_uid: user.uid,
+            username: user.username,
+            shop_name: profile?.shop_name || user.username,
+            payment_purpose: 'AD_PROMOTION',
+            phone,
+            amount_kes: feeKes,
+            error_message: msg,
+            created_at: nowUtcIso(),
+          });
           if (code === 'mpesa_not_configured' || status === 503) {
             return json(
               {
@@ -7265,15 +7559,12 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               503
             );
           }
-          return json(
-            { error: err instanceof Error ? err.message : 'Safaricom M-Pesa Express STK push failed' },
-            502
-          );
+          return json({ error: msg }, 502);
         }
 
         const stamp = nowUtcIso();
         await env.DB.prepare(
-          'INSERT OR REPLACE INTO mpesa_payments (checkout_request_id, merchant_request_id, ad_id, owner_uid, phone, amount, status, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+          'INSERT OR REPLACE INTO mpesa_payments (checkout_request_id, merchant_request_id, ad_id, owner_uid, phone, amount, payment_purpose, status, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         )
           .bind(
             stkRes.checkoutRequestId,
@@ -7282,6 +7573,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             user.uid,
             phone,
             feeKes,
+            'AD_PROMOTION',
             'pending',
             stamp,
             stamp
@@ -7348,9 +7640,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           const receiptItem = metaItems.find((i) => i.Name === 'MpesaReceiptNumber');
           const mpesaReceipt = receiptItem?.Value ? String(receiptItem.Value).slice(0, 60) : null;
           const stamp = nowUtcIso();
-          const payRow = await env.DB.prepare('SELECT ad_id FROM mpesa_payments WHERE checkout_request_id = ?')
+          const payRow = await env.DB
+            .prepare('SELECT ad_id, owner_uid, phone, amount, payment_purpose FROM mpesa_payments WHERE checkout_request_id = ?')
             .bind(checkoutId)
-            .first<{ ad_id: string }>();
+            .first<{ ad_id: string; owner_uid: string; phone: string; amount: number; payment_purpose?: string | null }>();
           await env.DB.prepare(
             'UPDATE mpesa_payments SET status = ?, result_code = ?, result_desc = ?, mpesa_receipt = COALESCE(?, mpesa_receipt), updated = ? WHERE checkout_request_id = ?'
           )
@@ -7361,6 +7654,24 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             .prepare('SELECT * FROM subscription_payments WHERE checkout_request_id = ?')
             .bind(checkoutId)
             .first<SubscriptionPaymentRow>();
+          if (resultCode !== 0 && (payRow || subRow)) {
+            await appendFailedStkLogEdge(env.DB, {
+              id: `fstk_${Date.now().toString(36)}_${randomHex(3)}`,
+              checkout_request_id: checkoutId,
+              owner_uid: subRow?.uid || payRow?.owner_uid || '',
+              username: subRow?.username,
+              shop_name: subRow?.shop_name || undefined,
+              payment_purpose: subRow
+                ? 'SUBSCRIPTION'
+                : ((payRow?.payment_purpose as StkPaymentPurpose) ||
+                  (payRow?.ad_id?.startsWith('event:') ? 'EVENT_BOOST' : 'AD_PROMOTION')),
+              phone: subRow?.phone || payRow?.phone || '',
+              amount_kes: Number(subRow?.amount_kes ?? payRow?.amount ?? 0),
+              result_code: resultCode,
+              error_message: resultDesc || `Safaricom STK failed (${resultCode})`,
+              created_at: stamp,
+            });
+          }
           if (subRow) {
             const nextSubStatus = resultCode === 0 ? 'paid' : 'failed';
             await env.DB
@@ -7532,6 +7843,17 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         if (user.role !== 'vendor' && !user.admin) {
           return json({ error: 'Vendor account required' }, 403);
         }
+        const entForStk = await computeVendorEntitlementsEdge(env.DB, user);
+        if (!entForStk.feature_gates.daraja_stk_push) {
+          return json(
+            {
+              error:
+                'Direct M-Pesa Daraja STK Push requires the Growth plan or higher. Use Simple Till/Paybill QR or manage your plan on Maze Web.',
+              code: 'quota_exceeded',
+            },
+            402
+          );
+        }
         const phone = normalizeDarajaPhone(String(body.phone || ''));
         if (!phone) {
           return json(
@@ -7619,10 +7941,19 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             transactionDesc: `${profile?.shop_name || 'Shop'} POS`.slice(0, 20),
           });
         } catch (err) {
-          return json(
-            { error: err instanceof Error ? err.message : 'Safaricom Daraja STK Push request failed' },
-            502
-          );
+          const msg = err instanceof Error ? err.message : 'Safaricom Daraja STK Push request failed';
+          await appendFailedStkLogEdge(env.DB, {
+            id: `fstk_${Date.now().toString(36)}_${randomHex(3)}`,
+            owner_uid: user.uid,
+            username: user.username,
+            shop_name: profile?.shop_name || user.username,
+            payment_purpose: 'POS_SALE',
+            phone,
+            amount_kes: amount,
+            error_message: msg,
+            created_at: nowUtcIso(),
+          });
+          return json({ error: msg }, 502);
         }
 
         const stamp = nowUtcIso();
@@ -8467,6 +8798,19 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       if (pathname === '/api/business/etims/config' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
         const mode = body.mode === 'oscu' || body.mode === 'vscu' ? body.mode : 'disabled';
+        if (mode !== 'disabled') {
+          const ent = await computeVendorEntitlementsEdge(env.DB, user);
+          if (!ent.feature_gates.kra_etims) {
+            return json(
+              {
+                error:
+                  'KRA eTIMS OSCU/VSCU integration requires the Business or Enterprise plan. Manage your plan on Maze Web.',
+                code: 'quota_exceeded',
+              },
+              402
+            );
+          }
+        }
         const taxRegime =
           body.tax_regime === 'turnover_tax' || body.tax_regime === 'non_vat'
             ? body.tax_regime
@@ -8853,6 +9197,20 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               if (refreshedRow) payment = mapSubscriptionPaymentRow(refreshedRow);
               if (nextStatus === 'paid') {
                 await activatePaidSubscriptionEdge(env, payment.uid, payment.tier, payment.billing);
+              } else {
+                await appendFailedStkLogEdge(env.DB, {
+                  id: `fstk_${Date.now().toString(36)}_${randomHex(3)}`,
+                  checkout_request_id: payment.checkout_request_id,
+                  owner_uid: payment.uid,
+                  username: payment.username,
+                  shop_name: payment.shop_name,
+                  payment_purpose: 'SUBSCRIPTION',
+                  phone: payment.phone || '',
+                  amount_kes: payment.amount_kes,
+                  result_code: qRes.resultCode,
+                  error_message: qRes.resultDesc || `Safaricom STK failed (${qRes.resultCode})`,
+                  created_at: stamp,
+                });
               }
             }
           } catch {
@@ -8970,6 +9328,19 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           } catch (err) {
             const code = (err as { code?: string })?.code;
             const status = (err as { status?: number })?.status;
+            const msg = err instanceof Error ? err.message : 'Safaricom M-Pesa STK push failed';
+            const errProf = parseVendorProfile(user.vendor_profile);
+            await appendFailedStkLogEdge(env.DB, {
+              id: `fstk_${Date.now().toString(36)}_${randomHex(3)}`,
+              owner_uid: user.uid,
+              username: user.username,
+              shop_name: errProf?.shop_name || user.username,
+              payment_purpose: 'SUBSCRIPTION',
+              phone,
+              amount_kes: disc.final_amount_kes,
+              error_message: msg,
+              created_at: stamp,
+            });
             if (code === 'mpesa_not_configured' || status === 503) {
               return json(
                 {
@@ -8980,10 +9351,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                 503
               );
             }
-            return json(
-              { error: err instanceof Error ? err.message : 'Safaricom M-Pesa STK push failed' },
-              502
-            );
+            return json({ error: msg }, 502);
           }
         } else if (body.phone) {
           phone = String(body.phone).trim().slice(0, 24);
@@ -8999,6 +9367,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           tier: tierId,
           billing,
           method,
+          payment_purpose: 'SUBSCRIPTION',
           amount_kes: disc.final_amount_kes,
           base_amount_kes: disc.base_amount_kes,
           discount_pct: disc.discount_pct,
@@ -9034,6 +9403,17 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/business/etims/fiscalize' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
+        const entForEtims = await computeVendorEntitlementsEdge(env.DB, user);
+        if (!entForEtims.feature_gates.kra_etims) {
+          return json(
+            {
+              error:
+                'KRA eTIMS receipt fiscalization requires the Business or Enterprise plan. Manage your plan on Maze Web.',
+              code: 'quota_exceeded',
+            },
+            402
+          );
+        }
         const receiptIdInput = String(body.receipt_id || '').trim();
         const saleIdInput = String(body.sale_id || '').trim();
         if (!receiptIdInput && !saleIdInput) {
@@ -10975,6 +11355,15 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           .catch(() => undefined);
         await edgeCacheDeleteByPath(request.url, '/api/policies');
         await edgeCacheDeleteByPath(request.url, '/api/pricing');
+        await appendAdminAuditLogEdge(env.DB, {
+          id: `aud_${Date.now().toString(36)}_${randomHex(3)}`,
+          actor_uid: user.uid,
+          actor_username: user.username,
+          action: 'pricing_update',
+          reason: String(body.reason || 'Updated platform pricing and limits').slice(0, 200),
+          details: `retailFreeSkus=${nextPricing.free_sku_limits_by_vertical?.Shopping ?? 120}`,
+          created_at: nowUtcIso(),
+        });
         return json({ policies: nextPolicies, pricing: nextPolicies.pricing });
       }
 
@@ -11008,6 +11397,15 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           nowIso: nowUtcIso(),
         });
         await savePlatformStkMapEdge(env.DB, nextMap);
+        await appendAdminAuditLogEdge(env.DB, {
+          id: `aud_${Date.now().toString(36)}_${randomHex(3)}`,
+          actor_uid: user.uid,
+          actor_username: user.username,
+          action: 'platform_stk_update',
+          reference: normalizeStkPurposeKey(String(body.purpose || 'general')),
+          reason: 'Updated platform Daraja STK gateway profile',
+          created_at: nowUtcIso(),
+        });
         const profiles = listPublicPlatformStkProfiles({
           storedMap: nextMap,
           kekSecret: darajaKek,
@@ -11029,6 +11427,15 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         ]);
         delete curMap[purpose];
         await savePlatformStkMapEdge(env.DB, curMap);
+        await appendAdminAuditLogEdge(env.DB, {
+          id: `aud_${Date.now().toString(36)}_${randomHex(3)}`,
+          actor_uid: user.uid,
+          actor_username: user.username,
+          action: 'platform_stk_update',
+          reference: purpose,
+          reason: 'Removed platform Daraja STK gateway profile',
+          created_at: nowUtcIso(),
+        });
         const profiles = listPublicPlatformStkProfiles({
           storedMap: curMap,
           kekSecret: darajaKek,
@@ -11088,6 +11495,14 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             rawMethod === 'mpesa_stk'
               ? rawMethod
               : 'cash';
+          const refClean = String(body.reference || '').trim().slice(0, 80);
+          const notesClean = String(body.notes || body.reason || '').trim().slice(0, 240);
+          if (refClean.length < 2) {
+            return json({ error: 'Enter a receipt number or M-Pesa/bank reference before logging a payment.' }, 400);
+          }
+          if (notesClean.length < 3) {
+            return json({ error: 'Enter a brief reason or collector note for the audit log.' }, 400);
+          }
           const policies = await getPolicies(env.DB);
           const pricing = normalizePlatformPricing(policies.pricing, policies.updated);
           const spec = resolveSubscriptionTierSpec(tierId, pricing);
@@ -11111,16 +11526,17 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             tier: tierId,
             billing,
             method,
+            payment_purpose: 'SUBSCRIPTION',
             amount_kes: finalAmt,
             base_amount_kes: disc.base_amount_kes,
             discount_pct: disc.discount_pct,
             discount_kes: Math.max(0, disc.base_amount_kes - finalAmt),
             status: 'paid',
-            reference: String(body.reference || '').trim().slice(0, 80) || undefined,
-            notes: String(body.notes || '').trim().slice(0, 240) || undefined,
+            reference: refClean,
+            notes: notesClean,
             mpesa_receipt:
               method === 'mpesa_manual' || method === 'mpesa_stk'
-                ? String(body.reference || '').trim().slice(0, 60) || undefined
+                ? refClean.slice(0, 60)
                 : undefined,
             source_platform: 'admin_console',
             created_at: stamp,
@@ -11135,6 +11551,19 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             tierId,
             billing
           );
+          await appendAdminAuditLogEdge(env.DB, {
+            id: `aud_${Date.now().toString(36)}_${randomHex(3)}`,
+            actor_uid: user.uid,
+            actor_username: user.username,
+            action: 'subscription_record_direct',
+            target_uid: targetUser.uid,
+            target_username: targetUser.username,
+            reference: refClean,
+            reason: notesClean,
+            amount_kes: finalAmt,
+            details: `${tierId}/${billing} via ${method}`,
+            created_at: stamp,
+          });
           return json({ ok: true, payment, license, entitlements });
         }
 
@@ -11148,7 +11577,15 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const cur = mapSubscriptionPaymentRow(curRow);
         const nextStatus = action === 'reject' ? 'cancelled' : 'paid';
         const ref = String(body.reference || cur.reference || '').trim().slice(0, 80) || undefined;
-        const notes = String(body.notes || cur.notes || '').trim().slice(0, 240) || undefined;
+        const notes = String(body.notes || body.reason || cur.notes || '').trim().slice(0, 240) || undefined;
+        if (nextStatus === 'paid') {
+          if (!ref || ref.length < 2) {
+            return json({ error: 'Enter a receipt or reference number before approving this payment.' }, 400);
+          }
+          if (!notes || notes.length < 3) {
+            return json({ error: 'Enter an approval reason or collector note for the audit log.' }, 400);
+          }
+        }
         const nextPayment: BusinessSubscriptionPayment = {
           ...cur,
           status: nextStatus,
@@ -11166,6 +11603,19 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             nextPayment.tier,
             nextPayment.billing
           );
+          await appendAdminAuditLogEdge(env.DB, {
+            id: `aud_${Date.now().toString(36)}_${randomHex(3)}`,
+            actor_uid: user.uid,
+            actor_username: user.username,
+            action: 'subscription_mark_paid',
+            target_uid: nextPayment.uid,
+            target_username: nextPayment.username,
+            reference: nextPayment.reference,
+            reason: nextPayment.notes || 'Manual payment approved',
+            amount_kes: nextPayment.amount_kes,
+            details: `${nextPayment.tier}/${nextPayment.billing} (${nextPayment.id})`,
+            created_at: stamp,
+          });
           return json({ ok: true, payment: nextPayment, license, entitlements });
         }
         return json({ ok: true, payment: nextPayment });
@@ -11194,12 +11644,28 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           !clear && typeof body.expires_at === 'string' && body.expires_at.trim()
             ? body.expires_at.trim().slice(0, 40)
             : null;
+        const lifetimeFounding = !clear && body.lifetime_founding === true;
         const reason =
           !clear && typeof body.reason === 'string' && body.reason.trim()
             ? body.reason.trim().slice(0, 200)
             : undefined;
         const stamp = nowUtcIso();
         const isEmpty = clear || ((!compTier || compTier === 'free') && discountPct === 0);
+        if (!isEmpty && !expiresAt && !lifetimeFounding) {
+          return json(
+            {
+              error:
+                'Specify an expiry date or explicitly check "Lifetime Founding Member" for indefinite overrides.',
+            },
+            400
+          );
+        }
+        if (!isEmpty && expiresAt) {
+          const expMs = Date.parse(expiresAt);
+          if (!Number.isFinite(expMs) || expMs <= Date.now()) {
+            return json({ error: 'Override expiry date must be in the future.' }, 400);
+          }
+        }
         const prof = parseVendorProfile(targetUser.vendor_profile);
         const overrideObj: VendorSubscriptionOverride | null = isEmpty
           ? null
@@ -11209,7 +11675,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               shop_name: prof?.shop_name || targetUser.username,
               business_type: normalizeBusinessVerticalId(prof?.business_type),
               comp_free_tier: compTier && compTier !== 'free' ? compTier : null,
-              expires_at: expiresAt,
+              expires_at: lifetimeFounding ? null : expiresAt,
+              lifetime_founding: lifetimeFounding,
               discount_pct: discountPct,
               reason,
               granted_by: user.username,
@@ -11219,7 +11686,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         if (overrideObj) {
           await env.DB
             .prepare(
-              'INSERT OR REPLACE INTO vendor_subscription_overrides (uid, username, shop_name, business_type, comp_free_tier, expires_at, discount_pct, reason, granted_by, granted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+              'INSERT OR REPLACE INTO vendor_subscription_overrides (uid, username, shop_name, business_type, comp_free_tier, expires_at, lifetime_founding, discount_pct, reason, granted_by, granted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
             )
             .bind(
               overrideObj.uid,
@@ -11228,6 +11695,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               overrideObj.business_type || null,
               overrideObj.comp_free_tier || null,
               overrideObj.expires_at || null,
+              overrideObj.lifetime_founding ? 1 : 0,
               overrideObj.discount_pct,
               overrideObj.reason || null,
               overrideObj.granted_by || null,
@@ -11238,13 +11706,13 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           await env.DB.prepare('DELETE FROM vendor_subscription_overrides WHERE uid = ?').bind(uid).run();
         }
 
-        const [policies, curState, staff] = await Promise.all([
+        const [policies, curState, initialStaff] = await Promise.all([
           getPolicies(env.DB),
           loadVendorState(env.DB, uid),
           listShopStaffEdge(env.DB, uid),
         ]);
         const pricing = normalizePlatformPricing(policies.pricing, policies.updated);
-        const updatedEnt = resolveEffectiveBusinessEntitlements({
+        let updatedEnt = resolveEffectiveBusinessEntitlements({
           uid: targetUser.uid,
           username: targetUser.username,
           admin: Boolean(targetUser.admin),
@@ -11252,11 +11720,17 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           storedTier: curState.subscription_tier,
           billing: curState.subscription_billing,
           paidUntil: resolveVendorPaidUntilEdge(targetUser, curState),
+          growthTrialStartedAt: prof?.growth_trial_started_at || null,
+          growthTrialEndsAt: prof?.growth_trial_ends_at || null,
           pricing,
           override: overrideObj,
           skuCount: curState.skus.length,
-          staff,
+          staff: initialStaff,
         });
+        const reconciledStaff = await reconcileStaffForEntitlementsEdge(env.DB, uid, updatedEnt, initialStaff);
+        if (reconciledStaff !== initialStaff) {
+          updatedEnt = await computeVendorEntitlementsEdge(env.DB, targetUser, curState, pricing, reconciledStaff);
+        }
         const freshLicense = await issueWorkerSignedLicense(
           env,
           uid,
@@ -11268,6 +11742,20 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           doc.subscription_override = overrideObj;
           doc.license = freshLicense;
           return { changed: true, result: undefined };
+        });
+
+        await appendAdminAuditLogEdge(env.DB, {
+          id: `aud_${Date.now().toString(36)}_${randomHex(3)}`,
+          actor_uid: user.uid,
+          actor_username: user.username,
+          action: overrideObj ? 'subscription_override_set' : 'subscription_override_remove',
+          target_uid: uid,
+          target_username: targetUser.username,
+          reason: reason || (overrideObj ? 'Admin override granted' : 'Admin override cleared'),
+          details: overrideObj
+            ? `tier=${overrideObj.comp_free_tier || 'none'}, discount=${discountPct}%, exp=${overrideObj.lifetime_founding ? 'LIFETIME_FOUNDING' : overrideObj.expires_at}`
+            : 'Cleared override',
+          created_at: stamp,
         });
 
         return json({ ok: true, override: overrideObj, entitlements: updatedEnt, license: freshLicense });
@@ -11286,6 +11774,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           licRes,
           mpesaRes,
           evtRes,
+          pausedStaffRes,
+          failedStkRes,
+          auditRes,
           ads,
           policies,
         ] = await Promise.all([
@@ -11310,6 +11801,15 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           env.DB
             .prepare('SELECT * FROM events ORDER BY created DESC LIMIT 500')
             .all<EventRow>(),
+          env.DB
+            .prepare("SELECT shop_uid, COUNT(*) as cnt FROM shop_staff WHERE active = 0 AND status = 'paused_by_downgrade' GROUP BY shop_uid")
+            .all<{ shop_uid: string; cnt: number }>(),
+          env.DB
+            .prepare('SELECT * FROM failed_stk_logs ORDER BY created_at DESC LIMIT 200')
+            .all<FailedStkLogEntry>(),
+          env.DB
+            .prepare('SELECT * FROM admin_audit_logs ORDER BY created_at DESC LIMIT 250')
+            .all<AdminAuditLogEntry>(),
           listAllAdsEdge(env.DB),
           getPolicies(env.DB),
         ]);
@@ -11329,6 +11829,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const licByUid = new Map<string, { tier_id: string; billing: string; expires_at_ms: number }>();
         for (const r of licRes.results || []) {
           licByUid.set(r.uid, r);
+        }
+        const pausedCountByUid = new Map<string, number>();
+        for (const r of pausedStaffRes.results || []) {
+          pausedCountByUid.set(r.shop_uid, Number(r.cnt || 0));
         }
 
         const missingSnapshotUids = (vendorRowsRes.results || [])
@@ -11381,6 +11885,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             snap?.paid_until ||
             prof?.trial_plan?.subscription_paid_until ||
             null;
+          const pausedFromHydrated = hydrated
+            ? hydrated.staff.filter((s) => s.status === 'paused_by_downgrade' && s.active === false).length
+            : undefined;
           return {
             uid: u.uid,
             username: u.username,
@@ -11391,9 +11898,12 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             storedTier,
             billing,
             paidUntil,
+            growthTrialStartedAt: prof?.growth_trial_started_at || null,
+            growthTrialEndsAt: prof?.growth_trial_ends_at || null,
             skuCount: snap?.sku_count ?? 0,
             staffCount: snap?.staff_count ?? 0,
             managerCount: snap?.manager_count ?? 0,
+            pausedStaffCount: pausedFromHydrated ?? pausedCountByUid.get(u.uid) ?? 0,
             override: ovByUid.get(u.uid) || hydrated?.state.subscription_override || null,
           };
         });
@@ -11405,6 +11915,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           owner_uid: p.owner_uid,
           phone: p.phone,
           amount: Number(p.amount || 0),
+          payment_purpose:
+            (p.payment_purpose as StkPaymentPurpose) ||
+            (p.ad_id?.startsWith('event:') ? 'EVENT_BOOST' : 'AD_PROMOTION'),
           status: p.status === 'completed' || p.status === 'failed' ? p.status : 'pending',
           mpesa_receipt: p.mpesa_receipt || undefined,
           result_code: p.result_code ?? undefined,
@@ -11443,6 +11956,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           subscriptionPayments: (subPayRes.results || []).map(mapSubscriptionPaymentRow),
           overrides: Array.from(ovByUid.values()),
           mpesaPayments,
+          failedStkLogs: failedStkRes.results || [],
+          adminAuditLogs: auditRes.results || [],
           ads,
           events,
           pricing,

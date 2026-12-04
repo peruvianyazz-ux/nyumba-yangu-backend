@@ -357,6 +357,8 @@ export interface VendorProfile {
   erp_connector_type?: ErpConnectorType;
   batch_sync_interval_min?: number;
   trial_plan?: VendorTrialPlan;
+  growth_trial_started_at?: string | null;
+  growth_trial_ends_at?: string | null;
   lat?: number;
   lng?: number;
 }
@@ -402,6 +404,7 @@ export interface VendorStaffMember {
   name: string;
   role: VendorStaffRole;
   active: boolean;
+  status?: 'active' | 'paused_by_downgrade';
   created: string;
 }
 
@@ -770,6 +773,14 @@ export interface EventBusinessSummary {
   event_net_profit: number;
 }
 
+export type StkPaymentPurpose =
+  | 'SUBSCRIPTION'
+  | 'AD_PROMOTION'
+  | 'EVENT_BOOST'
+  | 'SMS_BUNDLE'
+  | 'ONBOARDING_FEE'
+  | 'POS_SALE';
+
 export interface MpesaPaymentRecord {
   checkout_request_id: string;
   merchant_request_id?: string;
@@ -777,6 +788,7 @@ export interface MpesaPaymentRecord {
   owner_uid: string;
   phone: string;
   amount: number;
+  payment_purpose?: StkPaymentPurpose;
   status: 'pending' | 'completed' | 'failed';
   mpesa_receipt?: string;
   result_code?: number;
@@ -1126,6 +1138,7 @@ export interface BusinessSubscriptionPayment {
   tier: SubscriptionTierId;
   billing: 'monthly' | 'annual';
   method: SubscriptionPaymentMethod;
+  payment_purpose?: StkPaymentPurpose;
   amount_kes: number;
   base_amount_kes: number;
   discount_pct: number;
@@ -1151,10 +1164,28 @@ export interface VendorSubscriptionOverride {
   business_type?: string;
   comp_free_tier?: SubscriptionTierId | null;
   expires_at?: string | null;
+  lifetime_founding?: boolean;
   discount_pct?: number;
   reason?: string;
   granted_by?: string;
   granted_at?: string;
+}
+
+export type DowngradeStage = 'none' | 'trial' | 'soft_warning' | 'grace_period' | 'downgraded';
+
+export interface BusinessFeatureGates {
+  whatsapp_receipt_sharing: boolean;
+  low_stock_alerts: boolean;
+  shift_audit_logs: boolean;
+  credit_ledger_mode: 'full' | 'read_only';
+  daraja_stk_push: boolean;
+  batch_expiry_tracking: boolean;
+  profit_analytics: boolean;
+  purchase_orders: boolean;
+  kra_etims: boolean;
+  wholesale_tiered_pricing: boolean;
+  multi_branch_transfers: boolean;
+  erp_connectors: boolean;
 }
 
 export interface BusinessEntitlementSummary {
@@ -1171,6 +1202,13 @@ export interface BusinessEntitlementSummary {
   billing: 'monthly' | 'annual';
   paid_until?: string | null;
   is_paid_active: boolean;
+  on_growth_trial: boolean;
+  trial_started_at?: string | null;
+  trial_ends_at?: string | null;
+  trial_days_remaining: number;
+  downgrade_stage: DowngradeStage;
+  grace_ends_at?: string | null;
+  grace_days_remaining: number;
   max_skus: number | null;
   base_free_sku_limit: number;
   max_tills: number | null;
@@ -1181,8 +1219,10 @@ export interface BusinessEntitlementSummary {
   active_staff_count: number;
   active_cashier_count: number;
   active_manager_count: number;
+  paused_staff_count: number;
   near_sku_cap: boolean;
   at_sku_cap: boolean;
+  feature_gates: BusinessFeatureGates;
 }
 
 export interface Policies {
@@ -1377,6 +1417,40 @@ export interface AdminOverviewResponse {
   recent_events: LocalEvent[];
 }
 
+export interface FailedStkLogEntry {
+  id: string;
+  checkout_request_id?: string;
+  owner_uid: string;
+  username?: string;
+  shop_name?: string;
+  payment_purpose: StkPaymentPurpose;
+  phone: string;
+  amount_kes: number;
+  result_code?: number;
+  error_message: string;
+  created_at: string;
+}
+
+export interface AdminAuditLogEntry {
+  id: string;
+  actor_uid: string;
+  actor_username: string;
+  action:
+    | 'subscription_mark_paid'
+    | 'subscription_record_direct'
+    | 'subscription_override_set'
+    | 'subscription_override_remove'
+    | 'pricing_update'
+    | 'platform_stk_update';
+  target_uid?: string;
+  target_username?: string;
+  reference?: string;
+  reason?: string;
+  amount_kes?: number;
+  details?: string;
+  created_at: string;
+}
+
 export interface AdminVendorDirectoryRow {
   uid: string;
   username: string;
@@ -1391,6 +1465,9 @@ export interface AdminVendorDirectoryRow {
   billing: 'monthly' | 'annual';
   paid_until?: string | null;
   is_paid_active: boolean;
+  on_growth_trial?: boolean;
+  trial_ends_at?: string | null;
+  downgrade_stage?: DowngradeStage;
   comped: boolean;
   discount_pct: number;
   max_skus: number | null;
@@ -1400,6 +1477,7 @@ export interface AdminVendorDirectoryRow {
   sku_count: number;
   staff_count: number;
   manager_count: number;
+  paused_staff_count?: number;
   sku_utilization_pct: number;
   near_sku_cap: boolean;
   override: VendorSubscriptionOverride | null;
@@ -1437,6 +1515,13 @@ export interface AdminDeepSummaryResponse {
       paid_count: number;
       active_businesses: number;
     }>;
+    by_purpose: Array<{
+      purpose: StkPaymentPurpose;
+      label: string;
+      collected_kes: number;
+      paid_count: number;
+      failed_count: number;
+    }>;
     by_month: Array<{
       month: string;
       subscriptions_kes: number;
@@ -1448,6 +1533,9 @@ export interface AdminDeepSummaryResponse {
     total_businesses: number;
     free_businesses: number;
     paid_businesses: number;
+    trial_businesses: number;
+    grace_businesses: number;
+    downgraded_businesses: number;
     comped_businesses: number;
     discounted_businesses: number;
     exempt_accounts: number;
@@ -1465,6 +1553,8 @@ export interface AdminDeepSummaryResponse {
   subscription_payments: BusinessSubscriptionPayment[];
   overrides: VendorSubscriptionOverride[];
   recent_mpesa_payments: MpesaPaymentRecord[];
+  failed_stk_logs: FailedStkLogEntry[];
+  admin_audit_logs: AdminAuditLogEntry[];
   pricing: PlatformPricingConfig;
 }
 

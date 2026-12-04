@@ -177,11 +177,14 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
 
   // Vendors directory & overrides
   const [vendorQuery, setVendorQuery] = useState('');
-  const [vendorCohortFilter, setVendorCohortFilter] = useState<'all' | 'near_cap' | 'paid' | 'comped' | 'exempt' | 'free'>('all');
+  const [vendorCohortFilter, setVendorCohortFilter] = useState<
+    'all' | 'near_cap' | 'trial' | 'grace' | 'downgraded' | 'paid' | 'comped' | 'exempt' | 'free'
+  >('all');
   const [vendorVerticalFilter, setVendorVerticalFilter] = useState('all');
   const [editingOverrideUid, setEditingOverrideUid] = useState<string | null>(null);
   const [overrideTier, setOverrideTier] = useState<SubscriptionTierId | 'none'>('none');
   const [overrideExpires, setOverrideExpires] = useState('');
+  const [overrideLifetimeFounding, setOverrideLifetimeFounding] = useState(false);
   const [overrideDiscount, setOverrideDiscount] = useState('0');
   const [overrideReason, setOverrideReason] = useState('');
   const [overrideBusy, setOverrideBusy] = useState(false);
@@ -334,6 +337,9 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
     const q = vendorQuery.trim().toLowerCase();
     return list.filter((v) => {
       if (vendorCohortFilter === 'near_cap' && !v.near_sku_cap) return false;
+      if (vendorCohortFilter === 'trial' && !v.on_growth_trial) return false;
+      if (vendorCohortFilter === 'grace' && v.downgrade_stage !== 'grace_period') return false;
+      if (vendorCohortFilter === 'downgraded' && v.downgrade_stage !== 'downgraded') return false;
       if (vendorCohortFilter === 'paid' && (!v.is_paid_active || v.exempt)) return false;
       if (vendorCohortFilter === 'comped' && !v.comped) return false;
       if (vendorCohortFilter === 'exempt' && !v.exempt) return false;
@@ -366,13 +372,26 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
     action: 'mark_paid' | 'reject'
   ) => {
     setFeedback(null);
+    const refVal = (resolveRefs[p.id] ?? p.reference ?? '').trim();
+    const noteVal = (resolveNotes[p.id] ?? '').trim();
+    if (action === 'mark_paid') {
+      if (!refVal) {
+        setFeedback({ type: 'err', text: 'Enter a Receipt / Payment Reference before marking as paid.' });
+        return;
+      }
+      if (!noteVal) {
+        setFeedback({ type: 'err', text: 'Enter an Admin Reason / Collector Note before marking as paid.' });
+        return;
+      }
+    }
     setResolveBusyId(p.id);
     try {
       await api.adminResolveSubscriptionPayment(session.token, {
         action,
         payment_id: p.id,
-        reference: resolveRefs[p.id]?.trim() || p.reference || undefined,
-        notes: resolveNotes[p.id]?.trim() || undefined,
+        reference: refVal || undefined,
+        notes: noteVal || undefined,
+        reason: noteVal || undefined,
       });
       await loadAllConsoleData();
       onDataMutated?.();
@@ -399,6 +418,14 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
       setFeedback({ type: 'err', text: 'Select a business account first.' });
       return;
     }
+    if (!directRef.trim()) {
+      setFeedback({ type: 'err', text: 'Enter a Cash receipt #, M-Pesa code, or Bank reference.' });
+      return;
+    }
+    if (!directNotes.trim()) {
+      setFeedback({ type: 'err', text: 'Enter an Admin Reason / Collector Note for the audit log.' });
+      return;
+    }
     setFeedback(null);
     setDirectBusy(true);
     try {
@@ -410,8 +437,9 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
         billing: directBilling,
         method: directMethod,
         amount_kes: Number.isFinite(customAmtNum) && customAmtNum !== undefined && customAmtNum >= 0 ? Math.round(customAmtNum) : undefined,
-        reference: directRef.trim() || undefined,
-        notes: directNotes.trim() || undefined,
+        reference: directRef.trim(),
+        notes: directNotes.trim(),
+        reason: directNotes.trim(),
       });
       setDirectCustomAmount('');
       setDirectRef('');
@@ -566,12 +594,40 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
     setEditingOverrideUid(v.uid);
     setOverrideTier(v.override?.comp_free_tier || 'none');
     setOverrideExpires(v.override?.expires_at ? String(v.override.expires_at).slice(0, 10) : '');
+    setOverrideLifetimeFounding(Boolean(v.override?.lifetime_founding));
     setOverrideDiscount(String(v.override?.discount_pct ?? v.discount_pct ?? 0));
     setOverrideReason(v.override?.reason || '');
   };
 
   const handleSaveVendorOverride = async (uid: string, clear = false) => {
     setFeedback(null);
+    if (!clear) {
+      const hasExpiry = Boolean(overrideExpires.trim());
+      if (!overrideLifetimeFounding && !hasExpiry) {
+        setFeedback({
+          type: 'err',
+          text: 'Overrides require a future Expiry Date or the Lifetime Founding Member checkbox.',
+        });
+        return;
+      }
+      if (!overrideLifetimeFounding && hasExpiry) {
+        const expMs = Date.parse(`${overrideExpires.trim()}T23:59:59.999Z`);
+        if (!Number.isFinite(expMs) || expMs <= Date.now()) {
+          setFeedback({
+            type: 'err',
+            text: 'Comp Expiry Date must be in the future (or mark Lifetime Founding Member).',
+          });
+          return;
+        }
+      }
+      if (!overrideReason.trim()) {
+        setFeedback({
+          type: 'err',
+          text: 'Enter a Reason / Program Note for the override audit log.',
+        });
+        return;
+      }
+    }
     setOverrideBusy(true);
     try {
       const discNum = Math.max(0, Math.min(100, Math.round(Number(overrideDiscount || 0))));
@@ -579,7 +635,13 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
         uid,
         clear,
         comp_free_tier: clear ? 'none' : overrideTier,
-        expires_at: clear ? null : overrideExpires.trim() ? `${overrideExpires.trim()}T23:59:59.999Z` : null,
+        expires_at:
+          clear || overrideLifetimeFounding
+            ? null
+            : overrideExpires.trim()
+              ? `${overrideExpires.trim()}T23:59:59.999Z`
+              : null,
+        lifetime_founding: clear ? false : overrideLifetimeFounding,
         discount_pct: clear ? 0 : Number.isFinite(discNum) ? discNum : 0,
         reason: clear ? '' : overrideReason.trim(),
       });
@@ -622,11 +684,15 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
     lines.push(['Discounts Granted (KES)', deepSummary.revenue.discount_granted_kes].map(escapeCsvCell).join(','));
     lines.push(['Total Businesses', deepSummary.cohorts.total_businesses].map(escapeCsvCell).join(','));
     lines.push(['Paying Businesses', deepSummary.cohorts.paid_businesses].map(escapeCsvCell).join(','));
+    lines.push(['30-Day Growth Trial', deepSummary.cohorts.trial_businesses].map(escapeCsvCell).join(','));
+    lines.push(['Grace Period', deepSummary.cohorts.grace_businesses].map(escapeCsvCell).join(','));
+    lines.push(['Downgraded to Free', deepSummary.cohorts.downgraded_businesses].map(escapeCsvCell).join(','));
     lines.push(['Comped Businesses', deepSummary.cohorts.comped_businesses].map(escapeCsvCell).join(','));
     lines.push(['Near-Cap Businesses', deepSummary.cohorts.near_cap_businesses].map(escapeCsvCell).join(','));
+    lines.push(['Failed STK Attempts', (deepSummary.failed_stk_logs || []).length].map(escapeCsvCell).join(','));
     lines.push('');
     lines.push(
-      ['Payment ID', 'Shop Name', 'Username', 'Tier', 'Billing', 'Method', 'Status', 'Base KES', 'Discount %', 'Final KES', 'Reference', 'M-Pesa Receipt', 'Created', 'Paid At']
+      ['Payment ID', 'Purpose', 'Shop Name', 'Username', 'Tier', 'Billing', 'Method', 'Status', 'Base KES', 'Discount %', 'Final KES', 'Reference', 'M-Pesa Receipt', 'Created', 'Paid At']
         .map(escapeCsvCell)
         .join(',')
     );
@@ -634,6 +700,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
       lines.push(
         [
           p.id,
+          p.payment_purpose || 'SUBSCRIPTION',
           p.shop_name || '',
           p.username || '',
           p.tier,
@@ -1201,6 +1268,9 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                   </p>
                   <p className="mt-1 text-[11px] text-slate-500">
                     {deepSummary?.cohorts.paid_businesses ?? 0} paid ({deepSummary?.cohorts.conversion_rate_pct ?? 0}%) ·{' '}
+                    {deepSummary?.cohorts.trial_businesses ?? 0} trial ·{' '}
+                    {deepSummary?.cohorts.grace_businesses ?? 0} grace ·{' '}
+                    {deepSummary?.cohorts.downgraded_businesses ?? 0} downgraded ·{' '}
                     {deepSummary?.cohorts.exempt_accounts ?? 0} exempt
                   </p>
                 </div>
@@ -1423,6 +1493,135 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                   </table>
                 </div>
               </section>
+
+              {/* Revenue by Payment Purpose + Failed STK Error Logs */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <section className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+                  <div className="px-4 py-3 border-b border-slate-200">
+                    <h3 className="text-sm font-bold text-slate-900">Revenue by Payment Purpose</h3>
+                    <p className="text-[11px] text-slate-500">Platform collections tagged by SUBSCRIPTION, AD_PROMOTION &amp; EVENT_BOOST</p>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs text-left">
+                      <thead className="bg-slate-50 text-[11px] font-semibold text-slate-600 uppercase border-b border-slate-200">
+                        <tr>
+                          <th className="px-4 py-2.5">Purpose</th>
+                          <th className="px-3 py-2.5 text-right">Paid</th>
+                          <th className="px-3 py-2.5 text-right">Failed STK</th>
+                          <th className="px-4 py-2.5 text-right">Collected (KES)</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 tabular-nums font-mono">
+                        {(deepSummary?.revenue.by_purpose || []).map((row) => (
+                          <tr key={row.purpose} className="hover:bg-slate-50/70">
+                            <td className="px-4 py-2.5 font-sans font-semibold text-slate-900">
+                              {row.label}
+                              <span className="ml-1.5 font-mono text-[10px] text-slate-500">{row.purpose}</span>
+                            </td>
+                            <td className="px-3 py-2.5 text-right text-slate-700">{row.paid_count}</td>
+                            <td className="px-3 py-2.5 text-right text-[#D92B2B]">{row.failed_count}</td>
+                            <td className="px-4 py-2.5 text-right font-bold text-emerald-700">
+                              {row.collected_kes.toLocaleString()}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+
+                <section className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+                  <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-900">
+                        Failed M-Pesa STK Logs ({(deepSummary?.failed_stk_logs || []).length})
+                      </h3>
+                      <p className="text-[11px] text-slate-500">Recent declined, timed-out, or errored STK prompts across platform &amp; shop tills</p>
+                    </div>
+                  </div>
+                  {(deepSummary?.failed_stk_logs || []).length === 0 ? (
+                    <p className="px-4 py-6 text-xs text-slate-500 text-center">No failed STK Push attempts logged.</p>
+                  ) : (
+                    <div className="divide-y divide-slate-100 max-h-64 overflow-y-auto">
+                      {(deepSummary?.failed_stk_logs || []).slice(0, 20).map((log) => (
+                        <div key={log.id} className="px-4 py-2.5 text-xs space-y-0.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-slate-900 truncate">
+                              {log.shop_name || (log.username ? `@${log.username}` : log.owner_uid)} ·{' '}
+                              <span className="font-mono text-[10px] text-slate-500">{log.payment_purpose}</span>
+                            </span>
+                            <span className="font-mono font-bold text-[#D92B2B] shrink-0 tabular-nums">
+                              KES {Number(log.amount_kes || 0).toLocaleString()}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-600">
+                            {log.phone} · {log.error_message}
+                          </p>
+                          <p className="text-[10px] text-slate-400 font-mono">
+                            {new Date(log.created_at).toLocaleString()}
+                            {log.result_code !== undefined ? ` · Code ${log.result_code}` : ''}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              </div>
+
+              {/* Immutable Admin Audit Log */}
+              <section className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+                <div className="px-4 py-3 border-b border-slate-200">
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Immutable Admin Audit Log ({(deepSummary?.admin_audit_logs || []).length})
+                  </h3>
+                  <p className="text-[11px] text-slate-500">Recorded cash approvals, direct activations, comp/founding overrides, and pricing updates</p>
+                </div>
+                {(deepSummary?.admin_audit_logs || []).length === 0 ? (
+                  <p className="px-4 py-6 text-xs text-slate-500 text-center">No admin financial actions logged yet.</p>
+                ) : (
+                  <div className="overflow-x-auto max-h-72 overflow-y-auto">
+                    <table className="w-full text-xs text-left">
+                      <thead className="bg-slate-50 text-[11px] font-semibold text-slate-600 uppercase border-b border-slate-200 sticky top-0">
+                        <tr>
+                          <th className="px-4 py-2">When</th>
+                          <th className="px-3 py-2">Admin</th>
+                          <th className="px-3 py-2">Action</th>
+                          <th className="px-3 py-2">Target</th>
+                          <th className="px-3 py-2">Ref &amp; Reason</th>
+                          <th className="px-4 py-2 text-right">Amount</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {(deepSummary?.admin_audit_logs || []).slice(0, 50).map((entry) => (
+                          <tr key={entry.id} className="hover:bg-slate-50/70">
+                            <td className="px-4 py-2 text-[11px] font-mono text-slate-500 whitespace-nowrap">
+                              {new Date(entry.created_at).toLocaleString()}
+                            </td>
+                            <td className="px-3 py-2 font-mono font-semibold text-slate-800">
+                              @{entry.actor_username}
+                            </td>
+                            <td className="px-3 py-2 font-mono text-[11px] text-slate-700">
+                              {entry.action}
+                            </td>
+                            <td className="px-3 py-2 font-mono text-[11px] text-slate-700">
+                              {entry.target_username ? `@${entry.target_username}` : entry.target_uid || 'platform'}
+                            </td>
+                            <td className="px-3 py-2 text-[11px] text-slate-600 max-w-xs truncate">
+                              {entry.reference ? `[${entry.reference}] ` : ''}
+                              {entry.reason || entry.details || '—'}
+                            </td>
+                            <td className="px-4 py-2 text-right font-mono font-bold text-slate-900 tabular-nums">
+                              {typeof entry.amount_kes === 'number'
+                                ? `KES ${entry.amount_kes.toLocaleString()}`
+                                : '—'}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
             </div>
           )}
 
@@ -1530,16 +1729,18 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                 <div className="flex flex-col sm:flex-row gap-2.5">
                   <input
                     type="text"
+                    required
                     value={directRef}
                     onChange={(e) => setDirectRef(e.target.value)}
-                    placeholder="Cash receipt #, M-Pesa code (e.g. SHG7...), or Bank EFT ref"
+                    placeholder="Cash receipt #, M-Pesa code, or Bank EFT ref *"
                     className="sm:w-72 min-h-[38px] rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-mono"
                   />
                   <input
                     type="text"
+                    required
                     value={directNotes}
                     onChange={(e) => setDirectNotes(e.target.value)}
-                    placeholder="Optional admin note (e.g. Received at Westlands desk)"
+                    placeholder="Collector / audit reason * (e.g. Received at Westlands desk)"
                     className="flex-1 min-h-[38px] rounded-xl border border-slate-300 px-3 py-1.5 text-xs"
                   />
                   <button
@@ -1666,24 +1867,24 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
 
                           {isPending && (
                             <div className="flex flex-wrap items-center gap-2 shrink-0">
-                              <input
-                                type="text"
-                                value={resolveRefs[p.id] ?? p.reference ?? ''}
-                                onChange={(e) =>
-                                  setResolveRefs((prev) => ({ ...prev, [p.id]: e.target.value }))
-                                }
-                                placeholder="Receipt / Ref"
-                                className="w-32 rounded-lg border border-slate-300 px-2 py-1 text-xs font-mono"
-                              />
-                              <input
-                                type="text"
-                                value={resolveNotes[p.id] ?? ''}
-                                onChange={(e) =>
-                                  setResolveNotes((prev) => ({ ...prev, [p.id]: e.target.value }))
-                                }
-                                placeholder="Admin note"
-                                className="w-36 rounded-lg border border-slate-300 px-2 py-1 text-xs"
-                              />
+                                <input
+                                  type="text"
+                                  value={resolveRefs[p.id] ?? p.reference ?? ''}
+                                  onChange={(e) =>
+                                    setResolveRefs((prev) => ({ ...prev, [p.id]: e.target.value }))
+                                  }
+                                  placeholder="Receipt / Ref *"
+                                  className="w-32 rounded-lg border border-slate-300 px-2 py-1 text-xs font-mono"
+                                />
+                                <input
+                                  type="text"
+                                  value={resolveNotes[p.id] ?? ''}
+                                  onChange={(e) =>
+                                    setResolveNotes((prev) => ({ ...prev, [p.id]: e.target.value }))
+                                  }
+                                  placeholder="Audit reason *"
+                                  className="w-36 rounded-lg border border-slate-300 px-2 py-1 text-xs"
+                                />
                               <button
                                 type="button"
                                 disabled={rowBusy}
@@ -1888,7 +2089,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                             type="number"
                             min={0}
                             max={90}
-                            value={spec.offline_grace_days ?? 5}
+                            value={spec.offline_grace_days ?? 3}
                             onChange={(e) =>
                               updateSpec({
                                 offline_grace_days: Math.max(0, Math.min(90, Number(e.target.value) || 0)),
@@ -1915,7 +2116,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5">
                   {allVerticalKeys.map((vertical) => {
-                    const val = pricingDraft.free_sku_limits_by_vertical[vertical] ?? 300;
+                    const val = pricingDraft.free_sku_limits_by_vertical[vertical] ?? 120;
                     return (
                       <div
                         key={vertical}
@@ -2418,6 +2619,9 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                     [
                       { id: 'all', label: `All (${deepSummary?.vendors.length ?? 0})` },
                       { id: 'near_cap', label: `Near SKU Cap (${deepSummary?.cohorts.near_cap_businesses ?? 0})` },
+                      { id: 'trial', label: `30d Trial (${deepSummary?.cohorts.trial_businesses ?? 0})` },
+                      { id: 'grace', label: `Grace (${deepSummary?.cohorts.grace_businesses ?? 0})` },
+                      { id: 'downgraded', label: `Downgraded (${deepSummary?.cohorts.downgraded_businesses ?? 0})` },
                       { id: 'paid', label: `Paying (${deepSummary?.cohorts.paid_businesses ?? 0})` },
                       { id: 'comped', label: `Comped (${deepSummary?.cohorts.comped_businesses ?? 0})` },
                       { id: 'free', label: `Free (${deepSummary?.cohorts.free_businesses ?? 0})` },
@@ -2498,6 +2702,21 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                                   {v.discount_pct}% Founding Discount
                                 </span>
                               )}
+                              {!v.exempt && v.on_growth_trial && (
+                                <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold text-[10px] uppercase">
+                                  30d Growth Trial
+                                </span>
+                              )}
+                              {!v.exempt && v.downgrade_stage === 'grace_period' && (
+                                <span className="px-2 py-0.5 rounded-md bg-red-50 text-[#D92B2B] border border-red-200 font-bold text-[10px] uppercase">
+                                  Grace Period
+                                </span>
+                              )}
+                              {!v.exempt && v.downgrade_stage === 'downgraded' && (
+                                <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-300 font-bold text-[10px] uppercase">
+                                  Downgraded
+                                </span>
+                              )}
                             </div>
 
                             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-600 font-mono tabular-nums">
@@ -2507,6 +2726,9 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                               </span>
                               <span>
                                 Staff Users: <strong>{v.staff_count}</strong> / {fmtLimit(v.max_users)}
+                                {(v.paused_staff_count || 0) > 0
+                                  ? ` (${v.paused_staff_count} paused)`
+                                  : ''}
                               </span>
                               <span>
                                 Managers: <strong>{v.manager_count}</strong> / {fmtLimit(v.max_managers)}
@@ -2515,8 +2737,15 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                               {v.paid_until && !v.exempt && (
                                 <span>Paid Until: {new Date(v.paid_until).toLocaleDateString()}</span>
                               )}
-                              {v.override?.expires_at && (
-                                <span>Comp Ends: {new Date(v.override.expires_at).toLocaleDateString()}</span>
+                              {v.trial_ends_at && v.on_growth_trial && !v.exempt && (
+                                <span>Trial Ends: {new Date(v.trial_ends_at).toLocaleDateString()}</span>
+                              )}
+                              {v.override?.lifetime_founding ? (
+                                <span>Comp: Lifetime Founding</span>
+                              ) : (
+                                v.override?.expires_at && (
+                                  <span>Comp Ends: {new Date(v.override.expires_at).toLocaleDateString()}</span>
+                                )
                               )}
                             </div>
 
@@ -2578,14 +2807,24 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                               </div>
                               <div>
                                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                                  Comp Expiry (Blank = Indefinite)
+                                  Comp Expiry * (Unless Lifetime Founding)
                                 </label>
                                 <input
                                   type="date"
-                                  value={overrideExpires}
+                                  disabled={overrideLifetimeFounding}
+                                  value={overrideLifetimeFounding ? '' : overrideExpires}
                                   onChange={(e) => setOverrideExpires(e.target.value)}
-                                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono"
+                                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono disabled:bg-slate-100"
                                 />
+                                <label className="mt-1 inline-flex items-center gap-1.5 text-[11px] font-semibold text-indigo-900 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={overrideLifetimeFounding}
+                                    onChange={(e) => setOverrideLifetimeFounding(e.target.checked)}
+                                    className="rounded border-indigo-300"
+                                  />
+                                  Lifetime Founding Member
+                                </label>
                               </div>
                               <div>
                                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">
@@ -2602,7 +2841,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                               </div>
                               <div>
                                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                                  Reason / Program Note
+                                  Reason / Program Note *
                                 </label>
                                 <input
                                   type="text"

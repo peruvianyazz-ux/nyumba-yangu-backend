@@ -17,7 +17,6 @@ import {
   CreditCard,
   Database,
   Download,
-  ExternalLink,
   FileDown,
   FileText,
   Flame,
@@ -62,10 +61,8 @@ import {
 } from 'lucide-react';
 import {
   ApiHttpError,
-  DEFAULT_CLOUDFLARE_API_URL,
   api,
   clearCatalogCache,
-  getApiBaseUrl,
 } from '../lib/api.ts';
 import { getAppPlatform } from '../lib/appPlatform.ts';
 import { IS_UNIFIED_FLAVOR } from '../lib/appFlavor.ts';
@@ -574,10 +571,6 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   }>({ open: false, target: 'pos' });
   const appPlatform = useMemo(() => getAppPlatform(), []);
   const isStoreApp = appPlatform === 'android_twa' || appPlatform === 'windows';
-  const webDashboardUrl = useMemo(
-    () => `${getApiBaseUrl() || DEFAULT_CLOUDFLARE_API_URL}/business`,
-    []
-  );
   const { items: extraCatalog } = useExtraKenyanCatalog();
   const [salePaymentMethod, setSalePaymentMethod] = useState<SalePaymentMethod>('cash');
   const [salePaymentProvider, setSalePaymentProvider] = useState('');
@@ -1150,6 +1143,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       storedTier: serverEntitlements?.stored_tier ?? subscriptionTier,
       billing: serverEntitlements?.billing ?? subscriptionBilling,
       paidUntil: subscriptionPaidUntil ?? serverEntitlements?.paid_until ?? null,
+      growthTrialStartedAt:
+        profile.growth_trial_started_at ?? serverEntitlements?.trial_started_at ?? null,
+      growthTrialEndsAt:
+        profile.growth_trial_ends_at ?? serverEntitlements?.trial_ends_at ?? null,
       pricing: platformPricing,
       override: subscriptionOverride,
       skuCount: skus.length,
@@ -1158,6 +1155,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   }, [
     activeVerticalId,
     platformPricing,
+    profile.growth_trial_ends_at,
+    profile.growth_trial_started_at,
     serverEntitlements,
     session.admin,
     session.uid,
@@ -1775,6 +1774,16 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       });
     if (cleaned.length === 0) {
       onNotify('Enter at least one purchase / expense item with quantity > 0.', 'err');
+      return;
+    }
+    if (
+      effectiveEntitlements.feature_gates?.credit_ledger_mode === 'read_only' &&
+      cleaned.some((c) => c.payment_status === 'credit' && !c.paid)
+    ) {
+      onNotify(
+        'Supplier credit creation is paused on the Free tier. Mark new purchases Paid or upgrade on Maze Web.',
+        'err'
+      );
       return;
     }
     setSaving(true);
@@ -3919,6 +3928,16 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       return;
     }
     if (salePaymentMethod === 'credit') {
+      if (
+        !creditPaid &&
+        effectiveEntitlements.feature_gates?.credit_ledger_mode === 'read_only'
+      ) {
+        onNotify(
+          'Credit ledger is read-only on the Free tier. Existing customer repayments remain open, or collect payment now.',
+          'err'
+        );
+        return;
+      }
       if (!creditCustomer.trim()) {
         onNotify('Enter or select a Customer Name for Credit sales.', 'err');
         return;
@@ -6047,6 +6066,89 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
               />
             )}
 
+            {/* Owner-Only 3-Stage Subscription / Trial Lifecycle Banner (never shown to Cashier Lock Mode) */}
+            {!isCashierLocked &&
+              !effectiveEntitlements.exempt &&
+              (effectiveEntitlements.downgrade_stage === 'soft_warning' ||
+                effectiveEntitlements.downgrade_stage === 'grace_period' ||
+                effectiveEntitlements.downgrade_stage === 'downgraded') && (
+                <div
+                  role="status"
+                  className={`rounded-2xl border px-4 py-3 text-xs flex flex-wrap items-center justify-between gap-3 shadow-xs ${
+                    effectiveEntitlements.downgrade_stage === 'grace_period'
+                      ? 'border-red-300 bg-red-50 text-red-950'
+                      : effectiveEntitlements.downgrade_stage === 'soft_warning'
+                        ? 'border-amber-300 bg-amber-50 text-amber-950'
+                        : 'border-slate-300 bg-slate-50 text-slate-900'
+                  }`}
+                >
+                  <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                    <AlertTriangle
+                      className={`w-4 h-4 shrink-0 mt-0.5 ${
+                        effectiveEntitlements.downgrade_stage === 'grace_period'
+                          ? 'text-[#D92B2B]'
+                          : effectiveEntitlements.downgrade_stage === 'soft_warning'
+                            ? 'text-amber-600'
+                            : 'text-slate-600'
+                      }`}
+                    />
+                    <div className="space-y-0.5">
+                      <p className="font-bold">
+                        {effectiveEntitlements.downgrade_stage === 'soft_warning'
+                          ? effectiveEntitlements.on_growth_trial
+                            ? `Growth Trial Ending Soon (${effectiveEntitlements.trial_days_remaining}d remaining)`
+                            : `Subscription Expiring Soon (${
+                                effectiveEntitlements.paid_until
+                                  ? Math.max(
+                                      0,
+                                      Math.ceil(
+                                        (Date.parse(effectiveEntitlements.paid_until) - Date.now()) /
+                                          86_400_000
+                                      )
+                                    )
+                                  : 0
+                              }d remaining)`
+                          : effectiveEntitlements.downgrade_stage === 'grace_period'
+                            ? `Grace Period Active (${effectiveEntitlements.grace_days_remaining}d left before Free downgrade)`
+                            : 'Account Downgraded to Free Plan (Non-Destructive)'}
+                      </p>
+                      <p className="text-[11px] opacity-90">
+                        {effectiveEntitlements.downgrade_stage === 'downgraded'
+                          ? `Existing SKUs remain sellable & editable and customer Deni repayments remain open. Adding new SKUs past ${effectiveEntitlements.max_skus ?? 120}, extra staff tills, new credit, KRA eTIMS, and Shop Daraja STK Push are paused.${
+                              isStoreApp
+                                ? ' Manage your subscription in your Maze® Web account.'
+                                : ''
+                            }`
+                          : effectiveEntitlements.downgrade_stage === 'grace_period'
+                            ? `All paid features stay online during your ${effectiveEntitlements.grace_days_remaining}-day grace window. Excess staff and gated tools will pause automatically when grace ends.${
+                                isStoreApp
+                                  ? ' Manage your subscription in your Maze® Web account.'
+                                  : ''
+                              }`
+                            : `Renew or choose a paid plan to keep unlimited tills, credit sales, eTIMS, and Shop Daraja STK uninterrupted.${
+                                isStoreApp
+                                  ? ' Manage your subscription in your Maze® Web account.'
+                                  : ''
+                              }`}
+                      </p>
+                    </div>
+                  </div>
+                  {!isStoreApp && (
+                    <button
+                      type="button"
+                      onClick={() => setTab('more')}
+                      className={`px-3 py-1.5 rounded-xl text-[11px] font-bold shrink-0 ${
+                        effectiveEntitlements.downgrade_stage === 'grace_period'
+                          ? 'bg-[#D92B2B] text-white hover:opacity-90'
+                          : 'bg-slate-900 text-white hover:bg-slate-800'
+                      }`}
+                    >
+                      Manage Plan
+                    </button>
+                  )}
+                </div>
+              )}
+
             {/* Storefront & Category Showcase Hero (hidden in Cashier Lock Mode for fast till focus) */}
             {!isCashierLocked && (tab === 'inventory' || tab === 'purchases' || tab === 'sales') && (
               <div
@@ -6887,7 +6989,18 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   className="w-full rounded-lg border border-slate-300 bg-white px-1.5 py-2 text-xs min-h-[38px]"
                                 >
                                   <option value="paid">Paid</option>
-                                  <option value="credit">Credit</option>
+                                  <option
+                                    value="credit"
+                                    disabled={
+                                      effectiveEntitlements.feature_gates?.credit_ledger_mode ===
+                                      'read_only'
+                                    }
+                                  >
+                                    {effectiveEntitlements.feature_gates?.credit_ledger_mode ===
+                                    'read_only'
+                                      ? 'Credit (Starter+)'
+                                      : 'Credit'}
+                                  </option>
                                 </select>
                               </div>
                             </div>
@@ -9543,11 +9656,13 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                               <div className="rounded-xl border border-[#BCE6C6] bg-[#ECF9F0]/75 p-2.5 space-y-2">
                                 <div className="flex flex-wrap items-center justify-between gap-2">
                                   <span className="font-semibold text-[#248F3B]">
-                                    {darajaConfig.enabled && darajaConfig.configured
-                                      ? `Shop STK Ready · ${darajaConfig.shortcode_type.toUpperCase()} ${darajaConfig.shortcode}`
-                                      : darajaConfig.shortcode
-                                        ? `Shop ${darajaConfig.shortcode_type.toUpperCase()}: ${darajaConfig.shortcode} (Add Daraja API keys for 1-tap STK Push)`
-                                        : 'Connect your shop M-Pesa Till / Paybill or Daraja STK'}
+                                    {!effectiveEntitlements.feature_gates?.daraja_stk_push
+                                      ? 'Shop Daraja STK Push requires Growth Plan+ (manual M-Pesa ref & QR stay free)'
+                                      : darajaConfig.enabled && darajaConfig.configured
+                                        ? `Shop STK Ready · ${darajaConfig.shortcode_type.toUpperCase()} ${darajaConfig.shortcode}`
+                                        : darajaConfig.shortcode
+                                          ? `Shop ${darajaConfig.shortcode_type.toUpperCase()}: ${darajaConfig.shortcode} (Add Daraja API keys for 1-tap STK Push)`
+                                          : 'Connect your shop M-Pesa Till / Paybill or Daraja STK'}
                                   </span>
                                   <button
                                     type="button"
@@ -9558,7 +9673,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   </button>
                                 </div>
 
-                                {darajaConfig.enabled && darajaConfig.configured && (
+                                {effectiveEntitlements.feature_gates?.daraja_stk_push &&
+                                  darajaConfig.enabled &&
+                                  darajaConfig.configured && (
                                   <div className="flex flex-wrap items-center gap-2">
                                     <input
                                       type="tel"
@@ -10531,6 +10648,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
                           {salePaymentMethod === 'credit' && (
                             <div className="space-y-2.5 text-xs">
+                              {effectiveEntitlements.feature_gates?.credit_ledger_mode === 'read_only' && (
+                                <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] font-medium text-amber-950">
+                                  Credit / Deni ledger is in read-only mode on the Free tier. You can still collect repayments on existing debts under Credit Accounts; new unpaid credit sales require Starter plan or higher{isStoreApp ? ' (managed via your Maze® Web account)' : ''}.
+                                </div>
+                              )}
                               {savedCreditCustomers.length > 0 && (
                                 <div className="flex flex-wrap items-center gap-2">
                                   <span className="text-[11px] font-semibold text-slate-600">
@@ -11462,38 +11584,21 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       >
                         <p>{adStatusNotice.text}</p>
                         {isStoreApp && adStatusNotice.tone === 'ok' && (
-                          <a
-                            href={webDashboardUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#2EAB48] hover:bg-[#248F3B] text-white text-[11px] font-bold"
-                          >
-                            <ExternalLink className="w-3.5 h-3.5" />
-                            Open Web Dashboard to Publish
-                          </a>
+                          <p className="mt-1.5 text-[11px] font-semibold">
+                            Your draft is saved. Sign in to your Maze® Web account to review and publish promotions.
+                          </p>
                         )}
                       </div>
                     )}
 
                     {isStoreApp && !editingAdId && (
-                      <div className="rounded-xl border border-slate-200 bg-slate-50/90 px-3.5 py-3 text-xs text-slate-700 flex flex-wrap items-center justify-between gap-2">
-                        <div className="min-w-0 flex-1 space-y-0.5">
-                          <p className="font-bold text-slate-900">
-                            Draft here, pay &amp; publish on the Web App
-                          </p>
-                          <p className="text-[11px] text-slate-600">
-                            To avoid Play Store and Microsoft Store billing fees, ad billing is completed on your Maze® Web Dashboard.
-                          </p>
-                        </div>
-                        <a
-                          href={webDashboardUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#BCE6C6] bg-[#ECF9F0] text-[#248F3B] text-[11px] font-bold hover:bg-[#DDF5E4] shrink-0"
-                        >
-                          <ExternalLink className="w-3 h-3" />
-                          Web Dashboard
-                        </a>
+                      <div className="rounded-xl border border-slate-200 bg-slate-50/90 px-3.5 py-3 text-xs text-slate-700 space-y-0.5">
+                        <p className="font-bold text-slate-900">
+                          Draft Promotions in App
+                        </p>
+                        <p className="text-[11px] text-slate-600">
+                          Save promotion drafts here and manage promotion publishing and account billing from your Maze® Web account.
+                        </p>
                       </div>
                     )}
 
@@ -11711,15 +11816,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                 </button>
                               )}
                               {ad.status === 'unpaid' && isStoreApp && (
-                                <a
-                                  href={webDashboardUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#2EAB48] hover:bg-[#248F3B] text-white text-[11px] font-semibold"
-                                >
-                                  <ExternalLink className="w-3 h-3" />
-                                  Pay &amp; Publish on Web
-                                </a>
+                                <span className="px-2.5 py-1 rounded-lg border border-amber-200 bg-amber-50 text-amber-900 text-[11px] font-semibold">
+                                  Draft saved — finish on Maze® Web
+                                </span>
                               )}
                               <button
                                 type="button"
@@ -13240,6 +13339,14 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                       : licState.status.replace('_', ' ')
                                   }`}
                             </span>
+                            {effectiveEntitlements.on_growth_trial && !effectiveEntitlements.exempt && (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-emerald-100 text-emerald-800">
+                                30-Day Growth Trial
+                                {effectiveEntitlements.trial_days_remaining > 0
+                                  ? ` · ${effectiveEntitlements.trial_days_remaining}d left`
+                                  : ''}
+                              </span>
+                            )}
                             {effectiveEntitlements.comped && !effectiveEntitlements.exempt && (
                               <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-indigo-100 text-indigo-800">
                                 Promo Comp Active
@@ -13305,24 +13412,13 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       </div>
 
                       {isStoreApp && !effectiveEntitlements.exempt && (
-                        <div className="rounded-xl border border-amber-200 bg-amber-50/90 px-3.5 py-3 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-2">
-                          <div className="min-w-0 flex-1 space-y-0.5">
-                            <p className="font-bold">
-                              Subscriptions &amp; Plan Upgrades are Completed on Maze® Web
-                            </p>
-                            <p className="text-[11px] text-amber-900">
-                              Per Google Play &amp; Microsoft Store policy, subscription payments happen on the Maze® Web Dashboard. Pay on the Web, then tap &ldquo;Refresh License&rdquo; here to sync immediately.
-                            </p>
-                          </div>
-                          <a
-                            href={webDashboardUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#2EAB48] hover:bg-[#248F3B] text-white text-[11px] font-bold shrink-0"
-                          >
-                            <ExternalLink className="w-3.5 h-3.5" />
-                            Open Web Dashboard
-                          </a>
+                        <div className="rounded-xl border border-amber-200 bg-amber-50/90 px-3.5 py-3 text-xs text-amber-950 space-y-0.5">
+                          <p className="font-bold">
+                            Account Plan &amp; Billing Status
+                          </p>
+                          <p className="text-[11px] text-amber-900">
+                            Manage your Maze® subscription and account billing in your Maze® Web account, then tap &ldquo;Refresh License&rdquo; here to update this device.
+                          </p>
                         </div>
                       )}
 
@@ -13410,15 +13506,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     {isCurrent ? 'Current Active Plan' : 'Baseline Free Plan'}
                                   </div>
                                 ) : isStoreApp ? (
-                                  <a
-                                    href={webDashboardUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#BCE6C6] bg-[#ECF9F0] text-[#248F3B] font-semibold hover:bg-[#DDF5E4]"
-                                  >
-                                    <ExternalLink className="w-3 h-3" />
-                                    Pay on Web
-                                  </a>
+                                  <div className="pt-1 text-[10px] font-semibold text-slate-500">
+                                    {isCurrent ? 'Current Active Plan' : 'Managed in Maze® Web account'}
+                                  </div>
                                 ) : (
                                   <div className="flex items-center gap-1.5 pt-0.5">
                                     <button
@@ -13877,6 +13967,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       <span className="text-xs font-bold text-slate-900">
                         KRA eTIMS (OSCU / VSCU)
                       </span>
+                      {!effectiveEntitlements.feature_gates?.kra_etims && (
+                        <span className="text-[10px] font-bold uppercase text-amber-700">
+                          Business Plan+
+                        </span>
+                      )}
                     </button>
 
                     <button
@@ -13896,6 +13991,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       <span className="text-xs font-bold text-slate-900">
                         M-Pesa Daraja &amp; QR Setup
                       </span>
+                      {!effectiveEntitlements.feature_gates?.daraja_stk_push && (
+                        <span className="text-[10px] font-bold uppercase text-amber-700">
+                          STK Push: Growth+
+                        </span>
+                      )}
                     </button>
 
                     <button

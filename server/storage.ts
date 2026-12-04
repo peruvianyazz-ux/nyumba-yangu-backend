@@ -64,9 +64,12 @@ import {
   applySubscriptionDiscount,
   assertWithinSkuQuota,
   assertWithinStaffQuota,
+  computeDowngradeStaffTransition,
+  DEFAULT_OFFLINE_GRACE_DAYS,
   QuotaExceededError,
   resolveEffectiveBusinessEntitlements,
   tierRank,
+  TRIAL_DURATION_DAYS,
 } from '../src/shared/subscriptionEntitlements.ts';
 import {
   listPublicPlatformStkProfiles,
@@ -144,6 +147,7 @@ import {
   ANNOUNCEMENTS_THREAD_ID,
   type ActiveSessionInfo,
   type AdminAccountSummary,
+  type AdminAuditLogEntry,
   type AdminDeepSummaryResponse,
   type AdminOverviewResponse,
   type BasketTripDemandItem,
@@ -163,6 +167,7 @@ import {
   type EtimsReceiptMetadata,
   type EtimsVendorConfig,
   type ExtraCatalogItem,
+  type FailedStkLogEntry,
   type HouseholdData,
   type KraTaxTypeCode,
   type LocalEvent,
@@ -182,6 +187,7 @@ import {
   type ShiftCashMovement,
   type ShiftCashMovementType,
   type SignedOfflineLicense,
+  type StkPaymentPurpose,
   type SubscriptionPaymentMethod,
   type SubscriptionTierId,
   type UnifiedCardPaymentResult,
@@ -260,6 +266,8 @@ export const POLICIES_KEY = `${KEY_PREFIX}app:policies`;
 export const SUBSCRIPTION_PAYMENTS_KEY = `${KEY_PREFIX}sys:sub_payments`;
 export const VENDOR_OVERRIDES_KEY = `${KEY_PREFIX}sys:vendor_overrides`;
 export const PLATFORM_STK_PROFILES_KEY = `${KEY_PREFIX}sys:platform_stk_profiles`;
+export const ADMIN_AUDIT_LOGS_KEY = `${KEY_PREFIX}sys:admin_audit_logs`;
+export const FAILED_STK_LOGS_KEY = `${KEY_PREFIX}sys:failed_stk_logs`;
 export const LEGACY_PITCH_PURGE_KEY = `${KEY_PREFIX}migration:purge_legacy_pitch_v1`;
 export const MAX_ENCRYPTED_BLOB_WIRE_BYTES = 2 * 1024 * 1024 + 4096;
 const FILE_ID_RE = /^[A-Za-z0-9_-]{12,64}$/;
@@ -981,6 +989,15 @@ function normalizeVendorProfile(raw: unknown, requireFields = false): VendorProf
     };
   }
 
+  const growth_trial_started_at =
+    typeof rec.growth_trial_started_at === 'string' && rec.growth_trial_started_at.trim()
+      ? rec.growth_trial_started_at.trim().slice(0, 40)
+      : undefined;
+  const growth_trial_ends_at =
+    typeof rec.growth_trial_ends_at === 'string' && rec.growth_trial_ends_at.trim()
+      ? rec.growth_trial_ends_at.trim().slice(0, 40)
+      : undefined;
+
   if (requireFields) {
     if (!county || !isValidKenyanCounty(county)) {
       throw new ApiError(400, 'Select a valid Kenyan county (1-47)');
@@ -1030,7 +1047,30 @@ function normalizeVendorProfile(raw: unknown, requireFields = false): VendorProf
     ...(erp_connector_type ? { erp_connector_type } : {}),
     ...(batch_sync_interval_min !== undefined ? { batch_sync_interval_min } : {}),
     ...(trial_plan ? { trial_plan } : {}),
+    ...(growth_trial_started_at ? { growth_trial_started_at } : {}),
+    ...(growth_trial_ends_at ? { growth_trial_ends_at } : {}),
     ...(resolvedGeo ? { lat: resolvedGeo.lat, lng: resolvedGeo.lng } : {}),
+  };
+}
+
+function attachGrowthTrialDates(
+  profile: VendorProfile | null,
+  existingProfile?: VendorProfile | null,
+  nowMs = Date.now()
+): VendorProfile | null {
+  if (!profile) return null;
+  const started =
+    existingProfile?.growth_trial_started_at ||
+    profile.growth_trial_started_at ||
+    new Date(nowMs).toISOString();
+  const ends =
+    existingProfile?.growth_trial_ends_at ||
+    profile.growth_trial_ends_at ||
+    new Date(nowMs + TRIAL_DURATION_DAYS * 86_400_000).toISOString();
+  return {
+    ...profile,
+    growth_trial_started_at: started,
+    growth_trial_ends_at: ends,
   };
 }
 
@@ -2277,9 +2317,13 @@ export class HouseholdStore {
         'vendor_profile_required'
       );
     }
-    const vendorProfile = payload.vendor_profile
+    const rawVendorProfile = payload.vendor_profile
       ? normalizeVendorProfile(payload.vendor_profile, requestedRole === 'vendor')
       : null;
+    const vendorProfile =
+      requestedRole === 'vendor'
+        ? attachGrowthTrialDates(rawVendorProfile)
+        : rawVendorProfile;
     if (requestedRole === 'vendor' && !vendorProfile) {
       throw new ApiError(
         400,
@@ -2487,9 +2531,13 @@ export class HouseholdStore {
     const vaultInit = vaultEnvelopeRaw ? this.sanitizeVaultInit(vaultEnvelopeRaw) : null;
     const email = normalizeEmail(emailRaw);
     const chosenRole = role === 'vendor' ? 'vendor' : 'consumer';
-    const vendorProfile = vendorProfileRaw
+    const rawVendorProfile = vendorProfileRaw
       ? normalizeVendorProfile(vendorProfileRaw, chosenRole === 'vendor')
       : null;
+    const vendorProfile =
+      chosenRole === 'vendor'
+        ? attachGrowthTrialDates(rawVendorProfile)
+        : rawVendorProfile;
     const nowSec = Math.floor(Date.now() / 1000);
 
     await this.pruneExpiredPendingUsers(nowSec);
@@ -2801,10 +2849,16 @@ export class HouseholdStore {
         changed = true;
       }
       if (nextProfile !== undefined) {
-        target.vendor_profile = nextProfile;
+        target.vendor_profile =
+          target.role === 'vendor' || payload.enable_vendor
+            ? attachGrowthTrialDates(nextProfile, target.vendor_profile)
+            : nextProfile;
         if (payload.msg_visible === undefined && target.msg_visible !== false) {
           target.msg_visible = true;
         }
+        changed = true;
+      } else if (payload.enable_vendor && target.vendor_profile) {
+        target.vendor_profile = attachGrowthTrialDates(target.vendor_profile, target.vendor_profile);
         changed = true;
       }
       return { changed, result: { ...target } };
@@ -3649,7 +3703,19 @@ export class HouseholdStore {
           'mpesa_not_configured'
         );
       }
-      throw new ApiError(502, err instanceof Error ? err.message : 'Safaricom M-Pesa Express STK push failed');
+      const errMsg = err instanceof Error ? err.message : 'Safaricom M-Pesa Express STK push failed';
+      await this.appendFailedStkLog({
+        id: `stkfail_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
+        owner_uid: user.uid,
+        username: user.username,
+        shop_name: user.vendor_profile?.shop_name || user.username,
+        payment_purpose: 'AD_PROMOTION',
+        phone,
+        amount_kes: feeKes,
+        error_message: errMsg,
+        created_at: nowUtcIso(),
+      }).catch(() => undefined);
+      throw new ApiError(502, errMsg);
     }
 
     const stamp = nowUtcIso();
@@ -3660,6 +3726,7 @@ export class HouseholdStore {
       owner_uid: user.uid,
       phone,
       amount: feeKes,
+      payment_purpose: 'AD_PROMOTION',
       status: 'pending',
       created: stamp,
       updated: stamp,
@@ -3708,6 +3775,7 @@ export class HouseholdStore {
     const stamp = nowUtcIso();
 
     let matchedAdId = '';
+    let failedMpesaRec: MpesaPaymentRecord | null = null;
     for (let attempt = 0; attempt < 4; attempt += 1) {
       const raw = await this.kv.get(MPESA_PAYMENTS_KEY);
       const list = decodePayload<MpesaPaymentRecord[]>(raw) || [];
@@ -3719,6 +3787,7 @@ export class HouseholdStore {
       rec.result_desc = resultDesc;
       if (mpesaReceipt) rec.mpesa_receipt = mpesaReceipt;
       rec.updated = stamp;
+      failedMpesaRec = resultCode !== 0 ? { ...rec } : null;
       try {
         await this.kv.saveIfUnchanged(MPESA_PAYMENTS_KEY, fingerprint(raw), encodePayload(list, true));
         break;
@@ -3726,6 +3795,27 @@ export class HouseholdStore {
         if (err instanceof ConflictError && attempt < 3) continue;
         throw err;
       }
+    }
+    if (failedMpesaRec) {
+      const ownerUser = await this.userByUid(failedMpesaRec.owner_uid).catch(() => null);
+      const inferredPurpose: StkPaymentPurpose =
+        failedMpesaRec.payment_purpose ||
+        (String(failedMpesaRec.ad_id || '').startsWith('event:')
+          ? 'EVENT_BOOST'
+          : 'AD_PROMOTION');
+      await this.appendFailedStkLog({
+        id: `stkfail_${checkoutId}`,
+        checkout_request_id: checkoutId,
+        owner_uid: failedMpesaRec.owner_uid,
+        username: ownerUser?.username,
+        shop_name: ownerUser?.vendor_profile?.shop_name || ownerUser?.username,
+        payment_purpose: inferredPurpose,
+        phone: failedMpesaRec.phone,
+        amount_kes: Math.max(0, Math.round(Number(failedMpesaRec.amount || 0))),
+        result_code: resultCode,
+        error_message: resultDesc || 'M-Pesa STK payment failed or cancelled',
+        created_at: stamp,
+      }).catch(() => undefined);
     }
 
     // Check if checkout matches a pending Business Subscription STK invoice
@@ -3761,6 +3851,20 @@ export class HouseholdStore {
         matchedSubPayment.tier,
         matchedSubPayment.billing
       ).catch(() => undefined);
+    } else if (matchedSubPayment && matchedSubPayment.status === 'failed') {
+      await this.appendFailedStkLog({
+        id: `stkfail_${checkoutId}`,
+        checkout_request_id: checkoutId,
+        owner_uid: matchedSubPayment.uid,
+        username: matchedSubPayment.username,
+        shop_name: matchedSubPayment.shop_name,
+        payment_purpose: matchedSubPayment.payment_purpose || 'SUBSCRIPTION',
+        phone: matchedSubPayment.phone || '',
+        amount_kes: matchedSubPayment.amount_kes,
+        result_code: resultCode,
+        error_message: resultDesc || 'Subscription STK Push failed or cancelled',
+        created_at: stamp,
+      }).catch(() => undefined);
     }
 
     if (resultCode === 0 && matchedAdId) {
@@ -4055,7 +4159,19 @@ export class HouseholdStore {
           'mpesa_not_configured'
         );
       }
-      throw new ApiError(502, err instanceof Error ? err.message : 'Safaricom M-Pesa Express STK push failed');
+      const errMsg = err instanceof Error ? err.message : 'Safaricom M-Pesa Express STK push failed';
+      await this.appendFailedStkLog({
+        id: `stkfail_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
+        owner_uid: user.uid,
+        username: user.username,
+        shop_name: user.vendor_profile?.shop_name || user.username,
+        payment_purpose: 'EVENT_BOOST',
+        phone,
+        amount_kes: feeKes,
+        error_message: errMsg,
+        created_at: nowUtcIso(),
+      }).catch(() => undefined);
+      throw new ApiError(502, errMsg);
     }
 
     const stamp = nowUtcIso();
@@ -4066,6 +4182,7 @@ export class HouseholdStore {
       owner_uid: user.uid,
       phone,
       amount: feeKes,
+      payment_purpose: 'EVENT_BOOST',
       status: 'pending',
       created: stamp,
       updated: stamp,
@@ -5007,10 +5124,35 @@ export class HouseholdStore {
         JSON.stringify({ p: user.vendor_profile || null, m: Boolean(user.msg_visible) })
       )}`;
     }
-    const entitlements = await this.computeUserEntitlements(user, state);
-    let offlineLicense = state.license || null;
+    let currentState = state;
+    let entitlements = await this.computeUserEntitlements(user, currentState);
+    if (!entitlements.exempt && currentState.staff && currentState.staff.length > 0) {
+      const transition = computeDowngradeStaffTransition({
+        staff: currentState.staff,
+        entitlements,
+      });
+      if (transition.pausedIds.length > 0 || transition.restoredIds.length > 0) {
+        const pausedSet = new Set(transition.pausedIds);
+        const restoredSet = new Set(transition.restoredIds);
+        const updatedStaff = await this.mutateVendorState(user.uid, (doc) => {
+          doc.staff = (doc.staff || []).map((member) => {
+            if (pausedSet.has(member.id)) {
+              return { ...member, active: false, status: 'paused_by_downgrade' as const };
+            }
+            if (restoredSet.has(member.id)) {
+              return { ...member, active: true, status: 'active' as const };
+            }
+            return member;
+          });
+          return { changed: true, result: doc.staff };
+        });
+        currentState = { ...currentState, staff: updatedStaff };
+        entitlements = await this.computeUserEntitlements(user, currentState);
+      }
+    }
+    let offlineLicense = currentState.license || null;
     const subTier: SubscriptionTierId = entitlements.effective_tier;
-    const subBilling: 'monthly' | 'annual' = state.subscription_billing || 'monthly';
+    const subBilling: 'monthly' | 'annual' = currentState.subscription_billing || 'monthly';
     if (!offlineLicense || offlineLicense.payload.tier !== subTier) {
       try {
         offlineLicense = await this.issueSignedLicense(user.uid, subTier, subBilling);
@@ -5030,11 +5172,11 @@ export class HouseholdStore {
       state_version,
       profile,
       msg_visible: Boolean(user.msg_visible),
-      skus: state.skus,
-      restocks: state.restocks,
-      sales: state.sales,
-      dispatches: state.dispatches || [],
-      staff: (state.staff || []).map(({ pin_salt: _s, pin_hash: _h, ...pub }) => pub),
+      skus: currentState.skus,
+      restocks: currentState.restocks,
+      sales: currentState.sales,
+      dispatches: currentState.dispatches || [],
+      staff: (currentState.staff || []).map(({ pin_salt: _s, pin_hash: _h, ...pub }) => pub),
       ads,
       pos,
       etims_config,
@@ -5110,6 +5252,8 @@ export class HouseholdStore {
         storedTier: doc.subscription_tier,
         billing: doc.subscription_billing,
         paidUntil: this.resolveVendorPaidUntil(user, doc),
+        growthTrialStartedAt: user.vendor_profile?.growth_trial_started_at || null,
+        growthTrialEndsAt: user.vendor_profile?.growth_trial_ends_at || null,
         pricing: policies.pricing,
         override: overridesMap[user.uid] || doc.subscription_override || null,
         skuCount: doc.skus.length,
@@ -5297,7 +5441,24 @@ export class HouseholdStore {
       'event_expense',
     ]);
 
+    const policies = await this.getPolicies();
+    const overridesMap = await this.loadVendorOverridesMap();
     const result = await this.mutateVendorState(user.uid, (doc) => {
+      const entitlements = resolveEffectiveBusinessEntitlements({
+        uid: user.uid,
+        username: user.username,
+        admin: user.admin,
+        businessType: user.vendor_profile?.business_type,
+        storedTier: doc.subscription_tier,
+        billing: doc.subscription_billing,
+        paidUntil: this.resolveVendorPaidUntil(user, doc),
+        growthTrialStartedAt: user.vendor_profile?.growth_trial_started_at || null,
+        growthTrialEndsAt: user.vendor_profile?.growth_trial_ends_at || null,
+        pricing: policies.pricing,
+        override: overridesMap[user.uid] || doc.subscription_override || null,
+        skuCount: doc.skus.length,
+        staff: (doc.staff || []).map(({ pin_salt: _s, pin_hash: _h, ...pub }) => pub),
+      });
       const added: VendorRestockPurchase[] = [];
       for (const raw of itemsRaw) {
         if (!raw || typeof raw !== 'object') continue;
@@ -5320,6 +5481,13 @@ export class HouseholdStore {
             ? 'resale_stock'
             : 'ingredient_supply';
         const customFields = sanitizeCustomFields(r.custom_fields);
+        if (r.payment_status === 'credit' && entitlements.feature_gates.credit_ledger_mode === 'read_only') {
+          throw new ApiError(
+            402,
+            'Supplier credit purchases are locked in Read-Only mode on the Free plan. Pay directly or manage your plan on Maze Web.',
+            'quota_exceeded'
+          );
+        }
 
         let sku: VendorSku | undefined;
         if (addToSkus) {
@@ -5338,10 +5506,23 @@ export class HouseholdStore {
             }
             sku.updated = stamp;
           } else {
+            const newId = crypto.randomBytes(5).toString('hex');
+            try {
+              assertWithinSkuQuota({
+                entitlements,
+                existingSkuIdsAfterDelete: new Set(doc.skus.map((s) => s.id)),
+                incomingUpsertIds: [newId],
+              });
+            } catch (err) {
+              if (err instanceof QuotaExceededError) {
+                throw new ApiError(402, err.message, 'quota_exceeded');
+              }
+              throw err;
+            }
             const cleanBrand = String(r.brand || '').trim().slice(0, 60) || undefined;
             const cleanUnit = String(r.unit || 'unit(s)').trim().slice(0, 20);
             const newSku: VendorSku = {
-              id: crypto.randomBytes(5).toString('hex'),
+              id: newId,
               sku_code: itemName.replace(/[^A-Za-z0-9]+/g, '-').toUpperCase().slice(0, 16),
               canonical_key: buildCanonicalProductKey(itemName, cleanBrand, cleanUnit) || undefined,
               specs: String(r.specs || '').trim().slice(0, 240) || undefined,
@@ -5515,6 +5696,10 @@ export class HouseholdStore {
     const stamp = nowUtcIso();
     const fallbackBatchReceiptId = `rcpt_${crypto.randomBytes(5).toString('hex')}`;
     const fallbackReceiptNo = `MZ-${cleanDate.replace(/-/g, '')}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+    const [salesPolicies, salesOverridesMap] = await Promise.all([
+      this.getPolicies().catch(() => null),
+      this.loadVendorOverridesMap().catch(() => ({} as Record<string, VendorSubscriptionOverride>)),
+    ]);
 
     const commit = await this.mutateVendorState(user.uid, (doc) => {
       const cfg = sanitizePublicEtimsConfig(
@@ -5779,6 +5964,30 @@ export class HouseholdStore {
         }
         if (!batchCreditPaid && !batchCreditDueDate) {
           throw new ApiError(400, 'Select a payment due date for unpaid Credit sales');
+        }
+        if (!batchCreditPaid) {
+          const ent = resolveEffectiveBusinessEntitlements({
+            uid: user.uid,
+            username: user.username,
+            admin: user.admin,
+            businessType: user.vendor_profile?.business_type,
+            storedTier: doc.subscription_tier,
+            billing: doc.subscription_billing,
+            paidUntil: this.resolveVendorPaidUntil(user, doc),
+            growthTrialStartedAt: user.vendor_profile?.growth_trial_started_at || null,
+            growthTrialEndsAt: user.vendor_profile?.growth_trial_ends_at || null,
+            pricing: salesPolicies?.pricing,
+            override: salesOverridesMap[user.uid] || doc.subscription_override || null,
+            skuCount: doc.skus.length,
+            staff: (doc.staff || []).map(({ pin_salt: _s, pin_hash: _h, ...pub }) => pub),
+          });
+          if (ent.feature_gates.credit_ledger_mode === 'read_only') {
+            throw new ApiError(
+              402,
+              'New Deni/Credit sales are locked in Read-Only mode on the Free plan. Existing credit repayments remain enabled; manage your plan on Maze Web.',
+              'quota_exceeded'
+            );
+          }
         }
       }
 
@@ -6731,6 +6940,8 @@ export class HouseholdStore {
         storedTier: doc.subscription_tier,
         billing: doc.subscription_billing,
         paidUntil: this.resolveVendorPaidUntil(user, doc),
+        growthTrialStartedAt: user.vendor_profile?.growth_trial_started_at || null,
+        growthTrialEndsAt: user.vendor_profile?.growth_trial_ends_at || null,
         pricing: policies.pricing,
         override: overridesMap[user.uid] || doc.subscription_override || null,
         skuCount: doc.skus.length,
@@ -6765,6 +6976,7 @@ export class HouseholdStore {
         name,
         role,
         active,
+        status: active ? 'active' : 'paused_by_downgrade',
         created: existing?.created || stamp,
         pin_salt: pinSalt,
         pin_hash: pinHash,
@@ -7993,6 +8205,16 @@ export class HouseholdStore {
   async saveEtimsConfig(user: StoredUserRecord, payload: Record<string, unknown>) {
     const mode =
       payload.mode === 'oscu' || payload.mode === 'vscu' ? payload.mode : 'disabled';
+    if (mode !== 'disabled') {
+      const ent = await this.computeUserEntitlements(user);
+      if (!ent.feature_gates.kra_etims) {
+        throw new ApiError(
+          402,
+          'KRA eTIMS OSCU/VSCU integration requires the Business or Enterprise plan. Manage your plan on Maze Web.',
+          'quota_exceeded'
+        );
+      }
+    }
     const taxRegime =
       payload.tax_regime === 'turnover_tax' || payload.tax_regime === 'non_vat'
         ? payload.tax_regime
@@ -8081,6 +8303,14 @@ export class HouseholdStore {
   }
 
   async fiscalizeEtimsReceipt(user: StoredUserRecord, payload: Record<string, unknown>) {
+    const ent = await this.computeUserEntitlements(user);
+    if (!ent.feature_gates.kra_etims) {
+      throw new ApiError(
+        402,
+        'KRA eTIMS receipt fiscalization requires the Business or Enterprise plan. Manage your plan on Maze Web.',
+        'quota_exceeded'
+      );
+    }
     const receiptIdInput = String(payload.receipt_id || '').trim();
     const saleIdInput = String(payload.sale_id || '').trim();
     if (!receiptIdInput && !saleIdInput) {
@@ -9579,6 +9809,14 @@ export class HouseholdStore {
     if (user.role !== 'vendor' && !user.admin) {
       throw new ApiError(403, 'Vendor account required');
     }
+    const ent = await this.computeUserEntitlements(user);
+    if (!ent.feature_gates.daraja_stk_push) {
+      throw new ApiError(
+        402,
+        'Direct M-Pesa Daraja STK Push requires the Growth plan or higher. Use Simple Till/Paybill QR or manage your plan on Maze Web.',
+        'quota_exceeded'
+      );
+    }
     const phone = normalizeKenyaPhone(String(payload.phone || ''));
     if (!phone) {
       throw new ApiError(400, 'Enter a valid Safaricom M-Pesa phone number (e.g. 0712345678)');
@@ -10246,6 +10484,57 @@ export class HouseholdStore {
     return decodePayload<Record<string, VendorSubscriptionOverride>>(raw) || {};
   }
 
+  private async loadAdminAuditLogs(): Promise<AdminAuditLogEntry[]> {
+    const raw = await this.kv.get(ADMIN_AUDIT_LOGS_KEY);
+    return decodePayload<AdminAuditLogEntry[]>(raw) || [];
+  }
+
+  private async appendAdminAuditLog(entry: AdminAuditLogEntry): Promise<void> {
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const raw = await this.kv.get(ADMIN_AUDIT_LOGS_KEY);
+      const list = decodePayload<AdminAuditLogEntry[]>(raw) || [];
+      list.unshift(entry);
+      try {
+        await this.kv.saveIfUnchanged(
+          ADMIN_AUDIT_LOGS_KEY,
+          fingerprint(raw),
+          encodePayload(list.slice(0, 1000), true)
+        );
+        return;
+      } catch (err) {
+        if (err instanceof ConflictError && attempt < 3) continue;
+        return;
+      }
+    }
+  }
+
+  private async loadFailedStkLogs(): Promise<FailedStkLogEntry[]> {
+    const raw = await this.kv.get(FAILED_STK_LOGS_KEY);
+    return decodePayload<FailedStkLogEntry[]>(raw) || [];
+  }
+
+  private async appendFailedStkLog(entry: FailedStkLogEntry): Promise<void> {
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const raw = await this.kv.get(FAILED_STK_LOGS_KEY);
+      const list = decodePayload<FailedStkLogEntry[]>(raw) || [];
+      if (entry.checkout_request_id && list.some((x) => x.checkout_request_id === entry.checkout_request_id)) {
+        return;
+      }
+      list.unshift(entry);
+      try {
+        await this.kv.saveIfUnchanged(
+          FAILED_STK_LOGS_KEY,
+          fingerprint(raw),
+          encodePayload(list.slice(0, 500), true)
+        );
+        return;
+      } catch (err) {
+        if (err instanceof ConflictError && attempt < 3) continue;
+        return;
+      }
+    }
+  }
+
   private resolveVendorPaidUntil(user: StoredUserRecord, state: VendorStateDocument): string | null {
     if (state.subscription_paid_until) return state.subscription_paid_until;
     if (user.vendor_profile?.trial_plan?.subscription_paid_until) {
@@ -10278,6 +10567,8 @@ export class HouseholdStore {
       storedTier: st.subscription_tier,
       billing: st.subscription_billing,
       paidUntil: this.resolveVendorPaidUntil(user, st),
+      growthTrialStartedAt: user.vendor_profile?.growth_trial_started_at || null,
+      growthTrialEndsAt: user.vendor_profile?.growth_trial_ends_at || null,
       pricing: pr,
       override: overrides[user.uid] || st.subscription_override || null,
       skuCount: st.skus.length,
@@ -10305,7 +10596,7 @@ export class HouseholdStore {
         max_branches: spec.max_branches ?? 9999,
         issued_at_ms: nowMs,
         expires_at_ms: nowMs + durationDays * 86_400_000,
-        grace_days: spec.offline_grace_days ?? 5,
+        grace_days: spec.offline_grace_days ?? DEFAULT_OFFLINE_GRACE_DAYS,
       },
       secret
     );
@@ -10340,11 +10631,39 @@ export class HouseholdStore {
       await this.licenseHmacSecret()
     );
 
+    const overrides = await this.loadVendorOverridesMap();
     await this.mutateVendorState(uid, (doc) => {
       doc.license = nextLicense;
       doc.subscription_tier = tierId;
       doc.subscription_billing = billing;
       doc.subscription_paid_until = tierId === 'free' ? null : paidUntilIso;
+      if (doc.staff && doc.staff.length > 0 && targetUser) {
+        const nextEnt = resolveEffectiveBusinessEntitlements({
+          uid: targetUser.uid,
+          username: targetUser.username,
+          admin: targetUser.admin,
+          businessType: targetUser.vendor_profile?.business_type,
+          storedTier: tierId,
+          billing,
+          paidUntil: doc.subscription_paid_until,
+          growthTrialStartedAt: targetUser.vendor_profile?.growth_trial_started_at || null,
+          growthTrialEndsAt: targetUser.vendor_profile?.growth_trial_ends_at || null,
+          pricing,
+          override: overrides[uid] || doc.subscription_override || null,
+          skuCount: doc.skus.length,
+          staff: doc.staff.map(({ pin_salt: _s, pin_hash: _h, ...pub }) => pub),
+        });
+        const tr = computeDowngradeStaffTransition({ staff: doc.staff, entitlements: nextEnt });
+        const pausedSet = new Set(tr.pausedIds);
+        const restoredSet = new Set(tr.restoredIds);
+        doc.staff = doc.staff.map((m) =>
+          pausedSet.has(m.id)
+            ? { ...m, active: false, status: 'paused_by_downgrade' as const }
+            : restoredSet.has(m.id)
+              ? { ...m, active: true, status: 'active' as const }
+              : m
+        );
+      }
       return { changed: true, result: null };
     });
 
@@ -10415,6 +10734,15 @@ export class HouseholdStore {
       const raw = await this.kv.get(POLICIES_KEY);
       try {
         await this.kv.saveIfUnchanged(POLICIES_KEY, fingerprint(raw), encodePayload(nextPolicies, true));
+        await this.appendAdminAuditLog({
+          id: `aud_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
+          actor_uid: user.uid,
+          actor_username: user.username,
+          action: 'pricing_update',
+          reason: 'Updated platform subscription tiers & dynamic vertical SKU limits',
+          details: `Starter:${nextPricing.subscription_tiers.starter.monthly_kes} · Growth:${nextPricing.subscription_tiers.growth.monthly_kes} · Business:${nextPricing.subscription_tiers.business.monthly_kes}`,
+          created_at: nowUtcIso(),
+        }).catch(() => undefined);
         return { policies: nextPolicies, pricing: nextPolicies.pricing! };
       } catch (err) {
         if (err instanceof ConflictError && attempt < 3) continue;
@@ -10520,6 +10848,20 @@ export class HouseholdStore {
           }
           if (nextStatus === 'paid') {
             await this.activatePaidSubscriptionForUid(payment.uid, payment.tier, payment.billing);
+          } else if (nextStatus === 'failed') {
+            await this.appendFailedStkLog({
+              id: `stkfail_${payment.checkout_request_id || payment.id}`,
+              checkout_request_id: payment.checkout_request_id,
+              owner_uid: payment.uid,
+              username: payment.username,
+              shop_name: payment.shop_name,
+              payment_purpose: payment.payment_purpose || 'SUBSCRIPTION',
+              phone: payment.phone || '',
+              amount_kes: payment.amount_kes,
+              result_code: qRes.resultCode,
+              error_message: qRes.resultDesc || 'Subscription STK Push failed or cancelled',
+              created_at: stamp,
+            }).catch(() => undefined);
           }
         }
       } catch {
@@ -10641,10 +10983,19 @@ export class HouseholdStore {
             'mpesa_not_configured'
           );
         }
-        throw new ApiError(
-          502,
-          err instanceof Error ? err.message : 'Safaricom M-Pesa STK push failed'
-        );
+        const errMsg = err instanceof Error ? err.message : 'Safaricom M-Pesa STK push failed';
+        await this.appendFailedStkLog({
+          id: `stkfail_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
+          owner_uid: user.uid,
+          username: user.username,
+          shop_name: user.vendor_profile?.shop_name || user.username,
+          payment_purpose: 'SUBSCRIPTION',
+          phone,
+          amount_kes: disc.final_amount_kes,
+          error_message: errMsg,
+          created_at: nowUtcIso(),
+        }).catch(() => undefined);
+        throw new ApiError(502, errMsg);
       }
     } else if (payload.phone) {
       phone = String(payload.phone).trim().slice(0, 24);
@@ -10659,6 +11010,7 @@ export class HouseholdStore {
       tier: tierId,
       billing,
       method,
+      payment_purpose: 'SUBSCRIPTION',
       amount_kes: disc.final_amount_kes,
       base_amount_kes: disc.base_amount_kes,
       discount_pct: disc.discount_pct,
@@ -10751,6 +11103,15 @@ export class HouseholdStore {
         throw err;
       }
     }
+    await this.appendAdminAuditLog({
+      id: `aud_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
+      actor_uid: admin.uid,
+      actor_username: admin.username,
+      action: 'platform_stk_update',
+      reference: normalizeStkPurposeKey(String(payload.purpose || 'general')),
+      reason: 'Updated platform Daraja STK gateway profile',
+      created_at: stamp,
+    }).catch(() => undefined);
     return listPublicPlatformStkProfiles({
       storedMap: updatedMap,
       kekSecret: this.platformDarajaKekSecret(),
@@ -10784,6 +11145,15 @@ export class HouseholdStore {
         throw err;
       }
     }
+    await this.appendAdminAuditLog({
+      id: `aud_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
+      actor_uid: admin.uid,
+      actor_username: admin.username,
+      action: 'platform_stk_update',
+      reference: purpose,
+      reason: 'Removed platform Daraja STK gateway profile',
+      created_at: nowUtcIso(),
+    }).catch(() => undefined);
     return listPublicPlatformStkProfiles({
       storedMap: updatedMap,
       kekSecret: this.platformDarajaKekSecret(),
@@ -10825,6 +11195,14 @@ export class HouseholdStore {
       if (!targetUid) throw new ApiError(400, 'Target business UID is required');
       const targetUser = await this.userByUid(targetUid);
       if (!targetUser) throw new ApiError(404, 'Business account not found');
+      const refClean = String(payload.reference || '').trim().slice(0, 80);
+      const notesClean = String(payload.notes || payload.reason || '').trim().slice(0, 240);
+      if (refClean.length < 2) {
+        throw new ApiError(400, 'Receipt / transaction reference number is required when logging cash or manual payments.');
+      }
+      if (notesClean.length < 3) {
+        throw new ApiError(400, 'Enter a reason or collector note for the immutable audit log.');
+      }
       const tierId = normalizeSubscriptionTierId(payload.tier);
       const billing: 'monthly' | 'annual' = payload.billing === 'annual' ? 'annual' : 'monthly';
       const rawMethod = String(payload.method || 'cash').trim().toLowerCase();
@@ -10859,16 +11237,17 @@ export class HouseholdStore {
         tier: tierId,
         billing,
         method,
+        payment_purpose: 'SUBSCRIPTION',
         amount_kes: finalAmt,
         base_amount_kes: disc.base_amount_kes,
         discount_pct: disc.discount_pct,
         discount_kes: Math.max(0, disc.base_amount_kes - finalAmt),
         status: 'paid',
-        reference: String(payload.reference || '').trim().slice(0, 80) || undefined,
-        notes: String(payload.notes || '').trim().slice(0, 240) || undefined,
+        reference: refClean,
+        notes: notesClean,
         mpesa_receipt:
           method === 'mpesa_manual' || method === 'mpesa_stk'
-            ? String(payload.reference || '').trim().slice(0, 60) || undefined
+            ? refClean.slice(0, 60)
             : undefined,
         source_platform: 'admin_console',
         created_at: stamp,
@@ -10899,6 +11278,19 @@ export class HouseholdStore {
         tierId,
         billing
       );
+      await this.appendAdminAuditLog({
+        id: `aud_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
+        actor_uid: admin.uid,
+        actor_username: admin.username,
+        action: 'subscription_record_direct',
+        target_uid: targetUser.uid,
+        target_username: targetUser.username,
+        reference: refClean,
+        reason: notesClean,
+        amount_kes: finalAmt,
+        details: `${tierId}/${billing} via ${method}`,
+        created_at: stamp,
+      }).catch(() => undefined);
       return { ok: true, payment, license, entitlements };
     }
 
@@ -10914,7 +11306,15 @@ export class HouseholdStore {
       const cur = list[idx];
       const nextStatus = action === 'reject' ? 'cancelled' : 'paid';
       const ref = String(payload.reference || cur.reference || '').trim().slice(0, 80) || undefined;
-      const notes = String(payload.notes || cur.notes || '').trim().slice(0, 240) || undefined;
+      const notes = String(payload.notes || payload.reason || cur.notes || '').trim().slice(0, 240) || undefined;
+      if (nextStatus === 'paid') {
+        if (!ref || ref.length < 2) {
+          throw new ApiError(400, 'Enter a receipt or reference number before approving this payment.');
+        }
+        if (!notes || notes.length < 3) {
+          throw new ApiError(400, 'Enter an approval reason or collector note for the audit log.');
+        }
+      }
       const next: BusinessSubscriptionPayment = {
         ...cur,
         status: nextStatus,
@@ -10947,6 +11347,19 @@ export class HouseholdStore {
         updatedPayment.tier,
         updatedPayment.billing
       );
+      await this.appendAdminAuditLog({
+        id: `aud_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
+        actor_uid: admin.uid,
+        actor_username: admin.username,
+        action: 'subscription_mark_paid',
+        target_uid: updatedPayment.uid,
+        target_username: updatedPayment.username,
+        reference: updatedPayment.reference,
+        reason: updatedPayment.notes || 'Manual payment approved',
+        amount_kes: updatedPayment.amount_kes,
+        details: `${updatedPayment.tier}/${updatedPayment.billing} (${updatedPayment.id})`,
+        created_at: stamp,
+      }).catch(() => undefined);
       return { ok: true, payment: updatedPayment, license, entitlements };
     }
 
@@ -10977,6 +11390,7 @@ export class HouseholdStore {
       !clear && typeof payload.expires_at === 'string' && payload.expires_at.trim()
         ? payload.expires_at.trim().slice(0, 40)
         : null;
+    const lifetimeFounding = !clear && payload.lifetime_founding === true;
     const reason =
       !clear && typeof payload.reason === 'string' && payload.reason.trim()
         ? payload.reason.trim().slice(0, 200)
@@ -10984,6 +11398,19 @@ export class HouseholdStore {
 
     const stamp = nowUtcIso();
     const isEmpty = clear || ((!compTier || compTier === 'free') && discountPct === 0);
+    if (!isEmpty && !expiresAt && !lifetimeFounding) {
+      throw new ApiError(
+        400,
+        'Specify an expiry date or explicitly check "Lifetime Founding Member" for indefinite overrides.'
+      );
+    }
+    if (!isEmpty && expiresAt) {
+      const expMs = Date.parse(expiresAt);
+      if (!Number.isFinite(expMs) || expMs <= Date.now()) {
+        throw new ApiError(400, 'Override expiry date must be in the future.');
+      }
+    }
+
     const overrideObj: VendorSubscriptionOverride | null = isEmpty
       ? null
       : {
@@ -10992,7 +11419,8 @@ export class HouseholdStore {
           shop_name: targetUser.vendor_profile?.shop_name || targetUser.username,
           business_type: normalizeBusinessVerticalId(targetUser.vendor_profile?.business_type),
           comp_free_tier: compTier && compTier !== 'free' ? compTier : null,
-          expires_at: expiresAt,
+          expires_at: lifetimeFounding ? null : expiresAt,
+          lifetime_founding: lifetimeFounding,
           discount_pct: discountPct,
           reason,
           granted_by: admin.username,
@@ -11019,7 +11447,7 @@ export class HouseholdStore {
 
     const pricing = await this.getPricingConfig();
     const curState = await this.loadVendorState(uid);
-    const updatedEnt = resolveEffectiveBusinessEntitlements({
+    let updatedEnt = resolveEffectiveBusinessEntitlements({
       uid: targetUser.uid,
       username: targetUser.username,
       admin: targetUser.admin,
@@ -11027,6 +11455,8 @@ export class HouseholdStore {
       storedTier: curState.subscription_tier,
       billing: curState.subscription_billing,
       paidUntil: this.resolveVendorPaidUntil(targetUser, curState),
+      growthTrialStartedAt: targetUser.vendor_profile?.growth_trial_started_at || null,
+      growthTrialEndsAt: targetUser.vendor_profile?.growth_trial_ends_at || null,
       pricing,
       override: overrideObj,
       skuCount: curState.skus.length,
@@ -11041,8 +11471,35 @@ export class HouseholdStore {
     await this.mutateVendorState(uid, (doc) => {
       doc.subscription_override = overrideObj;
       doc.license = freshLicense;
+      if (doc.staff && doc.staff.length > 0) {
+        const tr = computeDowngradeStaffTransition({ staff: doc.staff, entitlements: updatedEnt });
+        const pausedSet = new Set(tr.pausedIds);
+        const restoredSet = new Set(tr.restoredIds);
+        doc.staff = doc.staff.map((m) =>
+          pausedSet.has(m.id)
+            ? { ...m, active: false, status: 'paused_by_downgrade' as const }
+            : restoredSet.has(m.id)
+              ? { ...m, active: true, status: 'active' as const }
+              : m
+        );
+      }
       return { changed: true, result: null };
     });
+    updatedEnt = await this.computeUserEntitlements(targetUser, undefined, pricing);
+
+    await this.appendAdminAuditLog({
+      id: `aud_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
+      actor_uid: admin.uid,
+      actor_username: admin.username,
+      action: overrideObj ? 'subscription_override_set' : 'subscription_override_remove',
+      target_uid: uid,
+      target_username: targetUser.username,
+      reason: reason || (overrideObj ? 'Admin override granted' : 'Admin override cleared'),
+      details: overrideObj
+        ? `tier=${overrideObj.comp_free_tier || 'none'}, discount=${discountPct}%, exp=${overrideObj.lifetime_founding ? 'LIFETIME_FOUNDING' : overrideObj.expires_at}`
+        : 'Cleared override',
+      created_at: stamp,
+    }).catch(() => undefined);
 
     return { ok: true, override: overrideObj, entitlements: updatedEnt, license: freshLicense };
   }
@@ -11069,7 +11526,7 @@ export class HouseholdStore {
 
   async adminGetDeepSummary(admin: StoredUserRecord): Promise<AdminDeepSummaryResponse> {
     this.requireAdmin(admin);
-    const [subPayments, overridesMap, pricing, adsDoc, eventsRaw, mpesaRaw] =
+    const [subPayments, overridesMap, pricing, adsDoc, eventsRaw, mpesaRaw, failedStkLogs, adminAuditLogs] =
       await Promise.all([
         this.loadSubscriptionPaymentsList(),
         this.loadVendorOverridesMap(),
@@ -11077,6 +11534,8 @@ export class HouseholdStore {
         this.kv.get(MARKET_ADS_KEY),
         this.kv.get(EVENTS_KEY),
         this.kv.get(MPESA_PAYMENTS_KEY),
+        this.loadFailedStkLogs(),
+        this.loadAdminAuditLogs(),
       ]);
     const extraUids = [
       ...subPayments.map((p) => p.uid),
@@ -11102,9 +11561,12 @@ export class HouseholdStore {
         storedTier: st.subscription_tier || 'free',
         billing: st.subscription_billing || 'monthly',
         paidUntil: this.resolveVendorPaidUntil(u, st),
+        growthTrialStartedAt: u.vendor_profile?.growth_trial_started_at || null,
+        growthTrialEndsAt: u.vendor_profile?.growth_trial_ends_at || null,
         skuCount: st.skus.length,
         staffCount: staff.filter((s) => s.active !== false).length,
         managerCount: staff.filter((s) => s.active !== false && s.role === 'manager').length,
+        pausedStaffCount: staff.filter((s) => s.status === 'paused_by_downgrade' && s.active === false).length,
         override: overridesMap[u.uid] || st.subscription_override || null,
       };
     });
@@ -11118,6 +11580,8 @@ export class HouseholdStore {
       subscriptionPayments: subPayments,
       overrides: Object.values(overridesMap),
       mpesaPayments,
+      failedStkLogs,
+      adminAuditLogs,
       ads,
       events,
       pricing,
