@@ -1165,7 +1165,8 @@ app.post(
       await store.recordVendorSales(
         user,
         body.items,
-        typeof body.date === 'string' ? body.date : undefined
+        typeof body.date === 'string' ? body.date : undefined,
+        body.audit_events
       )
     );
   })
@@ -1176,6 +1177,38 @@ app.post(
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
     res.json(await store.manageVendorSale(user, body));
+  })
+);
+
+app.post(
+  '/api/business/shifts/open',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json(await store.openRegisterShift(user, body));
+  })
+);
+
+app.post(
+  '/api/business/shifts/movement',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json(await store.recordShiftMovement(user, body));
+  })
+);
+
+app.post(
+  '/api/business/shifts/close',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json(await store.closeRegisterShift(user, body));
+  })
+);
+
+app.post(
+  '/api/business/pos-audit',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json(await store.logPosAuditEvents(user, body));
   })
 );
 

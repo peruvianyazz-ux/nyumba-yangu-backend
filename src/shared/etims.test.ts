@@ -32,8 +32,18 @@ import {
   computeEmvCrc16Ccitt,
   parseDarajaC2bWebhook,
 } from './darajaCrypto.ts';
-import { summarizeBusiness, summarizeShiftPayments } from './summaryCore.ts';
+import {
+  computeCashDenominationsTotal,
+  formatZReportWhatsAppDigest,
+  summarizeBusiness,
+  summarizeElaborateZReport,
+  summarizeShiftPayments,
+} from './summaryCore.ts';
 import type {
+  C2bPoolTransaction,
+  PosAuditEvent,
+  RegisterShift,
+  ShiftCashMovement,
   VendorRestockPurchase,
   VendorSale,
   VendorSku,
@@ -718,6 +728,322 @@ test('Multi-cashier and manager Z-Report breakdown merges all checkouts cleanly 
   assert.equal(sumMpesa, shift.mpesaTotal); // 1350
   assert.equal(sumBank, shift.bankTransferTotal); // 3800
 });
+
+test('computeCashDenominationsTotal and summarizeElaborateZReport compute blind close variance, waterfall, debt collections, and loss prevention metrics', () => {
+  const denomTotal = computeCashDenominationsTotal({
+    kes_1000: 3,
+    kes_500: 2,
+    kes_200: 1,
+    kes_100: 4,
+    kes_50: 1,
+    coins_kes: 75,
+  });
+  assert.equal(denomTotal, 4725);
+
+  const skus: VendorSku[] = [
+    {
+      id: 'sku_food',
+      sku_code: 'FD-01',
+      name: 'Rice 5kg',
+      category: 'Groceries',
+      unit: 'bag',
+      cost_price: 700,
+      sell_price: 900,
+      units_remaining: 3,
+      reorder_level: 5,
+      published: true,
+      updated: '2026-12-03',
+    },
+    {
+      id: 'sku_drink',
+      sku_code: 'DR-01',
+      name: 'Juice 1L',
+      category: 'Beverages',
+      unit: 'btl',
+      cost_price: 180,
+      sell_price: 250,
+      units_remaining: 12,
+      reorder_level: 5,
+      published: true,
+      updated: '2026-12-03',
+    },
+  ];
+
+  const shift: RegisterShift = {
+    id: 'sh_1',
+    register_name: 'Counter 1',
+    z_report_seq: 'Z-0007',
+    status: 'CLOSED',
+    opened_by_name: 'Faith',
+    closed_by_name: 'Faith',
+    opened_at: '2026-12-03T07:30:00.000Z',
+    closed_at: '2026-12-03T19:00:00.000Z',
+    opening_float_kes: 2000,
+    declared_cash_kes: 4725,
+    denominations: {
+      kes_1000: 3,
+      kes_500: 2,
+      kes_200: 1,
+      kes_100: 4,
+      kes_50: 1,
+      coins_kes: 75,
+    },
+  };
+
+  const movements: ShiftCashMovement[] = [
+    {
+      id: 'mv_1',
+      shift_id: 'sh_1',
+      type: 'FLOAT_TOPUP',
+      amount_kes: 500,
+      reason: 'Coins change added',
+      recorded_by_name: 'Owner',
+      created_at: '2026-12-03T10:00:00.000Z',
+    },
+    {
+      id: 'mv_2',
+      shift_id: 'sh_1',
+      type: 'PAYOUT_EXPENSE',
+      amount_kes: 300,
+      reason: 'Packing bags',
+      recorded_by_name: 'Faith',
+      created_at: '2026-12-03T11:00:00.000Z',
+    },
+    {
+      id: 'mv_3',
+      shift_id: 'sh_1',
+      type: 'SAFE_DROP',
+      amount_kes: 1000,
+      reason: 'Midday drop to safe',
+      recorded_by_name: 'Owner',
+      created_at: '2026-12-03T15:00:00.000Z',
+    },
+  ];
+
+  const shiftSales: VendorSale[] = [
+    {
+      id: 's_1',
+      shift_id: 'sh_1',
+      receipt_id: 'rcpt_a',
+      receipt_no: 'MZ-001',
+      sku_id: 'sku_food',
+      sku_name: 'Rice 5kg',
+      qty: 2,
+      unit_price: 850,
+      catalog_unit_price: 900,
+      discount_amount: 100,
+      cost_price: 700,
+      total: 1700,
+      profit: 300,
+      channel: 'pos',
+      date: '2026-12-03',
+      payment_method: 'cash',
+      capture_mode: 'MANUAL',
+      cashier_name: 'Faith',
+      customer_kra_pin: 'P051234567X',
+      rcpt_ty_cd: 'S',
+    },
+    {
+      id: 's_2',
+      shift_id: 'sh_1',
+      receipt_id: 'rcpt_b',
+      receipt_no: 'MZ-002',
+      sku_id: 'sku_drink',
+      sku_name: 'Juice 1L',
+      qty: 4,
+      unit_price: 250,
+      cost_price: 180,
+      total: 1000,
+      profit: 280,
+      channel: 'pos',
+      date: '2026-12-03',
+      payment_method: 'mpesa',
+      capture_mode: 'MANUAL',
+      payment_provider: 'M-Pesa Till',
+      payment_reference: 'SLK8812AB',
+      cashier_name: 'Faith',
+      rcpt_ty_cd: 'S',
+    },
+    {
+      id: 's_3',
+      shift_id: 'sh_1',
+      receipt_id: 'rcpt_c',
+      receipt_no: 'MZ-003',
+      sku_id: 'sku_food',
+      sku_name: 'Rice 5kg',
+      qty: 1,
+      unit_price: 900,
+      cost_price: 700,
+      total: 900,
+      profit: 200,
+      channel: 'pos',
+      date: '2026-12-03',
+      payment_method: 'credit',
+      paid: false,
+      customer_name: 'Hotel Alpha',
+      cashier_name: 'Faith',
+      rcpt_ty_cd: 'S',
+    },
+    {
+      id: 's_4',
+      shift_id: 'sh_1',
+      receipt_id: 'rcpt_cn',
+      receipt_no: 'MZ-CN1',
+      sku_id: 'sku_drink',
+      sku_name: 'Juice 1L',
+      qty: 1,
+      unit_price: 250,
+      cost_price: 180,
+      total: 250,
+      profit: 70,
+      channel: 'pos',
+      date: '2026-12-03',
+      payment_method: 'cash',
+      cashier_name: 'Faith',
+      rcpt_ty_cd: 'R',
+    },
+  ];
+
+  // Prior day credit sale collected in cash today (KES 2,200)
+  const priorCreditSale: VendorSale = {
+    id: 's_old_credit',
+    receipt_id: 'rcpt_old',
+    sku_id: 'sku_food',
+    sku_name: 'Rice 5kg',
+    qty: 3,
+    unit_price: 900,
+    cost_price: 700,
+    total: 2700,
+    profit: 600,
+    channel: 'manual',
+    date: '2026-12-01',
+    payment_method: 'credit',
+    paid: false,
+    credit_paid_amount: 2200,
+    credit_payments: [
+      {
+        id: 'rep_today_1',
+        date: '2026-12-03',
+        amount: 2200,
+        method: 'cash',
+      },
+    ],
+  };
+
+  const auditEvents: PosAuditEvent[] = [
+    {
+      id: 'aud_1',
+      shift_id: 'sh_1',
+      event_type: 'CART_LINE_REMOVED',
+      sku_id: 'sku_drink',
+      sku_name: 'Juice 1L',
+      qty: 2,
+      original_amount: 500,
+      adjusted_amount: 0,
+      delta_amount: 500,
+      staff_name: 'Faith',
+      created_at: '2026-12-03T12:00:00.000Z',
+    },
+    {
+      id: 'aud_2',
+      shift_id: 'sh_1',
+      event_type: 'PRICE_OVERRIDE',
+      sku_id: 'sku_food',
+      sku_name: 'Rice 5kg',
+      qty: 2,
+      original_amount: 1800,
+      adjusted_amount: 1700,
+      delta_amount: 100,
+      staff_name: 'Faith',
+      created_at: '2026-12-03T12:05:00.000Z',
+    },
+    {
+      id: 'aud_3',
+      shift_id: 'sh_1',
+      event_type: 'NO_SALE_DRAWER_OPEN',
+      staff_name: 'Faith',
+      created_at: '2026-12-03T13:00:00.000Z',
+    },
+  ];
+
+  const unclaimedPool: C2bPoolTransaction[] = [
+    {
+      trans_id: 'SLK_POOL_99',
+      amount: 650,
+      msisdn: '2547XX***901',
+      payer_name: 'JANE DOE',
+      short_code: '174379',
+      trans_time: '20261203141000',
+      received_at: '2026-12-03T14:10:00.000Z',
+      status: 'UNCLAIMED',
+    },
+  ];
+
+  const report = summarizeElaborateZReport({
+    skus,
+    restocks: [],
+    sales: shiftSales,
+    allSalesForDebtCollections: [...shiftSales, priorCreditSale],
+    shift,
+    movements,
+    auditEvents,
+    unclaimedMpesaPool: unclaimedPool,
+    printedBy: 'Manager Dan',
+  });
+
+  // Waterfall check:
+  // Positive lines: 1700 + 1000 + 900 = 3600; Discounts = 100 -> Gross = 3700
+  // Net sales = 3600 - 250 (CN) = 3350
+  // Credit given = 900; Debt collected = 2200 -> Expected Collections = 3350 - 900 + 2200 = 4650
+  assert.equal(report.waterfall.gross_sales_incl_vat, 3700);
+  assert.equal(report.waterfall.discounts_given, 100);
+  assert.equal(report.waterfall.credit_notes_issued, 250);
+  assert.equal(report.waterfall.net_sales_incl_vat, 3350);
+  assert.equal(report.waterfall.credit_sales_on_account, 900);
+  assert.equal(report.waterfall.debt_collections_cash, 2200);
+  assert.equal(report.waterfall.expected_total_collections, 4650);
+
+  // Cash drawer math:
+  // Opening Float 2000 + Cash Sales (1700 - 250 CN = 1450) + Cash Debt (2200) + Topup (500) - Payout (300) - Drop (1000)
+  // = 2000 + 1450 + 2200 + 500 - 300 - 1000 = 4850
+  // Declared = 4725 -> Variance = 4725 - 4850 = -125 (SHORT)
+  assert.equal(report.cash_drawer.expected_cash_in_drawer, 4850);
+  assert.equal(report.cash_drawer.declared_cash, 4725);
+  assert.equal(report.cash_drawer.cash_variance, -125);
+  assert.equal(report.cash_drawer.variance_status, 'SHORT');
+
+  // Digital & manual entries & unclaimed pool
+  assert.equal(report.digital_audit.mpesa_daraja_auto, 0);
+  assert.equal(report.digital_audit.mpesa_manual_til, 1000);
+  assert.equal(report.manual_audit_entries.length, 1);
+  assert.equal(report.manual_audit_entries[0].reference, 'SLK8812AB');
+  assert.equal(report.digital_audit.mpesa_unclaimed_pool_count, 1);
+  assert.equal(report.digital_audit.mpesa_unclaimed_pool_total, 650);
+
+  // KRA B2B Buyer-PIN count
+  assert.equal(report.kra_tax.b2b_pin_invoice_count, 1);
+  assert.equal(report.kra_tax.b2b_pin_invoice_total, 1700);
+
+  // Loss prevention
+  assert.equal(report.loss_prevention.cart_removal_count, 1);
+  assert.equal(report.loss_prevention.cart_removal_total, 500);
+  assert.equal(report.loss_prevention.price_override_count, 1);
+  assert.equal(report.loss_prevention.price_override_delta, 100);
+  assert.equal(report.loss_prevention.no_sale_drawer_opens, 1);
+  assert.equal(report.low_stock_sku_count, 1);
+
+  // WhatsApp digest privacy check
+  const cashierDigest = formatZReportWhatsAppDigest('Mwananchi Minimart', report, {
+    hideProfit: true,
+  });
+  const ownerDigest = formatZReportWhatsAppDigest('Mwananchi Minimart', report, {
+    hideProfit: false,
+  });
+  assert.ok(cashierDigest.includes('Z-0007'));
+  assert.ok(!cashierDigest.includes('Gross Profit:'));
+  assert.ok(ownerDigest.includes('Gross Profit:'));
+});
+
 
 
 

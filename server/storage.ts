@@ -27,10 +27,14 @@ import {
 } from '../src/shared/passwordHash.ts';
 import {
   computeBufferedPublicUnits,
+  computeCashDenominationsTotal,
   isAdLive,
   mergeVerifiedCatalogItem,
+  sanitizeAuditEventsInput,
+  sanitizeDenominations,
   sortLiveAds,
   summarizeBusiness,
+  summarizeElaborateZReport,
   summarizeShiftPayments,
 } from '../src/shared/summaryCore.ts';
 import {
@@ -129,9 +133,13 @@ import {
   type MerchantQrResult,
   type MpesaPaymentRecord,
   type Policies,
+  type PosAuditEvent,
   type PosConnectorStatus,
   type PosStkPaymentAttempt,
   type PosSyncEvent,
+  type RegisterShift,
+  type ShiftCashMovement,
+  type ShiftCashMovementType,
   type UnifiedCardPaymentResult,
   type PriceVisibilityMode,
   type SaleCaptureMode,
@@ -668,6 +676,10 @@ interface VendorStateDocument {
   card_ecr_config?: MerchantCardEcrConfig | null;
   card_secrets_enc?: string | null;
   pos_card_attempts?: UnifiedCardPaymentResult[];
+  shifts?: RegisterShift[];
+  shift_seq_counter?: number;
+  shift_movements?: ShiftCashMovement[];
+  pos_audit_events?: PosAuditEvent[];
 }
 
 function hashStaffPin(pin: string, salt: string): string {
@@ -4565,6 +4577,10 @@ export class HouseholdStore {
       card_ecr_config: null,
       card_secrets_enc: null,
       pos_card_attempts: [],
+      shifts: [],
+      shift_seq_counter: 0,
+      shift_movements: [],
+      pos_audit_events: [],
     };
   }
 
@@ -4592,9 +4608,14 @@ export class HouseholdStore {
       daraja_config: doc.daraja_config || null,
       daraja_secrets_enc: doc.daraja_secrets_enc || null,
       pos_stk_attempts: Array.isArray(doc.pos_stk_attempts) ? doc.pos_stk_attempts : [],
+      mpesa_c2b_pool: Array.isArray(doc.mpesa_c2b_pool) ? doc.mpesa_c2b_pool : [],
       card_ecr_config: doc.card_ecr_config || null,
       card_secrets_enc: doc.card_secrets_enc || null,
       pos_card_attempts: Array.isArray(doc.pos_card_attempts) ? doc.pos_card_attempts : [],
+      shifts: Array.isArray(doc.shifts) ? doc.shifts : [],
+      shift_seq_counter: Number(doc.shift_seq_counter || 0) || 0,
+      shift_movements: Array.isArray(doc.shift_movements) ? doc.shift_movements : [],
+      pos_audit_events: Array.isArray(doc.pos_audit_events) ? doc.pos_audit_events : [],
     };
   }
 
@@ -4627,9 +4648,14 @@ export class HouseholdStore {
         daraja_config: parsed.daraja_config || null,
         daraja_secrets_enc: parsed.daraja_secrets_enc || null,
         pos_stk_attempts: Array.isArray(parsed.pos_stk_attempts) ? parsed.pos_stk_attempts : [],
+        mpesa_c2b_pool: Array.isArray(parsed.mpesa_c2b_pool) ? parsed.mpesa_c2b_pool : [],
         card_ecr_config: parsed.card_ecr_config || null,
         card_secrets_enc: parsed.card_secrets_enc || null,
         pos_card_attempts: Array.isArray(parsed.pos_card_attempts) ? parsed.pos_card_attempts : [],
+        shifts: Array.isArray(parsed.shifts) ? parsed.shifts : [],
+        shift_seq_counter: Number(parsed.shift_seq_counter || 0) || 0,
+        shift_movements: Array.isArray(parsed.shift_movements) ? parsed.shift_movements : [],
+        pos_audit_events: Array.isArray(parsed.pos_audit_events) ? parsed.pos_audit_events : [],
       };
       const { changed, result } = fn(doc);
       if (!changed) return result;
@@ -4641,6 +4667,9 @@ export class HouseholdStore {
       doc.etims_queue = (doc.etims_queue || []).slice(0, 400);
       doc.pos_stk_attempts = (doc.pos_stk_attempts || []).slice(0, 100);
       doc.pos_card_attempts = (doc.pos_card_attempts || []).slice(0, 100);
+      doc.shifts = (doc.shifts || []).slice(0, 60);
+      doc.shift_movements = (doc.shift_movements || []).slice(0, 300);
+      doc.pos_audit_events = (doc.pos_audit_events || []).slice(0, 400);
       try {
         await this.kv.saveIfUnchanged(key, fingerprint(raw), encodePayload(doc, true));
         return result;
@@ -4956,6 +4985,10 @@ export class HouseholdStore {
       mpesa_c2b_pool: (state.mpesa_c2b_pool || []).slice(0, 40),
       card_ecr_config,
       pos_card_attempts: (state.pos_card_attempts || []).slice(0, 20),
+      active_shift: (state.shifts || []).find((s) => s.status === 'OPEN') || null,
+      shifts: (state.shifts || []).slice(0, 30),
+      shift_movements: (state.shift_movements || []).slice(0, 120),
+      pos_audit_events: (state.pos_audit_events || []).slice(0, 150),
       demand_analytics,
     };
   }
@@ -5356,7 +5389,12 @@ export class HouseholdStore {
     return result;
   }
 
-  async recordVendorSales(user: StoredUserRecord, itemsRaw: unknown, dateIso?: string) {
+  async recordVendorSales(
+    user: StoredUserRecord,
+    itemsRaw: unknown,
+    dateIso?: string,
+    auditEventsRaw?: unknown
+  ) {
     if (!Array.isArray(itemsRaw) || itemsRaw.length === 0) {
       throw new ApiError(400, 'Select at least one SKU sale');
     }
@@ -5397,6 +5435,7 @@ export class HouseholdStore {
             etims_config: cfg,
             etims_queue: doc.etims_queue || [],
             mpesa_c2b_pool: (doc.mpesa_c2b_pool || []).slice(0, 40),
+            pos_audit_events: (doc.pos_audit_events || []).slice(0, 150),
             pendingQueueItem: null as EtimsQueueItem | null,
             etimsCmcEnc: doc.etims_cmc_enc || null,
             eventTicketDeltas: [] as Array<{ eventId: string; soldDelta: number }>,
@@ -5540,6 +5579,22 @@ export class HouseholdStore {
         const isPaidLine = r.paid === undefined ? pm !== 'credit' : Boolean(r.paid);
         if (pm === 'credit' && isPaidLine) batchCreditPaid = true;
 
+        const catalogUnitPrice =
+          r.catalog_unit_price !== undefined && Number(r.catalog_unit_price) >= 0
+            ? Number(r.catalog_unit_price)
+            : sku.sell_price;
+        const rawDiscount =
+          r.discount_amount !== undefined && Number(r.discount_amount) >= 0
+            ? roundHalfUp2(Number(r.discount_amount))
+            : catalogUnitPrice > unitPrice
+              ? roundHalfUp2((catalogUnitPrice - unitPrice) * qty)
+              : 0;
+        const activeOpenShift = (doc.shifts || []).find((sh) => sh.status === 'OPEN');
+        const rowShiftId =
+          typeof r.shift_id === 'string' && r.shift_id.trim()
+            ? r.shift_id.trim().slice(0, 48)
+            : activeOpenShift?.id;
+
         added.push({
           id: crypto.randomBytes(5).toString('hex'),
           receipt_id: batchReceiptId,
@@ -5549,11 +5604,15 @@ export class HouseholdStore {
           ...(sku.image_url ? { image_url: sku.image_url } : {}),
           qty,
           unit_price: unitPrice,
+          catalog_unit_price: catalogUnitPrice,
+          ...(rawDiscount > 0 ? { discount_amount: rawDiscount } : {}),
           cost_price: sku.cost_price,
           total,
           profit: roundHalfUp2(total - cogs),
           channel: 'manual',
           date: String(r.date || cleanDate).slice(0, 10),
+          created_at: stamp,
+          ...(rowShiftId ? { shift_id: rowShiftId } : {}),
           note: String(r.note || '').trim().slice(0, 160) || undefined,
           payment_method: pm,
           capture_mode: captureMode,
@@ -5726,6 +5785,44 @@ export class HouseholdStore {
       }
 
       doc.sales = [...added, ...doc.sales];
+      const activeOpenShift = (doc.shifts || []).find((sh) => sh.status === 'OPEN');
+      const incomingAudit = sanitizeAuditEventsInput(auditEventsRaw, {
+        shiftId: added[0]?.shift_id || activeOpenShift?.id,
+        staffId: added[0]?.cashier_id,
+        staffName: batchCashierName || user.username,
+        nowIso: stamp,
+        makeId: () => `aud_${crypto.randomBytes(5).toString('hex')}`,
+      });
+      // Automatically record price override events if unit_price was reduced below catalog sell_price
+      for (const line of added) {
+        if (
+          line.catalog_unit_price &&
+          line.unit_price < line.catalog_unit_price - 0.01 &&
+          !incomingAudit.some(
+            (ev) => ev.event_type === 'PRICE_OVERRIDE' && ev.sku_id === line.sku_id && ev.receipt_no === line.receipt_no
+          )
+        ) {
+          incomingAudit.push({
+            id: `aud_${crypto.randomBytes(5).toString('hex')}`,
+            ...(line.shift_id ? { shift_id: line.shift_id } : {}),
+            event_type: 'PRICE_OVERRIDE',
+            sku_id: line.sku_id,
+            sku_name: line.sku_name,
+            qty: line.qty,
+            original_amount: roundHalfUp2(line.catalog_unit_price * line.qty),
+            adjusted_amount: line.total,
+            delta_amount: roundHalfUp2((line.catalog_unit_price - line.unit_price) * line.qty),
+            receipt_no: line.receipt_no,
+            reason: 'POS price override at counter',
+            ...(line.cashier_id ? { staff_id: line.cashier_id } : {}),
+            staff_name: line.cashier_name || batchCashierName || user.username,
+            created_at: stamp,
+          });
+        }
+      }
+      if (incomingAudit.length > 0) {
+        doc.pos_audit_events = [...incomingAudit, ...(doc.pos_audit_events || [])].slice(0, 400);
+      }
       return {
         changed: true,
         result: {
@@ -5737,6 +5834,7 @@ export class HouseholdStore {
           etims_config: cfg,
           etims_queue: doc.etims_queue || [],
           mpesa_c2b_pool: (doc.mpesa_c2b_pool || []).slice(0, 40),
+          pos_audit_events: (doc.pos_audit_events || []).slice(0, 150),
           pendingQueueItem,
           etimsCmcEnc: doc.etims_cmc_enc || null,
           eventTicketDeltas,
@@ -5832,6 +5930,7 @@ export class HouseholdStore {
       etims_config: commit.etims_config,
       etims_queue: commit.etims_queue,
       mpesa_c2b_pool: commit.mpesa_c2b_pool,
+      pos_audit_events: commit.pos_audit_events,
     };
   }
 
@@ -5868,7 +5967,15 @@ export class HouseholdStore {
             s.settlement_status = nextStatus;
           }
         }
-        return { changed: true, result: { skus: doc.skus, sales: doc.sales, eventDelta: null } };
+        return {
+          changed: true,
+          result: {
+            skus: doc.skus,
+            sales: doc.sales,
+            pos_audit_events: undefined as PosAuditEvent[] | undefined,
+            eventDelta: null as { eventId: string; soldDelta: number } | null,
+          },
+        };
       }
 
       if (action === 'record_credit_payment') {
@@ -5943,7 +6050,15 @@ export class HouseholdStore {
         if (receiptLines[0]) {
           receiptLines[0].credit_payments = [...(receiptLines[0].credit_payments || []), repayment];
         }
-        return { changed: true, result: { skus: doc.skus, sales: doc.sales, eventDelta: null } };
+        return {
+          changed: true,
+          result: {
+            skus: doc.skus,
+            sales: doc.sales,
+            pos_audit_events: undefined as PosAuditEvent[] | undefined,
+            eventDelta: null as { eventId: string; soldDelta: number } | null,
+          },
+        };
       }
 
       if (action === 'delete') {
@@ -5958,14 +6073,32 @@ export class HouseholdStore {
           sku.updated = stamp;
         }
         doc.sales.splice(idx, 1);
+        const voidEvent: PosAuditEvent = {
+          id: `aud_${crypto.randomBytes(5).toString('hex')}`,
+          ...(existing.shift_id ? { shift_id: existing.shift_id } : {}),
+          event_type: 'SALE_VOIDED',
+          sku_id: existing.sku_id,
+          sku_name: existing.sku_name,
+          qty: existing.qty,
+          original_amount: existing.total,
+          adjusted_amount: 0,
+          delta_amount: existing.total,
+          receipt_no: existing.receipt_no || existing.receipt_id,
+          reason: String(payload.reason || 'Deleted non-fiscalized sale entry').trim().slice(0, 140),
+          staff_id: typeof payload.staff_id === 'string' ? payload.staff_id.slice(0, 48) : existing.cashier_id,
+          staff_name: String(payload.staff_name || existing.cashier_name || user.username).trim().slice(0, 60),
+          created_at: stamp,
+        };
+        doc.pos_audit_events = [voidEvent, ...(doc.pos_audit_events || [])].slice(0, 400);
         return {
           changed: true,
           result: {
             skus: doc.skus,
             sales: doc.sales,
-            eventDelta: sku?.linked_event_id
+            pos_audit_events: (doc.pos_audit_events || []).slice(0, 150) as PosAuditEvent[] | undefined,
+            eventDelta: (sku?.linked_event_id
               ? { eventId: sku.linked_event_id, soldDelta: -existing.qty }
-              : null,
+              : null) as { eventId: string; soldDelta: number } | null,
           },
         };
       }
@@ -6072,7 +6205,15 @@ export class HouseholdStore {
           ? { credit_paid_amount: total, credit_settled_at: stamp }
           : {}),
       };
-      return { changed: true, result: { skus: doc.skus, sales: doc.sales, eventDelta } };
+      return {
+        changed: true,
+        result: {
+          skus: doc.skus,
+          sales: doc.sales,
+          pos_audit_events: undefined as PosAuditEvent[] | undefined,
+          eventDelta,
+        },
+      };
     });
 
     if (result.eventDelta) {
@@ -6084,7 +6225,263 @@ export class HouseholdStore {
     }
 
     await this.rebuildPublicVendorListings(user, result.skus);
-    return { skus: result.skus, sales: result.sales };
+    return {
+      skus: result.skus,
+      sales: result.sales,
+      ...(result.pos_audit_events ? { pos_audit_events: result.pos_audit_events } : {}),
+    };
+  }
+
+  async openRegisterShift(user: StoredUserRecord, payload: Record<string, unknown>) {
+    const registerName = String(payload.register_name || 'Counter 1').trim().slice(0, 60) || 'Counter 1';
+    const openingFloat = Math.max(0, roundHalfUp2(Number(payload.opening_float_kes ?? 0) || 0));
+    const openedById =
+      typeof payload.opened_by_id === 'string' && payload.opened_by_id.trim()
+        ? payload.opened_by_id.trim().slice(0, 48)
+        : undefined;
+    const openedByName =
+      String(payload.opened_by_name || user.username).trim().slice(0, 60) || user.username;
+    const stamp = nowUtcIso();
+
+    return this.mutateVendorState(user.uid, (doc) => {
+      doc.shifts = doc.shifts || [];
+      const alreadyOpen = doc.shifts.find((s) => s.status === 'OPEN');
+      if (alreadyOpen) {
+        throw new ApiError(
+          409,
+          `Shift ${alreadyOpen.z_report_seq} (${alreadyOpen.register_name}) is already open. Close it before opening a new shift.`
+        );
+      }
+      const nextSeq = Math.max(Number(doc.shift_seq_counter || 0), doc.shifts.length) + 1;
+      doc.shift_seq_counter = nextSeq;
+      const shift: RegisterShift = {
+        id: `shf_${crypto.randomBytes(5).toString('hex')}`,
+        register_name: registerName,
+        z_report_seq: `Z-${String(nextSeq).padStart(4, '0')}`,
+        status: 'OPEN',
+        ...(openedById ? { opened_by_id: openedById } : {}),
+        opened_by_name: openedByName,
+        opened_at: stamp,
+        opening_float_kes: openingFloat,
+      };
+      doc.shifts = [shift, ...doc.shifts].slice(0, 60);
+      return {
+        changed: true,
+        result: {
+          active_shift: shift,
+          shifts: doc.shifts.slice(0, 30),
+        },
+      };
+    });
+  }
+
+  async recordShiftMovement(user: StoredUserRecord, payload: Record<string, unknown>) {
+    const rawType = String(payload.type || '').trim();
+    const type: ShiftCashMovementType =
+      rawType === 'SAFE_DROP'
+        ? 'SAFE_DROP'
+        : rawType === 'FLOAT_TOPUP'
+          ? 'FLOAT_TOPUP'
+          : 'PAYOUT_EXPENSE';
+    const amountKes = roundHalfUp2(Number(payload.amount_kes ?? 0) || 0);
+    if (!Number.isFinite(amountKes) || amountKes <= 0) {
+      throw new ApiError(400, 'Enter a cash movement amount greater than 0');
+    }
+    const reason = String(payload.reason || '').trim().slice(0, 140);
+    if (reason.length < 2) {
+      throw new ApiError(400, 'Enter a reason/description for this cash drawer movement');
+    }
+    const recordedById =
+      typeof payload.recorded_by_id === 'string' && payload.recorded_by_id.trim()
+        ? payload.recorded_by_id.trim().slice(0, 48)
+        : undefined;
+    const recordedByName =
+      String(payload.recorded_by_name || user.username).trim().slice(0, 60) || user.username;
+    const authorizedBy =
+      String(payload.authorized_by || user.username).trim().slice(0, 60) || undefined;
+    const stamp = nowUtcIso();
+
+    return this.mutateVendorState(user.uid, (doc) => {
+      doc.shifts = doc.shifts || [];
+      const targetShift =
+        (typeof payload.shift_id === 'string' &&
+          doc.shifts.find((s) => s.id === payload.shift_id && s.status === 'OPEN')) ||
+        doc.shifts.find((s) => s.status === 'OPEN');
+      if (!targetShift) {
+        throw new ApiError(400, 'Open a register shift first before recording a till payout or safe drop');
+      }
+      const movement: ShiftCashMovement = {
+        id: `mov_${crypto.randomBytes(5).toString('hex')}`,
+        shift_id: targetShift.id,
+        type,
+        amount_kes: amountKes,
+        reason,
+        ...(recordedById ? { recorded_by_id: recordedById } : {}),
+        recorded_by_name: recordedByName,
+        ...(authorizedBy ? { authorized_by: authorizedBy } : {}),
+        created_at: stamp,
+      };
+      doc.shift_movements = [movement, ...(doc.shift_movements || [])].slice(0, 300);
+      return {
+        changed: true,
+        result: {
+          movement,
+          shift_movements: doc.shift_movements.slice(0, 120),
+        },
+      };
+    });
+  }
+
+  async closeRegisterShift(user: StoredUserRecord, payload: Record<string, unknown>) {
+    const denominations = sanitizeDenominations(payload.denominations);
+    const hasDenom = Boolean(
+      denominations &&
+        (denominations.kes_1000 > 0 ||
+          denominations.kes_500 > 0 ||
+          denominations.kes_200 > 0 ||
+          denominations.kes_100 > 0 ||
+          denominations.kes_50 > 0 ||
+          denominations.coins_kes > 0)
+    );
+    const rawDeclared =
+      payload.declared_cash_kes !== undefined && payload.declared_cash_kes !== ''
+        ? roundHalfUp2(Math.max(0, Number(payload.declared_cash_kes) || 0))
+        : hasDenom
+          ? computeCashDenominationsTotal(denominations)
+          : NaN;
+    if (!Number.isFinite(rawDeclared) || rawDeclared < 0) {
+      throw new ApiError(400, 'Enter the counted cash in drawer before closing the shift');
+    }
+
+    const closedById =
+      typeof payload.closed_by_id === 'string' && payload.closed_by_id.trim()
+        ? payload.closed_by_id.trim().slice(0, 48)
+        : undefined;
+    const closedByName =
+      String(payload.closed_by_name || user.username).trim().slice(0, 60) || user.username;
+    const verifiedByName =
+      String(payload.verified_by_name || user.username).trim().slice(0, 60) || undefined;
+    const closingNotes = String(payload.closing_notes || '').trim().slice(0, 200) || undefined;
+    const stamp = nowUtcIso();
+
+    return this.mutateVendorState(user.uid, (doc) => {
+      doc.shifts = doc.shifts || [];
+      const openIdx = doc.shifts.findIndex((s) =>
+        typeof payload.shift_id === 'string' && payload.shift_id.trim()
+          ? s.id === payload.shift_id && s.status === 'OPEN'
+          : s.status === 'OPEN'
+      );
+      if (openIdx < 0) {
+        throw new ApiError(404, 'No active open register shift found to close');
+      }
+      const targetShift = doc.shifts[openIdx];
+
+      const extraAudit = sanitizeAuditEventsInput(payload.pending_audit_events, {
+        shiftId: targetShift.id,
+        staffId: closedById,
+        staffName: closedByName,
+        nowIso: stamp,
+        makeId: () => `aud_${crypto.randomBytes(5).toString('hex')}`,
+      });
+      if (extraAudit.length > 0) {
+        doc.pos_audit_events = [...extraAudit, ...(doc.pos_audit_events || [])].slice(0, 400);
+      }
+
+      const preReport = summarizeElaborateZReport({
+        skus: doc.skus,
+        restocks: doc.restocks,
+        sales: doc.sales,
+        allSalesForDebtCollections: doc.sales,
+        shift: {
+          ...targetShift,
+          closed_at: stamp,
+        },
+        movements: doc.shift_movements || [],
+        auditEvents: doc.pos_audit_events || [],
+        unclaimedMpesaPool: (doc.mpesa_c2b_pool || []).filter((tx) => tx.status === 'UNCLAIMED'),
+        etimsConfig: doc.etims_config,
+        reportType: 'Z',
+        printedBy: closedByName,
+      });
+
+      const expectedCash = preReport.cash_drawer.expected_cash_in_drawer;
+      const variance = roundHalfUp2(rawDeclared - expectedCash);
+
+      const finalizedShift: RegisterShift = {
+        ...targetShift,
+        status: 'CLOSED',
+        ...(closedById ? { closed_by_id: closedById } : {}),
+        closed_by_name: closedByName,
+        ...(verifiedByName ? { verified_by_name: verifiedByName } : {}),
+        closed_at: stamp,
+        expected_cash_kes: expectedCash,
+        declared_cash_kes: rawDeclared,
+        cash_variance_kes: variance,
+        ...(denominations ? { denominations } : {}),
+        ...(closingNotes ? { closing_notes: closingNotes } : {}),
+        sale_count: preReport.shift_summary.saleCount,
+        net_revenue_kes: preReport.waterfall.net_sales_incl_vat,
+      };
+      doc.shifts[openIdx] = finalizedShift;
+
+      const finalReport = summarizeElaborateZReport({
+        skus: doc.skus,
+        restocks: doc.restocks,
+        sales: doc.sales,
+        allSalesForDebtCollections: doc.sales,
+        shift: finalizedShift,
+        movements: doc.shift_movements || [],
+        auditEvents: doc.pos_audit_events || [],
+        unclaimedMpesaPool: (doc.mpesa_c2b_pool || []).filter((tx) => tx.status === 'UNCLAIMED'),
+        etimsConfig: doc.etims_config,
+        reportType: 'Z',
+        printedBy: closedByName,
+      });
+
+      return {
+        changed: true,
+        result: {
+          closed_shift: finalizedShift,
+          active_shift: null as RegisterShift | null,
+          shifts: doc.shifts.slice(0, 30),
+          pos_audit_events: (doc.pos_audit_events || []).slice(0, 150),
+          z_report: finalReport,
+        },
+      };
+    });
+  }
+
+  async logPosAuditEvents(user: StoredUserRecord, payload: Record<string, unknown>) {
+    const stamp = nowUtcIso();
+    const staffId =
+      typeof payload.staff_id === 'string' && payload.staff_id.trim()
+        ? payload.staff_id.trim().slice(0, 48)
+        : undefined;
+    const staffName =
+      String(payload.staff_name || user.username).trim().slice(0, 60) || user.username;
+    const eventsRaw = Array.isArray(payload.events) ? payload.events : [payload];
+
+    return this.mutateVendorState(user.uid, (doc) => {
+      const openShift = (doc.shifts || []).find((s) => s.status === 'OPEN');
+      const incoming = sanitizeAuditEventsInput(eventsRaw, {
+        shiftId: openShift?.id,
+        staffId,
+        staffName,
+        nowIso: stamp,
+        makeId: () => `aud_${crypto.randomBytes(5).toString('hex')}`,
+      });
+      if (incoming.length === 0) {
+        return {
+          changed: false,
+          result: { pos_audit_events: (doc.pos_audit_events || []).slice(0, 150) },
+        };
+      }
+      doc.pos_audit_events = [...incoming, ...(doc.pos_audit_events || [])].slice(0, 400);
+      return {
+        changed: true,
+        result: { pos_audit_events: doc.pos_audit_events.slice(0, 150) },
+      };
+    });
   }
 
   async saveVendorDispatch(user: StoredUserRecord, payload: Record<string, unknown>) {

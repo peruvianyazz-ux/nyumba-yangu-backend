@@ -859,7 +859,7 @@ test('Worker concurrent sign-in succeeds for admin and dev1 without cross-reques
   // First request fails mid-DDL without poisoning module-level shared promises for subsequent requests
   const failedInitResp = await workerApp.fetch(new Request('https://example.workers.dev/api/policies'), env);
   assert.equal(failedInitResp.status, 500);
-  assert.equal(kv.get('schema:extended_v6'), undefined);
+  assert.equal(kv.get('schema:extended_v7'), undefined);
 
   // Burst concurrent sign-ins for admin and dev1 must all resolve independently
   const [adminRes, dev1Res, policiesRes] = await Promise.all([
@@ -895,7 +895,7 @@ test('Worker concurrent sign-in succeeds for admin and dev1 without cross-reques
   assert.ok(dev1Json.token);
 
   assert.equal(policiesRes.status, 200);
-  assert.equal(kv.get('schema:extended_v6')?.v, '1');
+  assert.equal(kv.get('schema:extended_v7')?.v, '1');
 
   // Guard against re-introducing cross-request promise caches in Worker code
   const workerSource = fs.readFileSync(path.join(process.cwd(), 'worker/index.ts'), 'utf8');
@@ -2046,9 +2046,9 @@ test('Cloudflare Worker handles /api/business/mpesa/config, /api/business/state,
         if (!sess) return null;
         return (users.get(String(sess.uid || '')) || null) as T | null;
       }
-      if (sql.includes('SELECT payload FROM vendor_states WHERE uid = ?')) {
+      if (sql.includes('FROM vendor_states WHERE uid = ?')) {
         const row = vendorStates.get(String(params[0] || ''));
-        return (row ? { payload: row.payload } : null) as T | null;
+        return (row ? { payload: row.payload, updated: row.updated } : null) as T | null;
       }
       return null;
     },
@@ -2079,6 +2079,25 @@ test('Cloudflare Worker handles /api/business/mpesa/config, /api/business/state,
         vendorStates.set(String(params[0] || ''), {
           payload: String(params[1] || ''),
           updated: String(params[2] || ''),
+        });
+      } else if (sql.startsWith('INSERT INTO vendor_states')) {
+        const uid = String(params[0] || '');
+        if (vendorStates.has(uid)) {
+          return { success: true, meta: { changes: 0 } };
+        }
+        vendorStates.set(uid, {
+          payload: String(params[1] || ''),
+          updated: String(params[2] || ''),
+        });
+      } else if (sql.startsWith('UPDATE vendor_states SET payload = ?, updated = ? WHERE uid = ? AND updated = ?')) {
+        const uid = String(params[2] || '');
+        const existing = vendorStates.get(uid);
+        if (!existing || existing.updated !== String(params[3] || '')) {
+          return { success: true, meta: { changes: 0 } };
+        }
+        vendorStates.set(uid, {
+          payload: String(params[0] || ''),
+          updated: String(params[1] || ''),
         });
       } else if (sql.startsWith('UPDATE users SET vendor_profile = ? WHERE uid = ?')) {
         const u = users.get(String(params[1] || ''));
@@ -2387,9 +2406,9 @@ test('Cloudflare Worker handles /api/business/card/config, ecr-push, ecr-status,
         if (!sess) return null;
         return (users.get(String(sess.uid || '')) || null) as T | null;
       }
-      if (sql.includes('SELECT payload FROM vendor_states WHERE uid = ?')) {
+      if (sql.includes('FROM vendor_states WHERE uid = ?')) {
         const row = vendorStates.get(String(params[0] || ''));
-        return (row ? { payload: row.payload } : null) as T | null;
+        return (row ? { payload: row.payload, updated: row.updated } : null) as T | null;
       }
       return null;
     },
@@ -2420,6 +2439,25 @@ test('Cloudflare Worker handles /api/business/card/config, ecr-push, ecr-status,
         vendorStates.set(String(params[0] || ''), {
           payload: String(params[1] || ''),
           updated: String(params[2] || ''),
+        });
+      } else if (sql.startsWith('INSERT INTO vendor_states')) {
+        const uid = String(params[0] || '');
+        if (vendorStates.has(uid)) {
+          return { success: true, meta: { changes: 0 } };
+        }
+        vendorStates.set(uid, {
+          payload: String(params[1] || ''),
+          updated: String(params[2] || ''),
+        });
+      } else if (sql.startsWith('UPDATE vendor_states SET payload = ?, updated = ? WHERE uid = ? AND updated = ?')) {
+        const uid = String(params[2] || '');
+        const existing = vendorStates.get(uid);
+        if (!existing || existing.updated !== String(params[3] || '')) {
+          return { success: true, meta: { changes: 0 } };
+        }
+        vendorStates.set(uid, {
+          payload: String(params[0] || ''),
+          updated: String(params[1] || ''),
         });
       }
       return { success: true, meta: { changes: 1 } };

@@ -31,8 +31,8 @@ import {
   KENYA_PDQ_ACQUIRERS,
   defaultCardTerminals,
 } from '../shared/cardEcr.ts';
-import { formatDisplayDate, formatMoney, formatQty } from '../shared/summaryCore.ts';
-import { printThermalReceiptDocument } from '../lib/pdfGenerator.ts';
+import { formatDisplayDate, formatMoney, formatQty, formatZReportWhatsAppDigest, computeCashDenominationsTotal } from '../shared/summaryCore.ts';
+import { printThermalReceiptDocument, printZReportThermal } from '../lib/pdfGenerator.ts';
 import { ProductThumbnail } from './ProductThumbnail.tsx';
 import type {
   BankSettlementStatus,
@@ -40,9 +40,11 @@ import type {
   BusinessTaxRegime,
   CardTerminalMode,
   CardTerminalProfile,
+  CashDenominations,
   CloudEcrProviderId,
   DarajaEnv,
   DarajaShortcodeType,
+  ElaborateZReportSummary,
   EtimsIntegrationMode,
   EtimsQueueItem,
   EtimsReceiptMetadata,
@@ -50,8 +52,11 @@ import type {
   KraTaxTypeCode,
   MerchantCardEcrConfig,
   MerchantDarajaConfig,
+  RegisterShift,
   SaleCaptureMode,
   SalePaymentMethod,
+  ShiftCashMovement,
+  ShiftCashMovementType,
   VendorRestockPurchase,
   VendorSale,
   VendorStaffMember,
@@ -3362,6 +3367,637 @@ export const CustomerQrDisplayModal: React.FC<{
             {isPaid ? 'Done' : 'Back to POS'}
           </button>
         </div>
+      </div>
+    </div>
+  );
+};
+
+export interface ShiftControlModalProps {
+  open: boolean;
+  mode: 'open' | 'movement' | 'close';
+  activeShift: RegisterShift | null;
+  shiftMovements: ShiftCashMovement[];
+  closedZReport: ElaborateZReportSummary | null;
+  shopName: string;
+  kraPin?: string;
+  dvcSrlNo?: string;
+  bhfId?: string;
+  location?: string;
+  operatorName: string;
+  hideProfit?: boolean;
+  saving: boolean;
+  onChangeMode: (nextMode: 'open' | 'movement' | 'close') => void;
+  onClose: () => void;
+  onOpenShift: (payload: { register_name: string; opening_float_kes: number }) => Promise<void>;
+  onRecordMovement: (payload: {
+    type: ShiftCashMovementType;
+    amount_kes: number;
+    reason: string;
+    authorized_by?: string;
+  }) => Promise<void>;
+  onBlindCloseShift: (payload: {
+    declared_cash_kes: number;
+    denominations: CashDenominations;
+    closing_notes?: string;
+    verified_by_name?: string;
+  }) => Promise<void>;
+  onNotify: (msg: string) => void;
+}
+
+export const ShiftControlModal: React.FC<ShiftControlModalProps> = ({
+  open,
+  mode,
+  activeShift,
+  shiftMovements,
+  closedZReport,
+  shopName,
+  kraPin,
+  dvcSrlNo,
+  bhfId,
+  location,
+  operatorName,
+  hideProfit,
+  saving,
+  onChangeMode,
+  onClose,
+  onOpenShift,
+  onRecordMovement,
+  onBlindCloseShift,
+  onNotify,
+}) => {
+  const [registerName, setRegisterName] = useState('Counter 1');
+  const [openingFloat, setOpeningFloat] = useState('0');
+  const [moveType, setMoveType] = useState<ShiftCashMovementType>('PAYOUT_EXPENSE');
+  const [moveAmount, setMoveAmount] = useState('');
+  const [moveReason, setMoveReason] = useState('');
+  const [moveAuthBy, setMoveAuthBy] = useState('');
+  const [denominations, setDenominations] = useState<CashDenominations>({
+    kes_1000: 0,
+    kes_500: 0,
+    kes_200: 0,
+    kes_100: 0,
+    kes_50: 0,
+    coins_kes: 0,
+  });
+  const [manualCountOverride, setManualCountOverride] = useState('');
+  const [closingNotes, setClosingNotes] = useState('');
+  const [verifiedBy, setVerifiedBy] = useState('');
+  const [formErr, setFormErr] = useState('');
+
+  useEffect(() => {
+    if (!open) return;
+    setFormErr('');
+    setMoveAmount('');
+    setMoveReason('');
+    setClosingNotes('');
+    setManualCountOverride('');
+    setDenominations({
+      kes_1000: 0,
+      kes_500: 0,
+      kes_200: 0,
+      kes_100: 0,
+      kes_50: 0,
+      coins_kes: 0,
+    });
+  }, [open, mode]);
+
+  const denomSubtotal = useMemo(() => computeCashDenominationsTotal(denominations), [denominations]);
+  const countedCashTotal = useMemo(() => {
+    if (denomSubtotal > 0) return denomSubtotal;
+    const raw = Number(manualCountOverride || 0);
+    return Number.isFinite(raw) && raw >= 0 ? Math.round(raw * 100) / 100 : 0;
+  }, [denomSubtotal, manualCountOverride]);
+
+  const activeMovements = useMemo(
+    () =>
+      activeShift
+        ? shiftMovements.filter((m) => m.shift_id === activeShift.id)
+        : [],
+    [activeShift, shiftMovements]
+  );
+
+  const zDigest = useMemo(
+    () =>
+      closedZReport
+        ? formatZReportWhatsAppDigest(shopName, closedZReport, { hideProfit })
+        : '',
+    [closedZReport, hideProfit, shopName]
+  );
+
+  if (!open) return null;
+
+  const handleOpenSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormErr('');
+    const fl = Math.max(0, Number(openingFloat || 0));
+    if (!Number.isFinite(fl)) {
+      setFormErr('Enter a valid opening float amount in KES.');
+      return;
+    }
+    try {
+      await onOpenShift({
+        register_name: registerName.trim() || 'Counter 1',
+        opening_float_kes: fl,
+      });
+    } catch (err) {
+      setFormErr(err instanceof Error ? err.message : 'Unable to open shift.');
+    }
+  };
+
+  const handleMoveSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormErr('');
+    const amt = Number(moveAmount || 0);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      setFormErr('Amount must be greater than KES 0.');
+      return;
+    }
+    if (moveReason.trim().length < 2) {
+      setFormErr('Enter a brief reason (e.g. Milk & tokens, Safe drop to manager).');
+      return;
+    }
+    try {
+      await onRecordMovement({
+        type: moveType,
+        amount_kes: amt,
+        reason: moveReason.trim(),
+        authorized_by: moveAuthBy.trim() || undefined,
+      });
+      setMoveAmount('');
+      setMoveReason('');
+    } catch (err) {
+      setFormErr(err instanceof Error ? err.message : 'Failed to save till cash movement.');
+    }
+  };
+
+  const handleCloseSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormErr('');
+    try {
+      await onBlindCloseShift({
+        declared_cash_kes: countedCashTotal,
+        denominations,
+        closing_notes: closingNotes.trim() || undefined,
+        verified_by_name: verifiedBy.trim() || undefined,
+      });
+    } catch (err) {
+      setFormErr(err instanceof Error ? err.message : 'Failed to close shift.');
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Register Shift & Blind Close Control"
+    >
+      <div className="bg-white rounded-2xl border border-slate-200 max-w-xl w-full max-h-[92vh] overflow-y-auto p-5 space-y-4 shadow-xl">
+        <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-3">
+          <div>
+            <h2 className="text-base font-bold text-slate-900">
+              {closedZReport
+                ? `Shift Closed — ${closedZReport.z_report_seq}`
+                : activeShift
+                  ? `${activeShift.z_report_seq} · ${activeShift.register_name}`
+                  : 'Open Register Shift'}
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              {closedZReport
+                ? 'Blind close completed and expected vs declared variance computed.'
+                : activeShift
+                  ? `Opened ${formatDisplayDate(activeShift.opened_at.slice(0, 10))} by ${activeShift.opened_by_name} · Float ${formatMoney(activeShift.opening_float_kes)}`
+                  : `Operator: ${operatorName} — Set opening cash float before taking counter payments.`}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close shift modal"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {closedZReport ? (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <p className="text-slate-500 font-semibold">Expected Drawer Cash</p>
+                <p className="text-base font-bold text-slate-900 mt-1 tabular-nums font-mono">
+                  {formatMoney(closedZReport.cash_drawer.expected_cash_in_drawer)}
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <p className="text-slate-500 font-semibold">Counted Declared Cash</p>
+                <p className="text-base font-bold text-slate-900 mt-1 tabular-nums font-mono">
+                  {formatMoney(closedZReport.cash_drawer.declared_cash ?? 0)}
+                </p>
+              </div>
+              <div
+                className={`rounded-xl border p-3 ${
+                  closedZReport.cash_drawer.variance_status === 'BALANCED'
+                    ? 'border-[#BCE6C6] bg-[#ECF9F0]'
+                    : closedZReport.cash_drawer.variance_status === 'OVER'
+                      ? 'border-amber-200 bg-amber-50'
+                      : 'border-red-200 bg-red-50'
+                }`}
+              >
+                <p className="font-semibold text-slate-700">
+                  Variance ({closedZReport.cash_drawer.variance_status})
+                </p>
+                <p className="text-base font-bold mt-1 tabular-nums font-mono text-slate-900">
+                  {closedZReport.cash_drawer.cash_variance && closedZReport.cash_drawer.cash_variance > 0
+                    ? '+'
+                    : ''}
+                  {formatMoney(closedZReport.cash_drawer.cash_variance ?? 0)}
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5 text-xs space-y-1.5">
+              <div className="flex justify-between">
+                <span className="text-slate-600">Net Sales (Incl. VAT)</span>
+                <strong className="tabular-nums font-mono">
+                  {formatMoney(closedZReport.waterfall.net_sales_incl_vat)}
+                </strong>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-600">Expected Collections (incl. Debt In)</span>
+                <strong className="tabular-nums font-mono">
+                  {formatMoney(closedZReport.waterfall.expected_total_collections)}
+                </strong>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-600">M-Pesa Auto / Manual*</span>
+                <span className="tabular-nums font-mono">
+                  {formatMoney(closedZReport.digital_audit.mpesa_daraja_auto)} /{' '}
+                  {formatMoney(closedZReport.digital_audit.mpesa_manual_til)}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-600">Manual Entries to Verify (*)</span>
+                <strong className="tabular-nums font-mono text-[#B45309]">
+                  {closedZReport.manual_audit_entries.length}
+                </strong>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard?.writeText(zDigest);
+                  onNotify('Z-Report WhatsApp digest copied to clipboard');
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                Copy Owner Digest
+              </button>
+              <a
+                href={`https://wa.me/?text=${encodeURIComponent(zDigest)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#BCE6C6] bg-[#ECF9F0] text-xs font-bold text-[#248F3B] hover:bg-emerald-100"
+              >
+                Share to WhatsApp
+              </a>
+              <button
+                type="button"
+                onClick={() =>
+                  printZReportThermal(
+                    shopName,
+                    kraPin,
+                    closedZReport,
+                    closedZReport.range_label,
+                    80,
+                    { hideProfit, dvcSrlNo, bhfId, location }
+                  )
+                }
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-bold"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                Print 80mm Z-Report
+              </button>
+            </div>
+          </div>
+        ) : (
+          <>
+            {activeShift && (
+              <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1 text-xs font-semibold">
+                <button
+                  type="button"
+                  onClick={() => onChangeMode('movement')}
+                  className={`px-3 py-1.5 rounded-lg ${
+                    mode === 'movement'
+                      ? 'bg-white text-slate-900 border border-slate-200'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Payout / Safe Drop
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeMode('close')}
+                  className={`px-3 py-1.5 rounded-lg ${
+                    mode === 'close'
+                      ? 'bg-slate-900 text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Blind Close Shift
+                </button>
+              </div>
+            )}
+
+            {formErr && (
+              <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 font-medium">
+                {formErr}
+              </div>
+            )}
+
+            {(mode === 'open' || !activeShift) && (
+              <form onSubmit={handleOpenSubmit} className="space-y-3 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">
+                      Register / Till Name
+                    </label>
+                    <input
+                      type="text"
+                      value={registerName}
+                      onChange={(e) => setRegisterName(e.target.value)}
+                      placeholder="Counter 1 / Main Till"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">
+                      Opening Cash Float (KES)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={openingFloat}
+                      onChange={(e) => setOpeningFloat(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-mono tabular-nums"
+                    />
+                  </div>
+                </div>
+                <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="px-4 py-2 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-bold disabled:opacity-50"
+                  >
+                    {saving ? 'Opening...' : 'Open Register Shift'}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {activeShift && mode === 'movement' && (
+              <form onSubmit={handleMoveSubmit} className="space-y-3 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">
+                      Movement Type
+                    </label>
+                    <select
+                      value={moveType}
+                      onChange={(e) => setMoveType(e.target.value as ShiftCashMovementType)}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
+                    >
+                      <option value="PAYOUT_EXPENSE">Cash Payout / Expense (-)</option>
+                      <option value="SAFE_DROP">Safe Drop to Manager (-)</option>
+                      <option value="FLOAT_TOPUP">Float Top-Up / Change (+)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">
+                      Amount (KES)
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      step="any"
+                      required
+                      value={moveAmount}
+                      onChange={(e) => setMoveAmount(e.target.value)}
+                      placeholder="e.g. 500"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-mono tabular-nums"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">
+                      Reason / Description
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={moveReason}
+                      onChange={(e) => setMoveReason(e.target.value)}
+                      placeholder="e.g. Carrier bags, Milk, Manager safe drop"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">
+                      Authorized By (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={moveAuthBy}
+                      onChange={(e) => setMoveAuthBy(e.target.value)}
+                      placeholder="Supervisor / Owner"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                    />
+                  </div>
+                </div>
+
+                {activeMovements.length > 0 && (
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-1.5 max-h-36 overflow-y-auto">
+                    <p className="text-[11px] font-bold uppercase text-slate-600">
+                      Movements This Shift ({activeMovements.length})
+                    </p>
+                    {activeMovements.map((mv) => (
+                      <div key={mv.id} className="flex justify-between gap-2 text-[11px]">
+                        <span className="text-slate-700 truncate">
+                          <strong>{mv.type.replace('_', ' ')}</strong> · {mv.reason} ({mv.recorded_by_name})
+                        </span>
+                        <span className="font-mono font-bold tabular-nums shrink-0">
+                          {mv.type === 'FLOAT_TOPUP' ? '+' : '-'}
+                          {formatMoney(mv.amount_kes)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700"
+                  >
+                    Close
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold disabled:opacity-50"
+                  >
+                    {saving ? 'Recording...' : 'Record Drawer Movement'}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {activeShift && mode === 'close' && (
+              <form onSubmit={handleCloseSubmit} className="space-y-3 text-xs">
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-slate-700">
+                  <strong>Blind Close Mode:</strong> Count physical notes and coins in the cash drawer before viewing expected till totals. Variance will be computed automatically on close.
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                  {(
+                    [
+                      ['kes_1000', 'KES 1,000 Notes', 1000],
+                      ['kes_500', 'KES 500 Notes', 500],
+                      ['kes_200', 'KES 200 Notes', 200],
+                      ['kes_100', 'KES 100 Notes', 100],
+                      ['kes_50', 'KES 50 Notes', 50],
+                    ] as const
+                  ).map(([field, label, mult]) => (
+                    <div key={field} className="rounded-xl border border-slate-200 bg-white p-2.5">
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                        {label}
+                      </label>
+                      <div className="flex items-center justify-between gap-2">
+                        <input
+                          type="number"
+                          min="0"
+                          step="1"
+                          value={denominations[field] || ''}
+                          placeholder="0"
+                          onChange={(e) =>
+                            setDenominations((prev) => ({
+                              ...prev,
+                              [field]: Math.max(0, Math.floor(Number(e.target.value || 0))),
+                            }))
+                          }
+                          className="w-20 rounded-lg border border-slate-300 px-2 py-1 text-xs font-mono tabular-nums"
+                        />
+                        <span className="text-[11px] font-mono tabular-nums text-slate-500">
+                          {formatMoney((denominations[field] || 0) * mult)}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                  <div className="rounded-xl border border-slate-200 bg-white p-2.5">
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      Coins Total (KES)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={denominations.coins_kes || ''}
+                      placeholder="0"
+                      onChange={(e) =>
+                        setDenominations((prev) => ({
+                          ...prev,
+                          coins_kes: Math.max(0, Number(e.target.value || 0)),
+                        }))
+                      }
+                      className="w-full rounded-lg border border-slate-300 px-2 py-1 text-xs font-mono tabular-nums"
+                    />
+                  </div>
+                </div>
+
+                {denomSubtotal === 0 && (
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">
+                      Or Enter Total Counted Cash Directly (KES)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={manualCountOverride}
+                      onChange={(e) => setManualCountOverride(e.target.value)}
+                      placeholder="0.00"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-mono tabular-nums"
+                    />
+                  </div>
+                )}
+
+                <div className="rounded-xl border border-[#BCE6C6] bg-[#ECF9F0] px-3.5 py-2.5 flex items-center justify-between">
+                  <span className="font-bold text-[#248F3B]">Counted Physical Cash Declared</span>
+                  <span className="text-lg font-extrabold text-slate-900 font-mono tabular-nums">
+                    {formatMoney(countedCashTotal)}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">
+                      Verified By Manager (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={verifiedBy}
+                      onChange={(e) => setVerifiedBy(e.target.value)}
+                      placeholder="Supervisor / Owner name"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">
+                      Closing Notes (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={closingNotes}
+                      onChange={(e) => setClosingNotes(e.target.value)}
+                      placeholder="Any variance explanation..."
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold disabled:opacity-50"
+                  >
+                    {saving ? 'Closing Shift...' : 'Confirm Blind Close & Issue Z-Report'}
+                  </button>
+                </div>
+              </form>
+            )}
+          </>
+        )}
       </div>
     </div>
   );

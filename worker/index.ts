@@ -28,7 +28,16 @@ import {
   makeSafeFallbackUsername,
   validateUsernamePolicy,
 } from '../src/shared/usernamePolicy.ts';
-import { isAdLive, sortLiveAds, summarizeBusiness, summarizeShiftPayments } from '../src/shared/summaryCore.ts';
+import {
+  computeCashDenominationsTotal,
+  isAdLive,
+  sanitizeAuditEventsInput,
+  sanitizeDenominations,
+  sortLiveAds,
+  summarizeBusiness,
+  summarizeElaborateZReport,
+  summarizeShiftPayments,
+} from '../src/shared/summaryCore.ts';
 import {
   applyChanges,
   defaultPolicies,
@@ -115,12 +124,16 @@ import {
   type MerchantDarajaConfig,
   type MpesaPaymentRecord,
   type Policies,
+  type PosAuditEvent,
   type PosConnectorStatus,
   type PosStkPaymentAttempt,
   type PosSyncEvent,
+  type RegisterShift,
   type SaleCaptureMode,
   type SalePaymentMethod,
   type SearchableUser,
+  type ShiftCashMovement,
+  type ShiftCashMovementType,
   type SponsoredAd,
   type SponsoredAdStatus,
   type SyncChange,
@@ -299,6 +312,10 @@ interface VendorStateDoc {
   card_ecr_config?: MerchantCardEcrConfig | null;
   card_secrets_enc?: string | null;
   pos_card_attempts?: UnifiedCardPaymentResult[];
+  shifts?: RegisterShift[];
+  shift_seq_counter?: number;
+  shift_movements?: ShiftCashMovement[];
+  pos_audit_events?: PosAuditEvent[];
 }
 
 interface MarketPriceRow {
@@ -1434,6 +1451,10 @@ function emptyVendorStateDoc(): VendorStateDoc {
     card_ecr_config: null,
     card_secrets_enc: null,
     pos_card_attempts: [],
+    shifts: [],
+    shift_seq_counter: 0,
+    shift_movements: [],
+    pos_audit_events: [],
   };
 }
 
@@ -1465,6 +1486,10 @@ function parseVendorStateDoc(payload?: string | null): VendorStateDoc {
       card_ecr_config: doc.card_ecr_config || null,
       card_secrets_enc: doc.card_secrets_enc || null,
       pos_card_attempts: Array.isArray(doc.pos_card_attempts) ? doc.pos_card_attempts : [],
+      shifts: Array.isArray(doc.shifts) ? doc.shifts : [],
+      shift_seq_counter: Number(doc.shift_seq_counter || 0) || 0,
+      shift_movements: Array.isArray(doc.shift_movements) ? doc.shift_movements : [],
+      pos_audit_events: Array.isArray(doc.pos_audit_events) ? doc.pos_audit_events : [],
     };
   } catch {
     return emptyVendorStateDoc();
@@ -1483,6 +1508,9 @@ function trimVendorStateDoc(doc: VendorStateDoc): VendorStateDoc {
     pos_stk_attempts: (doc.pos_stk_attempts || []).slice(0, 100),
     mpesa_c2b_pool: (doc.mpesa_c2b_pool || []).slice(0, 100),
     pos_card_attempts: (doc.pos_card_attempts || []).slice(0, 100),
+    shifts: (doc.shifts || []).slice(0, 60),
+    shift_movements: (doc.shift_movements || []).slice(0, 300),
+    pos_audit_events: (doc.pos_audit_events || []).slice(0, 400),
   };
 }
 
@@ -1754,7 +1782,7 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
   if (extendedTablesEnsured) return;
 
   try {
-    const schemaMarker = await kvGet(db, 'schema:extended_v6');
+    const schemaMarker = await kvGet(db, 'schema:extended_v7');
     if (schemaMarker === '1') {
       extendedTablesEnsured = true;
       return;
@@ -1774,6 +1802,9 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
     'CREATE TABLE IF NOT EXISTS transport_routes (id TEXT PRIMARY KEY, origin_county TEXT NOT NULL, origin_town TEXT NOT NULL, destination_county TEXT NOT NULL, destination_town TEXT NOT NULL, mode TEXT NOT NULL, operator_hint TEXT, distance_km REAL NOT NULL DEFAULT 0, est_duration_min INTEGER NOT NULL DEFAULT 0, fare_min_kes REAL NOT NULL DEFAULT 0, fare_max_kes REAL NOT NULL DEFAULT 0, fare_typical_kes REAL NOT NULL DEFAULT 0, notes TEXT)',
     'CREATE TABLE IF NOT EXISTS etims_counters (uid TEXT PRIMARY KEY, last_invc_no INTEGER NOT NULL DEFAULT 0, updated TEXT NOT NULL)',
     "CREATE TABLE IF NOT EXISTS etims_queue (id TEXT PRIMARY KEY, uid TEXT NOT NULL, receipt_id TEXT NOT NULL, invc_no INTEGER NOT NULL, org_invc_no INTEGER, rcpt_ty_cd TEXT NOT NULL DEFAULT 'S', mode TEXT NOT NULL DEFAULT 'oscu', payload_json TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'QUEUED_OFFLINE', attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT, created TEXT NOT NULL, updated TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS register_shifts (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, register_name TEXT NOT NULL DEFAULT 'Counter 1', z_report_seq TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'OPEN', opened_by_id TEXT, opened_by_name TEXT NOT NULL, closed_by_id TEXT, closed_by_name TEXT, verified_by_name TEXT, opened_at TEXT NOT NULL, closed_at TEXT, opening_float_kes REAL NOT NULL DEFAULT 0, expected_cash_kes REAL, declared_cash_kes REAL, cash_variance_kes REAL, denominations_json TEXT, closing_notes TEXT, z_report_snapshot_json TEXT)",
+    'CREATE TABLE IF NOT EXISTS shift_cash_movements (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, shift_id TEXT NOT NULL, movement_type TEXT NOT NULL, amount_kes REAL NOT NULL, reason TEXT NOT NULL, recorded_by_id TEXT, recorded_by_name TEXT NOT NULL, authorized_by TEXT, created_at TEXT NOT NULL)',
+    'CREATE TABLE IF NOT EXISTS pos_audit_events (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, shift_id TEXT, event_type TEXT NOT NULL, sku_id TEXT, sku_name TEXT, qty REAL, original_amount REAL, adjusted_amount REAL, delta_amount REAL, receipt_no TEXT, reason TEXT, staff_id TEXT, staff_name TEXT NOT NULL, created_at TEXT NOT NULL)',
   ];
   if (typeof db.batch === 'function') {
     await db.batch(createTableDdls.map((sql) => db.prepare(sql)));
@@ -1842,6 +1873,9 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
     'CREATE INDEX IF NOT EXISTS idx_vendor_listings_town_price ON vendor_listings (county, town, price ASC)',
     'CREATE INDEX IF NOT EXISTS idx_kv_store_expires ON kv_store (expires_at)',
     'CREATE INDEX IF NOT EXISTS idx_market_prices_canon_date ON market_prices (product, date DESC)',
+    'CREATE INDEX IF NOT EXISTS idx_register_shifts_tenant_opened ON register_shifts (tenant_id, opened_at DESC)',
+    'CREATE INDEX IF NOT EXISTS idx_shift_movements_shift ON shift_cash_movements (shift_id, created_at DESC)',
+    'CREATE INDEX IF NOT EXISTS idx_pos_audit_tenant_created ON pos_audit_events (tenant_id, created_at DESC)',
   ];
   for (const sql of indexDdls) {
     try {
@@ -1857,7 +1891,7 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
     await kvSet(db, 'migration:purge_legacy_pitch_v1', '1', null);
   }
   try {
-    await kvSet(db, 'schema:extended_v6', '1', null);
+    await kvSet(db, 'schema:extended_v7', '1', null);
   } catch {
     // Non-fatal if kv_store write fails during bootstrap
   }
@@ -4608,6 +4642,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           mpesa_c2b_pool: (state.mpesa_c2b_pool || []).slice(0, 40),
           card_ecr_config,
           pos_card_attempts: (state.pos_card_attempts || []).slice(0, 30),
+          active_shift: (state.shifts || []).find((s) => s.status === 'OPEN') || null,
+          shifts: (state.shifts || []).slice(0, 30),
+          shift_movements: (state.shift_movements || []).slice(0, 120),
+          pos_audit_events: (state.pos_audit_events || []).slice(0, 150),
         });
       }
 
@@ -4995,6 +5033,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                   batchReceiptNo: '',
                   pendingQueueItem: null as EtimsQueueItem | null,
                   cfg,
+                  incomingAudit: [] as PosAuditEvent[],
                 },
               };
             }
@@ -5135,6 +5174,22 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               const isPaidLine = r.paid === undefined ? pm !== 'credit' : Boolean(r.paid);
               if (pm === 'credit' && isPaidLine) batchCreditPaid = true;
 
+              const catalogUnitPrice =
+                r.catalog_unit_price !== undefined && Number(r.catalog_unit_price) >= 0
+                  ? Number(r.catalog_unit_price)
+                  : sku.sell_price;
+              const rawDiscount =
+                r.discount_amount !== undefined && Number(r.discount_amount) >= 0
+                  ? roundHalfUp2(Number(r.discount_amount))
+                  : catalogUnitPrice > unitPrice
+                    ? roundHalfUp2((catalogUnitPrice - unitPrice) * qty)
+                    : 0;
+              const activeOpenShift = (s.shifts || []).find((sh) => sh.status === 'OPEN');
+              const rowShiftId =
+                typeof r.shift_id === 'string' && r.shift_id.trim()
+                  ? r.shift_id.trim().slice(0, 48)
+                  : activeOpenShift?.id;
+
               added.push({
                 id: randomHex(5),
                 receipt_id: batchReceiptId,
@@ -5144,11 +5199,15 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                 ...(sku.image_url ? { image_url: sku.image_url } : {}),
                 qty,
                 unit_price: unitPrice,
+                catalog_unit_price: catalogUnitPrice,
+                ...(rawDiscount > 0 ? { discount_amount: rawDiscount } : {}),
                 cost_price: sku.cost_price,
                 total,
                 profit: roundHalfUp2(total - cogs),
                 channel: 'manual',
                 date: String(r.date || cleanDate).slice(0, 10),
+                created_at: stamp,
+                ...(rowShiftId ? { shift_id: rowShiftId } : {}),
                 note: String(r.note || '').trim().slice(0, 160) || undefined,
                 payment_method: pm,
                 capture_mode: captureMode,
@@ -5307,6 +5366,43 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             }
 
             s.sales = [...added, ...s.sales];
+            const activeOpenShift = (s.shifts || []).find((sh) => sh.status === 'OPEN');
+            const incomingAudit = sanitizeAuditEventsInput(body.audit_events, {
+              shiftId: added[0]?.shift_id || activeOpenShift?.id,
+              staffId: added[0]?.cashier_id,
+              staffName: batchCashierName || user.username,
+              nowIso: stamp,
+              makeId: () => `aud_${randomHex(5)}`,
+            });
+            for (const line of added) {
+              if (
+                line.catalog_unit_price &&
+                line.unit_price < line.catalog_unit_price - 0.01 &&
+                !incomingAudit.some(
+                  (ev) => ev.event_type === 'PRICE_OVERRIDE' && ev.sku_id === line.sku_id && ev.receipt_no === line.receipt_no
+                )
+              ) {
+                incomingAudit.push({
+                  id: `aud_${randomHex(5)}`,
+                  ...(line.shift_id ? { shift_id: line.shift_id } : {}),
+                  event_type: 'PRICE_OVERRIDE',
+                  sku_id: line.sku_id,
+                  sku_name: line.sku_name,
+                  qty: line.qty,
+                  original_amount: roundHalfUp2(line.catalog_unit_price * line.qty),
+                  adjusted_amount: line.total,
+                  delta_amount: roundHalfUp2((line.catalog_unit_price - line.unit_price) * line.qty),
+                  receipt_no: line.receipt_no,
+                  reason: 'POS price override at counter',
+                  ...(line.cashier_id ? { staff_id: line.cashier_id } : {}),
+                  staff_name: line.cashier_name || batchCashierName || user.username,
+                  created_at: stamp,
+                });
+              }
+            }
+            if (incomingAudit.length > 0) {
+              s.pos_audit_events = [...incomingAudit, ...(s.pos_audit_events || [])].slice(0, 400);
+            }
             return {
               changed: true,
               result: {
@@ -5315,6 +5411,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                 batchReceiptNo,
                 pendingQueueItem,
                 cfg,
+                incomingAudit,
               },
             };
           }
@@ -5383,6 +5480,35 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         }
 
         await syncTouchedVendorListingsEdge(env.DB, user, finalState.skus, touchedSkuIds, false);
+        if (Array.isArray(commitMeta.incomingAudit) && commitMeta.incomingAudit.length > 0) {
+          await ensureExtendedTables(env.DB);
+          const auditStmts = commitMeta.incomingAudit.map((ev) =>
+            env.DB
+              .prepare(
+                'INSERT OR IGNORE INTO pos_audit_events (id, tenant_id, shift_id, event_type, sku_id, sku_name, qty, original_amount, adjusted_amount, delta_amount, receipt_no, reason, staff_id, staff_name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+              )
+              .bind(
+                ev.id,
+                user.uid,
+                ev.shift_id || null,
+                ev.event_type,
+                ev.sku_id || null,
+                ev.sku_name || null,
+                ev.qty ?? null,
+                ev.original_amount ?? null,
+                ev.adjusted_amount ?? null,
+                ev.delta_amount ?? null,
+                ev.receipt_no || null,
+                ev.reason || null,
+                ev.staff_id || null,
+                ev.staff_name,
+                ev.created_at
+              )
+          );
+          if (typeof env.DB.batch === 'function') {
+            await env.DB.batch(auditStmts).catch(() => undefined);
+          }
+        }
         return json({
           skus: finalState.skus,
           sales: finalState.sales,
@@ -5394,6 +5520,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           ),
           etims_queue: finalState.etims_queue || [],
           mpesa_c2b_pool: (finalState.mpesa_c2b_pool || []).slice(0, 40),
+          pos_audit_events: (finalState.pos_audit_events || []).slice(0, 150),
           state_version: finalVersion,
         });
       }
@@ -5518,6 +5645,23 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               touchedSkuIds.add(sku.id);
             }
             s.sales.splice(idx, 1);
+            const voidEvent: PosAuditEvent = {
+              id: `aud_${randomHex(5)}`,
+              ...(existing.shift_id ? { shift_id: existing.shift_id } : {}),
+              event_type: 'SALE_VOIDED',
+              sku_id: existing.sku_id,
+              sku_name: existing.sku_name,
+              qty: existing.qty,
+              original_amount: existing.total,
+              adjusted_amount: 0,
+              delta_amount: existing.total,
+              receipt_no: existing.receipt_no || existing.receipt_id,
+              reason: String(body.reason || 'Deleted non-fiscalized sale entry').trim().slice(0, 140),
+              staff_id: typeof body.staff_id === 'string' ? body.staff_id.slice(0, 48) : existing.cashier_id,
+              staff_name: String(body.staff_name || existing.cashier_name || user.username).trim().slice(0, 60),
+              created_at: stamp,
+            };
+            s.pos_audit_events = [voidEvent, ...(s.pos_audit_events || [])].slice(0, 400);
           } else {
             const nextQty = body.qty !== undefined ? Number(body.qty) : existing.qty;
             const nextPrice = body.unit_price !== undefined ? Number(body.unit_price) : existing.unit_price;
@@ -5620,7 +5764,380 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           return { changed: true, result: undefined };
         });
         await syncTouchedVendorListingsEdge(env.DB, user, state.skus, touchedSkuIds, false);
-        return json({ skus: state.skus, sales: state.sales, state_version: version });
+        return json({
+          skus: state.skus,
+          sales: state.sales,
+          pos_audit_events: (state.pos_audit_events || []).slice(0, 150),
+          state_version: version,
+        });
+      }
+
+      if (pathname === '/api/business/shifts/open' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        const registerName = String(body.register_name || 'Counter 1').trim().slice(0, 60) || 'Counter 1';
+        const openingFloat = Math.max(0, roundHalfUp2(Number(body.opening_float_kes ?? 0) || 0));
+        const openedById =
+          typeof body.opened_by_id === 'string' && body.opened_by_id.trim()
+            ? body.opened_by_id.trim().slice(0, 48)
+            : undefined;
+        const openedByName =
+          String(body.opened_by_name || user.username).trim().slice(0, 60) || user.username;
+        const stamp = nowUtcIso();
+        const { state, result, version } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
+          s.shifts = s.shifts || [];
+          const alreadyOpen = s.shifts.find((sh) => sh.status === 'OPEN');
+          if (alreadyOpen) {
+            throw new EdgeApiError(
+              409,
+              `Shift ${alreadyOpen.z_report_seq} (${alreadyOpen.register_name}) is already open. Close it before opening a new shift.`
+            );
+          }
+          const nextSeq = Math.max(Number(s.shift_seq_counter || 0), s.shifts.length) + 1;
+          s.shift_seq_counter = nextSeq;
+          const shift: RegisterShift = {
+            id: `shf_${randomHex(5)}`,
+            register_name: registerName,
+            z_report_seq: `Z-${String(nextSeq).padStart(4, '0')}`,
+            status: 'OPEN',
+            ...(openedById ? { opened_by_id: openedById } : {}),
+            opened_by_name: openedByName,
+            opened_at: stamp,
+            opening_float_kes: openingFloat,
+          };
+          s.shifts = [shift, ...s.shifts].slice(0, 60);
+          return { changed: true, result: shift };
+        });
+        await ensureExtendedTables(env.DB);
+        await env.DB
+          .prepare(
+            'INSERT OR REPLACE INTO register_shifts (id, tenant_id, register_name, z_report_seq, status, opened_by_id, opened_by_name, opened_at, opening_float_kes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+          )
+          .bind(
+            result.id,
+            user.uid,
+            result.register_name,
+            result.z_report_seq,
+            result.status,
+            result.opened_by_id || null,
+            result.opened_by_name,
+            result.opened_at,
+            result.opening_float_kes
+          )
+          .run()
+          .catch(() => undefined);
+        return json({
+          active_shift: result,
+          shifts: (state.shifts || []).slice(0, 30),
+          state_version: version,
+        });
+      }
+
+      if (pathname === '/api/business/shifts/movement' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        const rawType = String(body.type || '').trim();
+        const mType: ShiftCashMovementType =
+          rawType === 'SAFE_DROP'
+            ? 'SAFE_DROP'
+            : rawType === 'FLOAT_TOPUP'
+              ? 'FLOAT_TOPUP'
+              : 'PAYOUT_EXPENSE';
+        const amountKes = roundHalfUp2(Number(body.amount_kes ?? 0) || 0);
+        if (!Number.isFinite(amountKes) || amountKes <= 0) {
+          return json({ error: 'Enter a cash movement amount greater than 0' }, 400);
+        }
+        const reason = String(body.reason || '').trim().slice(0, 140);
+        if (reason.length < 2) {
+          return json({ error: 'Enter a reason/description for this cash drawer movement' }, 400);
+        }
+        const recordedById =
+          typeof body.recorded_by_id === 'string' && body.recorded_by_id.trim()
+            ? body.recorded_by_id.trim().slice(0, 48)
+            : undefined;
+        const recordedByName =
+          String(body.recorded_by_name || user.username).trim().slice(0, 60) || user.username;
+        const authorizedBy =
+          String(body.authorized_by || user.username).trim().slice(0, 60) || undefined;
+        const stamp = nowUtcIso();
+        const { state, result, version } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
+          s.shifts = s.shifts || [];
+          const targetShift =
+            (typeof body.shift_id === 'string' &&
+              s.shifts.find((sh) => sh.id === body.shift_id && sh.status === 'OPEN')) ||
+            s.shifts.find((sh) => sh.status === 'OPEN');
+          if (!targetShift) {
+            throw new EdgeApiError(
+              400,
+              'Open a register shift first before recording a till payout or safe drop'
+            );
+          }
+          const movement: ShiftCashMovement = {
+            id: `mov_${randomHex(5)}`,
+            shift_id: targetShift.id,
+            type: mType,
+            amount_kes: amountKes,
+            reason,
+            ...(recordedById ? { recorded_by_id: recordedById } : {}),
+            recorded_by_name: recordedByName,
+            ...(authorizedBy ? { authorized_by: authorizedBy } : {}),
+            created_at: stamp,
+          };
+          s.shift_movements = [movement, ...(s.shift_movements || [])].slice(0, 300);
+          return { changed: true, result: movement };
+        });
+        await ensureExtendedTables(env.DB);
+        await env.DB
+          .prepare(
+            'INSERT OR IGNORE INTO shift_cash_movements (id, tenant_id, shift_id, movement_type, amount_kes, reason, recorded_by_id, recorded_by_name, authorized_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+          )
+          .bind(
+            result.id,
+            user.uid,
+            result.shift_id,
+            result.type,
+            result.amount_kes,
+            result.reason,
+            result.recorded_by_id || null,
+            result.recorded_by_name,
+            result.authorized_by || null,
+            result.created_at
+          )
+          .run()
+          .catch(() => undefined);
+        return json({
+          movement: result,
+          shift_movements: (state.shift_movements || []).slice(0, 120),
+          state_version: version,
+        });
+      }
+
+      if (pathname === '/api/business/shifts/close' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        const denominations = sanitizeDenominations(body.denominations);
+        const hasDenom = Boolean(
+          denominations &&
+            (denominations.kes_1000 > 0 ||
+              denominations.kes_500 > 0 ||
+              denominations.kes_200 > 0 ||
+              denominations.kes_100 > 0 ||
+              denominations.kes_50 > 0 ||
+              denominations.coins_kes > 0)
+        );
+        const rawDeclared =
+          body.declared_cash_kes !== undefined && body.declared_cash_kes !== ''
+            ? roundHalfUp2(Math.max(0, Number(body.declared_cash_kes) || 0))
+            : hasDenom
+              ? computeCashDenominationsTotal(denominations)
+              : NaN;
+        if (!Number.isFinite(rawDeclared) || rawDeclared < 0) {
+          return json({ error: 'Enter the counted cash in drawer before closing the shift' }, 400);
+        }
+        const closedById =
+          typeof body.closed_by_id === 'string' && body.closed_by_id.trim()
+            ? body.closed_by_id.trim().slice(0, 48)
+            : undefined;
+        const closedByName =
+          String(body.closed_by_name || user.username).trim().slice(0, 60) || user.username;
+        const verifiedByName =
+          String(body.verified_by_name || user.username).trim().slice(0, 60) || undefined;
+        const closingNotes = String(body.closing_notes || '').trim().slice(0, 200) || undefined;
+        const stamp = nowUtcIso();
+
+        const { state, result, version } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
+          s.shifts = s.shifts || [];
+          const openIdx = s.shifts.findIndex((sh) =>
+            typeof body.shift_id === 'string' && body.shift_id.trim()
+              ? sh.id === body.shift_id && sh.status === 'OPEN'
+              : sh.status === 'OPEN'
+          );
+          if (openIdx < 0) {
+            throw new EdgeApiError(404, 'No active open register shift found to close');
+          }
+          const targetShift = s.shifts[openIdx];
+          const extraAudit = sanitizeAuditEventsInput(body.pending_audit_events, {
+            shiftId: targetShift.id,
+            staffId: closedById,
+            staffName: closedByName,
+            nowIso: stamp,
+            makeId: () => `aud_${randomHex(5)}`,
+          });
+          if (extraAudit.length > 0) {
+            s.pos_audit_events = [...extraAudit, ...(s.pos_audit_events || [])].slice(0, 400);
+          }
+          const preReport = summarizeElaborateZReport({
+            skus: s.skus,
+            restocks: s.restocks,
+            sales: s.sales,
+            allSalesForDebtCollections: s.sales,
+            shift: { ...targetShift, closed_at: stamp },
+            movements: s.shift_movements || [],
+            auditEvents: s.pos_audit_events || [],
+            unclaimedMpesaPool: (s.mpesa_c2b_pool || []).filter((tx) => tx.status === 'UNCLAIMED'),
+            etimsConfig: s.etims_config,
+            reportType: 'Z',
+            printedBy: closedByName,
+          });
+          const expectedCash = preReport.cash_drawer.expected_cash_in_drawer;
+          const variance = roundHalfUp2(rawDeclared - expectedCash);
+          const finalizedShift: RegisterShift = {
+            ...targetShift,
+            status: 'CLOSED',
+            ...(closedById ? { closed_by_id: closedById } : {}),
+            closed_by_name: closedByName,
+            ...(verifiedByName ? { verified_by_name: verifiedByName } : {}),
+            closed_at: stamp,
+            expected_cash_kes: expectedCash,
+            declared_cash_kes: rawDeclared,
+            cash_variance_kes: variance,
+            ...(denominations ? { denominations } : {}),
+            ...(closingNotes ? { closing_notes: closingNotes } : {}),
+            sale_count: preReport.shift_summary.saleCount,
+            net_revenue_kes: preReport.waterfall.net_sales_incl_vat,
+          };
+          s.shifts[openIdx] = finalizedShift;
+          const finalReport = summarizeElaborateZReport({
+            skus: s.skus,
+            restocks: s.restocks,
+            sales: s.sales,
+            allSalesForDebtCollections: s.sales,
+            shift: finalizedShift,
+            movements: s.shift_movements || [],
+            auditEvents: s.pos_audit_events || [],
+            unclaimedMpesaPool: (s.mpesa_c2b_pool || []).filter((tx) => tx.status === 'UNCLAIMED'),
+            etimsConfig: s.etims_config,
+            reportType: 'Z',
+            printedBy: closedByName,
+          });
+          return {
+            changed: true,
+            result: { finalizedShift, finalReport, extraAudit },
+          };
+        });
+
+        await ensureExtendedTables(env.DB);
+        const closeBatch: D1PreparedStatement[] = [
+          env.DB
+            .prepare(
+              'INSERT OR REPLACE INTO register_shifts (id, tenant_id, register_name, z_report_seq, status, opened_by_id, opened_by_name, closed_by_id, closed_by_name, verified_by_name, opened_at, closed_at, opening_float_kes, expected_cash_kes, declared_cash_kes, cash_variance_kes, denominations_json, closing_notes, z_report_snapshot_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+            )
+            .bind(
+              result.finalizedShift.id,
+              user.uid,
+              result.finalizedShift.register_name,
+              result.finalizedShift.z_report_seq,
+              'CLOSED',
+              result.finalizedShift.opened_by_id || null,
+              result.finalizedShift.opened_by_name,
+              result.finalizedShift.closed_by_id || null,
+              result.finalizedShift.closed_by_name || null,
+              result.finalizedShift.verified_by_name || null,
+              result.finalizedShift.opened_at,
+              result.finalizedShift.closed_at || stamp,
+              result.finalizedShift.opening_float_kes,
+              result.finalizedShift.expected_cash_kes ?? 0,
+              result.finalizedShift.declared_cash_kes ?? 0,
+              result.finalizedShift.cash_variance_kes ?? 0,
+              result.finalizedShift.denominations
+                ? JSON.stringify(result.finalizedShift.denominations)
+                : null,
+              result.finalizedShift.closing_notes || null,
+              JSON.stringify(result.finalReport)
+            ),
+          ...result.extraAudit.map((ev) =>
+            env.DB
+              .prepare(
+                'INSERT OR IGNORE INTO pos_audit_events (id, tenant_id, shift_id, event_type, sku_id, sku_name, qty, original_amount, adjusted_amount, delta_amount, receipt_no, reason, staff_id, staff_name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+              )
+              .bind(
+                ev.id,
+                user.uid,
+                ev.shift_id || null,
+                ev.event_type,
+                ev.sku_id || null,
+                ev.sku_name || null,
+                ev.qty ?? null,
+                ev.original_amount ?? null,
+                ev.adjusted_amount ?? null,
+                ev.delta_amount ?? null,
+                ev.receipt_no || null,
+                ev.reason || null,
+                ev.staff_id || null,
+                ev.staff_name,
+                ev.created_at
+              )
+          ),
+        ];
+        if (typeof env.DB.batch === 'function') {
+          await env.DB.batch(closeBatch).catch(() => undefined);
+        }
+
+        return json({
+          closed_shift: result.finalizedShift,
+          active_shift: null,
+          shifts: (state.shifts || []).slice(0, 30),
+          pos_audit_events: (state.pos_audit_events || []).slice(0, 150),
+          z_report: result.finalReport,
+          state_version: version,
+        });
+      }
+
+      if (pathname === '/api/business/pos-audit' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        const stamp = nowUtcIso();
+        const staffId =
+          typeof body.staff_id === 'string' && body.staff_id.trim()
+            ? body.staff_id.trim().slice(0, 48)
+            : undefined;
+        const staffName =
+          String(body.staff_name || user.username).trim().slice(0, 60) || user.username;
+        const eventsRaw = Array.isArray(body.events) ? body.events : [body];
+        const { state, result, version } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
+          const openShift = (s.shifts || []).find((sh) => sh.status === 'OPEN');
+          const incoming = sanitizeAuditEventsInput(eventsRaw, {
+            shiftId: openShift?.id,
+            staffId,
+            staffName,
+            nowIso: stamp,
+            makeId: () => `aud_${randomHex(5)}`,
+          });
+          if (incoming.length === 0) {
+            return { changed: false, result: [] as PosAuditEvent[] };
+          }
+          s.pos_audit_events = [...incoming, ...(s.pos_audit_events || [])].slice(0, 400);
+          return { changed: true, result: incoming };
+        });
+        if (result.length > 0) {
+          await ensureExtendedTables(env.DB);
+          const stmts = result.map((ev) =>
+            env.DB
+              .prepare(
+                'INSERT OR IGNORE INTO pos_audit_events (id, tenant_id, shift_id, event_type, sku_id, sku_name, qty, original_amount, adjusted_amount, delta_amount, receipt_no, reason, staff_id, staff_name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+              )
+              .bind(
+                ev.id,
+                user.uid,
+                ev.shift_id || null,
+                ev.event_type,
+                ev.sku_id || null,
+                ev.sku_name || null,
+                ev.qty ?? null,
+                ev.original_amount ?? null,
+                ev.adjusted_amount ?? null,
+                ev.delta_amount ?? null,
+                ev.receipt_no || null,
+                ev.reason || null,
+                ev.staff_id || null,
+                ev.staff_name,
+                ev.created_at
+              )
+          );
+          if (typeof env.DB.batch === 'function') {
+            await env.DB.batch(stmts).catch(() => undefined);
+          }
+        }
+        return json({
+          pos_audit_events: (state.pos_audit_events || []).slice(0, 150),
+          state_version: version,
+        });
       }
 
       if (pathname === '/api/business/dispatches' && request.method === 'POST') {

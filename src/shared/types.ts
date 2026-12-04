@@ -418,11 +418,15 @@ export interface VendorSale {
   image_url?: string;
   qty: number;
   unit_price: number;
+  catalog_unit_price?: number;
+  discount_amount?: number;
   cost_price: number;
   total: number;
   profit: number;
   channel: 'manual' | 'pos';
   date: string;
+  created_at?: string;
+  shift_id?: string;
   note?: string;
   payment_method?: SalePaymentMethod;
   capture_mode?: SaleCaptureMode;
@@ -811,6 +815,186 @@ export interface ShiftPaymentSummary {
   overdueCreditCount?: number;
   breakdown?: ShiftZReportChannelRow[];
   cashierBreakdown?: ShiftZReportCashierRow[];
+}
+
+export interface CashDenominations {
+  kes_1000: number;
+  kes_500: number;
+  kes_200: number;
+  kes_100: number;
+  kes_50: number;
+  coins_kes: number;
+}
+
+export type ShiftCashMovementType = 'PAYOUT_EXPENSE' | 'SAFE_DROP' | 'FLOAT_TOPUP';
+
+export interface ShiftCashMovement {
+  id: string;
+  shift_id: string;
+  type: ShiftCashMovementType;
+  amount_kes: number;
+  reason: string;
+  recorded_by_id?: string;
+  recorded_by_name: string;
+  authorized_by?: string;
+  created_at: string;
+}
+
+export type PosAuditEventType =
+  | 'SALE_VOIDED'
+  | 'CART_LINE_REMOVED'
+  | 'PRICE_OVERRIDE'
+  | 'MANUAL_DISCOUNT'
+  | 'NO_SALE_DRAWER_OPEN';
+
+export interface PosAuditEvent {
+  id: string;
+  shift_id?: string;
+  event_type: PosAuditEventType;
+  sku_id?: string;
+  sku_name?: string;
+  qty?: number;
+  original_amount?: number;
+  adjusted_amount?: number;
+  delta_amount?: number;
+  receipt_no?: string;
+  reason?: string;
+  staff_id?: string;
+  staff_name: string;
+  created_at: string;
+}
+
+export interface RegisterShift {
+  id: string;
+  register_name: string;
+  z_report_seq: string;
+  status: 'OPEN' | 'CLOSED';
+  opened_by_id?: string;
+  opened_by_name: string;
+  closed_by_id?: string;
+  closed_by_name?: string;
+  verified_by_name?: string;
+  opened_at: string;
+  closed_at?: string;
+  opening_float_kes: number;
+  expected_cash_kes?: number;
+  declared_cash_kes?: number;
+  cash_variance_kes?: number;
+  denominations?: CashDenominations;
+  closing_notes?: string;
+  sale_count?: number;
+  net_revenue_kes?: number;
+}
+
+export interface ManualAuditEntryRow {
+  sale_id: string;
+  receipt_no: string;
+  date: string;
+  cashier_name: string;
+  payment_method: SalePaymentMethod;
+  provider: string;
+  reference: string;
+  capture_mode: SaleCaptureMode;
+  settlement_status?: BankSettlementStatus;
+  amount: number;
+  flag_reason: string;
+}
+
+export interface CategoryPerformanceRow {
+  category: string;
+  units_sold: number;
+  net_revenue: number;
+  share_pct: number;
+}
+
+export interface ElaborateZReportSummary {
+  report_type: 'X' | 'Z';
+  z_report_seq: string;
+  register_name: string;
+  range_label: string;
+  opened_at?: string;
+  closed_at?: string;
+  opened_by?: string;
+  closed_by?: string;
+  verified_by?: string;
+  printed_by: string;
+  active_cashiers: string[];
+  waterfall: {
+    gross_sales_incl_vat: number;
+    discounts_given: number;
+    credit_notes_issued: number;
+    net_sales_incl_vat: number;
+    credit_sales_on_account: number;
+    debt_collections_cash: number;
+    debt_collections_mpesa: number;
+    debt_collections_bank: number;
+    debt_collections_card: number;
+    debt_collections_wallet: number;
+    debt_collections_total: number;
+    expected_total_collections: number;
+  };
+  cash_drawer: {
+    opening_float: number;
+    cash_sales_net: number;
+    cash_debt_collections: number;
+    float_topups: number;
+    payout_expenses: number;
+    safe_drops: number;
+    expected_cash_in_drawer: number;
+    declared_cash: number | null;
+    cash_variance: number | null;
+    variance_status: 'OPEN' | 'BALANCED' | 'OVER' | 'SHORT';
+    denominations?: CashDenominations;
+  };
+  digital_audit: {
+    mpesa_daraja_auto: number;
+    mpesa_manual_til: number;
+    wallet_qr_total: number;
+    mpesa_unclaimed_pool_count: number;
+    mpesa_unclaimed_pool_total: number;
+    card_acquirers: Array<{
+      acquirer: string;
+      auto_total: number;
+      manual_total: number;
+      total: number;
+      tx_count: number;
+    }>;
+    bank_rails: Array<{
+      channel: string;
+      verified_total: number;
+      pending_total: number;
+      tx_count: number;
+    }>;
+  };
+  manual_audit_entries: ManualAuditEntryRow[];
+  unclaimed_mpesa_items: C2bPoolTransaction[];
+  kra_tax: BusinessTaxBreakdownSummary & {
+    b2b_pin_invoice_count: number;
+    b2b_pin_invoice_total: number;
+  };
+  loss_prevention: {
+    void_count: number;
+    void_total: number;
+    credit_note_count: number;
+    credit_note_total: number;
+    cart_removal_count: number;
+    cart_removal_total: number;
+    price_override_count: number;
+    price_override_delta: number;
+    manual_discount_total: number;
+    no_sale_drawer_opens: number;
+    recent_events: PosAuditEvent[];
+  };
+  category_performance: CategoryPerformanceRow[];
+  low_stock_sku_count: number;
+  profitability: {
+    cogs_total: number;
+    gross_profit: number;
+    gross_margin_pct: number;
+    post_tax_net_profit: number;
+  };
+  movements: ShiftCashMovement[];
+  shift_summary: ShiftPaymentSummary;
 }
 
 export interface BusinessTaxBreakdownSummary {

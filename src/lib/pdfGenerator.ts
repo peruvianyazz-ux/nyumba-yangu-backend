@@ -4,12 +4,18 @@ import {
   formatMoney,
   formatQty,
   summarizeBusiness,
+  summarizeElaborateZReport,
   summarizeShiftPayments,
 } from '../shared/summaryCore.ts';
 import { COPYRIGHT_NOTICE } from '../shared/syncCore.ts';
 import type {
+  C2bPoolTransaction,
+  ElaborateZReportSummary,
   EtimsVendorConfig,
   HouseholdData,
+  PosAuditEvent,
+  RegisterShift,
+  ShiftCashMovement,
   ShiftPaymentSummary,
   VendorRestockPurchase,
   VendorSale,
@@ -87,14 +93,24 @@ export function printThermalReceiptDocument(
 export function printZReportThermal(
   shopName: string,
   kraPin: string | undefined,
-  summary: ShiftPaymentSummary,
+  summaryOrReport: ShiftPaymentSummary | ElaborateZReportSummary,
   rangeLabel: string,
-  widthMm: 58 | 80 = 80
+  widthMm: 58 | 80 = 80,
+  options?: {
+    hideProfit?: boolean;
+    dvcSrlNo?: string;
+    bhfId?: string;
+    location?: string;
+  }
 ): void {
   const fontSize = widthMm === 58 ? '10px' : '11px';
-  const breakdownRows = (summary.breakdown || [])
-    .map(
-      (row) => `
+  const isElaborate = 'waterfall' in summaryOrReport;
+
+  if (!isElaborate) {
+    const summary = summaryOrReport;
+    const breakdownRows = (summary.breakdown || [])
+      .map(
+        (row) => `
       <tr>
         <td style="padding:3px 0;border-bottom:1px dotted #cbd5e1">
           <div style="font-weight:700">${escapeHtml(row.payment_method.toUpperCase())} (${escapeHtml(row.kra_code)})</div>
@@ -104,8 +120,101 @@ export function printZReportThermal(
           ${escapeHtml(formatMoney(row.total_amount))}
         </td>
       </tr>`
-    )
-    .join('');
+      )
+      .join('');
+
+    const cashierRows = (summary.cashierBreakdown || [])
+      .map(
+        (c) => `
+      <tr>
+        <td style="padding:3px 0;border-bottom:1px dotted #cbd5e1">
+          <div style="font-weight:700">${escapeHtml(c.cashier_name)} (${c.tx_count})</div>
+          <div style="font-size:9px;color:#475569">Cash ${escapeHtml(formatMoney(c.cash_amount))} · M-Pesa ${escapeHtml(formatMoney(c.mpesa_amount + c.wallet_amount))} · Bank ${escapeHtml(formatMoney(c.bank_amount))}</div>
+        </td>
+        <td style="padding:3px 0;border-bottom:1px dotted #cbd5e1;text-align:right;font-weight:700;vertical-align:top">
+          ${escapeHtml(formatMoney(c.total_amount))}
+        </td>
+      </tr>`
+      )
+      .join('');
+
+    printThermalReceiptDocument(
+      `Z-Report - ${shopName}`,
+      `<div style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#0f172a;font-size:${fontSize};line-height:1.35">
+        <div style="text-align:center;border-bottom:1px dashed #334155;padding-bottom:6px;margin-bottom:6px">
+          <div style="font-size:13px;font-weight:800">${escapeHtml(shopName)}</div>
+          ${kraPin ? `<div>KRA PIN: ${escapeHtml(kraPin)}</div>` : ''}
+          <div style="font-weight:700;margin-top:2px">END-OF-DAY Z-REPORT</div>
+          <div style="font-size:9px;color:#475569">Range: ${escapeHtml(rangeLabel)}</div>
+        </div>
+        <div style="border-bottom:1px dashed #334155;padding-bottom:6px;margin-bottom:6px">
+          <div style="display:flex;justify-content:space-between"><span>Net Revenue</span><strong>${escapeHtml(formatMoney(summary.totalRevenue))}</strong></div>
+          <div style="display:flex;justify-content:space-between"><span>Auto-Verified Digital</span><strong>${escapeHtml(formatMoney(summary.autoVerifiedTotal ?? 0))}</strong></div>
+          <div style="display:flex;justify-content:space-between"><span>Manual Cashier Audit</span><strong>${escapeHtml(formatMoney(summary.manualAuditTotal ?? 0))}</strong></div>
+          <div style="display:flex;justify-content:space-between"><span>Offline Fallback</span><strong>${escapeHtml(formatMoney(summary.offlineManualTotal ?? 0))}</strong></div>
+          ${(summary.pendingBankClearanceCount ?? 0) > 0 ? `<div style="display:flex;justify-content:space-between"><span>Pending Bank Clearance (${summary.pendingBankClearanceCount})</span><strong>${escapeHtml(formatMoney(summary.pendingBankClearanceTotal ?? 0))}</strong></div>` : ''}
+          ${(summary.creditReceivableBalance ?? 0) > 0 ? `<div style="display:flex;justify-content:space-between"><span>Credit Receivable</span><strong>${escapeHtml(formatMoney(summary.creditReceivableBalance ?? 0))}</strong></div>` : ''}
+          <div style="display:flex;justify-content:space-between"><span>Credit Notes (R)</span><span>${escapeHtml(formatMoney(summary.creditNotesTotal))}</span></div>
+        </div>
+        <div style="border-bottom:1px dashed #334155;padding-bottom:6px;margin-bottom:6px">
+          <div style="font-weight:700;margin-bottom:2px">KRA pmtTyCd Totals</div>
+          <div style="display:flex;justify-content:space-between"><span>01 Cash</span><span>${escapeHtml(formatMoney(summary.kraCash01))}</span></div>
+          <div style="display:flex;justify-content:space-between"><span>05 Mobile/QR</span><span>${escapeHtml(formatMoney(summary.kraMobileMoney05))}</span></div>
+          <div style="display:flex;justify-content:space-between"><span>04 Card PDQ</span><span>${escapeHtml(formatMoney(summary.kraBankCard04))}</span></div>
+          <div style="display:flex;justify-content:space-between"><span>06 Bank / Split</span><span>${escapeHtml(formatMoney(summary.kraMixed06))}</span></div>
+          <div style="display:flex;justify-content:space-between"><span>02 Credit</span><span>${escapeHtml(formatMoney(summary.creditTotal))}</span></div>
+        </div>
+        ${
+          cashierRows
+            ? `<table style="width:100%;border-collapse:collapse;font-size:${fontSize};margin-bottom:6px">
+                <thead>
+                  <tr>
+                    <th style="text-align:left;padding-bottom:3px;border-bottom:1px solid #334155">Cashier / Staff Totals</th>
+                    <th style="text-align:right;padding-bottom:3px;border-bottom:1px solid #334155">Total</th>
+                  </tr>
+                </thead>
+                <tbody>${cashierRows}</tbody>
+              </table>`
+            : ''
+        }
+        <table style="width:100%;border-collapse:collapse;font-size:${fontSize}">
+          <thead>
+            <tr>
+              <th style="text-align:left;padding-bottom:3px;border-bottom:1px solid #334155">Channel / Audit Mode</th>
+              <th style="text-align:right;padding-bottom:3px;border-bottom:1px solid #334155">Total</th>
+            </tr>
+          </thead>
+          <tbody>${breakdownRows || '<tr><td colspan="2" style="padding:6px 0;text-align:center">No settled transactions</td></tr>'}</tbody>
+        </table>
+        <div style="text-align:center;margin-top:8px;font-size:9px;color:#475569">Printed ${escapeHtml(new Date().toLocaleString('en-GB'))}</div>
+      </div>`,
+      widthMm
+    );
+    return;
+  }
+
+  const r = summaryOrReport;
+  const wf = r.waterfall;
+  const cd = r.cash_drawer;
+  const da = r.digital_audit;
+  const tax = r.kra_tax;
+  const lp = r.loss_prevention;
+  const summary = r.shift_summary;
+
+  const rowLine = (label: string, val: string, bold = false) =>
+    `<div style="display:flex;justify-content:space-between;gap:6px;${bold ? 'font-weight:700;' : ''}"><span>${escapeHtml(label)}</span><span>${escapeHtml(val)}</span></div>`;
+
+  const denomBlock = cd.denominations
+    ? `<div style="margin-top:4px;border-top:1px dotted #94a3b8;padding-top:3px;font-size:9px">
+        <div style="font-weight:700">Note Count:</div>
+        ${cd.denominations.kes_1000 > 0 ? rowLine(`1000 x ${cd.denominations.kes_1000}`, formatMoney(cd.denominations.kes_1000 * 1000)) : ''}
+        ${cd.denominations.kes_500 > 0 ? rowLine(`500 x ${cd.denominations.kes_500}`, formatMoney(cd.denominations.kes_500 * 500)) : ''}
+        ${cd.denominations.kes_200 > 0 ? rowLine(`200 x ${cd.denominations.kes_200}`, formatMoney(cd.denominations.kes_200 * 200)) : ''}
+        ${cd.denominations.kes_100 > 0 ? rowLine(`100 x ${cd.denominations.kes_100}`, formatMoney(cd.denominations.kes_100 * 100)) : ''}
+        ${cd.denominations.kes_50 > 0 ? rowLine(`50 x ${cd.denominations.kes_50}`, formatMoney(cd.denominations.kes_50 * 50)) : ''}
+        ${cd.denominations.coins_kes > 0 ? rowLine('Coins', formatMoney(cd.denominations.coins_kes)) : ''}
+      </div>`
+    : '';
 
   const cashierRows = (summary.cashierBreakdown || [])
     .map(
@@ -122,54 +231,141 @@ export function printZReportThermal(
     )
     .join('');
 
+  const manualRows = (r.manual_audit_entries || [])
+    .slice(0, 12)
+    .map(
+      (m) => `
+      <div style="border-bottom:1px dotted #cbd5e1;padding:2px 0;font-size:9px">
+        <div style="display:flex;justify-content:space-between;font-weight:700">
+          <span>* ${escapeHtml(m.receipt_no)} (${escapeHtml(m.payment_method.toUpperCase())})</span>
+          <span>${escapeHtml(formatMoney(m.amount))}</span>
+        </div>
+        <div style="color:#475569">Ref: ${escapeHtml(m.reference)} · ${escapeHtml(m.cashier_name)}</div>
+        <div style="color:#b45309">${escapeHtml(m.flag_reason)}</div>
+      </div>`
+    )
+    .join('');
+
+  const catRows = (r.category_performance || [])
+    .map((c) => rowLine(`${c.category} (${c.share_pct.toFixed(0)}%)`, formatMoney(c.net_revenue)))
+    .join('');
+
   printThermalReceiptDocument(
-    `Z-Report - ${shopName}`,
+    `${r.report_type}-Report ${r.z_report_seq} - ${shopName}`,
     `<div style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#0f172a;font-size:${fontSize};line-height:1.35">
       <div style="text-align:center;border-bottom:1px dashed #334155;padding-bottom:6px;margin-bottom:6px">
         <div style="font-size:13px;font-weight:800">${escapeHtml(shopName)}</div>
+        ${options?.location ? `<div style="font-size:9px;color:#475569">${escapeHtml(options.location)}</div>` : ''}
         ${kraPin ? `<div>KRA PIN: ${escapeHtml(kraPin)}</div>` : ''}
-        <div style="font-weight:700;margin-top:2px">END-OF-DAY Z-REPORT</div>
-        <div style="font-size:9px;color:#475569">Range: ${escapeHtml(rangeLabel)}</div>
+        ${options?.dvcSrlNo ? `<div style="font-size:9px">eTIMS Dev: ${escapeHtml(options.dvcSrlNo)}${options?.bhfId ? ` / Bhf ${escapeHtml(options.bhfId)}` : ''}</div>` : ''}
+        <div style="font-weight:800;margin-top:3px">${r.report_type === 'Z' ? 'END-OF-DAY Z-REPORT (FINAL)' : 'MID-SHIFT X-REPORT (PREVIEW)'}</div>
+        <div style="font-weight:700">${escapeHtml(r.z_report_seq)} · ${escapeHtml(r.register_name)}</div>
+        <div style="font-size:9px;color:#475569">${escapeHtml(rangeLabel || r.range_label)}</div>
       </div>
-      <div style="border-bottom:1px dashed #334155;padding-bottom:6px;margin-bottom:6px">
-        <div style="display:flex;justify-content:space-between"><span>Net Revenue</span><strong>${escapeHtml(formatMoney(summary.totalRevenue))}</strong></div>
-        <div style="display:flex;justify-content:space-between"><span>Auto-Verified Digital</span><strong>${escapeHtml(formatMoney(summary.autoVerifiedTotal ?? 0))}</strong></div>
-        <div style="display:flex;justify-content:space-between"><span>Manual Cashier Audit</span><strong>${escapeHtml(formatMoney(summary.manualAuditTotal ?? 0))}</strong></div>
-        <div style="display:flex;justify-content:space-between"><span>Offline Fallback</span><strong>${escapeHtml(formatMoney(summary.offlineManualTotal ?? 0))}</strong></div>
-        ${(summary.pendingBankClearanceCount ?? 0) > 0 ? `<div style="display:flex;justify-content:space-between"><span>Pending Bank Clearance (${summary.pendingBankClearanceCount})</span><strong>${escapeHtml(formatMoney(summary.pendingBankClearanceTotal ?? 0))}</strong></div>` : ''}
-        ${(summary.creditReceivableBalance ?? 0) > 0 ? `<div style="display:flex;justify-content:space-between"><span>Credit Receivable</span><strong>${escapeHtml(formatMoney(summary.creditReceivableBalance ?? 0))}</strong></div>` : ''}
-        <div style="display:flex;justify-content:space-between"><span>Credit Notes (R)</span><span>${escapeHtml(formatMoney(summary.creditNotesTotal))}</span></div>
+
+      <div style="border-bottom:1px dashed #334155;padding-bottom:5px;margin-bottom:5px;font-size:9px">
+        ${r.opened_by ? rowLine('Opened By', r.opened_by) : ''}
+        ${r.closed_by ? rowLine('Closed By', r.closed_by) : ''}
+        ${rowLine('Printed By', r.printed_by)}
+        ${r.active_cashiers.length > 0 ? `<div>Active Cashiers: ${escapeHtml(r.active_cashiers.join(', '))}</div>` : ''}
       </div>
-      <div style="border-bottom:1px dashed #334155;padding-bottom:6px;margin-bottom:6px">
-        <div style="font-weight:700;margin-bottom:2px">KRA pmtTyCd Totals</div>
-        <div style="display:flex;justify-content:space-between"><span>01 Cash</span><span>${escapeHtml(formatMoney(summary.kraCash01))}</span></div>
-        <div style="display:flex;justify-content:space-between"><span>05 Mobile/QR</span><span>${escapeHtml(formatMoney(summary.kraMobileMoney05))}</span></div>
-        <div style="display:flex;justify-content:space-between"><span>04 Card PDQ</span><span>${escapeHtml(formatMoney(summary.kraBankCard04))}</span></div>
-        <div style="display:flex;justify-content:space-between"><span>06 Bank / Split</span><span>${escapeHtml(formatMoney(summary.kraMixed06))}</span></div>
-        <div style="display:flex;justify-content:space-between"><span>02 Credit</span><span>${escapeHtml(formatMoney(summary.creditTotal))}</span></div>
+
+      <div style="border-bottom:1px dashed #334155;padding-bottom:5px;margin-bottom:5px">
+        <div style="font-weight:800;margin-bottom:2px">1. SALES & REVENUE WATERFALL</div>
+        ${rowLine('Gross Sales (Incl VAT)', formatMoney(wf.gross_sales_incl_vat))}
+        ${wf.discounts_given > 0 ? rowLine('Less: Discounts', `-${formatMoney(wf.discounts_given)}`) : ''}
+        ${wf.credit_notes_issued > 0 ? rowLine('Less: Returns / CN (R)', `-${formatMoney(wf.credit_notes_issued)}`) : ''}
+        ${rowLine('Net Sales (Incl VAT)', formatMoney(wf.net_sales_incl_vat), true)}
+        ${wf.credit_sales_on_account > 0 ? rowLine('Less: Credit Given (02)', `-${formatMoney(wf.credit_sales_on_account)}`) : ''}
+        ${wf.debt_collections_total > 0 ? rowLine('Plus: Debt Collected', `+${formatMoney(wf.debt_collections_total)}`) : ''}
+        ${wf.debt_collections_total > 0 ? `<div style="font-size:9px;color:#475569">  Cash ${escapeHtml(formatMoney(wf.debt_collections_cash))} · M-Pesa ${escapeHtml(formatMoney(wf.debt_collections_mpesa))} · Bank ${escapeHtml(formatMoney(wf.debt_collections_bank))}</div>` : ''}
+        ${rowLine('Expected Collections', formatMoney(wf.expected_total_collections), true)}
       </div>
+
+      <div style="border-bottom:1px dashed #334155;padding-bottom:5px;margin-bottom:5px">
+        <div style="font-weight:800;margin-bottom:2px">2. CASH DRAWER RECONCILIATION</div>
+        ${rowLine('Opening Float', formatMoney(cd.opening_float))}
+        ${rowLine('Cash Sales (01)', formatMoney(cd.cash_sales_net))}
+        ${cd.cash_debt_collections > 0 ? rowLine('Cash Debt In', formatMoney(cd.cash_debt_collections)) : ''}
+        ${cd.float_topups > 0 ? rowLine('Float Top-ups (+)', formatMoney(cd.float_topups)) : ''}
+        ${cd.payout_expenses > 0 ? rowLine('Paid Outs (-)', `-${formatMoney(cd.payout_expenses)}`) : ''}
+        ${cd.safe_drops > 0 ? rowLine('Safe Drops (-)', `-${formatMoney(cd.safe_drops)}`) : ''}
+        ${rowLine('Expected Cash', formatMoney(cd.expected_cash_in_drawer), true)}
+        ${
+          cd.declared_cash != null
+            ? `${rowLine('Declared Cash', formatMoney(cd.declared_cash), true)}
+               ${rowLine(
+                 `Variance (${cd.variance_status})`,
+                 `${cd.cash_variance && cd.cash_variance > 0 ? '+' : ''}${formatMoney(cd.cash_variance || 0)}`,
+                 true
+               )}`
+            : '<div style="font-size:9px;color:#475569">Blind Close pending (X-Report)</div>'
+        }
+        ${denomBlock}
+      </div>
+
+      <div style="border-bottom:1px dashed #334155;padding-bottom:5px;margin-bottom:5px">
+        <div style="font-weight:800;margin-bottom:2px">3. DIGITAL, PDQ & BANK</div>
+        ${rowLine('M-Pesa Auto (STK/C2B)', formatMoney(da.mpesa_daraja_auto))}
+        ${rowLine('M-Pesa Manual*', formatMoney(da.mpesa_manual_til))}
+        ${rowLine('Wallets & QR (05)', formatMoney(da.wallet_qr_total))}
+        ${rowLine('Bank Card PDQ (04)', formatMoney(summary.cardTotal))}
+        ${da.card_acquirers.map((a) => `<div style="font-size:9px;color:#475569">  ${escapeHtml(a.acquirer)} (${a.tx_count}): ${escapeHtml(formatMoney(a.total))}</div>`).join('')}
+        ${rowLine('Bank Transfer (06)', formatMoney(summary.bankTransferTotal))}
+        ${da.bank_rails.map((b) => `<div style="font-size:9px;color:#475569">  ${escapeHtml(b.channel)}: V ${escapeHtml(formatMoney(b.verified_total))}${b.pending_total > 0 ? ` / Pend ${escapeHtml(formatMoney(b.pending_total))}` : ''}</div>`).join('')}
+        ${da.mpesa_unclaimed_pool_count > 0 ? `<div style="margin-top:3px;border:1px solid #334155;padding:3px;font-size:9px;font-weight:700">UNCLAIMED M-PESA C2B: ${da.mpesa_unclaimed_pool_count} tx (${escapeHtml(formatMoney(da.mpesa_unclaimed_pool_total))})</div>` : ''}
+      </div>
+
       ${
         cashierRows
-          ? `<table style="width:100%;border-collapse:collapse;font-size:${fontSize};margin-bottom:6px">
+          ? `<table style="width:100%;border-collapse:collapse;font-size:${fontSize};margin-bottom:5px">
               <thead>
                 <tr>
-                  <th style="text-align:left;padding-bottom:3px;border-bottom:1px solid #334155">Cashier / Staff Totals</th>
-                  <th style="text-align:right;padding-bottom:3px;border-bottom:1px solid #334155">Total</th>
+                  <th style="text-align:left;padding-bottom:2px;border-bottom:1px solid #334155">Cashier / Staff</th>
+                  <th style="text-align:right;padding-bottom:2px;border-bottom:1px solid #334155">Net</th>
                 </tr>
               </thead>
               <tbody>${cashierRows}</tbody>
             </table>`
           : ''
       }
-      <table style="width:100%;border-collapse:collapse;font-size:${fontSize}">
-        <thead>
-          <tr>
-            <th style="text-align:left;padding-bottom:3px;border-bottom:1px solid #334155">Channel / Audit Mode</th>
-            <th style="text-align:right;padding-bottom:3px;border-bottom:1px solid #334155">Total</th>
-          </tr>
-        </thead>
-        <tbody>${breakdownRows || '<tr><td colspan="2" style="padding:6px 0;text-align:center">No settled transactions</td></tr>'}</tbody>
-      </table>
+
+      ${
+        manualRows
+          ? `<div style="border-bottom:1px dashed #334155;padding-bottom:5px;margin-bottom:5px">
+              <div style="font-weight:800;margin-bottom:2px">* MANUAL AUDIT ENTRIES (${r.manual_audit_entries.length})</div>
+              ${manualRows}
+            </div>`
+          : ''
+      }
+
+      <div style="border-bottom:1px dashed #334155;padding-bottom:5px;margin-bottom:5px">
+        <div style="font-weight:800;margin-bottom:2px">4. KRA eTIMS & TAX</div>
+        ${rowLine(`Regime (${tax.tax_regime.toUpperCase()})`, tax.etims_mode.toUpperCase())}
+        ${rowLine('Band B 16% Base', formatMoney(tax.vat_16_base))}
+        ${rowLine('Band B 16% VAT', formatMoney(tax.vat_16_tax), true)}
+        ${tax.special_8_base > 0 ? rowLine('Band E 8% VAT', formatMoney(tax.special_8_tax)) : ''}
+        ${tax.exempt_sales + tax.zero_rated_sales > 0 ? rowLine('Exempt / Zero (A/C)', formatMoney(tax.exempt_sales + tax.zero_rated_sales)) : ''}
+        ${rowLine('Fiscal / Queued / Unfisc', `${tax.fiscalized_count}/${tax.queued_fiscal_count}/${tax.unfiscalized_count}`)}
+        ${tax.b2b_pin_invoice_count > 0 ? rowLine(`B2B Buyer-PIN (${tax.b2b_pin_invoice_count})`, formatMoney(tax.b2b_pin_invoice_total)) : ''}
+      </div>
+
+      <div style="border-bottom:1px dashed #334155;padding-bottom:5px;margin-bottom:5px">
+        <div style="font-weight:800;margin-bottom:2px">5. LOSS PREVENTION & CATEGORIES</div>
+        ${rowLine('Voids / CN Returns', `${lp.void_count} (${formatMoney(lp.void_total)}) / ${lp.credit_note_count}`)}
+        ${rowLine('Cart Removals', `${lp.cart_removal_count} (${formatMoney(lp.cart_removal_total)})`)}
+        ${rowLine('Price Overrides', `${lp.price_override_count} (-${formatMoney(lp.price_override_delta)})`)}
+        ${rowLine('No-Sale Drawer Opens', String(lp.no_sale_drawer_opens))}
+        ${rowLine('Low Stock SKUs', String(r.low_stock_sku_count))}
+        ${!options?.hideProfit ? rowLine('Gross Profit', `${formatMoney(r.profitability.gross_profit)} (${r.profitability.gross_margin_pct.toFixed(1)}%)`, true) : ''}
+        ${catRows ? `<div style="margin-top:3px;font-weight:700">Top Categories:</div>${catRows}` : ''}
+      </div>
+
+      <div style="padding-top:4px;font-size:9px">
+        <div style="margin-top:6px">Cashier Sign: _______________________</div>
+        <div style="margin-top:8px">Manager Sign: _______________________</div>
+        <div style="margin-top:8px">Variance Note: ______________________</div>
+      </div>
       <div style="text-align:center;margin-top:8px;font-size:9px;color:#475569">Printed ${escapeHtml(new Date().toLocaleString('en-GB'))}</div>
     </div>`,
     widthMm
@@ -418,6 +614,16 @@ function filterRange<T extends { date: string }>(
   });
 }
 
+export interface BusinessSummaryExportOptions {
+  allSales?: VendorSale[];
+  shift?: RegisterShift | null;
+  movements?: ShiftCashMovement[];
+  auditEvents?: PosAuditEvent[];
+  unclaimedPool?: C2bPoolTransaction[];
+  printedBy?: string;
+  rangeLabel?: string;
+}
+
 export function downloadBusinessSummaryPdf(
   username: string,
   shopName: string,
@@ -426,36 +632,71 @@ export function downloadBusinessSummaryPdf(
   sales: VendorSale[],
   startIso?: string | null,
   endIso?: string | null,
-  etimsConfig?: Partial<EtimsVendorConfig> | null
+  etimsConfig?: Partial<EtimsVendorConfig> | null,
+  options?: BusinessSummaryExportOptions
 ): void {
   const filteredRestocks = filterRange(restocks, startIso, endIso);
   const filteredSales = filterRange(sales, startIso, endIso);
   const sum = summarizeBusiness(skus, filteredRestocks, filteredSales, new Date(), { etimsConfig });
-  const shift = summarizeShiftPayments(filteredSales);
+  const zReport = summarizeElaborateZReport({
+    skus,
+    restocks: filteredRestocks,
+    sales: filteredSales,
+    allSalesForDebtCollections: options?.allSales || sales,
+    shift: options?.shift || null,
+    movements: options?.movements || [],
+    auditEvents: options?.auditEvents || [],
+    unclaimedMpesaPool: options?.unclaimedPool || [],
+    etimsConfig,
+    startIso,
+    endIso,
+    rangeLabel: options?.rangeLabel,
+    printedBy: options?.printedBy || username,
+  });
+  const shift = zReport.shift_summary;
+  const wf = zReport.waterfall;
+  const cd = zReport.cash_drawer;
+  const lp = zReport.loss_prevention;
+
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   doc.setFillColor(21, 128, 61);
   doc.rect(0, 0, 210, 4, 'F');
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(15);
+  doc.setFontSize(14.5);
   doc.setTextColor(15, 23, 42);
-  doc.text('Maze Business - P&L, KRA Tax & Stock Statement', 14, 15);
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9);
-  doc.setTextColor(71, 85, 105);
-  const pinLabel = etimsConfig?.tin ? ` | KRA PIN: ${etimsConfig.tin}` : '';
   doc.text(
     cleanPdfText(
-      `Vendor: ${shopName || username} (${username})${pinLabel} | Range: ${startIso || 'All'} to ${endIso || 'All'}`
+      `Maze Business - ${zReport.report_type === 'Z' ? 'Z-Report' : 'X-Report'} (${zReport.z_report_seq}) & KRA P&L`
     ),
     14,
-    21
+    14
+  );
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(71, 85, 105);
+  const pinLabel = etimsConfig?.tin ? ` | KRA PIN: ${etimsConfig.tin}` : '';
+  const devLabel = etimsConfig?.dvc_srl_no ? ` | eTIMS Dev: ${etimsConfig.dvc_srl_no}` : '';
+  doc.text(
+    cleanPdfText(
+      `Vendor: ${shopName || username}${pinLabel}${devLabel} | Register: ${zReport.register_name} | Range: ${zReport.range_label}`
+    ),
+    14,
+    20
   );
 
   const boxes = [
-    ['Gross Revenue', formatMoney(sum.revenue_total)],
+    ['Gross Sales (Incl. VAT)', formatMoney(wf.gross_sales_incl_vat)],
     ['Net Sales (Ex-VAT)', formatMoney(sum.tax.revenue_net_ex_vat)],
-    ['Gross Profit', formatMoney(sum.gross_profit)],
-    ['Output VAT', formatMoney(sum.tax.output_vat_total)],
+    ['Expected Collections', formatMoney(wf.expected_total_collections)],
+    ['Expected Cash in Till', formatMoney(cd.expected_cash_in_drawer)],
+    [
+      'Blind Close Declared / Var',
+      cd.declared_cash != null
+        ? `${formatMoney(cd.declared_cash)} (${cd.variance_status})`
+        : 'Open Shift (X-Report)',
+    ],
+    ['Gross Profit / Net Margin', `${formatMoney(sum.gross_profit)} (${sum.tax.net_margin_post_tax_pct.toFixed(1)}%)`],
+    ['Output VAT (16%/8%)', formatMoney(sum.tax.output_vat_total)],
     ['Input VAT Claim', formatMoney(sum.tax.input_vat_total)],
     [
       sum.tax.tax_regime === 'turnover_tax' ? 'Turnover Tax (1.5%)' : 'Net VAT Payable',
@@ -465,93 +706,120 @@ export function downloadBusinessSummaryPdf(
           : sum.tax.net_vat_payable
       ),
     ],
-    ['Post-Tax Net Profit', `${formatMoney(sum.tax.net_profit_post_tax)} (${sum.tax.net_margin_post_tax_pct.toFixed(1)}%)`],
-    ['Stock Value (Retail)', formatMoney(sum.stock_valuation_retail)],
-    ['Units in Stock', formatQty(sum.total_units)],
   ];
-  let y = 28;
+  let y = 25;
   boxes.forEach((b, i) => {
     const col = i % 3;
     const row = Math.floor(i / 3);
     const x = 14 + col * 62;
-    const by = y + row * 14;
+    const by = y + row * 13;
     doc.setDrawColor(203, 213, 225);
     doc.setFillColor(240, 253, 244);
-    doc.rect(x, by, 58, 11, 'FD');
+    doc.rect(x, by, 58, 10.5, 'FD');
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8);
+    doc.setFontSize(7.5);
     doc.setTextColor(71, 85, 105);
-    doc.text(b[0], x + 2, by + 4);
+    doc.text(cleanPdfText(b[0]), x + 2, by + 3.8);
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(9.2);
+    doc.setFontSize(8.8);
     doc.setTextColor(15, 23, 42);
-    doc.text(cleanPdfText(b[1]), x + 2, by + 9.2);
+    doc.text(cleanPdfText(b[1]), x + 2, by + 8.6);
   });
 
-  y = 75;
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(10);
-  doc.text('KRA Tax Bands & Payment Channels', 14, y);
-  y += 5;
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
-  doc.text(
-    cleanPdfText(
-      `Regime: ${sum.tax.tax_regime.toUpperCase()} | eTIMS: ${(etimsConfig?.mode || 'disabled').toUpperCase()} | Fiscalized: ${sum.tax.fiscalized_count} | Queued: ${sum.tax.queued_fiscal_count}`
-    ),
-    14,
-    y
-  );
-  y += 5;
-  doc.text(
-    cleanPdfText(
-      `VAT 16% Base: ${formatMoney(sum.tax.vat_16_base)} (Tax ${formatMoney(sum.tax.vat_16_tax)}) | Special 8%: ${formatMoney(sum.tax.special_8_tax)} | Exempt/Zero: ${formatMoney(sum.tax.exempt_sales + sum.tax.zero_rated_sales)}`
-    ),
-    14,
-    y
-  );
-  y += 5;
-  doc.text(
-    cleanPdfText(
-      `Cash (01): ${formatMoney(shift.cashTotal)} | M-Pesa (05): ${formatMoney(shift.mpesaTotal)} | Wallet/QR (05): ${formatMoney(shift.walletQrTotal)} | Card (04): ${formatMoney(shift.cardTotal)} | Bank (06): ${formatMoney(shift.bankTransferTotal)} | Credit (02): ${formatMoney(shift.creditTotal)}`
-    ),
-    14,
-    y
-  );
-  y += 5;
-  doc.text(
-    cleanPdfText(
-      `Z-Report Audit: Auto-Verified ${formatMoney(shift.autoVerifiedTotal ?? 0)} | Manual Entry ${formatMoney(shift.manualAuditTotal ?? 0)} | Offline Fallback ${formatMoney(shift.offlineManualTotal ?? 0)}`
-    ),
-    14,
-    y
-  );
-
-  y += 8;
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(10.5);
-  doc.text('Recent Sales Ledger', 14, y);
-  y += 4;
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
-  const recentSales = filteredSales.slice(0, 26);
-  for (const s of recentSales) {
+  y = 68;
+  const writeHeading = (title: string) => {
+    if (y > 268) {
+      doc.addPage();
+      y = 18;
+    }
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9.5);
+    doc.setTextColor(15, 23, 42);
+    doc.text(cleanPdfText(title), 14, y);
+    y += 4.5;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    doc.setTextColor(51, 65, 85);
+  };
+  const writeLine = (txt: string) => {
     if (y > 274) {
       doc.addPage();
       y = 18;
     }
-    const cnTag = s.rcpt_ty_cd === 'R' ? ' [CN]' : '';
-    const cuTag = s.etims?.cu_invc_no ? ` | CU:${s.etims.cu_invc_no}` : '';
-    doc.text(
-      cleanPdfText(
-        `${s.date}${cnTag} | ${s.sku_name} | Qty ${formatQty(s.qty)} | Rev ${formatMoney(s.total)} | Tax ${formatMoney(s.tax_amount || 0)}${cuTag}`
-      ),
-      14,
-      y
+    const lines = doc.splitTextToSize(cleanPdfText(txt), 182) as string[];
+    for (const line of lines) {
+      if (y > 276) {
+        doc.addPage();
+        y = 18;
+      }
+      doc.text(line, 14, y);
+      y += 4.4;
+    }
+  };
+
+  writeHeading('1. Executive Revenue Waterfall & Cash Reconciliation');
+  writeLine(
+    `Gross Sales: ${formatMoney(wf.gross_sales_incl_vat)} | Less Discounts: ${formatMoney(wf.discounts_given)} | Less Credit Notes: ${formatMoney(wf.credit_notes_issued)} | Net Sales: ${formatMoney(wf.net_sales_incl_vat)}`
+  );
+  writeLine(
+    `Less Credit (02): ${formatMoney(wf.credit_sales_on_account)} | Plus Debt Collected: ${formatMoney(wf.debt_collections_total)} (Cash ${formatMoney(wf.debt_collections_cash)}, M-Pesa ${formatMoney(wf.debt_collections_mpesa)}, Bank ${formatMoney(wf.debt_collections_bank)}) | Expected Collections: ${formatMoney(wf.expected_total_collections)}`
+  );
+  writeLine(
+    `Cash Till: Float ${formatMoney(cd.opening_float)} + Cash Sales ${formatMoney(cd.cash_sales_net)} + Debt ${formatMoney(cd.cash_debt_collections)} + Topups ${formatMoney(cd.float_topups)} - Payouts ${formatMoney(cd.payout_expenses)} - Safe Drops ${formatMoney(cd.safe_drops)} = Expected ${formatMoney(cd.expected_cash_in_drawer)}`
+  );
+
+  y += 2;
+  writeHeading('2. Payment Channels, KRA eTIMS & Digital Audit');
+  writeLine(
+    `Cash (01): ${formatMoney(shift.cashTotal)} | M-Pesa Auto (05): ${formatMoney(zReport.digital_audit.mpesa_daraja_auto)} | M-Pesa Manual*: ${formatMoney(zReport.digital_audit.mpesa_manual_til)} | Wallet/QR (05): ${formatMoney(shift.walletQrTotal)} | Card (04): ${formatMoney(shift.cardTotal)} | Bank (06): ${formatMoney(shift.bankTransferTotal)} | Credit (02): ${formatMoney(shift.creditTotal)}`
+  );
+  writeLine(
+    `Regime: ${sum.tax.tax_regime.toUpperCase()} | eTIMS: ${(etimsConfig?.mode || 'disabled').toUpperCase()} | Fiscalized: ${sum.tax.fiscalized_count} | Queued: ${sum.tax.queued_fiscal_count} | Unfiscalized: ${sum.tax.unfiscalized_count} | B2B Buyer-PIN Invoices: ${zReport.kra_tax.b2b_pin_invoice_count} (${formatMoney(zReport.kra_tax.b2b_pin_invoice_total)})`
+  );
+  if (zReport.digital_audit.mpesa_unclaimed_pool_count > 0) {
+    writeLine(
+      `UNCLAIMED M-PESA C2B POOL ALERT: ${zReport.digital_audit.mpesa_unclaimed_pool_count} unlinked payments (${formatMoney(zReport.digital_audit.mpesa_unclaimed_pool_total)})`
     );
-    y += 5.5;
   }
 
+  y += 2;
+  writeHeading('3. Loss Prevention, Risk & Category Performance');
+  writeLine(
+    `Voids: ${lp.void_count} (${formatMoney(lp.void_total)}) | Cart Line Removals: ${lp.cart_removal_count} (${formatMoney(lp.cart_removal_total)}) | Price Overrides: ${lp.price_override_count} (-${formatMoney(lp.price_override_delta)}) | No-Sale Drawer Opens: ${lp.no_sale_drawer_opens} | Low Stock SKUs: ${zReport.low_stock_sku_count}`
+  );
+  if (zReport.category_performance.length > 0) {
+    writeLine(
+      `Top Categories: ${zReport.category_performance.map((c) => `${c.category} ${formatMoney(c.net_revenue)} (${c.share_pct.toFixed(0)}%)`).join(' | ')}`
+    );
+  }
+  if (zReport.manual_audit_entries.length > 0) {
+    writeLine(
+      `Manual Audit Entries (*): ${zReport.manual_audit_entries
+        .slice(0, 6)
+        .map((m) => `${m.receipt_no} [${m.reference} ${formatMoney(m.amount)}]`)
+        .join('; ')}`
+    );
+  }
+
+  y += 3;
+  writeHeading('4. Recent Sales Ledger');
+  const recentSales = filteredSales.slice(0, 22);
+  for (const s of recentSales) {
+    const cnTag = s.rcpt_ty_cd === 'R' ? ' [CN]' : '';
+    const cuTag = s.etims?.cu_invc_no ? ` | CU:${s.etims.cu_invc_no}` : '';
+    writeLine(
+      `${s.date}${cnTag} | ${s.sku_name} | Qty ${formatQty(s.qty)} | Rev ${formatMoney(s.total)} | Tax ${formatMoney(s.tax_amount || 0)}${cuTag}`
+    );
+  }
+
+  y += 5;
+  if (y > 268) {
+    doc.addPage();
+    y = 20;
+  }
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.text('Cashier Sign: _______________________      Manager Sign: _______________________', 14, y);
   doc.save('Maze_Business_Summary.pdf');
 }
 
@@ -563,12 +831,32 @@ export function printBusinessSheet(
   sales: VendorSale[],
   startIso?: string | null,
   endIso?: string | null,
-  etimsConfig?: Partial<EtimsVendorConfig> | null
+  etimsConfig?: Partial<EtimsVendorConfig> | null,
+  options?: BusinessSummaryExportOptions
 ): void {
   const filteredRestocks = filterRange(restocks, startIso, endIso);
   const filteredSales = filterRange(sales, startIso, endIso);
   const sum = summarizeBusiness(skus, filteredRestocks, filteredSales, new Date(), { etimsConfig });
-  const shift = summarizeShiftPayments(filteredSales);
+  const zReport = summarizeElaborateZReport({
+    skus,
+    restocks: filteredRestocks,
+    sales: filteredSales,
+    allSalesForDebtCollections: options?.allSales || sales,
+    shift: options?.shift || null,
+    movements: options?.movements || [],
+    auditEvents: options?.auditEvents || [],
+    unclaimedMpesaPool: options?.unclaimedPool || [],
+    etimsConfig,
+    startIso,
+    endIso,
+    rangeLabel: options?.rangeLabel,
+    printedBy: options?.printedBy || username,
+  });
+  const shift = zReport.shift_summary;
+  const wf = zReport.waterfall;
+  const cd = zReport.cash_drawer;
+  const lp = zReport.loss_prevention;
+
   const rowsHtml = filteredSales
     .slice(0, 60)
     .map(
@@ -583,26 +871,73 @@ export function printBusinessSheet(
     )
     .join('');
 
+  const manualAuditHtml = zReport.manual_audit_entries.length
+    ? `<div style="margin-bottom:14px">
+        <h3 style="margin:0 0 6px;font-size:13px">Manual & Pending Verification Entries (${zReport.manual_audit_entries.length})</h3>
+        <table style="width:100%;border-collapse:collapse;font-size:11px">
+          <thead>
+            <tr style="background:#f8fafc;border-bottom:1px solid #cbd5e1">
+              <th style="padding:5px;text-align:left">Receipt</th>
+              <th style="padding:5px;text-align:left">Cashier</th>
+              <th style="padding:5px;text-align:left">Method / Provider</th>
+              <th style="padding:5px;text-align:left">Reference</th>
+              <th style="padding:5px;text-align:left">Audit Flag</th>
+              <th style="padding:5px;text-align:right">Amount</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${zReport.manual_audit_entries
+              .slice(0, 20)
+              .map(
+                (m) => `<tr>
+                  <td style="padding:5px;border-bottom:1px solid #e2e8f0;font-weight:600">${escapeHtml(m.receipt_no)}</td>
+                  <td style="padding:5px;border-bottom:1px solid #e2e8f0">${escapeHtml(m.cashier_name)}</td>
+                  <td style="padding:5px;border-bottom:1px solid #e2e8f0">${escapeHtml(m.payment_method.toUpperCase())} (${escapeHtml(m.provider)})</td>
+                  <td style="padding:5px;border-bottom:1px solid #e2e8f0;font-family:monospace">${escapeHtml(m.reference)}</td>
+                  <td style="padding:5px;border-bottom:1px solid #e2e8f0;color:#b45309">${escapeHtml(m.flag_reason)}</td>
+                  <td style="padding:5px;border-bottom:1px solid #e2e8f0;text-align:right;font-weight:600">${escapeHtml(formatMoney(m.amount))}</td>
+                </tr>`
+              )
+              .join('')}
+          </tbody>
+        </table>
+      </div>`
+    : '';
+
   printHtmlDocument(
-    'Maze Business P&L & KRA Tax Statement',
+    `Maze Business ${zReport.report_type}-Report (${zReport.z_report_seq}) & KRA Tax Statement`,
     `<div style="font-family:system-ui,-apple-system,sans-serif;color:#0f172a;padding:16px">
       <div style="border-top:4px solid #15803D;padding-top:12px;margin-bottom:14px">
-        <h1 style="margin:0;font-size:20px">Maze® Business — Profit, Loss, KRA Tax & Inventory Statement</h1>
-        <p style="margin:4px 0 0;font-size:12px;color:#475569">Shop: ${escapeHtml(shopName || username)}${etimsConfig?.tin ? ` · KRA PIN: ${escapeHtml(etimsConfig.tin)}` : ''} · Regime: ${escapeHtml(sum.tax.tax_regime.toUpperCase())} · Range: ${escapeHtml(startIso || 'All')} to ${escapeHtml(endIso || 'All')}</p>
+        <h1 style="margin:0;font-size:19px">Maze® Business — ${zReport.report_type === 'Z' ? 'End-of-Day Z-Report' : 'Mid-Shift X-Report'} (${escapeHtml(zReport.z_report_seq)}) &amp; KRA P&amp;L</h1>
+        <p style="margin:4px 0 0;font-size:12px;color:#475569">Shop: ${escapeHtml(shopName || username)}${etimsConfig?.tin ? ` · KRA PIN: ${escapeHtml(etimsConfig.tin)}` : ''}${etimsConfig?.dvc_srl_no ? ` · eTIMS Dev: ${escapeHtml(etimsConfig.dvc_srl_no)}` : ''} · Register: ${escapeHtml(zReport.register_name)} · Range: ${escapeHtml(zReport.range_label)}</p>
       </div>
+
       <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:12px;font-size:12px">
-        <div style="border:1px solid #bbf7d0;background:#f0fdf4;padding:8px"><strong>Gross Revenue:</strong><br/>${escapeHtml(formatMoney(sum.revenue_total))}</div>
-        <div style="border:1px solid #bbf7d0;background:#f0fdf4;padding:8px"><strong>Ex-VAT Net Sales:</strong><br/>${escapeHtml(formatMoney(sum.tax.revenue_net_ex_vat))}</div>
+        <div style="border:1px solid #cbd5e1;background:#f8fafc;padding:8px"><strong>Net Sales (Incl. VAT):</strong><br/>${escapeHtml(formatMoney(wf.net_sales_incl_vat))} <span style="font-size:10px;color:#475569">(Gross ${escapeHtml(formatMoney(wf.gross_sales_incl_vat))})</span></div>
+        <div style="border:1px solid #bbf7d0;background:#f0fdf4;padding:8px"><strong>Expected Collections:</strong><br/>${escapeHtml(formatMoney(wf.expected_total_collections))} <span style="font-size:10px;color:#15803D">(Debt In ${escapeHtml(formatMoney(wf.debt_collections_total))})</span></div>
         <div style="border:1px solid #bbf7d0;background:#f0fdf4;padding:8px"><strong>Post-Tax Net Profit (${sum.tax.net_margin_post_tax_pct.toFixed(1)}%):</strong><br/>${escapeHtml(formatMoney(sum.tax.net_profit_post_tax))}</div>
-        <div style="border:1px solid #bae6fd;background:#f0f9ff;padding:8px"><strong>Output VAT (16%/8%):</strong><br/>${escapeHtml(formatMoney(sum.tax.output_vat_total))}</div>
-        <div style="border:1px solid #bae6fd;background:#f0f9ff;padding:8px"><strong>Deductible Input VAT:</strong><br/>${escapeHtml(formatMoney(sum.tax.input_vat_total))}</div>
+        <div style="border:1px solid #cbd5e1;background:#ffffff;padding:8px"><strong>Expected Cash in Drawer:</strong><br/>${escapeHtml(formatMoney(cd.expected_cash_in_drawer))}</div>
+        <div style="border:1px solid #cbd5e1;background:#ffffff;padding:8px"><strong>Blind Close Declared / Variance:</strong><br/>${cd.declared_cash != null ? `${escapeHtml(formatMoney(cd.declared_cash))} (${escapeHtml(cd.variance_status)} ${escapeHtml(formatMoney(cd.cash_variance || 0))})` : 'Shift Open (X-Report)'}</div>
         <div style="border:1px solid #bae6fd;background:#f0f9ff;padding:8px"><strong>${sum.tax.tax_regime === 'turnover_tax' ? 'Turnover Tax (1.5%)' : 'Net VAT Payable'}:</strong><br/>${escapeHtml(formatMoney(sum.tax.tax_regime === 'turnover_tax' ? sum.tax.turnover_tax_payable : sum.tax.net_vat_payable))}</div>
       </div>
-      <div style="border:1px solid #e2e8f0;background:#f8fafc;padding:8px 10px;margin-bottom:14px;font-size:11px;color:#334155">
-        <div><strong>Payment Channels:</strong> Cash (01) ${escapeHtml(formatMoney(shift.cashTotal))} · M-Pesa (05) ${escapeHtml(formatMoney(shift.mpesaTotal))} · Wallet/QR (05) ${escapeHtml(formatMoney(shift.walletQrTotal))} · Bank Card (04) ${escapeHtml(formatMoney(shift.cardTotal))} · Bank Transfer (06) ${escapeHtml(formatMoney(shift.bankTransferTotal))} · Credit (02) ${escapeHtml(formatMoney(shift.creditTotal))}</div>
-        <div style="margin-top:4px"><strong>Z-Report Audit:</strong> Auto-Verified Digital ${escapeHtml(formatMoney(shift.autoVerifiedTotal ?? 0))} · Manual Cashier Entry ${escapeHtml(formatMoney(shift.manualAuditTotal ?? 0))} · Offline Fallback ${escapeHtml(formatMoney(shift.offlineManualTotal ?? 0))}${(shift.pendingBankClearanceCount ?? 0) > 0 ? ` · Pending Bank Clearance ${escapeHtml(formatMoney(shift.pendingBankClearanceTotal ?? 0))}` : ''}</div>
-        ${(shift.cashierBreakdown || []).length > 0 ? `<div style="margin-top:4px"><strong>By Staff / Till:</strong> ${(shift.cashierBreakdown || []).map((c) => `${escapeHtml(c.cashier_name)} (${c.tx_count}): ${escapeHtml(formatMoney(c.total_amount))}`).join(' · ')}</div>` : ''}
+
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px;font-size:11px">
+        <div style="border:1px solid #e2e8f0;background:#f8fafc;padding:8px 10px">
+          <div style="font-weight:700;margin-bottom:4px">Cash Drawer & Tender Audit</div>
+          <div>Float: ${escapeHtml(formatMoney(cd.opening_float))} · Cash Sales: ${escapeHtml(formatMoney(cd.cash_sales_net))} · Topups: ${escapeHtml(formatMoney(cd.float_topups))} · Payouts: -${escapeHtml(formatMoney(cd.payout_expenses))} · Safe Drops: -${escapeHtml(formatMoney(cd.safe_drops))}</div>
+          <div style="margin-top:4px">M-Pesa Auto: ${escapeHtml(formatMoney(zReport.digital_audit.mpesa_daraja_auto))} · M-Pesa Manual*: ${escapeHtml(formatMoney(zReport.digital_audit.mpesa_manual_til))} · Card (04): ${escapeHtml(formatMoney(shift.cardTotal))} · Bank (06): ${escapeHtml(formatMoney(shift.bankTransferTotal))} · Credit (02): ${escapeHtml(formatMoney(shift.creditTotal))}</div>
+          ${zReport.digital_audit.mpesa_unclaimed_pool_count > 0 ? `<div style="margin-top:4px;color:#b45309;font-weight:700">Unclaimed M-Pesa C2B Pool: ${zReport.digital_audit.mpesa_unclaimed_pool_count} payment(s) (${escapeHtml(formatMoney(zReport.digital_audit.mpesa_unclaimed_pool_total))})</div>` : ''}
+        </div>
+        <div style="border:1px solid #e2e8f0;background:#f8fafc;padding:8px 10px">
+          <div style="font-weight:700;margin-bottom:4px">Loss Prevention & Top Categories</div>
+          <div>Voids: ${lp.void_count} (${escapeHtml(formatMoney(lp.void_total))}) · Cart Removals: ${lp.cart_removal_count} (${escapeHtml(formatMoney(lp.cart_removal_total))}) · Price Overrides: ${lp.price_override_count} (-${escapeHtml(formatMoney(lp.price_override_delta))}) · No-Sale Opens: ${lp.no_sale_drawer_opens}</div>
+          <div style="margin-top:4px">Discounts: ${escapeHtml(formatMoney(wf.discounts_given))} · Credit Notes (R): ${escapeHtml(formatMoney(wf.credit_notes_issued))} · B2B PIN Invoices: ${zReport.kra_tax.b2b_pin_invoice_count} · Low Stock SKUs: ${zReport.low_stock_sku_count}</div>
+          ${zReport.category_performance.length > 0 ? `<div style="margin-top:4px">Top Categories: ${zReport.category_performance.map((c) => `${escapeHtml(c.category)} (${c.share_pct.toFixed(0)}%)`).join(', ')}</div>` : ''}
+        </div>
       </div>
+
+      ${manualAuditHtml}
+
       <table style="width:100%;border-collapse:collapse;font-size:12px">
         <thead>
           <tr style="background:#15803D;color:#fff">
@@ -616,6 +951,12 @@ export function printBusinessSheet(
         </thead>
         <tbody>${rowsHtml || '<tr><td colspan="6" style="padding:14px;text-align:center">No sales recorded in this range.</td></tr>'}</tbody>
       </table>
+
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:20px;font-size:11px;color:#334155">
+        <div style="border-top:1px solid #94a3b8;padding-top:4px">Cashier Signature &amp; Time</div>
+        <div style="border-top:1px solid #94a3b8;padding-top:4px">Manager Verification Signature</div>
+        <div style="border-top:1px solid #94a3b8;padding-top:4px">Printed By: ${escapeHtml(zReport.printed_by)}</div>
+      </div>
       <p style="margin-top:18px;font-size:11px;color:#64748b;text-align:center">${escapeHtml(COPYRIGHT_NOTICE)}</p>
     </div>`
   );

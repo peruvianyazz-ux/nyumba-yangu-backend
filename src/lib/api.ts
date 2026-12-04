@@ -9,12 +9,14 @@ import type {
   BusinessTaxRegime,
   C2bPoolTransaction,
   CardTerminalProfile,
+  CashDenominations,
   CatalogSearchResponse,
   ChatMessage,
   ChatThreadSummary,
   CloudEcrProviderId,
   DarajaEnv,
   DarajaShortcodeType,
+  ElaborateZReportSummary,
   EncryptedFileMeta,
   ErpConnectorType,
   EtimsIntegrationMode,
@@ -30,13 +32,17 @@ import type {
   MerchantQrResult,
   MpesaPaymentRecord,
   Policies,
+  PosAuditEvent,
   PosConnectorStatus,
   PosStkPaymentAttempt,
   PriceVisibilityMode,
+  RegisterShift,
   SaleCaptureMode,
   SalePaymentMethod,
   SearchableUser,
   SessionInfo,
+  ShiftCashMovement,
+  ShiftCashMovementType,
   ShiftPaymentSummary,
   SponsoredAd,
   SponsoredAdStatus,
@@ -989,6 +995,10 @@ export const api = {
       card_ecr_config?: MerchantCardEcrConfig;
       pos_card_attempts?: UnifiedCardPaymentResult[];
       demand_analytics?: BusinessDemandAnalytics;
+      active_shift?: RegisterShift | null;
+      shifts?: RegisterShift[];
+      shift_movements?: ShiftCashMovement[];
+      pos_audit_events?: PosAuditEvent[];
     }>('GET', `/api/business/state${query}`, undefined, token);
   },
 
@@ -1064,6 +1074,9 @@ export const api = {
       sku_id: string;
       qty: number;
       unit_price?: number;
+      catalog_unit_price?: number;
+      discount_amount?: number;
+      shift_id?: string;
       note?: string;
       payment_method?: SalePaymentMethod;
       capture_mode?: SaleCaptureMode;
@@ -1083,7 +1096,8 @@ export const api = {
       tax_ty_cd?: KraTaxTypeCode;
       auto_fiscalize?: boolean;
     }>,
-    date?: string
+    date?: string,
+    auditEvents?: Partial<PosAuditEvent>[]
   ) =>
     requestJson<{
       skus: VendorSku[];
@@ -1092,9 +1106,15 @@ export const api = {
       etims_config?: EtimsVendorConfig;
       etims_queue?: EtimsQueueItem[];
       mpesa_c2b_pool?: C2bPoolTransaction[];
+      pos_audit_events?: PosAuditEvent[];
       idempotent_replay?: boolean;
       state_version?: string | null;
-    }>('POST', '/api/business/sales', { items, date }, token),
+    }>(
+      'POST',
+      '/api/business/sales',
+      { items, date, ...(auditEvents && auditEvents.length > 0 ? { audit_events: auditEvents } : {}) },
+      token
+    ),
 
   manageVendorSale: (
     token: string | null,
@@ -1123,14 +1143,105 @@ export const api = {
       amount?: number;
       method?: 'cash' | 'mpesa' | 'bank_transfer' | 'card' | 'wallet_qr';
       reference?: string;
+      reason?: string;
+      staff_id?: string;
+      staff_name?: string;
     }
   ) =>
-    requestJson<{ skus: VendorSku[]; sales: VendorSale[]; state_version?: string | null }>(
+    requestJson<{
+      skus: VendorSku[];
+      sales: VendorSale[];
+      pos_audit_events?: PosAuditEvent[];
+      state_version?: string | null;
+    }>(
       'POST',
       '/api/business/sales/manage',
       payload,
       token
     ),
+
+  openRegisterShift: (
+    token: string | null,
+    payload: {
+      register_name?: string;
+      opening_float_kes: number;
+      opened_by_id?: string;
+      opened_by_name?: string;
+    }
+  ) =>
+    requestJson<{
+      ok: boolean;
+      shift: RegisterShift;
+      shifts: RegisterShift[];
+      shift_movements: ShiftCashMovement[];
+      state_version?: string | null;
+    }>('POST', '/api/business/shifts/open', payload, token),
+
+  recordShiftMovement: (
+    token: string | null,
+    payload: {
+      shift_id?: string;
+      type: ShiftCashMovementType;
+      amount_kes: number;
+      reason: string;
+      recorded_by_id?: string;
+      recorded_by_name?: string;
+      authorized_by?: string;
+    }
+  ) =>
+    requestJson<{
+      ok: boolean;
+      movement: ShiftCashMovement;
+      shift_movements: ShiftCashMovement[];
+      state_version?: string | null;
+    }>('POST', '/api/business/shifts/movement', payload, token),
+
+  closeRegisterShift: (
+    token: string | null,
+    payload: {
+      shift_id?: string;
+      declared_cash_kes?: number;
+      denominations?: CashDenominations;
+      closing_notes?: string;
+      closed_by_id?: string;
+      closed_by_name?: string;
+      verified_by_name?: string;
+      pending_audit_events?: Partial<PosAuditEvent>[];
+    }
+  ) =>
+    requestJson<{
+      ok: boolean;
+      closed_shift: RegisterShift;
+      z_report: ElaborateZReportSummary;
+      shifts: RegisterShift[];
+      shift_movements: ShiftCashMovement[];
+      pos_audit_events: PosAuditEvent[];
+      state_version?: string | null;
+    }>('POST', '/api/business/shifts/close', payload, token),
+
+  logPosAuditEvents: (
+    token: string | null,
+    payload: {
+      events?: Partial<PosAuditEvent>[];
+      event_type?: PosAuditEvent['event_type'];
+      shift_id?: string;
+      sku_id?: string;
+      sku_name?: string;
+      qty?: number;
+      original_amount?: number;
+      adjusted_amount?: number;
+      receipt_no?: string;
+      reason?: string;
+      staff_id?: string;
+      staff_name?: string;
+    }
+  ) =>
+    requestJson<{
+      ok: boolean;
+      logged: number;
+      pos_audit_events: PosAuditEvent[];
+      state_version?: string | null;
+    }>('POST', '/api/business/pos-audit', payload, token),
 
   getEtimsConfig: (token: string | null) =>
     requestJson<{ etims_config: EtimsVendorConfig; etims_queue: EtimsQueueItem[] }>(

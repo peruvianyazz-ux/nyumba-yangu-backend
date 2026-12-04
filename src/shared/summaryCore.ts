@@ -9,6 +9,10 @@ import { estimateDistanceBetweenLocationsKm, type ConsumerLocationPreference } f
 import type {
   BusinessTaxBreakdownSummary,
   BusinessTaxRegime,
+  C2bPoolTransaction,
+  CashDenominations,
+  CategoryPerformanceRow,
+  ElaborateZReportSummary,
   EtimsVendorConfig,
   EventBusinessSummary,
   ExtraCatalogItem,
@@ -16,11 +20,15 @@ import type {
   KraPaymentTypeCode,
   KraTaxTypeCode,
   LocalEvent,
+  ManualAuditEntryRow,
   MarketPriceEntry,
   PersonalPlan,
+  PosAuditEvent,
   Product,
   Purchase,
+  RegisterShift,
   SaleCaptureMode,
+  ShiftCashMovement,
   ShiftPaymentSummary,
   ShiftZReportCashierRow,
   ShiftZReportChannelRow,
@@ -1394,5 +1402,619 @@ export function mergeVerifiedCatalogItem(
 
   return item;
 }
+
+export function computeCashDenominationsTotal(denom?: Partial<CashDenominations> | null): number {
+  if (!denom) return 0;
+  const total =
+    Math.max(0, Math.floor(Number(denom.kes_1000 || 0))) * 1000 +
+    Math.max(0, Math.floor(Number(denom.kes_500 || 0))) * 500 +
+    Math.max(0, Math.floor(Number(denom.kes_200 || 0))) * 200 +
+    Math.max(0, Math.floor(Number(denom.kes_100 || 0))) * 100 +
+    Math.max(0, Math.floor(Number(denom.kes_50 || 0))) * 50 +
+    Math.max(0, Number(denom.coins_kes || 0));
+  return roundHalfUp2(total);
+}
+
+export function summarizeElaborateZReport(params: {
+  skus: VendorSku[];
+  restocks: VendorRestockPurchase[];
+  sales: VendorSale[];
+  allSalesForDebtCollections?: VendorSale[];
+  shift?: RegisterShift | null;
+  movements?: ShiftCashMovement[];
+  auditEvents?: PosAuditEvent[];
+  unclaimedMpesaPool?: C2bPoolTransaction[];
+  etimsConfig?: Partial<EtimsVendorConfig> | null;
+  startIso?: string | null;
+  endIso?: string | null;
+  rangeLabel?: string;
+  reportType?: 'X' | 'Z';
+  printedBy?: string;
+}): ElaborateZReportSummary {
+  const {
+    skus,
+    restocks,
+    sales,
+    allSalesForDebtCollections,
+    shift = null,
+    movements = [],
+    auditEvents = [],
+    unclaimedMpesaPool = [],
+    etimsConfig,
+    startIso,
+    endIso,
+    rangeLabel,
+    reportType = shift?.status === 'CLOSED' ? 'Z' : 'X',
+    printedBy = 'Owner / Manager',
+  } = params;
+
+  const shiftMovements = shift
+    ? movements.filter((m) => m.shift_id === shift.id)
+    : movements;
+
+  const shiftSales = shift
+    ? sales.filter((s) => {
+        if (s.shift_id) return s.shift_id === shift.id;
+        const stamp = s.created_at || `${s.date}T12:00:00.000Z`;
+        if (shift.opened_at && stamp < shift.opened_at) return false;
+        if (shift.closed_at && stamp > shift.closed_at) return false;
+        return true;
+      })
+    : sales;
+
+  const shiftAuditEvents = shift
+    ? auditEvents.filter((e) => {
+        if (e.shift_id) return e.shift_id === shift.id;
+        if (shift.opened_at && e.created_at < shift.opened_at) return false;
+        if (shift.closed_at && e.created_at > shift.closed_at) return false;
+        return true;
+      })
+    : auditEvents;
+
+  const shiftSummary = summarizeShiftPayments(shiftSales);
+  const bizSummary = summarizeBusiness(skus, restocks, shiftSales, new Date(), { etimsConfig });
+
+  let positiveLineTotals = 0;
+  let discountsGiven = 0;
+  let creditNoteCountSet = new Set<string>();
+  const b2bReceiptIds = new Set<string>();
+  let b2bPinInvoiceTotal = 0;
+
+  let mpesaDarajaAuto = 0;
+  let mpesaManualTill = 0;
+
+  const cardAcqMap = new Map<
+    string,
+    { acquirer: string; auto_total: number; manual_total: number; total: number; receipts: Set<string> }
+  >();
+  const bankRailMap = new Map<
+    string,
+    { channel: string; verified_total: number; pending_total: number; receipts: Set<string> }
+  >();
+  const manualReceiptMap = new Map<string, ManualAuditEntryRow>();
+  const categoryMap = new Map<string, { category: string; units_sold: number; net_revenue: number }>();
+  const skuById = new Map(skus.map((k) => [k.id, k]));
+
+  for (const s of shiftSales) {
+    const isCreditNote = s.rcpt_ty_cd === 'R';
+    const sign = isCreditNote ? -1 : 1;
+    const rcptKey = s.receipt_id || s.id;
+    const rawRev = Number(s.total ?? Number(s.qty || 0) * Number(s.unit_price || 0));
+    const absRev = Number.isFinite(rawRev) ? Math.abs(rawRev) : 0;
+    const rev = sign * absRev;
+    const pm = s.payment_method || (s.channel === 'pos' ? 'mpesa' : 'cash');
+    const captureMode: SaleCaptureMode =
+      s.capture_mode || (s.etims?.queued_offline ? 'OFFLINE_MANUAL' : 'MANUAL');
+    const isAuto =
+      captureMode === 'DARAJA_AUTO' || captureMode === 'ECR_CLOUD' || captureMode === 'ECR_LOCAL';
+
+    if (isCreditNote) {
+      creditNoteCountSet.add(rcptKey);
+    } else {
+      positiveLineTotals += absRev;
+      const lineDisc =
+        s.discount_amount != null && Number.isFinite(Number(s.discount_amount))
+          ? Math.max(0, Number(s.discount_amount))
+          : s.catalog_unit_price != null && Number(s.catalog_unit_price) > Number(s.unit_price || 0)
+            ? roundHalfUp2((Number(s.catalog_unit_price) - Number(s.unit_price || 0)) * Number(s.qty || 0))
+            : 0;
+      discountsGiven += lineDisc;
+
+      if (s.customer_kra_pin && s.customer_kra_pin.trim()) {
+        b2bReceiptIds.add(rcptKey);
+        b2bPinInvoiceTotal += absRev;
+      }
+    }
+
+    // Mobile Money auto vs manual split
+    const lineMpesaAmt =
+      pm === 'mpesa' ? rev : pm === 'split' ? sign * Math.abs(Number(s.mpesa_amount || 0)) : 0;
+    if (lineMpesaAmt !== 0) {
+      if (captureMode === 'DARAJA_AUTO') {
+        mpesaDarajaAuto += lineMpesaAmt;
+      } else {
+        mpesaManualTill += lineMpesaAmt;
+      }
+    }
+
+    // Card PDQ by acquirer
+    const lineCardAmt =
+      pm === 'card' ? rev : pm === 'split' ? sign * Math.abs(Number(s.card_amount || 0)) : 0;
+    if (lineCardAmt !== 0) {
+      const acq = (s.payment_provider || 'Bank PDQ Terminal').trim();
+      const row = cardAcqMap.get(acq) || {
+        acquirer: acq,
+        auto_total: 0,
+        manual_total: 0,
+        total: 0,
+        receipts: new Set<string>(),
+      };
+      if (isAuto) row.auto_total += lineCardAmt;
+      else row.manual_total += lineCardAmt;
+      row.total += lineCardAmt;
+      row.receipts.add(rcptKey);
+      cardAcqMap.set(acq, row);
+    }
+
+    // Bank Transfer by rail/provider
+    const lineBankAmt =
+      pm === 'bank_transfer'
+        ? rev
+        : pm === 'split'
+          ? sign * Math.abs(Number(s.bank_amount || 0))
+          : 0;
+    if (lineBankAmt !== 0) {
+      const channel = (s.payment_provider || s.bank_rail || 'Bank Transfer').trim();
+      const row = bankRailMap.get(channel) || {
+        channel,
+        verified_total: 0,
+        pending_total: 0,
+        receipts: new Set<string>(),
+      };
+      if (!isCreditNote && s.settlement_status === 'pending_clearance') {
+        row.pending_total += absRev;
+      } else {
+        row.verified_total += lineBankAmt;
+      }
+      row.receipts.add(rcptKey);
+      bankRailMap.set(channel, row);
+    }
+
+    // Manual / unverified digital & pending bank entries for audit trace
+    if (
+      !isCreditNote &&
+      (pm === 'mpesa' || pm === 'wallet_qr' || pm === 'card' || pm === 'bank_transfer' || pm === 'split')
+    ) {
+      const needsBankCheck = s.settlement_status === 'pending_clearance';
+      const needsDigitalCheck =
+        !isAuto &&
+        (pm === 'mpesa' ||
+          pm === 'wallet_qr' ||
+          pm === 'card' ||
+          pm === 'bank_transfer' ||
+          Number(s.mpesa_amount || 0) > 0 ||
+          Number(s.card_amount || 0) > 0 ||
+          Number(s.bank_amount || 0) > 0);
+      if (needsBankCheck || needsDigitalCheck) {
+        const existingManual = manualReceiptMap.get(rcptKey);
+        const nonCashLineAmt =
+          pm === 'split'
+            ? roundHalfUp2(
+                Number(s.mpesa_amount || 0) +
+                  Number(s.card_amount || 0) +
+                  Number(s.wallet_amount || 0) +
+                  Number(s.bank_amount || 0)
+              )
+            : absRev;
+        if (nonCashLineAmt > 0) {
+          if (existingManual) {
+            existingManual.amount = roundHalfUp2(existingManual.amount + nonCashLineAmt);
+          } else {
+            const flagReason = needsBankCheck
+              ? 'Pending bank statement clearance'
+              : captureMode === 'OFFLINE_MANUAL'
+                ? 'Recorded offline (verify receipt)'
+                : pm === 'card'
+                  ? 'Manual PDQ RRN entry (verify slip)'
+                  : pm === 'bank_transfer'
+                    ? 'Manual transfer alert check'
+                    : 'Manual M-Pesa SMS/code (verify Till)';
+            manualReceiptMap.set(rcptKey, {
+              sale_id: s.id,
+              receipt_no: s.receipt_no || rcptKey,
+              date: s.date,
+              cashier_name: s.cashier_name || 'Owner / Manager',
+              payment_method: pm,
+              provider: (s.payment_provider || pm.replace('_', ' ')).trim(),
+              reference: (s.payment_reference || s.c2b_trans_id || 'NO REF').trim(),
+              capture_mode: captureMode,
+              settlement_status: s.settlement_status,
+              amount: roundHalfUp2(nonCashLineAmt),
+              flag_reason: flagReason,
+            });
+          }
+        }
+      }
+    }
+
+    // Category performance
+    const sku = skuById.get(s.sku_id);
+    const cat = (sku?.category || 'General Stock').trim() || 'General Stock';
+    const catRow = categoryMap.get(cat) || { category: cat, units_sold: 0, net_revenue: 0 };
+    catRow.units_sold += sign * Math.abs(Number(s.qty || 0));
+    catRow.net_revenue += rev;
+    categoryMap.set(cat, catRow);
+  }
+
+  // Debt collections today / in active shift/date range (deduped by repayment id)
+  let debtCash = 0;
+  let debtMpesa = 0;
+  let debtBank = 0;
+  let debtCard = 0;
+  let debtWallet = 0;
+  const seenRepayIds = new Set<string>();
+  const debtSource = allSalesForDebtCollections || sales;
+  const shiftStartDate = shift?.opened_at ? shift.opened_at.slice(0, 10) : null;
+  const shiftEndDate = shift?.closed_at ? shift.closed_at.slice(0, 10) : null;
+
+  for (const s of debtSource) {
+    for (const rep of s.credit_payments || []) {
+      if (!rep || !rep.id || seenRepayIds.has(rep.id)) continue;
+      const repDate = String(rep.date || '').slice(0, 10);
+      if (startIso && repDate < startIso) continue;
+      if (endIso && repDate > endIso) continue;
+      if (shift && shiftStartDate && repDate < shiftStartDate) continue;
+      if (shift && shiftEndDate && repDate > shiftEndDate) continue;
+      seenRepayIds.add(rep.id);
+      const amt = Math.max(0, Number(rep.amount || 0));
+      if (rep.method === 'cash') debtCash += amt;
+      else if (rep.method === 'mpesa') debtMpesa += amt;
+      else if (rep.method === 'bank_transfer') debtBank += amt;
+      else if (rep.method === 'card') debtCard += amt;
+      else if (rep.method === 'wallet_qr') debtWallet += amt;
+    }
+  }
+  const debtTotal = roundHalfUp2(debtCash + debtMpesa + debtBank + debtCard + debtWallet);
+
+  const grossSalesInclVat = roundHalfUp2(positiveLineTotals + discountsGiven);
+  const netSalesInclVat = shiftSummary.totalRevenue;
+  const expectedTotalCollections = roundHalfUp2(
+    netSalesInclVat - shiftSummary.creditTotal + debtTotal
+  );
+
+  // Till cash drawer movements
+  let floatTopups = 0;
+  let payoutExpenses = 0;
+  let safeDrops = 0;
+  for (const m of shiftMovements) {
+    const amt = Math.max(0, Number(m.amount_kes || 0));
+    if (m.type === 'FLOAT_TOPUP') floatTopups += amt;
+    else if (m.type === 'PAYOUT_EXPENSE') payoutExpenses += amt;
+    else if (m.type === 'SAFE_DROP') safeDrops += amt;
+  }
+
+  const openingFloat = shift ? Math.max(0, Number(shift.opening_float_kes || 0)) : 0;
+  const expectedCashInDrawer = roundHalfUp2(
+    openingFloat +
+      shiftSummary.cashTotal +
+      debtCash +
+      floatTopups -
+      payoutExpenses -
+      safeDrops
+  );
+  const declaredCash =
+    shift && shift.status === 'CLOSED' && shift.declared_cash_kes != null
+      ? roundHalfUp2(Number(shift.declared_cash_kes))
+      : null;
+  const cashVariance =
+    declaredCash != null ? roundHalfUp2(declaredCash - expectedCashInDrawer) : null;
+  const varianceStatus: ElaborateZReportSummary['cash_drawer']['variance_status'] =
+    cashVariance == null
+      ? 'OPEN'
+      : Math.abs(cashVariance) < 0.01
+        ? 'BALANCED'
+        : cashVariance > 0
+          ? 'OVER'
+          : 'SHORT';
+
+  // Loss prevention metrics
+  let voidCount = 0;
+  let voidTotal = 0;
+  let cartRemovalCount = 0;
+  let cartRemovalTotal = 0;
+  let priceOverrideCount = 0;
+  let priceOverrideDelta = 0;
+  let noSaleDrawerOpens = 0;
+  for (const ev of shiftAuditEvents) {
+    if (ev.event_type === 'SALE_VOIDED') {
+      voidCount += 1;
+      voidTotal += Math.abs(Number(ev.original_amount ?? ev.delta_amount ?? 0));
+    } else if (ev.event_type === 'CART_LINE_REMOVED') {
+      cartRemovalCount += 1;
+      cartRemovalTotal += Math.abs(Number(ev.original_amount ?? ev.delta_amount ?? 0));
+    } else if (ev.event_type === 'PRICE_OVERRIDE') {
+      priceOverrideCount += 1;
+      priceOverrideDelta += Math.abs(Number(ev.delta_amount || 0));
+    } else if (ev.event_type === 'NO_SALE_DRAWER_OPEN') {
+      noSaleDrawerOpens += 1;
+    }
+  }
+
+  const positiveCategoryRev = Array.from(categoryMap.values()).reduce(
+    (acc, r) => acc + Math.max(0, r.net_revenue),
+    0
+  );
+  const categoryPerformance: CategoryPerformanceRow[] = Array.from(categoryMap.values())
+    .sort((a, b) => b.net_revenue - a.net_revenue)
+    .slice(0, 5)
+    .map((r) => ({
+      category: r.category,
+      units_sold: roundHalfUp2(r.units_sold),
+      net_revenue: roundHalfUp2(r.net_revenue),
+      share_pct:
+        positiveCategoryRev > 0
+          ? Math.round((Math.max(0, r.net_revenue) / positiveCategoryRev) * 1000) / 10
+          : 0,
+    }));
+
+  const unclaimedItems = unclaimedMpesaPool.filter((tx) => tx.status === 'UNCLAIMED');
+  const unclaimedTotal = roundHalfUp2(
+    unclaimedItems.reduce((acc, tx) => acc + Math.max(0, Number(tx.amount || 0)), 0)
+  );
+
+  const activeCashiers = (shiftSummary.cashierBreakdown || []).map((c) => c.cashier_name);
+  const resolvedRangeLabel =
+    rangeLabel ||
+    (shift
+      ? `${shift.opened_at.slice(0, 16).replace('T', ' ')} -> ${
+          shift.closed_at ? shift.closed_at.slice(0, 16).replace('T', ' ') : 'Active'
+        }`
+      : `${startIso || 'All'} to ${endIso || 'All'}`);
+
+  return {
+    report_type: reportType,
+    z_report_seq: shift?.z_report_seq || (reportType === 'Z' ? 'Z-SUMMARY' : 'X-LIVE'),
+    register_name: shift?.register_name || 'All Counters (Combined)',
+    range_label: resolvedRangeLabel,
+    opened_at: shift?.opened_at,
+    closed_at: shift?.closed_at,
+    opened_by: shift?.opened_by_name,
+    closed_by: shift?.closed_by_name,
+    verified_by: shift?.verified_by_name,
+    printed_by: printedBy,
+    active_cashiers: activeCashiers,
+    waterfall: {
+      gross_sales_incl_vat: grossSalesInclVat,
+      discounts_given: roundHalfUp2(discountsGiven),
+      credit_notes_issued: roundHalfUp2(shiftSummary.creditNotesTotal),
+      net_sales_incl_vat: netSalesInclVat,
+      credit_sales_on_account: shiftSummary.creditTotal,
+      debt_collections_cash: roundHalfUp2(debtCash),
+      debt_collections_mpesa: roundHalfUp2(debtMpesa),
+      debt_collections_bank: roundHalfUp2(debtBank),
+      debt_collections_card: roundHalfUp2(debtCard),
+      debt_collections_wallet: roundHalfUp2(debtWallet),
+      debt_collections_total: debtTotal,
+      expected_total_collections: expectedTotalCollections,
+    },
+    cash_drawer: {
+      opening_float: roundHalfUp2(openingFloat),
+      cash_sales_net: shiftSummary.cashTotal,
+      cash_debt_collections: roundHalfUp2(debtCash),
+      float_topups: roundHalfUp2(floatTopups),
+      payout_expenses: roundHalfUp2(payoutExpenses),
+      safe_drops: roundHalfUp2(safeDrops),
+      expected_cash_in_drawer: expectedCashInDrawer,
+      declared_cash: declaredCash,
+      cash_variance: cashVariance,
+      variance_status: varianceStatus,
+      denominations: shift?.denominations,
+    },
+    digital_audit: {
+      mpesa_daraja_auto: roundHalfUp2(mpesaDarajaAuto),
+      mpesa_manual_til: roundHalfUp2(mpesaManualTill),
+      wallet_qr_total: shiftSummary.walletQrTotal,
+      mpesa_unclaimed_pool_count: unclaimedItems.length,
+      mpesa_unclaimed_pool_total: unclaimedTotal,
+      card_acquirers: Array.from(cardAcqMap.values()).map((r) => ({
+        acquirer: r.acquirer,
+        auto_total: roundHalfUp2(r.auto_total),
+        manual_total: roundHalfUp2(r.manual_total),
+        total: roundHalfUp2(r.total),
+        tx_count: r.receipts.size,
+      })),
+      bank_rails: Array.from(bankRailMap.values()).map((r) => ({
+        channel: r.channel,
+        verified_total: roundHalfUp2(r.verified_total),
+        pending_total: roundHalfUp2(r.pending_total),
+        tx_count: r.receipts.size,
+      })),
+    },
+    manual_audit_entries: Array.from(manualReceiptMap.values()),
+    unclaimed_mpesa_items: unclaimedItems.slice(0, 15),
+    kra_tax: {
+      ...bizSummary.tax,
+      b2b_pin_invoice_count: b2bReceiptIds.size,
+      b2b_pin_invoice_total: roundHalfUp2(b2bPinInvoiceTotal),
+    },
+    loss_prevention: {
+      void_count: voidCount,
+      void_total: roundHalfUp2(voidTotal),
+      credit_note_count: creditNoteCountSet.size,
+      credit_note_total: roundHalfUp2(shiftSummary.creditNotesTotal),
+      cart_removal_count: cartRemovalCount,
+      cart_removal_total: roundHalfUp2(cartRemovalTotal),
+      price_override_count: priceOverrideCount,
+      price_override_delta: roundHalfUp2(priceOverrideDelta),
+      manual_discount_total: roundHalfUp2(discountsGiven),
+      no_sale_drawer_opens: noSaleDrawerOpens,
+      recent_events: shiftAuditEvents.slice(0, 20),
+    },
+    category_performance: categoryPerformance,
+    low_stock_sku_count: bizSummary.low_stock_count,
+    profitability: {
+      cogs_total: bizSummary.cogs_total,
+      gross_profit: bizSummary.gross_profit,
+      gross_margin_pct: bizSummary.margin_pct,
+      post_tax_net_profit: bizSummary.tax.net_profit_post_tax,
+    },
+    movements: shiftMovements,
+    shift_summary: shiftSummary,
+  };
+}
+
+export function formatZReportWhatsAppDigest(
+  shopName: string,
+  report: ElaborateZReportSummary,
+  options?: { hideProfit?: boolean }
+): string {
+  const wf = report.waterfall;
+  const cd = report.cash_drawer;
+  const lp = report.loss_prevention;
+  const lines = [
+    `*${shopName} — ${report.report_type === 'Z' ? 'END-OF-DAY Z-REPORT' : 'MID-SHIFT X-REPORT'} (${report.z_report_seq})*`,
+    `Register: ${report.register_name}`,
+    `Period: ${report.range_label}`,
+    ...(report.active_cashiers.length > 0
+      ? [`Cashiers: ${report.active_cashiers.join(', ')}`]
+      : []),
+    '',
+    '*1. SALES WATERFALL*',
+    `Gross Sales: ${formatMoney(wf.gross_sales_incl_vat)}`,
+    ...(wf.discounts_given > 0 ? [`Less Discounts: -${formatMoney(wf.discounts_given)}`] : []),
+    ...(wf.credit_notes_issued > 0 ? [`Less Returns/CN: -${formatMoney(wf.credit_notes_issued)}`] : []),
+    `Net Sales: *${formatMoney(wf.net_sales_incl_vat)}*`,
+    `Credit Given (02): -${formatMoney(wf.credit_sales_on_account)}`,
+    ...(wf.debt_collections_total > 0
+      ? [`Debt Collections In: +${formatMoney(wf.debt_collections_total)}`]
+      : []),
+    `Expected Collections: *${formatMoney(wf.expected_total_collections)}*`,
+    '',
+    '*2. CASH DRAWER RECONCILIATION*',
+    `Float: ${formatMoney(cd.opening_float)} | Cash Sales: ${formatMoney(cd.cash_sales_net)}`,
+    ...(cd.payout_expenses > 0 || cd.safe_drops > 0
+      ? [`Payouts: -${formatMoney(cd.payout_expenses)} | Safe Drops: -${formatMoney(cd.safe_drops)}`]
+      : []),
+    `Expected Cash: *${formatMoney(cd.expected_cash_in_drawer)}*`,
+    ...(cd.declared_cash != null
+      ? [
+          `Declared Cash: *${formatMoney(cd.declared_cash)}*`,
+          `Variance: *${
+            cd.variance_status === 'BALANCED'
+              ? 'Ksh 0 (BALANCED)'
+              : `${cd.cash_variance && cd.cash_variance > 0 ? '+' : ''}${formatMoney(cd.cash_variance || 0)} (${cd.variance_status})`
+          }*`,
+        ]
+      : ['Status: Shift Still Open (X-Report)']),
+    '',
+    '*3. DIGITAL & BANK TOTALS*',
+    `M-Pesa (Auto STK/C2B): ${formatMoney(report.digital_audit.mpesa_daraja_auto)}`,
+    `M-Pesa (Manual Ref*): ${formatMoney(report.digital_audit.mpesa_manual_til)}`,
+    `Wallets & QR: ${formatMoney(report.digital_audit.wallet_qr_total)}`,
+    `Bank Card PDQ: ${formatMoney(report.shift_summary.cardTotal)}`,
+    `Bank Transfer (06): ${formatMoney(report.shift_summary.bankTransferTotal)}`,
+    ...(report.manual_audit_entries.length > 0
+      ? [`Manual/Pending Entries to Verify (*): ${report.manual_audit_entries.length}`]
+      : []),
+    ...(report.digital_audit.mpesa_unclaimed_pool_count > 0
+      ? [
+          `Unclaimed M-Pesa Pool: ${report.digital_audit.mpesa_unclaimed_pool_count} tx (${formatMoney(report.digital_audit.mpesa_unclaimed_pool_total)})`,
+        ]
+      : []),
+    '',
+    '*4. KRA eTIMS & LOSS PREVENTION*',
+    `Output VAT: ${formatMoney(report.kra_tax.output_vat_total)} | Fiscalized: ${report.kra_tax.fiscalized_count} | Queued: ${report.kra_tax.queued_fiscal_count}`,
+    `Voids: ${lp.void_count} | Cart Removals: ${lp.cart_removal_count} | Price Overrides: ${lp.price_override_count} | No-Sale Opens: ${lp.no_sale_drawer_opens}`,
+    ...(!options?.hideProfit
+      ? [
+          '',
+          `Gross Profit: *${formatMoney(report.profitability.gross_profit)}* (${report.profitability.gross_margin_pct.toFixed(1)}%) | Low Stock SKUs: ${report.low_stock_sku_count}`,
+        ]
+      : []),
+  ];
+  return lines.join('\n');
+}
+
+export function sanitizeDenominations(raw: unknown): CashDenominations | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const d = raw as Record<string, unknown>;
+  const cleanCount = (val: unknown) => {
+    const n = Number(val ?? 0);
+    return Number.isFinite(n) && n > 0 ? Math.min(100_000, Math.floor(n)) : 0;
+  };
+  const coins = Number(d.coins_kes ?? 0);
+  return {
+    kes_1000: cleanCount(d.kes_1000),
+    kes_500: cleanCount(d.kes_500),
+    kes_200: cleanCount(d.kes_200),
+    kes_100: cleanCount(d.kes_100),
+    kes_50: cleanCount(d.kes_50),
+    coins_kes: Number.isFinite(coins) && coins > 0 ? roundHalfUp2(Math.min(500_000, coins)) : 0,
+  };
+}
+
+export function sanitizeAuditEventsInput(
+  rawList: unknown,
+  defaults: {
+    shiftId?: string;
+    staffId?: string;
+    staffName: string;
+    nowIso: string;
+    makeId: () => string;
+  }
+): PosAuditEvent[] {
+  if (!Array.isArray(rawList) || rawList.length === 0) return [];
+  const allowed = new Set<PosAuditEvent['event_type']>([
+    'SALE_VOIDED',
+    'CART_LINE_REMOVED',
+    'PRICE_OVERRIDE',
+    'MANUAL_DISCOUNT',
+    'NO_SALE_DRAWER_OPEN',
+  ]);
+  const out: PosAuditEvent[] = [];
+  for (const raw of rawList.slice(0, 40)) {
+    if (!raw || typeof raw !== 'object') continue;
+    const r = raw as Record<string, unknown>;
+    const et = String(r.event_type || '').trim() as PosAuditEvent['event_type'];
+    if (!allowed.has(et)) continue;
+    const orig = r.original_amount != null && Number.isFinite(Number(r.original_amount))
+      ? roundHalfUp2(Number(r.original_amount))
+      : undefined;
+    const adj = r.adjusted_amount != null && Number.isFinite(Number(r.adjusted_amount))
+      ? roundHalfUp2(Number(r.adjusted_amount))
+      : undefined;
+    const delta = r.delta_amount != null && Number.isFinite(Number(r.delta_amount))
+      ? roundHalfUp2(Number(r.delta_amount))
+      : orig != null && adj != null
+        ? roundHalfUp2(orig - adj)
+        : undefined;
+    out.push({
+      id: String(r.id || '').trim().slice(0, 40) || defaults.makeId(),
+      ...(String(r.shift_id || defaults.shiftId || '').trim()
+        ? { shift_id: String(r.shift_id || defaults.shiftId).trim().slice(0, 48) }
+        : {}),
+      event_type: et,
+      ...(typeof r.sku_id === 'string' && r.sku_id.trim() ? { sku_id: r.sku_id.trim().slice(0, 48) } : {}),
+      ...(typeof r.sku_name === 'string' && r.sku_name.trim() ? { sku_name: r.sku_name.trim().slice(0, 100) } : {}),
+      ...(r.qty != null && Number.isFinite(Number(r.qty)) ? { qty: Number(r.qty) } : {}),
+      ...(orig != null ? { original_amount: orig } : {}),
+      ...(adj != null ? { adjusted_amount: adj } : {}),
+      ...(delta != null ? { delta_amount: delta } : {}),
+      ...(typeof r.receipt_no === 'string' && r.receipt_no.trim() ? { receipt_no: r.receipt_no.trim().slice(0, 48) } : {}),
+      ...(typeof r.reason === 'string' && r.reason.trim() ? { reason: r.reason.trim().slice(0, 140) } : {}),
+      ...(String(r.staff_id || defaults.staffId || '').trim()
+        ? { staff_id: String(r.staff_id || defaults.staffId).trim().slice(0, 48) }
+        : {}),
+      staff_name: String(r.staff_name || defaults.staffName || 'Owner / Manager').trim().slice(0, 60),
+      created_at:
+        typeof r.created_at === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(r.created_at)
+          ? r.created_at.slice(0, 32)
+          : defaults.nowIso,
+    });
+  }
+  return out;
+}
+
+
 
 

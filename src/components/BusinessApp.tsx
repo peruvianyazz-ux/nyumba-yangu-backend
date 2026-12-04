@@ -105,8 +105,10 @@ import {
   formatDisplayDate,
   formatMoney,
   formatQty,
+  formatZReportWhatsAppDigest,
   getStockAvailabilityBadge,
   summarizeBusiness,
+  summarizeElaborateZReport,
   summarizeShiftPayments,
   todayIsoDate,
 } from '../shared/summaryCore.ts';
@@ -148,9 +150,11 @@ import type {
   C2bPoolTransaction,
   CardTerminalMode,
   CardTerminalProfile,
+  CashDenominations,
   CloudEcrProviderId,
   DarajaEnv,
   DarajaShortcodeType,
+  ElaborateZReportSummary,
   ErpConnectorType,
   EtimsQueueItem,
   EtimsVendorConfig,
@@ -162,12 +166,16 @@ import type {
   MerchantCardEcrConfig,
   MerchantDarajaConfig,
   MerchantQrResult,
+  PosAuditEvent,
   PosConnectorStatus,
   PosStkPaymentAttempt,
   PriceVisibilityMode,
+  RegisterShift,
   SaleCaptureMode,
   SalePaymentMethod,
   SessionInfo,
+  ShiftCashMovement,
+  ShiftCashMovementType,
   SponsoredAd,
   StockDisplayMode,
   TransportDispatchRecord,
@@ -227,6 +235,7 @@ import {
   PinSwitchModal,
   PosReceiptModal,
   QrSvgGraphic,
+  ShiftControlModal,
   StaffManagerModal,
   type PosReceiptData,
 } from './BusinessModals.tsx';
@@ -684,6 +693,16 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const [lastSyncedAt, setLastSyncedAt] = useState<string>('');
   const [syncingNow, setSyncingNow] = useState(false);
 
+  // Shift Management, Blind Close & Anti-Fraud Audit State
+  const [activeShift, setActiveShift] = useState<RegisterShift | null>(null);
+  const [shifts, setShifts] = useState<RegisterShift[]>([]);
+  const [shiftMovements, setShiftMovements] = useState<ShiftCashMovement[]>([]);
+  const [posAuditEvents, setPosAuditEvents] = useState<PosAuditEvent[]>([]);
+  const [selectedReportShiftId, setSelectedReportShiftId] = useState<string>('live');
+  const [shiftModalMode, setShiftModalMode] = useState<'open' | 'movement' | 'close' | null>(null);
+  const [justClosedZReport, setJustClosedZReport] = useState<ElaborateZReportSummary | null>(null);
+  const posAuditBufferRef = useRef<Partial<PosAuditEvent>[]>([]);
+
   // Summary state
   const [summaryMode, setSummaryMode] = useState<'business' | 'household'>('business');
   const [sumStart, setSumStart] = useState('');
@@ -793,6 +812,21 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       setUnclaimedC2bPool(
         (bizRes.mpesa_c2b_pool || []).filter((tx) => tx.status === 'UNCLAIMED')
       );
+      if (bizRes.pos_card_attempts) {
+        // hydrated when available
+      }
+      if (bizRes.active_shift !== undefined) {
+        setActiveShift(bizRes.active_shift || null);
+      }
+      if (bizRes.shifts) {
+        setShifts(bizRes.shifts);
+      }
+      if (bizRes.shift_movements) {
+        setShiftMovements(bizRes.shift_movements);
+      }
+      if (bizRes.pos_audit_events) {
+        setPosAuditEvents(bizRes.pos_audit_events);
+      }
       if (bizRes.card_ecr_config) {
         setCardEcrConfig(bizRes.card_ecr_config);
         if (!options?.isDelta) {
@@ -2197,6 +2231,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
               sku_id: match.id,
               qty: 1,
               unit_price: Math.max(0, Number(match.sell_price || 0)),
+              catalog_unit_price: Math.max(0, Number(match.sell_price || 0)),
+              ...(activeShift?.id ? { shift_id: activeShift.id } : {}),
               note: `Barcode Scan (${cleanBarcode})`,
               payment_method: 'cash',
               cashier_id: activeCashier?.id,
@@ -2209,6 +2245,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         setSkus(updatedSkus);
         setSkuDrafts(updatedSkus.map(toSkuDraft));
         setSales(res.sales || []);
+        if (res.pos_audit_events) setPosAuditEvents(res.pos_audit_events);
         await onRefreshVendorMarket();
         api.fetchEvents().then((ev) => setEvents(ev.events || [])).catch(() => {});
         const updatedSku = updatedSkus.find((s) => s.id === match.id);
@@ -2387,6 +2424,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     !eventTicketsModalOpen &&
     !eventCostModalOpen &&
     !transportRouteModalOpen &&
+    !shiftModalMode &&
     !editingSale &&
     !editingRestock;
 
@@ -3320,14 +3358,22 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
               : 'MANUAL'
           : 'MANUAL';
 
-    const cleaned = lineSpecs.map(({ r, unitPrice, taxTyCd, taxCalc }) => {
+    const cleaned = lineSpecs.map(({ r, sku, unitPrice, taxTyCd, taxCalc }) => {
       const ratio = totalCart > 0 ? taxCalc.totAmt / totalCart : 1 / lineSpecs.length;
+      const catalogUnitPrice = Number(sku?.sell_price || unitPrice || 0);
+      const discountAmt =
+        catalogUnitPrice > unitPrice
+          ? Math.round((catalogUnitPrice - unitPrice) * Number(r.qty || 1) * 100) / 100
+          : 0;
       return {
         receipt_id: receiptId,
         receipt_no: receiptNo,
         sku_id: r.sku_id,
         qty: Number(r.qty),
         unit_price: unitPrice,
+        catalog_unit_price: catalogUnitPrice,
+        ...(discountAmt > 0 ? { discount_amount: discountAmt } : {}),
+        ...(activeShift?.id ? { shift_id: activeShift.id } : {}),
         note: r.note.trim(),
         payment_method: salePaymentMethod,
         capture_mode: resolvedCaptureMode,
@@ -3485,8 +3531,18 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
     setSaving(true);
     try {
-      const res = await api.recordVendorSales(session.token, cleaned, saleDate);
+      const pendingAudit = posAuditBufferRef.current.slice(0, 40);
+      const res = await api.recordVendorSales(
+        session.token,
+        cleaned,
+        saleDate,
+        pendingAudit.length > 0 ? pendingAudit : undefined
+      );
+      if (pendingAudit.length > 0) {
+        posAuditBufferRef.current = [];
+      }
       if (res.state_version) stateVersionRef.current = res.state_version;
+      if (res.pos_audit_events) setPosAuditEvents(res.pos_audit_events);
       const updatedSkus = res.skus || [];
       let updatedSales = res.sales || [];
       let latestConfig = res.etims_config || etimsConfig;
@@ -3878,18 +3934,145 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const handleDeleteSale = async (id: string) => {
     setSaving(true);
     try {
-      const res = await api.manageVendorSale(session.token, { action: 'delete', id });
+      const operatorName = activeCashier ? activeCashier.name : session.username;
+      const res = await api.manageVendorSale(session.token, {
+        action: 'delete',
+        id,
+        staff_id: activeCashier?.id,
+        staff_name: operatorName,
+      });
       if (res.state_version) stateVersionRef.current = res.state_version;
       setSkus(res.skus || []);
       setSkuDrafts((res.skus || []).map(toSkuDraft));
       setSales(res.sales || []);
+      if (res.pos_audit_events) setPosAuditEvents(res.pos_audit_events);
       await onRefreshVendorMarket();
       api.fetchEvents().then((ev) => setEvents(ev.events || [])).catch(() => {});
-      onNotify('Sale deleted and stock returned to inventory');
+      onNotify('Sale voided, audit logged, and stock returned to inventory');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Failed to delete sale', 'err');
     } finally {
       setSaving(false);
+    }
+  };
+
+  // Shift Management, Cash Drawer Movements, Blind Close & No-Sale Audit Handlers
+  const handleOpenRegisterShift = async (payload: {
+    register_name: string;
+    opening_float_kes: number;
+  }) => {
+    setSaving(true);
+    try {
+      const operatorName = activeCashier ? activeCashier.name : session.username;
+      const res = await api.openRegisterShift(session.token, {
+        register_name: payload.register_name,
+        opening_float_kes: payload.opening_float_kes,
+        opened_by_id: activeCashier?.id,
+        opened_by_name: operatorName,
+      });
+      if (res.state_version) stateVersionRef.current = res.state_version;
+      setActiveShift(res.shift);
+      setShifts(res.shifts || []);
+      setShiftMovements(res.shift_movements || []);
+      setJustClosedZReport(null);
+      setShiftModalMode(null);
+      onNotify(`Shift ${res.shift.z_report_seq} (${res.shift.register_name}) opened`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRecordShiftMovement = async (payload: {
+    type: ShiftCashMovementType;
+    amount_kes: number;
+    reason: string;
+    authorized_by?: string;
+  }) => {
+    if (!activeShift) return;
+    setSaving(true);
+    try {
+      const operatorName = activeCashier ? activeCashier.name : session.username;
+      const res = await api.recordShiftMovement(session.token, {
+        shift_id: activeShift.id,
+        type: payload.type,
+        amount_kes: payload.amount_kes,
+        reason: payload.reason,
+        recorded_by_id: activeCashier?.id,
+        recorded_by_name: operatorName,
+        authorized_by: payload.authorized_by,
+      });
+      if (res.state_version) stateVersionRef.current = res.state_version;
+      setShiftMovements(res.shift_movements || []);
+      onNotify(`Recorded ${payload.type.replace('_', ' ')} (${formatMoney(payload.amount_kes)})`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleBlindCloseShift = async (payload: {
+    declared_cash_kes: number;
+    denominations: CashDenominations;
+    closing_notes?: string;
+    verified_by_name?: string;
+  }) => {
+    if (!activeShift) return;
+    setSaving(true);
+    try {
+      const operatorName = activeCashier ? activeCashier.name : session.username;
+      const pendingAudit = posAuditBufferRef.current.slice(0, 40);
+      const res = await api.closeRegisterShift(session.token, {
+        shift_id: activeShift.id,
+        declared_cash_kes: payload.declared_cash_kes,
+        denominations: payload.denominations,
+        closing_notes: payload.closing_notes,
+        closed_by_id: activeCashier?.id,
+        closed_by_name: operatorName,
+        verified_by_name: payload.verified_by_name,
+        pending_audit_events: pendingAudit.length > 0 ? pendingAudit : undefined,
+      });
+      posAuditBufferRef.current = [];
+      if (res.state_version) stateVersionRef.current = res.state_version;
+      setActiveShift(null);
+      setShifts(res.shifts || []);
+      setShiftMovements(res.shift_movements || []);
+      setPosAuditEvents(res.pos_audit_events || []);
+      setJustClosedZReport(res.z_report);
+      setSelectedReportShiftId(res.closed_shift.id);
+      onNotify(
+        `Shift ${res.closed_shift.z_report_seq} closed — Cash ${res.z_report.cash_drawer.variance_status}`
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handlePopNoSaleDrawer = async () => {
+    const operatorName = activeCashier ? activeCashier.name : session.username;
+    const localEv: PosAuditEvent = {
+      id: `aud_${makeLocalId()}`,
+      ...(activeShift?.id ? { shift_id: activeShift.id } : {}),
+      event_type: 'NO_SALE_DRAWER_OPEN',
+      reason: 'Cashier manual drawer open (No-Sale)',
+      staff_id: activeCashier?.id,
+      staff_name: operatorName,
+      created_at: new Date().toISOString(),
+    };
+    setPosAuditEvents((prev) => [localEv, ...prev].slice(0, 150));
+    if (!isOnline) {
+      posAuditBufferRef.current.push(localEv);
+      onNotify('No-Sale drawer open queued in offline audit log');
+      return;
+    }
+    try {
+      const res = await api.logPosAuditEvents(session.token, {
+        events: [localEv],
+      });
+      if (res.state_version) stateVersionRef.current = res.state_version;
+      if (res.pos_audit_events) setPosAuditEvents(res.pos_audit_events);
+      onNotify('Cash drawer opened & logged in No-Sale audit trail');
+    } catch {
+      posAuditBufferRef.current.push(localEv);
+      onNotify('Drawer open logged locally — will sync with next sale');
     }
   };
 
@@ -4358,6 +4541,75 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const shiftSummary = useMemo(
     () => summarizeShiftPayments(filteredSales),
     [filteredSales]
+  );
+
+  const selectedReportShift = useMemo(() => {
+    if (selectedReportShiftId === 'live') return activeShift;
+    return shifts.find((s) => s.id === selectedReportShiftId) || activeShift || null;
+  }, [activeShift, selectedReportShiftId, shifts]);
+
+  const elaborateZReport = useMemo(
+    () =>
+      summarizeElaborateZReport({
+        skus,
+        restocks: filteredRestocks,
+        sales: selectedReportShiftId === 'live' ? filteredSales : sales,
+        allSalesForDebtCollections: sales,
+        shift: selectedReportShift,
+        movements: shiftMovements,
+        auditEvents: posAuditEvents,
+        unclaimedMpesaPool: unclaimedC2bPool,
+        etimsConfig,
+        startIso: selectedReportShiftId === 'live' ? sumStart || null : null,
+        endIso: selectedReportShiftId === 'live' ? sumEnd || null : null,
+        reportType: selectedReportShift?.status === 'CLOSED' ? 'Z' : 'X',
+        printedBy: activeCashier ? activeCashier.name : session.username,
+      }),
+    [
+      activeCashier,
+      etimsConfig,
+      filteredRestocks,
+      filteredSales,
+      posAuditEvents,
+      sales,
+      selectedReportShift,
+      selectedReportShiftId,
+      session.username,
+      shiftMovements,
+      skus,
+      sumEnd,
+      sumStart,
+      unclaimedC2bPool,
+    ]
+  );
+
+  const activeShiftLiveReport = useMemo(
+    () =>
+      summarizeElaborateZReport({
+        skus,
+        restocks,
+        sales,
+        allSalesForDebtCollections: sales,
+        shift: activeShift,
+        movements: shiftMovements,
+        auditEvents: posAuditEvents,
+        unclaimedMpesaPool: unclaimedC2bPool,
+        etimsConfig,
+        reportType: 'X',
+        printedBy: activeCashier ? activeCashier.name : session.username,
+      }),
+    [
+      activeCashier,
+      activeShift,
+      etimsConfig,
+      posAuditEvents,
+      restocks,
+      sales,
+      session.username,
+      shiftMovements,
+      skus,
+      unclaimedC2bPool,
+    ]
   );
 
   const configuredBankAccounts = useMemo<VendorBankAccount[]>(
@@ -7814,6 +8066,104 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     </div>
                   </div>
 
+                  {/* Register Shift & Cash Drawer Control Bar */}
+                  <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex flex-wrap items-center gap-2 text-slate-700">
+                      <Clock className="w-4 h-4 text-slate-500 shrink-0" />
+                      {activeShift ? (
+                        <span>
+                          <strong className="font-mono text-slate-900">
+                            {activeShift.z_report_seq}
+                          </strong>{' '}
+                          · {activeShift.register_name} · Opened{' '}
+                          <span className="font-mono">
+                            {activeShift.opened_at.slice(11, 16) || activeShift.opened_at.slice(0, 10)}
+                          </span>{' '}
+                          · Float{' '}
+                          <strong className="font-mono tabular-nums">
+                            {formatMoney(activeShift.opening_float_kes)}
+                          </strong>
+                        </span>
+                      ) : (
+                        <span className="text-slate-600">
+                          No register shift open — open a shift to track cash float, safe drops, and Blind Close variance.
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {!activeShift ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setJustClosedZReport(null);
+                            setShiftModalMode('open');
+                          }}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#2EAB48] hover:bg-[#248F3B] text-white font-semibold"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          Open Shift
+                        </button>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setJustClosedZReport(null);
+                              setShiftModalMode('movement');
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold hover:bg-slate-50"
+                          >
+                            <Banknote className="w-3.5 h-3.5" />
+                            Payout / Drop
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handlePopNoSaleDrawer()}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold hover:bg-slate-50"
+                            title="Log a manual cash drawer open without a sale (tracked in Loss Prevention audit)"
+                          >
+                            Pop Drawer
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              printZReportThermal(
+                                profile.shop_name || session.username,
+                                etimsConfig.tin || profile.kra_pin || undefined,
+                                activeShiftLiveReport,
+                                activeShiftLiveReport.range_label,
+                                80,
+                                {
+                                  hideProfit: isCashierLocked,
+                                  dvcSrlNo: etimsConfig.dvc_srl_no,
+                                  bhfId: etimsConfig.bhf_id,
+                                  location: [profile.exact_location, profile.town, profile.county]
+                                    .filter(Boolean)
+                                    .join(', '),
+                                }
+                              )
+                            }
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold hover:bg-slate-50"
+                          >
+                            <Printer className="w-3.5 h-3.5" />
+                            X-Report
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setJustClosedZReport(null);
+                              setShiftModalMode('close');
+                            }}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-semibold"
+                          >
+                            <Lock className="w-3.5 h-3.5" />
+                            Blind Close
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
                   {skus.length === 0 ? (
                     <p className="text-sm text-slate-500">
                       Add at least one item in Inventory or Purchases before ringing up sales.
@@ -8079,9 +8429,33 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                 <button
                                   type="button"
                                   disabled={saleRows.length <= 1}
-                                  onClick={() =>
-                                    setSaleRows((prev) => prev.filter((r) => r.localId !== row.localId))
-                                  }
+                                  onClick={() => {
+                                    if (row.sku_id) {
+                                      const qtyNum = Math.max(0, Number(row.qty || 0));
+                                      const unitNum = Math.max(
+                                        0,
+                                        Number(row.unit_price || rowSku?.sell_price || 0)
+                                      );
+                                      const amt = Math.round(qtyNum * unitNum * 100) / 100;
+                                      posAuditBufferRef.current.push({
+                                        event_type: 'CART_LINE_REMOVED',
+                                        shift_id: activeShift?.id,
+                                        sku_id: row.sku_id,
+                                        sku_name: rowSku?.name || row.sku_id,
+                                        qty: qtyNum,
+                                        original_amount: amt,
+                                        adjusted_amount: 0,
+                                        delta_amount: amt,
+                                        reason: 'Removed item from active POS cart before checkout',
+                                        staff_id: activeCashier?.id,
+                                        staff_name: activeCashier ? activeCashier.name : session.username,
+                                        created_at: new Date().toISOString(),
+                                      });
+                                    }
+                                    setSaleRows((prev) =>
+                                      prev.filter((r) => r.localId !== row.localId)
+                                    );
+                                  }}
                                   aria-label="Remove sale line"
                                   className="p-2 rounded-xl border border-slate-300 bg-white text-slate-500 hover:text-[#D92B2B] disabled:opacity-40 min-h-[38px]"
                                 >
@@ -10500,9 +10874,17 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                             filteredSales,
                             sumStart || null,
                             sumEnd || null,
-                            etimsConfig
+                            etimsConfig,
+                            {
+                              allSales: sales,
+                              shift: selectedReportShift,
+                              movements: shiftMovements,
+                              auditEvents: posAuditEvents,
+                              unclaimedPool: unclaimedC2bPool,
+                              printedBy: activeCashier ? activeCashier.name : session.username,
+                            }
                           );
-                          onNotify('Business P&L & KRA Tax PDF downloaded');
+                          onNotify('Business P&L, Z-Report & KRA Tax PDF downloaded');
                         }}
                         className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-semibold min-h-[38px]"
                       >
@@ -10520,7 +10902,15 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                             filteredSales,
                             sumStart || null,
                             sumEnd || null,
-                            etimsConfig
+                            etimsConfig,
+                            {
+                              allSales: sales,
+                              shift: selectedReportShift,
+                              movements: shiftMovements,
+                              auditEvents: posAuditEvents,
+                              unclaimedPool: unclaimedC2bPool,
+                              printedBy: activeCashier ? activeCashier.name : session.username,
+                            }
                           )
                         }
                         className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-semibold min-h-[38px]"
@@ -10721,104 +11111,360 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       </div>
                     </div>
 
-                    {/* Shift Payment Breakdown (7 Kenya Channels + KRA pmtTyCd + Z-Report Audit) */}
-                    <div className="bento-glass p-5 space-y-4">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
+                    {/* Elaborate Shift Settlement, Blind Close & Loss Prevention Z-Report */}
+                    <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-5">
+                      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-4">
                         <div>
-                          <h3 className="text-base font-bold text-slate-900">
-                            Shift Settlement &amp; Z-Report Reconciliation
-                          </h3>
-                          <span className="text-[11px] text-slate-500 font-mono">
-                            KRA pmtTyCd · 01 Cash: {formatMoney(shiftSummary.kraCash01)} · 05 M-Pesa/QR:{' '}
-                            {formatMoney(shiftSummary.kraMobileMoney05)} · 04 Card/Bank:{' '}
-                            {formatMoney(shiftSummary.kraBankCard04)}
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="text-base font-bold text-slate-900">
+                              Elaborate {elaborateZReport.report_type}-Report &amp; Shift Audit (
+                              <span className="font-mono">{elaborateZReport.z_report_seq}</span>)
+                            </h3>
+                            <span className="text-xs font-mono text-slate-500">
+                              · {elaborateZReport.register_name} · {elaborateZReport.range_label}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-500 font-mono mt-1">
+                            KRA pmtTyCd · 01 Cash: {formatMoney(elaborateZReport.shift_summary.kraCash01)} · 05 Mobile/QR:{' '}
+                            {formatMoney(elaborateZReport.shift_summary.kraMobileMoney05)} · 04 Card PDQ:{' '}
+                            {formatMoney(elaborateZReport.shift_summary.kraBankCard04)} · 06 Bank/Split:{' '}
+                            {formatMoney(elaborateZReport.shift_summary.kraMixed06)} · 02 Credit:{' '}
+                            {formatMoney(elaborateZReport.shift_summary.creditTotal)}
+                          </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <select
+                            aria-label="Select Shift or Live Report Scope"
+                            value={selectedReportShiftId}
+                            onChange={(e) => setSelectedReportShiftId(e.target.value)}
+                            className="rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 min-h-[36px]"
+                          >
+                            <option value="live">
+                              {activeShift
+                                ? `Live Active Shift (${activeShift.z_report_seq} · ${activeShift.register_name})`
+                                : 'Live Date Range (X-Report Preview)'}
+                            </option>
+                            {shifts.map((sh) => (
+                              <option key={sh.id} value={sh.id}>
+                                {sh.z_report_seq} · {sh.register_name} ({sh.status}) — {sh.opened_at.slice(0, 10)}
+                              </option>
+                            ))}
+                          </select>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setJustClosedZReport(null);
+                              setShiftModalMode(activeShift ? 'close' : 'open');
+                            }}
+                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold min-h-[36px] ${
+                              activeShift
+                                ? 'bg-slate-900 hover:bg-slate-800 text-white'
+                                : 'bg-[#2EAB48] hover:bg-[#248F3B] text-white'
+                            }`}
+                          >
+                            {activeShift ? (
+                              <>
+                                <Lock className="w-3.5 h-3.5" />
+                                Blind Close Till
+                              </>
+                            ) : (
+                              <>
+                                <Plus className="w-3.5 h-3.5" />
+                                Open Shift
+                              </>
+                            )}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const digest = formatZReportWhatsAppDigest(
+                                profile.shop_name || session.username,
+                                elaborateZReport,
+                                { hideProfit: false }
+                              );
+                              navigator.clipboard?.writeText(digest);
+                              onNotify('Owner Z-Report WhatsApp digest copied to clipboard');
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[36px]"
+                          >
+                            <Copy className="w-3.5 h-3.5" />
+                            Copy Digest
+                          </button>
+
+                          <a
+                            href={`https://wa.me/?text=${encodeURIComponent(
+                              formatZReportWhatsAppDigest(
+                                profile.shop_name || session.username,
+                                elaborateZReport,
+                                { hideProfit: false }
+                              )
+                            )}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#BCE6C6] bg-[#ECF9F0] text-xs font-bold text-[#248F3B] hover:bg-emerald-100 min-h-[36px]"
+                          >
+                            Share WhatsApp
+                          </a>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              printZReportThermal(
+                                profile.shop_name || session.username,
+                                etimsConfig.tin || profile.kra_pin || undefined,
+                                elaborateZReport,
+                                elaborateZReport.range_label,
+                                80,
+                                {
+                                  hideProfit: false,
+                                  dvcSrlNo: etimsConfig.dvc_srl_no,
+                                  bhfId: etimsConfig.bhf_id,
+                                  location: [profile.exact_location, profile.town, profile.county]
+                                    .filter(Boolean)
+                                    .join(', '),
+                                }
+                              )
+                            }
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[36px]"
+                          >
+                            <Printer className="w-3.5 h-3.5" />
+                            Print 80mm Z-Report
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Section 1 & 2: Executive Waterfall + Cash Drawer Blind Close Reconciliation */}
+                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                        <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-2 text-xs">
+                          <h4 className="text-xs font-bold uppercase tracking-wide text-slate-800 border-b border-slate-200 pb-1.5">
+                            1. Executive Sales &amp; Revenue Waterfall
+                          </h4>
+                          <div className="space-y-1.5">
+                            <div className="flex justify-between">
+                              <span className="text-slate-600">Gross Sales (Incl. VAT)</span>
+                              <span className="font-mono tabular-nums font-semibold text-slate-900">
+                                {formatMoney(elaborateZReport.waterfall.gross_sales_incl_vat)}
+                              </span>
+                            </div>
+                            <div className="flex justify-between">
+                              <span className="text-slate-600">Less: Discounts &amp; Overrides</span>
+                              <span className="font-mono tabular-nums text-[#B45309]">
+                                -{formatMoney(elaborateZReport.waterfall.discounts_given)}
+                              </span>
+                            </div>
+                            <div className="flex justify-between">
+                              <span className="text-slate-600">Less: Returns / Credit Notes (R)</span>
+                              <span className="font-mono tabular-nums text-[#D92B2B]">
+                                -{formatMoney(elaborateZReport.waterfall.credit_notes_issued)}
+                              </span>
+                            </div>
+                            <div className="flex justify-between border-t border-slate-200 pt-1.5 font-bold text-slate-900">
+                              <span>Net Sales (Incl. VAT)</span>
+                              <span className="font-mono tabular-nums">
+                                {formatMoney(elaborateZReport.waterfall.net_sales_incl_vat)}
+                              </span>
+                            </div>
+                            <div className="flex justify-between">
+                              <span className="text-slate-600">Less: Credit Given on Account (02)</span>
+                              <span className="font-mono tabular-nums text-slate-700">
+                                -{formatMoney(elaborateZReport.waterfall.credit_sales_on_account)}
+                              </span>
+                            </div>
+                            <div className="flex justify-between">
+                              <span className="text-slate-600">
+                                Plus: Customer Debt Collections Today
+                              </span>
+                              <span className="font-mono tabular-nums text-[#248F3B] font-semibold">
+                                +{formatMoney(elaborateZReport.waterfall.debt_collections_total)}
+                              </span>
+                            </div>
+                            {elaborateZReport.waterfall.debt_collections_total > 0 && (
+                              <div className="text-[11px] text-slate-500 font-mono pl-2">
+                                Cash {formatMoney(elaborateZReport.waterfall.debt_collections_cash)} ·
+                                M-Pesa {formatMoney(elaborateZReport.waterfall.debt_collections_mpesa)} ·
+                                Bank {formatMoney(elaborateZReport.waterfall.debt_collections_bank)}
+                              </div>
+                            )}
+                            <div className="flex justify-between border-t border-slate-300 pt-1.5 text-sm font-extrabold text-slate-900">
+                              <span>Expected Total Collections (Cash + Digital)</span>
+                              <span className="font-mono tabular-nums text-[#248F3B]">
+                                {formatMoney(elaborateZReport.waterfall.expected_total_collections)}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-2 text-xs">
+                          <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
+                            <h4 className="text-xs font-bold uppercase tracking-wide text-slate-800">
+                              2. Cash Drawer &amp; Blind Close Reconciliation
+                            </h4>
+                            <span className="text-[11px] font-mono font-bold text-slate-700">
+                              Status: {elaborateZReport.cash_drawer.variance_status}
+                            </span>
+                          </div>
+                          <div className="space-y-1.5">
+                            <div className="flex justify-between">
+                              <span className="text-slate-600">Opening Float</span>
+                              <span className="font-mono tabular-nums text-slate-900">
+                                {formatMoney(elaborateZReport.cash_drawer.opening_float)}
+                              </span>
+                            </div>
+                            <div className="flex justify-between">
+                              <span className="text-slate-600">Cash Sales (KRA 01)</span>
+                              <span className="font-mono tabular-nums text-slate-900">
+                                +{formatMoney(elaborateZReport.cash_drawer.cash_sales_net)}
+                              </span>
+                            </div>
+                            <div className="flex justify-between">
+                              <span className="text-slate-600">Cash Debt Collections</span>
+                              <span className="font-mono tabular-nums text-slate-900">
+                                +{formatMoney(elaborateZReport.cash_drawer.cash_debt_collections)}
+                              </span>
+                            </div>
+                            <div className="flex justify-between">
+                              <span className="text-slate-600">Float Top-Ups / Change Added</span>
+                              <span className="font-mono tabular-nums text-slate-900">
+                                +{formatMoney(elaborateZReport.cash_drawer.float_topups)}
+                              </span>
+                            </div>
+                            <div className="flex justify-between">
+                              <span className="text-slate-600">Less: Till Payouts / Expenses</span>
+                              <span className="font-mono tabular-nums text-[#B45309]">
+                                -{formatMoney(elaborateZReport.cash_drawer.payout_expenses)}
+                              </span>
+                            </div>
+                            <div className="flex justify-between">
+                              <span className="text-slate-600">Less: Safe Drops to Manager</span>
+                              <span className="font-mono tabular-nums text-[#B45309]">
+                                -{formatMoney(elaborateZReport.cash_drawer.safe_drops)}
+                              </span>
+                            </div>
+                            <div className="flex justify-between border-t border-slate-200 pt-1.5 font-bold text-slate-900">
+                              <span>Expected Physical Cash in Drawer</span>
+                              <span className="font-mono tabular-nums">
+                                {formatMoney(elaborateZReport.cash_drawer.expected_cash_in_drawer)}
+                              </span>
+                            </div>
+                            <div className="flex justify-between">
+                              <span className="text-slate-600">Blind Close Counted Cash Declared</span>
+                              <span className="font-mono tabular-nums font-bold text-slate-900">
+                                {elaborateZReport.cash_drawer.declared_cash != null
+                                  ? formatMoney(elaborateZReport.cash_drawer.declared_cash)
+                                  : 'Open (Pending Blind Close)'}
+                              </span>
+                            </div>
+                            {elaborateZReport.cash_drawer.cash_variance != null && (
+                              <div
+                                className={`flex justify-between border-t border-slate-300 pt-1.5 text-sm font-extrabold ${
+                                  elaborateZReport.cash_drawer.variance_status === 'BALANCED'
+                                    ? 'text-[#248F3B]'
+                                    : elaborateZReport.cash_drawer.variance_status === 'OVER'
+                                      ? 'text-[#B45309]'
+                                      : 'text-[#D92B2B]'
+                                }`}
+                              >
+                                <span>
+                                  Till Variance ({elaborateZReport.cash_drawer.variance_status})
+                                </span>
+                                <span className="font-mono tabular-nums">
+                                  {elaborateZReport.cash_drawer.cash_variance > 0 ? '+' : ''}
+                                  {formatMoney(elaborateZReport.cash_drawer.cash_variance)}
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Section 3: Digital, Card Acquirer & Bank Reconciliation Cards */}
+                      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5 text-xs">
+                        <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                          <p className="font-semibold text-slate-500">Cash (01)</p>
+                          <p className="text-base font-bold text-slate-900 mt-1 tabular-nums font-mono">
+                            {formatMoney(elaborateZReport.shift_summary.cashTotal)}
+                          </p>
+                        </div>
+                        <div className="rounded-xl border border-[#BCE6C6] bg-[#ECF9F0] p-3">
+                          <p className="font-semibold text-[#248F3B]">M-Pesa Auto</p>
+                          <p className="text-base font-bold text-[#248F3B] mt-1 tabular-nums font-mono">
+                            {formatMoney(elaborateZReport.digital_audit.mpesa_daraja_auto)}
+                          </p>
+                        </div>
+                        <div className="rounded-xl border border-slate-200 bg-white p-3">
+                          <p className="font-semibold text-slate-600">M-Pesa Manual*</p>
+                          <p className="text-base font-bold text-slate-900 mt-1 tabular-nums font-mono">
+                            {formatMoney(elaborateZReport.digital_audit.mpesa_manual_til)}
+                          </p>
+                        </div>
+                        <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-3">
+                          <p className="font-semibold text-sky-800">Card PDQ (04)</p>
+                          <p className="text-base font-bold text-sky-900 mt-1 tabular-nums font-mono">
+                            {formatMoney(elaborateZReport.shift_summary.cardTotal)}
+                          </p>
+                        </div>
+                        <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 p-3">
+                          <p className="font-semibold text-indigo-800">Wallets &amp; QR (05)</p>
+                          <p className="text-base font-bold text-indigo-900 mt-1 tabular-nums font-mono">
+                            {formatMoney(elaborateZReport.shift_summary.walletQrTotal)}
+                          </p>
+                        </div>
+                        <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                          <p className="font-semibold text-slate-600">Bank / EFT (06)</p>
+                          <p className="text-base font-bold text-slate-900 mt-1 tabular-nums font-mono">
+                            {formatMoney(elaborateZReport.shift_summary.bankTransferTotal)}
+                          </p>
+                          {(elaborateZReport.shift_summary.pendingBankClearanceCount ?? 0) > 0 && (
+                            <p className="text-[11px] font-semibold text-[#B45309] mt-0.5">
+                              {elaborateZReport.shift_summary.pendingBankClearanceCount} pending
+                            </p>
+                          )}
+                        </div>
+                        <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3">
+                          <p className="font-semibold text-[#D97706]">Credit (02)</p>
+                          <p className="text-base font-bold text-[#D97706] mt-1 tabular-nums font-mono">
+                            {formatMoney(elaborateZReport.shift_summary.creditTotal)}
+                          </p>
+                          {(elaborateZReport.shift_summary.creditReceivableBalance ?? 0) > 0 && (
+                            <p className="text-[11px] font-semibold text-[#B45309] mt-0.5">
+                              Bal {formatMoney(elaborateZReport.shift_summary.creditReceivableBalance ?? 0)}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      {elaborateZReport.digital_audit.mpesa_unclaimed_pool_count > 0 && (
+                        <div className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900">
+                          <span>
+                            <strong>Unclaimed M-Pesa C2B Pool Alert:</strong>{' '}
+                            {elaborateZReport.digital_audit.mpesa_unclaimed_pool_count} payment(s) totaling{' '}
+                            <strong className="font-mono tabular-nums">
+                              {formatMoney(elaborateZReport.digital_audit.mpesa_unclaimed_pool_total)}
+                            </strong>{' '}
+                            received on Till/Paybill have not been matched to any receipt yet.
                           </span>
+                          <button
+                            type="button"
+                            onClick={() => setTab('sales')}
+                            className="px-2.5 py-1 rounded-lg bg-amber-600 text-white font-bold hover:bg-amber-700"
+                          >
+                            Match in POS
+                          </button>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            printZReportThermal(
-                              profile.shop_name || session.username,
-                              etimsConfig.tin || profile.kra_pin || undefined,
-                              shiftSummary,
-                              `${sumStart || 'All'} to ${sumEnd || 'All'}`,
-                              80
-                            )
-                          }
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                        >
-                          <Printer className="w-3.5 h-3.5" />
-                          Print Z-Report (80mm)
-                        </button>
-                      </div>
-                      <div className="maze-bento-grid">
-                        <div className="rounded-xl border border-slate-200 bg-[#F5F7FA] p-3.5">
-                          <p className="text-xs font-semibold text-slate-500">Cash (01)</p>
-                          <p className="text-lg font-bold text-slate-900 mt-1 tabular-nums">
-                            {formatMoney(shiftSummary.cashTotal)}
-                          </p>
-                        </div>
-                        <div className="rounded-xl border border-[#BCE6C6] bg-[#ECF9F0] p-3.5">
-                          <p className="text-xs font-semibold text-[#248F3B]">M-Pesa (05)</p>
-                          <p className="text-lg font-bold text-[#248F3B] mt-1 tabular-nums">
-                            {formatMoney(shiftSummary.mpesaTotal)}
-                          </p>
-                        </div>
-                        <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-3.5">
-                          <p className="text-xs font-semibold text-sky-800">Bank Card (04)</p>
-                          <p className="text-lg font-bold text-sky-900 mt-1 tabular-nums">
-                            {formatMoney(shiftSummary.cardTotal)}
-                          </p>
-                        </div>
-                        <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 p-3.5">
-                          <p className="text-xs font-semibold text-indigo-800">Wallets &amp; QR (05)</p>
-                          <p className="text-lg font-bold text-indigo-900 mt-1 tabular-nums">
-                            {formatMoney(shiftSummary.walletQrTotal)}
-                          </p>
-                        </div>
-                        <div className="rounded-xl border border-slate-200 bg-[#F5F7FA] p-3.5">
-                          <p className="text-xs font-semibold text-slate-600">Bank / PesaLink (06)</p>
-                          <p className="text-lg font-bold text-slate-900 mt-1 tabular-nums">
-                            {formatMoney(shiftSummary.bankTransferTotal)}
-                          </p>
-                          {(shiftSummary.pendingBankClearanceCount ?? 0) > 0 && (
-                            <p className="text-[11px] font-semibold text-[#B45309] mt-0.5">
-                              {shiftSummary.pendingBankClearanceCount} pending clearance (
-                              {formatMoney(shiftSummary.pendingBankClearanceTotal ?? 0)})
-                            </p>
-                          )}
-                        </div>
-                        <div className="rounded-xl border border-slate-200 bg-[#F5F7FA] p-3.5">
-                          <p className="text-xs font-semibold text-slate-500">Split Mixed (06)</p>
-                          <p className="text-lg font-bold text-slate-900 mt-1 tabular-nums">
-                            {formatMoney(shiftSummary.splitTotal)}
-                          </p>
-                        </div>
-                        <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5">
-                          <p className="text-xs font-semibold text-[#D97706]">
-                            Customer Credit (02 · {shiftSummary.unpaidCreditCount} unpaid)
-                          </p>
-                          <p className="text-lg font-bold text-[#D97706] mt-1 tabular-nums">
-                            {formatMoney(shiftSummary.creditTotal)}
-                          </p>
-                          {(shiftSummary.creditReceivableBalance ?? 0) > 0 && (
-                            <p className="text-[11px] font-semibold text-[#B45309] mt-0.5">
-                              Receivable: {formatMoney(shiftSummary.creditReceivableBalance ?? 0)}
-                              {(shiftSummary.overdueCreditCount ?? 0) > 0
-                                ? ` · ${shiftSummary.overdueCreditCount} overdue`
-                                : ''}
-                            </p>
-                          )}
-                        </div>
-                      </div>
+                      )}
 
                       {(shiftSummary.pendingBankClearanceCount ?? 0) > 0 && (
                         <div className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900">
                           <span>
                             <strong>Pending Bank Clearance Alert:</strong>{' '}
                             {shiftSummary.pendingBankClearanceCount} bank transfer(s) totaling{' '}
-                            <strong>{formatMoney(shiftSummary.pendingBankClearanceTotal ?? 0)}</strong>{' '}
-                            are awaiting bank statement confirmation.
+                            <strong className="font-mono tabular-nums">
+                              {formatMoney(shiftSummary.pendingBankClearanceTotal ?? 0)}
+                            </strong>{' '}
+                            awaiting bank statement confirmation.
                           </span>
                           <button
                             type="button"
@@ -10833,91 +11479,163 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         </div>
                       )}
 
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1 text-xs">
-                        <div className="rounded-xl border border-[#BCE6C6] bg-[#ECF9F0]/80 p-3">
-                          <p className="font-semibold text-[#248F3B]">
-                            Auto-Verified Digital (STK / C2B / ECR)
-                          </p>
-                          <p className="text-base font-bold text-slate-900 mt-0.5 tabular-nums">
-                            {formatMoney(shiftSummary.autoVerifiedTotal ?? 0)}
-                          </p>
-                        </div>
-                        <div className="rounded-xl border border-slate-200 bg-white p-3">
-                          <p className="font-semibold text-slate-600">
-                            Manual Cashier Entry (Cash &amp; Slips)
-                          </p>
-                          <p className="text-base font-bold text-slate-900 mt-0.5 tabular-nums">
-                            {formatMoney(shiftSummary.manualAuditTotal ?? 0)}
-                          </p>
-                        </div>
-                        <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3">
-                          <p className="font-semibold text-[#B45309]">
-                            Offline Queued / Fallback
-                          </p>
-                          <p className="text-base font-bold text-slate-900 mt-0.5 tabular-nums">
-                            {formatMoney(shiftSummary.offlineManualTotal ?? 0)}
-                          </p>
-                        </div>
-                      </div>
-
-                      {(shiftSummary.breakdown || []).length > 0 && (
-                        <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
-                          <table className="w-full text-left text-xs">
-                            <thead className="bg-slate-50 text-[11px] uppercase text-slate-500 border-b border-slate-200">
-                              <tr>
-                                <th className="px-3 py-2">Channel</th>
-                                <th className="px-3 py-2">Provider</th>
-                                <th className="px-3 py-2">Verification Mode</th>
-                                <th className="px-3 py-2">KRA Code</th>
-                                <th className="px-3 py-2 text-right">Receipts</th>
-                                <th className="px-3 py-2 text-right">Total KES</th>
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-slate-100">
-                              {(shiftSummary.breakdown || []).map((row, idx) => (
-                                <tr key={`${row.payment_method}-${row.provider}-${row.capture_mode}-${idx}`}>
-                                  <td className="px-3 py-2 font-semibold uppercase text-slate-800">
-                                    {row.payment_method.replace('_', ' ')}
-                                  </td>
-                                  <td className="px-3 py-2 text-slate-600">{row.provider}</td>
-                                  <td className="px-3 py-2">
-                                    <span
-                                      className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
-                                        row.capture_mode === 'DARAJA_AUTO' ||
-                                        row.capture_mode === 'ECR_CLOUD' ||
-                                        row.capture_mode === 'ECR_LOCAL'
-                                          ? 'bg-[#ECF9F0] text-[#248F3B]'
-                                          : row.capture_mode === 'OFFLINE_MANUAL'
-                                            ? 'bg-amber-50 text-[#B45309]'
-                                            : 'bg-slate-100 text-slate-700'
-                                      }`}
-                                    >
-                                      {row.capture_mode}
-                                    </span>
-                                  </td>
-                                  <td className="px-3 py-2 font-mono text-slate-600">{row.kra_code}</td>
-                                  <td className="px-3 py-2 text-right tabular-nums">{row.tx_count}</td>
-                                  <td className="px-3 py-2 text-right font-bold tabular-nums text-slate-900">
-                                    {formatMoney(row.total_amount)}
-                                  </td>
+                      {/* Section 4: Manual Audit Entries Verification Table */}
+                      {elaborateZReport.manual_audit_entries.length > 0 && (
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between">
+                            <h4 className="text-xs font-bold uppercase tracking-wide text-slate-800">
+                              * Manual &amp; Pending Entries Requiring Till/Bank Verification (
+                              {elaborateZReport.manual_audit_entries.length})
+                            </h4>
+                          </div>
+                          <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+                            <table className="w-full text-left text-xs">
+                              <thead className="bg-slate-50 text-[11px] uppercase text-slate-500 border-b border-slate-200">
+                                <tr>
+                                  <th className="px-3 py-2">Receipt</th>
+                                  <th className="px-3 py-2">Cashier</th>
+                                  <th className="px-3 py-2">Channel / Provider</th>
+                                  <th className="px-3 py-2">Ref / Code</th>
+                                  <th className="px-3 py-2">Verification Flag</th>
+                                  <th className="px-3 py-2 text-right">Amount KES</th>
                                 </tr>
-                              ))}
-                            </tbody>
-                          </table>
+                              </thead>
+                              <tbody className="divide-y divide-slate-100">
+                                {elaborateZReport.manual_audit_entries.slice(0, 20).map((m) => (
+                                  <tr key={m.sale_id}>
+                                    <td className="px-3 py-2 font-mono font-semibold text-slate-900">
+                                      {m.receipt_no}
+                                    </td>
+                                    <td className="px-3 py-2 text-slate-700">{m.cashier_name}</td>
+                                    <td className="px-3 py-2 text-slate-700">
+                                      <span className="uppercase font-semibold">{m.payment_method.replace('_', ' ')}</span> ·{' '}
+                                      {m.provider}
+                                    </td>
+                                    <td className="px-3 py-2 font-mono text-slate-800">{m.reference}</td>
+                                    <td className="px-3 py-2 text-[#B45309] font-medium">{m.flag_reason}</td>
+                                    <td className="px-3 py-2 text-right font-mono tabular-nums font-bold text-slate-900">
+                                      {formatMoney(m.amount)}
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
                         </div>
                       )}
 
-                      {(shiftSummary.cashierBreakdown || []).length > 0 && (
-                        <div className="space-y-2 pt-2">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div>
-                              <h4 className="text-xs font-bold uppercase tracking-wide text-slate-700">
-                                Sales by Cashier &amp; Manager (Combined Store Z-Report)
-                              </h4>
-                              <p className="text-[11px] text-slate-500">
-                                All cashier terminals and manager checkouts under one shop account automatically merge into combined totals below.
+                      {/* Section 5: Loss Prevention Audit & Category Performance */}
+                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                        <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5 text-xs">
+                          <h4 className="text-xs font-bold uppercase tracking-wide text-slate-800 border-b border-slate-200 pb-1.5">
+                            3. Anti-Fraud Loss Prevention &amp; Staff Shrink Audit
+                          </h4>
+                          <div className="grid grid-cols-2 gap-2">
+                            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+                              <span className="text-slate-500">Voided Sales</span>
+                              <p className="font-mono tabular-nums font-bold text-slate-900 mt-0.5">
+                                {elaborateZReport.loss_prevention.void_count} (
+                                {formatMoney(elaborateZReport.loss_prevention.void_total)})
                               </p>
                             </div>
+                            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+                              <span className="text-slate-500">Cart Line Removals</span>
+                              <p className="font-mono tabular-nums font-bold text-slate-900 mt-0.5">
+                                {elaborateZReport.loss_prevention.cart_removal_count} (
+                                {formatMoney(elaborateZReport.loss_prevention.cart_removal_total)})
+                              </p>
+                            </div>
+                            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+                              <span className="text-slate-500">Price Overrides</span>
+                              <p className="font-mono tabular-nums font-bold text-slate-900 mt-0.5">
+                                {elaborateZReport.loss_prevention.price_override_count} (-
+                                {formatMoney(elaborateZReport.loss_prevention.price_override_delta)})
+                              </p>
+                            </div>
+                            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+                              <span className="text-slate-500">No-Sale Drawer Opens</span>
+                              <p className="font-mono tabular-nums font-bold text-slate-900 mt-0.5">
+                                {elaborateZReport.loss_prevention.no_sale_drawer_opens}
+                              </p>
+                            </div>
+                          </div>
+                          {elaborateZReport.loss_prevention.recent_events.length > 0 && (
+                            <div className="max-h-32 overflow-y-auto divide-y divide-slate-100 border-t border-slate-200 pt-2">
+                              {elaborateZReport.loss_prevention.recent_events.slice(0, 8).map((ev) => (
+                                <div key={ev.id} className="py-1.5 flex items-center justify-between gap-2 text-[11px]">
+                                  <span className="text-slate-700 truncate">
+                                    <strong className="font-mono">{ev.event_type}</strong> ·{' '}
+                                    {ev.sku_name || ev.reason || 'Till event'} ({ev.staff_name})
+                                  </span>
+                                  <span className="font-mono tabular-nums text-slate-600 shrink-0">
+                                    {ev.delta_amount != null ? formatMoney(ev.delta_amount) : ''}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5 text-xs">
+                          <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
+                            <h4 className="text-xs font-bold uppercase tracking-wide text-slate-800">
+                              4. Top Categories &amp; Stock Health
+                            </h4>
+                            <span className="font-mono text-[11px] text-slate-600">
+                              B2B PIN Invoices: {elaborateZReport.kra_tax.b2b_pin_invoice_count} · Low Stock SKUs:{' '}
+                              {elaborateZReport.low_stock_sku_count}
+                            </span>
+                          </div>
+                          {elaborateZReport.category_performance.length === 0 ? (
+                            <p className="text-slate-500">No category revenue recorded in this scope.</p>
+                          ) : (
+                            <div className="space-y-1.5">
+                              {elaborateZReport.category_performance.map((cat) => (
+                                <div
+                                  key={cat.category}
+                                  className="flex items-center justify-between gap-2 border-b border-slate-100 pb-1"
+                                >
+                                  <span className="font-medium text-slate-800 truncate">
+                                    {cat.category} ({formatQty(cat.units_sold)} units)
+                                  </span>
+                                  <span className="font-mono tabular-nums font-bold text-slate-900 shrink-0">
+                                    {formatMoney(cat.net_revenue)} ({cat.share_pct.toFixed(1)}%)
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
+                          {elaborateZReport.movements.length > 0 && (
+                            <div className="border-t border-slate-200 pt-2 space-y-1">
+                              <p className="text-[11px] font-bold uppercase text-slate-600">
+                                Shift Cash Movements ({elaborateZReport.movements.length})
+                              </p>
+                              {elaborateZReport.movements.slice(0, 5).map((mv) => (
+                                <div key={mv.id} className="flex justify-between text-[11px]">
+                                  <span className="text-slate-700 truncate">
+                                    {mv.type.replace('_', ' ')} · {mv.reason} ({mv.recorded_by_name})
+                                  </span>
+                                  <span className="font-mono tabular-nums font-semibold">
+                                    {mv.type === 'FLOAT_TOPUP' ? '+' : '-'}
+                                    {formatMoney(mv.amount_kes)}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {(elaborateZReport.shift_summary.cashierBreakdown || []).length > 0 && (
+                        <div className="space-y-2 pt-1">
+                          <div>
+                            <h4 className="text-xs font-bold uppercase tracking-wide text-slate-700">
+                              5. Sales by Cashier &amp; Manager (Combined Store Z-Report)
+                            </h4>
+                            <p className="text-[11px] text-slate-500">
+                              All cashier terminals and manager checkouts under one shop account automatically merge into combined totals below.
+                            </p>
                           </div>
                           <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
                             <table className="w-full text-left text-xs">
@@ -10934,7 +11652,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                 </tr>
                               </thead>
                               <tbody className="divide-y divide-slate-100">
-                                {(shiftSummary.cashierBreakdown || []).map((row) => (
+                                {(elaborateZReport.shift_summary.cashierBreakdown || []).map((row) => (
                                   <tr key={row.key}>
                                     <td className="px-3 py-2 font-semibold text-slate-900">
                                       <div className="flex items-center gap-1.5">
@@ -10942,25 +11660,25 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                         <span>{row.cashier_name}</span>
                                       </div>
                                     </td>
-                                    <td className="px-3 py-2 text-right tabular-nums text-slate-700">
+                                    <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-700">
                                       {row.tx_count}
                                     </td>
-                                    <td className="px-3 py-2 text-right tabular-nums text-slate-700">
+                                    <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-700">
                                       {formatMoney(row.cash_amount)}
                                     </td>
-                                    <td className="px-3 py-2 text-right tabular-nums text-[#248F3B]">
+                                    <td className="px-3 py-2 text-right font-mono tabular-nums text-[#248F3B]">
                                       {formatMoney(row.mpesa_amount + row.wallet_amount)}
                                     </td>
-                                    <td className="px-3 py-2 text-right tabular-nums text-sky-900">
+                                    <td className="px-3 py-2 text-right font-mono tabular-nums text-sky-900">
                                       {formatMoney(row.card_amount)}
                                     </td>
-                                    <td className="px-3 py-2 text-right tabular-nums text-slate-700">
+                                    <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-700">
                                       {formatMoney(row.bank_amount)}
                                     </td>
-                                    <td className="px-3 py-2 text-right tabular-nums text-[#B45309]">
+                                    <td className="px-3 py-2 text-right font-mono tabular-nums text-[#B45309]">
                                       {formatMoney(row.credit_amount)}
                                     </td>
-                                    <td className="px-3 py-2 text-right font-bold tabular-nums text-slate-900">
+                                    <td className="px-3 py-2 text-right font-mono font-bold tabular-nums text-slate-900">
                                       {formatMoney(row.total_amount)}
                                     </td>
                                   </tr>
@@ -10969,32 +11687,106 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                               <tfoot className="bg-slate-50 border-t border-slate-200 font-bold text-slate-900">
                                 <tr>
                                   <td className="px-3 py-2">Combined Store Total</td>
-                                  <td className="px-3 py-2 text-right tabular-nums">
-                                    {(shiftSummary.cashierBreakdown || []).reduce(
+                                  <td className="px-3 py-2 text-right font-mono tabular-nums">
+                                    {(elaborateZReport.shift_summary.cashierBreakdown || []).reduce(
                                       (acc, row) => acc + row.tx_count,
                                       0
                                     )}
                                   </td>
-                                  <td className="px-3 py-2 text-right tabular-nums">
-                                    {formatMoney(shiftSummary.cashTotal)}
+                                  <td className="px-3 py-2 text-right font-mono tabular-nums">
+                                    {formatMoney(elaborateZReport.shift_summary.cashTotal)}
                                   </td>
-                                  <td className="px-3 py-2 text-right tabular-nums text-[#248F3B]">
-                                    {formatMoney(shiftSummary.mpesaTotal + shiftSummary.walletQrTotal)}
+                                  <td className="px-3 py-2 text-right font-mono tabular-nums text-[#248F3B]">
+                                    {formatMoney(
+                                      elaborateZReport.shift_summary.mpesaTotal +
+                                        elaborateZReport.shift_summary.walletQrTotal
+                                    )}
                                   </td>
-                                  <td className="px-3 py-2 text-right tabular-nums text-sky-900">
-                                    {formatMoney(shiftSummary.cardTotal)}
+                                  <td className="px-3 py-2 text-right font-mono tabular-nums text-sky-900">
+                                    {formatMoney(elaborateZReport.shift_summary.cardTotal)}
                                   </td>
-                                  <td className="px-3 py-2 text-right tabular-nums">
-                                    {formatMoney(shiftSummary.bankTransferTotal)}
+                                  <td className="px-3 py-2 text-right font-mono tabular-nums">
+                                    {formatMoney(elaborateZReport.shift_summary.bankTransferTotal)}
                                   </td>
-                                  <td className="px-3 py-2 text-right tabular-nums text-[#B45309]">
-                                    {formatMoney(shiftSummary.creditTotal)}
+                                  <td className="px-3 py-2 text-right font-mono tabular-nums text-[#B45309]">
+                                    {formatMoney(elaborateZReport.shift_summary.creditTotal)}
                                   </td>
-                                  <td className="px-3 py-2 text-right tabular-nums">
-                                    {formatMoney(shiftSummary.totalRevenue)}
+                                  <td className="px-3 py-2 text-right font-mono tabular-nums">
+                                    {formatMoney(elaborateZReport.shift_summary.totalRevenue)}
                                   </td>
                                 </tr>
                               </tfoot>
+                            </table>
+                          </div>
+                        </div>
+                      )}
+
+                      {shifts.length > 0 && (
+                        <div className="space-y-2 pt-1">
+                          <h4 className="text-xs font-bold uppercase tracking-wide text-slate-700">
+                            6. Register Shift History &amp; Blind Close Log
+                          </h4>
+                          <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+                            <table className="w-full text-left text-xs">
+                              <thead className="bg-slate-50 text-[11px] uppercase text-slate-500 border-b border-slate-200">
+                                <tr>
+                                  <th className="px-3 py-2">Seq #</th>
+                                  <th className="px-3 py-2">Register</th>
+                                  <th className="px-3 py-2">Opened / Closed By</th>
+                                  <th className="px-3 py-2 text-right">Expected Cash</th>
+                                  <th className="px-3 py-2 text-right">Declared Cash</th>
+                                  <th className="px-3 py-2 text-right">Variance</th>
+                                  <th className="px-3 py-2 text-right">Action</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-100">
+                                {shifts.slice(0, 15).map((sh) => (
+                                  <tr key={sh.id}>
+                                    <td className="px-3 py-2 font-mono font-bold text-slate-900">
+                                      {sh.z_report_seq}
+                                    </td>
+                                    <td className="px-3 py-2 text-slate-700">{sh.register_name}</td>
+                                    <td className="px-3 py-2 text-slate-600">
+                                      {sh.opened_by_name}
+                                      {sh.closed_by_name ? ` → ${sh.closed_by_name}` : ' (OPEN)'}
+                                    </td>
+                                    <td className="px-3 py-2 text-right font-mono tabular-nums">
+                                      {sh.expected_cash_kes != null
+                                        ? formatMoney(sh.expected_cash_kes)
+                                        : 'Live'}
+                                    </td>
+                                    <td className="px-3 py-2 text-right font-mono tabular-nums font-semibold">
+                                      {sh.declared_cash_kes != null
+                                        ? formatMoney(sh.declared_cash_kes)
+                                        : 'Pending'}
+                                    </td>
+                                    <td
+                                      className={`px-3 py-2 text-right font-mono tabular-nums font-bold ${
+                                        sh.cash_variance_kes == null
+                                          ? 'text-slate-500'
+                                          : Math.abs(sh.cash_variance_kes) < 0.01
+                                            ? 'text-[#248F3B]'
+                                            : sh.cash_variance_kes > 0
+                                              ? 'text-[#B45309]'
+                                              : 'text-[#D92B2B]'
+                                      }`}
+                                    >
+                                      {sh.cash_variance_kes != null
+                                        ? `${sh.cash_variance_kes > 0 ? '+' : ''}${formatMoney(sh.cash_variance_kes)}`
+                                        : 'OPEN'}
+                                    </td>
+                                    <td className="px-3 py-2 text-right">
+                                      <button
+                                        type="button"
+                                        onClick={() => setSelectedReportShiftId(sh.id)}
+                                        className="px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                                      >
+                                        Inspect Z
+                                      </button>
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
                             </table>
                           </div>
                         </div>
@@ -12806,6 +13598,33 @@ Body:
         shopName={profile.shop_name || session.username}
         profile={profile}
         onClose={() => setBriefModalOpen(false)}
+        onNotify={(msg) => onNotify(msg)}
+      />
+
+      <ShiftControlModal
+        open={Boolean(shiftModalMode)}
+        mode={shiftModalMode || 'open'}
+        activeShift={activeShift}
+        shiftMovements={shiftMovements}
+        closedZReport={justClosedZReport}
+        shopName={profile.shop_name || session.username}
+        kraPin={etimsConfig.tin || profile.kra_pin || undefined}
+        dvcSrlNo={etimsConfig.dvc_srl_no}
+        bhfId={etimsConfig.bhf_id}
+        location={[profile.exact_location, profile.town, profile.county]
+          .filter(Boolean)
+          .join(', ')}
+        operatorName={activeCashier ? activeCashier.name : session.username}
+        hideProfit={isCashierLocked}
+        saving={saving}
+        onChangeMode={(m) => setShiftModalMode(m)}
+        onClose={() => {
+          setShiftModalMode(null);
+          setJustClosedZReport(null);
+        }}
+        onOpenShift={handleOpenRegisterShift}
+        onRecordMovement={handleRecordShiftMovement}
+        onBlindCloseShift={handleBlindCloseShift}
         onNotify={(msg) => onNotify(msg)}
       />
     </div>
