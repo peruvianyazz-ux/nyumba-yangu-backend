@@ -217,7 +217,6 @@ import type {
   VendorSku,
   VendorStaffMember,
   VendorSubscriptionOverride,
-  VendorTrialTier,
   VerticalQuickAction,
 } from '../shared/types.ts';
 
@@ -489,6 +488,29 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   onNotify,
 }) => {
   const [tab, setTab] = useState<BizTab>('inventory');
+  const scrollViewportToTop = useCallback((smooth = false) => {
+    if (typeof window === 'undefined') return;
+    const behavior: ScrollBehavior = smooth ? 'smooth' : 'auto';
+    window.scrollTo({ top: 0, left: 0, behavior });
+    document.documentElement?.scrollTo?.({ top: 0, left: 0, behavior });
+    document.body?.scrollTo?.({ top: 0, left: 0, behavior });
+  }, []);
+
+  useEffect(() => {
+    scrollViewportToTop(false);
+  }, [tab, scrollViewportToTop]);
+
+  const selectTab = useCallback(
+    (nextTab: BizTab) => {
+      if (nextTab === tab) {
+        scrollViewportToTop(true);
+        return;
+      }
+      setTab(nextTab);
+    },
+    [tab, scrollViewportToTop]
+  );
+
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -5476,7 +5498,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     <button
                       key={item.id}
                       type="button"
-                      onClick={() => setTab(item.id)}
+                      onClick={() => selectTab(item.id)}
                       style={
                         active
                           ? {
@@ -5635,7 +5657,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
               )}
               <button
                 type="button"
-                onClick={() => setTab('more')}
+                onClick={() => selectTab('more')}
                 className="px-2.5 py-1.5 rounded-lg border bg-white/85 hover:bg-white font-semibold text-[11px] transition-colors"
                 style={{
                   borderColor: vertical.theme.tintBorderCss,
@@ -6136,7 +6158,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   {!isStoreApp && (
                     <button
                       type="button"
-                      onClick={() => setTab('more')}
+                      onClick={() => selectTab('more')}
                       className={`px-3 py-1.5 rounded-xl text-[11px] font-bold shrink-0 ${
                         effectiveEntitlements.downgrade_stage === 'grace_period'
                           ? 'bg-[#D92B2B] text-white hover:opacity-90'
@@ -6200,7 +6222,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => setTab('sales')}
+                      onClick={() => selectTab('sales')}
                       style={
                         tab === 'sales'
                           ? { background: vertical.theme.primaryHex }
@@ -6220,7 +6242,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setTab('purchases')}
+                      onClick={() => selectTab('purchases')}
                       style={
                         tab === 'purchases'
                           ? {
@@ -6240,7 +6262,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setTab('market')}
+                      onClick={() => selectTab('market')}
                       className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-white/25 bg-white/15 text-white text-xs font-semibold hover:bg-white/25 backdrop-blur-sm min-h-[38px] transition-colors"
                     >
                       <Store className="w-3.5 h-3.5" />
@@ -7518,7 +7540,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         skuQuotaWarning) && (
                         <button
                           type="button"
-                          onClick={() => setTab('more')}
+                          onClick={() => selectTab('more')}
                           className="px-3 py-1 rounded-lg bg-slate-900 text-white text-[11px] font-bold hover:bg-slate-800 shrink-0"
                         >
                           {effectiveEntitlements.at_sku_cap ? 'Upgrade to Add More SKUs' : 'Upgrade Plan'}
@@ -7532,7 +7554,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => setTab('more')}
+                          onClick={() => selectTab('more')}
                           className="px-2.5 py-1 rounded-lg bg-[#D92B2B] text-white text-[11px] font-bold hover:opacity-90"
                         >
                           View Plans
@@ -12496,7 +12518,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           </span>
                           <button
                             type="button"
-                            onClick={() => setTab('sales')}
+                            onClick={() => selectTab('sales')}
                             className="px-2.5 py-1 rounded-lg bg-amber-600 text-white font-bold hover:bg-amber-700"
                           >
                             Match in POS
@@ -12518,7 +12540,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                             type="button"
                             onClick={() => {
                               setLedgerFilter('pending_bank');
-                              setTab('sales');
+                              selectTab('sales');
                             }}
                             className="px-2.5 py-1 rounded-lg bg-amber-600 text-white font-bold hover:bg-amber-700"
                           >
@@ -12945,7 +12967,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                             Local Shopper Demand &amp; Foot-Traffic Signals
                           </h3>
                           <p className="text-xs text-slate-500">
-                            Pre-shopping trip saves &amp; live local searches driving walk-in shoppers to your physical aisles (zero delivery commission).
+                            Pre-shopping trip saves &amp; privacy-safe local interest trends driving walk-in shoppers to your physical aisles (zero delivery commission).
                           </p>
                         </div>
                       </div>
@@ -12964,27 +12986,38 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         </div>
                         <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-3.5">
                           <p className="text-xs font-semibold text-[#1F5FCF]">
-                            {profile.county || 'County'} Searches
+                            {profile.county || 'County'} Search Interest
                           </p>
-                          <p className="text-xl font-bold text-[#1F5FCF] mt-0.5 tabular-nums">
-                            {(demandAnalytics?.local_searches || []).reduce((acc, s) => acc + s.count, 0)}
+                          <p className="text-xl font-bold text-[#1F5FCF] mt-0.5">
+                            {demandAnalytics?.search_demand_band ||
+                              ((demandAnalytics?.local_searches || []).length > 0 ? 'Rising' : 'Quiet')}
+                          </p>
+                          <p className="text-[10px] text-slate-500 mt-0.5">
+                            Aggregated trend band · Individual searches stay private
                           </p>
                         </div>
                       </div>
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
                         <div className="rounded-xl border border-slate-200 p-3 space-y-1.5">
-                          <p className="font-bold text-slate-800">Top Local Search Terms</p>
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="font-bold text-slate-800">Top Local Search Trends</p>
+                            <span className="text-[10px] font-medium text-slate-500">
+                              No individual counts
+                            </span>
+                          </div>
                           {(demandAnalytics?.local_searches || []).length === 0 ? (
-                            <p className="text-slate-500">Local search terms will appear as nearby shoppers browse.</p>
+                            <p className="text-slate-500">Local demand themes will appear as nearby shoppers browse.</p>
                           ) : (
                             <div className="flex flex-wrap gap-1.5">
                               {demandAnalytics!.local_searches.map((t) => (
                                 <span
                                   key={`${t.county || 'all'}-${t.query}`}
-                                  className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2.5 py-1 font-medium text-slate-800"
+                                  className="inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-2.5 py-1 font-medium text-slate-800"
                                 >
-                                  {t.query}
-                                  <strong className="text-[#248F3B]">({t.count})</strong>
+                                  <span>{t.query}</span>
+                                  <strong className="text-[10px] uppercase tracking-wide text-[#248F3B]">
+                                    {t.demand_level}
+                                  </strong>
                                 </span>
                               ))}
                             </div>
@@ -13010,31 +13043,45 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       </div>
                     </div>
 
-                    {/* Founding Partner 90-Day / 500-View Trial & 50% Rate-Lock Tracker */}
+                    {/* Admin-Selected Founding Partner Pilot & Aligned 5-Tier Pricing */}
                     {(() => {
-                      const trial = profile.trial_plan || {
-                        status: 'trial_active' as const,
-                        tier: 'micro' as VendorTrialTier,
-                        started_at: new Date().toISOString(),
-                        expires_at: new Date(Date.now() + 90 * 86400_000).toISOString(),
-                        view_limit: 500,
-                        current_views: 0,
-                        locked_discount_pct: 50,
-                      };
-                      const viewPct = Math.min(
-                        100,
-                        Math.round(((trial.current_views || 0) / Math.max(1, trial.view_limit || 500)) * 100)
+                      const trial = profile.trial_plan;
+                      const adminDiscountPct = effectiveEntitlements.discount_pct || 0;
+                      const isLifetimeFounder = Boolean(subscriptionOverride?.lifetime_founding);
+                      const isApprovedFoundingPartner =
+                        adminDiscountPct > 0 || isLifetimeFounder || effectiveEntitlements.comped;
+                      const paidTiers = SUBSCRIPTION_TIER_ORDER.filter((tid) => tid !== 'free').map(
+                        (tid) => resolveSubscriptionTierSpec(tid, platformPricing)
                       );
                       return (
                         <div className="bento-glass p-5 space-y-4 border border-emerald-200/80">
                           <div className="flex flex-wrap items-start justify-between gap-3">
                             <div>
-                              <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                                <Award className="w-4 h-4 text-[#2EAB48]" />
-                                Founding Partner Pilot · 90-Day / {trial.view_limit || 500}-View Free Trial
-                              </h3>
-                              <p className="text-xs text-slate-600 mt-0.5">
-                                {trial.locked_discount_pct || 50}% Founding Partner rate lock for 12 months when active (keep stock updated &amp; post weekly offers).
+                              <div className="flex flex-wrap items-center gap-2">
+                                <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                                  <Award className="w-4 h-4 text-[#2EAB48]" />
+                                  Founding Partner Pilot &amp; 30-Day Growth Trial
+                                </h3>
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                                    isApprovedFoundingPartner
+                                      ? 'bg-emerald-100 text-emerald-800'
+                                      : 'bg-slate-100 text-slate-700'
+                                  }`}
+                                >
+                                  {isApprovedFoundingPartner
+                                    ? isLifetimeFounder
+                                      ? `Approved Founding Partner${adminDiscountPct > 0 ? ` · ${adminDiscountPct}% OFF` : ''}`
+                                      : `Founding Rate Approved (${adminDiscountPct}% OFF)`
+                                    : 'Admin-Selected Pilot'}
+                                </span>
+                              </div>
+                              <p className="text-xs text-slate-600 mt-1">
+                                {isApprovedFoundingPartner
+                                  ? `Maze® Admin has designated your store as a Founding Partner${
+                                      subscriptionOverride?.reason ? ` (${subscriptionOverride.reason})` : ''
+                                    }. Your approved rate applies automatically on the aligned Maze® Business tiers.`
+                                  : 'New stores start on a 30-Day Growth Trial. Founding Partner designations and rate-lock discounts are reviewed and assigned exclusively by Maze® Admin.'}
                               </p>
                             </div>
                             <button
@@ -13047,24 +13094,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                             </button>
                           </div>
 
-                          <div className="space-y-1.5">
-                            <div className="flex items-center justify-between text-xs font-semibold">
-                              <span className="text-slate-700">
-                                Trial View Quota: {trial.current_views || 0} / {trial.view_limit || 500} views
-                              </span>
-                              <span className="text-[#248F3B] tabular-nums">{viewPct}% used</span>
-                            </div>
-                            <div className="w-full h-2.5 rounded-full bg-slate-200 overflow-hidden">
-                              <div
-                                className="h-full bg-[#2EAB48] transition-all"
-                                style={{ width: `${viewPct}%` }}
-                              />
-                            </div>
-                          </div>
-
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                             <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 flex items-center gap-2">
-                              {trial.last_stock_update_at ? (
+                              {trial?.last_stock_update_at ? (
                                 <CheckCircle2 className="w-4 h-4 text-[#2EAB48] shrink-0" />
                               ) : (
                                 <Clock className="w-4 h-4 text-amber-600 shrink-0" />
@@ -13072,14 +13104,14 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                               <div>
                                 <p className="font-bold text-slate-900">Recent Inventory Sync</p>
                                 <p className="text-[11px] text-slate-500">
-                                  {trial.last_stock_update_at
+                                  {trial?.last_stock_update_at
                                     ? `Updated ${new Date(trial.last_stock_update_at).toLocaleDateString()}`
-                                    : 'Save or restock SKUs to activate'}
+                                    : 'Save or restock SKUs to keep catalog active'}
                                 </p>
                               </div>
                             </div>
                             <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 flex items-center gap-2">
-                              {trial.last_promo_posted_at ? (
+                              {trial?.last_promo_posted_at ? (
                                 <CheckCircle2 className="w-4 h-4 text-[#2EAB48] shrink-0" />
                               ) : (
                                 <Tag className="w-4 h-4 text-amber-600 shrink-0" />
@@ -13087,7 +13119,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                               <div>
                                 <p className="font-bold text-slate-900">Weekly Promo / Offer</p>
                                 <p className="text-[11px] text-slate-500">
-                                  {trial.last_promo_posted_at
+                                  {trial?.last_promo_posted_at
                                     ? `Last posted ${new Date(trial.last_promo_posted_at).toLocaleDateString()}`
                                     : 'Set a SKU promo price or store offer'}
                                 </p>
@@ -13097,60 +13129,43 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
                           <div className="space-y-1.5">
                             <p className="text-xs font-bold text-slate-800">
-                              Select Store Tier (50% Founding Lock Applied After Free Trial):
+                              {isApprovedFoundingPartner
+                                ? `Aligned Plans With Your Admin Founding Rate (${adminDiscountPct}% OFF):`
+                                : 'Aligned Maze® Business Plan Rates (Free 120 Retail SKUs Baseline):'}
                             </p>
-                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                              {(
-                                [
-                                  {
-                                    id: 'micro' as VendorTrialTier,
-                                    label: 'Micro / Estate',
-                                    std: 'KES 500–1,000/mo',
-                                    locked: 'KES 250–500/mo',
-                                  },
-                                  {
-                                    id: 'sme' as VendorTrialTier,
-                                    label: 'SME & Minimarts',
-                                    std: 'KES 1,500–3,000/mo',
-                                    locked: 'KES 750–1,500/mo',
-                                  },
-                                  {
-                                    id: 'chain' as VendorTrialTier,
-                                    label: 'Regional Chains',
-                                    std: 'KES 5,000–15,000+/mo',
-                                    locked: 'KES 2,500–7,500+/mo',
-                                  },
-                                ]
-                              ).map((tOpt) => {
-                                const selected = (trial.tier || 'micro') === tOpt.id;
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                              {paidTiers.map((spec) => {
+                                const isCurrent = effectiveEntitlements.effective_tier === spec.id;
+                                const disc = applySubscriptionDiscount(spec.monthly_kes, adminDiscountPct);
                                 return (
-                                  <button
-                                    key={tOpt.id}
-                                    type="button"
-                                    disabled={saving}
-                                    onClick={() =>
-                                      void handleSaveProfileControls(
-                                        {
-                                          trial_plan: {
-                                            ...trial,
-                                            tier: tOpt.id,
-                                          },
-                                        },
-                                        `Founding Partner tier set to ${tOpt.label} (50% rate lock)`
-                                      )
-                                    }
-                                    className={`text-left rounded-xl border p-3 transition-all ${
-                                      selected
-                                        ? 'border-[#2EAB48] bg-emerald-50/80 shadow-xs'
-                                        : 'border-slate-200 bg-white hover:border-slate-300'
+                                  <div
+                                    key={spec.id}
+                                    className={`rounded-xl border p-3 ${
+                                      isCurrent
+                                        ? 'border-[#2EAB48] bg-emerald-50/70'
+                                        : 'border-slate-200 bg-white'
                                     }`}
                                   >
-                                    <p className="text-xs font-bold text-slate-900">{tOpt.label}</p>
-                                    <p className="text-[11px] font-bold text-[#248F3B] mt-0.5">
-                                      {tOpt.locked}
+                                    <p className="text-xs font-bold text-slate-900">{spec.label}</p>
+                                    {adminDiscountPct > 0 ? (
+                                      <div className="mt-0.5">
+                                        <p className="text-[11px] font-bold text-[#248F3B] tabular-nums">
+                                          KES {formatMoney(disc.final_amount_kes)}/mo
+                                        </p>
+                                        <p className="text-[10px] text-slate-500 line-through tabular-nums">
+                                          KES {formatMoney(spec.monthly_kes)}/mo
+                                        </p>
+                                      </div>
+                                    ) : (
+                                      <p className="text-[11px] font-bold text-slate-800 mt-0.5 tabular-nums">
+                                        KES {formatMoney(spec.monthly_kes)}/mo
+                                      </p>
+                                    )}
+                                    <p className="text-[10px] text-slate-500 mt-1">
+                                      {spec.max_skus === null ? 'Unlimited' : spec.max_skus.toLocaleString()} SKUs ·{' '}
+                                      {spec.max_tills ?? '∞'} tills
                                     </p>
-                                    <p className="text-[10px] text-slate-500 line-through">{tOpt.std}</p>
-                                  </button>
+                                  </div>
                                 );
                               })}
                             </div>
@@ -13232,6 +13247,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                 <BusinessTypeSelectorGrid
                   activeType={activeVerticalId}
                   saving={saving}
+                  defaultExpanded={false}
                   onSelect={handleSelectBusinessType}
                 />
 
@@ -13260,7 +13276,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     <div className="flex flex-wrap items-center gap-2 pt-1">
                       <button
                         type="button"
-                        onClick={() => setTab('sales')}
+                        onClick={() => selectTab('sales')}
                         style={{ background: vertical.theme.primaryHex }}
                         className="px-3.5 py-2 rounded-xl hover:opacity-90 text-white text-xs font-semibold shadow-xs transition-opacity"
                       >
@@ -13268,14 +13284,14 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => setTab('inventory')}
+                        onClick={() => selectTab('inventory')}
                         className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white/95 hover:bg-slate-50 text-slate-800 text-xs font-semibold transition-colors"
                       >
                         Open {vertical.gridLabel} Inventory
                       </button>
                       <button
                         type="button"
-                        onClick={() => setTab('market')}
+                        onClick={() => selectTab('market')}
                         className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white/95 hover:bg-slate-50 text-slate-800 text-xs font-semibold transition-colors"
                       >
                         {isStoreApp ? 'Store Offers & Drafts' : 'Promote via M-Pesa'}
@@ -13895,7 +13911,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   <div className="maze-bento-grid">
                     <button
                       type="button"
-                      onClick={() => setTab('summary')}
+                      onClick={() => selectTab('summary')}
                       className="bento-glass p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
                     >
                       <div
@@ -14115,7 +14131,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setTab(item.id)}
+                onClick={() => selectTab(item.id)}
                 style={
                   active
                     ? {
@@ -15280,6 +15296,14 @@ Body:
         open={briefModalOpen}
         shopName={profile.shop_name || session.username}
         profile={profile}
+        pricing={platformPricing}
+        discountPct={effectiveEntitlements.discount_pct}
+        isFoundingPartner={
+          effectiveEntitlements.discount_pct > 0 ||
+          Boolean(subscriptionOverride?.lifetime_founding) ||
+          effectiveEntitlements.comped
+        }
+        lifetimeFounding={Boolean(subscriptionOverride?.lifetime_founding)}
         onClose={() => setBriefModalOpen(false)}
         onNotify={(msg) => onNotify(msg)}
       />

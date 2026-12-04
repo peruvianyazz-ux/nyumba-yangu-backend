@@ -178,7 +178,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
   // Vendors directory & overrides
   const [vendorQuery, setVendorQuery] = useState('');
   const [vendorCohortFilter, setVendorCohortFilter] = useState<
-    'all' | 'near_cap' | 'trial' | 'grace' | 'downgraded' | 'paid' | 'comped' | 'exempt' | 'free'
+    'all' | 'founding' | 'near_cap' | 'trial' | 'grace' | 'downgraded' | 'paid' | 'comped' | 'exempt' | 'free'
   >('all');
   const [vendorVerticalFilter, setVendorVerticalFilter] = useState('all');
   const [editingOverrideUid, setEditingOverrideUid] = useState<string | null>(null);
@@ -336,6 +336,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
     const list = deepSummary?.vendors || [];
     const q = vendorQuery.trim().toLowerCase();
     return list.filter((v) => {
+      if (vendorCohortFilter === 'founding' && !(v.discount_pct > 0 || Boolean(v.override?.lifetime_founding))) return false;
       if (vendorCohortFilter === 'near_cap' && !v.near_sku_cap) return false;
       if (vendorCohortFilter === 'trial' && !v.on_growth_trial) return false;
       if (vendorCohortFilter === 'grace' && v.downgrade_stage !== 'grace_period') return false;
@@ -2618,6 +2619,10 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                   {(
                     [
                       { id: 'all', label: `All (${deepSummary?.vendors.length ?? 0})` },
+                      {
+                        id: 'founding',
+                        label: `Founding (${(deepSummary?.vendors || []).filter((x) => x.discount_pct > 0 || Boolean(x.override?.lifetime_founding)).length})`,
+                      },
                       { id: 'near_cap', label: `Near SKU Cap (${deepSummary?.cohorts.near_cap_businesses ?? 0})` },
                       { id: 'trial', label: `30d Trial (${deepSummary?.cohorts.trial_businesses ?? 0})` },
                       { id: 'grace', label: `Grace (${deepSummary?.cohorts.grace_businesses ?? 0})` },
@@ -2697,9 +2702,9 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                                   {v.comped ? ' (COMPED)' : ''}
                                 </span>
                               )}
-                              {v.discount_pct > 0 && !v.exempt && (
+                              {(v.discount_pct > 0 || v.override?.lifetime_founding) && !v.exempt && (
                                 <span className="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-800 border border-indigo-200 font-mono font-bold text-[10px]">
-                                  {v.discount_pct}% Founding Discount
+                                  Founding Partner{v.discount_pct > 0 ? ` · ${v.discount_pct}% OFF` : ''}
                                 </span>
                               )}
                               {!v.exempt && v.on_growth_trial && (
@@ -2775,7 +2780,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white font-semibold text-slate-700 hover:bg-slate-50"
                               >
                                 <Sliders className="w-3.5 h-3.5 text-[#1F5FCF]" />
-                                {isEditing ? 'Close Override' : 'Promo / Comp / Discount'}
+                                {isEditing ? 'Close Override' : 'Founding / Comp Override'}
                               </button>
                             </div>
                           )}
@@ -2784,7 +2789,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                         {isEditing && !v.exempt && (
                           <div className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-3.5 space-y-3">
                             <p className="text-[11px] font-bold text-indigo-950">
-                              Promotional Trial, Free Higher-Tier Comp, or Founding Business Discount for {v.shop_name}
+                              Admin Founding Partner Selection, Higher-Tier Comp, or Rate Lock for {v.shop_name}
                             </p>
                             <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
                               <div>

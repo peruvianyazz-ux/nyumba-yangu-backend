@@ -947,8 +947,22 @@ function attachGrowthTrialDatesEdge(
     existingProfile?.growth_trial_ends_at ||
     profile.growth_trial_ends_at ||
     new Date(nowMs + TRIAL_DURATION_DAYS * 86_400_000).toISOString();
+  const serverLockedDiscount = existingProfile?.trial_plan?.locked_discount_pct ?? 0;
+  const mergedTrialPlan = profile.trial_plan
+    ? {
+        ...profile.trial_plan,
+        locked_discount_pct: serverLockedDiscount,
+        ...(existingProfile?.trial_plan?.subscription_active !== undefined
+          ? { subscription_active: existingProfile.trial_plan.subscription_active }
+          : {}),
+        ...(existingProfile?.trial_plan?.subscription_paid_until
+          ? { subscription_paid_until: existingProfile.trial_plan.subscription_paid_until }
+          : {}),
+      }
+    : existingProfile?.trial_plan;
   return {
     ...profile,
+    ...(mergedTrialPlan ? { trial_plan: mergedTrialPlan } : {}),
     growth_trial_started_at: started,
     growth_trial_ends_at: ends,
   };

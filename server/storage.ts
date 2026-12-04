@@ -971,12 +971,10 @@ function normalizeVendorProfile(raw: unknown, requireFields = false): VendorProf
       status,
       tier,
       started_at: String(tp.started_at || nowUtcIso()).slice(0, 32),
-      expires_at: String(tp.expires_at || new Date(Date.now() + 90 * 86_400_000).toISOString()).slice(0, 32),
+      expires_at: String(tp.expires_at || new Date(Date.now() + TRIAL_DURATION_DAYS * 86_400_000).toISOString()).slice(0, 32),
       view_limit: viewLimit,
       current_views: currentViews,
-      locked_discount_pct: Number.isFinite(Number(tp.locked_discount_pct))
-        ? Math.max(0, Math.min(100, Math.round(Number(tp.locked_discount_pct))))
-        : 50,
+      locked_discount_pct: 0,
       ...(typeof tp.agreement_accepted_at === 'string' && tp.agreement_accepted_at.trim()
         ? { agreement_accepted_at: tp.agreement_accepted_at.trim().slice(0, 32) }
         : {}),
@@ -1067,8 +1065,22 @@ function attachGrowthTrialDates(
     existingProfile?.growth_trial_ends_at ||
     profile.growth_trial_ends_at ||
     new Date(nowMs + TRIAL_DURATION_DAYS * 86_400_000).toISOString();
+  const serverLockedDiscount = existingProfile?.trial_plan?.locked_discount_pct ?? 0;
+  const mergedTrialPlan = profile.trial_plan
+    ? {
+        ...profile.trial_plan,
+        locked_discount_pct: serverLockedDiscount,
+        ...(existingProfile?.trial_plan?.subscription_active !== undefined
+          ? { subscription_active: existingProfile.trial_plan.subscription_active }
+          : {}),
+        ...(existingProfile?.trial_plan?.subscription_paid_until
+          ? { subscription_paid_until: existingProfile.trial_plan.subscription_paid_until }
+          : {}),
+      }
+    : existingProfile?.trial_plan;
   return {
     ...profile,
+    ...(mergedTrialPlan ? { trial_plan: mergedTrialPlan } : {}),
     growth_trial_started_at: started,
     growth_trial_ends_at: ends,
   };
@@ -5092,12 +5104,15 @@ export class HouseholdStore {
         ),
       };
     }
-    const demand_analytics = await this.getDemandAnalyticsForVendor(user).catch(() => ({
-      period_views: 0,
-      trip_adds: 0,
-      local_searches: [],
-      top_viewed_skus: [],
-    }));
+    const demand_analytics = await this.getDemandAnalyticsForVendor(user).catch(
+      (): BusinessDemandAnalytics => ({
+        period_views: 0,
+        trip_adds: 0,
+        search_demand_band: 'Quiet',
+        local_searches: [],
+        top_viewed_skus: [],
+      })
+    );
     const daraja_secrets = decryptDarajaSecrets(
       state.daraja_secrets_enc,
       process.env.DARAJA_KEK_SECRET || process.env.ETIMS_KEK_SECRET
@@ -7798,15 +7813,15 @@ export class HouseholdStore {
 
   private defaultTrialPlan(lastStockAt?: string, lastPromoAt?: string): VendorTrialPlan {
     const now = new Date();
-    const expires = new Date(now.getTime() + 90 * 86_400_000);
+    const expires = new Date(now.getTime() + TRIAL_DURATION_DAYS * 86_400_000);
     return {
       status: 'trial_active',
-      tier: 'micro',
+      tier: 'sme',
       started_at: now.toISOString(),
       expires_at: expires.toISOString(),
       view_limit: 500,
       current_views: 0,
-      locked_discount_pct: 50,
+      locked_discount_pct: 0,
       ...(lastStockAt ? { last_stock_update_at: lastStockAt } : {}),
       ...(lastPromoAt ? { last_promo_posted_at: lastPromoAt } : {}),
     };
@@ -8170,10 +8185,32 @@ export class HouseholdStore {
 
     const shopCounty = (user.vendor_profile?.county || '').trim().toLowerCase();
     const allSearches = Object.values(doc?.searches || {});
-    const local_searches = allSearches
+    const filteredSearches = allSearches
       .filter((s) => !shopCounty || !s.county || s.county.toLowerCase() === shopCounty)
-      .sort((a, b) => b.count - a.count)
-      .slice(0, 10);
+      .sort((a, b) => b.count - a.count);
+    const totalCountySearchVolume = filteredSearches.reduce((acc, s) => acc + Number(s.count || 0), 0);
+    const search_demand_band: BusinessDemandAnalytics['search_demand_band'] =
+      totalCountySearchVolume === 0
+        ? 'Quiet'
+        : totalCountySearchVolume >= 20
+          ? 'Trending'
+          : totalCountySearchVolume >= 10
+            ? 'High'
+            : totalCountySearchVolume >= 4
+              ? 'Moderate'
+              : 'Rising';
+    const local_searches: BusinessDemandAnalytics['local_searches'] = filteredSearches
+      .slice(0, 10)
+      .map((s) => {
+        const c = Number(s.count || 0);
+        const demand_level: BusinessDemandAnalytics['local_searches'][number]['demand_level'] =
+          c >= 10 ? 'Trending' : c >= 5 ? 'High' : c >= 2 ? 'Moderate' : 'Rising';
+        return {
+          query: s.query,
+          demand_level,
+          ...(s.county ? { county: s.county } : {}),
+        };
+      });
 
     const vStats = doc?.vendors?.[user.uid];
     const top_viewed_skus = Object.values(vStats?.skus || {})
@@ -8183,6 +8220,7 @@ export class HouseholdStore {
     return {
       period_views: vStats?.views || user.vendor_profile?.trial_plan?.current_views || 0,
       trip_adds: vStats?.trip_adds || 0,
+      search_demand_band,
       local_searches,
       top_viewed_skus,
       updated: nowUtcIso(),

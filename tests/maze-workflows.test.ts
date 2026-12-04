@@ -4421,6 +4421,88 @@ test('Play/MS Store policy compliance, WhatsApp receipt sharing, and CI APK/Wind
   assert.equal(workflowSrc.includes('PIL import Image'), true);
 });
 
+test('Admin-only Founding Partner pilot alignment, anonymized search demand bands, Top-8 business types, tab scroll reset/re-tap, and full Event modal', async () => {
+  const kv = new MemoryKvClient();
+  const store = new HouseholdStore(kv);
+  const admin = makeTestUser({ uid: 'adm_fp_1', username: 'admin', admin: true, role: 'admin' });
+  const shop = makeTestUser({
+    uid: 'ven_fp_1',
+    username: 'kiambu_corner_mart',
+    role: 'vendor',
+    vendor_profile: {
+      business_type: 'Shopping',
+      shop_name: 'Kiambu Corner Mart',
+      county: 'Kiambu',
+      town: 'Ruiru',
+      exact_location: 'Eastern Bypass',
+    },
+  });
+  await kv.set(USER_RECORD_PREFIX + admin.uid, JSON.stringify(admin));
+  await kv.set(USER_RECORD_PREFIX + shop.uid, JSON.stringify(shop));
+
+  // 1. Vendor starts with 0% self-assigned Founding discount and cannot grant themselves Founding Partner rates via profile settings
+  const attemptSelfGrant = await store.updateProfileSettings(shop, {
+    enable_vendor: true,
+    vendor_profile: {
+      ...shop.vendor_profile,
+      trial_plan: {
+        status: 'trial_active',
+        tier: 'sme',
+        started_at: new Date().toISOString(),
+        expires_at: new Date(Date.now() + 90 * 86_400_000).toISOString(),
+        view_limit: 500,
+        current_views: 0,
+        locked_discount_pct: 50,
+      },
+    },
+  });
+  assert.equal(attemptSelfGrant.vendor_profile?.trial_plan?.locked_discount_pct ?? 0, 0);
+
+  const rawShop1 = await kv.get(USER_RECORD_PREFIX + shop.uid);
+  const loadedShop1 = JSON.parse(rawShop1!) as StoredUserRecord;
+  const st1 = await store.getBusinessState(loadedShop1);
+  assert.equal(st1.entitlements?.discount_pct, 0);
+
+  // Only Admin decides who is a Founding Partner
+  await store.adminSetVendorOverride(admin, {
+    uid: shop.uid,
+    discount_pct: 50,
+    lifetime_founding: true,
+    reason: 'Selected by Admin for Founding Cohort',
+  });
+  const st2 = await store.getBusinessState(loadedShop1);
+  assert.equal(st2.entitlements?.discount_pct, 50);
+
+  // 2. Customer searches produce qualitative demand bands and never expose exact integer search counts to shops
+  for (let i = 0; i < 6; i += 1) {
+    await store.recordMarketSignal(null, { kind: 'search', query: 'Pembe Maize Meal 2kg', county: 'Kiambu' });
+  }
+  const stWithDemand = await store.getBusinessState(loadedShop1);
+  const pembeTrend = stWithDemand.demand_analytics?.local_searches.find((s) => s.query === 'Pembe Maize Meal 2kg');
+  assert.ok(pembeTrend);
+  assert.equal(pembeTrend.demand_level, 'High');
+  assert.equal((pembeTrend as Record<string, unknown>).count, undefined);
+  assert.ok(stWithDemand.demand_analytics?.search_demand_band);
+
+  // 3. UI checks: Top-8 default in BusinessTypeSelectorGrid, tab scroll reset/re-tap in BusinessApp & App, Event details modal, and aligned Founding copy
+  const gridSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/BusinessTypeSelectorGrid.tsx'), 'utf8');
+  const bizSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/BusinessApp.tsx'), 'utf8');
+  const appSrc = fs.readFileSync(path.join(process.cwd(), 'src/App.tsx'), 'utf8');
+  const eventsSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/EventsSection.tsx'), 'utf8');
+  const briefSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/PartnerBriefModal.tsx'), 'utf8');
+
+  assert.equal(gridSrc.includes('defaultExpanded = false'), true);
+  assert.equal(bizSrc.includes('selectTab(item.id)'), true);
+  assert.equal(bizSrc.includes('scrollViewportToTop(true)'), true);
+  assert.equal(appSrc.includes('selectMainTab(item.id)'), true);
+  assert.equal(appSrc.includes('scrollViewportToTop(true)'), true);
+  assert.equal(eventsSrc.includes('setDetailEvent(ev)'), true);
+  assert.equal(eventsSrc.includes('Full Event Details Modal'), true);
+  assert.equal(briefSrc.includes('90-Day / 500-View'), false);
+  assert.equal(briefSrc.includes('KES 1,500'), false);
+  assert.equal(bizSrc.includes('Select Store Tier (50% Founding Lock Applied After Free Trial)'), false);
+});
+
 
 
 

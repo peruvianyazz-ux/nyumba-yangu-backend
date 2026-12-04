@@ -10,50 +10,33 @@ import {
   Store,
   X,
 } from 'lucide-react';
-import type { VendorProfile, VendorTrialTier } from '../shared/types.ts';
+import { applySubscriptionDiscount } from '../shared/subscriptionEntitlements.ts';
+import {
+  SUBSCRIPTION_TIER_ORDER,
+  resolveSubscriptionTierSpec,
+} from '../shared/syncCore.ts';
+import type { PlatformPricingConfig, VendorProfile } from '../shared/types.ts';
 
 interface PartnerBriefModalProps {
   open: boolean;
   shopName: string;
   profile: VendorProfile;
+  pricing?: PlatformPricingConfig;
+  discountPct?: number;
+  isFoundingPartner?: boolean;
+  lifetimeFounding?: boolean;
   onClose: () => void;
   onNotify?: (msg: string) => void;
 }
-
-const TIER_ROWS: Array<{
-  id: VendorTrialTier;
-  name: string;
-  target: string;
-  standardFee: string;
-  lockedFee: string;
-}> = [
-  {
-    id: 'micro',
-    name: 'Tier 1 · Micro / Estate Store',
-    target: 'Mama Mboga, kiosks, single-counter dukas, student tuck shops',
-    standardFee: 'KES 500 – 1,000 / mo',
-    lockedFee: 'KES 250 – 500 / mo (50% lock)',
-  },
-  {
-    id: 'sme',
-    name: 'Tier 2 · SME & Campus Minimart',
-    target: 'Neighborhood minimarts, pharmacies, agro-vets, hardware stores',
-    standardFee: 'KES 1,500 – 3,000 / mo',
-    lockedFee: 'KES 750 – 1,500 / mo (50% lock)',
-  },
-  {
-    id: 'chain',
-    name: 'Tier 3 · Regional Chain & ERP',
-    target: 'Multi-branch supermarkets using Odoo, ERPNext, Dynamics, or iPay',
-    standardFee: 'KES 5,000 – 15,000+ / mo',
-    lockedFee: 'KES 2,500 – 7,500+ / mo (50% lock)',
-  },
-];
 
 export const PartnerBriefModal: React.FC<PartnerBriefModalProps> = ({
   open,
   shopName,
   profile,
+  pricing,
+  discountPct = 0,
+  isFoundingPartner = false,
+  lifetimeFounding = false,
   onClose,
   onNotify,
 }) => {
@@ -63,7 +46,6 @@ export const PartnerBriefModal: React.FC<PartnerBriefModalProps> = ({
   const locText = [profile.exact_location, profile.town, profile.county ? `${profile.county} County` : '']
     .filter(Boolean)
     .join(', ');
-  const trialTier = profile.trial_plan?.tier || 'micro';
   const cadenceMin = profile.batch_sync_interval_min || 30;
   const erpLabel =
     profile.erp_connector_type === 'odoo'
@@ -76,12 +58,39 @@ export const PartnerBriefModal: React.FC<PartnerBriefModalProps> = ({
       ? 'iPay / PesaPal POS'
       : 'Read-Only Batch REST / CSV';
 
+  const effectiveDiscount = isFoundingPartner ? Math.max(0, Math.min(100, discountPct)) : 0;
+  const partnerStatusLabel = isFoundingPartner
+    ? lifetimeFounding
+      ? `Admin-Approved Lifetime Founding Partner${effectiveDiscount > 0 ? ` (${effectiveDiscount}% OFF)` : ''}`
+      : `Admin-Approved Founding Partner (${effectiveDiscount}% Rate Lock)`
+    : 'Standard 30-Day Growth Trial · Founding Pilot by Admin Selection';
+
+  const tierRows = SUBSCRIPTION_TIER_ORDER.map((tid) => {
+    const spec = resolveSubscriptionTierSpec(tid, pricing);
+    const disc = applySubscriptionDiscount(spec.monthly_kes, effectiveDiscount);
+    const scopeSummary =
+      tid === 'free'
+        ? '120 retail SKUs (vertical-adjusted), 1 user (Owner), cash POS & WhatsApp receipts'
+        : `${spec.max_skus === null ? 'Unlimited' : spec.max_skus.toLocaleString()} SKUs · ${
+            spec.max_tills ?? 'Unlimited'
+          } tills · ${spec.max_users ?? 'Unlimited'} users · ${spec.max_branches ?? 'Unlimited'} branches`;
+    return {
+      id: tid,
+      name: spec.label,
+      tagline: spec.tagline,
+      scopeSummary,
+      monthlyKes: spec.monthly_kes,
+      annualKes: spec.annual_kes,
+      partnerKes: disc.final_amount_kes,
+    };
+  });
+
   const handleDownloadBrief = () => {
     const htmlDoc = `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<title>Maze Business — Architecture Brief &amp; Founding Partner Agreement</title>
+<title>Maze Business — Architecture Brief &amp; Founding Partner Pilot</title>
 <style>
   body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; color: #0f172a; max-width: 820px; margin: 28px auto; padding: 0 20px; line-height: 1.5; }
   h1 { font-size: 20px; margin-bottom: 4px; color: #064e3b; }
@@ -99,6 +108,7 @@ export const PartnerBriefModal: React.FC<PartnerBriefModalProps> = ({
   <h1>Maze® Business — 1-Page Technical Architecture &amp; Founding Partner Brief</h1>
   <div class="meta">
     <strong>Partner Store:</strong> ${displayShop} ${locText ? `(${locText})` : ''} ·
+    <strong>Status:</strong> ${partnerStatusLabel} ·
     <strong>Connector:</strong> ${erpLabel} (${cadenceMin}-min read-only batch) ·
     <strong>Date:</strong> ${new Date().toISOString().slice(0, 10)}
   </div>
@@ -119,25 +129,37 @@ export const PartnerBriefModal: React.FC<PartnerBriefModalProps> = ({
       </ul>
     </div>
   </div>
-  <h2>2. Anti-Scraping, Safety Buffers &amp; Foot-Traffic Positioning</h2>
+  <h2>2. Anti-Scraping, Privacy &amp; Foot-Traffic Positioning</h2>
   <ul>
     <li><strong>Safety Buffer Protection:</strong> Hold back N units per store or per SKU (current store buffer: ${profile.stock_safety_buffer ?? 0} units) to prevent phantom inventory complaints.</li>
     <li><strong>Anti-Scraping Price Controls:</strong> Restrict non-promo shelf prices to local geo-radius (${profile.price_radius_km ?? 15} km) or show Stock + Promo Offers only.</li>
-    <li><strong>Zero-Commission Pre-Shopping Planner:</strong> Shoppers plan trips and walk directly into your physical store — no delivery commissions or binding reservations.</li>
+    <li><strong>Customer Privacy Promise:</strong> Exact consumer search counts and individual search histories are never tracked per person or shown to shops.</li>
   </ul>
-  <h2>3. Founding Partner 90-Day / 500-View Pilot Agreement</h2>
+  <h2>3. Aligned Pricing Tiers &amp; Admin-Selected Founding Partner Pilot</h2>
   <table>
     <thead>
-      <tr><th>Plan Tier</th><th>Best For</th><th>Standard</th><th>Founding 50% Rate Lock (12 Months)</th></tr>
+      <tr><th>Plan Tier</th><th>Included Capacity</th><th>Standard Monthly</th><th>${
+        isFoundingPartner ? 'Your Founding Partner Rate' : 'Annual Billing'
+      }</th></tr>
     </thead>
     <tbody>
-      ${TIER_ROWS.map(
-        (r) =>
-          `<tr><td><strong>${r.name}</strong></td><td>${r.target}</td><td>${r.standardFee}</td><td>${r.lockedFee}</td></tr>`
-      ).join('')}
+      ${tierRows
+        .map(
+          (r) =>
+            `<tr><td><strong>${r.name}</strong></td><td>${r.scopeSummary}</td><td>${
+              r.monthlyKes === 0 ? 'Free' : `KES ${r.monthlyKes.toLocaleString()}/mo`
+            }</td><td>${
+              r.monthlyKes === 0
+                ? 'Free Forever'
+                : isFoundingPartner
+                ? `KES ${r.partnerKes.toLocaleString()}/mo`
+                : `KES ${r.annualKes.toLocaleString()}/yr`
+            }</td></tr>`
+        )
+        .join('')}
     </tbody>
   </table>
-  <p style="font-size:12px;margin-top:12px;"><strong>Active Participation Criteria:</strong> Keep stock updated regularly and publish at least one store promotion or SKU offer weekly to retain your 50% Founding Partner rate lock after the 90-day / 500-view free trial.</p>
+  <p style="font-size:12px;margin-top:12px;"><strong>Admin Selection Policy:</strong> New businesses receive a 30-Day Growth Free Trial followed by non-destructive Free plan protection. Founding Partner status, custom rate locks, and promotional comps are evaluated and assigned exclusively by Maze® Admin.</p>
 </body>
 </html>`;
 
@@ -158,7 +180,7 @@ export const PartnerBriefModal: React.FC<PartnerBriefModalProps> = ({
       className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="Technical Architecture Brief and Founding Partner Agreement"
+      aria-label="Technical Architecture Brief and Founding Partner Pilot"
     >
       <div className="bg-white rounded-2xl border border-slate-200 max-w-3xl w-full max-h-[92vh] flex flex-col overflow-hidden shadow-2xl">
         <div className="px-5 py-4 border-b border-slate-200 flex items-start justify-between gap-3 bg-emerald-50/70 shrink-0">
@@ -168,7 +190,7 @@ export const PartnerBriefModal: React.FC<PartnerBriefModalProps> = ({
               1-Page Executive &amp; Technical Brief
             </span>
             <h2 className="text-base sm:text-lg font-bold text-slate-900 mt-0.5">
-              Zero-Knowledge E2EE Architecture &amp; Founding Partner Terms
+              Zero-Knowledge E2EE Architecture &amp; Founding Partner Pilot
             </h2>
             <p className="text-xs text-slate-600">
               Prepared for <strong>{displayShop}</strong>
@@ -212,7 +234,7 @@ export const PartnerBriefModal: React.FC<PartnerBriefModalProps> = ({
           <div className="rounded-xl border border-slate-200 p-3.5 space-y-2">
             <p className="font-bold text-slate-900 flex items-center gap-1.5">
               <ShieldCheck className="w-4 h-4 text-[#1F5FCF]" />
-              Retailer Safeguards &amp; Foot-Traffic Engine
+              Retailer Safeguards &amp; Admin-Selected Founding Pilot
             </p>
             <ul className="space-y-1.5 text-slate-600">
               <li className="flex items-start gap-2">
@@ -224,13 +246,13 @@ export const PartnerBriefModal: React.FC<PartnerBriefModalProps> = ({
               <li className="flex items-start gap-2">
                 <CheckCircle2 className="w-3.5 h-3.5 text-[#2EAB48] shrink-0 mt-0.5" />
                 <span>
-                  <strong>Pre-Shopping Planner (Zero Commissions):</strong> Shoppers budget trips before visiting your aisles — no binding holds or middleman delivery fees.
+                  <strong>30-Day Growth Free Trial:</strong> Every verified store starts with full Growth tools for 30 days, then keeps Free POS &amp; existing SKUs intact without data loss.
                 </span>
               </li>
               <li className="flex items-start gap-2">
                 <CheckCircle2 className="w-3.5 h-3.5 text-[#2EAB48] shrink-0 mt-0.5" />
                 <span>
-                  <strong>Founding Partner Pilot:</strong> 90 days or 500 product views free, followed by a <strong>50% rate lock for 12 months</strong> when active (regular stock updates + weekly promo offer).
+                  <strong>Founding Partner Selection:</strong> Founding Partner rate locks and lifetime founder designations are decided solely by the <strong>Maze® Admin team</strong> based on active inventory updates and weekly store offers.
                 </span>
               </li>
             </ul>
@@ -238,39 +260,50 @@ export const PartnerBriefModal: React.FC<PartnerBriefModalProps> = ({
 
           {/* Pricing Tiers */}
           <div className="space-y-2">
-            <p className="font-bold text-slate-900 flex items-center gap-1.5">
-              <Store className="w-4 h-4 text-amber-600" />
-              Kenyan Retail Partner Tiers (Founding 50% Rate Lock)
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="font-bold text-slate-900 flex items-center gap-1.5">
+                <Store className="w-4 h-4 text-amber-600" />
+                Aligned Maze® Business Tiers
+              </p>
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                  isFoundingPartner
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : 'bg-slate-100 text-slate-700'
+                }`}
+              >
+                {partnerStatusLabel}
+              </span>
+            </div>
             <div className="overflow-x-auto rounded-xl border border-slate-200">
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
                   <tr>
                     <th className="px-3 py-2">Tier</th>
-                    <th className="px-3 py-2">Ideal Retailer</th>
+                    <th className="px-3 py-2">Included Capacity</th>
                     <th className="px-3 py-2">Standard</th>
-                    <th className="px-3 py-2">50% Rate-Lock</th>
+                    <th className="px-3 py-2">
+                      {isFoundingPartner ? `Your Founding Rate (${effectiveDiscount}% OFF)` : 'Annual Option'}
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {TIER_ROWS.map((row) => {
-                    const selected = row.id === trialTier;
-                    return (
-                      <tr key={row.id} className={selected ? 'bg-emerald-50/70' : 'bg-white'}>
-                        <td className="px-3 py-2 font-bold text-slate-900">
-                          {row.name}
-                          {selected && (
-                            <span className="ml-1.5 px-1.5 py-0.5 rounded bg-[#2EAB48] text-white text-[10px]">
-                              Selected
-                            </span>
-                          )}
-                        </td>
-                        <td className="px-3 py-2 text-slate-600">{row.target}</td>
-                        <td className="px-3 py-2 font-mono text-slate-500">{row.standardFee}</td>
-                        <td className="px-3 py-2 font-mono font-bold text-[#248F3B]">{row.lockedFee}</td>
-                      </tr>
-                    );
-                  })}
+                  {tierRows.map((row) => (
+                    <tr key={row.id} className="bg-white">
+                      <td className="px-3 py-2 font-bold text-slate-900">{row.name}</td>
+                      <td className="px-3 py-2 text-slate-600">{row.scopeSummary}</td>
+                      <td className="px-3 py-2 font-mono text-slate-700 whitespace-nowrap">
+                        {row.monthlyKes === 0 ? 'Free' : `KES ${row.monthlyKes.toLocaleString()}/mo`}
+                      </td>
+                      <td className="px-3 py-2 font-mono font-bold text-[#248F3B] whitespace-nowrap">
+                        {row.monthlyKes === 0
+                          ? 'Free Baseline'
+                          : isFoundingPartner
+                          ? `KES ${row.partnerKes.toLocaleString()}/mo`
+                          : `KES ${row.annualKes.toLocaleString()}/yr`}
+                      </td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>

@@ -202,10 +202,13 @@ export interface VendorTrialPlan {
   notes?: string;
 }
 
+export type SearchDemandBand = 'Quiet' | 'Rising' | 'Moderate' | 'High' | 'Trending';
+
 export interface BusinessDemandAnalytics {
   period_views: number;
   trip_adds: number;
-  local_searches: Array<{ query: string; count: number; county?: string }>;
+  search_demand_band?: SearchDemandBand;
+  local_searches: Array<{ query: string; demand_level: SearchDemandBand; county?: string }>;
   top_viewed_skus: Array<{ product: string; views: number; trip_adds: number }>;
   updated?: string;
 }

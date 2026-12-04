@@ -11,6 +11,7 @@ interface BusinessTypeSelectorGridProps {
   saving?: boolean;
   variant?: 'light' | 'dark';
   compact?: boolean;
+  defaultExpanded?: boolean;
   title?: string;
   subtitle?: string;
   onSelect: (nextType: BusinessVerticalId) => void;
@@ -244,11 +245,12 @@ export const BusinessTypeSelectorGrid: React.FC<BusinessTypeSelectorGridProps> =
   saving,
   variant = 'light',
   compact = false,
+  defaultExpanded = false,
   title,
   subtitle,
   onSelect,
 }) => {
-  const [expanded, setExpanded] = useState(true);
+  const [expanded, setExpanded] = useState(defaultExpanded);
   const isDark = variant === 'dark';
   const activeVertical = activeType
     ? BUSINESS_VERTICALS.find((v) => v.id === activeType) || null

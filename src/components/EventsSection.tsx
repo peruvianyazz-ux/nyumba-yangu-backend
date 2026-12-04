@@ -84,6 +84,7 @@ export const EventsSection: React.FC<EventsSectionProps> = ({
   const [ticketSoldInput, setTicketSoldInput] = useState('0');
   const [ticketBusy, setTicketBusy] = useState(false);
   const [ticketErr, setTicketErr] = useState('');
+  const [detailEvent, setDetailEvent] = useState<LocalEvent | null>(null);
 
   const parsedSeats = Math.max(0, Math.round(Number(totalSeats) || 0));
   const parsedFee = Math.max(0, Math.round(Number(entryFee) || 0));
@@ -288,7 +289,17 @@ export const EventsSection: React.FC<EventsSectionProps> = ({
               return (
                 <article
                   key={ev.id}
-                  className={`group relative overflow-hidden rounded-[24px] flex flex-col justify-between shadow-[0_14px_34px_rgba(15,23,42,0.14)] border transition-transform duration-300 hover:-translate-y-0.5 ${
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => setDetailEvent(ev)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setDetailEvent(ev);
+                    }
+                  }}
+                  aria-label={`View full details for ${ev.title}`}
+                  className={`group relative overflow-hidden rounded-[24px] flex flex-col justify-between shadow-[0_14px_34px_rgba(15,23,42,0.14)] border transition-transform duration-300 hover:-translate-y-0.5 cursor-pointer text-left focus:outline-none focus:ring-2 focus:ring-sky-400 ${
                     compact ? 'min-h-[228px]' : 'min-h-[264px]'
                   } ${
                     ev.is_featured
@@ -440,10 +451,17 @@ export const EventsSection: React.FC<EventsSectionProps> = ({
                       </span>
 
                       <div className="flex items-center gap-1.5 shrink-0">
+                        <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-sky-200/95">
+                          <Info className="w-3 h-3" />
+                          Full info
+                        </span>
                         {canDelete && hasSeats && (
                           <button
                             type="button"
-                            onClick={() => openTicketModal(ev)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openTicketModal(ev);
+                            }}
                             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white/18 hover:bg-white/28 text-white border border-white/30 text-[10px] font-bold transition-colors min-h-[28px]"
                           >
                             <Ticket className="w-3 h-3" />
@@ -453,7 +471,10 @@ export const EventsSection: React.FC<EventsSectionProps> = ({
                         {canDelete && (
                           <button
                             type="button"
-                            onClick={() => void handleDelete(ev.id)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleDelete(ev.id);
+                            }}
                             title="Delete event"
                             aria-label="Delete event"
                             className="p-1.5 rounded-xl text-slate-200 hover:text-rose-200 hover:bg-rose-500/25 transition-colors min-h-[28px] min-w-[28px] flex items-center justify-center"
@@ -803,6 +824,188 @@ export const EventsSection: React.FC<EventsSectionProps> = ({
           </div>
         </div>
       )}
+
+      {/* Full Event Details Modal */}
+      {detailEvent && (() => {
+        const ev = detailEvent;
+        const canManage = Boolean(isAuthenticated && (ev.owner_uid === userUid || userAdmin));
+        const hasSeats = typeof ev.total_seats === 'number' && ev.total_seats > 0;
+        const soldCount = Math.max(0, Number(ev.tickets_sold || 0));
+        const slotsLeft = hasSeats ? Math.max(0, (ev.total_seats || 0) - soldCount) : 0;
+        const soldPct =
+          hasSeats && ev.total_seats ? Math.min(100, Math.round((soldCount / ev.total_seats) * 100)) : 0;
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/65 backdrop-blur-sm p-3 sm:p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Event Details: ${ev.title}`}
+            onClick={() => setDetailEvent(null)}
+          >
+            <div
+              className="bento-glass w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden shadow-2xl border border-white/90 bg-white"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div
+                className="relative p-5 text-white shrink-0"
+                style={{
+                  background: 'linear-gradient(135deg, #0f172a 0%, #1e3a5f 55%, #065f46 100%)',
+                }}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {ev.is_featured && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[10px] font-extrabold tracking-wide">
+                        <Sparkles className="w-3 h-3" />
+                        FEATURED
+                      </span>
+                    )}
+                    <span className="px-2.5 py-0.5 rounded-full bg-white/15 border border-white/25 text-white text-[11px] font-semibold">
+                      {ev.event_type ? `${ev.category} · ${ev.event_type}` : ev.category}
+                    </span>
+                    <span className="px-2.5 py-0.5 rounded-full bg-white text-slate-900 text-[11px] font-extrabold tabular-nums">
+                      {ev.entry_fee_kes > 0 ? formatKes(ev.entry_fee_kes) : 'Free Entry'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setDetailEvent(null)}
+                    aria-label="Close event details"
+                    className="p-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white shrink-0"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <h3 className="text-lg sm:text-xl font-bold tracking-tight text-white mt-3 break-words">
+                  {ev.title}
+                </h3>
+                <p className="text-xs text-slate-200/90 mt-1 flex items-center gap-1.5">
+                  <Users className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                  <span>Hosted by {ev.organizer_name}</span>
+                </p>
+              </div>
+
+              <div className="p-5 overflow-y-auto space-y-4 text-xs text-slate-700">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 flex items-start gap-2">
+                    <CalendarDays className="w-4 h-4 text-[#1F5FCF] shrink-0 mt-0.5" />
+                    <div>
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                        Date &amp; Time
+                      </p>
+                      <p className="font-semibold text-slate-900 mt-0.5">
+                        {ev.event_date} · {ev.event_time}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 flex items-start gap-2">
+                    <MapPin className="w-4 h-4 text-[#2EAB48] shrink-0 mt-0.5" />
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                        Venue &amp; County
+                      </p>
+                      <p className="font-semibold text-slate-900 mt-0.5 break-words">
+                        {ev.venue}, {ev.county} County
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                {ev.dress_code && (
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+                      Dress Code
+                    </span>
+                    <p className="font-semibold text-slate-900 mt-0.5 break-words">{ev.dress_code}</p>
+                  </div>
+                )}
+
+                {hasSeats && (
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-bold text-slate-900 inline-flex items-center gap-1.5">
+                        <Ticket className="w-4 h-4 text-[#248F3B]" />
+                        Tickets &amp; Seating Capacity
+                      </span>
+                      <span className="font-bold tabular-nums text-[#248F3B]">
+                        {slotsLeft === 0
+                          ? `Sold Out (${ev.total_seats} seats)`
+                          : `${slotsLeft} remaining / ${ev.total_seats} total (${soldCount} sold)`}
+                      </span>
+                    </div>
+                    <div className="h-2 w-full rounded-full bg-white border border-emerald-200 overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all ${
+                          slotsLeft === 0
+                            ? 'bg-rose-500'
+                            : slotsLeft <= 10
+                              ? 'bg-amber-500'
+                              : 'bg-emerald-500'
+                        }`}
+                        style={{ width: `${Math.max(4, soldPct)}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-1.5">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                    Event Overview
+                  </p>
+                  {ev.description ? (
+                    <p className="text-xs sm:text-sm text-slate-800 leading-relaxed whitespace-pre-wrap break-words">
+                      {ev.description}
+                    </p>
+                  ) : (
+                    <p className="text-xs text-slate-500 italic">
+                      No additional organizer notes provided for this event.
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2 shrink-0">
+                <div className="flex items-center gap-2">
+                  {canManage && hasSeats && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDetailEvent(null);
+                        openTicketModal(ev);
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold ${primaryBtn}`}
+                    >
+                      <Ticket className="w-3.5 h-3.5" />
+                      Log Sold Tickets
+                    </button>
+                  )}
+                  {canManage && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const idToDelete = ev.id;
+                        setDetailEvent(null);
+                        void handleDelete(idToDelete);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-red-200 bg-white text-xs font-semibold text-[#D92B2B] hover:bg-red-50"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Delete Event
+                    </button>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDetailEvent(null)}
+                  className="px-4 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-100 ml-auto"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </section>
   );
 };

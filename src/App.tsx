@@ -141,6 +141,32 @@ export default function App() {
   const [policies, setPolicies] = useState<Policies>(defaultPolicies);
   const [activeTab, setActiveTab] = useState<MainTab>('calendar');
   const [calendarResetSeq, setCalendarResetSeq] = useState(0);
+
+  const scrollViewportToTop = useCallback((smooth = false) => {
+    if (typeof window === 'undefined') return;
+    const behavior: ScrollBehavior = smooth ? 'smooth' : 'auto';
+    window.scrollTo({ top: 0, left: 0, behavior });
+    document.documentElement?.scrollTo?.({ top: 0, left: 0, behavior });
+    document.body?.scrollTo?.({ top: 0, left: 0, behavior });
+  }, []);
+
+  useEffect(() => {
+    scrollViewportToTop(false);
+  }, [activeTab, scrollViewportToTop]);
+
+  const selectMainTab = useCallback(
+    (nextTab: MainTab) => {
+      if (nextTab === 'calendar') {
+        setCalendarResetSeq((n) => n + 1);
+      }
+      if (nextTab === activeTab) {
+        scrollViewportToTop(true);
+        return;
+      }
+      setActiveTab(nextTab);
+    },
+    [activeTab, scrollViewportToTop]
+  );
   const [syncing, setSyncing] = useState(false);
   const [chatLoading, setChatLoading] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
@@ -1207,12 +1233,7 @@ export default function App() {
                       <button
                         key={item.id}
                         type="button"
-                        onClick={() => {
-                          if (item.id === 'calendar') {
-                            setCalendarResetSeq((n) => n + 1);
-                          }
-                          setActiveTab(item.id);
-                        }}
+                        onClick={() => selectMainTab(item.id)}
                         style={
                           active
                             ? { background: 'linear-gradient(135deg, #0284c7 0%, #2563eb 100%)' }
@@ -1835,12 +1856,7 @@ export default function App() {
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => {
-                    if (item.id === 'calendar') {
-                      setCalendarResetSeq((n) => n + 1);
-                    }
-                    setActiveTab(item.id);
-                  }}
+                  onClick={() => selectMainTab(item.id)}
                   className={`min-h-[48px] rounded-xl flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors ${
                     active ? 'text-[#1F5FCF] bg-blue-50/90' : 'text-slate-500'
                   }`}
