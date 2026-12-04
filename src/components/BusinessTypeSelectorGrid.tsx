@@ -208,6 +208,16 @@ export const VerticalIllustration: React.FC<{ id: BusinessVerticalId; accentHex:
           <path d="m14.6 10.6-2.4 3.4h2.4l-1.2 3.4 2.6-3.6h-2.3l.9-3.2Z" fill={accentHex} stroke="none" />
         </svg>
       );
+    case 'Wholesalers & Distributors':
+      // Stacked wholesale cartons on pallet base
+      return (
+        <svg {...props}>
+          <rect x="6" y="13" width="8" height="6.5" rx="1" fill={accentHex} fillOpacity="0.18" />
+          <rect x="14" y="13" width="8" height="6.5" rx="1" />
+          <rect x="10" y="6.5" width="8" height="6.5" rx="1" fill={accentHex} fillOpacity="0.28" />
+          <path d="M4.5 21.5h19M7 21.5v2M14 21.5v2M21 21.5v2" />
+        </svg>
+      );
   }
 };
 

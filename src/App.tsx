@@ -168,6 +168,10 @@ export default function App() {
   cacheRef.current = cache;
   const sessionRef = useRef(session);
   sessionRef.current = session;
+  const activeThreadIdRef = useRef(activeThreadId);
+  activeThreadIdRef.current = activeThreadId;
+  const chatOpenRef = useRef(chatOpen);
+  chatOpenRef.current = chatOpen;
   const vaultDekRef = useRef<Uint8Array | null>(vaultDek);
   vaultDekRef.current = vaultDek;
   const vaultVersionRef = useRef<number>(vaultVersion);
@@ -283,6 +287,7 @@ export default function App() {
     (updater: (prev: AccountLocalCache) => AccountLocalCache) => {
       setCache((prev) => {
         const next = updater(prev);
+        cacheRef.current = next;
         if (sessionRef.current?.uid) {
           saveAccountCache(sessionRef.current.uid, next);
         }
@@ -534,16 +539,31 @@ export default function App() {
         const queuedMap = cacheRef.current.chatQueued;
         for (const [tidKey, qMsgs] of Object.entries(queuedMap)) {
           if (qMsgs && qMsgs.length > 0) {
-            await api.sendMessages(
-              s.token,
-              qMsgs.map((m) => ({ id: m.id, body: m.body, created: m.created })),
-              tidKey
-            );
-            updateCache((cur) => {
-              const nextQ = { ...cur.chatQueued };
-              delete nextQ[tidKey];
-              return { ...cur, chatQueued: nextQ };
-            });
+            try {
+              await api.sendMessages(
+                s.token,
+                qMsgs.map((m) => ({ id: m.id, body: m.body, created: m.created })),
+                tidKey
+              );
+              updateCache((cur) => {
+                const nextQ = { ...cur.chatQueued };
+                delete nextQ[tidKey];
+                return { ...cur, chatQueued: nextQ };
+              });
+            } catch (sendErr) {
+              const errMsg = sendErr instanceof Error ? sendErr.message : '';
+              const isPermanentReject =
+                /not accepting direct message|only maze admin|not allowed|not found|invalid peer|must be 1 to/i.test(
+                  errMsg
+                );
+              if (isPermanentReject) {
+                updateCache((cur) => {
+                  const nextQ = { ...cur.chatQueued };
+                  delete nextQ[tidKey];
+                  return { ...cur, chatQueued: nextQ };
+                });
+              }
+            }
           }
         }
 
@@ -551,7 +571,7 @@ export default function App() {
         const threads = threadsRes.threads || [];
         let chosenTid =
           targetThreadOverride ||
-          activeThreadId ||
+          activeThreadIdRef.current ||
           threads[0]?.thread_id ||
           (s.admin ? ANNOUNCEMENTS_THREAD_ID : s.uid);
         if (s.admin && chosenTid === s.uid) {
@@ -560,6 +580,7 @@ export default function App() {
             threads.find((t) => t.kind === 'support')?.thread_id ||
             ANNOUNCEMENTS_THREAD_ID;
         }
+        activeThreadIdRef.current = chosenTid;
         setActiveThreadId(chosenTid);
 
         const threadRes = await api.getThread(s.token, chosenTid);
@@ -616,7 +637,7 @@ export default function App() {
         setChatLoading(false);
       }
     },
-    [activeThreadId, updateCache]
+    [updateCache]
   );
 
   // Lightweight unread message mark check
@@ -630,16 +651,24 @@ export default function App() {
         return;
       }
       if (res.mark !== cacheRef.current.chatMark) {
+        if (chatOpenRef.current) {
+          await refreshChat(activeThreadIdRef.current || undefined);
+          return;
+        }
         const threadsRes = await api.listThreads(s.token).catch(() => null);
         if (threadsRes?.threads) {
           setHasUnreadChat(threadsRes.threads.some((t) => t.unread > 0));
-          updateCache((cur) => ({ ...cur, chatThreads: threadsRes.threads }));
+          updateCache((cur) => ({
+            ...cur,
+            chatThreads: threadsRes.threads,
+            chatMark: res.mark,
+          }));
         }
       }
     } catch {
       // ignore
     }
-  }, [updateCache]);
+  }, [refreshChat, updateCache]);
 
   // Boot: verify Firebase connectivity, load policies + restore session from HttpOnly cookie
   useEffect(() => {
@@ -895,14 +924,26 @@ export default function App() {
     return extras.length > 0 ? [...extras, ...cache.chatThreads] : cache.chatThreads;
   }, [cache.chatThreads, pendingPeerThreads]);
 
+  // Live poll open conversation every 12s on PC/mobile while chat modal is open
+  useEffect(() => {
+    if (!session || !chatOpen) return;
+    const id = window.setInterval(() => {
+      if (document.visibilityState === 'visible' && navigator.onLine) {
+        void pollChatMark();
+      }
+    }, 12_000);
+    return () => window.clearInterval(id);
+  }, [session, chatOpen, pollChatMark]);
+
   const handleSendChat = useCallback(
     async (body: string) => {
       const s = sessionRef.current;
       if (!s) return;
-      const targetTid = activeThreadId || (s.admin ? ANNOUNCEMENTS_THREAD_ID : s.uid);
+      const targetTid = activeThreadIdRef.current || (s.admin ? ANNOUNCEMENTS_THREAD_ID : s.uid);
       if (targetTid === ANNOUNCEMENTS_THREAD_ID && !s.admin) {
-        notify('Only Maze Admin can post announcements');
-        return;
+        const msgText = 'Only Maze Admin can post announcements';
+        notify(msgText, 'err');
+        throw new Error(msgText);
       }
       const isPeer = targetTid.startsWith('peer:');
       const isAnnouncement = targetTid === ANNOUNCEMENTS_THREAD_ID;
@@ -923,6 +964,9 @@ export default function App() {
         queued: true,
       };
 
+      const existingQueued = cacheRef.current.chatQueued[targetTid] || [];
+      const batchToSend = [...existingQueued, msg];
+
       updateCache((cur) => ({
         ...cur,
         chatQueued: {
@@ -932,11 +976,56 @@ export default function App() {
       }));
 
       setChatInitialTopic('');
-      if (navigator.onLine) {
+      if (!navigator.onLine) {
+        notify('Offline — message queued and will send when connected');
+        return;
+      }
+
+      try {
+        await api.sendMessages(
+          s.token,
+          batchToSend.map((m) => ({ id: m.id, body: m.body, created: m.created })),
+          targetTid
+        );
+        updateCache((cur) => {
+          const nextQ = { ...cur.chatQueued };
+          delete nextQ[targetTid];
+          const existingMsgs = cur.chatMessages[targetTid] || [];
+          const seenIds = new Set(existingMsgs.map((m) => m.id));
+          const sentNow = batchToSend
+            .filter((m) => !seenIds.has(m.id))
+            .map((m) => ({ ...m, queued: false }));
+          return {
+            ...cur,
+            chatQueued: nextQ,
+            chatMessages: {
+              ...cur.chatMessages,
+              [targetTid]: [...existingMsgs, ...sentNow],
+            },
+          };
+        });
         await refreshChat(targetTid);
+      } catch (err) {
+        const errMsg = err instanceof Error ? err.message : 'Failed to send message';
+        const isPermanentReject =
+          /not accepting direct message|only maze admin|not allowed|not found|invalid peer|must be 1 to/i.test(
+            errMsg
+          );
+        if (isPermanentReject) {
+          updateCache((cur) => {
+            const nextList = (cur.chatQueued[targetTid] || []).filter((m) => m.id !== msg.id);
+            const nextQ = { ...cur.chatQueued };
+            if (nextList.length > 0) nextQ[targetTid] = nextList;
+            else delete nextQ[targetTid];
+            return { ...cur, chatQueued: nextQ };
+          });
+          notify(errMsg, 'err');
+          throw new Error(errMsg);
+        }
+        notify('Network busy — message queued and will retry automatically');
       }
     },
-    [activeThreadId, notify, refreshChat, updateCache]
+    [notify, refreshChat, updateCache]
   );
 
   const pendingCount = useMemo(

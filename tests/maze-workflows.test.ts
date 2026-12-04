@@ -157,8 +157,8 @@ function makeTestUser(overrides: Partial<StoredUserRecord> = {}): StoredUserReco
   };
 }
 
-test('All 18 business verticals expose tailored quick actions for Events & Transport', () => {
-  assert.equal(BUSINESS_VERTICALS.length, 18);
+test('All 19 business verticals expose tailored quick actions for Events, Transport, and Wholesalers', () => {
+  assert.equal(BUSINESS_VERTICALS.length, 19);
   for (const v of BUSINESS_VERTICALS) {
     assert.ok(Array.isArray(v.quickActions) && v.quickActions.length >= 3, `${v.id} missing quickActions`);
   }
@@ -175,6 +175,12 @@ test('All 18 business verticals expose tailored quick actions for Events & Trans
   const transportKinds = new Set(transportVertical.quickActions?.map((q) => q.kind));
   assert.ok(transportKinds.has('transport_add_route'));
   assert.ok(transportKinds.has('transport_dispatch'));
+
+  const wholesaleVertical = BUSINESS_VERTICALS.find((v) => v.id === 'Wholesalers & Distributors');
+  assert.ok(wholesaleVertical);
+  const wholesaleKinds = new Set(wholesaleVertical.quickActions?.map((q) => q.kind));
+  assert.ok(wholesaleKinds.has('wholesale_bulk_quote'));
+  assert.ok(wholesaleKinds.has('wholesale_van_load'));
 });
 
 test('Events saveEvent & logEventTickets enforce bounds and ownership', async () => {
@@ -904,12 +910,12 @@ test('Worker concurrent sign-in succeeds for admin and dev1 without cross-reques
   assert.equal(gateSource.includes('waitQueue'), false);
 });
 
-test('Policies v3, EULA, and mergeStoredPolicies align with Email/Google verification, 18 verticals, and 100+ towns/county', () => {
+test('Policies v3, EULA, and mergeStoredPolicies align with Email/Google verification, 19 verticals, and 100+ towns/county', () => {
   assert.equal(POLICIES_SCHEMA_REVISION, 3);
   assert.match(DEFAULT_PRIVACY_POLICY, /Email.*Google Sign-In/i);
   assert.match(DEFAULT_PRIVACY_POLICY, /Data Protection Act/i);
   assert.match(DEFAULT_TERMS_OF_SERVICE, /End-User License Agreement \(EULA\)/i);
-  assert.match(DEFAULT_TERMS_OF_SERVICE, /18 business categories/i);
+  assert.match(DEFAULT_TERMS_OF_SERVICE, /19 business categories/i);
   assert.match(DEFAULT_AD_POLICY, /M-Pesa Express/i);
   assert.match(DEFAULT_SETUP_GUIDE, /6-digit Email verification/i);
 
@@ -2681,10 +2687,66 @@ test('Cloudflare Worker handles /api/business/card/config, ecr-push, ecr-status,
   assert.equal(validBody.result.last4, '1111');
 });
 
+test('Peer DM messaging allows consumer inquiries to vendors with msg_visible false and delivers replies', async () => {
+  const kv = new MemoryKvClient();
+  const store = new HouseholdStore(kv);
 
+  const buyer = makeTestUser({
+    uid: 'buyer_pc_1',
+    username: 'duka_buyer',
+    role: 'consumer',
+    msg_visible: true,
+    vendor_profile: undefined,
+  });
+  const depotVendor = makeTestUser({
+    uid: 'vendor_whs_1',
+    username: 'depot_whs',
+    role: 'vendor',
+    msg_visible: false,
+    vendor_profile: {
+      business_type: 'Wholesalers & Distributors',
+      shop_name: 'Industrial Area Wholesale Depot',
+      county: 'Nairobi',
+      town: 'Industrial Area',
+      exact_location: 'Enterprise Rd, Godown 4',
+      contact_info: '0700112233',
+      icon: 'icon:wholesale-box',
+    },
+  });
 
+  await kv.set(
+    USERS_KEY,
+    encodePayload({ [buyer.username]: buyer.uid, [depotVendor.username]: depotVendor.uid }, false)
+  );
+  await kv.set(`${USER_RECORD_PREFIX}${buyer.uid}`, encodePayload(buyer, false));
+  await kv.set(`${USER_RECORD_PREFIX}${depotVendor.uid}`, encodePayload(depotVendor, false));
 
+  const peerTid = `peer:${[buyer.uid, depotVendor.uid].sort().join(':')}`;
+  const sendRes = await store.sendMessages(buyer, peerTid, [
+    {
+      id: 'msg_pc_test_0001',
+      body: 'Do you have 20 bales of 12x2kg maize flour in stock?',
+      created: '2026-12-04T03:00:00Z',
+    },
+  ]);
+  assert.equal(sendRes.thread_id, peerTid);
+  assert.deepEqual(sendRes.stored, ['msg_pc_test_0001']);
 
+  const vendorInbox = await store.getThreadMessages(depotVendor, peerTid);
+  assert.equal(vendorInbox.messages.length, 1);
+  assert.equal(vendorInbox.messages[0].body, 'Do you have 20 bales of 12x2kg maize flour in stock?');
+  assert.ok(vendorInbox.messages[0].delivered);
 
+  const replyRes = await store.sendMessages(depotVendor, peerTid, [
+    {
+      id: 'msg_pc_test_0002',
+      body: 'Yes, 25+ bales at 5% wholesale tier discount.',
+      created: '2026-12-04T03:01:00Z',
+    },
+  ]);
+  assert.deepEqual(replyRes.stored, ['msg_pc_test_0002']);
 
-
+  const buyerInbox = await store.getThreadMessages(buyer, peerTid);
+  assert.equal(buyerInbox.messages.length, 2);
+  assert.equal(buyerInbox.messages[1].body, 'Yes, 25+ bales at 5% wholesale tier discount.');
+});

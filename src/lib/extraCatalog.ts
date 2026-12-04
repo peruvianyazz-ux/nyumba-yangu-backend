@@ -27,7 +27,8 @@ export type MarketplaceDepartment =
   | 'Services'
   | 'Real Estate'
   | 'ISPs'
-  | 'Energy';
+  | 'Energy'
+  | 'Wholesalers & Distributors';
 
 export const MARKETPLACE_DEPARTMENTS: ReadonlyArray<{
   id: MarketplaceDepartment;
@@ -103,6 +104,12 @@ export function mapRawDepartment(
   }
   if (dept === 'energy' || /\b(energy|petroleum|solar|fuel|lpg|diesel|petrol|inverter)\b/.test(dept)) {
     return 'Energy';
+  }
+  if (
+    dept === 'wholesalers & distributors' ||
+    /\b(wholesal|distribut|bale|master carton|cash & carry|cash and carry|godown|depot supply)\b/.test(dept)
+  ) {
+    return 'Wholesalers & Distributors';
   }
 
   // 2. Real Estate & Property

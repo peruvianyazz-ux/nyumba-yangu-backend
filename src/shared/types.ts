@@ -1105,6 +1105,7 @@ export type MarketplaceDepartment =
   | 'Real Estate'
   | 'ISPs'
   | 'Energy'
+  | 'Wholesalers & Distributors'
   // Legacy department names preserved for compatibility
   | 'Hardware & Construction'
   | 'Clothes & Fashion'
@@ -1257,6 +1258,8 @@ export interface VerticalQuickAction {
     | 'event_log_tickets'
     | 'transport_add_route'
     | 'transport_dispatch'
+    | 'wholesale_bulk_quote'
+    | 'wholesale_van_load'
     | 'quick_sku'
     | 'quick_expense'
     | 'scan_barcode'

@@ -1726,6 +1726,159 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
       unitOptions: ['litre', 'cylinder', 'system', 'kit', 'panel', 'kWh', 'set', 'unit(s)'],
     },
   },
+  {
+    id: 'Wholesalers & Distributors',
+    shortLabel: 'Wholesalers & Distributors',
+    gridLabel: 'Wholesalers',
+    businessSubtitle: 'Depots, Bales, Cartons & Van Routes',
+    appTitle: 'Maze® Wholesale & Distribution',
+    heroEyebrow: 'Bulk Depots, Sub-Distributors & Route Sales',
+    heroHeadline: 'Manage master cartons, MOQs, volume tier pricing, B2B eTIMS invoices, and van loadouts.',
+    moreTagline: 'Cartons, Tiers & Route Dispatch',
+    moreHeadline: 'Quote bulk carton/pallet breaks, control pending bank transfers before loading, and reconcile van routes.',
+    heroImage: '/assets/aistudio/wholesalers_depot_hub.jpg',
+    heroAlt: 'Kenyan wholesale distribution warehouse with stacked pallets, FMCG cartons, and delivery truck loading bay',
+    galleryImages: ['/assets/aistudio/wholesalers_depot_hub.jpg'],
+    purchaseMode: 'resale',
+    allowPhotoUpload: true,
+    itemModes: [
+      'Master Carton / Case',
+      'Bulk Sack / Bale',
+      'Pallet / Crate Lot',
+      'Van / Route Distribution',
+      'Factory / Depot Direct',
+    ],
+    customFields: [
+      {
+        key: 'units_per_case',
+        label: 'Pack Config (Units / Case)',
+        type: 'text',
+        placeholder: 'e.g. 12 x 2kg · 24 x 500ml · 1 x 50kg bag',
+      },
+      {
+        key: 'min_order_qty',
+        label: 'Minimum Order Qty (MOQ)',
+        type: 'text',
+        placeholder: 'e.g. 5 Cartons · 3 Bales · 1 Pallet',
+      },
+      {
+        key: 'bulk_tier_discount',
+        label: 'Volume Tier Pricing Breaks',
+        type: 'text',
+        placeholder: 'e.g. 10+ cases -3% · 25+ cases -5% · 50+ pallet -8%',
+      },
+      {
+        key: 'dispatch_mode',
+        label: 'Dispatch / Fulfilment Mode',
+        type: 'select',
+        options: [
+          'Depot Pickup (Self-Collect)',
+          'Van Route Delivery (Same-Day)',
+          'Regional Lorry / County Dispatch',
+          'Factory Drop Shipment',
+        ],
+      },
+      {
+        key: 'b2b_credit_terms',
+        label: 'Trade / Credit Terms',
+        type: 'select',
+        options: [
+          'Cash & Carry (CBD / M-Pesa / PesaLink)',
+          'Verified Bank Clearance Only (EFT/RTGS)',
+          'Net 7 Days (Registered Duka)',
+          'Net 14 Days (Key Account)',
+          'Net 30 Days (Institutional / Supermarket)',
+        ],
+      },
+      {
+        key: 'batch_lot',
+        label: 'Batch / Mill Lot & Expiry',
+        type: 'text',
+        placeholder: 'e.g. LOT-2026-W48 · Best Before Nov 2027',
+      },
+    ],
+    quickActions: [
+      {
+        id: 'whs_bulk_quote',
+        label: 'Bulk Tier Quote',
+        subtitle: 'MOQ, carton breaks & B2B POS load',
+        kind: 'wholesale_bulk_quote',
+        accent: 'primary',
+      },
+      {
+        id: 'whs_van_load',
+        label: 'Van Route Loadout',
+        subtitle: 'Dispatch cases, track returns & settle',
+        kind: 'wholesale_van_load',
+        accent: 'amber',
+      },
+      {
+        id: 'whs_add_carton',
+        label: 'Add Master Carton',
+        subtitle: 'Log bale/case SKU & tier breaks',
+        kind: 'quick_sku',
+        accent: 'slate',
+        prefill: {
+          category: 'Wholesalers & Distributors',
+          unit: 'carton',
+          item_mode: 'Master Carton / Case',
+        },
+      },
+      {
+        id: 'whs_b2b_pos',
+        label: 'B2B / Van POS',
+        subtitle: 'KRA Buyer PIN, EFT/PesaLink & Credit',
+        kind: 'pos_checkout',
+        accent: 'slate',
+      },
+    ],
+    theme: {
+      primaryHex: '#334155',
+      primaryHoverHex: '#1E293B',
+      gradientCss: 'linear-gradient(135deg, #334155 0%, #475569 100%)',
+      activeShadowCss: '0 4px 14px rgba(51, 65, 85, 0.34)',
+      tintBgCss: 'rgba(241, 245, 249, 0.94)',
+      tintBorderCss: '#CBD5E1',
+      tintTextHex: '#1E293B',
+      heroDarkHex: '#0F172A',
+      heroOverlayGradient:
+        'linear-gradient(90deg, rgba(15,23,42,0.94) 0%, rgba(51,65,85,0.84) 55%, rgba(217,119,6,0.28) 100%)',
+      heroTaglineColorHex: '#FDE68A',
+    },
+    fields: {
+      codeLabel: 'Depot SKU / Pallet Code',
+      codePlaceholder: 'WHS-UNGA-12X2',
+      showBarcode: true,
+      barcodeToggleLabel: 'Attach Outer Carton EAN-14 / Barcode',
+      nameLabel: 'Wholesale Case, Bale or Pallet Line',
+      namePlaceholder: 'e.g. Fortified Maize Meal Bale (12 x 2kg)',
+      specsLabel: 'Pack Size, MOQ & Tier Summary',
+      specsPlaceholder: 'e.g. 12 x 2kg · MOQ 5 bales · 25+ bales -5% · Depot pickup or Van Route',
+      specSuggestions: ['12 x 2kg Bale', 'MOQ 5 Cartons', '50+ Pallet Tier -8%'],
+      costLabel: 'Factory / Mill Landed Cost (per case)',
+      priceLabel: 'Base Wholesale Case Price (KES)',
+      stockLabel: 'Cartons / Bales / Sacks in Godown',
+      alertLabel: 'Reorder Pallet Threshold',
+      publishLabel: 'Publish B2B Wholesale Rate',
+      addButtonLabel: 'Add Wholesale Line',
+      emptyStateCopy:
+        'No wholesale lines in this godown yet. Add master cartons, 50kg sacks, bales, or pallet SKUs with pack sizes and MOQs.',
+      inventoryHeading: 'Godown Cartons, Bales & Tiered Wholesale Stock',
+      inventorySubheading:
+        'Track master cases, MOQs, volume tier breaks, batch/expiry lots, and per-duka unit cost equivalents.',
+      posHeading: 'B2B Wholesale, Van Route & Trade POS',
+      posSubheading:
+        'Issue KRA eTIMS B2B invoices with buyer PIN, PesaLink/EFT settlement status checks, or Net 7/14/30 credit.',
+      restockHeading: 'Factory Dispatch, Mill Deliveries & Depot Receiving',
+      restockSubheading:
+        'Record inbound manufacturer trucks, supplier eTIMS invoices, and landed carton costs.',
+      purchaseSupplierLabel: 'Manufacturer / Miller / Primary Importer',
+      purchaseItemLabel: 'Inbound Pallet, Bale or Carton Batch',
+      purchaseDefaultAddToSkus: true,
+      defaultUnit: 'carton',
+      unitOptions: ['carton', 'bale', 'sack', 'pallet', 'crate', 'drum', 'kg', 'litre', 'unit(s)'],
+    },
+  },
 ] as const;
 
 const VERTICAL_MAP: ReadonlyMap<string, BusinessVerticalConfig> = new Map(
@@ -1795,6 +1948,18 @@ export function normalizeBusinessVerticalId(raw?: unknown): BusinessVerticalId {
     lower.includes('lpg depot')
   ) {
     return 'Energy';
+  }
+  if (
+    lower.includes('wholesal') ||
+    lower.includes('distribut') ||
+    lower.includes('cash and carry') ||
+    lower.includes('cash & carry') ||
+    lower.includes('stockist') ||
+    lower.includes('godown') ||
+    lower.includes('b2b supply') ||
+    lower.includes('sub-distributor')
+  ) {
+    return 'Wholesalers & Distributors';
   }
   return DEFAULT_BUSINESS_VERTICAL;
 }

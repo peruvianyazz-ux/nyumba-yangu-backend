@@ -759,8 +759,8 @@ export const DEFAULT_TERMS_OF_SERVICE =
   '2. Neutral Price & Availability Platform Disclaimer (No Transaction Custody)\n' +
   '- Maze® does not buy, sell, store, ship, or hold escrow funds between consumers and vendors for listed shop goods, transport fares, rentals, or event tickets. Purchases occur directly at the vendor premises or via the vendor/organizer.\n' +
   '- Canonical catalog suggestions, Kenyan route fare estimates, stock badges, and community prices are informational planning tools; always confirm final availability and fare directly with the merchant or SACCO operator.\n\n' +
-  '3. Vendor, SACCO Transport, Real Estate, ISP, Energy & Event Listings Conduct\n' +
-  '- Merchants publishing across any of the 18 business categories must list genuine goods, connectivity plans, petroleum/LPG/solar energy products, services, properties, or events with truthful KES prices, specifications, and accurate Kenyan County/Town locations.\n' +
+  '3. Vendor, Wholesale, Transport, Real Estate, ISP, Energy & Event Listings Conduct\n' +
+  '- Merchants publishing across any of the 19 business categories must list genuine goods, wholesale bulk stock, connectivity plans, petroleum/LPG/solar energy products, services, properties, or events with truthful KES prices, specifications, and accurate Kenyan County/Town locations.\n' +
   '- You warrant that product photos and descriptions uploaded for public listings are owned or licensed by you and do not infringe intellectual property, depict private individuals without consent, or contain illegal, counterfeit, or misleading items.\n' +
   '- Administrators may remove violating listings/events/market entries or suspend accounts without prior notice to protect marketplace integrity.\n\n' +
   '4. Paid Promotions via M-Pesa Express, E2EE Recovery & Account Security\n' +

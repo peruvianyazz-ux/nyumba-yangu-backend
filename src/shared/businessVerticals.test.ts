@@ -14,12 +14,12 @@ import {
   FIFTEEN_DEPARTMENTS,
 } from './kenyaCatalog500k.ts';
 
-test('BUSINESS_VERTICALS covers all 17 retail/service departments plus Real Estate (18 total) with Shopping as default', () => {
+test('BUSINESS_VERTICALS covers all 18 retail/service departments plus Real Estate (19 total) with Shopping as default', () => {
   assert.equal(DEFAULT_BUSINESS_VERTICAL, 'Shopping');
-  assert.equal(CATALOG_DEPARTMENTS.length, 17);
+  assert.equal(CATALOG_DEPARTMENTS.length, 18);
   assert.equal(FIFTEEN_DEPARTMENTS, CATALOG_DEPARTMENTS);
   assert.equal(BUSINESS_VERTICALS.length, CATALOG_DEPARTMENTS.length + 1);
-  assert.equal(BUSINESS_VERTICALS.length, 18);
+  assert.equal(BUSINESS_VERTICALS.length, 19);
   const ids = new Set<string>(BUSINESS_VERTICALS.map((v) => v.id));
   for (const dept of CATALOG_DEPARTMENTS) {
     assert.equal(ids.has(dept), true, `Missing vertical config for ${dept}`);
@@ -27,6 +27,11 @@ test('BUSINESS_VERTICALS covers all 17 retail/service departments plus Real Esta
   assert.equal(ids.has('Real Estate'), true, 'Missing vertical config for Real Estate');
   assert.equal(ids.has('ISPs'), true, 'Missing vertical config for ISPs');
   assert.equal(ids.has('Energy'), true, 'Missing vertical config for Energy');
+  assert.equal(
+    ids.has('Wholesalers & Distributors'),
+    true,
+    'Missing vertical config for Wholesalers & Distributors'
+  );
 });
 
 test('Shopping preserves the exact default green theme while Services, Food, Real Estate, ISPs, and Energy adapt appropriately', () => {
@@ -89,6 +94,21 @@ test('Shopping preserves the exact default green theme while Services, Food, Rea
   assert.ok(energyKeys.includes('energy_sub_category'));
   assert.ok(energyKeys.includes('capacity_rating'));
   assert.ok(energyKeys.includes('certification_std'));
+
+  const wholesale = getBusinessVertical('Wholesalers & Distributors');
+  assert.equal(wholesale.id, 'Wholesalers & Distributors');
+  assert.equal(wholesale.theme.primaryHex, '#334155');
+  assert.equal(wholesale.fields.showBarcode, true);
+  assert.equal(wholesale.fields.defaultUnit, 'carton');
+  assert.equal(wholesale.purchaseMode, 'resale');
+  assert.ok(wholesale.itemModes?.includes('Master Carton / Case'));
+  assert.ok(wholesale.itemModes?.includes('Van / Route Distribution'));
+  const whKeys = wholesale.customFields.map((f) => f.key);
+  assert.ok(whKeys.includes('units_per_case'));
+  assert.ok(whKeys.includes('min_order_qty'));
+  assert.ok(whKeys.includes('bulk_tier_discount'));
+  assert.ok(whKeys.includes('dispatch_mode'));
+  assert.ok(whKeys.includes('b2b_credit_terms'));
 });
 
 test('every vertical photo references an existing file in public/assets/aistudio', () => {
@@ -104,11 +124,12 @@ test('every vertical photo references an existing file in public/assets/aistudio
   }
 });
 
-test('normalizeBusinessVerticalId handles case variations, real estate, ISPs, Energy, and unknown fallback safely', () => {
+test('normalizeBusinessVerticalId handles case variations, real estate, ISPs, Energy, Wholesale, and unknown fallback safely', () => {
   assert.equal(normalizeBusinessVerticalId('services'), 'Services');
   assert.equal(normalizeBusinessVerticalId('real estate'), 'Real Estate');
   assert.equal(normalizeBusinessVerticalId('fiber internet'), 'ISPs');
   assert.equal(normalizeBusinessVerticalId('solar installation'), 'Energy');
+  assert.equal(normalizeBusinessVerticalId('wholesale distributor depot'), 'Wholesalers & Distributors');
   assert.equal(normalizeBusinessVerticalId('unknown-type'), 'Shopping');
   const units = buildVerticalUnitOptions(getBusinessVertical('Services'), 'box');
   assert.ok(units.includes('session'));

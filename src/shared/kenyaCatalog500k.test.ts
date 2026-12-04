@@ -8,10 +8,10 @@ import {
   searchKenyaCatalog500k,
 } from './kenyaCatalog500k.ts';
 
-test('catalog universe exceeds 500,000 authentic Kenyan items across all 17 departments', () => {
+test('catalog universe exceeds 500,000 authentic Kenyan items across all 18 departments', () => {
   const stats = getCatalogUniverseStats();
   assert.ok(stats.total >= 500_000, `Expected >= 500,000 items, got ${stats.total}`);
-  assert.equal(CATALOG_DEPARTMENTS.length, 17);
+  assert.equal(CATALOG_DEPARTMENTS.length, 18);
   assert.equal(FIFTEEN_DEPARTMENTS, CATALOG_DEPARTMENTS);
   for (const dept of CATALOG_DEPARTMENTS) {
     assert.ok((stats.departmentCounts[dept] || 0) > 0, `Department ${dept} should be populated`);
@@ -49,6 +49,9 @@ test('searchKenyaCatalog500k returns authentic items with specs across Transport
   assert.ok(engPetrol.items.length > 0, 'Expected Petrol matches in Energy department');
   const engSolar = searchKenyaCatalog500k({ q: 'Solar', department: 'Energy', limit: 5 });
   assert.ok(engSolar.items.length > 0, 'Expected Solar matches in Energy department');
+
+  const whsBale = searchKenyaCatalog500k({ q: 'Maize Meal', department: 'Wholesalers & Distributors', limit: 5 });
+  assert.ok(whsBale.items.length > 0, 'Expected Maize Meal wholesale matches');
 
   const hydrated = getKenyaCatalogItemById(trv.items[0].id);
   assert.ok(hydrated);

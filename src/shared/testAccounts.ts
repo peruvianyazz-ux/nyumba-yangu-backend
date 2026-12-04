@@ -200,12 +200,12 @@ const TEST_ACCOUNT_BLUEPRINTS: ReadonlyArray<{
     icon: 'icon:real-estate',
   },
   {
-    business_type: 'Shopping',
-    shop_name: 'Dev 18 Nanyuki Central Provision',
-    county: 'Laikipia',
-    town: 'Nanyuki',
-    exact_location: 'Kenyatta Hwy, Plot 11',
-    icon: 'icon:general-store',
+    business_type: 'Wholesalers & Distributors',
+    shop_name: 'Dev 18 Industrial Area Wholesale Depot',
+    county: 'Nairobi',
+    town: 'Industrial Area',
+    exact_location: 'Enterprise Rd, Godown 4',
+    icon: 'icon:wholesale-box',
   },
   {
     business_type: 'ISPs',

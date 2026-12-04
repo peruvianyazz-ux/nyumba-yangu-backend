@@ -204,6 +204,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
 }) => {
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
   const [inboxMode, setInboxMode] = useState<'threads' | 'search'>('threads');
   const [mobilePane, setMobilePane] = useState<'list' | 'chat'>('list');
   const [listFilter, setListFilter] = useState('');
@@ -211,11 +212,17 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
   const [foundUsers, setFoundUsers] = useState<SearchableUser[]>([]);
   const [searchingUsers, setSearchingUsers] = useState(false);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const composerInputRef = useRef<HTMLInputElement | null>(null);
   const wasOpenRef = useRef(false);
   const lastDmKeyRef = useRef('');
 
   const theme = CHAT_THEMES[appMode];
-  const combined = [...messages, ...queuedMessages];
+  const combined = useMemo(() => {
+    const seen = new Set(messages.map((m) => m.id));
+    return [...messages, ...queuedMessages.filter((q) => !seen.has(q.id))].sort((a, b) =>
+      String(a.received || a.created || '').localeCompare(String(b.received || b.created || '')),
+    );
+  }, [messages, queuedMessages]);
 
   // On modal open or direct DM target change: if triggered with a specific topic/peer DM,
   // jump straight to chat pane on mobile and prefill the product inquiry draft;
@@ -224,6 +231,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
     if (!open) {
       wasOpenRef.current = false;
       lastDmKeyRef.current = '';
+      setSendError(null);
       return;
     }
     const dmKey = `${activeThreadId}::${initialTopic || ''}`;
@@ -237,16 +245,29 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
         setMobilePane(threads.length > 1 ? 'list' : 'chat');
       }
       setInboxMode('threads');
+      setSendError(null);
       lastDmKeyRef.current = dmKey;
     }
     wasOpenRef.current = true;
   }, [open, initialTopic, activeThreadId, threads.length]);
 
   useEffect(() => {
-    if (open && mobilePane === 'chat') {
-      bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    setSendError(null);
+  }, [activeThreadId]);
+
+  useEffect(() => {
+    if (!open) return;
+    const isDesktopViewport =
+      typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        ? window.matchMedia('(min-width: 768px)').matches
+        : false;
+    if (mobilePane === 'chat' || isDesktopViewport) {
+      bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+      if (isDesktopViewport && inboxMode === 'threads') {
+        composerInputRef.current?.focus();
+      }
     }
-  }, [open, mobilePane, combined.length, activeThreadId]);
+  }, [open, mobilePane, inboxMode, combined.length, activeThreadId]);
 
   useEffect(() => {
     if (!open || inboxMode !== 'search' || !token) return;
@@ -286,12 +307,20 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
 
   const isAnnouncements = activeThreadId === ANNOUNCEMENTS_THREAD_ID;
   const isPeerThread = activeThreadId.startsWith('peer:');
+  const activePeerUid = isPeerThread
+    ? activeThreadId
+        .slice(5)
+        .split(':')
+        .find((id) => id && id !== myUid) || ''
+    : '';
+  const activeSearchPeer = activePeerUid ? foundUsers.find((u) => u.uid === activePeerUid) : undefined;
   const activeThreadSummary = threads.find(
     (t) => t.thread_id === activeThreadId || t.uid === activeThreadId
   );
   const isReadOnlyChannel = Boolean(isAnnouncements && !isAdmin);
 
   const handleOpenThread = (tid: string) => {
+    setSendError(null);
     onSelectThread(tid);
     setInboxMode('threads');
     setMobilePane('chat');
@@ -299,13 +328,17 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isReadOnlyChannel) return;
+    if (isReadOnlyChannel || sending) return;
     const text = draft.trim();
     if (!text) return;
+    setSendError(null);
     setSending(true);
     setDraft('');
     try {
       await onSendMessage(text);
+    } catch (err) {
+      setDraft(text);
+      setSendError(err instanceof Error ? err.message : 'Message could not be sent.');
     } finally {
       setSending(false);
     }
@@ -314,7 +347,11 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
   const headerTitle = isAnnouncements
     ? 'Maze Announcements'
     : isPeerThread
-      ? activeThreadSummary?.shop_name || activeThreadSummary?.username || 'Direct Message'
+      ? activeThreadSummary?.shop_name ||
+        activeThreadSummary?.username ||
+        activeSearchPeer?.shop_name ||
+        activeSearchPeer?.username ||
+        'Direct Message'
       : isAdmin
         ? activeThreadSummary?.username || 'Support & Messages Inbox'
         : 'Maze Support';
@@ -323,8 +360,8 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
     ? isAdmin
       ? 'Broadcast important updates to everyone on Maze'
       : 'Official platform notices · Admin posts only'
-    : isPeerThread && activeThreadSummary?.shop_name
-      ? `@${activeThreadSummary.username} · Verified Business Chat`
+    : isPeerThread && (activeThreadSummary?.shop_name || activeSearchPeer?.shop_name)
+      ? `@${activeThreadSummary?.username || activeSearchPeer?.username} · Verified Business Chat`
       : theme.badgeLabel;
 
   const totalUnread = threads.reduce((acc, t) => acc + (t.unread || 0), 0);
@@ -332,7 +369,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/72 backdrop-blur-md p-2 sm:p-4">
       <div
-        className={`relative w-full max-w-4xl rounded-[26px] border border-white/15 shadow-2xl ${theme.shadow} flex flex-col md:grid md:grid-cols-[330px_1fr] h-[90vh] max-h-[760px] overflow-hidden text-white`}
+        className={`relative w-full max-w-4xl rounded-[26px] border border-white/15 shadow-2xl ${theme.shadow} flex flex-col md:grid md:grid-cols-[330px_1fr] md:grid-rows-[minmax(0,1fr)] h-[90vh] max-h-[760px] overflow-hidden text-white`}
         style={{ background: theme.shellBg }}
         role="dialog"
         aria-modal="true"
@@ -347,7 +384,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
 
         {/* LEFT PANE: WhatsApp-style Chats List View */}
         <aside
-          className={`relative z-10 flex flex-col min-h-0 border-b md:border-b-0 md:border-r border-white/12 ${
+          className={`relative z-10 flex flex-col min-h-0 md:h-full md:min-h-0 overflow-hidden border-b md:border-b-0 md:border-r border-white/12 ${
             mobilePane === 'list' ? 'flex-1 md:flex-initial' : 'hidden md:flex'
           }`}
           style={{ background: theme.sidebarBg }}
@@ -558,7 +595,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
 
         {/* RIGHT PANE: Active Conversation + Directory Search */}
         <section
-          className={`relative z-10 flex flex-col min-h-0 flex-1 ${
+          className={`relative z-10 flex flex-col min-h-0 md:h-full md:min-h-0 overflow-hidden flex-1 ${
             mobilePane === 'chat' ? 'flex' : 'hidden md:flex'
           }`}
         >
@@ -717,7 +754,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
           )}
 
           {/* Messages Feed */}
-          <div className="relative z-10 flex-1 overflow-y-auto p-4 sm:p-5 space-y-3.5">
+          <div className="relative z-10 flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 space-y-3.5">
             {combined.length === 0 ? (
               <div className="h-full flex flex-col items-center justify-center text-center px-4 py-8">
                 {/* Live 3D Dotted Particle Wave Energy Sphere */}
@@ -861,7 +898,15 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
               </div>
             </div>
           ) : (
-            <form onSubmit={handleSubmit} className="relative z-10 p-3 sm:p-4 shrink-0">
+            <form onSubmit={handleSubmit} className="relative z-10 p-3 sm:p-4 shrink-0 space-y-2">
+              {sendError && (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-red-400/40 bg-red-500/20 px-3 py-1.5 text-xs text-red-100"
+                >
+                  {sendError}
+                </div>
+              )}
               <div
                 className="flex items-center gap-2 rounded-full px-3 py-1.5 shadow-lg shadow-slate-950/50"
                 style={{
@@ -874,9 +919,13 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                 }}
               >
                 <input
+                  ref={composerInputRef}
                   type="text"
                   value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
+                  onChange={(e) => {
+                    setDraft(e.target.value);
+                    if (sendError) setSendError(null);
+                  }}
                   maxLength={1000}
                   disabled={isAdmin && !activeThreadId}
                   placeholder={
@@ -893,7 +942,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                   style={{ background: theme.sendBtnBg }}
                 >
                   <Send className="w-3.5 h-3.5" />
-                  {isAnnouncements ? 'Broadcast' : 'Send'}
+                  {sending ? 'Sending...' : isAnnouncements ? 'Broadcast' : 'Send'}
                 </button>
               </div>
             </form>

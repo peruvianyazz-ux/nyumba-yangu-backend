@@ -2362,12 +2362,20 @@ async function resolveTargetThread(
     if (user.uid !== u1 && user.uid !== u2) throw new EdgeApiError(403, 'Not allowed');
     const otherUid = user.uid === u1 ? u2 : u1;
     const other = await db
-      .prepare('SELECT uid, username, msg_visible, pending FROM users WHERE uid = ? AND pending = 0')
+      .prepare('SELECT uid, username, role, vendor_profile, msg_visible, pending FROM users WHERE uid = ? AND pending = 0')
       .bind(otherUid)
-      .first<{ uid: string; username: string; msg_visible: number }>();
+      .first<{
+        uid: string;
+        username: string;
+        role: string;
+        vendor_profile: string | null;
+        msg_visible: number;
+      }>();
     if (!other) throw new EdgeApiError(404, 'User not found');
     const canonicalId = makePeerThreadId(u1, u2);
-    if (!other.msg_visible) {
+    const otherProf = parseVendorProfile(other.vendor_profile);
+    const isVendorRecipient = other.role === 'vendor' || Boolean(otherProf?.shop_name);
+    if (!other.msg_visible && !isVendorRecipient) {
       const existing = await db
         .prepare('SELECT thread_id FROM chat_threads WHERE thread_id = ?')
         .bind(canonicalId)

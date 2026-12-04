@@ -199,6 +199,15 @@ export const ETIMS_VERTICAL_DEFAULTS: Record<BusinessVerticalId, EtimsVerticalDe
     defaultTaxTyCd: 'E',
     label: 'Petroleum Fuels, LPG Gas & Solar Systems',
   },
+  'Wholesalers & Distributors': {
+    verticalId: 'Wholesalers & Distributors',
+    itemClsCd: '50192100',
+    pkgUnitCd: 'CT',
+    qtyUnitCd: 'CT',
+    itemTyCd: '2',
+    defaultTaxTyCd: 'B',
+    label: 'Wholesale Cartons, Bales, Sacks & Pallets',
+  },
 };
 
 export function defaultEtimsConfig(overrides?: Partial<EtimsVendorConfig>): EtimsVendorConfig {

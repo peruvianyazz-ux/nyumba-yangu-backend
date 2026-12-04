@@ -40,6 +40,7 @@ import {
   ScanBarcode,
   Search,
   Settings,
+  ShieldAlert,
   ShieldCheck,
   ShoppingBag,
   Smartphone,
@@ -243,6 +244,8 @@ import { ProductThumbnail } from './ProductThumbnail.tsx';
 import { LocationSearchSelect } from './LocationSearchSelect.tsx';
 import { SponsoredAdBanner } from './SponsoredAdBanner.tsx';
 import { SummaryView } from './SummaryView.tsx';
+import { WholesaleDeskPanel, type WholesaleDeskTab } from './WholesaleDeskPanel.tsx';
+import { summarizeWholesaleExposure } from '../shared/wholesaleDesk.ts';
 import { VISUAL_BANNERS } from '../lib/visualAssets.ts';
 
 type BizTab = 'purchases' | 'inventory' | 'sales' | 'market' | 'summary' | 'more';
@@ -568,6 +571,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const [repayNote, setRepayNote] = useState('');
   const [editingSale, setEditingSale] = useState<VendorSale | null>(null);
   const [receiptData, setReceiptData] = useState<PosReceiptData | null>(null);
+  const [wholesaleDeskState, setWholesaleDeskState] = useState<{
+    open: boolean;
+    tab: WholesaleDeskTab;
+  }>({ open: false, tab: 'quote' });
 
   // KRA eTIMS, Multi-Tenant Shop Daraja STK & Offline POS Batches
   const [etimsConfig, setEtimsConfig] = useState<EtimsVendorConfig>(() => defaultEtimsConfig());
@@ -1779,6 +1786,14 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     }
     if (action.kind === 'transport_dispatch') {
       setTab('purchases');
+      return;
+    }
+    if (action.kind === 'wholesale_bulk_quote') {
+      setWholesaleDeskState({ open: true, tab: 'quote' });
+      return;
+    }
+    if (action.kind === 'wholesale_van_load') {
+      setWholesaleDeskState({ open: true, tab: 'van' });
       return;
     }
     if (action.kind === 'quick_sku') {
@@ -4543,6 +4558,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     [filteredSales]
   );
 
+  const wholesaleExposure = useMemo(() => summarizeWholesaleExposure(sales), [sales]);
+
   const selectedReportShift = useMemo(() => {
     if (selectedReportShiftId === 'live') return activeShift;
     return shifts.find((s) => s.id === selectedReportShiftId) || activeShift || null;
@@ -4768,6 +4785,13 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           inventory: 'Produce Stock',
           sales: 'Stall POS',
           market: 'Fresh Market',
+        };
+      case 'Wholesalers & Distributors':
+        return {
+          purchases: 'Factory & Depot',
+          inventory: 'Cartons & Tiers',
+          sales: 'B2B / Van POS',
+          market: 'B2B Market',
         };
       default:
         return {
@@ -5632,8 +5656,12 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                               <CalendarDays className="w-3.5 h-3.5" />
                             ) : qa.kind === 'event_log_tickets' ? (
                               <Ticket className="w-3.5 h-3.5" />
-                            ) : qa.kind === 'transport_dispatch' || qa.kind === 'transport_add_route' ? (
+                            ) : qa.kind === 'transport_dispatch' ||
+                              qa.kind === 'transport_add_route' ||
+                              qa.kind === 'wholesale_van_load' ? (
                               <Truck className="w-3.5 h-3.5" />
+                            ) : qa.kind === 'wholesale_bulk_quote' ? (
+                              <BarChart3 className="w-3.5 h-3.5" />
                             ) : (
                               <Plus className="w-3.5 h-3.5" />
                             )}
@@ -6610,6 +6638,56 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     </p>
                   </div>
                 </div>
+
+                {vertical.id === 'Wholesalers & Distributors' && (
+                  <section
+                    aria-label="Wholesale depot operations"
+                    className="bento-glass p-4 flex flex-wrap items-center justify-between gap-3 border-slate-300/80"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <p className="text-xs font-extrabold uppercase tracking-wide text-slate-800">
+                        Wholesale Depot &amp; Dispatch Workbench
+                      </p>
+                      <p className="text-xs text-slate-600 tabular-nums">
+                        {wholesaleExposure.pendingBankClearanceCount > 0
+                          ? `${wholesaleExposure.pendingBankClearanceCount} pending bank clearance hold(s) (${formatMoney(wholesaleExposure.pendingBankClearanceTotal)}) · `
+                          : 'All bank transfers cleared · '}
+                        Open B2B Credit: <strong>{formatMoney(wholesaleExposure.creditOutstandingTotal)}</strong>
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {wholesaleExposure.pendingBankClearanceCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setLedgerFilter('pending_bank');
+                            setTab('sales');
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-amber-300 bg-amber-50 text-amber-900 text-xs font-bold hover:bg-amber-100"
+                        >
+                          <ShieldAlert className="w-3.5 h-3.5 text-amber-700" />
+                          Verify EFT Holds
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setWholesaleDeskState({ open: true, tab: 'quote' })}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800"
+                      >
+                        <BarChart3 className="w-3.5 h-3.5" />
+                        Bulk Tier Quote
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setWholesaleDeskState({ open: true, tab: 'van' })}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-slate-800 text-xs font-bold hover:bg-slate-50"
+                      >
+                        <Truck className="w-3.5 h-3.5" />
+                        Van Route Loadouts
+                      </button>
+                    </div>
+                  </section>
+                )}
 
                 <section className="bento-glass p-5 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
@@ -8005,6 +8083,45 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           Sync eTIMS Queue
                         </button>
                       )}
+                    </div>
+                  </div>
+                )}
+
+                {vertical.id === 'Wholesalers & Distributors' && !isCashierLocked && (
+                  <div className="rounded-2xl border border-slate-300/80 bg-slate-50/90 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-800">
+                    <div className="flex flex-wrap items-center gap-2 tabular-nums">
+                      <Package className="w-4 h-4 text-slate-700 shrink-0" />
+                      <span>
+                        <strong>B2B &amp; Van POS:</strong>{' '}
+                        {wholesaleExposure.pendingBankClearanceCount > 0
+                          ? `${wholesaleExposure.pendingBankClearanceCount} EFT hold(s) (${formatMoney(wholesaleExposure.pendingBankClearanceTotal)}) awaiting clearance before dispatch`
+                          : 'Quote carton/pallet tiers or bill reconciled van routes directly into POS.'}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {wholesaleExposure.pendingBankClearanceCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setLedgerFilter('pending_bank')}
+                          className="px-2.5 py-1 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 font-bold hover:bg-amber-100"
+                        >
+                          Show EFT Holds ({wholesaleExposure.pendingBankClearanceCount})
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setWholesaleDeskState({ open: true, tab: 'quote' })}
+                        className="px-2.5 py-1 rounded-lg bg-slate-900 text-white font-bold hover:bg-slate-800"
+                      >
+                        Tier Quote
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setWholesaleDeskState({ open: true, tab: 'van' })}
+                        className="px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-slate-800 font-bold hover:bg-slate-100"
+                      >
+                        Van Loadouts
+                      </button>
                     </div>
                   </div>
                 )}
@@ -13599,6 +13716,47 @@ Body:
         profile={profile}
         onClose={() => setBriefModalOpen(false)}
         onNotify={(msg) => onNotify(msg)}
+      />
+
+      <WholesaleDeskPanel
+        open={wholesaleDeskState.open}
+        initialTab={wholesaleDeskState.tab}
+        uid={session.uid}
+        skus={skus}
+        sales={sales}
+        onClose={() => setWholesaleDeskState((prev) => ({ ...prev, open: false }))}
+        onLoadQuoteToPos={(payload) => {
+          setSaleRows([
+            {
+              localId: makeLocalId(),
+              sku_id: payload.sku.id,
+              qty: String(payload.qtyCases),
+              unit_price: String(payload.discountedCasePrice),
+              note: payload.note,
+            },
+          ]);
+          if (payload.paymentMethod) {
+            setSalePaymentMethod(payload.paymentMethod);
+          }
+          if (payload.buyerName !== undefined) {
+            setCreditCustomer(payload.buyerName);
+          }
+          if (payload.buyerPhone !== undefined) {
+            setCreditCustomerPhone(payload.buyerPhone);
+          }
+          if (payload.buyerKraPin !== undefined) {
+            setSaleCustomerKraPin(payload.buyerKraPin);
+          }
+          setTab('sales');
+          onNotify(
+            `Loaded ${payload.qtyCases} ${payload.sku.unit || 'carton'}(s) of ${payload.sku.name} into B2B POS.`
+          );
+        }}
+        onOpenLedgerFilter={(filter) => {
+          setLedgerFilter(filter);
+          setTab('sales');
+        }}
+        onNotify={onNotify}
       />
 
       <ShiftControlModal
