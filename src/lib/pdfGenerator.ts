@@ -107,6 +107,21 @@ export function printZReportThermal(
     )
     .join('');
 
+  const cashierRows = (summary.cashierBreakdown || [])
+    .map(
+      (c) => `
+      <tr>
+        <td style="padding:3px 0;border-bottom:1px dotted #cbd5e1">
+          <div style="font-weight:700">${escapeHtml(c.cashier_name)} (${c.tx_count})</div>
+          <div style="font-size:9px;color:#475569">Cash ${escapeHtml(formatMoney(c.cash_amount))} · M-Pesa ${escapeHtml(formatMoney(c.mpesa_amount + c.wallet_amount))} · Bank ${escapeHtml(formatMoney(c.bank_amount))}</div>
+        </td>
+        <td style="padding:3px 0;border-bottom:1px dotted #cbd5e1;text-align:right;font-weight:700;vertical-align:top">
+          ${escapeHtml(formatMoney(c.total_amount))}
+        </td>
+      </tr>`
+    )
+    .join('');
+
   printThermalReceiptDocument(
     `Z-Report - ${shopName}`,
     `<div style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#0f172a;font-size:${fontSize};line-height:1.35">
@@ -133,6 +148,19 @@ export function printZReportThermal(
         <div style="display:flex;justify-content:space-between"><span>06 Bank / Split</span><span>${escapeHtml(formatMoney(summary.kraMixed06))}</span></div>
         <div style="display:flex;justify-content:space-between"><span>02 Credit</span><span>${escapeHtml(formatMoney(summary.creditTotal))}</span></div>
       </div>
+      ${
+        cashierRows
+          ? `<table style="width:100%;border-collapse:collapse;font-size:${fontSize};margin-bottom:6px">
+              <thead>
+                <tr>
+                  <th style="text-align:left;padding-bottom:3px;border-bottom:1px solid #334155">Cashier / Staff Totals</th>
+                  <th style="text-align:right;padding-bottom:3px;border-bottom:1px solid #334155">Total</th>
+                </tr>
+              </thead>
+              <tbody>${cashierRows}</tbody>
+            </table>`
+          : ''
+      }
       <table style="width:100%;border-collapse:collapse;font-size:${fontSize}">
         <thead>
           <tr>
@@ -573,6 +601,7 @@ export function printBusinessSheet(
       <div style="border:1px solid #e2e8f0;background:#f8fafc;padding:8px 10px;margin-bottom:14px;font-size:11px;color:#334155">
         <div><strong>Payment Channels:</strong> Cash (01) ${escapeHtml(formatMoney(shift.cashTotal))} · M-Pesa (05) ${escapeHtml(formatMoney(shift.mpesaTotal))} · Wallet/QR (05) ${escapeHtml(formatMoney(shift.walletQrTotal))} · Bank Card (04) ${escapeHtml(formatMoney(shift.cardTotal))} · Bank Transfer (06) ${escapeHtml(formatMoney(shift.bankTransferTotal))} · Credit (02) ${escapeHtml(formatMoney(shift.creditTotal))}</div>
         <div style="margin-top:4px"><strong>Z-Report Audit:</strong> Auto-Verified Digital ${escapeHtml(formatMoney(shift.autoVerifiedTotal ?? 0))} · Manual Cashier Entry ${escapeHtml(formatMoney(shift.manualAuditTotal ?? 0))} · Offline Fallback ${escapeHtml(formatMoney(shift.offlineManualTotal ?? 0))}${(shift.pendingBankClearanceCount ?? 0) > 0 ? ` · Pending Bank Clearance ${escapeHtml(formatMoney(shift.pendingBankClearanceTotal ?? 0))}` : ''}</div>
+        ${(shift.cashierBreakdown || []).length > 0 ? `<div style="margin-top:4px"><strong>By Staff / Till:</strong> ${(shift.cashierBreakdown || []).map((c) => `${escapeHtml(c.cashier_name)} (${c.tx_count}): ${escapeHtml(formatMoney(c.total_amount))}`).join(' · ')}</div>` : ''}
       </div>
       <table style="width:100%;border-collapse:collapse;font-size:12px">
         <thead>

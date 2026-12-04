@@ -22,6 +22,7 @@ import type {
   Purchase,
   SaleCaptureMode,
   ShiftPaymentSummary,
+  ShiftZReportCashierRow,
   ShiftZReportChannelRow,
   SkuIntelligence,
   SponsoredAd,
@@ -913,6 +914,24 @@ export function summarizeShiftPayments(sales: VendorSale[]): ShiftPaymentSummary
     }
   >();
 
+  const cashierMap = new Map<
+    string,
+    {
+      cashier_id?: string;
+      cashier_name: string;
+      receiptKeys: Set<string>;
+      line_count: number;
+      total_amount: number;
+      cash_amount: number;
+      mpesa_amount: number;
+      card_amount: number;
+      wallet_amount: number;
+      bank_amount: number;
+      credit_amount: number;
+      credit_notes_total: number;
+    }
+  >();
+
   for (const s of sales) {
     const isCreditNote = s.rcpt_ty_cd === 'R';
     const sign = isCreditNote ? -1 : 1;
@@ -967,6 +986,30 @@ export function summarizeShiftPayments(sales: VendorSale[]): ShiftPaymentSummary
     existingRow.total_amount += rev;
     breakdownMap.set(bKey, existingRow);
 
+    const rawCashierId = (s.cashier_id || '').trim() || undefined;
+    const rawCashierName = (s.cashier_name || '').trim() || 'Owner / Manager';
+    const cashierKey = rawCashierId ? `id:${rawCashierId}` : `name:${rawCashierName.toLowerCase()}`;
+    const cRow = cashierMap.get(cashierKey) || {
+      cashier_id: rawCashierId,
+      cashier_name: rawCashierName,
+      receiptKeys: new Set<string>(),
+      line_count: 0,
+      total_amount: 0,
+      cash_amount: 0,
+      mpesa_amount: 0,
+      card_amount: 0,
+      wallet_amount: 0,
+      bank_amount: 0,
+      credit_amount: 0,
+      credit_notes_total: 0,
+    };
+    cRow.receiptKeys.add(rcptKey);
+    cRow.line_count += 1;
+    cRow.total_amount += rev;
+    if (isCreditNote) {
+      cRow.credit_notes_total += absRev;
+    }
+
     if (!isCreditNote && s.settlement_status === 'pending_clearance') {
       const pendingAmt =
         method === 'split' ? Math.abs(Number(s.bank_amount || 0)) : absRev;
@@ -979,18 +1022,23 @@ export function summarizeShiftPayments(sales: VendorSale[]): ShiftPaymentSummary
     if (method === 'mpesa') {
       mpesaTotal += rev;
       kraMobileMoney05 += rev;
+      cRow.mpesa_amount += rev;
     } else if (method === 'card') {
       cardTotal += rev;
       kraBankCard04 += rev;
+      cRow.card_amount += rev;
     } else if (method === 'wallet_qr') {
       walletQrTotal += rev;
       kraMobileMoney05 += rev;
+      cRow.wallet_amount += rev;
     } else if (method === 'bank_transfer') {
       bankTransferTotal += rev;
       kraMixed06 += rev;
+      cRow.bank_amount += rev;
     } else if (method === 'credit') {
       creditTotal += rev;
       kraCredit02 += rev;
+      cRow.credit_amount += rev;
       if (!isCreditNote && s.paid === false) {
         unpaidCreditCount += 1;
         const paidSoFar = Math.max(0, Number(s.credit_paid_amount || 0));
@@ -1013,14 +1061,23 @@ export function summarizeShiftPayments(sales: VendorSale[]): ShiftPaymentSummary
         cardTotal += sign * cd;
         walletQrTotal += sign * w;
         bankTransferTotal += sign * bk;
+        cRow.cash_amount += sign * c;
+        cRow.mpesa_amount += sign * m;
+        cRow.card_amount += sign * cd;
+        cRow.wallet_amount += sign * w;
+        cRow.bank_amount += sign * bk;
       } else {
         cashTotal += rev / 2;
         mpesaTotal += rev / 2;
+        cRow.cash_amount += rev / 2;
+        cRow.mpesa_amount += rev / 2;
       }
     } else {
       cashTotal += rev;
       kraCash01 += rev;
+      cRow.cash_amount += rev;
     }
+    cashierMap.set(cashierKey, cRow);
   }
 
   const breakdown: ShiftZReportChannelRow[] = Array.from(breakdownMap.entries())
@@ -1034,6 +1091,24 @@ export function summarizeShiftPayments(sales: VendorSale[]): ShiftPaymentSummary
       total_amount: roundHalfUp2(row.total_amount),
     }))
     .sort((a, b) => Math.abs(b.total_amount) - Math.abs(a.total_amount));
+
+  const cashierBreakdown: ShiftZReportCashierRow[] = Array.from(cashierMap.entries())
+    .map(([key, row]) => ({
+      key,
+      ...(row.cashier_id ? { cashier_id: row.cashier_id } : {}),
+      cashier_name: row.cashier_name,
+      tx_count: row.receiptKeys.size,
+      line_count: row.line_count,
+      total_amount: roundHalfUp2(row.total_amount),
+      cash_amount: roundHalfUp2(row.cash_amount),
+      mpesa_amount: roundHalfUp2(row.mpesa_amount),
+      card_amount: roundHalfUp2(row.card_amount),
+      wallet_amount: roundHalfUp2(row.wallet_amount),
+      bank_amount: roundHalfUp2(row.bank_amount),
+      credit_amount: roundHalfUp2(row.credit_amount),
+      credit_notes_total: roundHalfUp2(row.credit_notes_total),
+    }))
+    .sort((a, b) => b.total_amount - a.total_amount || a.cashier_name.localeCompare(b.cashier_name));
 
   return {
     cashTotal: roundHalfUp2(cashTotal),
@@ -1060,6 +1135,7 @@ export function summarizeShiftPayments(sales: VendorSale[]): ShiftPaymentSummary
     creditReceivableBalance: roundHalfUp2(creditReceivableBalance),
     overdueCreditCount: overdueCreditReceipts.size,
     breakdown,
+    cashierBreakdown,
   };
 }
 

@@ -769,6 +769,22 @@ export interface ShiftZReportChannelRow {
   total_amount: number;
 }
 
+export interface ShiftZReportCashierRow {
+  key: string;
+  cashier_id?: string;
+  cashier_name: string;
+  tx_count: number;
+  line_count: number;
+  total_amount: number;
+  cash_amount: number;
+  mpesa_amount: number;
+  card_amount: number;
+  wallet_amount: number;
+  bank_amount: number;
+  credit_amount: number;
+  credit_notes_total: number;
+}
+
 export interface ShiftPaymentSummary {
   cashTotal: number;
   mpesaTotal: number;
@@ -794,6 +810,7 @@ export interface ShiftPaymentSummary {
   creditReceivableBalance?: number;
   overdueCreditCount?: number;
   breakdown?: ShiftZReportChannelRow[];
+  cashierBreakdown?: ShiftZReportCashierRow[];
 }
 
 export interface BusinessTaxBreakdownSummary {

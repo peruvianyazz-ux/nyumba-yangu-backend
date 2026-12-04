@@ -1122,7 +1122,8 @@ app.get(
   '/api/business/state',
   wrap(async (req, res) => {
     const { store, user } = await requireSession(req);
-    res.json(await store.getBusinessState(user));
+    const since = typeof req.query.since === 'string' ? req.query.since : undefined;
+    res.json(await store.getBusinessStateIfChanged(user, since));
   })
 );
 

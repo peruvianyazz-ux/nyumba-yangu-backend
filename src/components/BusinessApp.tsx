@@ -678,6 +678,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     text: string;
   } | null>(null);
   const pollTimerRef = useRef<number | null>(null);
+  const stateVersionRef = useRef<string | null>(null);
+  const lastSyncAttemptRef = useRef<number>(0);
+  const [liveSyncEnabled, setLiveSyncEnabled] = useState(true);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string>('');
+  const [syncingNow, setSyncingNow] = useState(false);
 
   // Summary state
   const [summaryMode, setSummaryMode] = useState<'business' | 'household'>('business');
@@ -739,27 +744,42 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     profile.county.trim() && profile.town.trim() && profile.exact_location.trim()
   );
 
-  const loadState = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [bizRes, evtRes] = await Promise.all([
-        api.getBusinessState(session.token),
-        api.fetchEvents().catch(() => ({ events: [] as LocalEvent[] })),
-      ]);
+  const applyBusinessStateSnapshot = useCallback(
+    (
+      bizRes: Awaited<ReturnType<typeof api.getBusinessState>>,
+      options?: { isDelta?: boolean }
+    ) => {
+      if (bizRes.unchanged) {
+        setLastSyncedAt(
+          new Date().toLocaleTimeString([], {
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+          })
+        );
+        return;
+      }
+      if (bizRes.state_version) {
+        stateVersionRef.current = bizRes.state_version;
+      }
       if (bizRes.profile) {
         setProfile(bizRes.profile);
       }
       setDemandAnalytics(bizRes.demand_analytics || null);
       const nextSkus = bizRes.skus || [];
       setSkus(nextSkus);
-      setSkuDrafts(nextSkus.map(toSkuDraft));
-      setDeletedSkuIds([]);
+      if (!options?.isDelta) {
+        setSkuDrafts(nextSkus.map(toSkuDraft));
+        setDeletedSkuIds([]);
+      }
       setRestocks(bizRes.restocks || []);
       setSales(bizRes.sales || []);
       setDispatches(bizRes.dispatches || []);
       setStaff(bizRes.staff || []);
       setVendorAds(bizRes.ads || []);
-      setPos(bizRes.pos);
+      if (bizRes.pos) {
+        setPos(bizRes.pos);
+      }
       if (bizRes.etims_config) {
         setEtimsConfig(bizRes.etims_config);
       }
@@ -767,7 +787,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       if (bizRes.daraja_config) {
         setDarajaConfig(bizRes.daraja_config);
       }
-      if (bizRes.pos_stk_attempts && bizRes.pos_stk_attempts.length > 0) {
+      if (!options?.isDelta && bizRes.pos_stk_attempts && bizRes.pos_stk_attempts.length > 0) {
         setStkAttempt(bizRes.pos_stk_attempts[0]);
       }
       setUnclaimedC2bPool(
@@ -775,18 +795,40 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       );
       if (bizRes.card_ecr_config) {
         setCardEcrConfig(bizRes.card_ecr_config);
-        const activeTerms = (bizRes.card_ecr_config.terminals || []).filter(
-          (t) => t.active !== false
-        );
-        const defTerm =
-          activeTerms.find((t) => t.id === bizRes.card_ecr_config?.default_terminal_id) ||
-          activeTerms[0];
-        if (defTerm) {
-          setSelectedCardTerminalId(defTerm.id);
-          setCardAcquirer(defTerm.acquirer_bank);
-          setCardScheme(defTerm.default_scheme || 'Visa');
+        if (!options?.isDelta) {
+          const activeTerms = (bizRes.card_ecr_config.terminals || []).filter(
+            (t) => t.active !== false
+          );
+          const defTerm =
+            activeTerms.find((t) => t.id === bizRes.card_ecr_config?.default_terminal_id) ||
+            activeTerms[0];
+          if (defTerm) {
+            setSelectedCardTerminalId(defTerm.id);
+            setCardAcquirer(defTerm.acquirer_bank);
+            setCardScheme(defTerm.default_scheme || 'Visa');
+          }
         }
       }
+      setLastSyncedAt(
+        new Date().toLocaleTimeString([], {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        })
+      );
+    },
+    []
+  );
+
+  const loadState = useCallback(async () => {
+    setLoading(true);
+    try {
+      lastSyncAttemptRef.current = Date.now();
+      const [bizRes, evtRes] = await Promise.all([
+        api.getBusinessState(session.token),
+        api.fetchEvents().catch(() => ({ events: [] as LocalEvent[] })),
+      ]);
+      applyBusinessStateSnapshot(bizRes, { isDelta: false });
       setEvents(evtRes.events || []);
       setSaleRows((cur) => (cur.length > 0 ? cur : [emptySaleRow()]));
     } catch (err) {
@@ -797,11 +839,99 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [onNotify, session.token]);
+  }, [applyBusinessStateSnapshot, onNotify, session.token]);
+
+  const syncBusinessStateDelta = useCallback(
+    async (forceFull = false) => {
+      if (!isOnline || !session.token) return;
+      lastSyncAttemptRef.current = Date.now();
+      if (forceFull) setSyncingNow(true);
+      try {
+        const bizRes = await api.getBusinessState(
+          session.token,
+          forceFull ? undefined : stateVersionRef.current || undefined
+        );
+        applyBusinessStateSnapshot(bizRes, { isDelta: !forceFull });
+        if (forceFull) {
+          onNotify(
+            bizRes.unchanged
+              ? 'Already up to date with all cashier & manager checkouts'
+              : 'Synced latest multi-cashier & manager transactions'
+          );
+        }
+      } catch (err) {
+        if (forceFull) {
+          onNotify(err instanceof Error ? err.message : 'Unable to sync store state', 'err');
+        }
+      } finally {
+        if (forceFull) setSyncingNow(false);
+      }
+    },
+    [applyBusinessStateSnapshot, isOnline, onNotify, session.token]
+  );
 
   useEffect(() => {
     loadState();
   }, [loadState]);
+
+  useEffect(() => {
+    if (
+      isCashierLocked ||
+      !liveSyncEnabled ||
+      !isOnline ||
+      (tab !== 'summary' && tab !== 'sales') ||
+      Boolean(editingSale) ||
+      Boolean(repaySaleTarget) ||
+      Boolean(editingRestock) ||
+      staffModalOpen
+    ) {
+      return;
+    }
+
+    if (
+      (typeof document === 'undefined' || document.visibilityState === 'visible') &&
+      Date.now() - lastSyncAttemptRef.current >= 15_000
+    ) {
+      void syncBusinessStateDelta(false);
+    }
+
+    const intervalId = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+        return;
+      }
+      void syncBusinessStateDelta(false);
+    }, 45_000);
+
+    const onVisibility = () => {
+      if (
+        typeof document !== 'undefined' &&
+        document.visibilityState === 'visible' &&
+        Date.now() - lastSyncAttemptRef.current >= 10_000
+      ) {
+        void syncBusinessStateDelta(false);
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibility);
+    }
+
+    return () => {
+      window.clearInterval(intervalId);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibility);
+      }
+    };
+  }, [
+    editingRestock,
+    editingSale,
+    isCashierLocked,
+    isOnline,
+    liveSyncEnabled,
+    repaySaleTarget,
+    staffModalOpen,
+    syncBusinessStateDelta,
+    tab,
+  ]);
 
   useEffect(() => {
     return () => {
@@ -1158,6 +1288,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         };
       });
       const res = await api.bulkSaveSkus(session.token, upserts, deletedSkuIds);
+      if (res.state_version) stateVersionRef.current = res.state_version;
       clearCatalogCache();
       const savedSkus = res.skus || [];
       setSkus(savedSkus);
@@ -1407,6 +1538,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     setSaving(true);
     try {
       const res = await api.recordVendorRestocks(session.token, cleaned, restockDate);
+      if (res.state_version) stateVersionRef.current = res.state_version;
       setSkus(res.skus || []);
       setSkuDrafts((res.skus || []).map(toSkuDraft));
       setRestocks(res.restocks || []);
@@ -1492,6 +1624,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         note: dispatchForm.note.trim() || undefined,
       };
       const res = await api.saveVendorDispatch(session.token, payload);
+      if (res.state_version) stateVersionRef.current = res.state_version;
       setDispatches(res.dispatches || []);
       resetDispatchForm();
       onNotify(editingDispatchId ? 'Fleet dispatch updated' : 'Vehicle dispatch & trip costs logged');
@@ -1536,6 +1669,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     setSaving(true);
     try {
       const res = await api.manageVendorDispatch(session.token, { action: 'delete', id });
+      if (res.state_version) stateVersionRef.current = res.state_version;
       setDispatches(res.dispatches || []);
       if (editingDispatchId === id) resetDispatchForm();
       onNotify('Fleet dispatch deleted');
@@ -1560,6 +1694,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     setSaving(true);
     try {
       const res = await api.manageVendorRestock(session.token, payload);
+      if (res.state_version) stateVersionRef.current = res.state_version;
       setSkus(res.skus || []);
       setSkuDrafts((res.skus || []).map(toSkuDraft));
       setRestocks(res.restocks || []);
@@ -1577,6 +1712,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     setSaving(true);
     try {
       const res = await api.manageVendorRestock(session.token, { action: 'delete', id });
+      if (res.state_version) stateVersionRef.current = res.state_version;
       setSkus(res.skus || []);
       setSkuDrafts((res.skus || []).map(toSkuDraft));
       setRestocks(res.restocks || []);
@@ -3350,6 +3486,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     setSaving(true);
     try {
       const res = await api.recordVendorSales(session.token, cleaned, saleDate);
+      if (res.state_version) stateVersionRef.current = res.state_version;
       const updatedSkus = res.skus || [];
       let updatedSales = res.sales || [];
       let latestConfig = res.etims_config || etimsConfig;
@@ -3363,6 +3500,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           const acks = await dispatchVscuQueueItems(pendingForReceipt, latestConfig);
           if (acks.length > 0) {
             const syncRes = await api.syncEtimsQueue(session.token, { vscu_acks: acks });
+            if (syncRes.state_version) stateVersionRef.current = syncRes.state_version;
             updatedSales = syncRes.sales || updatedSales;
             latestConfig = syncRes.etims_config || latestConfig;
             latestQueue = syncRes.etims_queue || latestQueue;
@@ -3641,6 +3779,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     setSaving(true);
     try {
       const res = await api.manageVendorSale(session.token, payload);
+      if (res.state_version) stateVersionRef.current = res.state_version;
       setSkus(res.skus || []);
       setSkuDrafts((res.skus || []).map(toSkuDraft));
       setSales(res.sales || []);
@@ -3662,6 +3801,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         action: 'confirm_bank_clearance',
         id: sale.id,
       });
+      if (res.state_version) stateVersionRef.current = res.state_version;
       setSkus(res.skus || []);
       setSkuDrafts((res.skus || []).map(toSkuDraft));
       setSales(res.sales || []);
@@ -3718,6 +3858,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         reference: repayRef.trim().toUpperCase() || undefined,
         note: repayNote.trim() || undefined,
       });
+      if (res.state_version) stateVersionRef.current = res.state_version;
       setSkus(res.skus || []);
       setSkuDrafts((res.skus || []).map(toSkuDraft));
       setSales(res.sales || []);
@@ -3738,6 +3879,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     setSaving(true);
     try {
       const res = await api.manageVendorSale(session.token, { action: 'delete', id });
+      if (res.state_version) stateVersionRef.current = res.state_version;
       setSkus(res.skus || []);
       setSkuDrafts((res.skus || []).map(toSkuDraft));
       setSales(res.sales || []);
@@ -3763,6 +3905,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     setSaving(true);
     try {
       const res = await api.saveStaffMember(session.token, payload);
+      if (res.state_version) stateVersionRef.current = res.state_version;
       setStaff(res.staff || []);
       onNotify(payload.action === 'delete' ? 'Staff member removed' : 'Staff PIN saved');
     } finally {
@@ -9211,10 +9354,43 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
                 <section className="bento-glass p-5 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2.5">
-                    <h3 className="text-base font-bold text-slate-900">
-                      Recent Sales &amp; Settlement Ledger ({sales.length})
-                    </h3>
+                    <div>
+                      <h3 className="text-base font-bold text-slate-900">
+                        Recent Sales &amp; Settlement Ledger ({sales.length})
+                      </h3>
+                      {!isCashierLocked && lastSyncedAt && (
+                        <p className="text-[11px] text-slate-500">
+                          Synced {lastSyncedAt} · Combines all active cashiers &amp; manager terminals
+                        </p>
+                      )}
+                    </div>
                     <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                      {!isCashierLocked && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setLiveSyncEnabled((v) => !v)}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border font-semibold ${
+                              liveSyncEnabled
+                                ? 'bg-[#ECF9F0] border-[#BCE6C6] text-[#248F3B]'
+                                : 'bg-white border-slate-300 text-slate-600'
+                            }`}
+                            title="Toggle 45-second background sync for multi-cashier live updates"
+                          >
+                            <RefreshCw className={`w-3 h-3 ${liveSyncEnabled ? '' : 'opacity-50'}`} />
+                            Live Sync: {liveSyncEnabled ? 'On (45s)' : 'Off'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={syncingNow || !isOnline}
+                            onClick={() => void syncBusinessStateDelta(true)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-300 bg-white text-slate-700 font-semibold hover:bg-slate-50 disabled:opacity-40"
+                          >
+                            <RefreshCw className={`w-3 h-3 ${syncingNow ? 'animate-spin' : ''}`} />
+                            {syncingNow ? 'Syncing...' : 'Sync Now'}
+                          </button>
+                        </>
+                      )}
                       <button
                         type="button"
                         onClick={() => setLedgerFilter('all')}
@@ -10277,6 +10453,29 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
                   {summaryMode === 'business' && (
                     <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setLiveSyncEnabled((v) => !v)}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-xs font-semibold min-h-[38px] ${
+                          liveSyncEnabled
+                            ? 'bg-[#ECF9F0] border-[#BCE6C6] text-[#248F3B]'
+                            : 'bg-white border-slate-300 text-slate-600'
+                        }`}
+                        title="Toggle 45-second background sync for multi-cashier live totals"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${liveSyncEnabled ? '' : 'opacity-50'}`} />
+                        Live Sync: {liveSyncEnabled ? 'On (45s)' : 'Off'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={syncingNow || !isOnline}
+                        onClick={() => void syncBusinessStateDelta(true)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[38px] disabled:opacity-40"
+                        title={lastSyncedAt ? `Last synced ${lastSyncedAt}` : 'Sync latest transactions'}
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${syncingNow ? 'animate-spin' : ''}`} />
+                        {syncingNow ? 'Syncing...' : lastSyncedAt ? `Sync (${lastSyncedAt})` : 'Sync Now'}
+                      </button>
                       <input
                         type="date"
                         value={sumStart}
@@ -10705,6 +10904,99 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                               ))}
                             </tbody>
                           </table>
+                        </div>
+                      )}
+
+                      {(shiftSummary.cashierBreakdown || []).length > 0 && (
+                        <div className="space-y-2 pt-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <h4 className="text-xs font-bold uppercase tracking-wide text-slate-700">
+                                Sales by Cashier &amp; Manager (Combined Store Z-Report)
+                              </h4>
+                              <p className="text-[11px] text-slate-500">
+                                All cashier terminals and manager checkouts under one shop account automatically merge into combined totals below.
+                              </p>
+                            </div>
+                          </div>
+                          <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+                            <table className="w-full text-left text-xs">
+                              <thead className="bg-slate-50 text-[11px] uppercase text-slate-500 border-b border-slate-200">
+                                <tr>
+                                  <th className="px-3 py-2">Cashier / Manager</th>
+                                  <th className="px-3 py-2 text-right">Receipts</th>
+                                  <th className="px-3 py-2 text-right">Cash (01)</th>
+                                  <th className="px-3 py-2 text-right">M-Pesa / QR (05)</th>
+                                  <th className="px-3 py-2 text-right">Card (04)</th>
+                                  <th className="px-3 py-2 text-right">Bank (06)</th>
+                                  <th className="px-3 py-2 text-right">Credit (02)</th>
+                                  <th className="px-3 py-2 text-right">Net Total KES</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-100">
+                                {(shiftSummary.cashierBreakdown || []).map((row) => (
+                                  <tr key={row.key}>
+                                    <td className="px-3 py-2 font-semibold text-slate-900">
+                                      <div className="flex items-center gap-1.5">
+                                        <User className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                        <span>{row.cashier_name}</span>
+                                      </div>
+                                    </td>
+                                    <td className="px-3 py-2 text-right tabular-nums text-slate-700">
+                                      {row.tx_count}
+                                    </td>
+                                    <td className="px-3 py-2 text-right tabular-nums text-slate-700">
+                                      {formatMoney(row.cash_amount)}
+                                    </td>
+                                    <td className="px-3 py-2 text-right tabular-nums text-[#248F3B]">
+                                      {formatMoney(row.mpesa_amount + row.wallet_amount)}
+                                    </td>
+                                    <td className="px-3 py-2 text-right tabular-nums text-sky-900">
+                                      {formatMoney(row.card_amount)}
+                                    </td>
+                                    <td className="px-3 py-2 text-right tabular-nums text-slate-700">
+                                      {formatMoney(row.bank_amount)}
+                                    </td>
+                                    <td className="px-3 py-2 text-right tabular-nums text-[#B45309]">
+                                      {formatMoney(row.credit_amount)}
+                                    </td>
+                                    <td className="px-3 py-2 text-right font-bold tabular-nums text-slate-900">
+                                      {formatMoney(row.total_amount)}
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                              <tfoot className="bg-slate-50 border-t border-slate-200 font-bold text-slate-900">
+                                <tr>
+                                  <td className="px-3 py-2">Combined Store Total</td>
+                                  <td className="px-3 py-2 text-right tabular-nums">
+                                    {(shiftSummary.cashierBreakdown || []).reduce(
+                                      (acc, row) => acc + row.tx_count,
+                                      0
+                                    )}
+                                  </td>
+                                  <td className="px-3 py-2 text-right tabular-nums">
+                                    {formatMoney(shiftSummary.cashTotal)}
+                                  </td>
+                                  <td className="px-3 py-2 text-right tabular-nums text-[#248F3B]">
+                                    {formatMoney(shiftSummary.mpesaTotal + shiftSummary.walletQrTotal)}
+                                  </td>
+                                  <td className="px-3 py-2 text-right tabular-nums text-sky-900">
+                                    {formatMoney(shiftSummary.cardTotal)}
+                                  </td>
+                                  <td className="px-3 py-2 text-right tabular-nums">
+                                    {formatMoney(shiftSummary.bankTransferTotal)}
+                                  </td>
+                                  <td className="px-3 py-2 text-right tabular-nums text-[#B45309]">
+                                    {formatMoney(shiftSummary.creditTotal)}
+                                  </td>
+                                  <td className="px-3 py-2 text-right tabular-nums">
+                                    {formatMoney(shiftSummary.totalRevenue)}
+                                  </td>
+                                </tr>
+                              </tfoot>
+                            </table>
+                          </div>
                         </div>
                       )}
                     </div>

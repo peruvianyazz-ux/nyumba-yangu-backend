@@ -1413,32 +1413,34 @@ async function nextEtimsInvcNoEdge(db: D1Database, uid: string, floorInvcNo = 0)
   return Number(row?.last_invc_no || floorInvcNo + 1);
 }
 
-async function loadVendorState(db: D1Database, uid: string): Promise<VendorStateDoc> {
-  const row = await db.prepare('SELECT payload FROM vendor_states WHERE uid = ?').bind(uid).first<{ payload: string }>();
-  if (!row) {
-    return {
-      skus: [],
-      restocks: [],
-      sales: [],
-      dispatches: [],
-      pos_key_hash: null,
-      pos_key_prefix: null,
-      pos_last_sync: null,
-      pos_events: [],
-      etims_config: defaultEtimsConfig(),
-      etims_cmc_enc: null,
-      etims_cmc_masked: null,
-      etims_queue: [],
-      daraja_config: null,
-      daraja_secrets_enc: null,
-      pos_stk_attempts: [],
-      card_ecr_config: null,
-      card_secrets_enc: null,
-      pos_card_attempts: [],
-    };
-  }
+function emptyVendorStateDoc(): VendorStateDoc {
+  return {
+    skus: [],
+    restocks: [],
+    sales: [],
+    dispatches: [],
+    pos_key_hash: null,
+    pos_key_prefix: null,
+    pos_last_sync: null,
+    pos_events: [],
+    etims_config: defaultEtimsConfig(),
+    etims_cmc_enc: null,
+    etims_cmc_masked: null,
+    etims_queue: [],
+    daraja_config: null,
+    daraja_secrets_enc: null,
+    pos_stk_attempts: [],
+    mpesa_c2b_pool: [],
+    card_ecr_config: null,
+    card_secrets_enc: null,
+    pos_card_attempts: [],
+  };
+}
+
+function parseVendorStateDoc(payload?: string | null): VendorStateDoc {
+  if (!payload) return emptyVendorStateDoc();
   try {
-    const doc = decodeZ<Partial<VendorStateDoc>>(row.payload) || {};
+    const doc = decodeZ<Partial<VendorStateDoc>>(payload) || {};
     return {
       skus: Array.isArray(doc.skus) ? doc.skus : [],
       restocks: Array.isArray(doc.restocks) ? doc.restocks : [],
@@ -1459,36 +1461,18 @@ async function loadVendorState(db: D1Database, uid: string): Promise<VendorState
       daraja_config: doc.daraja_config || null,
       daraja_secrets_enc: doc.daraja_secrets_enc || null,
       pos_stk_attempts: Array.isArray(doc.pos_stk_attempts) ? doc.pos_stk_attempts : [],
+      mpesa_c2b_pool: Array.isArray(doc.mpesa_c2b_pool) ? doc.mpesa_c2b_pool : [],
       card_ecr_config: doc.card_ecr_config || null,
       card_secrets_enc: doc.card_secrets_enc || null,
       pos_card_attempts: Array.isArray(doc.pos_card_attempts) ? doc.pos_card_attempts : [],
     };
   } catch {
-    return {
-      skus: [],
-      restocks: [],
-      sales: [],
-      dispatches: [],
-      pos_key_hash: null,
-      pos_key_prefix: null,
-      pos_last_sync: null,
-      pos_events: [],
-      etims_config: defaultEtimsConfig(),
-      etims_cmc_enc: null,
-      etims_cmc_masked: null,
-      etims_queue: [],
-      daraja_config: null,
-      daraja_secrets_enc: null,
-      pos_stk_attempts: [],
-      card_ecr_config: null,
-      card_secrets_enc: null,
-      pos_card_attempts: [],
-    };
+    return emptyVendorStateDoc();
   }
 }
 
-async function saveVendorState(db: D1Database, uid: string, doc: VendorStateDoc): Promise<void> {
-  const trimmed: VendorStateDoc = {
+function trimVendorStateDoc(doc: VendorStateDoc): VendorStateDoc {
+  return {
     ...doc,
     skus: doc.skus.slice(0, MAX_VENDOR_SKUS),
     restocks: doc.restocks.slice(0, MAX_VENDOR_LOGS),
@@ -1497,12 +1481,185 @@ async function saveVendorState(db: D1Database, uid: string, doc: VendorStateDoc)
     pos_events: doc.pos_events.slice(0, MAX_POS_EVENTS),
     etims_queue: (doc.etims_queue || []).slice(0, 400),
     pos_stk_attempts: (doc.pos_stk_attempts || []).slice(0, 100),
+    mpesa_c2b_pool: (doc.mpesa_c2b_pool || []).slice(0, 100),
     pos_card_attempts: (doc.pos_card_attempts || []).slice(0, 100),
   };
+}
+
+function nextVendorStateStamp(prev?: string | null): string {
+  const candidate = `${nowUtcIso()}_${randomHex(3)}`;
+  return candidate === prev ? `${nowUtcIso()}_${randomHex(4)}` : candidate;
+}
+
+async function loadVendorStateWithVersion(
+  db: D1Database,
+  uid: string
+): Promise<{ state: VendorStateDoc; version: string | null }> {
+  const row = await db
+    .prepare('SELECT payload, updated FROM vendor_states WHERE uid = ?')
+    .bind(uid)
+    .first<{ payload: string; updated: string }>();
+  if (!row) {
+    return { state: emptyVendorStateDoc(), version: null };
+  }
+  return { state: parseVendorStateDoc(row.payload), version: row.updated || null };
+}
+
+async function loadVendorState(db: D1Database, uid: string): Promise<VendorStateDoc> {
+  const { state } = await loadVendorStateWithVersion(db, uid);
+  return state;
+}
+
+async function touchVendorStateVersionEdge(db: D1Database, uid: string): Promise<string> {
+  const nextStamp = nextVendorStateStamp();
   await db
-    .prepare('INSERT OR REPLACE INTO vendor_states (uid, payload, updated) VALUES (?, ?, ?)')
-    .bind(uid, encodeZ(trimmed), nowUtcIso())
-    .run();
+    .prepare('UPDATE vendor_states SET updated = ? WHERE uid = ?')
+    .bind(nextStamp, uid)
+    .run()
+    .catch(() => undefined);
+  return nextStamp;
+}
+
+async function mutateVendorStateEdge<T>(
+  db: D1Database,
+  uid: string,
+  fn: (state: VendorStateDoc) => { changed: boolean; result: T }
+): Promise<{ state: VendorStateDoc; result: T; version: string | null }> {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const row = await db
+      .prepare('SELECT payload, updated FROM vendor_states WHERE uid = ?')
+      .bind(uid)
+      .first<{ payload: string; updated: string }>();
+    const prevUpdated = row?.updated ?? null;
+    const state = parseVendorStateDoc(row?.payload);
+    const { changed, result } = fn(state);
+    if (!changed) {
+      return { state, result, version: prevUpdated };
+    }
+    const trimmed = trimVendorStateDoc(state);
+    const encoded = encodeZ(trimmed);
+    const nextStamp = nextVendorStateStamp(prevUpdated);
+
+    if (prevUpdated === null) {
+      const insertRes = (await db
+        .prepare('INSERT INTO vendor_states (uid, payload, updated) VALUES (?, ?, ?) ON CONFLICT(uid) DO NOTHING')
+        .bind(uid, encoded, nextStamp)
+        .run()) as { meta?: { changes?: number } };
+      const changes = insertRes?.meta?.changes;
+      if (changes === undefined || changes > 0) {
+        return { state: trimmed, result, version: nextStamp };
+      }
+    } else {
+      const updateRes = (await db
+        .prepare('UPDATE vendor_states SET payload = ?, updated = ? WHERE uid = ? AND updated = ?')
+        .bind(encoded, nextStamp, uid, prevUpdated)
+        .run()) as { meta?: { changes?: number } };
+      const changes = updateRes?.meta?.changes;
+      if (changes === undefined || changes > 0) {
+        return { state: trimmed, result, version: nextStamp };
+      }
+    }
+  }
+  throw new EdgeApiError(409, 'Store ledger is busy syncing another cashier. Please try again.');
+}
+
+async function syncTouchedVendorListingsEdge(
+  db: D1Database,
+  user: DbUserRow,
+  skus: VendorSku[],
+  touchedIds: Set<string>,
+  upsertNew = false
+): Promise<number> {
+  if (touchedIds.size === 0) return 0;
+  await ensureExtendedTables(db);
+  const profile = parseVendorProfile(user.vendor_profile);
+  const hasLocation = Boolean(profile && profile.county && profile.town && profile.exact_location);
+  if (!hasLocation) {
+    await db.prepare('DELETE FROM vendor_listings WHERE vendor_uid = ?').bind(user.uid).run();
+    return kvBump(db, 'vendor:rev');
+  }
+  const stamp = nowUtcIso();
+  const displayMode = profile!.stock_display_mode === 'relative' ? 'relative' : 'exact';
+  const bizTypeDefault = normalizeBusinessVerticalId(profile?.business_type);
+  const stmts: D1PreparedStatement[] = [];
+  for (const skuId of touchedIds) {
+    const sku = skus.find((s) => s.id === skuId);
+    const listingId = `${user.uid}:${skuId}`;
+    if (!sku || sku.published === false) {
+      stmts.push(
+        db
+          .prepare('DELETE FROM vendor_listings WHERE vendor_uid = ? AND id = ?')
+          .bind(user.uid, listingId)
+      );
+      continue;
+    }
+    if (upsertNew) {
+      const canonicalKey =
+        (sku.canonical_key || '').trim() || buildCanonicalProductKey(sku.name, sku.brand, sku.unit);
+      const bizType = profile?.business_type ? bizTypeDefault : normalizeBusinessVerticalId(sku.category);
+      stmts.push(
+        db
+          .prepare(
+            'INSERT OR REPLACE INTO vendor_listings (id, vendor_uid, vendor_username, vendor_icon, business_type, shop_name, county, town, exact_location, contact_info, allow_message, product, brand, barcode, canonical_key, specs, item_mode, custom_fields, image_url, category, unit, price, units_remaining, initial_stock, stock_display_mode, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+          )
+          .bind(
+            listingId,
+            user.uid,
+            user.username,
+            profile!.icon || null,
+            bizType,
+            profile!.shop_name || user.username,
+            profile!.county,
+            profile!.town,
+            profile!.exact_location,
+            sku.contact_info || profile!.contact_info || null,
+            user.msg_visible ? 1 : 0,
+            sku.name,
+            sku.brand || null,
+            sku.barcode ? String(sku.barcode).trim().slice(0, 40) : null,
+            canonicalKey || null,
+            sku.specs ? String(sku.specs).trim().slice(0, 280) : null,
+            sku.item_mode ? String(sku.item_mode).trim().slice(0, 60) : null,
+            sku.custom_fields ? JSON.stringify(sku.custom_fields) : null,
+            sku.image_url || null,
+            sku.category,
+            sku.unit,
+            sku.sell_price,
+            Math.max(0, sku.units_remaining),
+            sku.initial_stock ?? Math.max(0, sku.units_remaining),
+            displayMode,
+            sku.updated || stamp
+          )
+      );
+    } else {
+      stmts.push(
+        db
+          .prepare(
+            'UPDATE vendor_listings SET units_remaining = ?, initial_stock = ?, price = ?, updated = ? WHERE vendor_uid = ? AND id = ?'
+          )
+          .bind(
+            Math.max(0, sku.units_remaining),
+            sku.initial_stock ?? Math.max(0, sku.units_remaining),
+            sku.sell_price,
+            sku.updated || stamp,
+            user.uid,
+            listingId
+          )
+      );
+    }
+  }
+  if (stmts.length === 0) return 0;
+  const CHUNK_SIZE = 50;
+  if (typeof db.batch === 'function') {
+    for (let i = 0; i < stmts.length; i += CHUNK_SIZE) {
+      await db.batch(stmts.slice(i, i + CHUNK_SIZE));
+    }
+  } else {
+    for (const st of stmts) {
+      await st.run();
+    }
+  }
+  return kvBump(db, 'vendor:rev');
 }
 
 async function rebuildVendorListings(db: D1Database, user: DbUserRow, skus: VendorSku[]): Promise<number> {
@@ -1805,27 +1962,27 @@ async function purgeLegacyPitchDataEdge(db: D1Database, forceUserScan = false): 
           .all<{ uid: string; payload: string }>();
         if (vRows.results.length === 0) break;
         for (const row of vRows.results) {
-          const vState = await loadVendorState(db, row.uid);
-          const nextSkus = vState.skus.filter((s) => !isPitchRecordId(s.id));
-          const nextRestocks = vState.restocks.filter((r) => !isPitchRecordId(r.id));
-          const nextSales = vState.sales.filter((s) => !isPitchRecordId(s.id));
-          const nextDispatches = (vState.dispatches || []).filter((d) => !isPitchRecordId(d.id));
-          const diff =
-            (vState.skus.length - nextSkus.length) +
-            (vState.restocks.length - nextRestocks.length) +
-            (vState.sales.length - nextSales.length) +
-            ((vState.dispatches || []).length - nextDispatches.length);
+          const { state: cleanedState, result: diff } = await mutateVendorStateEdge(db, row.uid, (vState) => {
+            const nextSkus = vState.skus.filter((s) => !isPitchRecordId(s.id));
+            const nextRestocks = vState.restocks.filter((r) => !isPitchRecordId(r.id));
+            const nextSales = vState.sales.filter((s) => !isPitchRecordId(s.id));
+            const nextDispatches = (vState.dispatches || []).filter((d) => !isPitchRecordId(d.id));
+            const dCount =
+              (vState.skus.length - nextSkus.length) +
+              (vState.restocks.length - nextRestocks.length) +
+              (vState.sales.length - nextSales.length) +
+              ((vState.dispatches || []).length - nextDispatches.length);
+            if (dCount === 0) return { changed: false, result: 0 };
+            vState.skus = nextSkus;
+            vState.restocks = nextRestocks;
+            vState.sales = nextSales;
+            vState.dispatches = nextDispatches;
+            return { changed: true, result: dCount };
+          });
           if (diff > 0) {
             removed += diff;
-            await saveVendorState(db, row.uid, {
-              ...vState,
-              skus: nextSkus,
-              restocks: nextRestocks,
-              sales: nextSales,
-              dispatches: nextDispatches,
-            });
             const owner = await db.prepare('SELECT * FROM users WHERE uid = ?').bind(row.uid).first<DbUserRow>();
-            if (owner) await rebuildVendorListings(db, owner, nextSkus);
+            if (owner) await rebuildVendorListings(db, owner, cleanedState.skus);
           }
         }
         if (vRows.results.length < 200) break;
@@ -2058,6 +2215,30 @@ async function listAllAdsEdge(db: D1Database, knownMarketRev?: string | null): P
     cachedAdsProjection = { rev, ads: result };
   }
   return result;
+}
+
+async function listOwnerAdsEdge(db: D1Database, ownerUid: string): Promise<SponsoredAd[]> {
+  await ensureExtendedTables(db);
+  const [extRows, legacyRows] = await Promise.all([
+    db
+      .prepare('SELECT * FROM ads WHERE owner_uid = ? ORDER BY updated DESC LIMIT 50')
+      .bind(ownerUid)
+      .all<ExtendedAdRow>(),
+    db
+      .prepare('SELECT * FROM sponsored_ads WHERE owner_uid = ? ORDER BY updated DESC LIMIT 50')
+      .bind(ownerUid)
+      .all<SponsoredAdRow>(),
+  ]);
+  const byId = new Map<string, SponsoredAd>();
+  for (const r of legacyRows.results) {
+    byId.set(r.id, mapAdRow(r));
+  }
+  for (const r of extRows.results) {
+    byId.set(r.id, mapExtendedAdRow(r));
+  }
+  return Array.from(byId.values())
+    .sort((a, b) => (b.updated || '').localeCompare(a.updated || ''))
+    .slice(0, 50);
 }
 
 async function upsertExtendedAdEdge(db: D1Database, ad: SponsoredAd): Promise<void> {
@@ -3022,6 +3203,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         if (refreshed && refreshed.vendor_profile) {
           const vState = await loadVendorState(env.DB, refreshed.uid);
           await rebuildVendorListings(env.DB, refreshed, vState.skus);
+          await touchVendorStateVersionEdge(env.DB, refreshed.uid);
         }
 
         return json({
@@ -4361,9 +4543,22 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       // ---------- Maze Business & POS Endpoints ----------
       if (pathname === '/api/business/state' && request.method === 'GET') {
         const { user } = await requireSession(request, env);
-        const state = await loadVendorState(env.DB, user.uid);
-        const allAds = await listAllAdsEdge(env.DB);
-        const staff = await listShopStaffEdge(env.DB, user.uid);
+        const since = String(url.searchParams.get('since') || '').trim();
+        if (since) {
+          const verRow = await env.DB
+            .prepare('SELECT updated FROM vendor_states WHERE uid = ?')
+            .bind(user.uid)
+            .first<{ updated: string }>();
+          const currentVer = verRow?.updated || 'init';
+          if (currentVer === since) {
+            return json({ unchanged: true, state_version: currentVer });
+          }
+        }
+        const [{ state, version }, ads, staff] = await Promise.all([
+          loadVendorStateWithVersion(env.DB, user.uid),
+          listOwnerAdsEdge(env.DB, user.uid),
+          listShopStaffEdge(env.DB, user.uid),
+        ]);
         const pos: PosConnectorStatus = {
           configured: Boolean(state.pos_key_hash),
           key_prefix: state.pos_key_prefix || null,
@@ -4395,6 +4590,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           baseUrl
         );
         return json({
+          unchanged: false,
+          state_version: version || 'init',
           profile,
           msg_visible: Boolean(user.msg_visible),
           skus: state.skus,
@@ -4402,7 +4599,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           sales: state.sales,
           dispatches: state.dispatches || [],
           staff,
-          ads: allAds.filter((a) => a.owner_uid === user.uid),
+          ads,
           pos,
           etims_config,
           etims_queue: state.etims_queue || [],
@@ -4416,106 +4613,120 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/business/skus/bulk' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
-        const state = await loadVendorState(env.DB, user.uid);
         const deleteIds = new Set<string>(
           Array.isArray(body.delete_ids) ? body.delete_ids.map((id) => String(id || '').trim()).filter(Boolean) : []
         );
-        if (deleteIds.size > 0) {
-          state.skus = state.skus.filter((s) => !deleteIds.has(s.id));
-        }
         const rows = Array.isArray(body.upserts) ? body.upserts : [];
         const stamp = nowUtcIso();
+        const touchedIds = new Set<string>(deleteIds);
         for (const raw of rows) {
           if (!raw || typeof raw !== 'object') continue;
           const r = raw as Record<string, unknown>;
           const name = String(r.name ?? '').trim().slice(0, 100);
           if (!name) continue;
-          const id = String(r.id || '').trim() || randomHex(5);
-          const skuCode =
-            String(r.sku_code || '').trim().slice(0, 40) ||
-            name.replace(/[^A-Za-z0-9]+/g, '-').toUpperCase().slice(0, 16);
           const cost = Number(r.cost_price ?? 0);
           const sell = Number(r.sell_price ?? 0);
           const units = Number(r.units_remaining ?? 0);
-          const reorder = Number(r.reorder_level ?? 5);
           if (!Number.isFinite(cost) || cost < 0 || !Number.isFinite(sell) || sell < 0) {
             return json({ error: `Invalid price for "${name}"` }, 400);
           }
           if (!Number.isFinite(units) || units < 0) {
             return json({ error: `Units remaining cannot be negative for "${name}"` }, 400);
           }
-          const existingIdx = state.skus.findIndex((s) => s.id === id);
-          const existingSku = existingIdx >= 0 ? state.skus[existingIdx] : undefined;
-          const roundedUnits = Math.round(units * 1000) / 1000;
-          const explicitInit =
-            r.initial_stock !== undefined &&
-            Number.isFinite(Number(r.initial_stock)) &&
-            Number(r.initial_stock) >= 0
-              ? Math.round(Number(r.initial_stock) * 1000) / 1000
-              : undefined;
-          const initialStock =
-            explicitInit !== undefined
-              ? explicitInit
-              : !existingSku
-              ? roundedUnits
-              : roundedUnits > (existingSku.initial_stock ?? 0)
-              ? roundedUnits
-              : existingSku.initial_stock ?? Math.max(roundedUnits, existingSku.units_remaining ?? 0);
-          const cleanBrand = String(r.brand || '').trim().slice(0, 60) || undefined;
-          const cleanUnit = String(r.unit || 'unit(s)').trim().slice(0, 20);
-          const itemMode = String(r.item_mode || '').trim().slice(0, 60) || undefined;
-          const customFields = sanitizeCustomFields(r.custom_fields);
-          const imageUrl = sanitizeProductPhotoDataUrl(r.image_url);
-          const rawSpecs = String(r.specs || '').trim();
-          const cleanSpecs = buildSpecsFromCustomFields(customFields, rawSpecs).slice(0, 280) || undefined;
-          const canonicalKey =
-            String(r.canonical_key || '').trim() || buildCanonicalProductKey(name, cleanBrand, cleanUnit);
-          const cleanCategory = String(r.category || 'General').trim().slice(0, 50);
-          const vertDefaults = getEtimsVerticalDefaults(cleanCategory);
-          const taxTyCd = r.tax_ty_cd
-            ? normalizeKraTaxType(r.tax_ty_cd, vertDefaults.defaultTaxTyCd)
-            : existingSku?.tax_ty_cd;
-          const itemClsCd =
-            String(r.item_cls_cd || existingSku?.item_cls_cd || '').trim().slice(0, 10) || undefined;
-          const kraItemCd =
-            String(r.kra_item_cd || existingSku?.kra_item_cd || '').trim().toUpperCase().slice(0, 20) || undefined;
-          const pkgUnitCd =
-            String(r.pkg_unit_cd || existingSku?.pkg_unit_cd || '').trim().toUpperCase().slice(0, 5) || undefined;
-          const qtyUnitCd =
-            String(r.qty_unit_cd || existingSku?.qty_unit_cd || '').trim().toUpperCase().slice(0, 5) || undefined;
-          const sku: VendorSku = {
-            id,
-            sku_code: skuCode,
-            barcode: String(r.barcode || '').trim().slice(0, 40) || undefined,
-            canonical_key: canonicalKey || undefined,
-            specs: cleanSpecs,
-            item_mode: itemMode,
-            custom_fields: customFields,
-            image_url: imageUrl,
-            name,
-            brand: cleanBrand,
-            category: cleanCategory,
-            unit: cleanUnit,
-            cost_price: cost,
-            sell_price: sell,
-            units_remaining: roundedUnits,
-            initial_stock: initialStock,
-            reorder_level: Math.max(0, Math.round(reorder)),
-            published: r.published === undefined ? true : Boolean(r.published),
-            contact_info: String(r.contact_info || '').trim().slice(0, 80) || undefined,
-            ...(taxTyCd ? { tax_ty_cd: taxTyCd } : {}),
-            ...(itemClsCd ? { item_cls_cd: itemClsCd } : {}),
-            ...(kraItemCd ? { kra_item_cd: kraItemCd } : {}),
-            ...(pkgUnitCd ? { pkg_unit_cd: pkgUnitCd } : {}),
-            ...(qtyUnitCd ? { qty_unit_cd: qtyUnitCd } : {}),
-            updated: stamp,
-          };
-          if (existingIdx >= 0) state.skus[existingIdx] = sku;
-          else state.skus.unshift(sku);
         }
-        await saveVendorState(env.DB, user.uid, state);
-        const vendor_rev = await rebuildVendorListings(env.DB, user, state.skus);
-        return json({ skus: state.skus, vendor_rev });
+        const { state, version } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
+          touchedIds.clear();
+          for (const dId of deleteIds) touchedIds.add(dId);
+          if (deleteIds.size > 0) {
+            s.skus = s.skus.filter((item) => !deleteIds.has(item.id));
+          }
+          for (const raw of rows) {
+            if (!raw || typeof raw !== 'object') continue;
+            const r = raw as Record<string, unknown>;
+            const name = String(r.name ?? '').trim().slice(0, 100);
+            if (!name) continue;
+            const id = String(r.id || '').trim() || randomHex(5);
+            touchedIds.add(id);
+            const skuCode =
+              String(r.sku_code || '').trim().slice(0, 40) ||
+              name.replace(/[^A-Za-z0-9]+/g, '-').toUpperCase().slice(0, 16);
+            const cost = Number(r.cost_price ?? 0);
+            const sell = Number(r.sell_price ?? 0);
+            const units = Number(r.units_remaining ?? 0);
+            const reorder = Number(r.reorder_level ?? 5);
+            const existingIdx = s.skus.findIndex((item) => item.id === id);
+            const existingSku = existingIdx >= 0 ? s.skus[existingIdx] : undefined;
+            const roundedUnits = Math.round(units * 1000) / 1000;
+            const explicitInit =
+              r.initial_stock !== undefined &&
+              Number.isFinite(Number(r.initial_stock)) &&
+              Number(r.initial_stock) >= 0
+                ? Math.round(Number(r.initial_stock) * 1000) / 1000
+                : undefined;
+            const initialStock =
+              explicitInit !== undefined
+                ? explicitInit
+                : !existingSku
+                ? roundedUnits
+                : roundedUnits > (existingSku.initial_stock ?? 0)
+                ? roundedUnits
+                : existingSku.initial_stock ?? Math.max(roundedUnits, existingSku.units_remaining ?? 0);
+            const cleanBrand = String(r.brand || '').trim().slice(0, 60) || undefined;
+            const cleanUnit = String(r.unit || 'unit(s)').trim().slice(0, 20);
+            const itemMode = String(r.item_mode || '').trim().slice(0, 60) || undefined;
+            const customFields = sanitizeCustomFields(r.custom_fields);
+            const imageUrl = sanitizeProductPhotoDataUrl(r.image_url);
+            const rawSpecs = String(r.specs || '').trim();
+            const cleanSpecs = buildSpecsFromCustomFields(customFields, rawSpecs).slice(0, 280) || undefined;
+            const canonicalKey =
+              String(r.canonical_key || '').trim() || buildCanonicalProductKey(name, cleanBrand, cleanUnit);
+            const cleanCategory = String(r.category || 'General').trim().slice(0, 50);
+            const vertDefaults = getEtimsVerticalDefaults(cleanCategory);
+            const taxTyCd = r.tax_ty_cd
+              ? normalizeKraTaxType(r.tax_ty_cd, vertDefaults.defaultTaxTyCd)
+              : existingSku?.tax_ty_cd;
+            const itemClsCd =
+              String(r.item_cls_cd || existingSku?.item_cls_cd || '').trim().slice(0, 10) || undefined;
+            const kraItemCd =
+              String(r.kra_item_cd || existingSku?.kra_item_cd || '').trim().toUpperCase().slice(0, 20) || undefined;
+            const pkgUnitCd =
+              String(r.pkg_unit_cd || existingSku?.pkg_unit_cd || '').trim().toUpperCase().slice(0, 5) || undefined;
+            const qtyUnitCd =
+              String(r.qty_unit_cd || existingSku?.qty_unit_cd || '').trim().toUpperCase().slice(0, 5) || undefined;
+            const sku: VendorSku = {
+              id,
+              sku_code: skuCode,
+              barcode: String(r.barcode || '').trim().slice(0, 40) || undefined,
+              canonical_key: canonicalKey || undefined,
+              specs: cleanSpecs,
+              item_mode: itemMode,
+              custom_fields: customFields,
+              image_url: imageUrl,
+              name,
+              brand: cleanBrand,
+              category: cleanCategory,
+              unit: cleanUnit,
+              cost_price: cost,
+              sell_price: sell,
+              units_remaining: roundedUnits,
+              initial_stock: initialStock,
+              reorder_level: Math.max(0, Math.round(reorder)),
+              published: r.published === undefined ? true : Boolean(r.published),
+              contact_info: String(r.contact_info || '').trim().slice(0, 80) || undefined,
+              ...(taxTyCd ? { tax_ty_cd: taxTyCd } : {}),
+              ...(itemClsCd ? { item_cls_cd: itemClsCd } : {}),
+              ...(kraItemCd ? { kra_item_cd: kraItemCd } : {}),
+              ...(pkgUnitCd ? { pkg_unit_cd: pkgUnitCd } : {}),
+              ...(qtyUnitCd ? { qty_unit_cd: qtyUnitCd } : {}),
+              updated: stamp,
+            };
+            if (existingIdx >= 0) s.skus[existingIdx] = sku;
+            else s.skus.unshift(sku);
+          }
+          return { changed: true, result: undefined };
+        });
+        const vendor_rev = await syncTouchedVendorListingsEdge(env.DB, user, state.skus, touchedIds, true);
+        return json({ skus: state.skus, vendor_rev, state_version: version });
       }
 
       if (pathname === '/api/business/restocks' && request.method === 'POST') {
@@ -4526,8 +4737,6 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         }
         const cleanDate = String(body.date || todayIso(env)).slice(0, 10) || todayIso(env);
         const stamp = nowUtcIso();
-        const state = await loadVendorState(env.DB, user.uid);
-        const added: VendorRestockPurchase[] = [];
         const validExpenseModes = new Set<VendorExpenseMode>([
           'resale_stock',
           'ingredient_supply',
@@ -4535,7 +4744,6 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           'service_consumable',
           'event_expense',
         ]);
-
         for (const raw of itemsRaw) {
           if (!raw || typeof raw !== 'object') continue;
           const r = raw as Record<string, unknown>;
@@ -4546,104 +4754,118 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           if (!Number.isFinite(qty) || qty <= 0 || !Number.isFinite(unitCost) || unitCost < 0) {
             return json({ error: `Enter valid quantity & unit cost for "${itemName}"` }, 400);
           }
-          const supplier = String(r.supplier || 'Wholesale').trim().slice(0, 80);
-          const category = String(r.category || 'Inventory').trim().slice(0, 50);
-          const skuId = String(r.sku_id || '').trim();
-          const addToSkus = r.add_to_skus !== false;
-          const rawMode = String(r.expense_mode || '').trim() as VendorExpenseMode;
-          const expenseMode: VendorExpenseMode = validExpenseModes.has(rawMode)
-            ? rawMode
-            : addToSkus
-              ? 'resale_stock'
-              : 'ingredient_supply';
-          const customFields = sanitizeCustomFields(r.custom_fields);
-
-          let sku: VendorSku | undefined;
-          if (addToSkus) {
-            sku = skuId
-              ? state.skus.find((s) => s.id === skuId)
-              : state.skus.find((s) => s.name.toLowerCase() === itemName.toLowerCase());
-
-            if (sku) {
-              sku.units_remaining = Math.round((sku.units_remaining + qty) * 1000) / 1000;
-              if (sku.units_remaining > (sku.initial_stock ?? 0)) {
-                sku.initial_stock = sku.units_remaining;
-              }
-              sku.cost_price = unitCost;
-              if (r.sell_price !== undefined && Number(r.sell_price) >= 0) {
-                sku.sell_price = Number(r.sell_price);
-              }
-              sku.updated = stamp;
-            } else {
-              const cleanBrand = String(r.brand || '').trim().slice(0, 60) || undefined;
-              const cleanUnit = String(r.unit || 'unit(s)').trim().slice(0, 20);
-              const newSku: VendorSku = {
-                id: randomHex(5),
-                sku_code: itemName.replace(/[^A-Za-z0-9]+/g, '-').toUpperCase().slice(0, 16),
-                canonical_key: buildCanonicalProductKey(itemName, cleanBrand, cleanUnit) || undefined,
-                specs: String(r.specs || '').trim().slice(0, 240) || undefined,
-                name: itemName,
-                brand: cleanBrand,
-                category,
-                unit: cleanUnit,
-                cost_price: unitCost,
-                sell_price:
-                  r.sell_price !== undefined && Number(r.sell_price) >= 0
-                    ? Number(r.sell_price)
-                    : Math.round(unitCost * 1.2),
-                units_remaining: qty,
-                initial_stock: qty,
-                reorder_level: 5,
-                published: true,
-                updated: stamp,
-              };
-              state.skus.unshift(newSku);
-              sku = newSku;
-            }
-          }
-          const paymentStatus = r.payment_status === 'credit' ? 'credit' : 'paid';
-          const totalCost = Math.round(qty * unitCost * 100) / 100;
-          const vatEligible = r.vat_eligible === undefined ? false : Boolean(r.vat_eligible);
-          const rTaxTyCd = r.tax_ty_cd ? normalizeKraTaxType(r.tax_ty_cd, 'B') : undefined;
-          const computedInputVat =
-            r.input_vat_amount !== undefined && Number.isFinite(Number(r.input_vat_amount))
-              ? Math.max(0, roundHalfUp2(Number(r.input_vat_amount)))
-              : vatEligible
-                ? calculateEtimsLineTax({
-                    qty: 1,
-                    unitPrice: totalCost,
-                    taxTyCd: rTaxTyCd || 'B',
-                    taxInclusive: true,
-                  }).taxAmt
-                : 0;
-          const supplierPinRaw = String(r.supplier_kra_pin || '').trim().toUpperCase().slice(0, 20);
-          const etimsCuInvcNo = String(r.etims_cu_invc_no || '').trim().slice(0, 60);
-          added.push({
-            id: randomHex(5),
-            sku_id: sku?.id,
-            item_name: itemName,
-            supplier,
-            category,
-            qty,
-            unit_cost: unitCost,
-            total_cost: totalCost,
-            date: String(r.date || cleanDate).slice(0, 10),
-            note: String(r.note || '').trim().slice(0, 160) || undefined,
-            payment_status: paymentStatus,
-            paid: r.paid === undefined ? paymentStatus !== 'credit' : Boolean(r.paid),
-            expense_mode: expenseMode,
-            ...(rTaxTyCd ? { tax_ty_cd: rTaxTyCd } : {}),
-            ...(vatEligible ? { vat_eligible: true } : {}),
-            ...(computedInputVat > 0 ? { input_vat_amount: computedInputVat } : {}),
-            ...(supplierPinRaw ? { supplier_kra_pin: supplierPinRaw } : {}),
-            ...(etimsCuInvcNo ? { etims_cu_invc_no: etimsCuInvcNo } : {}),
-            ...(customFields ? { custom_fields: customFields } : {}),
-          });
         }
-        state.restocks = [...added, ...state.restocks];
-        await saveVendorState(env.DB, user.uid, state);
-        await rebuildVendorListings(env.DB, user, state.skus);
-        return json({ skus: state.skus, restocks: state.restocks });
+        const touchedSkuIds = new Set<string>();
+        const { state, version } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
+          touchedSkuIds.clear();
+          const added: VendorRestockPurchase[] = [];
+          for (const raw of itemsRaw) {
+            if (!raw || typeof raw !== 'object') continue;
+            const r = raw as Record<string, unknown>;
+            const itemName = String(r.item_name ?? r.name ?? '').trim().slice(0, 100);
+            if (!itemName) continue;
+            const qty = Number(r.qty ?? 0);
+            const unitCost = Number(r.unit_cost ?? 0);
+            const supplier = String(r.supplier || 'Wholesale').trim().slice(0, 80);
+            const category = String(r.category || 'Inventory').trim().slice(0, 50);
+            const skuId = String(r.sku_id || '').trim();
+            const addToSkus = r.add_to_skus !== false;
+            const rawMode = String(r.expense_mode || '').trim() as VendorExpenseMode;
+            const expenseMode: VendorExpenseMode = validExpenseModes.has(rawMode)
+              ? rawMode
+              : addToSkus
+                ? 'resale_stock'
+                : 'ingredient_supply';
+            const customFields = sanitizeCustomFields(r.custom_fields);
+
+            let sku: VendorSku | undefined;
+            if (addToSkus) {
+              sku = skuId
+                ? s.skus.find((k) => k.id === skuId)
+                : s.skus.find((k) => k.name.toLowerCase() === itemName.toLowerCase());
+
+              if (sku) {
+                sku.units_remaining = Math.round((sku.units_remaining + qty) * 1000) / 1000;
+                if (sku.units_remaining > (sku.initial_stock ?? 0)) {
+                  sku.initial_stock = sku.units_remaining;
+                }
+                sku.cost_price = unitCost;
+                if (r.sell_price !== undefined && Number(r.sell_price) >= 0) {
+                  sku.sell_price = Number(r.sell_price);
+                }
+                sku.updated = stamp;
+              } else {
+                const cleanBrand = String(r.brand || '').trim().slice(0, 60) || undefined;
+                const cleanUnit = String(r.unit || 'unit(s)').trim().slice(0, 20);
+                const newSku: VendorSku = {
+                  id: randomHex(5),
+                  sku_code: itemName.replace(/[^A-Za-z0-9]+/g, '-').toUpperCase().slice(0, 16),
+                  canonical_key: buildCanonicalProductKey(itemName, cleanBrand, cleanUnit) || undefined,
+                  specs: String(r.specs || '').trim().slice(0, 240) || undefined,
+                  name: itemName,
+                  brand: cleanBrand,
+                  category,
+                  unit: cleanUnit,
+                  cost_price: unitCost,
+                  sell_price:
+                    r.sell_price !== undefined && Number(r.sell_price) >= 0
+                      ? Number(r.sell_price)
+                      : Math.round(unitCost * 1.2),
+                  units_remaining: qty,
+                  initial_stock: qty,
+                  reorder_level: 5,
+                  published: true,
+                  updated: stamp,
+                };
+                s.skus.unshift(newSku);
+                sku = newSku;
+              }
+              if (sku) touchedSkuIds.add(sku.id);
+            }
+            const paymentStatus = r.payment_status === 'credit' ? 'credit' : 'paid';
+            const totalCost = Math.round(qty * unitCost * 100) / 100;
+            const vatEligible = r.vat_eligible === undefined ? false : Boolean(r.vat_eligible);
+            const rTaxTyCd = r.tax_ty_cd ? normalizeKraTaxType(r.tax_ty_cd, 'B') : undefined;
+            const computedInputVat =
+              r.input_vat_amount !== undefined && Number.isFinite(Number(r.input_vat_amount))
+                ? Math.max(0, roundHalfUp2(Number(r.input_vat_amount)))
+                : vatEligible
+                  ? calculateEtimsLineTax({
+                      qty: 1,
+                      unitPrice: totalCost,
+                      taxTyCd: rTaxTyCd || 'B',
+                      taxInclusive: true,
+                    }).taxAmt
+                  : 0;
+            const supplierPinRaw = String(r.supplier_kra_pin || '').trim().toUpperCase().slice(0, 20);
+            const etimsCuInvcNo = String(r.etims_cu_invc_no || '').trim().slice(0, 60);
+            added.push({
+              id: randomHex(5),
+              sku_id: sku?.id,
+              item_name: itemName,
+              supplier,
+              category,
+              qty,
+              unit_cost: unitCost,
+              total_cost: totalCost,
+              date: String(r.date || cleanDate).slice(0, 10),
+              note: String(r.note || '').trim().slice(0, 160) || undefined,
+              payment_status: paymentStatus,
+              paid: r.paid === undefined ? paymentStatus !== 'credit' : Boolean(r.paid),
+              expense_mode: expenseMode,
+              ...(rTaxTyCd ? { tax_ty_cd: rTaxTyCd } : {}),
+              ...(vatEligible ? { vat_eligible: true } : {}),
+              ...(computedInputVat > 0 ? { input_vat_amount: computedInputVat } : {}),
+              ...(supplierPinRaw ? { supplier_kra_pin: supplierPinRaw } : {}),
+              ...(etimsCuInvcNo ? { etims_cu_invc_no: etimsCuInvcNo } : {}),
+              ...(customFields ? { custom_fields: customFields } : {}),
+            });
+          }
+          s.restocks = [...added, ...s.restocks];
+          return { changed: added.length > 0, result: undefined };
+        });
+        await syncTouchedVendorListingsEdge(env.DB, user, state.skus, touchedSkuIds, true);
+        return json({ skus: state.skus, restocks: state.restocks, state_version: version });
       }
 
       if (pathname === '/api/business/restocks/manage' && request.method === 'POST') {
@@ -4652,56 +4874,60 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const action = body.action === 'delete' ? 'delete' : 'update';
         if (!id) return json({ error: 'Missing restock id' }, 400);
         const stamp = nowUtcIso();
-        const state = await loadVendorState(env.DB, user.uid);
-        const idx = state.restocks.findIndex((r) => r.id === id);
-        if (idx < 0) return json({ error: 'Restock record not found' }, 404);
-        const existing = state.restocks[idx];
-        const sku = existing.sku_id ? state.skus.find((s) => s.id === existing.sku_id) : undefined;
-
-        if (action === 'delete') {
-          if (sku) {
-            sku.units_remaining = Math.max(0, Math.round((sku.units_remaining - existing.qty) * 1000) / 1000);
-            sku.updated = stamp;
+        const touchedSkuIds = new Set<string>();
+        const { state, version } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
+          touchedSkuIds.clear();
+          const idx = s.restocks.findIndex((r) => r.id === id);
+          if (idx < 0) throw new EdgeApiError(404, 'Restock record not found');
+          const existing = s.restocks[idx];
+          const sku = existing.sku_id ? s.skus.find((k) => k.id === existing.sku_id) : undefined;
+          if (action === 'delete') {
+            if (sku) {
+              sku.units_remaining = Math.max(0, Math.round((sku.units_remaining - existing.qty) * 1000) / 1000);
+              sku.updated = stamp;
+              touchedSkuIds.add(sku.id);
+            }
+            s.restocks.splice(idx, 1);
+          } else {
+            const nextQty = body.qty !== undefined ? Number(body.qty) : existing.qty;
+            const nextCost = body.unit_cost !== undefined ? Number(body.unit_cost) : existing.unit_cost;
+            if (!Number.isFinite(nextQty) || nextQty <= 0 || !Number.isFinite(nextCost) || nextCost < 0) {
+              throw new EdgeApiError(400, 'Enter valid quantity and unit cost');
+            }
+            const deltaQty = nextQty - existing.qty;
+            if (sku) {
+              sku.units_remaining = Math.max(0, Math.round((sku.units_remaining + deltaQty) * 1000) / 1000);
+              sku.cost_price = nextCost;
+              sku.updated = stamp;
+              touchedSkuIds.add(sku.id);
+            }
+            const payStatus =
+              body.payment_status === 'credit' || body.payment_status === 'paid'
+                ? body.payment_status
+                : existing.payment_status || 'paid';
+            s.restocks[idx] = {
+              ...existing,
+              supplier:
+                body.supplier !== undefined
+                  ? String(body.supplier).trim().slice(0, 80) || existing.supplier
+                  : existing.supplier,
+              category:
+                body.category !== undefined
+                  ? String(body.category).trim().slice(0, 50) || existing.category
+                  : existing.category,
+              qty: nextQty,
+              unit_cost: nextCost,
+              total_cost: Math.round(nextQty * nextCost * 100) / 100,
+              date: body.date !== undefined ? String(body.date).slice(0, 10) || existing.date : existing.date,
+              note: body.note !== undefined ? String(body.note).trim().slice(0, 160) || undefined : existing.note,
+              payment_status: payStatus,
+              paid: body.paid !== undefined ? Boolean(body.paid) : payStatus !== 'credit',
+            };
           }
-          state.restocks.splice(idx, 1);
-        } else {
-          const nextQty = body.qty !== undefined ? Number(body.qty) : existing.qty;
-          const nextCost = body.unit_cost !== undefined ? Number(body.unit_cost) : existing.unit_cost;
-          if (!Number.isFinite(nextQty) || nextQty <= 0 || !Number.isFinite(nextCost) || nextCost < 0) {
-            return json({ error: 'Enter valid quantity and unit cost' }, 400);
-          }
-          const deltaQty = nextQty - existing.qty;
-          if (sku) {
-            sku.units_remaining = Math.max(0, Math.round((sku.units_remaining + deltaQty) * 1000) / 1000);
-            sku.cost_price = nextCost;
-            sku.updated = stamp;
-          }
-          const payStatus =
-            body.payment_status === 'credit' || body.payment_status === 'paid'
-              ? body.payment_status
-              : existing.payment_status || 'paid';
-          state.restocks[idx] = {
-            ...existing,
-            supplier:
-              body.supplier !== undefined
-                ? String(body.supplier).trim().slice(0, 80) || existing.supplier
-                : existing.supplier,
-            category:
-              body.category !== undefined
-                ? String(body.category).trim().slice(0, 50) || existing.category
-                : existing.category,
-            qty: nextQty,
-            unit_cost: nextCost,
-            total_cost: Math.round(nextQty * nextCost * 100) / 100,
-            date: body.date !== undefined ? String(body.date).slice(0, 10) || existing.date : existing.date,
-            note: body.note !== undefined ? String(body.note).trim().slice(0, 160) || undefined : existing.note,
-            payment_status: payStatus,
-            paid: body.paid !== undefined ? Boolean(body.paid) : payStatus !== 'credit',
-          };
-        }
-        await saveVendorState(env.DB, user.uid, state);
-        await rebuildVendorListings(env.DB, user, state.skus);
-        return json({ skus: state.skus, restocks: state.restocks });
+          return { changed: true, result: undefined };
+        });
+        await syncTouchedVendorListingsEdge(env.DB, user, state.skus, touchedSkuIds, false);
+        return json({ skus: state.skus, restocks: state.restocks, state_version: version });
       }
 
       if (pathname === '/api/business/sales' && request.method === 'POST') {
@@ -4712,13 +4938,6 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         }
         const cleanDate = String(body.date || todayIso(env)).slice(0, 10) || todayIso(env);
         const stamp = nowUtcIso();
-        const state = await loadVendorState(env.DB, user.uid);
-        const cfg = sanitizePublicEtimsConfig(
-          state.etims_config,
-          Boolean(state.etims_cmc_enc),
-          state.etims_cmc_masked || undefined
-        );
-
         let requestedReceiptId = '';
         for (const raw of itemsRaw) {
           if (raw && typeof raw === 'object') {
@@ -4729,387 +4948,453 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             }
           }
         }
-        if (requestedReceiptId && state.sales.some((s) => s.receipt_id === requestedReceiptId)) {
+        // Pre-reserve KRA invoice number outside CAS retry loop only if shop has eTIMS auto-fiscalize enabled
+        const preState = await loadVendorState(env.DB, user.uid);
+        const preCfg = sanitizePublicEtimsConfig(
+          preState.etims_config,
+          Boolean(preState.etims_cmc_enc),
+          preState.etims_cmc_masked || undefined
+        );
+        if (requestedReceiptId && preState.sales.some((s) => s.receipt_id === requestedReceiptId)) {
           return json({
-            skus: state.skus,
-            sales: state.sales,
+            skus: preState.skus,
+            sales: preState.sales,
             receipt_id: requestedReceiptId,
-            etims_config: cfg,
-            etims_queue: state.etims_queue || [],
-            mpesa_c2b_pool: (state.mpesa_c2b_pool || []).slice(0, 40),
+            etims_config: preCfg,
+            etims_queue: preState.etims_queue || [],
+            mpesa_c2b_pool: (preState.mpesa_c2b_pool || []).slice(0, 40),
             idempotent_replay: true,
           });
         }
+        const wantsAutoFiscalize =
+          preCfg.mode !== 'disabled' &&
+          Boolean(preCfg.auto_fiscalize_pos) &&
+          Boolean(preCfg.tin) &&
+          itemsRaw.some((raw) => raw && typeof raw === 'object' && (raw as Record<string, unknown>).auto_fiscalize !== false);
+        const reservedInvcNo = wantsAutoFiscalize
+          ? await nextEtimsInvcNoEdge(env.DB, user.uid, preCfg.last_invc_no)
+          : null;
 
-        const added: VendorSale[] = [];
-        const etimsLines: Array<{ sku: VendorSku; qty: number; unitPrice: number; taxTyCd: KraTaxTypeCode }> = [];
-        let batchReceiptId = requestedReceiptId || `rcpt_${randomHex(5)}`;
-        let batchReceiptNo = `MZ-${cleanDate.replace(/-/g, '')}-${randomHex(2).toUpperCase()}`;
-        let batchPm: SalePaymentMethod = 'cash';
-        let batchCustName: string | undefined;
-        let batchCustPhone: string | undefined;
-        let batchCustPin: string | undefined;
-        let batchCashierName: string | undefined;
-        let batchPaymentRef: string | undefined;
-        let batchC2bTransId: string | undefined;
-        let batchCreditDueDate: string | undefined;
-        let batchCreditPaid = false;
-        let shouldAutoFiscalize = false;
-        let sumSplitCash = 0;
-        let sumSplitMpesa = 0;
-        let sumSplitCard = 0;
-        let sumSplitWallet = 0;
-        let sumSplitBank = 0;
-
-        for (const raw of itemsRaw) {
-          if (!raw || typeof raw !== 'object') continue;
-          const r = raw as Record<string, unknown>;
-          const skuId = String(r.sku_id || '').trim();
-          const sku = state.skus.find((s) => s.id === skuId);
-          if (!sku) return json({ error: 'Selected SKU not found' }, 404);
-          const qty = Number(r.qty ?? 0);
-          if (!Number.isFinite(qty) || qty <= 0) {
-            return json({ error: `Quantity must be above 0 for "${sku.name}"` }, 400);
-          }
-          const unitPrice =
-            r.unit_price !== undefined && Number(r.unit_price) >= 0 ? Number(r.unit_price) : sku.sell_price;
-          sku.units_remaining = Math.max(0, Math.round((sku.units_remaining - qty) * 1000) / 1000);
-          sku.updated = stamp;
-
-          if (typeof r.receipt_id === 'string' && r.receipt_id.trim()) {
-            batchReceiptId = r.receipt_id.trim().slice(0, 48);
-          }
-          if (typeof r.receipt_no === 'string' && r.receipt_no.trim()) {
-            batchReceiptNo = r.receipt_no.trim().slice(0, 48);
-          }
-
-          const total = roundHalfUp2(qty * unitPrice);
-          const cogs = roundHalfUp2(qty * sku.cost_price);
-          const pm = sanitizeSalePaymentMethod(r.payment_method, 'cash');
-          batchPm = pm;
-
-          const custPinRaw = String(r.customer_kra_pin || '').trim().toUpperCase().slice(0, 20);
-          if (custPinRaw && !isValidKraPin(custPinRaw)) {
-            return json(
-              { error: 'Customer KRA PIN must follow Kenyan PIN format (e.g. A001234567Z or P051234567A)' },
-              400
+        const touchedSkuIds = new Set<string>();
+        const { state: committedState, result: commitMeta, version: committedVersion } = await mutateVendorStateEdge(
+          env.DB,
+          user.uid,
+          (s) => {
+            touchedSkuIds.clear();
+            const cfg = sanitizePublicEtimsConfig(
+              s.etims_config,
+              Boolean(s.etims_cmc_enc),
+              s.etims_cmc_masked || undefined
             );
-          }
-          const custName = String(r.customer_name || '').trim().slice(0, 60) || undefined;
-          const custPhone = String(r.customer_phone || '').trim().slice(0, 24) || undefined;
-          const rawDue = String(r.credit_due_date || '').trim();
-          const creditDueDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDue) ? rawDue : undefined;
-          const cashierName = typeof r.cashier_name === 'string' ? r.cashier_name.slice(0, 60) : undefined;
-          if (custName) batchCustName = custName;
-          if (custPhone) batchCustPhone = custPhone;
-          if (custPinRaw) batchCustPin = custPinRaw;
-          if (creditDueDate) batchCreditDueDate = creditDueDate;
-          if (cashierName) batchCashierName = cashierName;
-
-          const taxTyCd = r.tax_ty_cd
-            ? normalizeKraTaxType(r.tax_ty_cd, effectiveTaxTypeForSku(sku, cfg.tax_regime, cfg.default_tax_ty_cd))
-            : effectiveTaxTypeForSku(sku, cfg.tax_regime, cfg.default_tax_ty_cd);
-          const taxCalc = calculateEtimsLineTax({
-            qty,
-            unitPrice,
-            taxTyCd,
-            taxInclusive: cfg.prices_tax_inclusive,
-          });
-          etimsLines.push({ sku, qty, unitPrice, taxTyCd });
-          if (r.auto_fiscalize !== false && cfg.mode !== 'disabled' && cfg.auto_fiscalize_pos && cfg.tin) {
-            shouldAutoFiscalize = true;
-          }
-
-          const paymentProvider = String(r.payment_provider || '').trim().slice(0, 64) || undefined;
-          const paymentReference = String(r.payment_reference || '').trim().toUpperCase().slice(0, 64) || undefined;
-          const c2bTransId = String(r.c2b_trans_id || '').trim().toUpperCase().slice(0, 40) || undefined;
-          const captureMode: SaleCaptureMode = sanitizeCaptureMode(r.capture_mode, 'MANUAL');
-          const bankRail = sanitizeBankTransferRail(r.bank_rail);
-          const bankAccountId = String(r.bank_account_id || '').trim().slice(0, 48) || undefined;
-          const rawSettlement = sanitizeBankSettlementStatus(r.settlement_status);
-          const settlementStatus: BankSettlementStatus | undefined =
-            rawSettlement ||
-            (pm === 'bank_transfer'
-              ? bankRail === 'EFT' || bankRail === 'RTGS'
-                ? 'pending_clearance'
-                : 'verified'
-              : undefined);
-          if (paymentReference) batchPaymentRef = paymentReference;
-          if (c2bTransId) batchC2bTransId = c2bTransId;
-
-          const cashAmt =
-            r.cash_amount !== undefined && Number.isFinite(Number(r.cash_amount))
-              ? Number(r.cash_amount)
-              : pm === 'cash'
-                ? total
-                : 0;
-          const mpesaAmt =
-            r.mpesa_amount !== undefined && Number.isFinite(Number(r.mpesa_amount))
-              ? Number(r.mpesa_amount)
-              : pm === 'mpesa'
-                ? total
-                : 0;
-          const cardAmt =
-            r.card_amount !== undefined && Number.isFinite(Number(r.card_amount))
-              ? Number(r.card_amount)
-              : pm === 'card'
-                ? total
-                : 0;
-          const walletAmt =
-            r.wallet_amount !== undefined && Number.isFinite(Number(r.wallet_amount))
-              ? Number(r.wallet_amount)
-              : pm === 'wallet_qr'
-                ? total
-                : 0;
-          const bankAmt =
-            r.bank_amount !== undefined && Number.isFinite(Number(r.bank_amount))
-              ? Number(r.bank_amount)
-              : pm === 'bank_transfer'
-                ? total
-                : 0;
-
-          sumSplitCash += cashAmt;
-          sumSplitMpesa += mpesaAmt;
-          sumSplitCard += cardAmt;
-          sumSplitWallet += walletAmt;
-          sumSplitBank += bankAmt;
-
-          const isPaidLine = r.paid === undefined ? pm !== 'credit' : Boolean(r.paid);
-          if (pm === 'credit' && isPaidLine) batchCreditPaid = true;
-
-          added.push({
-            id: randomHex(5),
-            receipt_id: batchReceiptId,
-            receipt_no: batchReceiptNo,
-            sku_id: sku.id,
-            sku_name: sku.name,
-            ...(sku.image_url ? { image_url: sku.image_url } : {}),
-            qty,
-            unit_price: unitPrice,
-            cost_price: sku.cost_price,
-            total,
-            profit: roundHalfUp2(total - cogs),
-            channel: 'manual',
-            date: String(r.date || cleanDate).slice(0, 10),
-            note: String(r.note || '').trim().slice(0, 160) || undefined,
-            payment_method: pm,
-            capture_mode: captureMode,
-            ...(c2bTransId ? { c2b_trans_id: c2bTransId } : {}),
-            cash_amount: cashAmt,
-            mpesa_amount: mpesaAmt,
-            card_amount: cardAmt,
-            wallet_amount: walletAmt,
-            bank_amount: bankAmt,
-            ...(paymentProvider ? { payment_provider: paymentProvider } : {}),
-            ...(paymentReference ? { payment_reference: paymentReference } : {}),
-            ...(bankRail ? { bank_rail: bankRail } : {}),
-            ...(bankAccountId ? { bank_account_id: bankAccountId } : {}),
-            ...(settlementStatus ? { settlement_status: settlementStatus } : {}),
-            customer_name: custName,
-            ...(custPhone ? { customer_phone: custPhone } : {}),
-            ...(custPinRaw ? { customer_kra_pin: custPinRaw } : {}),
-            ...(creditDueDate ? { credit_due_date: creditDueDate } : {}),
-            paid: isPaidLine,
-            ...(pm === 'credit' && isPaidLine ? { credit_paid_amount: total, credit_settled_at: stamp } : {}),
-            cashier_id: typeof r.cashier_id === 'string' ? r.cashier_id.slice(0, 40) : undefined,
-            cashier_name: cashierName,
-            tax_ty_cd: taxTyCd,
-            taxable_amount: taxCalc.taxblAmt,
-            tax_amount: taxCalc.taxAmt,
-            rcpt_ty_cd: 'S',
-          });
-        }
-
-        if (batchPm === 'bank_transfer' && (!batchPaymentRef || batchPaymentRef.length < 3)) {
-          return json({ error: 'Bank Transfer / PesaLink reference number is required' }, 400);
-        }
-        if (batchPm === 'split' && sumSplitBank > 0.01 && (!batchPaymentRef || batchPaymentRef.length < 3)) {
-          return json({ error: 'Bank Transfer / PesaLink reference number is required for split bank payments' }, 400);
-        }
-        if (batchPm === 'credit') {
-          if (!batchCustName) {
-            return json({ error: 'Customer name is required for Credit (Accounts Receivable) sales' }, 400);
-          }
-          if (!batchCreditPaid && !batchCreditDueDate) {
-            return json({ error: 'Select a payment due date for unpaid Credit sales' }, 400);
-          }
-        }
-
-        const lockRef = batchC2bTransId || batchPaymentRef;
-        if (
-          lockRef &&
-          (batchPm === 'mpesa' ||
-            batchPm === 'wallet_qr' ||
-            batchPm === 'card' ||
-            batchPm === 'bank_transfer' ||
-            batchPm === 'split')
-        ) {
-          const claimedC2b = (state.mpesa_c2b_pool || []).find(
-            (tx) => tx.trans_id === lockRef && tx.status === 'CLAIMED' && tx.claimed_receipt_id !== batchReceiptId
-          );
-          if (claimedC2b) {
-            return json(
-              {
-                error: `Transaction ${lockRef} was already claimed by receipt ${claimedC2b.claimed_receipt_id || 'earlier checkout'}.`,
-              },
-              409
-            );
-          }
-          const dupSale = findDuplicatePaymentReference(state.sales, lockRef, batchReceiptId, batchPm);
-          if (dupSale) {
-            return json(
-              {
-                error: `Payment reference ${lockRef} has already been recorded on receipt ${dupSale.receipt_no || dupSale.receipt_id || dupSale.id}.`,
-              },
-              409
-            );
-          }
-        }
-
-        const c2bNeedle = batchC2bTransId || batchPaymentRef;
-        if (c2bNeedle && Array.isArray(state.mpesa_c2b_pool)) {
-          const poolTx = state.mpesa_c2b_pool.find(
-            (tx) => tx.trans_id === c2bNeedle && tx.status === 'UNCLAIMED'
-          );
-          if (poolTx) {
-            poolTx.status = 'CLAIMED';
-            poolTx.claimed_receipt_id = batchReceiptId;
-            poolTx.claimed_sale_id = added[0]?.id;
-            for (const s of added) {
-              if (!s.c2b_trans_id) s.c2b_trans_id = poolTx.trans_id;
+            if (requestedReceiptId && s.sales.some((row) => row.receipt_id === requestedReceiptId)) {
+              return {
+                changed: false,
+                result: {
+                  idempotentReplay: true,
+                  batchReceiptId: requestedReceiptId,
+                  batchReceiptNo: '',
+                  pendingQueueItem: null as EtimsQueueItem | null,
+                  cfg,
+                },
+              };
             }
+            const added: VendorSale[] = [];
+            const etimsLines: Array<{ sku: VendorSku; qty: number; unitPrice: number; taxTyCd: KraTaxTypeCode }> = [];
+            let batchReceiptId = requestedReceiptId || `rcpt_${randomHex(5)}`;
+            let batchReceiptNo = `MZ-${cleanDate.replace(/-/g, '')}-${randomHex(2).toUpperCase()}`;
+            let batchPm: SalePaymentMethod = 'cash';
+            let batchCustName: string | undefined;
+            let batchCustPhone: string | undefined;
+            let batchCustPin: string | undefined;
+            let batchCashierName: string | undefined;
+            let batchPaymentRef: string | undefined;
+            let batchC2bTransId: string | undefined;
+            let batchCreditDueDate: string | undefined;
+            let batchCreditPaid = false;
+            let shouldAutoFiscalize = false;
+            let sumSplitCash = 0;
+            let sumSplitMpesa = 0;
+            let sumSplitCard = 0;
+            let sumSplitWallet = 0;
+            let sumSplitBank = 0;
+
+            for (const raw of itemsRaw) {
+              if (!raw || typeof raw !== 'object') continue;
+              const r = raw as Record<string, unknown>;
+              const skuId = String(r.sku_id || '').trim();
+              const sku = s.skus.find((k) => k.id === skuId);
+              if (!sku) throw new EdgeApiError(404, 'Selected SKU not found');
+              const qty = Number(r.qty ?? 0);
+              if (!Number.isFinite(qty) || qty <= 0) {
+                throw new EdgeApiError(400, `Quantity must be above 0 for "${sku.name}"`);
+              }
+              const unitPrice =
+                r.unit_price !== undefined && Number(r.unit_price) >= 0 ? Number(r.unit_price) : sku.sell_price;
+              sku.units_remaining = Math.max(0, Math.round((sku.units_remaining - qty) * 1000) / 1000);
+              sku.updated = stamp;
+              touchedSkuIds.add(sku.id);
+
+              if (typeof r.receipt_id === 'string' && r.receipt_id.trim()) {
+                batchReceiptId = r.receipt_id.trim().slice(0, 48);
+              }
+              if (typeof r.receipt_no === 'string' && r.receipt_no.trim()) {
+                batchReceiptNo = r.receipt_no.trim().slice(0, 48);
+              }
+
+              const total = roundHalfUp2(qty * unitPrice);
+              const cogs = roundHalfUp2(qty * sku.cost_price);
+              const pm = sanitizeSalePaymentMethod(r.payment_method, 'cash');
+              batchPm = pm;
+
+              const custPinRaw = String(r.customer_kra_pin || '').trim().toUpperCase().slice(0, 20);
+              if (custPinRaw && !isValidKraPin(custPinRaw)) {
+                throw new EdgeApiError(
+                  400,
+                  'Customer KRA PIN must follow Kenyan PIN format (e.g. A001234567Z or P051234567A)'
+                );
+              }
+              const custName = String(r.customer_name || '').trim().slice(0, 60) || undefined;
+              const custPhone = String(r.customer_phone || '').trim().slice(0, 24) || undefined;
+              const rawDue = String(r.credit_due_date || '').trim();
+              const creditDueDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDue) ? rawDue : undefined;
+              const cashierName = typeof r.cashier_name === 'string' ? r.cashier_name.slice(0, 60) : undefined;
+              if (custName) batchCustName = custName;
+              if (custPhone) batchCustPhone = custPhone;
+              if (custPinRaw) batchCustPin = custPinRaw;
+              if (creditDueDate) batchCreditDueDate = creditDueDate;
+              if (cashierName) batchCashierName = cashierName;
+
+              const taxTyCd = r.tax_ty_cd
+                ? normalizeKraTaxType(r.tax_ty_cd, effectiveTaxTypeForSku(sku, cfg.tax_regime, cfg.default_tax_ty_cd))
+                : effectiveTaxTypeForSku(sku, cfg.tax_regime, cfg.default_tax_ty_cd);
+              const taxCalc = calculateEtimsLineTax({
+                qty,
+                unitPrice,
+                taxTyCd,
+                taxInclusive: cfg.prices_tax_inclusive,
+              });
+              etimsLines.push({ sku, qty, unitPrice, taxTyCd });
+              if (r.auto_fiscalize !== false && cfg.mode !== 'disabled' && cfg.auto_fiscalize_pos && cfg.tin) {
+                shouldAutoFiscalize = true;
+              }
+
+              const paymentProvider = String(r.payment_provider || '').trim().slice(0, 64) || undefined;
+              const paymentReference = String(r.payment_reference || '').trim().toUpperCase().slice(0, 64) || undefined;
+              const c2bTransId = String(r.c2b_trans_id || '').trim().toUpperCase().slice(0, 40) || undefined;
+              const captureMode: SaleCaptureMode = sanitizeCaptureMode(r.capture_mode, 'MANUAL');
+              const bankRail = sanitizeBankTransferRail(r.bank_rail);
+              const bankAccountId = String(r.bank_account_id || '').trim().slice(0, 48) || undefined;
+              const rawSettlement = sanitizeBankSettlementStatus(r.settlement_status);
+              const settlementStatus: BankSettlementStatus | undefined =
+                rawSettlement ||
+                (pm === 'bank_transfer'
+                  ? bankRail === 'EFT' || bankRail === 'RTGS'
+                    ? 'pending_clearance'
+                    : 'verified'
+                  : undefined);
+              if (paymentReference) batchPaymentRef = paymentReference;
+              if (c2bTransId) batchC2bTransId = c2bTransId;
+
+              const cashAmt =
+                r.cash_amount !== undefined && Number.isFinite(Number(r.cash_amount))
+                  ? Number(r.cash_amount)
+                  : pm === 'cash'
+                    ? total
+                    : 0;
+              const mpesaAmt =
+                r.mpesa_amount !== undefined && Number.isFinite(Number(r.mpesa_amount))
+                  ? Number(r.mpesa_amount)
+                  : pm === 'mpesa'
+                    ? total
+                    : 0;
+              const cardAmt =
+                r.card_amount !== undefined && Number.isFinite(Number(r.card_amount))
+                  ? Number(r.card_amount)
+                  : pm === 'card'
+                    ? total
+                    : 0;
+              const walletAmt =
+                r.wallet_amount !== undefined && Number.isFinite(Number(r.wallet_amount))
+                  ? Number(r.wallet_amount)
+                  : pm === 'wallet_qr'
+                    ? total
+                    : 0;
+              const bankAmt =
+                r.bank_amount !== undefined && Number.isFinite(Number(r.bank_amount))
+                  ? Number(r.bank_amount)
+                  : pm === 'bank_transfer'
+                    ? total
+                    : 0;
+
+              sumSplitCash += cashAmt;
+              sumSplitMpesa += mpesaAmt;
+              sumSplitCard += cardAmt;
+              sumSplitWallet += walletAmt;
+              sumSplitBank += bankAmt;
+
+              const isPaidLine = r.paid === undefined ? pm !== 'credit' : Boolean(r.paid);
+              if (pm === 'credit' && isPaidLine) batchCreditPaid = true;
+
+              added.push({
+                id: randomHex(5),
+                receipt_id: batchReceiptId,
+                receipt_no: batchReceiptNo,
+                sku_id: sku.id,
+                sku_name: sku.name,
+                ...(sku.image_url ? { image_url: sku.image_url } : {}),
+                qty,
+                unit_price: unitPrice,
+                cost_price: sku.cost_price,
+                total,
+                profit: roundHalfUp2(total - cogs),
+                channel: 'manual',
+                date: String(r.date || cleanDate).slice(0, 10),
+                note: String(r.note || '').trim().slice(0, 160) || undefined,
+                payment_method: pm,
+                capture_mode: captureMode,
+                ...(c2bTransId ? { c2b_trans_id: c2bTransId } : {}),
+                cash_amount: cashAmt,
+                mpesa_amount: mpesaAmt,
+                card_amount: cardAmt,
+                wallet_amount: walletAmt,
+                bank_amount: bankAmt,
+                ...(paymentProvider ? { payment_provider: paymentProvider } : {}),
+                ...(paymentReference ? { payment_reference: paymentReference } : {}),
+                ...(bankRail ? { bank_rail: bankRail } : {}),
+                ...(bankAccountId ? { bank_account_id: bankAccountId } : {}),
+                ...(settlementStatus ? { settlement_status: settlementStatus } : {}),
+                customer_name: custName,
+                ...(custPhone ? { customer_phone: custPhone } : {}),
+                ...(custPinRaw ? { customer_kra_pin: custPinRaw } : {}),
+                ...(creditDueDate ? { credit_due_date: creditDueDate } : {}),
+                paid: isPaidLine,
+                ...(pm === 'credit' && isPaidLine ? { credit_paid_amount: total, credit_settled_at: stamp } : {}),
+                cashier_id: typeof r.cashier_id === 'string' ? r.cashier_id.slice(0, 40) : undefined,
+                cashier_name: cashierName,
+                tax_ty_cd: taxTyCd,
+                taxable_amount: taxCalc.taxblAmt,
+                tax_amount: taxCalc.taxAmt,
+                rcpt_ty_cd: 'S',
+              });
+            }
+
+            if (batchPm === 'bank_transfer' && (!batchPaymentRef || batchPaymentRef.length < 3)) {
+              throw new EdgeApiError(400, 'Bank Transfer / PesaLink reference number is required');
+            }
+            if (batchPm === 'split' && sumSplitBank > 0.01 && (!batchPaymentRef || batchPaymentRef.length < 3)) {
+              throw new EdgeApiError(400, 'Bank Transfer / PesaLink reference number is required for split bank payments');
+            }
+            if (batchPm === 'credit') {
+              if (!batchCustName) {
+                throw new EdgeApiError(400, 'Customer name is required for Credit (Accounts Receivable) sales');
+              }
+              if (!batchCreditPaid && !batchCreditDueDate) {
+                throw new EdgeApiError(400, 'Select a payment due date for unpaid Credit sales');
+              }
+            }
+
+            const lockRef = batchC2bTransId || batchPaymentRef;
+            if (
+              lockRef &&
+              (batchPm === 'mpesa' ||
+                batchPm === 'wallet_qr' ||
+                batchPm === 'card' ||
+                batchPm === 'bank_transfer' ||
+                batchPm === 'split')
+            ) {
+              const claimedC2b = (s.mpesa_c2b_pool || []).find(
+                (tx) => tx.trans_id === lockRef && tx.status === 'CLAIMED' && tx.claimed_receipt_id !== batchReceiptId
+              );
+              if (claimedC2b) {
+                throw new EdgeApiError(
+                  409,
+                  `Transaction ${lockRef} was already claimed by receipt ${claimedC2b.claimed_receipt_id || 'earlier checkout'}.`
+                );
+              }
+              const dupSale = findDuplicatePaymentReference(s.sales, lockRef, batchReceiptId, batchPm);
+              if (dupSale) {
+                throw new EdgeApiError(
+                  409,
+                  `Payment reference ${lockRef} has already been recorded on receipt ${dupSale.receipt_no || dupSale.receipt_id || dupSale.id}.`
+                );
+              }
+            }
+
+            const c2bNeedle = batchC2bTransId || batchPaymentRef;
+            if (c2bNeedle && Array.isArray(s.mpesa_c2b_pool)) {
+              const poolTx = s.mpesa_c2b_pool.find(
+                (tx) => tx.trans_id === c2bNeedle && tx.status === 'UNCLAIMED'
+              );
+              if (poolTx) {
+                poolTx.status = 'CLAIMED';
+                poolTx.claimed_receipt_id = batchReceiptId;
+                poolTx.claimed_sale_id = added[0]?.id;
+                for (const row of added) {
+                  if (!row.c2b_trans_id) row.c2b_trans_id = poolTx.trans_id;
+                }
+              }
+            }
+
+            let pendingQueueItem: EtimsQueueItem | null = null;
+            if (shouldAutoFiscalize && cfg.mode !== 'disabled' && cfg.tin) {
+              const nextInvcNo = reservedInvcNo || Math.max(1, Number(cfg.last_invc_no || 0) + 1);
+              cfg.last_invc_no = Math.max(Number(cfg.last_invc_no || 0), nextInvcNo);
+              s.etims_config = cfg;
+
+              const resolvedPmtTyCd =
+                batchPm === 'split'
+                  ? resolveSplitPrimaryKraCode({
+                      cash: sumSplitCash,
+                      mpesa: sumSplitMpesa,
+                      card: sumSplitCard,
+                      wallet: sumSplitWallet,
+                      bank: sumSplitBank,
+                    })
+                  : mapPaymentMethodToKraCode(batchPm);
+
+              const { payload: etimsPayload, totals: etimsTotals } = buildSaveTrnsSalesOsdcPayload({
+                tin: cfg.tin,
+                bhfId: cfg.bhf_id,
+                invcNo: nextInvcNo,
+                rcptTyCd: 'S',
+                paymentMethod: batchPm,
+                salesDateIso: cleanDate,
+                customerName: batchCustName,
+                customerKraPin: batchCustPin,
+                cashierName: batchCashierName,
+                taxInclusive: cfg.prices_tax_inclusive,
+                lines: etimsLines,
+              });
+              etimsPayload.pmtTyCd = resolvedPmtTyCd;
+
+              const initMeta: EtimsReceiptMetadata = {
+                receipt_id: batchReceiptId,
+                receipt_no: batchReceiptNo,
+                mode: cfg.mode,
+                status: cfg.mode === 'vscu' ? 'vscu_queued' : 'pending_oscu',
+                queued_offline: true,
+                tin: cfg.tin,
+                bhf_id: cfg.bhf_id,
+                invc_no: nextInvcNo,
+                rcpt_ty_cd: 'S',
+                pmt_ty_cd: resolvedPmtTyCd,
+                tot_taxbl_amt: etimsTotals.totTaxblAmt,
+                tot_tax_amt: etimsTotals.totTaxAmt,
+                tot_amt: etimsTotals.totAmt,
+                error_message:
+                  cfg.mode === 'vscu' ? 'Queued for local VSCU signing daemon' : 'Pending KRA OSCU transmission',
+              };
+              for (const row of added) {
+                row.etims = { ...initMeta };
+              }
+              pendingQueueItem = {
+                id: `eq_${randomHex(5)}`,
+                receipt_id: batchReceiptId,
+                receipt_no: batchReceiptNo,
+                invc_no: nextInvcNo,
+                rcpt_ty_cd: 'S',
+                mode: cfg.mode,
+                date: cleanDate,
+                total_amt: etimsTotals.totAmt,
+                tax_amt: etimsTotals.totTaxAmt,
+                payload: etimsPayload,
+                status: 'pending',
+                attempts: 0,
+                created: stamp,
+                updated: stamp,
+              };
+              s.etims_queue = [pendingQueueItem, ...(s.etims_queue || [])].slice(0, 400);
+            }
+
+            s.sales = [...added, ...s.sales];
+            return {
+              changed: true,
+              result: {
+                idempotentReplay: false,
+                batchReceiptId,
+                batchReceiptNo,
+                pendingQueueItem,
+                cfg,
+              },
+            };
           }
-        }
+        );
 
-        let pendingQueueItem: EtimsQueueItem | null = null;
-        if (shouldAutoFiscalize && cfg.mode !== 'disabled' && cfg.tin) {
-          const nextInvcNo = await nextEtimsInvcNoEdge(env.DB, user.uid, cfg.last_invc_no);
-          cfg.last_invc_no = nextInvcNo;
-          state.etims_config = cfg;
-
-          const resolvedPmtTyCd =
-            batchPm === 'split'
-              ? resolveSplitPrimaryKraCode({
-                  cash: sumSplitCash,
-                  mpesa: sumSplitMpesa,
-                  card: sumSplitCard,
-                  wallet: sumSplitWallet,
-                  bank: sumSplitBank,
-                })
-              : mapPaymentMethodToKraCode(batchPm);
-
-          const { payload: etimsPayload, totals: etimsTotals } = buildSaveTrnsSalesOsdcPayload({
-            tin: cfg.tin,
-            bhfId: cfg.bhf_id,
-            invcNo: nextInvcNo,
-            rcptTyCd: 'S',
-            paymentMethod: batchPm,
-            salesDateIso: cleanDate,
-            customerName: batchCustName,
-            customerKraPin: batchCustPin,
-            cashierName: batchCashierName,
-            taxInclusive: cfg.prices_tax_inclusive,
-            lines: etimsLines,
+        let finalState = committedState;
+        let finalVersion = committedVersion;
+        if (commitMeta.idempotentReplay) {
+          return json({
+            skus: finalState.skus,
+            sales: finalState.sales,
+            receipt_id: commitMeta.batchReceiptId,
+            etims_config: commitMeta.cfg,
+            etims_queue: finalState.etims_queue || [],
+            mpesa_c2b_pool: (finalState.mpesa_c2b_pool || []).slice(0, 40),
+            idempotent_replay: true,
+            state_version: finalVersion,
           });
-          etimsPayload.pmtTyCd = resolvedPmtTyCd;
-
-          const initMeta: EtimsReceiptMetadata = {
-            receipt_id: batchReceiptId,
-            receipt_no: batchReceiptNo,
-            mode: cfg.mode,
-            status: cfg.mode === 'vscu' ? 'vscu_queued' : 'pending_oscu',
-            queued_offline: true,
-            tin: cfg.tin,
-            bhf_id: cfg.bhf_id,
-            invc_no: nextInvcNo,
-            rcpt_ty_cd: 'S',
-            pmt_ty_cd: resolvedPmtTyCd,
-            tot_taxbl_amt: etimsTotals.totTaxblAmt,
-            tot_tax_amt: etimsTotals.totTaxAmt,
-            tot_amt: etimsTotals.totAmt,
-            error_message:
-              cfg.mode === 'vscu' ? 'Queued for local VSCU signing daemon' : 'Pending KRA OSCU transmission',
-          };
-          for (const s of added) {
-            s.etims = { ...initMeta };
-          }
-          pendingQueueItem = {
-            id: `eq_${randomHex(5)}`,
-            receipt_id: batchReceiptId,
-            receipt_no: batchReceiptNo,
-            invc_no: nextInvcNo,
-            rcpt_ty_cd: 'S',
-            mode: cfg.mode,
-            date: cleanDate,
-            total_amt: etimsTotals.totAmt,
-            tax_amt: etimsTotals.totTaxAmt,
-            payload: etimsPayload,
-            status: 'pending',
-            attempts: 0,
-            created: stamp,
-            updated: stamp,
-          };
-          state.etims_queue = [pendingQueueItem, ...(state.etims_queue || [])].slice(0, 400);
         }
 
-        state.sales = [...added, ...state.sales];
-        await saveVendorState(env.DB, user.uid, state);
-
-        if (pendingQueueItem && pendingQueueItem.mode === 'oscu') {
-          const cmcKey = decryptEtimsCmcKey(state.etims_cmc_enc, env.ETIMS_KEK_SECRET);
+        if (commitMeta.pendingQueueItem && commitMeta.pendingQueueItem.mode === 'oscu') {
+          const cmcKey = decryptEtimsCmcKey(finalState.etims_cmc_enc, env.ETIMS_KEK_SECRET);
           const txResult = await transmitOscuSalesReceipt({
             baseUrlOverride: env.KRA_ETIMS_OSCU_BASE_URL,
-            env: cfg.env,
-            tin: cfg.tin,
-            bhfId: cfg.bhf_id,
+            env: commitMeta.cfg.env,
+            tin: commitMeta.cfg.tin,
+            bhfId: commitMeta.cfg.bhf_id,
             cmcKey,
-            receiptId: batchReceiptId,
-            receiptNo: batchReceiptNo,
-            invcNo: pendingQueueItem.invc_no,
+            receiptId: commitMeta.batchReceiptId,
+            receiptNo: commitMeta.batchReceiptNo,
+            invcNo: commitMeta.pendingQueueItem.invc_no,
             rcptTyCd: 'S',
-            payload: pendingQueueItem.payload,
+            payload: commitMeta.pendingQueueItem.payload,
             nowIso: nowUtcIso(),
           });
           const nowStamp = nowUtcIso();
-          for (const s of state.sales) {
-            if (s.receipt_id === batchReceiptId) {
-              s.etims = {
-                ...txResult.metadata,
-                tot_taxbl_amt: s.etims?.tot_taxbl_amt,
-                tot_tax_amt: s.etims?.tot_tax_amt,
-                tot_amt: s.etims?.tot_amt,
-              };
+          const oscuUpdate = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
+            for (const row of s.sales) {
+              if (row.receipt_id === commitMeta.batchReceiptId) {
+                row.etims = {
+                  ...txResult.metadata,
+                  tot_taxbl_amt: row.etims?.tot_taxbl_amt,
+                  tot_tax_amt: row.etims?.tot_tax_amt,
+                  tot_amt: row.etims?.tot_amt,
+                };
+              }
             }
-          }
-          state.etims_queue = (state.etims_queue || []).map((q) =>
-            q.id === pendingQueueItem!.id
-              ? {
-                  ...q,
-                  status: txResult.fiscalized ? ('synced' as const) : ('pending' as const),
-                  attempts: q.attempts + 1,
-                  last_error: txResult.errorMessage,
-                  updated: nowStamp,
-                }
-              : q
-          );
-          if (txResult.fiscalized && state.etims_config) {
-            state.etims_config.last_synced_at = nowStamp;
-          }
-          await saveVendorState(env.DB, user.uid, state);
+            s.etims_queue = (s.etims_queue || []).map((q) =>
+              q.id === commitMeta.pendingQueueItem!.id
+                ? {
+                    ...q,
+                    status: txResult.fiscalized ? ('synced' as const) : ('pending' as const),
+                    attempts: q.attempts + 1,
+                    last_error: txResult.errorMessage,
+                    updated: nowStamp,
+                  }
+                : q
+            );
+            if (txResult.fiscalized && s.etims_config) {
+              s.etims_config.last_synced_at = nowStamp;
+            }
+            return { changed: true, result: undefined };
+          });
+          finalState = oscuUpdate.state;
+          finalVersion = oscuUpdate.version;
         }
 
-        await rebuildVendorListings(env.DB, user, state.skus);
+        await syncTouchedVendorListingsEdge(env.DB, user, finalState.skus, touchedSkuIds, false);
         return json({
-          skus: state.skus,
-          sales: state.sales,
-          receipt_id: batchReceiptId,
+          skus: finalState.skus,
+          sales: finalState.sales,
+          receipt_id: commitMeta.batchReceiptId,
           etims_config: sanitizePublicEtimsConfig(
-            state.etims_config,
-            Boolean(state.etims_cmc_enc),
-            state.etims_cmc_masked || undefined
+            finalState.etims_config,
+            Boolean(finalState.etims_cmc_enc),
+            finalState.etims_cmc_masked || undefined
           ),
-          etims_queue: state.etims_queue || [],
-          mpesa_c2b_pool: (state.mpesa_c2b_pool || []).slice(0, 40),
+          etims_queue: finalState.etims_queue || [],
+          mpesa_c2b_pool: (finalState.mpesa_c2b_pool || []).slice(0, 40),
+          state_version: finalVersion,
         });
       }
 
@@ -5126,216 +5411,216 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                 : 'update';
         if (!id) return json({ error: 'Missing sale id' }, 400);
         const stamp = nowUtcIso();
-        const state = await loadVendorState(env.DB, user.uid);
-        const idx = state.sales.findIndex((s) => s.id === id);
-        if (idx < 0) return json({ error: 'Sale record not found' }, 404);
-        const existing = state.sales[idx];
-        const sku = state.skus.find((s) => s.id === existing.sku_id);
-        const isFiscalized =
-          existing.etims?.status === 'fiscalized' ||
-          existing.etims?.status === 'vscu_signed' ||
-          existing.etims?.status === 'credit_note' ||
-          existing.rcpt_ty_cd === 'R';
+        const touchedSkuIds = new Set<string>();
+        const { state, version } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
+          touchedSkuIds.clear();
+          const idx = s.sales.findIndex((row) => row.id === id);
+          if (idx < 0) throw new EdgeApiError(404, 'Sale record not found');
+          const existing = s.sales[idx];
+          const sku = s.skus.find((k) => k.id === existing.sku_id);
+          const isFiscalized =
+            existing.etims?.status === 'fiscalized' ||
+            existing.etims?.status === 'vscu_signed' ||
+            existing.etims?.status === 'credit_note' ||
+            existing.rcpt_ty_cd === 'R';
 
-        if (action === 'confirm_bank_clearance') {
-          const targetReceiptKey = existing.receipt_id || existing.id;
-          const nextStatus: BankSettlementStatus =
-            sanitizeBankSettlementStatus(body.settlement_status) || 'verified';
-          for (const s of state.sales) {
-            if ((s.receipt_id || s.id) === targetReceiptKey) {
-              s.settlement_status = nextStatus;
+          if (action === 'confirm_bank_clearance') {
+            const targetReceiptKey = existing.receipt_id || existing.id;
+            const nextStatus: BankSettlementStatus =
+              sanitizeBankSettlementStatus(body.settlement_status) || 'verified';
+            for (const row of s.sales) {
+              if ((row.receipt_id || row.id) === targetReceiptKey) {
+                row.settlement_status = nextStatus;
+              }
             }
-          }
-        } else if (action === 'record_credit_payment') {
-          const targetReceiptKey = existing.receipt_id || existing.id;
-          const receiptLines = state.sales.filter(
-            (s) => (s.receipt_id || s.id) === targetReceiptKey && s.rcpt_ty_cd !== 'R'
-          );
-          const receiptTotal = receiptLines.reduce((acc, s) => acc + Number(s.total || 0), 0);
-          const alreadyPaid = receiptLines.reduce(
-            (acc, s) => acc + Number(s.credit_paid_amount ?? (s.paid ? s.total : 0)),
-            0
-          );
-          const remainingDue = Math.max(0, roundHalfUp2(receiptTotal - alreadyPaid));
-          if (remainingDue <= 0.01) {
-            return json({ error: 'Credit invoice is already fully settled' }, 400);
-          }
-          const rawAmt = Number(body.amount);
-          const payAmount =
-            Number.isFinite(rawAmt) && rawAmt > 0
-              ? Math.min(remainingDue, roundHalfUp2(rawAmt))
-              : remainingDue;
-          const methodRaw = String(body.method || 'cash');
-          const payMethod: CreditRepaymentRecord['method'] =
-            methodRaw === 'mpesa' ||
-            methodRaw === 'bank_transfer' ||
-            methodRaw === 'card' ||
-            methodRaw === 'wallet_qr'
-              ? methodRaw
-              : 'cash';
-          const payRef = String(body.reference || '').trim().toUpperCase().slice(0, 64) || undefined;
-          if (payMethod === 'bank_transfer' && (!payRef || payRef.length < 3)) {
-            return json({ error: 'Bank Transfer / PesaLink reference is required for bank repayment' }, 400);
-          }
-          if (payRef && payMethod !== 'cash') {
-            const dup = findDuplicatePaymentReference(state.sales, payRef, targetReceiptKey, payMethod);
-            if (dup) {
-              return json(
-                {
-                  error: `Reference ${payRef} is already recorded on receipt ${dup.receipt_no || dup.receipt_id || dup.id}.`,
-                },
-                409
+          } else if (action === 'record_credit_payment') {
+            const targetReceiptKey = existing.receipt_id || existing.id;
+            const receiptLines = s.sales.filter(
+              (row) => (row.receipt_id || row.id) === targetReceiptKey && row.rcpt_ty_cd !== 'R'
+            );
+            const receiptTotal = receiptLines.reduce((acc, row) => acc + Number(row.total || 0), 0);
+            const alreadyPaid = receiptLines.reduce(
+              (acc, row) => acc + Number(row.credit_paid_amount ?? (row.paid ? row.total : 0)),
+              0
+            );
+            const remainingDue = Math.max(0, roundHalfUp2(receiptTotal - alreadyPaid));
+            if (remainingDue <= 0.01) {
+              throw new EdgeApiError(400, 'Credit invoice is already fully settled');
+            }
+            const rawAmt = Number(body.amount);
+            const payAmount =
+              Number.isFinite(rawAmt) && rawAmt > 0
+                ? Math.min(remainingDue, roundHalfUp2(rawAmt))
+                : remainingDue;
+            const methodRaw = String(body.method || 'cash');
+            const payMethod: CreditRepaymentRecord['method'] =
+              methodRaw === 'mpesa' ||
+              methodRaw === 'bank_transfer' ||
+              methodRaw === 'card' ||
+              methodRaw === 'wallet_qr'
+                ? methodRaw
+                : 'cash';
+            const payRef = String(body.reference || '').trim().toUpperCase().slice(0, 64) || undefined;
+            if (payMethod === 'bank_transfer' && (!payRef || payRef.length < 3)) {
+              throw new EdgeApiError(400, 'Bank Transfer / PesaLink reference is required for bank repayment');
+            }
+            if (payRef && payMethod !== 'cash') {
+              const dup = findDuplicatePaymentReference(s.sales, payRef, targetReceiptKey, payMethod);
+              if (dup) {
+                throw new EdgeApiError(
+                  409,
+                  `Reference ${payRef} is already recorded on receipt ${dup.receipt_no || dup.receipt_id || dup.id}.`
+                );
+              }
+            }
+            const payDate = String(body.date || stamp.slice(0, 10)).slice(0, 10);
+            const payNote = String(body.note || '').trim().slice(0, 120) || undefined;
+            const repayment: CreditRepaymentRecord = {
+              id: `cr_${randomHex(4)}`,
+              amount: payAmount,
+              method: payMethod,
+              ...(payRef ? { reference: payRef } : {}),
+              date: payDate,
+              ...(payNote ? { note: payNote } : {}),
+            };
+            const fullySettled = alreadyPaid + payAmount >= receiptTotal - 0.02;
+            let toAllocate = payAmount;
+            for (let i = 0; i < receiptLines.length; i++) {
+              const line = receiptLines[i];
+              const linePaid = Number(line.credit_paid_amount ?? (line.paid ? line.total : 0));
+              const lineDue = Math.max(0, roundHalfUp2(line.total - linePaid));
+              const alloc =
+                fullySettled
+                  ? lineDue
+                  : i === receiptLines.length - 1
+                    ? Math.min(lineDue, roundHalfUp2(toAllocate))
+                    : Math.min(lineDue, roundHalfUp2((lineDue / Math.max(remainingDue, 0.01)) * payAmount));
+              toAllocate = Math.max(0, roundHalfUp2(toAllocate - alloc));
+              line.credit_paid_amount = roundHalfUp2(linePaid + alloc);
+              if (fullySettled || line.credit_paid_amount >= line.total - 0.01) {
+                line.paid = true;
+                line.credit_settled_at = stamp;
+              }
+            }
+            if (receiptLines[0]) {
+              receiptLines[0].credit_payments = [...(receiptLines[0].credit_payments || []), repayment];
+            }
+          } else if (action === 'delete') {
+            if (isFiscalized) {
+              throw new EdgeApiError(
+                409,
+                'Fiscalized KRA eTIMS receipts cannot be deleted. Issue a KRA Credit Note instead.'
               );
             }
-          }
-          const payDate = String(body.date || stamp.slice(0, 10)).slice(0, 10);
-          const payNote = String(body.note || '').trim().slice(0, 120) || undefined;
-          const repayment: CreditRepaymentRecord = {
-            id: `cr_${randomHex(4)}`,
-            amount: payAmount,
-            method: payMethod,
-            ...(payRef ? { reference: payRef } : {}),
-            date: payDate,
-            ...(payNote ? { note: payNote } : {}),
-          };
-          const fullySettled = alreadyPaid + payAmount >= receiptTotal - 0.02;
-          let toAllocate = payAmount;
-          for (let i = 0; i < receiptLines.length; i++) {
-            const line = receiptLines[i];
-            const linePaid = Number(line.credit_paid_amount ?? (line.paid ? line.total : 0));
-            const lineDue = Math.max(0, roundHalfUp2(line.total - linePaid));
-            const alloc =
-              fullySettled
-                ? lineDue
-                : i === receiptLines.length - 1
-                  ? Math.min(lineDue, roundHalfUp2(toAllocate))
-                  : Math.min(lineDue, roundHalfUp2((lineDue / Math.max(remainingDue, 0.01)) * payAmount));
-            toAllocate = Math.max(0, roundHalfUp2(toAllocate - alloc));
-            line.credit_paid_amount = roundHalfUp2(linePaid + alloc);
-            if (fullySettled || line.credit_paid_amount >= line.total - 0.01) {
-              line.paid = true;
-              line.credit_settled_at = stamp;
+            if (sku) {
+              sku.units_remaining = Math.round((sku.units_remaining + existing.qty) * 1000) / 1000;
+              sku.updated = stamp;
+              touchedSkuIds.add(sku.id);
             }
-          }
-          if (receiptLines[0]) {
-            receiptLines[0].credit_payments = [...(receiptLines[0].credit_payments || []), repayment];
-          }
-        } else if (action === 'delete') {
-          if (isFiscalized) {
-            return json(
-              { error: 'Fiscalized KRA eTIMS receipts cannot be deleted. Issue a KRA Credit Note instead.' },
-              409
-            );
-          }
-          if (sku) {
-            sku.units_remaining = Math.round((sku.units_remaining + existing.qty) * 1000) / 1000;
-            sku.updated = stamp;
-          }
-          state.sales.splice(idx, 1);
-        } else {
-          const nextQty = body.qty !== undefined ? Number(body.qty) : existing.qty;
-          const nextPrice = body.unit_price !== undefined ? Number(body.unit_price) : existing.unit_price;
-          if (!Number.isFinite(nextQty) || nextQty <= 0 || !Number.isFinite(nextPrice) || nextPrice < 0) {
-            return json({ error: 'Enter valid quantity and unit price' }, 400);
-          }
-          const pm = sanitizeSalePaymentMethod(body.payment_method, existing.payment_method || 'cash');
-          if (
-            isFiscalized &&
-            (Math.abs(nextQty - existing.qty) > 0.0001 ||
-              Math.abs(nextPrice - existing.unit_price) > 0.001 ||
-              pm !== (existing.payment_method || 'cash'))
-          ) {
-            return json(
-              {
-                error:
-                  'Fiscalized KRA eTIMS receipts cannot have quantities, prices, or tender altered. Issue a KRA Credit Note instead.',
-              },
-              409
-            );
-          }
-          if (sku && !isFiscalized) {
-            const restoreDelta = existing.qty - nextQty;
-            sku.units_remaining = Math.max(0, Math.round((sku.units_remaining + restoreDelta) * 1000) / 1000);
-            sku.updated = stamp;
-          }
-          const total = roundHalfUp2(nextQty * nextPrice);
-          const cogs = roundHalfUp2(nextQty * existing.cost_price);
-          const nextRef =
-            body.payment_reference !== undefined
-              ? String(body.payment_reference).trim().toUpperCase().slice(0, 64) || undefined
-              : existing.payment_reference;
-          if (
-            nextRef &&
-            (pm === 'mpesa' || pm === 'wallet_qr' || pm === 'card' || pm === 'bank_transfer' || pm === 'split')
-          ) {
-            const dup = findDuplicatePaymentReference(state.sales, nextRef, existing.receipt_id || existing.id, pm);
-            if (dup) {
-              return json(
-                {
-                  error: `Payment reference ${nextRef} has already been recorded on receipt ${dup.receipt_no || dup.receipt_id || dup.id}.`,
-                },
-                409
+            s.sales.splice(idx, 1);
+          } else {
+            const nextQty = body.qty !== undefined ? Number(body.qty) : existing.qty;
+            const nextPrice = body.unit_price !== undefined ? Number(body.unit_price) : existing.unit_price;
+            if (!Number.isFinite(nextQty) || nextQty <= 0 || !Number.isFinite(nextPrice) || nextPrice < 0) {
+              throw new EdgeApiError(400, 'Enter valid quantity and unit price');
+            }
+            const pm = sanitizeSalePaymentMethod(body.payment_method, existing.payment_method || 'cash');
+            if (
+              isFiscalized &&
+              (Math.abs(nextQty - existing.qty) > 0.0001 ||
+                Math.abs(nextPrice - existing.unit_price) > 0.001 ||
+                pm !== (existing.payment_method || 'cash'))
+            ) {
+              throw new EdgeApiError(
+                409,
+                'Fiscalized KRA eTIMS receipts cannot have quantities, prices, or tender altered. Issue a KRA Credit Note instead.'
               );
             }
+            if (sku && !isFiscalized) {
+              const restoreDelta = existing.qty - nextQty;
+              if (Math.abs(restoreDelta) > 0.0001) {
+                sku.units_remaining = Math.max(0, Math.round((sku.units_remaining + restoreDelta) * 1000) / 1000);
+                sku.updated = stamp;
+                touchedSkuIds.add(sku.id);
+              }
+            }
+            const total = roundHalfUp2(nextQty * nextPrice);
+            const cogs = roundHalfUp2(nextQty * existing.cost_price);
+            const nextRef =
+              body.payment_reference !== undefined
+                ? String(body.payment_reference).trim().toUpperCase().slice(0, 64) || undefined
+                : existing.payment_reference;
+            if (
+              nextRef &&
+              (pm === 'mpesa' || pm === 'wallet_qr' || pm === 'card' || pm === 'bank_transfer' || pm === 'split')
+            ) {
+              const dup = findDuplicatePaymentReference(s.sales, nextRef, existing.receipt_id || existing.id, pm);
+              if (dup) {
+                throw new EdgeApiError(
+                  409,
+                  `Payment reference ${nextRef} has already been recorded on receipt ${dup.receipt_no || dup.receipt_id || dup.id}.`
+                );
+              }
+            }
+            const nextPaid = body.paid !== undefined ? Boolean(body.paid) : pm !== 'credit';
+            s.sales[idx] = {
+              ...existing,
+              qty: nextQty,
+              unit_price: nextPrice,
+              total,
+              profit: roundHalfUp2(total - cogs),
+              date: body.date !== undefined ? String(body.date).slice(0, 10) || existing.date : existing.date,
+              note: body.note !== undefined ? String(body.note).trim().slice(0, 160) || undefined : existing.note,
+              payment_method: pm,
+              cash_amount:
+                body.cash_amount !== undefined ? Number(body.cash_amount) : pm === 'cash' ? total : existing.cash_amount,
+              mpesa_amount:
+                body.mpesa_amount !== undefined ? Number(body.mpesa_amount) : pm === 'mpesa' ? total : existing.mpesa_amount,
+              card_amount:
+                body.card_amount !== undefined ? Number(body.card_amount) : pm === 'card' ? total : existing.card_amount,
+              wallet_amount:
+                body.wallet_amount !== undefined ? Number(body.wallet_amount) : pm === 'wallet_qr' ? total : existing.wallet_amount,
+              bank_amount:
+                body.bank_amount !== undefined ? Number(body.bank_amount) : pm === 'bank_transfer' ? total : existing.bank_amount,
+              payment_provider:
+                body.payment_provider !== undefined
+                  ? String(body.payment_provider).trim().slice(0, 64) || undefined
+                  : existing.payment_provider,
+              payment_reference: nextRef,
+              bank_rail:
+                body.bank_rail !== undefined ? sanitizeBankTransferRail(body.bank_rail) : existing.bank_rail,
+              settlement_status:
+                body.settlement_status !== undefined
+                  ? sanitizeBankSettlementStatus(body.settlement_status)
+                  : existing.settlement_status,
+              customer_name:
+                body.customer_name !== undefined
+                  ? String(body.customer_name).trim().slice(0, 60) || undefined
+                  : existing.customer_name,
+              customer_phone:
+                body.customer_phone !== undefined
+                  ? String(body.customer_phone).trim().slice(0, 24) || undefined
+                  : existing.customer_phone,
+              customer_kra_pin:
+                body.customer_kra_pin !== undefined
+                  ? String(body.customer_kra_pin).trim().toUpperCase().slice(0, 20) || undefined
+                  : existing.customer_kra_pin,
+              credit_due_date:
+                body.credit_due_date !== undefined
+                  ? (/^\d{4}-\d{2}-\d{2}$/.test(String(body.credit_due_date).trim())
+                      ? String(body.credit_due_date).trim()
+                      : undefined)
+                  : existing.credit_due_date,
+              paid: nextPaid,
+              ...(pm === 'credit' && nextPaid && !existing.credit_settled_at
+                ? { credit_paid_amount: total, credit_settled_at: stamp }
+                : {}),
+            };
           }
-          const nextPaid = body.paid !== undefined ? Boolean(body.paid) : pm !== 'credit';
-          state.sales[idx] = {
-            ...existing,
-            qty: nextQty,
-            unit_price: nextPrice,
-            total,
-            profit: roundHalfUp2(total - cogs),
-            date: body.date !== undefined ? String(body.date).slice(0, 10) || existing.date : existing.date,
-            note: body.note !== undefined ? String(body.note).trim().slice(0, 160) || undefined : existing.note,
-            payment_method: pm,
-            cash_amount:
-              body.cash_amount !== undefined ? Number(body.cash_amount) : pm === 'cash' ? total : existing.cash_amount,
-            mpesa_amount:
-              body.mpesa_amount !== undefined ? Number(body.mpesa_amount) : pm === 'mpesa' ? total : existing.mpesa_amount,
-            card_amount:
-              body.card_amount !== undefined ? Number(body.card_amount) : pm === 'card' ? total : existing.card_amount,
-            wallet_amount:
-              body.wallet_amount !== undefined ? Number(body.wallet_amount) : pm === 'wallet_qr' ? total : existing.wallet_amount,
-            bank_amount:
-              body.bank_amount !== undefined ? Number(body.bank_amount) : pm === 'bank_transfer' ? total : existing.bank_amount,
-            payment_provider:
-              body.payment_provider !== undefined
-                ? String(body.payment_provider).trim().slice(0, 64) || undefined
-                : existing.payment_provider,
-            payment_reference: nextRef,
-            bank_rail:
-              body.bank_rail !== undefined ? sanitizeBankTransferRail(body.bank_rail) : existing.bank_rail,
-            settlement_status:
-              body.settlement_status !== undefined
-                ? sanitizeBankSettlementStatus(body.settlement_status)
-                : existing.settlement_status,
-            customer_name:
-              body.customer_name !== undefined
-                ? String(body.customer_name).trim().slice(0, 60) || undefined
-                : existing.customer_name,
-            customer_phone:
-              body.customer_phone !== undefined
-                ? String(body.customer_phone).trim().slice(0, 24) || undefined
-                : existing.customer_phone,
-            customer_kra_pin:
-              body.customer_kra_pin !== undefined
-                ? String(body.customer_kra_pin).trim().toUpperCase().slice(0, 20) || undefined
-                : existing.customer_kra_pin,
-            credit_due_date:
-              body.credit_due_date !== undefined
-                ? (/^\d{4}-\d{2}-\d{2}$/.test(String(body.credit_due_date).trim())
-                    ? String(body.credit_due_date).trim()
-                    : undefined)
-                : existing.credit_due_date,
-            paid: nextPaid,
-            ...(pm === 'credit' && nextPaid && !existing.credit_settled_at
-              ? { credit_paid_amount: total, credit_settled_at: stamp }
-              : {}),
-          };
-        }
-        await saveVendorState(env.DB, user.uid, state);
-        await rebuildVendorListings(env.DB, user, state.skus);
-        return json({ skus: state.skus, sales: state.sales });
+          return { changed: true, result: undefined };
+        });
+        await syncTouchedVendorListingsEdge(env.DB, user, state.skus, touchedSkuIds, false);
+        return json({ skus: state.skus, sales: state.sales, state_version: version });
       }
 
       if (pathname === '/api/business/dispatches' && request.method === 'POST') {
@@ -5353,8 +5638,6 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           rawStatus === 'en_route' || rawStatus === 'arrived' ? rawStatus : 'boarding';
         const stamp = nowUtcIso();
         const id = String(body.id || '').trim() || `dsp_${randomHex(5)}`;
-        const state = await loadVendorState(env.DB, user.uid);
-        state.dispatches = state.dispatches || [];
         const rec: TransportDispatchRecord = {
           id,
           date: String(body.date || todayIso(env)).slice(0, 10) || todayIso(env),
@@ -5374,11 +5657,14 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           note: String(body.note || '').trim().slice(0, 160) || undefined,
           updated: stamp,
         };
-        const idx = state.dispatches.findIndex((d) => d.id === id);
-        if (idx >= 0) state.dispatches[idx] = rec;
-        else state.dispatches.unshift(rec);
-        await saveVendorState(env.DB, user.uid, state);
-        return json({ dispatches: state.dispatches });
+        const { state, version } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
+          s.dispatches = s.dispatches || [];
+          const idx = s.dispatches.findIndex((d) => d.id === id);
+          if (idx >= 0) s.dispatches[idx] = rec;
+          else s.dispatches.unshift(rec);
+          return { changed: true, result: undefined };
+        });
+        return json({ dispatches: state.dispatches, state_version: version });
       }
 
       if (pathname === '/api/business/dispatches/manage' && request.method === 'POST') {
@@ -5386,40 +5672,41 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const id = String(body.id || '').trim();
         const action = body.action === 'delete' ? 'delete' : 'update';
         if (!id) return json({ error: 'Missing dispatch id' }, 400);
-        const state = await loadVendorState(env.DB, user.uid);
-        state.dispatches = state.dispatches || [];
-        const idx = state.dispatches.findIndex((d) => d.id === id);
-        if (idx < 0) return json({ error: 'Dispatch record not found' }, 404);
-        if (action === 'delete') {
-          state.dispatches.splice(idx, 1);
-        } else {
-          const existing = state.dispatches[idx];
-          const merged = { ...existing, ...body, id: existing.id };
-          const seatsTotal = Math.max(1, Math.round(Number(merged.seats_total ?? 14) || 14));
-          const seatsBooked = Math.max(0, Math.min(seatsTotal, Math.round(Number(merged.seats_booked ?? 0) || 0)));
-          const rawStatus = String(merged.status || 'boarding').trim();
-          state.dispatches[idx] = {
-            ...existing,
-            date: String(merged.date || existing.date).slice(0, 10),
-            departure_time: String(merged.departure_time || existing.departure_time).trim().slice(0, 20),
-            eta: String(merged.eta || '').trim().slice(0, 20),
-            vehicle_plate: String(merged.vehicle_plate || existing.vehicle_plate).trim().toUpperCase().slice(0, 24),
-            driver_name: String(merged.driver_name || existing.driver_name).trim().slice(0, 60),
-            route: String(merged.route || existing.route).trim().slice(0, 120),
-            seats_total: seatsTotal,
-            seats_booked: seatsBooked,
-            fare_kes: Math.max(0, Number(merged.fare_kes ?? 0) || 0),
-            fuel_cost_kes: Math.max(0, Number(merged.fuel_cost_kes ?? 0) || 0),
-            driver_commission_kes: Math.max(0, Number(merged.driver_commission_kes ?? 0) || 0),
-            maintenance_cost_kes: Math.max(0, Number(merged.maintenance_cost_kes ?? 0) || 0),
-            stage_fee_kes: Math.max(0, Number(merged.stage_fee_kes ?? 0) || 0),
-            status: rawStatus === 'en_route' || rawStatus === 'arrived' ? rawStatus : 'boarding',
-            note: String(merged.note || '').trim().slice(0, 160) || undefined,
-            updated: nowUtcIso(),
-          };
-        }
-        await saveVendorState(env.DB, user.uid, state);
-        return json({ dispatches: state.dispatches });
+        const { state, version } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
+          s.dispatches = s.dispatches || [];
+          const idx = s.dispatches.findIndex((d) => d.id === id);
+          if (idx < 0) throw new EdgeApiError(404, 'Dispatch record not found');
+          if (action === 'delete') {
+            s.dispatches.splice(idx, 1);
+          } else {
+            const existing = s.dispatches[idx];
+            const merged = { ...existing, ...body, id: existing.id };
+            const seatsTotal = Math.max(1, Math.round(Number(merged.seats_total ?? 14) || 14));
+            const seatsBooked = Math.max(0, Math.min(seatsTotal, Math.round(Number(merged.seats_booked ?? 0) || 0)));
+            const rawStatus = String(merged.status || 'boarding').trim();
+            s.dispatches[idx] = {
+              ...existing,
+              date: String(merged.date || existing.date).slice(0, 10),
+              departure_time: String(merged.departure_time || existing.departure_time).trim().slice(0, 20),
+              eta: String(merged.eta || '').trim().slice(0, 20),
+              vehicle_plate: String(merged.vehicle_plate || existing.vehicle_plate).trim().toUpperCase().slice(0, 24),
+              driver_name: String(merged.driver_name || existing.driver_name).trim().slice(0, 60),
+              route: String(merged.route || existing.route).trim().slice(0, 120),
+              seats_total: seatsTotal,
+              seats_booked: seatsBooked,
+              fare_kes: Math.max(0, Number(merged.fare_kes ?? 0) || 0),
+              fuel_cost_kes: Math.max(0, Number(merged.fuel_cost_kes ?? 0) || 0),
+              driver_commission_kes: Math.max(0, Number(merged.driver_commission_kes ?? 0) || 0),
+              maintenance_cost_kes: Math.max(0, Number(merged.maintenance_cost_kes ?? 0) || 0),
+              stage_fee_kes: Math.max(0, Number(merged.stage_fee_kes ?? 0) || 0),
+              status: rawStatus === 'en_route' || rawStatus === 'arrived' ? rawStatus : 'boarding',
+              note: String(merged.note || '').trim().slice(0, 160) || undefined,
+              updated: nowUtcIso(),
+            };
+          }
+          return { changed: true, result: undefined };
+        });
+        return json({ dispatches: state.dispatches, state_version: version });
       }
 
       if (pathname === '/api/business/staff' && request.method === 'GET') {
@@ -5436,6 +5723,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           await env.DB.prepare('DELETE FROM shop_staff WHERE id = ? AND shop_uid = ?')
             .bind(id, user.uid)
             .run();
+          await touchVendorStateVersionEdge(env.DB, user.uid);
           return json({ staff: await listShopStaffEdge(env.DB, user.uid) });
         }
         const id = String(body.id || '').trim() || `st_${randomHex(5)}`;
@@ -5460,6 +5748,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         )
           .bind(id, user.uid, name, role, pinSalt, pinHash, active, existing?.created || stamp)
           .run();
+        await touchVendorStateVersionEdge(env.DB, user.uid);
         return json({ staff: await listShopStaffEdge(env.DB, user.uid) });
       }
 
@@ -5529,6 +5818,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         }
         await upsertExtendedAdEdge(env.DB, ad);
         const rev = await kvBump(env.DB, 'market:rev');
+        await touchVendorStateVersionEdge(env.DB, user.uid);
         return json({ ad, rev });
       }
 
@@ -5539,7 +5829,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         }
         const adId = String(body.id || '').trim();
         if (!adId) return json({ error: 'Missing promotion id' }, 400);
-        const existingList = await listAllAdsEdge(env.DB);
+        const existingList = user.admin ? await listAllAdsEdge(env.DB) : await listOwnerAdsEdge(env.DB, user.uid);
         const existing = existingList.find((a) => a.id === adId);
         if (!existing) return json({ error: 'Promotion not found' }, 404);
         if (existing.owner_uid !== user.uid && !user.admin) {
@@ -5834,62 +6124,64 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             : undefined;
         const enabled = body.enabled !== false;
         const stamp = nowUtcIso();
-        const darajaKek = await resolveWorkerDarajaKekSecret(env);
-        const state = await loadVendorState(env.DB, user.uid);
-        const existingSecrets = clearCreds
-          ? null
-          : decryptDarajaSecrets(state.daraja_secrets_enc, darajaKek);
+        const baseUrl = resolveWorkerBaseUrl(request);
+        const darajaKek = env.DARAJA_KEK_SECRET || env.ETIMS_KEK_SECRET;
+        const { result: publicCfg } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
+          const existingSecrets = clearCreds
+            ? null
+            : decryptDarajaSecrets(s.daraja_secrets_enc, darajaKek);
 
-        const nextConsumerKey = clearCreds
-          ? ''
-          : typeof body.consumer_key === 'string' && body.consumer_key.trim()
-            ? body.consumer_key.trim()
-            : existingSecrets?.consumer_key || '';
-        const nextConsumerSecret = clearCreds
-          ? ''
-          : typeof body.consumer_secret === 'string' && body.consumer_secret.trim()
-            ? body.consumer_secret.trim()
-            : existingSecrets?.consumer_secret || '';
-        const nextPasskey = clearCreds
-          ? ''
-          : typeof body.passkey === 'string' && body.passkey.trim()
-            ? body.passkey.trim()
-            : existingSecrets?.passkey || '';
+          const nextConsumerKey = clearCreds
+            ? ''
+            : typeof body.consumer_key === 'string' && body.consumer_key.trim()
+              ? body.consumer_key.trim()
+              : existingSecrets?.consumer_key || '';
+          const nextConsumerSecret = clearCreds
+            ? ''
+            : typeof body.consumer_secret === 'string' && body.consumer_secret.trim()
+              ? body.consumer_secret.trim()
+              : existingSecrets?.consumer_secret || '';
+          const nextPasskey = clearCreds
+            ? ''
+            : typeof body.passkey === 'string' && body.passkey.trim()
+              ? body.passkey.trim()
+              : existingSecrets?.passkey || '';
 
-        const mergedSecrets = {
-          consumer_key: nextConsumerKey,
-          consumer_secret: nextConsumerSecret,
-          passkey: nextPasskey,
-        };
-        const enc = encryptDarajaSecrets(mergedSecrets, darajaKek);
-        const webhookToken = state.daraja_config?.webhook_token || randomHex(16);
-        const staticQrImg =
-          body.static_qr_image_url === ''
-            ? undefined
-            : rawQrImg !== undefined
-              ? rawQrImg
-              : state.daraja_config?.static_qr_image_url;
+          const mergedSecrets = {
+            consumer_key: nextConsumerKey,
+            consumer_secret: nextConsumerSecret,
+            passkey: nextPasskey,
+          };
+          const enc = encryptDarajaSecrets(mergedSecrets, darajaKek);
+          const webhookToken = s.daraja_config?.webhook_token || randomHex(16);
+          const staticQrImg =
+            body.static_qr_image_url === ''
+              ? undefined
+              : rawQrImg !== undefined
+                ? rawQrImg
+                : s.daraja_config?.static_qr_image_url;
 
-        const publicCfg = sanitizePublicDarajaConfig(
-          {
-            enabled,
-            env: darajaEnv,
-            shortcode_type: shortcodeType,
-            shortcode,
-            store_shortcode: storeShortcode,
-            account_reference_prefix: acctPrefix,
-            webhook_token: webhookToken,
-            static_qr_image_url: staticQrImg,
-            updated: stamp,
-          },
-          mergedSecrets,
-          resolveWorkerBaseUrl(request)
-        );
+          const cfgOut = sanitizePublicDarajaConfig(
+            {
+              enabled,
+              env: darajaEnv,
+              shortcode_type: shortcodeType,
+              shortcode,
+              store_shortcode: storeShortcode,
+              account_reference_prefix: acctPrefix,
+              webhook_token: webhookToken,
+              static_qr_image_url: staticQrImg,
+              updated: stamp,
+            },
+            mergedSecrets,
+            baseUrl
+          );
+          s.daraja_config = cfgOut;
+          s.daraja_secrets_enc = enc || null;
+          return { changed: true, result: cfgOut };
+        });
 
-        state.daraja_config = publicCfg;
-        state.daraja_secrets_enc = enc || null;
-        await saveVendorState(env.DB, user.uid, state);
-
+        const webhookToken = publicCfg.webhook_token || '';
         if (webhookToken) {
           await kvSet(env.DB, `daraja_wh:${webhookToken}`, user.uid, 86_400 * 365 * 5);
         }
@@ -5948,10 +6240,11 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         let webhookToken = cfg.webhook_token || '';
         if (!webhookToken) {
           webhookToken = randomHex(16);
-          if (state.daraja_config) {
-            state.daraja_config.webhook_token = webhookToken;
-            await saveVendorState(env.DB, user.uid, state);
-          }
+          await mutateVendorStateEdge(env.DB, user.uid, (s) => {
+            if (!s.daraja_config || s.daraja_config.webhook_token) return { changed: false, result: undefined };
+            s.daraja_config.webhook_token = webhookToken;
+            return { changed: true, result: undefined };
+          });
         }
         await kvSet(env.DB, `daraja_wh:${webhookToken}`, user.uid, 86_400 * 365 * 5);
 
@@ -6017,8 +6310,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           updated: stamp,
         };
 
-        state.pos_stk_attempts = [attempt, ...(state.pos_stk_attempts || [])].slice(0, 100);
-        await saveVendorState(env.DB, user.uid, state);
+        await mutateVendorStateEdge(env.DB, user.uid, (s) => {
+          s.pos_stk_attempts = [attempt, ...(s.pos_stk_attempts || [])].slice(0, 100);
+          return { changed: true, result: undefined };
+        });
 
         return json({
           ok: true,
@@ -6071,11 +6366,16 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               const nextStatus =
                 queried.resultCode === 0 ? ('completed' as const) : ('failed' as const);
               const stamp = nowUtcIso();
-              attempt.status = nextStatus;
-              attempt.result_code = queried.resultCode;
-              attempt.result_desc = queried.resultDesc;
-              attempt.updated = stamp;
-              await saveVendorState(env.DB, user.uid, state);
+              const { result: updatedAttempt } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
+                const target = (s.pos_stk_attempts || []).find((a) => a.checkout_request_id === cleanId);
+                if (!target) return { changed: false, result: attempt };
+                target.status = nextStatus;
+                target.result_code = queried.resultCode;
+                target.result_desc = queried.resultDesc;
+                target.updated = stamp;
+                return { changed: true, result: target };
+              });
+              return json({ ok: true, attempt: updatedAttempt });
             }
           }
         }
@@ -6176,11 +6476,14 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           nowUtcIso()
         );
         if (!tx) return json({ error: 'Invalid simulation payload' }, 400);
-        const pool = [...(state.mpesa_c2b_pool || [])];
-        if (!pool.some((x) => x.trans_id === tx.trans_id)) {
-          state.mpesa_c2b_pool = [tx, ...pool].slice(0, 100);
-          await saveVendorState(env.DB, user.uid, state);
-        }
+        await mutateVendorStateEdge(env.DB, user.uid, (s) => {
+          const pool = [...(s.mpesa_c2b_pool || [])];
+          if (pool.some((x) => x.trans_id === tx.trans_id)) {
+            return { changed: false, result: undefined };
+          }
+          s.mpesa_c2b_pool = [tx, ...pool].slice(0, 100);
+          return { changed: true, result: undefined };
+        });
         return json({ ok: true, transaction: tx });
       }
 
@@ -6253,40 +6556,42 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             ? String(receiptItem.Value).slice(0, 60)
             : undefined;
 
-          const state = await loadVendorState(env.DB, merchantUid);
-          const target = (state.pos_stk_attempts || []).find(
-            (a) => a.checkout_request_id === checkoutId && a.owner_uid === merchantUid
-          );
-          if (target) {
+          await mutateVendorStateEdge(env.DB, merchantUid, (s) => {
+            const target = (s.pos_stk_attempts || []).find(
+              (a) => a.checkout_request_id === checkoutId && a.owner_uid === merchantUid
+            );
+            if (!target) return { changed: false, result: undefined };
             target.status = resultCode === 0 ? 'completed' : 'failed';
             target.result_code = resultCode;
             target.result_desc = resultDesc;
             if (mpesaReceipt) target.mpesa_receipt = mpesaReceipt;
             target.updated = stamp;
-            await saveVendorState(env.DB, merchantUid, state);
-          }
+            return { changed: true, result: undefined };
+          });
           return json({ ResultCode: 0, ResultDesc: 'Accepted' });
         }
 
         const c2bTx = parseDarajaC2bWebhook(body, stamp);
         if (c2bTx) {
-          const state = await loadVendorState(env.DB, merchantUid);
-          const pool = [...(state.mpesa_c2b_pool || [])];
-          if (!pool.some((x) => x.trans_id === c2bTx.trans_id)) {
-            const alreadyRecorded = state.sales.find(
-              (s) =>
-                s.rcpt_ty_cd !== 'R' &&
-                ((s.payment_reference || '').toUpperCase() === c2bTx.trans_id ||
-                  (s.c2b_trans_id || '').toUpperCase() === c2bTx.trans_id)
+          await mutateVendorStateEdge(env.DB, merchantUid, (s) => {
+            const pool = [...(s.mpesa_c2b_pool || [])];
+            if (pool.some((x) => x.trans_id === c2bTx.trans_id)) {
+              return { changed: false, result: undefined };
+            }
+            const alreadyRecorded = s.sales.find(
+              (row) =>
+                row.rcpt_ty_cd !== 'R' &&
+                ((row.payment_reference || '').toUpperCase() === c2bTx.trans_id ||
+                  (row.c2b_trans_id || '').toUpperCase() === c2bTx.trans_id)
             );
             if (alreadyRecorded) {
               c2bTx.status = 'CLAIMED';
               c2bTx.claimed_receipt_id = alreadyRecorded.receipt_id;
               c2bTx.claimed_sale_id = alreadyRecorded.id;
             }
-            state.mpesa_c2b_pool = [c2bTx, ...pool].slice(0, 100);
-            await saveVendorState(env.DB, merchantUid, state);
-          }
+            s.mpesa_c2b_pool = [c2bTx, ...pool].slice(0, 100);
+            return { changed: true, result: undefined };
+          });
         }
 
         return json({ ResultCode: 0, ResultDesc: 'Accepted' });
@@ -6345,60 +6650,61 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const stamp = nowUtcIso();
         const baseUrl = resolveWorkerBaseUrl(request);
         const cardKek = await resolveWorkerCardKekSecret(env);
-        const state = await loadVendorState(env.DB, user.uid);
-        const existingSecrets = clearCreds
-          ? null
-          : decryptCardSecrets(state.card_secrets_enc, cardKek);
-        const nextApiKey = clearCreds
-          ? ''
-          : typeof body.api_key === 'string' && body.api_key.trim()
-            ? body.api_key.trim()
-            : existingSecrets?.api_key || '';
-        const nextApiSecret = clearCreds
-          ? ''
-          : typeof body.api_secret === 'string' && body.api_secret.trim()
-            ? body.api_secret.trim()
-            : existingSecrets?.api_secret || '';
-        const mergedSecrets = { api_key: nextApiKey, api_secret: nextApiSecret };
-        const enc = encryptCardSecrets(mergedSecrets, cardKek);
-        const webhookToken = state.card_ecr_config?.webhook_token || randomHex(16);
+        const { result: publicCfg } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
+          const existingSecrets = clearCreds
+            ? null
+            : decryptCardSecrets(s.card_secrets_enc, cardKek);
+          const nextApiKey = clearCreds
+            ? ''
+            : typeof body.api_key === 'string' && body.api_key.trim()
+              ? body.api_key.trim()
+              : existingSecrets?.api_key || '';
+          const nextApiSecret = clearCreds
+            ? ''
+            : typeof body.api_secret === 'string' && body.api_secret.trim()
+              ? body.api_secret.trim()
+              : existingSecrets?.api_secret || '';
+          const mergedSecrets = { api_key: nextApiKey, api_secret: nextApiSecret };
+          const enc = encryptCardSecrets(mergedSecrets, cardKek);
+          const webhookToken = s.card_ecr_config?.webhook_token || randomHex(16);
 
-        const publicCfg = sanitizePublicCardEcrConfig(
-          {
-            default_terminal_id:
-              typeof body.default_terminal_id === 'string'
-                ? body.default_terminal_id
-                : state.card_ecr_config?.default_terminal_id,
-            terminals:
-              terminals !== undefined
-                ? terminals
-                : state.card_ecr_config?.terminals || defaultCardTerminals(),
-            cloud_provider: cloudProvider,
-            cloud_env: cloudEnv,
-            cloud_endpoint_url:
-              cloudEndpointUrl !== undefined
-                ? cloudEndpointUrl
-                : state.card_ecr_config?.cloud_endpoint_url,
-            local_bridge_url:
-              localBridgeUrl !== undefined
-                ? localBridgeUrl
-                : state.card_ecr_config?.local_bridge_url,
-            auto_complete_on_approval:
-              body.auto_complete_on_approval !== undefined
-                ? Boolean(body.auto_complete_on_approval)
-                : Boolean(state.card_ecr_config?.auto_complete_on_approval),
-            webhook_token: webhookToken,
-            updated: stamp,
-          },
-          mergedSecrets,
-          baseUrl
-        );
+          const cfgOut = sanitizePublicCardEcrConfig(
+            {
+              default_terminal_id:
+                typeof body.default_terminal_id === 'string'
+                  ? body.default_terminal_id
+                  : s.card_ecr_config?.default_terminal_id,
+              terminals:
+                terminals !== undefined
+                  ? terminals
+                  : s.card_ecr_config?.terminals || defaultCardTerminals(),
+              cloud_provider: cloudProvider,
+              cloud_env: cloudEnv,
+              cloud_endpoint_url:
+                cloudEndpointUrl !== undefined
+                  ? cloudEndpointUrl
+                  : s.card_ecr_config?.cloud_endpoint_url,
+              local_bridge_url:
+                localBridgeUrl !== undefined
+                  ? localBridgeUrl
+                  : s.card_ecr_config?.local_bridge_url,
+              auto_complete_on_approval:
+                body.auto_complete_on_approval !== undefined
+                  ? Boolean(body.auto_complete_on_approval)
+                  : Boolean(s.card_ecr_config?.auto_complete_on_approval),
+              webhook_token: webhookToken,
+              updated: stamp,
+            },
+            mergedSecrets,
+            baseUrl
+          );
 
-        state.card_ecr_config = publicCfg;
-        state.card_secrets_enc = enc || null;
-        await saveVendorState(env.DB, user.uid, state);
-        if (webhookToken) {
-          await kvSet(env.DB, `card_ecr_wh:${webhookToken}`, user.uid, 86_400 * 365 * 5);
+          s.card_ecr_config = cfgOut;
+          s.card_secrets_enc = enc || null;
+          return { changed: true, result: cfgOut };
+        });
+        if (publicCfg.webhook_token) {
+          await kvSet(env.DB, `card_ecr_wh:${publicCfg.webhook_token}`, user.uid, 86_400 * 365 * 5);
         }
 
         return json({ ok: true, config: publicCfg });
@@ -6433,9 +6739,12 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         let webhookToken = cfg.webhook_token || '';
         if (!webhookToken) {
           webhookToken = randomHex(16);
-          if (!state.card_ecr_config) state.card_ecr_config = cfg;
-          state.card_ecr_config.webhook_token = webhookToken;
-          await saveVendorState(env.DB, user.uid, state);
+          await mutateVendorStateEdge(env.DB, user.uid, (s) => {
+            if (s.card_ecr_config?.webhook_token) return { changed: false, result: undefined };
+            if (!s.card_ecr_config) s.card_ecr_config = cfg;
+            s.card_ecr_config.webhook_token = webhookToken;
+            return { changed: true, result: undefined };
+          });
         }
         await kvSet(env.DB, `card_ecr_wh:${webhookToken}`, user.uid, 86_400 * 365 * 5);
 
@@ -6482,8 +6791,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           ...result,
           owner_uid: user.uid,
         };
-        state.pos_card_attempts = [storedAttempt, ...(state.pos_card_attempts || [])].slice(0, 100);
-        await saveVendorState(env.DB, user.uid, state);
+        await mutateVendorStateEdge(env.DB, user.uid, (s) => {
+          s.pos_card_attempts = [storedAttempt, ...(s.pos_card_attempts || [])].slice(0, 100);
+          return { changed: true, result: undefined };
+        });
 
         return json({ ok: true, result: storedAttempt });
       }
@@ -6519,11 +6830,11 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         ).trim();
         if (!attemptId) return json({ ok: true });
 
-        const state = await loadVendorState(env.DB, merchantUid);
-        const target = (state.pos_card_attempts || []).find(
-          (a) => a.attempt_id === attemptId && a.owner_uid === merchantUid
-        );
-        if (target) {
+        await mutateVendorStateEdge(env.DB, merchantUid, (s) => {
+          const target = (s.pos_card_attempts || []).find(
+            (a) => a.attempt_id === attemptId && a.owner_uid === merchantUid
+          );
+          if (!target) return { changed: false, result: undefined };
           const normalized = normalizeUnifiedCardResult(body, {
             attemptId: target.attempt_id,
             mode: target.mode,
@@ -6542,8 +6853,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           if (normalized.acquirerBank) target.acquirerBank = normalized.acquirerBank;
           if (normalized.statusMessage) target.statusMessage = normalized.statusMessage;
           target.updated = nowUtcIso();
-          await saveVendorState(env.DB, merchantUid, state);
-        }
+          return { changed: true, result: undefined };
+        });
         return json({ ok: true });
       }
 
@@ -6572,10 +6883,11 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           .bind(keyHash, user.uid, prefix, stamp)
           .run();
 
-        const state = await loadVendorState(env.DB, user.uid);
-        state.pos_key_hash = keyHash;
-        state.pos_key_prefix = prefix;
-        await saveVendorState(env.DB, user.uid, state);
+        const { state } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
+          s.pos_key_hash = keyHash;
+          s.pos_key_prefix = prefix;
+          return { changed: true, result: undefined };
+        });
 
         return json({
           api_key: rawKey,
@@ -6613,7 +6925,6 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           return json({ error: 'Send between 1 and 250 POS sync events per batch' }, 400);
         }
 
-        const state = await loadVendorState(env.DB, vendor.uid);
         const stamp = nowUtcIso();
         const today = todayIso(env);
         const existingDbEvents = await env.DB.prepare(
@@ -6621,173 +6932,195 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         )
           .bind(vendor.uid)
           .all<{ event_id: string }>();
-        const seenIds = new Set([
-          ...state.pos_events.map((e) => e.event_id),
-          ...existingDbEvents.results.map((e) => e.event_id),
-        ]);
+        const existingDbSet = new Set(existingDbEvents.results.map((e) => e.event_id));
+        const touchedSkuIds = new Set<string>();
 
-        let applied = 0;
-        let duplicate = 0;
-        let unmatched = 0;
-        const newEvents: PosSyncEvent[] = [];
+        const { state, result: syncRes } = await mutateVendorStateEdge(env.DB, vendor.uid, (s) => {
+          touchedSkuIds.clear();
+          const seenIds = new Set([...s.pos_events.map((e) => e.event_id), ...existingDbSet]);
+          let applied = 0;
+          let duplicate = 0;
+          let unmatched = 0;
+          const newEvents: PosSyncEvent[] = [];
 
-        for (const rawEv of eventsRaw) {
-          if (!rawEv || typeof rawEv !== 'object') continue;
-          const r = rawEv as Record<string, unknown>;
-          const eventId = String(r.event_id || '').trim().slice(0, 64) || randomHex(6);
-          const type = r.type === 'restock' || r.type === 'price_update' ? r.type : 'sale';
-          const skuRef = String(r.sku_code || r.barcode || r.sku_name || '').trim().slice(0, 80);
-          const qty = Number(r.qty ?? 1);
+          for (const rawEv of eventsRaw) {
+            if (!rawEv || typeof rawEv !== 'object') continue;
+            const r = rawEv as Record<string, unknown>;
+            const eventId = String(r.event_id || '').trim().slice(0, 64) || randomHex(6);
+            const type = r.type === 'restock' || r.type === 'price_update' ? r.type : 'sale';
+            const skuRef = String(r.sku_code || r.barcode || r.sku_name || '').trim().slice(0, 80);
+            const qty = Number(r.qty ?? 1);
 
-          if (seenIds.has(eventId)) {
-            duplicate += 1;
-            newEvents.push({
-              id: randomHex(4),
-              event_id: eventId,
-              type,
-              sku_ref: skuRef,
-              qty,
-              status: 'duplicate',
-              message: 'Skipped duplicate POS event',
-              created: stamp,
-            });
-            continue;
-          }
-          seenIds.add(eventId);
-
-          const needle = skuRef.toLowerCase();
-          const sku = state.skus.find(
-            (s) =>
-              (needle && s.sku_code.toLowerCase() === needle) ||
-              (needle && (s.barcode || '').toLowerCase() === needle) ||
-              (needle && s.name.toLowerCase() === needle)
-          );
-
-          let evRow: PosSyncEvent;
-          if (!sku) {
-            unmatched += 1;
-            evRow = {
-              id: randomHex(4),
-              event_id: eventId,
-              type,
-              sku_ref: skuRef || 'unknown',
-              qty,
-              status: 'unmatched',
-              message: `No SKU matched "${skuRef}"`,
-              created: stamp,
-            };
-          } else if (type === 'sale') {
-            const saleQty = Number.isFinite(qty) && qty > 0 ? qty : 1;
-            const unitPrice =
-              r.unit_price !== undefined && Number(r.unit_price) >= 0 ? Number(r.unit_price) : sku.sell_price;
-            sku.units_remaining = Math.max(0, Math.round((sku.units_remaining - saleQty) * 1000) / 1000);
-            sku.updated = stamp;
-            const total = Math.round(saleQty * unitPrice * 100) / 100;
-            const cogs = Math.round(saleQty * sku.cost_price * 100) / 100;
-            state.sales.unshift({
-              id: randomHex(5),
-              sku_id: sku.id,
-              sku_name: sku.name,
-              qty: saleQty,
-              unit_price: unitPrice,
-              cost_price: sku.cost_price,
-              total,
-              profit: Math.round((total - cogs) * 100) / 100,
-              channel: 'pos',
-              date: String(r.date || today).slice(0, 10),
-              note: `POS sync ${eventId}`,
-            });
-            applied += 1;
-            evRow = {
-              id: randomHex(4),
-              event_id: eventId,
-              type,
-              sku_ref: sku.sku_code,
-              qty: saleQty,
-              status: 'applied',
-              message: `Deducted ${saleQty} -> ${sku.units_remaining} left`,
-              created: stamp,
-            };
-          } else if (type === 'restock') {
-            const addQty = Number.isFinite(qty) && qty > 0 ? qty : 1;
-            const unitCost =
-              r.unit_cost !== undefined && Number(r.unit_cost) >= 0 ? Number(r.unit_cost) : sku.cost_price;
-            sku.units_remaining = Math.round((sku.units_remaining + addQty) * 1000) / 1000;
-            if (sku.units_remaining > (sku.initial_stock ?? 0)) {
-              sku.initial_stock = sku.units_remaining;
+            if (seenIds.has(eventId)) {
+              duplicate += 1;
+              newEvents.push({
+                id: randomHex(4),
+                event_id: eventId,
+                type,
+                sku_ref: skuRef,
+                qty,
+                status: 'duplicate',
+                message: 'Skipped duplicate POS event',
+                created: stamp,
+              });
+              continue;
             }
-            sku.cost_price = unitCost;
-            sku.updated = stamp;
-            state.restocks.unshift({
-              id: randomHex(5),
-              sku_id: sku.id,
-              item_name: sku.name,
-              supplier: String(r.supplier || 'POS Sync').slice(0, 80),
-              category: sku.category,
-              qty: addQty,
-              unit_cost: unitCost,
-              total_cost: Math.round(addQty * unitCost * 100) / 100,
-              date: String(r.date || today).slice(0, 10),
-              note: `POS restock ${eventId}`,
-            });
-            applied += 1;
-            evRow = {
-              id: randomHex(4),
-              event_id: eventId,
-              type,
-              sku_ref: sku.sku_code,
-              qty: addQty,
-              status: 'applied',
-              message: `Added ${addQty} -> ${sku.units_remaining} units`,
-              created: stamp,
-            };
-          } else {
-            const nextPrice = Number(r.sell_price ?? r.price ?? -1);
-            if (Number.isFinite(nextPrice) && nextPrice >= 0) {
-              sku.sell_price = nextPrice;
+            seenIds.add(eventId);
+
+            const needle = skuRef.toLowerCase();
+            const sku = s.skus.find(
+              (k) =>
+                (needle && k.sku_code.toLowerCase() === needle) ||
+                (needle && (k.barcode || '').toLowerCase() === needle) ||
+                (needle && k.name.toLowerCase() === needle)
+            );
+
+            let evRow: PosSyncEvent;
+            if (!sku) {
+              unmatched += 1;
+              evRow = {
+                id: randomHex(4),
+                event_id: eventId,
+                type,
+                sku_ref: skuRef || 'unknown',
+                qty,
+                status: 'unmatched',
+                message: `No SKU matched "${skuRef}"`,
+                created: stamp,
+              };
+            } else if (type === 'sale') {
+              const saleQty = Number.isFinite(qty) && qty > 0 ? qty : 1;
+              const unitPrice =
+                r.unit_price !== undefined && Number(r.unit_price) >= 0 ? Number(r.unit_price) : sku.sell_price;
+              sku.units_remaining = Math.max(0, Math.round((sku.units_remaining - saleQty) * 1000) / 1000);
               sku.updated = stamp;
+              touchedSkuIds.add(sku.id);
+              const total = Math.round(saleQty * unitPrice * 100) / 100;
+              const cogs = Math.round(saleQty * sku.cost_price * 100) / 100;
+              s.sales.unshift({
+                id: randomHex(5),
+                sku_id: sku.id,
+                sku_name: sku.name,
+                qty: saleQty,
+                unit_price: unitPrice,
+                cost_price: sku.cost_price,
+                total,
+                profit: Math.round((total - cogs) * 100) / 100,
+                channel: 'pos',
+                date: String(r.date || today).slice(0, 10),
+                note: `POS sync ${eventId}`,
+              });
               applied += 1;
               evRow = {
                 id: randomHex(4),
                 event_id: eventId,
                 type,
                 sku_ref: sku.sku_code,
-                qty: 0,
+                qty: saleQty,
                 status: 'applied',
-                message: `Price updated to Ksh ${nextPrice}`,
+                message: `Deducted ${saleQty} -> ${sku.units_remaining} left`,
                 created: stamp,
               };
-            } else {
-              unmatched += 1;
+            } else if (type === 'restock') {
+              const addQty = Number.isFinite(qty) && qty > 0 ? qty : 1;
+              const unitCost =
+                r.unit_cost !== undefined && Number(r.unit_cost) >= 0 ? Number(r.unit_cost) : sku.cost_price;
+              sku.units_remaining = Math.round((sku.units_remaining + addQty) * 1000) / 1000;
+              if (sku.units_remaining > (sku.initial_stock ?? 0)) {
+                sku.initial_stock = sku.units_remaining;
+              }
+              sku.cost_price = unitCost;
+              sku.updated = stamp;
+              touchedSkuIds.add(sku.id);
+              s.restocks.unshift({
+                id: randomHex(5),
+                sku_id: sku.id,
+                item_name: sku.name,
+                supplier: String(r.supplier || 'POS Sync').slice(0, 80),
+                category: sku.category,
+                qty: addQty,
+                unit_cost: unitCost,
+                total_cost: Math.round(addQty * unitCost * 100) / 100,
+                date: String(r.date || today).slice(0, 10),
+                note: `POS restock ${eventId}`,
+              });
+              applied += 1;
               evRow = {
                 id: randomHex(4),
                 event_id: eventId,
                 type,
                 sku_ref: sku.sku_code,
-                qty: 0,
-                status: 'unmatched',
-                message: 'Invalid price_update amount',
+                qty: addQty,
+                status: 'applied',
+                message: `Added ${addQty} -> ${sku.units_remaining} units`,
                 created: stamp,
               };
+            } else {
+              const nextPrice = Number(r.sell_price ?? r.price ?? -1);
+              if (Number.isFinite(nextPrice) && nextPrice >= 0) {
+                sku.sell_price = nextPrice;
+                sku.updated = stamp;
+                touchedSkuIds.add(sku.id);
+                applied += 1;
+                evRow = {
+                  id: randomHex(4),
+                  event_id: eventId,
+                  type,
+                  sku_ref: sku.sku_code,
+                  qty: 0,
+                  status: 'applied',
+                  message: `Price updated to Ksh ${nextPrice}`,
+                  created: stamp,
+                };
+              } else {
+                unmatched += 1;
+                evRow = {
+                  id: randomHex(4),
+                  event_id: eventId,
+                  type,
+                  sku_ref: sku.sku_code,
+                  qty: 0,
+                  status: 'unmatched',
+                  message: 'Invalid price_update amount',
+                  created: stamp,
+                };
+              }
             }
+            newEvents.push(evRow);
           }
 
-          newEvents.push(evRow);
+          s.pos_last_sync = stamp;
+          s.pos_events = [...newEvents, ...s.pos_events].slice(0, MAX_POS_EVENTS);
+          return { changed: true, result: { applied, duplicate, unmatched, newEvents } };
+        });
+
+        const logStmts: D1PreparedStatement[] = [];
+        for (const evRow of syncRes.newEvents) {
           if (evRow.status !== 'duplicate') {
-            await env.DB.prepare(
-              'INSERT OR IGNORE INTO pos_sync_events (id, uid, event_id, type, sku_ref, qty, status, message, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
-            )
-              .bind(evRow.id, vendor.uid, evRow.event_id, evRow.type, evRow.sku_ref, evRow.qty, evRow.status, evRow.message, evRow.created)
-              .run();
+            logStmts.push(
+              env.DB.prepare(
+                'INSERT OR IGNORE INTO pos_sync_events (id, uid, event_id, type, sku_ref, qty, status, message, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+              ).bind(evRow.id, vendor.uid, evRow.event_id, evRow.type, evRow.sku_ref, evRow.qty, evRow.status, evRow.message, evRow.created)
+            );
           }
         }
+        if (logStmts.length > 0 && typeof env.DB.batch === 'function') {
+          await env.DB.batch(logStmts);
+        } else {
+          for (const st of logStmts) await st.run();
+        }
+        if (syncRes.applied > 0) {
+          await syncTouchedVendorListingsEdge(env.DB, vendor, state.skus, touchedSkuIds, false);
+        }
 
-        state.pos_last_sync = stamp;
-        state.pos_events = [...newEvents, ...state.pos_events].slice(0, MAX_POS_EVENTS);
-        await saveVendorState(env.DB, vendor.uid, state);
-        if (applied > 0) await rebuildVendorListings(env.DB, vendor, state.skus);
-
-        return json({ ok: true, applied, duplicate, unmatched, last_sync: stamp, events: state.pos_events });
+        return json({
+          ok: true,
+          applied: syncRes.applied,
+          duplicate: syncRes.duplicate,
+          unmatched: syncRes.unmatched,
+          last_sync: stamp,
+          events: state.pos_events,
+        });
       }
 
       if (pathname === '/api/business/etims/config' && request.method === 'GET') {
@@ -6817,36 +7150,37 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             400
           );
         }
-        const state = await loadVendorState(env.DB, user.uid);
-        const prevCfg = state.etims_config || defaultEtimsConfig();
         const plainCmcKey = typeof body.cmc_key === 'string' ? body.cmc_key.trim() : '';
-        if (body.clear_cmc_key === true) {
-          state.etims_cmc_enc = null;
-          state.etims_cmc_masked = null;
-        } else if (plainCmcKey) {
-          state.etims_cmc_enc = encryptEtimsCmcKey(plainCmcKey, env.ETIMS_KEK_SECRET);
-          state.etims_cmc_masked = maskEtimsCmcKey(plainCmcKey) || '••••••••';
-        }
-        const nextCfg = sanitizePublicEtimsConfig(
-          {
-            ...prevCfg,
-            mode,
-            tax_regime: taxRegime,
-            tin,
-            bhf_id: String(body.bhf_id || '00').trim().padStart(2, '0').slice(0, 4),
-            dvc_srl_no: String(body.dvc_srl_no || '').trim().slice(0, 60),
-            env: body.env === 'production' ? 'production' : 'sandbox',
-            vscu_endpoint_url: String(body.vscu_endpoint_url || 'http://127.0.0.1:8088').trim().slice(0, 160),
-            default_tax_ty_cd: normalizeKraTaxType(body.default_tax_ty_cd, 'B'),
-            prices_tax_inclusive: body.prices_tax_inclusive === undefined ? true : Boolean(body.prices_tax_inclusive),
-            catering_or_levy_pct: Math.max(0, Math.min(25, Number(body.catering_or_levy_pct || 0) || 0)),
-            auto_fiscalize_pos: body.auto_fiscalize_pos === undefined ? true : Boolean(body.auto_fiscalize_pos),
-          },
-          Boolean(state.etims_cmc_enc),
-          state.etims_cmc_masked || undefined
-        );
-        state.etims_config = nextCfg;
-        await saveVendorState(env.DB, user.uid, state);
+        const { state, result: nextCfg } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
+          const prevCfg = s.etims_config || defaultEtimsConfig();
+          if (body.clear_cmc_key === true) {
+            s.etims_cmc_enc = null;
+            s.etims_cmc_masked = null;
+          } else if (plainCmcKey) {
+            s.etims_cmc_enc = encryptEtimsCmcKey(plainCmcKey, env.ETIMS_KEK_SECRET);
+            s.etims_cmc_masked = maskEtimsCmcKey(plainCmcKey) || '••••••••';
+          }
+          const cfgOut = sanitizePublicEtimsConfig(
+            {
+              ...prevCfg,
+              mode,
+              tax_regime: taxRegime,
+              tin,
+              bhf_id: String(body.bhf_id || '00').trim().padStart(2, '0').slice(0, 4),
+              dvc_srl_no: String(body.dvc_srl_no || '').trim().slice(0, 60),
+              env: body.env === 'production' ? 'production' : 'sandbox',
+              vscu_endpoint_url: String(body.vscu_endpoint_url || 'http://127.0.0.1:8088').trim().slice(0, 160),
+              default_tax_ty_cd: normalizeKraTaxType(body.default_tax_ty_cd, 'B'),
+              prices_tax_inclusive: body.prices_tax_inclusive === undefined ? true : Boolean(body.prices_tax_inclusive),
+              catering_or_levy_pct: Math.max(0, Math.min(25, Number(body.catering_or_levy_pct || 0) || 0)),
+              auto_fiscalize_pos: body.auto_fiscalize_pos === undefined ? true : Boolean(body.auto_fiscalize_pos),
+            },
+            Boolean(s.etims_cmc_enc),
+            s.etims_cmc_masked || undefined
+          );
+          s.etims_config = cfgOut;
+          return { changed: true, result: cfgOut };
+        });
 
         const existingProf = parseVendorProfile(user.vendor_profile);
         if (existingProf) {
@@ -6907,114 +7241,196 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const targetReceiptNo = targetSale.receipt_no || targetReceiptId;
         const stamp = nowUtcIso();
         let queueItem = (state.etims_queue || []).find((q) => q.receipt_id === targetReceiptId) || null;
-        if (!queueItem) {
-          const nextInvcNo = await nextEtimsInvcNoEdge(env.DB, user.uid, cfg.last_invc_no);
-          cfg.last_invc_no = nextInvcNo;
-          state.etims_config = cfg;
-          const payloadLines = lines.map((l) => {
-            const sku = state.skus.find((k) => k.id === l.sku_id) || {
-              sku_code: l.sku_id,
-              name: l.sku_name,
-              category: 'General',
-              unit: 'unit(s)',
+        const reservedInvcNo = !queueItem
+          ? await nextEtimsInvcNoEdge(env.DB, user.uid, cfg.last_invc_no)
+          : null;
+        interface FiscalizeStep1Meta {
+          already: EtimsReceiptMetadata | null;
+          qItem: EtimsQueueItem | null;
+          tRcptId: string;
+          tRcptNo: string;
+          curCfg: EtimsVendorConfig;
+          pendingMeta?: EtimsReceiptMetadata;
+        }
+        const { state: step1State, result: step1Meta } = await mutateVendorStateEdge<FiscalizeStep1Meta>(
+          env.DB,
+          user.uid,
+          (s) => {
+            const curCfg = sanitizePublicEtimsConfig(
+              s.etims_config,
+              Boolean(s.etims_cmc_enc),
+              s.etims_cmc_masked || undefined
+            );
+            const tSale = saleIdInput
+              ? s.sales.find((r) => r.id === saleIdInput)
+              : s.sales.find((r) => (r.receipt_id || r.id) === receiptIdInput);
+            if (!tSale) throw new EdgeApiError(404, 'Receipt / sale not found');
+            const tRcptId = tSale.receipt_id || tSale.id;
+            const tLines = s.sales.filter((r) => (r.receipt_id || r.id) === tRcptId);
+            const alreadyDone = tLines.find(
+              (r) =>
+                r.etims?.status === 'fiscalized' ||
+                r.etims?.status === 'vscu_signed' ||
+                r.etims?.status === 'credit_note'
+            );
+            if (alreadyDone) {
+              return {
+                changed: false,
+                result: {
+                  already: alreadyDone.etims || null,
+                  qItem: null,
+                  tRcptId,
+                  tRcptNo: tSale.receipt_no || tRcptId,
+                  curCfg,
+                },
+              };
+            }
+          const tRcptNo = tSale.receipt_no || tRcptId;
+          let qItem = (s.etims_queue || []).find((q) => q.receipt_id === tRcptId) || null;
+          if (!qItem) {
+            const nextInvcNo = reservedInvcNo || Math.max(1, Number(curCfg.last_invc_no || 0) + 1);
+            curCfg.last_invc_no = Math.max(Number(curCfg.last_invc_no || 0), nextInvcNo);
+            s.etims_config = curCfg;
+            const payloadLines = tLines.map((l) => {
+              const sku = s.skus.find((k) => k.id === l.sku_id) || {
+                sku_code: l.sku_id,
+                name: l.sku_name,
+                category: 'General',
+                unit: 'unit(s)',
+              };
+              const taxTyCd =
+                l.tax_ty_cd || effectiveTaxTypeForSku(sku as VendorSku, curCfg.tax_regime, curCfg.default_tax_ty_cd);
+              return {
+                sku: sku as VendorSku,
+                qty: Math.abs(l.qty),
+                unitPrice: Math.abs(l.unit_price),
+                taxTyCd,
+              };
+            });
+            const rcptTyCd = tSale.rcpt_ty_cd === 'R' ? 'R' : 'S';
+            const { payload: kraPayload, totals: kraTotals } = buildSaveTrnsSalesOsdcPayload({
+              tin: curCfg.tin,
+              bhfId: curCfg.bhf_id,
+              invcNo: nextInvcNo,
+              orgInvcNo: tSale.etims?.org_invc_no,
+              rcptTyCd,
+              paymentMethod: tSale.payment_method || 'cash',
+              salesDateIso: tSale.date,
+              customerName: tSale.customer_name,
+              customerKraPin: tSale.customer_kra_pin,
+              cashierName: tSale.cashier_name,
+              taxInclusive: curCfg.prices_tax_inclusive,
+              lines: payloadLines,
+            });
+            qItem = {
+              id: `eq_${randomHex(5)}`,
+              receipt_id: tRcptId,
+              receipt_no: tRcptNo,
+              invc_no: nextInvcNo,
+              ...(tSale.etims?.org_invc_no ? { org_invc_no: tSale.etims.org_invc_no } : {}),
+              rcpt_ty_cd: rcptTyCd,
+              mode: curCfg.mode,
+              date: tSale.date,
+              total_amt: kraTotals.totAmt,
+              tax_amt: kraTotals.totTaxAmt,
+              payload: kraPayload,
+              status: 'pending',
+              attempts: 0,
+              created: stamp,
+              updated: stamp,
             };
-            const taxTyCd =
-              l.tax_ty_cd || effectiveTaxTypeForSku(sku as VendorSku, cfg.tax_regime, cfg.default_tax_ty_cd);
-            return {
-              sku: sku as VendorSku,
-              qty: Math.abs(l.qty),
-              unitPrice: Math.abs(l.unit_price),
-              taxTyCd,
-            };
-          });
-          const rcptTyCd = targetSale.rcpt_ty_cd === 'R' ? 'R' : 'S';
-          const { payload: kraPayload, totals: kraTotals } = buildSaveTrnsSalesOsdcPayload({
-            tin: cfg.tin,
-            bhfId: cfg.bhf_id,
-            invcNo: nextInvcNo,
-            orgInvcNo: targetSale.etims?.org_invc_no,
-            rcptTyCd,
-            paymentMethod: targetSale.payment_method || 'cash',
-            salesDateIso: targetSale.date,
-            customerName: targetSale.customer_name,
-            customerKraPin: targetSale.customer_kra_pin,
-            cashierName: targetSale.cashier_name,
-            taxInclusive: cfg.prices_tax_inclusive,
-            lines: payloadLines,
-          });
-          queueItem = {
-            id: `eq_${randomHex(5)}`,
-            receipt_id: targetReceiptId,
-            receipt_no: targetReceiptNo,
-            invc_no: nextInvcNo,
-            ...(targetSale.etims?.org_invc_no ? { org_invc_no: targetSale.etims.org_invc_no } : {}),
-            rcpt_ty_cd: rcptTyCd,
-            mode: cfg.mode,
-            date: targetSale.date,
-            total_amt: kraTotals.totAmt,
-            tax_amt: kraTotals.totTaxAmt,
-            payload: kraPayload,
-            status: 'pending',
-            attempts: 0,
-            created: stamp,
-            updated: stamp,
+            s.etims_queue = [qItem, ...(s.etims_queue || [])].slice(0, 400);
+          }
+          const pendingMeta: EtimsReceiptMetadata = {
+            receipt_id: tRcptId,
+            receipt_no: tRcptNo,
+            mode: curCfg.mode,
+            status: curCfg.mode === 'vscu' ? 'vscu_queued' : 'pending_oscu',
+            queued_offline: true,
+            tin: curCfg.tin,
+            bhf_id: curCfg.bhf_id,
+            invc_no: qItem.invc_no,
+            ...(qItem.org_invc_no ? { org_invc_no: qItem.org_invc_no } : {}),
+            rcpt_ty_cd: qItem.rcpt_ty_cd,
+            pmt_ty_cd: mapPaymentMethodToKraCode(tSale.payment_method || 'cash'),
+            tot_amt: qItem.total_amt,
+            tot_tax_amt: qItem.tax_amt,
           };
-          state.etims_queue = [queueItem, ...(state.etims_queue || [])].slice(0, 400);
+          for (const row of tLines) {
+            row.receipt_id = tRcptId;
+            if (!row.etims) row.etims = pendingMeta;
+          }
+          return {
+            changed: true,
+            result: {
+              already: null,
+              qItem,
+              tRcptId,
+              tRcptNo,
+              curCfg,
+              pendingMeta,
+            },
+          };
+        });
+
+        if (step1Meta.already) {
+          return json({
+            sales: step1State.sales,
+            etims_config: step1Meta.curCfg,
+            etims_queue: step1State.etims_queue || [],
+            metadata: step1Meta.already,
+          });
         }
 
-        let finalMeta: EtimsReceiptMetadata = {
-          receipt_id: targetReceiptId,
-          receipt_no: targetReceiptNo,
-          mode: cfg.mode,
-          status: cfg.mode === 'vscu' ? 'vscu_queued' : 'pending_oscu',
-          queued_offline: true,
-          tin: cfg.tin,
-          bhf_id: cfg.bhf_id,
-          invc_no: queueItem.invc_no,
-          ...(queueItem.org_invc_no ? { org_invc_no: queueItem.org_invc_no } : {}),
-          rcpt_ty_cd: queueItem.rcpt_ty_cd,
-          pmt_ty_cd: mapPaymentMethodToKraCode(targetSale.payment_method || 'cash'),
-          tot_amt: queueItem.total_amt,
-          tot_tax_amt: queueItem.tax_amt,
-        };
-        if (cfg.mode === 'oscu') {
-          const cmcKey = decryptEtimsCmcKey(state.etims_cmc_enc, env.ETIMS_KEK_SECRET);
+        let finalState = step1State;
+        let finalMeta = step1Meta.pendingMeta!;
+        if (step1Meta.curCfg.mode === 'oscu' && step1Meta.qItem) {
+          const cmcKey = decryptEtimsCmcKey(step1State.etims_cmc_enc, env.ETIMS_KEK_SECRET);
           const txResult = await transmitOscuSalesReceipt({
             baseUrlOverride: env.KRA_ETIMS_OSCU_BASE_URL,
-            env: cfg.env,
-            tin: cfg.tin,
-            bhfId: cfg.bhf_id,
+            env: step1Meta.curCfg.env,
+            tin: step1Meta.curCfg.tin,
+            bhfId: step1Meta.curCfg.bhf_id,
             cmcKey,
-            receiptId: targetReceiptId,
-            receiptNo: targetReceiptNo,
-            invcNo: queueItem.invc_no,
-            orgInvcNo: queueItem.org_invc_no,
-            rcptTyCd: queueItem.rcpt_ty_cd,
-            payload: queueItem.payload,
+            receiptId: step1Meta.tRcptId,
+            receiptNo: step1Meta.tRcptNo,
+            invcNo: step1Meta.qItem.invc_no,
+            orgInvcNo: step1Meta.qItem.org_invc_no,
+            rcptTyCd: step1Meta.qItem.rcpt_ty_cd,
+            payload: step1Meta.qItem.payload,
             nowIso: stamp,
           });
           finalMeta = txResult.metadata;
-          queueItem.status = txResult.fiscalized ? 'synced' : 'pending';
-          queueItem.attempts += 1;
-          queueItem.last_error = txResult.errorMessage;
-          queueItem.updated = nowUtcIso();
-          if (txResult.fiscalized && state.etims_config) {
-            state.etims_config.last_synced_at = queueItem.updated;
-          }
+          const nowStamp = nowUtcIso();
+          const oscuCommitted = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
+            const qRef = (s.etims_queue || []).find((q) => q.id === step1Meta.qItem!.id);
+            if (qRef) {
+              qRef.status = txResult.fiscalized ? 'synced' : 'pending';
+              qRef.attempts += 1;
+              qRef.last_error = txResult.errorMessage;
+              qRef.updated = nowStamp;
+            }
+            if (txResult.fiscalized && s.etims_config) {
+              s.etims_config.last_synced_at = nowStamp;
+            }
+            for (const row of s.sales) {
+              if ((row.receipt_id || row.id) === step1Meta.tRcptId) {
+                row.receipt_id = step1Meta.tRcptId;
+                row.etims = finalMeta;
+              }
+            }
+            return { changed: true, result: undefined };
+          });
+          finalState = oscuCommitted.state;
         }
-        for (const s of lines) {
-          s.receipt_id = targetReceiptId;
-          s.etims = finalMeta;
-        }
-        await saveVendorState(env.DB, user.uid, state);
         return json({
-          sales: state.sales,
+          sales: finalState.sales,
           etims_config: sanitizePublicEtimsConfig(
-            state.etims_config,
-            Boolean(state.etims_cmc_enc),
-            state.etims_cmc_masked || undefined
+            finalState.etims_config,
+            Boolean(finalState.etims_cmc_enc),
+            finalState.etims_cmc_masked || undefined
           ),
-          etims_queue: state.etims_queue || [],
+          etims_queue: finalState.etims_queue || [],
           metadata: finalMeta,
         });
       }
@@ -7047,264 +7463,325 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           return json({ error: 'A KRA Credit Note has already been issued for this receipt' }, 409);
         }
 
-        const origLines = state.sales.filter((s) => (s.receipt_id || s.id) === origReceiptId);
-        const cnReceiptId = `cn_${randomHex(5)}`;
-        const cnReceiptNo = `CN-${today.replace(/-/g, '')}-${randomHex(2).toUpperCase()}`;
-        const orgInvcNo = targetSale.etims?.invc_no || Math.max(1, Number(cfg.last_invc_no || 1));
-
         let nextInvcNo: number | undefined;
-        let cnMeta: EtimsReceiptMetadata | undefined;
         if (cfg.mode !== 'disabled' && isValidKraPin(cfg.tin)) {
           nextInvcNo = await nextEtimsInvcNoEdge(env.DB, user.uid, cfg.last_invc_no);
-          cfg.last_invc_no = nextInvcNo;
-          state.etims_config = cfg;
-          cnMeta = {
-            receipt_id: cnReceiptId,
-            receipt_no: cnReceiptNo,
-            mode: cfg.mode,
-            status: cfg.mode === 'vscu' ? 'vscu_queued' : 'pending_oscu',
-            queued_offline: true,
-            tin: cfg.tin,
-            bhf_id: cfg.bhf_id,
-            invc_no: nextInvcNo,
-            org_invc_no: orgInvcNo,
-            rcpt_ty_cd: 'R',
-          };
         }
 
-        const etimsLines: Array<{ sku: VendorSku; qty: number; unitPrice: number; taxTyCd: KraTaxTypeCode }> = [];
-        const cnSales: VendorSale[] = [];
-        for (const orig of origLines) {
-          const sku = state.skus.find((k) => k.id === orig.sku_id);
-          if (sku) {
-            sku.units_remaining = Math.round((sku.units_remaining + Math.abs(orig.qty)) * 1000) / 1000;
-            sku.updated = stamp;
+        const cnReceiptId = `cn_${randomHex(5)}`;
+        const cnReceiptNo = `CN-${today.replace(/-/g, '')}-${randomHex(2).toUpperCase()}`;
+        const touchedSkuIds = new Set<string>();
+
+        const { state: cnState, result: cnCommit } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
+          touchedSkuIds.clear();
+          const curCfg = sanitizePublicEtimsConfig(
+            s.etims_config,
+            Boolean(s.etims_cmc_enc),
+            s.etims_cmc_masked || undefined
+          );
+          const tSale = saleIdInput
+            ? s.sales.find((r) => r.id === saleIdInput)
+            : s.sales.find((r) => (r.receipt_id || r.id) === receiptIdInput);
+          if (!tSale) throw new EdgeApiError(404, 'Original sale receipt not found');
+          if (tSale.rcpt_ty_cd === 'R') {
+            throw new EdgeApiError(400, 'Cannot issue a credit note against another credit note');
           }
-          const absQty = Math.abs(orig.qty);
-          const absPrice = Math.abs(orig.unit_price);
-          const absTotal = Math.abs(orig.total);
-          const absCogs = Math.abs(orig.qty * orig.cost_price);
-          const taxTyCd = orig.tax_ty_cd || effectiveTaxTypeForSku(sku, cfg.tax_regime, cfg.default_tax_ty_cd);
-          const taxCalc = calculateEtimsLineTax({
-            qty: absQty,
-            unitPrice: absPrice,
-            taxTyCd,
-            taxInclusive: cfg.prices_tax_inclusive,
-          });
-          etimsLines.push({
-            sku: sku || ({
-              id: orig.sku_id,
-              sku_code: orig.sku_id,
-              name: orig.sku_name,
-              category: 'General',
-              unit: 'unit(s)',
-              cost_price: orig.cost_price,
-              sell_price: absPrice,
-              units_remaining: 0,
-              reorder_level: 0,
-              published: true,
-              updated: stamp,
-            } as VendorSku),
-            qty: absQty,
-            unitPrice: absPrice,
-            taxTyCd,
-          });
-          cnSales.push({
-            id: randomHex(5),
-            receipt_id: cnReceiptId,
-            receipt_no: cnReceiptNo,
-            sku_id: orig.sku_id,
-            sku_name: orig.sku_name,
-            ...(orig.image_url || sku?.image_url ? { image_url: orig.image_url || sku?.image_url } : {}),
-            qty: absQty,
-            unit_price: absPrice,
-            cost_price: orig.cost_price,
-            total: absTotal,
-            profit: roundHalfUp2(absTotal - absCogs),
-            channel: orig.channel || 'manual',
-            date: today,
-            note: `Credit Note (${reason}) · Ref ${orig.receipt_no || origReceiptId}`,
-            payment_method: sanitizeSalePaymentMethod(body.refund_payment_method, orig.payment_method || 'cash'),
-            customer_name: orig.customer_name,
-            customer_kra_pin: orig.customer_kra_pin,
-            paid: true,
-            cashier_name: orig.cashier_name,
-            tax_ty_cd: taxTyCd,
-            taxable_amount: taxCalc.taxblAmt,
-            tax_amount: taxCalc.taxAmt,
-            rcpt_ty_cd: 'R',
-            credit_note_of_sale_id: orig.id,
-            credit_note_of_receipt_id: origReceiptId,
-            ...(cnMeta ? { etims: { ...cnMeta } } : {}),
-          });
-        }
+          const origReceiptId = tSale.receipt_id || tSale.id;
+          if (s.sales.some((r) => r.rcpt_ty_cd === 'R' && r.credit_note_of_receipt_id === origReceiptId)) {
+            throw new EdgeApiError(409, 'A KRA Credit Note has already been issued for this receipt');
+          }
+          const origLines = s.sales.filter((r) => (r.receipt_id || r.id) === origReceiptId);
+          const orgInvcNo = tSale.etims?.invc_no || Math.max(1, Number(curCfg.last_invc_no || 1));
 
-        if (nextInvcNo && cfg.mode !== 'disabled' && isValidKraPin(cfg.tin)) {
-          const { payload: kraPayload, totals: kraTotals } = buildSaveTrnsSalesOsdcPayload({
-            tin: cfg.tin,
-            bhfId: cfg.bhf_id,
-            invcNo: nextInvcNo,
-            orgInvcNo,
-            rcptTyCd: 'R',
-            paymentMethod: cnSales[0]?.payment_method || 'cash',
-            salesDateIso: today,
-            customerName: targetSale.customer_name,
-            customerKraPin: targetSale.customer_kra_pin,
-            cashierName: targetSale.cashier_name,
-            taxInclusive: cfg.prices_tax_inclusive,
-            lines: etimsLines,
-          });
-          const qItem: EtimsQueueItem = {
-            id: `eq_${randomHex(5)}`,
-            receipt_id: cnReceiptId,
-            receipt_no: cnReceiptNo,
-            invc_no: nextInvcNo,
-            org_invc_no: orgInvcNo,
-            rcpt_ty_cd: 'R',
-            mode: cfg.mode,
-            date: today,
-            total_amt: kraTotals.totAmt,
-            tax_amt: kraTotals.totTaxAmt,
-            payload: kraPayload,
-            status: 'pending',
-            attempts: 0,
-            created: stamp,
-            updated: stamp,
-          };
-          if (cfg.mode === 'oscu') {
-            const cmcKey = decryptEtimsCmcKey(state.etims_cmc_enc, env.ETIMS_KEK_SECRET);
-            const txResult = await transmitOscuSalesReceipt({
-              baseUrlOverride: env.KRA_ETIMS_OSCU_BASE_URL,
-              env: cfg.env,
-              tin: cfg.tin,
-              bhfId: cfg.bhf_id,
-              cmcKey,
-              receiptId: cnReceiptId,
-              receiptNo: cnReceiptNo,
+          let cnMeta: EtimsReceiptMetadata | undefined;
+          if (nextInvcNo && curCfg.mode !== 'disabled' && isValidKraPin(curCfg.tin)) {
+            curCfg.last_invc_no = Math.max(Number(curCfg.last_invc_no || 0), nextInvcNo);
+            s.etims_config = curCfg;
+            cnMeta = {
+              receipt_id: cnReceiptId,
+              receipt_no: cnReceiptNo,
+              mode: curCfg.mode,
+              status: curCfg.mode === 'vscu' ? 'vscu_queued' : 'pending_oscu',
+              queued_offline: true,
+              tin: curCfg.tin,
+              bhf_id: curCfg.bhf_id,
+              invc_no: nextInvcNo,
+              org_invc_no: orgInvcNo,
+              rcpt_ty_cd: 'R',
+            };
+          }
+
+          const etimsLines: Array<{ sku: VendorSku; qty: number; unitPrice: number; taxTyCd: KraTaxTypeCode }> = [];
+          const cnSales: VendorSale[] = [];
+          for (const orig of origLines) {
+            const sku = s.skus.find((k) => k.id === orig.sku_id);
+            if (sku) {
+              sku.units_remaining = Math.round((sku.units_remaining + Math.abs(orig.qty)) * 1000) / 1000;
+              sku.updated = stamp;
+              touchedSkuIds.add(sku.id);
+            }
+            const absQty = Math.abs(orig.qty);
+            const absPrice = Math.abs(orig.unit_price);
+            const absTotal = Math.abs(orig.total);
+            const absCogs = Math.abs(orig.qty * orig.cost_price);
+            const taxTyCd = orig.tax_ty_cd || effectiveTaxTypeForSku(sku, curCfg.tax_regime, curCfg.default_tax_ty_cd);
+            const taxCalc = calculateEtimsLineTax({
+              qty: absQty,
+              unitPrice: absPrice,
+              taxTyCd,
+              taxInclusive: curCfg.prices_tax_inclusive,
+            });
+            etimsLines.push({
+              sku: sku || ({
+                id: orig.sku_id,
+                sku_code: orig.sku_id,
+                name: orig.sku_name,
+                category: 'General',
+                unit: 'unit(s)',
+                cost_price: orig.cost_price,
+                sell_price: absPrice,
+                units_remaining: 0,
+                reorder_level: 0,
+                published: true,
+                updated: stamp,
+              } as VendorSku),
+              qty: absQty,
+              unitPrice: absPrice,
+              taxTyCd,
+            });
+            cnSales.push({
+              id: randomHex(5),
+              receipt_id: cnReceiptId,
+              receipt_no: cnReceiptNo,
+              sku_id: orig.sku_id,
+              sku_name: orig.sku_name,
+              ...(orig.image_url || sku?.image_url ? { image_url: orig.image_url || sku?.image_url } : {}),
+              qty: absQty,
+              unit_price: absPrice,
+              cost_price: orig.cost_price,
+              total: absTotal,
+              profit: roundHalfUp2(absTotal - absCogs),
+              channel: orig.channel || 'manual',
+              date: today,
+              note: `Credit Note (${reason}) · Ref ${orig.receipt_no || origReceiptId}`,
+              payment_method: sanitizeSalePaymentMethod(body.refund_payment_method, orig.payment_method || 'cash'),
+              customer_name: orig.customer_name,
+              customer_kra_pin: orig.customer_kra_pin,
+              paid: true,
+              cashier_id: orig.cashier_id,
+              cashier_name: orig.cashier_name,
+              tax_ty_cd: taxTyCd,
+              taxable_amount: taxCalc.taxblAmt,
+              tax_amount: taxCalc.taxAmt,
+              rcpt_ty_cd: 'R',
+              credit_note_of_sale_id: orig.id,
+              credit_note_of_receipt_id: origReceiptId,
+              ...(cnMeta ? { etims: { ...cnMeta } } : {}),
+            });
+          }
+
+          let qItem: EtimsQueueItem | null = null;
+          if (nextInvcNo && curCfg.mode !== 'disabled' && isValidKraPin(curCfg.tin)) {
+            const { payload: kraPayload, totals: kraTotals } = buildSaveTrnsSalesOsdcPayload({
+              tin: curCfg.tin,
+              bhfId: curCfg.bhf_id,
               invcNo: nextInvcNo,
               orgInvcNo,
               rcptTyCd: 'R',
-              payload: kraPayload,
-              nowIso: stamp,
+              paymentMethod: cnSales[0]?.payment_method || 'cash',
+              salesDateIso: today,
+              customerName: tSale.customer_name,
+              customerKraPin: tSale.customer_kra_pin,
+              cashierName: tSale.cashier_name,
+              taxInclusive: curCfg.prices_tax_inclusive,
+              lines: etimsLines,
             });
-            qItem.status = txResult.fiscalized ? 'synced' : 'pending';
-            qItem.attempts = 1;
-            qItem.last_error = txResult.errorMessage;
-            qItem.updated = nowUtcIso();
-            for (const s of cnSales) s.etims = txResult.metadata;
-            if (txResult.fiscalized && state.etims_config) state.etims_config.last_synced_at = qItem.updated;
+            qItem = {
+              id: `eq_${randomHex(5)}`,
+              receipt_id: cnReceiptId,
+              receipt_no: cnReceiptNo,
+              invc_no: nextInvcNo,
+              org_invc_no: orgInvcNo,
+              rcpt_ty_cd: 'R',
+              mode: curCfg.mode,
+              date: today,
+              total_amt: kraTotals.totAmt,
+              tax_amt: kraTotals.totTaxAmt,
+              payload: kraPayload,
+              status: 'pending',
+              attempts: 0,
+              created: stamp,
+              updated: stamp,
+            };
+            s.etims_queue = [qItem, ...(s.etims_queue || [])].slice(0, 400);
           }
-          state.etims_queue = [qItem, ...(state.etims_queue || [])].slice(0, 400);
+
+          s.sales = [...cnSales, ...s.sales];
+          return { changed: true, result: { curCfg, qItem, orgInvcNo } };
+        });
+
+        let finalCnState = cnState;
+        if (cnCommit.qItem && cnCommit.curCfg.mode === 'oscu') {
+          const cmcKey = decryptEtimsCmcKey(cnState.etims_cmc_enc, env.ETIMS_KEK_SECRET);
+          const txResult = await transmitOscuSalesReceipt({
+            baseUrlOverride: env.KRA_ETIMS_OSCU_BASE_URL,
+            env: cnCommit.curCfg.env,
+            tin: cnCommit.curCfg.tin,
+            bhfId: cnCommit.curCfg.bhf_id,
+            cmcKey,
+            receiptId: cnReceiptId,
+            receiptNo: cnReceiptNo,
+            invcNo: cnCommit.qItem.invc_no,
+            orgInvcNo: cnCommit.orgInvcNo,
+            rcptTyCd: 'R',
+            payload: cnCommit.qItem.payload,
+            nowIso: stamp,
+          });
+          const nowStamp = nowUtcIso();
+          const updated = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
+            const qRef = (s.etims_queue || []).find((q) => q.id === cnCommit.qItem!.id);
+            if (qRef) {
+              qRef.status = txResult.fiscalized ? 'synced' : 'pending';
+              qRef.attempts = 1;
+              qRef.last_error = txResult.errorMessage;
+              qRef.updated = nowStamp;
+            }
+            for (const row of s.sales) {
+              if (row.receipt_id === cnReceiptId) row.etims = txResult.metadata;
+            }
+            if (txResult.fiscalized && s.etims_config) s.etims_config.last_synced_at = nowStamp;
+            return { changed: true, result: undefined };
+          });
+          finalCnState = updated.state;
         }
 
-        state.sales = [...cnSales, ...state.sales];
-        await saveVendorState(env.DB, user.uid, state);
-        await rebuildVendorListings(env.DB, user, state.skus);
+        await syncTouchedVendorListingsEdge(env.DB, user, finalCnState.skus, touchedSkuIds, false);
         return json({
-          skus: state.skus,
-          sales: state.sales,
+          skus: finalCnState.skus,
+          sales: finalCnState.sales,
           etims_config: sanitizePublicEtimsConfig(
-            state.etims_config,
-            Boolean(state.etims_cmc_enc),
-            state.etims_cmc_masked || undefined
+            finalCnState.etims_config,
+            Boolean(finalCnState.etims_cmc_enc),
+            finalCnState.etims_cmc_masked || undefined
           ),
-          etims_queue: state.etims_queue || [],
+          etims_queue: finalCnState.etims_queue || [],
           credit_note_receipt_id: cnReceiptId,
         });
       }
 
       if (pathname === '/api/business/etims/queue/sync' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
-        const state = await loadVendorState(env.DB, user.uid);
-        const cfg = sanitizePublicEtimsConfig(
-          state.etims_config,
-          Boolean(state.etims_cmc_enc),
-          state.etims_cmc_masked || undefined
-        );
         const nowStamp = nowUtcIso();
-        let synced = 0;
-        let failed = 0;
-
         const vscuAcks = Array.isArray(body.vscu_acks) ? body.vscu_acks : [];
-        for (const rawAck of vscuAcks) {
-          if (!rawAck || typeof rawAck !== 'object') continue;
-          const a = rawAck as Record<string, unknown>;
-          const qId = String(a.queue_id || '').trim();
-          const rcptId = String(a.receipt_id || '').trim();
-          const qItem = (state.etims_queue || []).find(
-            (q) => (qId && q.id === qId) || (rcptId && q.receipt_id === rcptId)
-          );
-          if (!qItem) continue;
-          if (typeof a.last_error === 'string' && a.last_error.trim() && !a.rcpt_sign) {
-            qItem.status = 'failed';
-            qItem.attempts += 1;
-            qItem.last_error = a.last_error.trim().slice(0, 200);
-            qItem.updated = nowStamp;
-            failed += 1;
-            for (const s of state.sales) {
-              if ((s.receipt_id || s.id) === qItem.receipt_id && s.etims) {
-                s.etims.status = 'failed';
-                s.etims.error_message = qItem.last_error;
-              }
-            }
-          } else {
-            const rcptSign = String(a.rcpt_sign || '').trim();
-            const curRcptNo = a.cur_rcpt_no !== undefined ? Number(a.cur_rcpt_no) : undefined;
-            const sdcId = String(a.sdc_id || '').trim();
-            const cuInvcNo =
-              sdcId && curRcptNo !== undefined
-                ? `${sdcId}/${curRcptNo}`
-                : curRcptNo !== undefined
-                  ? String(curRcptNo)
-                  : String(qItem.invc_no);
-            const qrUrl = rcptSign
-              ? buildKraQrVerificationUrl(cfg.tin, cfg.bhf_id, rcptSign, cfg.env)
-              : undefined;
-            qItem.status = 'synced';
-            qItem.attempts += 1;
-            qItem.last_error = undefined;
-            qItem.updated = nowStamp;
-            synced += 1;
-            for (const s of state.sales) {
-              if ((s.receipt_id || s.id) === qItem.receipt_id) {
-                s.etims = {
-                  receipt_id: qItem.receipt_id,
-                  receipt_no: qItem.receipt_no,
-                  mode: 'vscu',
-                  status: qItem.rcpt_ty_cd === 'R' ? 'credit_note' : 'vscu_signed',
-                  queued_offline: false,
-                  tin: cfg.tin,
-                  bhf_id: cfg.bhf_id,
-                  invc_no: qItem.invc_no,
-                  ...(qItem.org_invc_no ? { org_invc_no: qItem.org_invc_no } : {}),
-                  rcpt_ty_cd: qItem.rcpt_ty_cd,
-                  ...(curRcptNo !== undefined ? { cur_rcpt_no: curRcptNo } : {}),
-                  ...(a.tot_rcpt_no !== undefined ? { tot_rcpt_no: Number(a.tot_rcpt_no) } : {}),
-                  cu_invc_no: cuInvcNo,
-                  ...(sdcId ? { sdc_id: sdcId } : {}),
-                  ...(a.intrl_data ? { intrl_data: String(a.intrl_data) } : {}),
-                  ...(rcptSign ? { rcpt_sign: rcptSign } : {}),
-                  ...(a.sdc_date_time ? { sdc_date_time: String(a.sdc_date_time) } : {}),
-                  ...(qrUrl ? { qr_url: qrUrl } : {}),
-                  fiscalized_at: nowStamp,
-                };
-              }
-            }
-            if (state.etims_config) state.etims_config.last_synced_at = nowStamp;
-          }
-        }
 
-        const pendingOscu = (state.etims_queue || []).filter(
-          (q) => q.mode === 'oscu' && (q.status === 'pending' || q.status === 'failed')
-        );
-        if (pendingOscu.length > 0 && cfg.mode === 'oscu' && isValidKraPin(cfg.tin)) {
-          const cmcKey = decryptEtimsCmcKey(state.etims_cmc_enc, env.ETIMS_KEK_SECRET);
-          for (const q of pendingOscu.slice(0, 25)) {
+        // Step 1: Apply VSCU acks atomically via CAS and snapshot pending OSCU items
+        const { state: afterVscuState, result: vscuSummary } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
+          const cfg = sanitizePublicEtimsConfig(
+            s.etims_config,
+            Boolean(s.etims_cmc_enc),
+            s.etims_cmc_masked || undefined
+          );
+          let synced = 0;
+          let failed = 0;
+          let dirty = false;
+
+          for (const rawAck of vscuAcks) {
+            if (!rawAck || typeof rawAck !== 'object') continue;
+            const a = rawAck as Record<string, unknown>;
+            const qId = String(a.queue_id || '').trim();
+            const rcptId = String(a.receipt_id || '').trim();
+            const qItem = (s.etims_queue || []).find(
+              (q) => (qId && q.id === qId) || (rcptId && q.receipt_id === rcptId)
+            );
+            if (!qItem) continue;
+            dirty = true;
+            if (typeof a.last_error === 'string' && a.last_error.trim() && !a.rcpt_sign) {
+              qItem.status = 'failed';
+              qItem.attempts += 1;
+              qItem.last_error = a.last_error.trim().slice(0, 200);
+              qItem.updated = nowStamp;
+              failed += 1;
+              for (const row of s.sales) {
+                if ((row.receipt_id || row.id) === qItem.receipt_id && row.etims) {
+                  row.etims.status = 'failed';
+                  row.etims.error_message = qItem.last_error;
+                }
+              }
+            } else {
+              const rcptSign = String(a.rcpt_sign || '').trim();
+              const curRcptNo = a.cur_rcpt_no !== undefined ? Number(a.cur_rcpt_no) : undefined;
+              const sdcId = String(a.sdc_id || '').trim();
+              const cuInvcNo =
+                sdcId && curRcptNo !== undefined
+                  ? `${sdcId}/${curRcptNo}`
+                  : curRcptNo !== undefined
+                    ? String(curRcptNo)
+                    : String(qItem.invc_no);
+              const qrUrl = rcptSign
+                ? buildKraQrVerificationUrl(cfg.tin, cfg.bhf_id, rcptSign, cfg.env)
+                : undefined;
+              qItem.status = 'synced';
+              qItem.attempts += 1;
+              qItem.last_error = undefined;
+              qItem.updated = nowStamp;
+              synced += 1;
+              for (const row of s.sales) {
+                if ((row.receipt_id || row.id) === qItem.receipt_id) {
+                  row.etims = {
+                    receipt_id: qItem.receipt_id,
+                    receipt_no: qItem.receipt_no,
+                    mode: 'vscu',
+                    status: qItem.rcpt_ty_cd === 'R' ? 'credit_note' : 'vscu_signed',
+                    queued_offline: false,
+                    tin: cfg.tin,
+                    bhf_id: cfg.bhf_id,
+                    invc_no: qItem.invc_no,
+                    ...(qItem.org_invc_no ? { org_invc_no: qItem.org_invc_no } : {}),
+                    rcpt_ty_cd: qItem.rcpt_ty_cd,
+                    ...(curRcptNo !== undefined ? { cur_rcpt_no: curRcptNo } : {}),
+                    ...(a.tot_rcpt_no !== undefined ? { tot_rcpt_no: Number(a.tot_rcpt_no) } : {}),
+                    cu_invc_no: cuInvcNo,
+                    ...(sdcId ? { sdc_id: sdcId } : {}),
+                    ...(a.intrl_data ? { intrl_data: String(a.intrl_data) } : {}),
+                    ...(rcptSign ? { rcpt_sign: rcptSign } : {}),
+                    ...(a.sdc_date_time ? { sdc_date_time: String(a.sdc_date_time) } : {}),
+                    ...(qrUrl ? { qr_url: qrUrl } : {}),
+                    fiscalized_at: nowStamp,
+                  };
+                }
+              }
+              if (s.etims_config) s.etims_config.last_synced_at = nowStamp;
+            }
+          }
+
+          const pendingOscu = (s.etims_queue || [])
+            .filter((q) => q.mode === 'oscu' && (q.status === 'pending' || q.status === 'failed'))
+            .slice(0, 25);
+
+          return { changed: dirty, result: { cfg, synced, failed, pendingOscu } };
+        });
+
+        let synced = vscuSummary.synced;
+        let failed = vscuSummary.failed;
+        let finalState = afterVscuState;
+
+        if (
+          vscuSummary.pendingOscu.length > 0 &&
+          vscuSummary.cfg.mode === 'oscu' &&
+          isValidKraPin(vscuSummary.cfg.tin)
+        ) {
+          const cmcKey = decryptEtimsCmcKey(afterVscuState.etims_cmc_enc, env.ETIMS_KEK_SECRET);
+          const oscuResults: Array<{
+            id: string;
+            receipt_id: string;
+            tx: Awaited<ReturnType<typeof transmitOscuSalesReceipt>>;
+          }> = [];
+          for (const q of vscuSummary.pendingOscu) {
             const tx = await transmitOscuSalesReceipt({
               baseUrlOverride: env.KRA_ETIMS_OSCU_BASE_URL,
-              env: cfg.env,
-              tin: cfg.tin,
-              bhfId: cfg.bhf_id,
+              env: vscuSummary.cfg.env,
+              tin: vscuSummary.cfg.tin,
+              bhfId: vscuSummary.cfg.bhf_id,
               cmcKey,
               receiptId: q.receipt_id,
               receiptNo: q.receipt_no,
@@ -7314,33 +7791,43 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               payload: q.payload,
               nowIso: nowStamp,
             });
-            q.status = tx.fiscalized ? 'synced' : 'pending';
-            q.attempts += 1;
-            q.last_error = tx.errorMessage;
-            q.updated = nowStamp;
-            for (const s of state.sales) {
-              if ((s.receipt_id || s.id) === q.receipt_id) s.etims = tx.metadata;
-            }
-            if (tx.fiscalized) {
-              synced += 1;
-              if (state.etims_config) state.etims_config.last_synced_at = nowStamp;
-            } else {
-              failed += 1;
-            }
+            if (tx.fiscalized) synced += 1;
+            else failed += 1;
+            oscuResults.push({ id: q.id, receipt_id: q.receipt_id, tx });
           }
+          const oscuCommitted = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
+            for (const item of oscuResults) {
+              const qRef = (s.etims_queue || []).find((q) => q.id === item.id);
+              if (qRef) {
+                qRef.status = item.tx.fiscalized ? 'synced' : 'pending';
+                qRef.attempts += 1;
+                qRef.last_error = item.tx.errorMessage;
+                qRef.updated = nowStamp;
+              }
+              for (const row of s.sales) {
+                if ((row.receipt_id || row.id) === item.receipt_id) {
+                  row.etims = item.tx.metadata;
+                }
+              }
+              if (item.tx.fiscalized && s.etims_config) {
+                s.etims_config.last_synced_at = nowStamp;
+              }
+            }
+            return { changed: oscuResults.length > 0, result: undefined };
+          });
+          finalState = oscuCommitted.state;
         }
 
-        await saveVendorState(env.DB, user.uid, state);
         return json({
           synced,
           failed,
-          sales: state.sales,
+          sales: finalState.sales,
           etims_config: sanitizePublicEtimsConfig(
-            state.etims_config,
-            Boolean(state.etims_cmc_enc),
-            state.etims_cmc_masked || undefined
+            finalState.etims_config,
+            Boolean(finalState.etims_cmc_enc),
+            finalState.etims_cmc_masked || undefined
           ),
-          etims_queue: state.etims_queue || [],
+          etims_queue: finalState.etims_queue || [],
         });
       }
 
@@ -8144,13 +8631,13 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           const parts = existing.id.split(':');
           const skuId = parts.length > 1 ? parts.slice(1).join(':') : '';
           if (skuId && existing.vendor_uid) {
-            const vState = await loadVendorState(env.DB, existing.vendor_uid);
-            const sku = vState.skus.find((s) => s.id === skuId);
-            if (sku) {
+            await mutateVendorStateEdge(env.DB, existing.vendor_uid, (vState) => {
+              const sku = vState.skus.find((s) => s.id === skuId);
+              if (!sku) return { changed: false, result: undefined };
               sku.published = false;
               sku.updated = nowUtcIso();
-              await saveVendorState(env.DB, existing.vendor_uid, vState).catch(() => undefined);
-            }
+              return { changed: true, result: undefined };
+            }).catch(() => undefined);
           }
           if (existing.vendor_uid && existing.vendor_uid !== user.uid) {
             await addSystemMessageEdge(

@@ -967,17 +967,20 @@ export const api = {
     ),
 
   // Business / Vendor APIs
-  getBusinessState: (token: string | null) =>
-    requestJson<{
-      profile: VendorProfile | null;
-      msg_visible: boolean;
-      skus: VendorSku[];
-      restocks: VendorRestockPurchase[];
-      sales: VendorSale[];
+  getBusinessState: (token: string | null, since?: string) => {
+    const query = since ? `?since=${encodeURIComponent(since)}` : '';
+    return requestJson<{
+      unchanged?: boolean;
+      state_version?: string | null;
+      profile?: VendorProfile | null;
+      msg_visible?: boolean;
+      skus?: VendorSku[];
+      restocks?: VendorRestockPurchase[];
+      sales?: VendorSale[];
       dispatches?: TransportDispatchRecord[];
       staff?: VendorStaffMember[];
-      ads: SponsoredAd[];
-      pos: PosConnectorStatus;
+      ads?: SponsoredAd[];
+      pos?: PosConnectorStatus;
       etims_config?: EtimsVendorConfig;
       etims_queue?: EtimsQueueItem[];
       daraja_config?: MerchantDarajaConfig;
@@ -986,10 +989,11 @@ export const api = {
       card_ecr_config?: MerchantCardEcrConfig;
       pos_card_attempts?: UnifiedCardPaymentResult[];
       demand_analytics?: BusinessDemandAnalytics;
-    }>('GET', '/api/business/state', undefined, token),
+    }>('GET', `/api/business/state${query}`, undefined, token);
+  },
 
   bulkSaveSkus: (token: string | null, upserts: Partial<VendorSku>[], deleteIds: string[] = []) =>
-    requestJson<{ skus: VendorSku[]; vendor_rev: number }>(
+    requestJson<{ skus: VendorSku[]; vendor_rev: number; state_version?: string | null }>(
       'POST',
       '/api/business/skus/bulk',
       { upserts, delete_ids: deleteIds },
@@ -1023,7 +1027,7 @@ export const api = {
     }>,
     date?: string
   ) =>
-    requestJson<{ skus: VendorSku[]; restocks: VendorRestockPurchase[] }>(
+    requestJson<{ skus: VendorSku[]; restocks: VendorRestockPurchase[]; state_version?: string | null }>(
       'POST',
       '/api/business/restocks',
       { items, date },
@@ -1045,7 +1049,7 @@ export const api = {
       paid?: boolean;
     }
   ) =>
-    requestJson<{ skus: VendorSku[]; restocks: VendorRestockPurchase[] }>(
+    requestJson<{ skus: VendorSku[]; restocks: VendorRestockPurchase[]; state_version?: string | null }>(
       'POST',
       '/api/business/restocks/manage',
       payload,
@@ -1089,6 +1093,7 @@ export const api = {
       etims_queue?: EtimsQueueItem[];
       mpesa_c2b_pool?: C2bPoolTransaction[];
       idempotent_replay?: boolean;
+      state_version?: string | null;
     }>('POST', '/api/business/sales', { items, date }, token),
 
   manageVendorSale: (
@@ -1120,7 +1125,7 @@ export const api = {
       reference?: string;
     }
   ) =>
-    requestJson<{ skus: VendorSku[]; sales: VendorSale[] }>(
+    requestJson<{ skus: VendorSku[]; sales: VendorSale[]; state_version?: string | null }>(
       'POST',
       '/api/business/sales/manage',
       payload,
@@ -1186,6 +1191,7 @@ export const api = {
       etims_config: EtimsVendorConfig;
       etims_queue: EtimsQueueItem[];
       credit_note_receipt_id: string;
+      state_version?: string | null;
     }>('POST', '/api/business/etims/credit-note', payload, token),
 
   syncEtimsQueue: (
@@ -1210,13 +1216,14 @@ export const api = {
       sales: VendorSale[];
       etims_config: EtimsVendorConfig;
       etims_queue: EtimsQueueItem[];
+      state_version?: string | null;
     }>('POST', '/api/business/etims/queue/sync', payload, token),
 
   saveVendorDispatch: (
     token: string | null,
     payload: Omit<TransportDispatchRecord, 'id' | 'updated'> & { id?: string }
   ) =>
-    requestJson<{ dispatches: TransportDispatchRecord[] }>(
+    requestJson<{ dispatches: TransportDispatchRecord[]; state_version?: string | null }>(
       'POST',
       '/api/business/dispatches',
       payload,
@@ -1229,7 +1236,7 @@ export const api = {
       | { action: 'delete'; id: string }
       | ({ action: 'update'; id: string } & Partial<TransportDispatchRecord>)
   ) =>
-    requestJson<{ dispatches: TransportDispatchRecord[] }>(
+    requestJson<{ dispatches: TransportDispatchRecord[]; state_version?: string | null }>(
       'POST',
       '/api/business/dispatches/manage',
       payload,
@@ -1250,7 +1257,7 @@ export const api = {
       active?: boolean;
     }
   ) =>
-    requestJson<{ staff: VendorStaffMember[] }>(
+    requestJson<{ staff: VendorStaffMember[]; state_version?: string | null }>(
       'POST',
       '/api/business/staff/save',
       payload,

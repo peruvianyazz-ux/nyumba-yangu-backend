@@ -4881,7 +4881,7 @@ export class HouseholdStore {
     };
   }
 
-  async getBusinessState(user: StoredUserRecord) {
+  async getBusinessState(user: StoredUserRecord, precomputedVersion?: string) {
     const state = await this.loadVendorState(user.uid);
     const ads = await this.vendorListOwnAds(user);
     const pos: PosConnectorStatus = {
@@ -4930,7 +4930,16 @@ export class HouseholdStore {
       state.card_ecr_config || { terminals: defaultCardTerminals() },
       card_secrets
     );
+    let state_version = precomputedVersion;
+    if (!state_version) {
+      const rawVendor = await this.kv.get(VENDOR_STATE_PREFIX + user.uid);
+      state_version = `${fingerprint(rawVendor)}:${fingerprint(
+        JSON.stringify({ p: user.vendor_profile || null, m: Boolean(user.msg_visible) })
+      )}`;
+    }
     return {
+      unchanged: false as const,
+      state_version,
       profile,
       msg_visible: Boolean(user.msg_visible),
       skus: state.skus,
@@ -4949,6 +4958,21 @@ export class HouseholdStore {
       pos_card_attempts: (state.pos_card_attempts || []).slice(0, 20),
       demand_analytics,
     };
+  }
+
+  async getBusinessStateIfChanged(user: StoredUserRecord, since?: string) {
+    const cleanSince = typeof since === 'string' ? since.trim() : '';
+    const rawVendor = await this.kv.get(VENDOR_STATE_PREFIX + user.uid);
+    const state_version = `${fingerprint(rawVendor)}:${fingerprint(
+      JSON.stringify({ p: user.vendor_profile || null, m: Boolean(user.msg_visible) })
+    )}`;
+    if (cleanSince && cleanSince === state_version) {
+      return {
+        unchanged: true as const,
+        state_version,
+      };
+    }
+    return this.getBusinessState(user, state_version);
   }
 
   async bulkSaveVendorSkus(

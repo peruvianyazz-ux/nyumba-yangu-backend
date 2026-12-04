@@ -594,4 +594,130 @@ test('Bank Transfer rail/settlement sanitization, scoped duplicate external_ref 
   assert.equal(summary.overdueCreditCount, 1);
 });
 
+test('Multi-cashier and manager Z-Report breakdown merges all checkouts cleanly with credit-note deductions', () => {
+  const multiCashierSales: VendorSale[] = [
+    {
+      id: 'mc_1',
+      receipt_id: 'rcpt_c1_a',
+      sku_id: 'sku_1',
+      sku_name: 'Maize Flour 2kg',
+      qty: 3,
+      unit_price: 200,
+      cost_price: 150,
+      total: 600,
+      profit: 150,
+      channel: 'pos',
+      date: '2026-12-03',
+      payment_method: 'cash',
+      cashier_id: 'staff_1',
+      cashier_name: 'Faith Wanjiku',
+      rcpt_ty_cd: 'S',
+    },
+    {
+      id: 'mc_2',
+      receipt_id: 'rcpt_c1_b',
+      sku_id: 'sku_2',
+      sku_name: 'Sugar 1kg',
+      qty: 2,
+      unit_price: 250,
+      cost_price: 200,
+      total: 500,
+      profit: 100,
+      channel: 'pos',
+      date: '2026-12-03',
+      payment_method: 'split',
+      cash_amount: 200,
+      mpesa_amount: 300,
+      cashier_id: 'staff_1',
+      cashier_name: 'Faith Wanjiku',
+      rcpt_ty_cd: 'S',
+    },
+    {
+      id: 'mc_3',
+      receipt_id: 'rcpt_c2_a',
+      sku_id: 'sku_3',
+      sku_name: 'Cooking Oil 1L',
+      qty: 4,
+      unit_price: 350,
+      cost_price: 280,
+      total: 1400,
+      profit: 280,
+      channel: 'pos',
+      date: '2026-12-03',
+      payment_method: 'mpesa',
+      cashier_id: 'staff_2',
+      cashier_name: 'Kevin Omondi',
+      rcpt_ty_cd: 'S',
+    },
+    {
+      id: 'mc_4',
+      receipt_id: 'rcpt_c2_cn',
+      sku_id: 'sku_3',
+      sku_name: 'Cooking Oil 1L',
+      qty: 1,
+      unit_price: 350,
+      cost_price: 280,
+      total: 350,
+      profit: 70,
+      channel: 'pos',
+      date: '2026-12-03',
+      payment_method: 'mpesa',
+      cashier_id: 'staff_2',
+      cashier_name: 'Kevin Omondi',
+      rcpt_ty_cd: 'R',
+    },
+    {
+      id: 'mc_5',
+      receipt_id: 'rcpt_mgr_1',
+      sku_id: 'sku_4',
+      sku_name: 'Wholesale Rice 25kg',
+      qty: 1,
+      unit_price: 3800,
+      cost_price: 3200,
+      total: 3800,
+      profit: 600,
+      channel: 'manual',
+      date: '2026-12-03',
+      payment_method: 'bank_transfer',
+      bank_amount: 3800,
+      rcpt_ty_cd: 'S',
+    },
+  ];
+
+  const shift = summarizeShiftPayments(multiCashierSales);
+  const rows = shift.cashierBreakdown || [];
+  assert.equal(rows.length, 3);
+
+  const mgr = rows.find((r) => r.cashier_name === 'Owner / Manager');
+  const faith = rows.find((r) => r.cashier_id === 'staff_1');
+  const kevin = rows.find((r) => r.cashier_id === 'staff_2');
+
+  assert.ok(mgr);
+  assert.equal(mgr.tx_count, 1);
+  assert.equal(mgr.bank_amount, 3800);
+  assert.equal(mgr.total_amount, 3800);
+
+  assert.ok(faith);
+  assert.equal(faith.tx_count, 2);
+  assert.equal(faith.cash_amount, 800); // 600 + 200 split
+  assert.equal(faith.mpesa_amount, 300);
+  assert.equal(faith.total_amount, 1100);
+
+  assert.ok(kevin);
+  assert.equal(kevin.tx_count, 2);
+  assert.equal(kevin.mpesa_amount, 1050); // 1400 - 350 credit note
+  assert.equal(kevin.credit_notes_total, 350);
+  assert.equal(kevin.total_amount, 1050);
+
+  const sumTotals = roundHalfUp2(rows.reduce((acc, r) => acc + r.total_amount, 0));
+  const sumCash = roundHalfUp2(rows.reduce((acc, r) => acc + r.cash_amount, 0));
+  const sumMpesa = roundHalfUp2(rows.reduce((acc, r) => acc + r.mpesa_amount, 0));
+  const sumBank = roundHalfUp2(rows.reduce((acc, r) => acc + r.bank_amount, 0));
+  assert.equal(sumTotals, shift.totalRevenue); // 5950
+  assert.equal(sumCash, shift.cashTotal); // 800
+  assert.equal(sumMpesa, shift.mpesaTotal); // 1350
+  assert.equal(sumBank, shift.bankTransferTotal); // 3800
+});
+
+
 
