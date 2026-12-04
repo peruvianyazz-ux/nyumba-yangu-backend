@@ -130,8 +130,8 @@ export function sanitizeCloudEcrProvider(raw: unknown): CloudEcrProviderId {
   return 'pesapal_sabi';
 }
 
-function isPrivateOrDisallowedHost(hostname: string): boolean {
-  const host = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
+export function isPrivateOrDisallowedHost(hostname: string): boolean {
+  const host = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
   if (!host) return true;
   if (
     host === 'localhost' ||
@@ -139,8 +139,10 @@ function isPrivateOrDisallowedHost(hostname: string): boolean {
     host.endsWith('.localhost') ||
     host.endsWith('.internal') ||
     host.endsWith('.local') ||
+    host === '::' ||
     host === '::1' ||
     host === '0:0:0:0:0:0:0:1' ||
+    host.startsWith('::ffff:') ||
     host.startsWith('fe80:') ||
     host.startsWith('fc') ||
     host.startsWith('fd')

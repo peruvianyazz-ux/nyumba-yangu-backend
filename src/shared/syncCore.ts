@@ -530,17 +530,23 @@ export function resolveConflict(
 export function cleanHttpUrl(url: unknown): string {
   const text = String(url ?? '').trim();
   if (!text) return '';
-  if (!text.startsWith('https://') && !text.startsWith('http://')) {
+  let parsed: URL;
+  try {
+    parsed = new URL(text);
+  } catch {
+    throw new Error('URL must be a valid https:// or http:// URL');
+  }
+  if ((parsed.protocol !== 'https:' && parsed.protocol !== 'http:') || parsed.username || parsed.password) {
     throw new Error('URL must start with https:// or http://');
   }
-  return text.slice(0, 500);
+  return parsed.toString().slice(0, 500);
 }
 
 export function cleanImageUrl(url: unknown): string {
   const text = String(url ?? '').trim();
   if (!text) return '';
   if (text.startsWith('https://') || text.startsWith('http://')) {
-    return text.slice(0, 500);
+    return cleanHttpUrl(text);
   }
   if (/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(text)) {
     if (text.length > 350_000) {

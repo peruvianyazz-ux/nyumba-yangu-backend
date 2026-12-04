@@ -129,6 +129,7 @@ import {
   defaultCardTerminals,
   encryptCardSecrets,
   initiateCloudEcrCharge,
+  isPrivateOrDisallowedHost,
   normalizeUnifiedCardResult,
   sanitizeCloudEcrProvider,
   sanitizePublicCardEcrConfig,
@@ -635,12 +636,29 @@ function normalizeEmail(raw: unknown): string {
   return email;
 }
 
+const BASE_SECURITY_HEADERS: Record<string, string> = {
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+};
+
+function withSecurityHeaders(res: Response): Response {
+  const headers = new Headers(res.headers);
+  if (!headers.has('X-Content-Type-Options')) {
+    headers.set('X-Content-Type-Options', BASE_SECURITY_HEADERS['X-Content-Type-Options']);
+  }
+  if (!headers.has('Referrer-Policy')) {
+    headers.set('Referrer-Policy', BASE_SECURITY_HEADERS['Referrer-Policy']);
+  }
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+}
+
 function json(data: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(data), {
     status,
     headers: {
       'Content-Type': 'application/json',
       'Cache-Control': 'no-store',
+      ...BASE_SECURITY_HEADERS,
       ...headers,
     },
   });
@@ -1923,7 +1941,7 @@ const NATIVE_ALLOWED_ORIGINS = new Set([
   'http://localhost',
   'capacitor://localhost',
   'ionic://localhost',
-  'null',
+  'maze://app',
 ]);
 
 function withCors(req: Request, res: Response): Response {
@@ -2333,14 +2351,7 @@ function darajaTimestamp(): string {
 }
 
 function resolveWorkerBaseUrl(request: Request): string {
-  const url = new URL(request.url);
-  const proto = (request.headers.get('x-forwarded-proto') || url.protocol.replace(/:$/, '') || 'https')
-    .split(',')[0]
-    .trim();
-  const host = (request.headers.get('x-forwarded-host') || request.headers.get('host') || url.host || '')
-    .split(',')[0]
-    .trim();
-  return host ? `${proto}://${host}` : url.origin;
+  return new URL(request.url).origin;
 }
 
 async function resolveWorkerDarajaKekSecret(env: Env): Promise<string> {
@@ -2363,6 +2374,20 @@ async function resolveWorkerCardKekSecret(env: Env): Promise<string> {
   ).trim();
   if (configured) return configured;
   const kvKey = 'sys:card_ecr_kek';
+  const existing = await kvGet(env.DB, kvKey);
+  if (existing) return existing;
+  const generated = randomHex(32);
+  await env.DB
+    .prepare('INSERT OR IGNORE INTO kv_store (k, v, expires_at) VALUES (?, ?, NULL)')
+    .bind(kvKey, generated)
+    .run();
+  return (await kvGet(env.DB, kvKey)) || generated;
+}
+
+async function resolveWorkerEtimsKekSecret(env: Env): Promise<string> {
+  const configured = String(env.ETIMS_KEK_SECRET || env.DARAJA_KEK_SECRET || '').trim();
+  if (configured) return configured;
+  const kvKey = 'sys:etims_kek';
   const existing = await kvGet(env.DB, kvKey);
   if (existing) return existing;
   const generated = randomHex(32);
@@ -3242,7 +3267,7 @@ function validateSyncChange(change: unknown): SyncChange {
 // ---------- Main Edge Router ----------
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    const resp = await handleWorkerRequest(request, env);
+    const resp = withSecurityHeaders(await handleWorkerRequest(request, env));
     if (new URL(request.url).pathname.startsWith('/api/')) {
       return withCors(request, resp);
     }
@@ -6496,7 +6521,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         }
 
         if (commitMeta.pendingQueueItem && commitMeta.pendingQueueItem.mode === 'oscu') {
-          const cmcKey = decryptEtimsCmcKey(finalState.etims_cmc_enc, env.ETIMS_KEK_SECRET);
+          const etimsKek = await resolveWorkerEtimsKekSecret(env);
+          const cmcKey = decryptEtimsCmcKey(finalState.etims_cmc_enc, etimsKek);
           const txResult = await transmitOscuSalesReceipt({
             baseUrlOverride: env.KRA_ETIMS_OSCU_BASE_URL,
             env: commitMeta.cfg.env,
@@ -8207,7 +8233,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             ? pathname.slice('/api/mpesa/c2b/'.length)
             : pathname.slice('/api/mpesa/shop-callback/'.length)
         ).trim();
-        if (!cleanToken) return json({ ResultCode: 0, ResultDesc: 'Accepted' });
+        if (!/^[a-f0-9]{16,64}$/i.test(cleanToken)) return json({ ResultCode: 0, ResultDesc: 'Accepted' });
         const merchantUid = await kvGet(env.DB, `daraja_wh:${cleanToken}`);
         if (!merchantUid) return json({ ResultCode: 0, ResultDesc: 'Accepted' });
 
@@ -8494,7 +8520,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const cleanToken = decodeURIComponent(
           pathname.slice('/api/card/ecr-callback/'.length)
         ).trim();
-        if (!cleanToken) return json({ ok: true });
+        if (!/^[a-f0-9]{16,64}$/i.test(cleanToken)) return json({ ok: true });
         const merchantUid = await kvGet(env.DB, `card_ecr_wh:${cleanToken}`);
         if (!merchantUid) return json({ ok: true });
 
@@ -8837,13 +8863,14 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           );
         }
         const plainCmcKey = typeof body.cmc_key === 'string' ? body.cmc_key.trim() : '';
+        const etimsKek = plainCmcKey ? await resolveWorkerEtimsKekSecret(env) : '';
         const { state, result: nextCfg } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
           const prevCfg = s.etims_config || defaultEtimsConfig();
           if (body.clear_cmc_key === true) {
             s.etims_cmc_enc = null;
             s.etims_cmc_masked = null;
           } else if (plainCmcKey) {
-            s.etims_cmc_enc = encryptEtimsCmcKey(plainCmcKey, env.ETIMS_KEK_SECRET);
+            s.etims_cmc_enc = encryptEtimsCmcKey(plainCmcKey, etimsKek);
             s.etims_cmc_masked = maskEtimsCmcKey(plainCmcKey) || '••••••••';
           }
           const cfgOut = sanitizePublicEtimsConfig(
@@ -9612,7 +9639,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         let finalState = step1State;
         let finalMeta = step1Meta.pendingMeta!;
         if (step1Meta.curCfg.mode === 'oscu' && step1Meta.qItem) {
-          const cmcKey = decryptEtimsCmcKey(step1State.etims_cmc_enc, env.ETIMS_KEK_SECRET);
+          const etimsKek = await resolveWorkerEtimsKekSecret(env);
+          const cmcKey = decryptEtimsCmcKey(step1State.etims_cmc_enc, etimsKek);
           const txResult = await transmitOscuSalesReceipt({
             baseUrlOverride: env.KRA_ETIMS_OSCU_BASE_URL,
             env: step1Meta.curCfg.env,
@@ -9849,7 +9877,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
         let finalCnState = cnState;
         if (cnCommit.qItem && cnCommit.curCfg.mode === 'oscu') {
-          const cmcKey = decryptEtimsCmcKey(cnState.etims_cmc_enc, env.ETIMS_KEK_SECRET);
+          const etimsKek = await resolveWorkerEtimsKekSecret(env);
+          const cmcKey = decryptEtimsCmcKey(cnState.etims_cmc_enc, etimsKek);
           const txResult = await transmitOscuSalesReceipt({
             baseUrlOverride: env.KRA_ETIMS_OSCU_BASE_URL,
             env: cnCommit.curCfg.env,
@@ -9997,7 +10026,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           vscuSummary.cfg.mode === 'oscu' &&
           isValidKraPin(vscuSummary.cfg.tin)
         ) {
-          const cmcKey = decryptEtimsCmcKey(afterVscuState.etims_cmc_enc, env.ETIMS_KEK_SECRET);
+          const etimsKek = await resolveWorkerEtimsKekSecret(env);
+          const cmcKey = decryptEtimsCmcKey(afterVscuState.etims_cmc_enc, etimsKek);
           const oscuResults: Array<{
             id: string;
             receipt_id: string;
@@ -11197,8 +11227,20 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         if (!user.admin) return json({ error: 'Not allowed' }, 403);
         const cleanUrl = String(body.upstash_url || '').trim().replace(/\/+$/, '');
         const cleanToken = String(body.upstash_token || '').trim();
-        if (!cleanUrl.startsWith('https://') || !cleanToken) {
+        let parsedImportUrl: URL;
+        try {
+          parsedImportUrl = new URL(cleanUrl);
+        } catch {
           return json({ error: 'Enter a valid https:// Upstash REST URL and REST Token' }, 400);
+        }
+        if (
+          parsedImportUrl.protocol !== 'https:' ||
+          parsedImportUrl.username ||
+          parsedImportUrl.password ||
+          isPrivateOrDisallowedHost(parsedImportUrl.hostname) ||
+          !cleanToken
+        ) {
+          return json({ error: 'Enter a valid public https:// Upstash REST URL and REST Token' }, 400);
         }
 
         const legacyGet = async (key: string): Promise<string | null> => {
@@ -11997,6 +12039,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         if (err.retry_after) payload.retry_after = err.retry_after;
         return json(payload, err.status, headers);
       }
-      return json({ error: err instanceof Error ? err.message : 'Server error' }, 500);
+      console.error('[worker]', err);
+      return json({ error: 'Something went wrong. Please try again.' }, 500);
     }
 }

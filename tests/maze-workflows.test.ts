@@ -46,6 +46,7 @@ import {
   DEFAULT_SETUP_GUIDE,
   DEFAULT_TERMS_OF_SERVICE,
   POLICIES_SCHEMA_REVISION,
+  cleanHttpUrl,
   emptyHouseholdData,
   getAdTierSpec,
   mergeStoredPolicies,
@@ -70,10 +71,12 @@ import {
   encryptCardSecrets,
   formatCardPaymentProvider,
   formatCardPaymentReference,
+  isPrivateOrDisallowedHost,
   normalizeUnifiedCardResult,
   validateCloudEcrEndpointUrl,
   validateLocalBridgeUrl,
 } from '../src/shared/cardEcr.ts';
+import { transmitOscuSalesReceipt } from '../src/shared/etimsCrypto.ts';
 import { resolveProductThumbnailUrl } from '../src/components/ProductThumbnail.tsx';
 import {
   ANNOUNCEMENTS_THREAD_ID,
@@ -4590,3 +4593,199 @@ test('user documentation covers all 21 business verticals with zero admin intern
     else g.Capacitor = prevCap;
   }
 });
+
+test('Security hardening: Worker blocks null Origin CORS, redacts 500 errors, blocks SSRF, canonicalizes webhook origin, and persists KEKs', async () => {
+  // 1. CORS blocks Origin: null while attaching standard security response headers
+  const corsNullRes = await workerApp.fetch(
+    new Request('https://nyumba-yangu-backend.peruvianyazz.workers.dev/api/ping', {
+      method: 'GET',
+      headers: { Origin: 'null' },
+    }),
+    {} as Parameters<typeof workerApp.fetch>[1]
+  );
+  assert.equal(corsNullRes.status, 200);
+  assert.equal(corsNullRes.headers.get('Access-Control-Allow-Origin'), null);
+  assert.equal(corsNullRes.headers.get('X-Content-Type-Options'), 'nosniff');
+  assert.equal(corsNullRes.headers.get('Referrer-Policy'), 'strict-origin-when-cross-origin');
+
+  // 2. Unhandled internal Worker exception is redacted on 500 responses
+  const brokenDbEnv = {
+    DB: {
+      prepare() {
+        throw new Error('D1_INTERNAL_SQLITE_SECRET_DETAILS: table leaked_internal_name missing');
+      },
+    },
+  } as unknown as Parameters<typeof workerApp.fetch>[1];
+  const err500Res = await workerApp.fetch(
+    new Request('https://nyumba-yangu-backend.peruvianyazz.workers.dev/api/policies', { method: 'GET' }),
+    brokenDbEnv
+  );
+  assert.equal(err500Res.status, 500);
+  const err500Body = (await err500Res.json()) as { error: string };
+  assert.equal(err500Body.error, 'Something went wrong. Please try again.');
+  assert.equal(JSON.stringify(err500Body).includes('D1_INTERNAL_SQLITE'), false);
+
+  // 3. SSRF protection blocks metadata/loopback/IPv6-mapped hosts in import-legacy, OSCU overrides, and host helper
+  assert.equal(isPrivateOrDisallowedHost('169.254.169.254'), true);
+  assert.equal(isPrivateOrDisallowedHost('::ffff:127.0.0.1'), true);
+  assert.equal(isPrivateOrDisallowedHost('localhost.'), true);
+  assert.equal(isPrivateOrDisallowedHost('example-upstash.io'), false);
+
+  const kv = new MemoryKvClient();
+  const store = new HouseholdStore(kv);
+  const admin = makeTestUser({ uid: 'adm_sec_1', username: 'secadmin', admin: true, role: 'admin' });
+  await assert.rejects(
+    () => store.adminImportLegacy(admin, 'https://169.254.169.254/latest/meta-data/', 'tok123'),
+    (err: unknown) => (err as { status?: number })?.status === 400
+  );
+  await assert.rejects(
+    () => store.adminImportLegacy(admin, 'https://127.0.0.1:8787/', 'tok123'),
+    (err: unknown) => (err as { status?: number })?.status === 400
+  );
+
+  const ssrfOscu = await transmitOscuSalesReceipt({
+    baseUrlOverride: 'https://169.254.169.254/etims',
+    env: 'sandbox',
+    tin: 'P051234567A',
+    bhfId: '00',
+    cmcKey: 'dummy_cmc',
+    invcNo: 1,
+    rcptTyCd: 'S',
+    payload: {},
+    nowIso: '2026-12-04T00:00:00Z',
+  });
+  assert.equal(ssrfOscu.fiscalized, false);
+  assert.match(ssrfOscu.errorMessage || '', /private or loopback/i);
+
+  // 4. cleanHttpUrl rejects malformed/credentialed URLs
+  assert.throws(() => cleanHttpUrl('https://user:pass@evil.example.com/path'));
+  assert.throws(() => cleanHttpUrl('https://bad url'));
+
+  // 5. Webhook base URL ignores spoofed X-Forwarded-Host on Worker and durable KEK persists in KV
+  const memKv = new Map<string, { v: string; expires_at: number | null }>();
+  const vendorHash = await hashPasswordArgon2id('VendorSec!2026', { m: 1024, t: 1, p: 1 });
+  const users = new Map<string, Record<string, unknown>>([
+    [
+      'usr_sec_v1',
+      {
+        uid: 'usr_sec_v1',
+        username: 'sec_shop',
+        salt: '',
+        iterations: 0,
+        hash: vendorHash,
+        admin: 1,
+        role: 'vendor',
+        msg_visible: 1,
+        vendor_profile: JSON.stringify({ business_type: 'Shopping', shop_name: 'Sec Shop', county: 'Nairobi', town: 'CBD', exact_location: 'Moi Ave' }),
+        approved: 1,
+        email: 'sec@maze.co.ke',
+        email_verified: 1,
+        pending: 0,
+        pending_email: null,
+        created: '2026-12-01',
+        created_ts: 1764547200,
+        previous_usernames: '[]',
+        firebase_uid: null,
+        phone_number: null,
+        auth_provider: 'password',
+        has_local_password: 1,
+      },
+    ],
+  ]);
+  const sessions = new Map<string, Record<string, unknown>>();
+  const vendorStates = new Map<string, { payload: string; updated: string }>();
+  const mkStmt = (sql: string, params: unknown[] = []) => ({
+    bind(...p: unknown[]) {
+      return mkStmt(sql, p);
+    },
+    async first<T = Record<string, unknown>>() {
+      if (sql.includes('FROM kv_store WHERE k = ?')) {
+        const r = memKv.get(String(params[0] || ''));
+        return (r ? { v: r.v, expires_at: r.expires_at } : null) as T | null;
+      }
+      if (sql.includes('SELECT * FROM users WHERE username = ?')) {
+        const u = users.get('usr_sec_v1');
+        return (u && String(u.username).toLowerCase() === String(params[0] || '').toLowerCase() ? u : null) as T | null;
+      }
+      if (sql.includes('FROM sessions s JOIN users u ON s.uid = u.uid')) {
+        const s = sessions.get(String(params[0] || ''));
+        return (s ? users.get(String(s.uid)) || null : null) as T | null;
+      }
+      if (sql.includes('FROM vendor_states WHERE uid = ?')) {
+        const r = vendorStates.get(String(params[0] || ''));
+        return (r ? { payload: r.payload, updated: r.updated } : null) as T | null;
+      }
+      return null;
+    },
+    async all<T = Record<string, unknown>>() {
+      return { results: [] as T[] };
+    },
+    async run() {
+      if (sql.startsWith('INSERT OR REPLACE INTO kv_store')) {
+        memKv.set(String(params[0] || ''), { v: String(params[1] || ''), expires_at: null });
+      } else if (sql.startsWith('INSERT OR IGNORE INTO kv_store')) {
+        const k = String(params[0] || '');
+        if (!memKv.has(k)) memKv.set(k, { v: String(params[1] || ''), expires_at: null });
+      } else if (sql.startsWith('INSERT INTO sessions')) {
+        sessions.set(String(params[0] || ''), { digest: params[0], id: params[1], uid: params[2], expires: params[3] });
+      } else if (sql.startsWith('INSERT OR REPLACE INTO vendor_states') || sql.startsWith('INSERT INTO vendor_states')) {
+        vendorStates.set(String(params[0] || ''), { payload: String(params[1] || ''), updated: String(params[2] || '') });
+      } else if (sql.startsWith('UPDATE vendor_states SET payload = ?, updated = ? WHERE uid = ? AND updated = ?')) {
+        vendorStates.set(String(params[2] || ''), { payload: String(params[0] || ''), updated: String(params[1] || '') });
+      }
+      return { success: true, meta: { changes: 1 } };
+    },
+  });
+  const secEnv = {
+    DB: {
+      prepare(sql: string) {
+        return mkStmt(sql);
+      },
+      async batch(stmts: Array<ReturnType<typeof mkStmt>>) {
+        const res = [];
+        for (const st of stmts) res.push(await st.run());
+        return res;
+      },
+    },
+  } as unknown as Parameters<typeof workerApp.fetch>[1];
+
+  const signInRes = await workerApp.fetch(
+    new Request('https://nyumba-yangu-backend.peruvianyazz.workers.dev/api/sign-in', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'sec_shop', password: 'VendorSec!2026' }),
+    }),
+    secEnv
+  );
+  const { token: secToken } = (await signInRes.json()) as { token: string };
+
+  const cfgRes = await workerApp.fetch(
+    new Request('https://nyumba-yangu-backend.peruvianyazz.workers.dev/api/business/mpesa/config', {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${secToken}`,
+        'X-Forwarded-Host': 'evil-attacker.example',
+        'X-Forwarded-Proto': 'http',
+      },
+    }),
+    secEnv
+  );
+  const cfgBody = (await cfgRes.json()) as { config: { callback_url?: string } };
+  if (cfgBody.config.callback_url) {
+    assert.equal(cfgBody.config.callback_url.startsWith('https://nyumba-yangu-backend.peruvianyazz.workers.dev/'), true);
+    assert.equal(cfgBody.config.callback_url.includes('evil-attacker.example'), false);
+  }
+
+  // Saving eTIMS CMC key without ETIMS_KEK_SECRET persists durable KEK in kv_store
+  const etimsSaveRes = await workerApp.fetch(
+    new Request('https://nyumba-yangu-backend.peruvianyazz.workers.dev/api/business/etims/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${secToken}` },
+      body: JSON.stringify({ mode: 'oscu', tin: 'P051234567A', bhf_id: '00', cmc_key: 'KRA_CMC_SECRET_1234' }),
+    }),
+    secEnv
+  );
+  assert.equal(etimsSaveRes.status, 200);
+  assert.ok(memKv.get('sys:etims_kek')?.v, 'Durable eTIMS KEK should be persisted in kv_store');
+});
+

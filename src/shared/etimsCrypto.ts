@@ -1,6 +1,7 @@
 import { xchacha20poly1305 } from '@noble/ciphers/chacha.js';
 import { bytesToUtf8, managedNonce, randomBytes, utf8ToBytes } from '@noble/ciphers/utils.js';
 import { sha256 } from '@noble/hashes/sha2.js';
+import { isPrivateOrDisallowedHost } from './cardEcr.ts';
 import {
   buildKraQrVerificationUrl,
   normalizeKraTaxType,
@@ -304,6 +305,17 @@ export async function transmitOscuSalesReceipt(opts: {
           error_message: 'OSCU endpoint must use HTTPS.',
         },
         errorMessage: 'OSCU endpoint must use HTTPS.',
+      };
+    }
+    if (opts.baseUrlOverride && isPrivateOrDisallowedHost(parsed.hostname)) {
+      return {
+        fiscalized: false,
+        metadata: {
+          ...baseMeta,
+          status: 'failed',
+          error_message: 'OSCU endpoint cannot target private or loopback addresses.',
+        },
+        errorMessage: 'OSCU endpoint cannot target private or loopback addresses.',
       };
     }
     endpointUrl = parsed.toString();

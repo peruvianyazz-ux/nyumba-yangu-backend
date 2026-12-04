@@ -53,11 +53,7 @@ function getStore(): HouseholdStore {
 }
 
 function clientIp(req: Request): string {
-  const realIp = req.header('x-real-ip');
-  const fwd = req.header('x-forwarded-for');
-  if (realIp) return realIp.trim();
-  if (fwd) return fwd.split(',')[0].trim();
-  return req.ip || 'unknown';
+  return req.ip || req.socket?.remoteAddress || 'unknown';
 }
 
 function deviceLabelFromReq(req: Request): string {
@@ -326,10 +322,12 @@ const NATIVE_ALLOWED_ORIGINS = new Set([
   'http://localhost',
   'capacitor://localhost',
   'ionic://localhost',
-  'null',
+  'maze://app',
 ]);
 
 app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   const origin = req.header('origin');
   if (origin && NATIVE_ALLOWED_ORIGINS.has(origin)) {
     res.setHeader('Access-Control-Allow-Origin', origin);
@@ -1374,13 +1372,12 @@ app.post(
 );
 
 function resolveRequestBaseUrl(req: express.Request): string {
-  const proto = String(req.header('x-forwarded-proto') || req.protocol || 'http')
-    .split(',')[0]
-    .trim();
-  const host = String(req.header('x-forwarded-host') || req.get('host') || '')
-    .split(',')[0]
-    .trim();
-  return host ? `${proto}://${host}` : '';
+  const proto = req.protocol === 'https' ? 'https' : 'http';
+  const rawHost = String(req.get('host') || '').trim();
+  if (!rawHost || !/^[a-z0-9.-]+(?::\d{1,5})?$/i.test(rawHost)) {
+    return '';
+  }
+  return `${proto}://${rawHost}`;
 }
 
 app.get(

@@ -108,19 +108,38 @@ export function isNativeShell(): boolean {
   );
 }
 
+function normalizeAllowedApiBaseUrl(rawUrl: string): string | null {
+  const trimmed = rawUrl.trim().replace(/\/+$/, '');
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    const isLocalHttp =
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1');
+    if (parsed.protocol !== 'https:' && !isLocalHttp) {
+      return null;
+    }
+    return `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, '');
+  } catch {
+    return null;
+  }
+}
+
 export function getApiBaseUrl(): string {
   if (typeof window === 'undefined') return '';
   try {
     const custom = localStorage.getItem(SERVER_OVERRIDE_KEY);
-    if (custom && /^https?:\/\//i.test(custom.trim())) {
-      return custom.trim().replace(/\/+$/, '');
+    const validCustom = custom ? normalizeAllowedApiBaseUrl(custom) : null;
+    if (validCustom) {
+      return validCustom;
     }
   } catch {
     // ignore storage access issues
   }
   const envBase = (import.meta as unknown as { env?: { VITE_API_BASE_URL?: string } }).env?.VITE_API_BASE_URL;
-  if (envBase && /^https?:\/\//i.test(envBase.trim())) {
-    return envBase.trim().replace(/\/+$/, '');
+  const validEnvBase = envBase ? normalizeAllowedApiBaseUrl(envBase) : null;
+  if (validEnvBase) {
+    return validEnvBase;
   }
   if (isNativeShell()) {
     return DEFAULT_CLOUDFLARE_API_URL;
@@ -130,11 +149,20 @@ export function getApiBaseUrl(): string {
 
 export function setApiBaseUrl(url: string): void {
   try {
-    const clean = url.trim().replace(/\/+$/, '');
-    if (clean) localStorage.setItem(SERVER_OVERRIDE_KEY, clean);
-    else localStorage.removeItem(SERVER_OVERRIDE_KEY);
-  } catch {
-    // ignore
+    const trimmed = url.trim();
+    if (!trimmed) {
+      localStorage.removeItem(SERVER_OVERRIDE_KEY);
+      return;
+    }
+    const valid = normalizeAllowedApiBaseUrl(trimmed);
+    if (!valid) {
+      throw new Error('Custom server URL must use https:// (or http://localhost for local testing).');
+    }
+    localStorage.setItem(SERVER_OVERRIDE_KEY, valid);
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('Custom server URL')) {
+      throw err;
+    }
   }
 }
 
