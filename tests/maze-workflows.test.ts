@@ -26,10 +26,17 @@ import {
 } from '../src/shared/canonicalProduct.ts';
 import { searchKenyaCatalog500k } from '../src/shared/kenyaCatalog500k.ts';
 import {
+  detectBrowserKenyanLocation,
   findNearestKenyanLocation,
   locationMatchScore,
   searchKenyaTowns,
 } from '../src/shared/kenyaLocations.ts';
+import {
+  BUSINESS_VERTICAL_GUIDES,
+  PLATFORM_AND_GENERAL_DOCS,
+  buildFullUserManualText,
+  listAllVerticalDocGuides,
+} from '../src/shared/appDocumentation.ts';
 import { CURATED_KENYA_ROUTES } from '../src/shared/kenyaTransportRoutes.ts';
 import { buildPersonalPitchData } from '../src/shared/pitchSeedData.ts';
 import {
@@ -928,38 +935,38 @@ test('Worker concurrent sign-in succeeds for admin and dev1 without cross-reques
   assert.equal(gateSource.includes('waitQueue'), false);
 });
 
-test('Policies v4, EULA, and mergeStoredPolicies align with Email/Google verification, 21 verticals, and 100+ towns/county', () => {
-  assert.equal(POLICIES_SCHEMA_REVISION, 4);
+test('Policies v5, EULA, and mergeStoredPolicies align with Email/Google verification, 21 verticals, and 100+ towns/county', () => {
+  assert.equal(POLICIES_SCHEMA_REVISION, 5);
   assert.match(DEFAULT_PRIVACY_POLICY, /Email.*Google Sign-In/i);
   assert.match(DEFAULT_PRIVACY_POLICY, /Data Protection Act/i);
   assert.match(DEFAULT_TERMS_OF_SERVICE, /End-User License Agreement \(EULA\)/i);
-  assert.match(DEFAULT_TERMS_OF_SERVICE, /21 business categories/i);
+  assert.match(DEFAULT_TERMS_OF_SERVICE, /21 Categories/i);
   assert.match(DEFAULT_AD_POLICY, /M-Pesa Express/i);
-  assert.match(DEFAULT_SETUP_GUIDE, /6-digit Email verification/i);
+  assert.match(DEFAULT_SETUP_GUIDE, /6-digit Email OTP or Google Sign-In/i);
 
-  // Legacy stored policies without policy_revision < 4 upgrade text automatically while keeping download URL/version
+  // Legacy stored policies with policy_revision < 5 upgrade text automatically while keeping download URL/version
   const upgraded = mergeStoredPolicies({
-    policy_revision: 2,
+    policy_revision: 4,
     latest_android_version: '2.5.0',
     android_download_url: 'https://example.com/custom.apk',
-    privacy_policy: 'Very old v1 privacy policy mentioning deprecated flows.',
-    terms_of_service: 'Very old v1 terms.',
+    privacy_policy: 'Very old v4 privacy policy mentioning older copy.',
+    terms_of_service: 'Very old v4 terms.',
     updated: '2025-01-01T00:00:00',
   });
-  assert.equal(upgraded.policy_revision, 4);
+  assert.equal(upgraded.policy_revision, 5);
   assert.equal(upgraded.latest_android_version, '2.5.0');
   assert.equal(upgraded.android_download_url, 'https://example.com/custom.apk');
   assert.equal(upgraded.privacy_policy, DEFAULT_PRIVACY_POLICY);
   assert.equal(upgraded.terms_of_service, DEFAULT_TERMS_OF_SERVICE);
 
-  // Custom v4 edits are preserved intact
-  const customV4 = mergeStoredPolicies({
-    policy_revision: 4,
-    privacy_policy: 'Custom admin v4 policy',
-    terms_of_service: 'Custom admin v4 EULA',
+  // Custom v5 edits are preserved intact
+  const customV5 = mergeStoredPolicies({
+    policy_revision: 5,
+    privacy_policy: 'Custom admin v5 policy',
+    terms_of_service: 'Custom admin v5 EULA',
   });
-  assert.equal(customV4.privacy_policy, 'Custom admin v4 policy');
-  assert.equal(customV4.terms_of_service, 'Custom admin v4 EULA');
+  assert.equal(customV5.privacy_policy, 'Custom admin v5 policy');
+  assert.equal(customV5.terms_of_service, 'Custom admin v5 EULA');
 });
 
 test('Admin Console governance: overview stats, account filters, role/verify/suspend/delete, and content moderation', async () => {
@@ -4503,6 +4510,83 @@ test('Admin-only Founding Partner pilot alignment, anonymized search demand band
   assert.equal(bizSrc.includes('Select Store Tier (50% Founding Lock Applied After Free Trial)'), false);
 });
 
+test('user documentation covers all 21 business verticals with zero admin internals and policies upgrade to schema revision 5', async () => {
+  assert.equal(POLICIES_SCHEMA_REVISION, 5);
 
+  const verticalGuides = listAllVerticalDocGuides();
+  assert.equal(verticalGuides.length, 21);
+  for (const v of BUSINESS_VERTICALS) {
+    const doc = BUSINESS_VERTICAL_GUIDES[v.id];
+    assert.ok(doc, `Missing documentation guide for ${v.id}`);
+    assert.ok(doc.inventorySetup.length >= 2);
+    assert.ok(doc.purchasesAndExpenses.length > 20);
+    assert.ok(doc.posAndOperations.length > 20);
+    assert.ok(doc.taxAndComplianceTip.length > 15);
+  }
 
+  assert.ok(PLATFORM_AND_GENERAL_DOCS.length >= 8);
+  const fullManual = buildFullUserManualText('Services');
+  assert.ok(fullManual.includes('Shopping'));
+  assert.ok(fullManual.includes('Pharmacy & Chemists'));
+  assert.ok(fullManual.includes('ISPs'));
+  assert.ok(fullManual.includes('Energy'));
+  for (const forbidden of ['AdminFullConsole', 'STK Vault', 'dev1', 'Upstash', 'superadmin', 'Legacy Upstash']) {
+    assert.equal(
+      fullManual.toLowerCase().includes(forbidden.toLowerCase()),
+      false,
+      `User documentation must not leak admin/internal term: ${forbidden}`
+    );
+  }
 
+  const upgraded = mergeStoredPolicies({
+    policy_revision: 4,
+    latest_android_version: '3.2.1',
+    privacy_policy: 'Old policy v4',
+    terms_of_service: 'Old EULA v4',
+  });
+  assert.equal(upgraded.policy_revision, 5);
+  assert.equal(upgraded.latest_android_version, '3.2.1');
+  assert.equal(upgraded.privacy_policy, DEFAULT_PRIVACY_POLICY);
+  assert.equal(upgraded.terms_of_service, DEFAULT_TERMS_OF_SERVICE);
+  assert.equal(upgraded.ad_policy, DEFAULT_AD_POLICY);
+  assert.equal(upgraded.setup_guide, DEFAULT_SETUP_GUIDE);
+
+  const adminConsoleSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/AdminFullConsole.tsx'), 'utf8');
+  assert.equal(adminConsoleSrc.includes('directFilteredVendors'), true);
+  assert.equal(adminConsoleSrc.includes('<select\n                      value={directUid}'), false);
+
+  const electronMainSrc = fs.readFileSync(path.join(process.cwd(), 'desktop/electron-main.cjs'), 'utf8');
+  assert.equal(electronMainSrc.includes('setPermissionRequestHandler'), true);
+  assert.equal(electronMainSrc.includes("'geolocation'"), true);
+
+  const ciWorkflowSrc = fs.readFileSync(path.join(process.cwd(), '.github/workflows/build-apps.yml'), 'utf8');
+  assert.equal(ciWorkflowSrc.includes('@capacitor/geolocation'), true);
+  assert.equal(ciWorkflowSrc.includes('ACCESS_FINE_LOCATION'), true);
+
+  // Verify Capacitor native geolocation permission prompt + coordinate mapping
+  const g = globalThis as unknown as { Capacitor?: unknown };
+  const prevCap = g.Capacitor;
+  let requestedNativePerm = false;
+  try {
+    g.Capacitor = {
+      isNativePlatform: () => true,
+      Plugins: {
+        Geolocation: {
+          checkPermissions: async () => ({ location: 'prompt', coarseLocation: 'prompt' }),
+          requestPermissions: async () => {
+            requestedNativePerm = true;
+            return { location: 'granted', coarseLocation: 'granted' };
+          },
+          getCurrentPosition: async () => ({ coords: { latitude: -1.2864, longitude: 36.8172 } }),
+        },
+      },
+    };
+    const detected = await detectBrowserKenyanLocation();
+    assert.equal(requestedNativePerm, true);
+    assert.equal(detected.county, 'Nairobi');
+    assert.equal(detected.source, 'gps');
+  } finally {
+    if (prevCap === undefined) delete g.Capacitor;
+    else g.Capacitor = prevCap;
+  }
+});

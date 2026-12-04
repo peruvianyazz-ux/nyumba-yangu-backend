@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -17,6 +17,7 @@ import {
   RefreshCw,
   RotateCcw,
   Scale,
+  Search,
   Settings,
   Shield,
   Sliders,
@@ -135,6 +136,9 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
   const [resolveNotes, setResolveNotes] = useState<Record<string, string>>({});
 
   const [directUid, setDirectUid] = useState('');
+  const [directBizQuery, setDirectBizQuery] = useState('');
+  const [directBizDropdownOpen, setDirectBizDropdownOpen] = useState(false);
+  const directBizPickerRef = useRef<HTMLDivElement | null>(null);
   const [directTier, setDirectTier] = useState<SubscriptionTierId>('starter');
   const [directBilling, setDirectBilling] = useState<'monthly' | 'annual'>('monthly');
   const [directMethod, setDirectMethod] = useState<SubscriptionPaymentMethod>('cash');
@@ -358,6 +362,29 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
     () => (deepSummary?.vendors || []).find((v) => v.uid === directUid) || null,
     [deepSummary?.vendors, directUid]
   );
+
+  const directFilteredVendors = useMemo(() => {
+    const list = deepSummary?.vendors || [];
+    const q = directBizQuery.trim().toLowerCase();
+    if (!q) return list.slice(0, 60);
+    return list
+      .filter((v) => {
+        const hay = `${v.shop_name} ${v.username} ${v.business_type} ${v.county || ''} ${v.town || ''} ${v.uid}`.toLowerCase();
+        return hay.includes(q);
+      })
+      .slice(0, 60);
+  }, [deepSummary?.vendors, directBizQuery]);
+
+  useEffect(() => {
+    if (!directBizDropdownOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (directBizPickerRef.current && !directBizPickerRef.current.contains(e.target as Node)) {
+        setDirectBizDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [directBizDropdownOpen]);
 
   const directExpectedAmount = useMemo(() => {
     const spec = pricingDraft.subscription_tiers[directTier];
@@ -1652,23 +1679,121 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
-                  <div className="lg:col-span-2">
+                  <div className="lg:col-span-2 relative" ref={directBizPickerRef}>
                     <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                      Business Account
+                      Business Account (Search by shop, @username, town, or UID)
                     </label>
-                    <select
-                      value={directUid}
-                      onChange={(e) => setDirectUid(e.target.value)}
-                      className="w-full min-h-[38px] rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                    >
-                      <option value="">Select business...</option>
-                      {(deepSummary?.vendors || []).map((v) => (
-                        <option key={v.uid} value={v.uid}>
-                          {v.shop_name} (@{v.username}) · {v.business_type}
-                          {v.exempt ? ' [EXEMPT]' : ` [${v.effective_tier}]`}
-                        </option>
-                      ))}
-                    </select>
+                    <div className="relative flex items-center">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={
+                          directBizDropdownOpen
+                            ? directBizQuery
+                            : directSelectedVendor
+                              ? `${directSelectedVendor.shop_name} (@${directSelectedVendor.username})`
+                              : directBizQuery
+                        }
+                        onFocus={() => {
+                          setDirectBizDropdownOpen(true);
+                        }}
+                        onClick={() => setDirectBizDropdownOpen(true)}
+                        onChange={(e) => {
+                          setDirectBizQuery(e.target.value);
+                          setDirectBizDropdownOpen(true);
+                        }}
+                        placeholder="Search business name, @username, town..."
+                        aria-label="Search Business Account"
+                        className="w-full min-h-[38px] rounded-xl border border-slate-300 bg-white pl-8 pr-14 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500"
+                      />
+                      {(directUid || directBizQuery) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDirectUid('');
+                            setDirectBizQuery('');
+                            setDirectBizDropdownOpen(true);
+                          }}
+                          className="absolute right-2 px-1.5 py-0.5 rounded text-[10px] font-semibold text-slate-500 hover:text-slate-800 hover:bg-slate-100"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+
+                    {directSelectedVendor && (
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-600">
+                        <span className="px-1.5 py-0.5 rounded bg-slate-100 font-semibold text-slate-700">
+                          {directSelectedVendor.business_type}
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-emerald-50 font-semibold text-emerald-700">
+                          {directSelectedVendor.exempt ? 'EXEMPT' : directSelectedVendor.effective_tier}
+                        </span>
+                        {directSelectedVendor.town && (
+                          <span>
+                            {directSelectedVendor.town}
+                            {directSelectedVendor.county ? `, ${directSelectedVendor.county}` : ''}
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    {directBizDropdownOpen && (
+                      <div className="absolute left-0 right-0 mt-1 z-40 rounded-xl border border-slate-200 bg-white shadow-xl overflow-hidden">
+                        <div className="px-2.5 py-1.5 bg-slate-50 border-b border-slate-100 flex items-center justify-between text-[10px] font-semibold text-slate-500">
+                          <span>
+                            {directFilteredVendors.length} of {(deepSummary?.vendors || []).length} businesses
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setDirectBizDropdownOpen(false)}
+                            className="text-slate-500 hover:text-slate-800"
+                          >
+                            Close
+                          </button>
+                        </div>
+                        <div className="max-h-56 overflow-y-auto divide-y divide-slate-100">
+                          {directFilteredVendors.length === 0 ? (
+                            <p className="px-3 py-3 text-xs text-slate-500">
+                              No business matches &ldquo;{directBizQuery.trim()}&rdquo;.
+                            </p>
+                          ) : (
+                            directFilteredVendors.map((v) => {
+                              const selected = v.uid === directUid;
+                              return (
+                                <button
+                                  key={v.uid}
+                                  type="button"
+                                  onClick={() => {
+                                    setDirectUid(v.uid);
+                                    setDirectBizQuery('');
+                                    setDirectBizDropdownOpen(false);
+                                  }}
+                                  className={`w-full text-left px-3 py-2 text-xs hover:bg-emerald-50/70 transition-colors flex items-center justify-between gap-2 ${
+                                    selected ? 'bg-emerald-50 font-semibold text-emerald-950' : 'text-slate-800'
+                                  }`}
+                                >
+                                  <div className="min-w-0">
+                                    <p className="truncate font-semibold">
+                                      {v.shop_name}{' '}
+                                      <span className="font-normal text-slate-500">(@{v.username})</span>
+                                    </p>
+                                    <p className="text-[10px] text-slate-500 truncate">
+                                      {v.business_type}
+                                      {v.town || v.county ? ` · ${[v.town, v.county].filter(Boolean).join(', ')}` : ''}
+                                      {v.discount_pct > 0 ? ` · ${v.discount_pct}% Founding` : ''}
+                                    </p>
+                                  </div>
+                                  <span className="shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">
+                                    {v.exempt ? 'EXEMPT' : v.effective_tier}
+                                  </span>
+                                </button>
+                              );
+                            })
+                          )}
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   <div>

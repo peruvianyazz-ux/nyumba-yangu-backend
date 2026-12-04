@@ -27,7 +27,7 @@ export function LocationSearchSelect({
   value,
   onChange,
   county,
-  placeholder = 'Search town, estate, or area...',
+  placeholder = 'Search town / area',
   ariaLabel = 'Search town or area',
   variant = 'light',
   size = 'standard',
@@ -143,7 +143,7 @@ export function LocationSearchSelect({
   const displayValue = open ? query : value;
   const effectivePlaceholder = open
     ? value
-      ? `Current: ${value} — type to filter...`
+      ? `Current: ${value}`
       : placeholder
     : placeholder;
 

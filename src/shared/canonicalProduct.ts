@@ -1,4 +1,8 @@
-import { getStockAvailabilityBadge } from './summaryCore.ts';
+import {
+  computeEffectivePublicUnits,
+  getStockAvailabilityBadge,
+  resolveVisibleListingPrice,
+} from './summaryCore.ts';
 import type {
   ExtraCatalogItem,
   MarketPriceEntry,
@@ -6,6 +10,7 @@ import type {
   Purchase,
   ShoppingItem,
   ShoppingTrip,
+  SponsoredAd,
   StockDisplayMode,
   VendorListing,
 } from './types.ts';
@@ -305,11 +310,13 @@ export interface ProductComparisonResult {
 }
 
 export function formatVendorStockStatus(
-  listing: Pick<VendorListing, 'units_remaining' | 'initial_stock' | 'stock_display_mode'>
+  listing: Pick<VendorListing, 'units_remaining' | 'initial_stock' | 'stock_display_mode' | 'safety_buffer'>
 ): { label: string; tone: 'ok' | 'warn' | 'err'; inStock: boolean; mode: StockDisplayMode } {
-  const remaining = Math.max(0, Number(listing.units_remaining) || 0);
+  const remaining = computeEffectivePublicUnits(Number(listing.units_remaining) || 0, listing.safety_buffer);
   const mode: StockDisplayMode = listing.stock_display_mode === 'exact' ? 'exact' : 'relative';
-  const badge = getStockAvailabilityBadge(remaining, listing.initial_stock, mode);
+  const badge = getStockAvailabilityBadge(Number(listing.units_remaining) || 0, listing.initial_stock, mode, {
+    safetyBuffer: listing.safety_buffer,
+  });
 
   if (mode === 'exact') {
     return {
@@ -542,7 +549,8 @@ export function computeTripStockReadiness(
       : undefined;
 
     if (exactVendor) {
-      if (Number(exactVendor.units_remaining) <= 0) {
+      const effectiveExact = computeEffectivePublicUnits(exactVendor.units_remaining, exactVendor.safety_buffer);
+      if (effectiveExact <= 0) {
         outOfStockCount++;
         estTotalKes += Math.max(0, Number(item.est_price) || exactVendor.price) * qty;
       } else {
@@ -573,7 +581,9 @@ export function computeTripStockReadiness(
       continue;
     }
 
-    const available = matchingVendors.filter((v) => Number(v.units_remaining) > 0);
+    const available = matchingVendors.filter(
+      (v) => computeEffectivePublicUnits(v.units_remaining, v.safety_buffer) > 0
+    );
     if (available.length === 0) {
       outOfStockCount++;
       estTotalKes += Math.max(0, Number(item.est_price) || matchingVendors[0].price) * qty;
@@ -792,4 +802,195 @@ export function buildPurchasesFromTripCompletion(params: {
     itemsSubtotalKes: Math.round(itemsSubtotalKes),
   };
 }
+
+export interface DirectoryEntryInput {
+  id: string;
+  name: string;
+  department: string;
+  brand: string;
+  unit: string;
+  specs?: string;
+  barcode?: string;
+  canonical_key?: string;
+  ref_price: number | null;
+  store_hint: string;
+  is_new?: boolean;
+  image_url?: string;
+}
+
+export interface VerifiedDirectoryRow extends DirectoryEntryInput {
+  verifiedPrice: number | null;
+  priceSource: 'vendor_verified' | 'crowd_verified' | 'unverified_ref';
+  verifiedShopName: string | null;
+  verifiedUpdated: string | null;
+  verifiedCount: number;
+  barcodeVerified: boolean;
+  hasInStockVendor: boolean;
+}
+
+function normalizeText(raw?: string | null): string {
+  return String(raw || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+/**
+ * Dynamically upgrades unverified Kenyan Market Directory reference items with live
+ * verified prices whenever businesses log products/SKUs, scan barcodes, or shoppers
+ * log crowd-verified prices.
+ */
+export function mergeDirectoryWithVerifiedPrices(params: {
+  rows: DirectoryEntryInput[];
+  vendorListings: VendorListing[];
+  marketPrices: MarketPriceEntry[];
+  consumerLocation?: { county?: string; town?: string; lat?: number; lng?: number } | null;
+  activeAds?: SponsoredAd[];
+}): VerifiedDirectoryRow[] {
+  const { rows, vendorListings, marketPrices, consumerLocation, activeAds } = params;
+
+  const vendorsByBarcode = new Map<string, VendorListing[]>();
+  const vendorsByCanonKey = new Map<string, VendorListing[]>();
+  const vendorsByName = new Map<string, VendorListing[]>();
+
+  for (const v of vendorListings) {
+    const bc = normalizeBarcode(v.barcode);
+    if (bc) {
+      const list = vendorsByBarcode.get(bc) || [];
+      list.push(v);
+      vendorsByBarcode.set(bc, list);
+    }
+    const cKey = (v.canonical_key || '').trim() || buildCanonicalProductKey(v.product, v.brand, v.unit);
+    if (cKey) {
+      const list = vendorsByCanonKey.get(cKey) || [];
+      list.push(v);
+      vendorsByCanonKey.set(cKey, list);
+    }
+    const nameKey = normalizeText(v.product);
+    if (nameKey) {
+      const list = vendorsByName.get(nameKey) || [];
+      list.push(v);
+      vendorsByName.set(nameKey, list);
+    }
+  }
+
+  const crowdByBarcode = new Map<string, MarketPriceEntry[]>();
+  const crowdByCanonKey = new Map<string, MarketPriceEntry[]>();
+  const crowdByName = new Map<string, MarketPriceEntry[]>();
+
+  for (const m of marketPrices) {
+    const bc = normalizeBarcode(m.barcode);
+    if (bc) {
+      const list = crowdByBarcode.get(bc) || [];
+      list.push(m);
+      crowdByBarcode.set(bc, list);
+    }
+    const cKey = buildCanonicalProductKey(m.product, m.brand, m.unit);
+    if (cKey) {
+      const list = crowdByCanonKey.get(cKey) || [];
+      list.push(m);
+      crowdByCanonKey.set(cKey, list);
+    }
+    const nameKey = normalizeText(m.product);
+    if (nameKey) {
+      const list = crowdByName.get(nameKey) || [];
+      list.push(m);
+      crowdByName.set(nameKey, list);
+    }
+  }
+
+  return rows.map((row) => {
+    const bc = normalizeBarcode(row.barcode);
+    const cKey = (row.canonical_key || '').trim() || buildCanonicalProductKey(row.name, row.brand, row.unit);
+    const nameKey = normalizeText(row.name);
+
+    const matchedVendorsMap = new Map<string, VendorListing>();
+    const addV = (arr?: VendorListing[]) => {
+      if (!arr) return;
+      for (const v of arr) matchedVendorsMap.set(v.id, v);
+    };
+    if (bc) addV(vendorsByBarcode.get(bc));
+    if (cKey) addV(vendorsByCanonKey.get(cKey));
+    if (nameKey) addV(vendorsByName.get(nameKey));
+
+    const matchedCrowdMap = new Map<string, MarketPriceEntry>();
+    const addC = (arr?: MarketPriceEntry[]) => {
+      if (!arr) return;
+      for (const m of arr) matchedCrowdMap.set(m.id, m);
+    };
+    if (bc) addC(crowdByBarcode.get(bc));
+    if (cKey) addC(crowdByCanonKey.get(cKey));
+    if (nameKey) addC(crowdByName.get(nameKey));
+
+    const matchedVendors = Array.from(matchedVendorsMap.values());
+    const matchedCrowd = Array.from(matchedCrowdMap.values()).sort((a, b) =>
+      (b.date || '').localeCompare(a.date || '')
+    );
+
+    const visibleVendorOffers = matchedVendors
+      .map((v) => {
+        const vis = resolveVisibleListingPrice(v, consumerLocation, activeAds);
+        const effUnits = computeEffectivePublicUnits(v.units_remaining, v.safety_buffer);
+        return { listing: v, vis, effUnits };
+      })
+      .filter((x) => x.vis.visible && x.vis.displayPrice !== null);
+
+    const inStockVisible = visibleVendorOffers
+      .filter((x) => x.effUnits > 0)
+      .sort((a, b) => (a.vis.displayPrice ?? 0) - (b.vis.displayPrice ?? 0));
+    const bestVendor =
+      inStockVisible[0] ||
+      visibleVendorOffers.sort((a, b) => (a.vis.displayPrice ?? 0) - (b.vis.displayPrice ?? 0))[0];
+
+    const barcodeVerified = Boolean(
+      (bc && matchedVendors.some((v) => normalizeBarcode(v.barcode) === bc)) ||
+        (bc && matchedCrowd.some((m) => normalizeBarcode(m.barcode) === bc)) ||
+        matchedVendors.some((v) => Boolean(normalizeBarcode(v.barcode))) ||
+        matchedCrowd.some((m) => Boolean(normalizeBarcode(m.barcode)))
+    );
+
+    const verifiedCount = matchedVendors.length + matchedCrowd.length;
+    const hasInStockVendor = matchedVendors.some(
+      (v) => computeEffectivePublicUnits(v.units_remaining, v.safety_buffer) > 0
+    );
+
+    if (bestVendor && bestVendor.vis.displayPrice !== null) {
+      return {
+        ...row,
+        verifiedPrice: bestVendor.vis.displayPrice,
+        priceSource: 'vendor_verified',
+        verifiedShopName: bestVendor.listing.shop_name,
+        verifiedUpdated: bestVendor.listing.updated || null,
+        verifiedCount,
+        barcodeVerified,
+        hasInStockVendor,
+      };
+    }
+
+    if (matchedCrowd.length > 0 && Number.isFinite(matchedCrowd[0].price)) {
+      return {
+        ...row,
+        verifiedPrice: matchedCrowd[0].price,
+        priceSource: 'crowd_verified',
+        verifiedShopName: matchedCrowd[0].store,
+        verifiedUpdated: matchedCrowd[0].date || null,
+        verifiedCount,
+        barcodeVerified,
+        hasInStockVendor,
+      };
+    }
+
+    return {
+      ...row,
+      verifiedPrice: null,
+      priceSource: 'unverified_ref',
+      verifiedShopName: null,
+      verifiedUpdated: null,
+      verifiedCount: 0,
+      barcodeVerified: false,
+      hasInStockVendor: false,
+    };
+  });
+}
+
 

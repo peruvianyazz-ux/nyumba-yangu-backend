@@ -23,6 +23,7 @@ import {
   Home,
   KeyRound,
   LayoutGrid,
+  LocateFixed,
   Lock,
   MapPin,
   Maximize2,
@@ -83,7 +84,11 @@ import {
   printZReportThermal,
 } from '../lib/pdfGenerator.ts';
 import { StoreAvatar, StoreIconPicker } from './StoreIconPicker.tsx';
-import { KENYA_COUNTIES } from '../shared/kenyaLocations.ts';
+import {
+  KENYA_COUNTIES,
+  detectBrowserKenyanLocation,
+  townsForCounty,
+} from '../shared/kenyaLocations.ts';
 import { compareCatalogAndVendorPrices, normalizeBarcode, suggestCanonicalTitle } from '../shared/canonicalProduct.ts';
 import { CATALOG_DEPARTMENTS } from '../shared/kenyaCatalog500k.ts';
 import { DEFAULT_PRODUCTS } from '../shared/catalog.ts';
@@ -524,6 +529,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     }
   );
   const [editingLocation, setEditingLocation] = useState(false);
+  const [shopGpsLoading, setShopGpsLoading] = useState(false);
 
   const [skus, setSkus] = useState<VendorSku[]>([]);
   const [skuDrafts, setSkuDrafts] = useState<SkuDraftRow[]>([]);
@@ -1275,6 +1281,28 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       onNotify(err instanceof Error ? err.message : 'Failed to save shop location', 'err');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleDetectShopGps = async () => {
+    setShopGpsLoading(true);
+    try {
+      const detected = await detectBrowserKenyanLocation();
+      setProfile((p) => ({
+        ...p,
+        county: detected.county,
+        town: detected.town || townsForCounty(detected.county)[0] || '',
+      }));
+      onNotify(`GPS detected ${detected.town}, ${detected.county}. Enter exact street/stall & save.`);
+    } catch (err) {
+      onNotify(
+        err instanceof Error
+          ? err.message
+          : 'Could not detect location. Please select County & Town manually.',
+        'err'
+      );
+    } finally {
+      setShopGpsLoading(false);
     }
   };
 
@@ -5684,7 +5712,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         {/* Mandatory Shop Location Card (Hidden in Cashier Lock Mode) */}
         {!isCashierLocked && (!locationComplete || editingLocation) && (
           <section className="bento-glass border-[#BCE6C6] p-5 space-y-4">
-            <div className="flex items-start justify-between gap-3">
+            <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <h2 className="text-lg font-bold text-slate-900">
                   Shop Location &amp; Store Identity (Kenya)
@@ -5693,6 +5721,15 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   Required so buyers on Vendor Prices know exactly which county, town, and street/building your store operates from.
                 </p>
               </div>
+              <button
+                type="button"
+                disabled={shopGpsLoading}
+                onClick={handleDetectShopGps}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold whitespace-nowrap shrink-0 disabled:opacity-60"
+              >
+                <LocateFixed className="w-3.5 h-3.5 shrink-0" />
+                <span>{shopGpsLoading ? 'Detecting GPS...' : 'Use GPS Location'}</span>
+              </button>
             </div>
 
             <form onSubmit={handleSaveLocation} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -5702,7 +5739,18 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                 </label>
                 <select
                   value={profile.county}
-                  onChange={(e) => setProfile((p) => ({ ...p, county: e.target.value }))}
+                  onChange={(e) => {
+                    const nextCounty = e.target.value;
+                    const list = townsForCounty(nextCounty);
+                    setProfile((p) => ({
+                      ...p,
+                      county: nextCounty,
+                      town:
+                        list.length > 0 && !list.some((t) => t.toLowerCase() === p.town.trim().toLowerCase())
+                          ? list[0]
+                          : p.town,
+                    }));
+                  }}
                   className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm min-h-[42px]"
                   required
                 >

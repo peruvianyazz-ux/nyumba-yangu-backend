@@ -1,6 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  BookOpen,
+  Download,
   Eye,
   FileText,
   KeyRound,
@@ -9,6 +11,7 @@ import {
   LogOut,
   Paperclip,
   RefreshCw,
+  Search,
   Shield,
   Trash2,
   Upload,
@@ -38,7 +41,24 @@ import {
   SUPPORT_EMAIL,
   SUPPORT_PHONE,
 } from '../shared/syncCore.ts';
+import {
+  BUSINESS_VERTICALS,
+  type BusinessVerticalId,
+} from '../shared/businessVerticals.ts';
+import {
+  BUSINESS_VERTICAL_GUIDES,
+  PLATFORM_AND_GENERAL_DOCS,
+  buildFullUserManualText,
+  listAllVerticalDocGuides,
+} from '../shared/appDocumentation.ts';
 import { validateUsernamePolicy } from '../shared/usernamePolicy.ts';
+
+function resolveVerticalDocId(raw?: string | null): BusinessVerticalId {
+  if (raw && BUSINESS_VERTICALS.some((v) => v.id === raw)) {
+    return raw as BusinessVerticalId;
+  }
+  return 'Shopping';
+}
 import {
   type ActiveSessionInfo,
   type EncryptedFileMeta,
@@ -132,9 +152,43 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
   const [showDisableE2eeForm, setShowDisableE2eeForm] = useState(false);
   const [disableAuthInput, setDisableAuthInput] = useState('');
   const [generatedRecoveryKey, setGeneratedRecoveryKey] = useState('');
+  const [helpSection, setHelpSection] = useState<
+    'setup' | 'household' | 'business' | 'verticals' | 'troubleshooting' | 'legal'
+  >(() => (session.role === 'vendor' ? 'verticals' : 'setup'));
+  const [helpQuery, setHelpQuery] = useState('');
+  const [selectedVerticalDoc, setSelectedVerticalDoc] = useState<BusinessVerticalId>(() =>
+    resolveVerticalDocId(session.vendor_profile?.business_type)
+  );
 
   const hasLocalPassword = session.has_local_password !== false;
   const hasVault = Boolean(session.vault_envelope);
+
+  const activeVerticalDoc = useMemo(
+    () => BUSINESS_VERTICAL_GUIDES[selectedVerticalDoc] || BUSINESS_VERTICAL_GUIDES.Shopping,
+    [selectedVerticalDoc]
+  );
+
+  const filteredGeneralDocs = useMemo(() => {
+    const q = helpQuery.trim().toLowerCase();
+    return PLATFORM_AND_GENERAL_DOCS.filter((item) => {
+      if (!q && helpSection !== 'legal' && helpSection !== 'verticals') {
+        return item.category === helpSection;
+      }
+      if (!q) return false;
+      const hay = `${item.title} ${item.summary} ${item.steps.join(' ')} ${(item.tips || []).join(' ')}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [helpQuery, helpSection]);
+
+  const filteredVerticalDocs = useMemo(() => {
+    const q = helpQuery.trim().toLowerCase();
+    const all = listAllVerticalDocGuides();
+    if (!q) return all;
+    return all.filter((g) => {
+      const hay = `${g.id} ${g.title} ${g.idealFor} ${g.inventorySetup.join(' ')} ${g.purchasesAndExpenses} ${g.posAndOperations} ${g.taxAndComplianceTip}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [helpQuery]);
 
   useEffect(() => {
     if (open) {
@@ -147,8 +201,11 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
       setE2eePassphrase('');
       setShowDisableE2eeForm(false);
       setDisableAuthInput('');
+      if (session.vendor_profile?.business_type) {
+        setSelectedVerticalDoc(resolveVerticalDocId(session.vendor_profile.business_type));
+      }
     }
-  }, [open, initialTab, session.username]);
+  }, [open, initialTab, session.username, session.vendor_profile?.business_type]);
 
   useEffect(() => {
     if (open && tab === 'account' && session.token) {
@@ -1113,109 +1170,360 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                     {COMPANY_NAME} · {COMPANY_ADDRESS} · Support: {SUPPORT_EMAIL} / {SUPPORT_PHONE}
                   </p>
                 </div>
-                {onOpenDownloads && isBuiltinReleasePortalUrl(policies.android_download_url) ? (
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => {
-                      onClose();
-                      onOpenDownloads();
-                    }}
-                    className="px-3.5 py-2 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0]"
+                    onClick={() =>
+                      downloadTextPdf(
+                        'Maze Household & Business - Complete User Handbook',
+                        `Version ${APP_VERSION} | Custom Guides for All 21 Business Types`,
+                        [
+                          {
+                            heading: 'Complete User Handbook & 21 Business Type Guides',
+                            body: buildFullUserManualText(selectedVerticalDoc),
+                          },
+                        ],
+                        'Maze_Complete_User_Handbook.pdf'
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-blue-300 bg-white text-[#1F5FCF] text-xs font-semibold hover:bg-blue-50 whitespace-nowrap shrink-0"
                   >
-                    Open Release Portal
+                    <Download className="w-3.5 h-3.5 shrink-0" />
+                    Full Handbook PDF
                   </button>
-                ) : (
-                  <a
-                    href={resolveLiveDownloadUrl(policies.android_download_url)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="px-3.5 py-2 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0]"
-                  >
-                    Open Release Portal
-                  </a>
-                )}
+                  {onOpenDownloads && isBuiltinReleasePortalUrl(policies.android_download_url) ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenDownloads();
+                      }}
+                      className="px-3.5 py-2 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] whitespace-nowrap shrink-0"
+                    >
+                      Open Release Portal
+                    </button>
+                  ) : (
+                    <a
+                      href={resolveLiveDownloadUrl(policies.android_download_url)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-3.5 py-2 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] whitespace-nowrap shrink-0"
+                    >
+                      Open Release Portal
+                    </a>
+                  )}
+                </div>
               </div>
 
-              <div className="space-y-3">
-                <div className="p-4 rounded-xl border border-slate-200">
-                  <div className="flex items-center justify-between gap-2 mb-2">
-                    <h4 className="text-sm font-bold text-slate-900">User &amp; Setup Guide</h4>
+              {/* Search & Section Filter */}
+              <div className="space-y-2.5">
+                <div className="relative flex items-center">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={helpQuery}
+                    onChange={(e) => setHelpQuery(e.target.value)}
+                    placeholder="Search setup, GPS permissions, eTIMS, POS, or any business type..."
+                    aria-label="Search User Documentation"
+                    className="w-full min-h-[40px] rounded-xl border border-slate-300 bg-white pl-9 pr-14 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#1F5FCF]"
+                  />
+                  {helpQuery && (
                     <button
                       type="button"
-                      onClick={() =>
-                        downloadTextPdf(
-                          'Maze (Nyumba Yangu) - User & Setup Guide',
-                          `Version ${APP_VERSION} | Support: ${SUPPORT_EMAIL}`,
-                          [{ heading: 'Setup & Installation Guide', body: policies.setup_guide }],
-                          'Maze_User_and_Setup_Guide.pdf'
-                        )
-                      }
-                      className="text-xs font-semibold text-[#1F5FCF] hover:underline"
+                      onClick={() => setHelpQuery('')}
+                      className="absolute right-2.5 text-[11px] font-semibold text-slate-500 hover:text-slate-800"
                     >
-                      Download PDF
+                      Clear
                     </button>
-                  </div>
-                  <p className="text-xs text-slate-700 whitespace-pre-wrap leading-relaxed">
-                    {policies.setup_guide}
-                  </p>
+                  )}
                 </div>
 
-                <div className="p-4 rounded-xl border border-slate-200">
-                  <div className="flex items-center justify-between gap-2 mb-2">
-                    <h4 className="text-sm font-bold text-slate-900">
-                      Privacy &amp; Advertising Policy
-                    </h4>
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                  {(
+                    [
+                      ['setup', 'Setup & Accounts'],
+                      ['household', 'Household Guide'],
+                      ['business', 'Business & POS'],
+                      ['verticals', '21 Business Types'],
+                      ['troubleshooting', 'Troubleshooting'],
+                      ['legal', 'Policies & EULA'],
+                    ] as const
+                  ).map(([secKey, label]) => (
+                    <button
+                      key={secKey}
+                      type="button"
+                      onClick={() => {
+                        setHelpQuery('');
+                        setHelpSection(secKey);
+                      }}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                        !helpQuery.trim() && helpSection === secKey
+                          ? 'bg-slate-900 text-white'
+                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* General Handbook Sections (or Search Results) */}
+              {(helpQuery.trim() ||
+                helpSection === 'setup' ||
+                helpSection === 'household' ||
+                helpSection === 'business' ||
+                helpSection === 'troubleshooting') && (
+                <div className="space-y-3">
+                  {filteredGeneralDocs.map((sec) => (
+                    <div key={sec.id} className="p-4 rounded-xl border border-slate-200 bg-white space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <h4 className="text-sm font-bold text-slate-900">{sec.title}</h4>
+                          <p className="text-xs text-slate-600 mt-0.5">{sec.summary}</p>
+                        </div>
+                        <BookOpen className="w-4 h-4 text-[#1F5FCF] shrink-0 mt-0.5" />
+                      </div>
+                      <ul className="space-y-1.5 text-xs text-slate-700 list-disc pl-5 leading-relaxed">
+                        {sec.steps.map((step, i) => (
+                          <li key={i}>{step}</li>
+                        ))}
+                      </ul>
+                      {sec.tips && sec.tips.length > 0 && (
+                        <div className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-[11px] text-slate-600 space-y-1">
+                          {sec.tips.map((tip, idx) => (
+                            <p key={idx}>
+                              <strong>Tip:</strong> {tip}
+                            </p>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Custom 21 Business Vertical Guides */}
+              {(helpQuery.trim() || helpSection === 'verticals') && (
+                <div className="p-4 rounded-xl border border-emerald-200 bg-emerald-50/40 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-sm font-bold text-slate-900">
+                        Custom Guide by Business Type ({BUSINESS_VERTICALS.length} Workspaces)
+                      </h4>
+                      <p className="text-[11px] text-slate-600">
+                        Every business category opens tailored inventory fields, expense tracking, and POS workflows.
+                      </p>
+                    </div>
                     <button
                       type="button"
                       onClick={() =>
                         downloadTextPdf(
-                          'Maze (Nyumba Yangu) - Privacy & Advertising Policy',
-                          `${COMPANY_NAME} | ${COMPANY_ADDRESS}`,
+                          `Maze Business - ${activeVerticalDoc.title} Guide`,
+                          `Version ${APP_VERSION} | Support: ${SUPPORT_EMAIL}`,
                           [
                             {
-                              heading: 'Privacy Policy (Kenya DPA 2019)',
-                              body: policies.privacy_policy,
+                              heading: `${activeVerticalDoc.id} — ${activeVerticalDoc.title}`,
+                              body: [
+                                `Ideal For: ${activeVerticalDoc.idealFor}`,
+                                '',
+                                'Inventory & Listing Fields:',
+                                ...activeVerticalDoc.inventorySetup.map((line) => `• ${line}`),
+                                '',
+                                `Purchases & Expenses: ${activeVerticalDoc.purchasesAndExpenses}`,
+                                '',
+                                `Checkout, POS & Daily Operations: ${activeVerticalDoc.posAndOperations}`,
+                                '',
+                                `KRA eTIMS & Tax Tip: ${activeVerticalDoc.taxAndComplianceTip}`,
+                              ].join('\n'),
                             },
-                            { heading: 'Advertising Policy', body: policies.ad_policy },
                           ],
-                          'Maze_Privacy_Policy.pdf'
+                          `Maze_Business_${activeVerticalDoc.id.replace(/[^a-z0-9]+/gi, '_')}_Guide.pdf`
                         )
                       }
-                      className="text-xs font-semibold text-[#1F5FCF] hover:underline"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-emerald-300 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-50 whitespace-nowrap shrink-0"
                     >
-                      Download PDF
+                      <Download className="w-3.5 h-3.5" />
+                      Download {activeVerticalDoc.id} PDF
                     </button>
                   </div>
-                  <p className="text-xs text-slate-700 whitespace-pre-wrap leading-relaxed">
-                    {policies.privacy_policy}
-                    {'\n\n'}
-                    {policies.ad_policy}
-                  </p>
-                </div>
 
-                <div className="p-4 rounded-xl border border-slate-200">
-                  <div className="flex items-center justify-between gap-2 mb-2">
-                    <h4 className="text-sm font-bold text-slate-900">Terms of Service &amp; EULA</h4>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        downloadTextPdf(
-                          'Maze (Nyumba Yangu) - Terms of Service & EULA',
-                          `${COMPANY_NAME} | ${COMPANY_ADDRESS}`,
-                          [{ heading: 'Terms of Service & EULA', body: policies.terms_of_service }],
-                          'Maze_Terms_of_Service.pdf'
-                        )
-                      }
-                      className="text-xs font-semibold text-[#1F5FCF] hover:underline"
-                    >
-                      Download PDF
-                    </button>
-                  </div>
-                  <p className="text-xs text-slate-700 whitespace-pre-wrap leading-relaxed">
-                    {policies.terms_of_service}
-                  </p>
+                  {!helpQuery.trim() ? (
+                    <>
+                      <div className="flex flex-wrap gap-1.5">
+                        {BUSINESS_VERTICALS.map((v) => {
+                          const active = v.id === selectedVerticalDoc;
+                          return (
+                            <button
+                              key={v.id}
+                              type="button"
+                              onClick={() => setSelectedVerticalDoc(v.id)}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
+                                active
+                                  ? 'bg-[#2EAB48] text-white'
+                                  : 'bg-white border border-slate-200 text-slate-700 hover:bg-emerald-50'
+                              }`}
+                            >
+                              {v.gridLabel}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5 text-xs text-slate-700">
+                        <div>
+                          <p className="text-sm font-bold text-slate-900">
+                            {activeVerticalDoc.id} — {activeVerticalDoc.title}
+                          </p>
+                          <p className="text-[11px] text-slate-500 mt-0.5">
+                            <strong>Ideal for:</strong> {activeVerticalDoc.idealFor}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="font-bold text-slate-800 mb-1">Inventory &amp; Data Fields:</p>
+                          <ul className="list-disc pl-5 space-y-1">
+                            {activeVerticalDoc.inventorySetup.map((line, i) => (
+                              <li key={i}>{line}</li>
+                            ))}
+                          </ul>
+                        </div>
+                        <p>
+                          <strong className="text-slate-800">Purchases &amp; Expenses:</strong>{' '}
+                          {activeVerticalDoc.purchasesAndExpenses}
+                        </p>
+                        <p>
+                          <strong className="text-slate-800">POS &amp; Operations:</strong>{' '}
+                          {activeVerticalDoc.posAndOperations}
+                        </p>
+                        <p className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-[11px]">
+                          <strong>Tax &amp; eTIMS Note:</strong> {activeVerticalDoc.taxAndComplianceTip}
+                        </p>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {filteredVerticalDocs.map((doc) => (
+                        <div
+                          key={doc.id}
+                          className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-1.5 text-xs text-slate-700"
+                        >
+                          <p className="font-bold text-slate-900">
+                            {doc.id} — {doc.title}
+                          </p>
+                          <p className="text-[11px] text-slate-500">{doc.idealFor}</p>
+                          <ul className="list-disc pl-5 space-y-0.5">
+                            {doc.inventorySetup.map((line, i) => (
+                              <li key={i}>{line}</li>
+                            ))}
+                          </ul>
+                          <p>
+                            <strong>Purchases &amp; Expenses:</strong> {doc.purchasesAndExpenses}
+                          </p>
+                          <p>
+                            <strong>POS &amp; Operations:</strong> {doc.posAndOperations}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
-              </div>
+              )}
+
+              {helpQuery.trim() &&
+                filteredGeneralDocs.length === 0 &&
+                filteredVerticalDocs.length === 0 && (
+                  <p className="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-xl px-4 py-3">
+                    No help topic matches &ldquo;{helpQuery.trim()}&rdquo;. Clear the search box or switch sections above.
+                  </p>
+                )}
+
+              {/* Legal Policies, Setup Summary & EULA */}
+              {(helpSection === 'legal' || helpSection === 'setup') && !helpQuery.trim() && (
+                <div className="space-y-3">
+                  <div className="p-4 rounded-xl border border-slate-200">
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                      <h4 className="text-sm font-bold text-slate-900">Quick Setup Summary</h4>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          downloadTextPdf(
+                            'Maze (Nyumba Yangu) - User & Setup Guide',
+                            `Version ${APP_VERSION} | Support: ${SUPPORT_EMAIL}`,
+                            [{ heading: 'Setup & Installation Guide', body: policies.setup_guide }],
+                            'Maze_User_and_Setup_Guide.pdf'
+                          )
+                        }
+                        className="text-xs font-semibold text-[#1F5FCF] hover:underline"
+                      >
+                        Download PDF
+                      </button>
+                    </div>
+                    <p className="text-xs text-slate-700 whitespace-pre-wrap leading-relaxed">
+                      {policies.setup_guide}
+                    </p>
+                  </div>
+
+                  {helpSection === 'legal' && (
+                    <>
+                      <div className="p-4 rounded-xl border border-slate-200">
+                        <div className="flex items-center justify-between gap-2 mb-2">
+                          <h4 className="text-sm font-bold text-slate-900">
+                            Privacy &amp; Advertising Policy
+                          </h4>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              downloadTextPdf(
+                                'Maze (Nyumba Yangu) - Privacy & Advertising Policy',
+                                `${COMPANY_NAME} | ${COMPANY_ADDRESS}`,
+                                [
+                                  {
+                                    heading: 'Privacy Policy (Kenya DPA 2019)',
+                                    body: policies.privacy_policy,
+                                  },
+                                  { heading: 'Advertising Policy', body: policies.ad_policy },
+                                ],
+                                'Maze_Privacy_Policy.pdf'
+                              )
+                            }
+                            className="text-xs font-semibold text-[#1F5FCF] hover:underline"
+                          >
+                            Download PDF
+                          </button>
+                        </div>
+                        <p className="text-xs text-slate-700 whitespace-pre-wrap leading-relaxed">
+                          {policies.privacy_policy}
+                          {'\n\n'}
+                          {policies.ad_policy}
+                        </p>
+                      </div>
+
+                      <div className="p-4 rounded-xl border border-slate-200">
+                        <div className="flex items-center justify-between gap-2 mb-2">
+                          <h4 className="text-sm font-bold text-slate-900">Terms of Service &amp; EULA</h4>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              downloadTextPdf(
+                                'Maze (Nyumba Yangu) - Terms of Service & EULA',
+                                `${COMPANY_NAME} | ${COMPANY_ADDRESS}`,
+                                [{ heading: 'Terms of Service & EULA', body: policies.terms_of_service }],
+                                'Maze_Terms_of_Service.pdf'
+                              )
+                            }
+                            className="text-xs font-semibold text-[#1F5FCF] hover:underline"
+                          >
+                            Download PDF
+                          </button>
+                        </div>
+                        <p className="text-xs text-slate-700 whitespace-pre-wrap leading-relaxed">
+                          {policies.terms_of_service}
+                        </p>
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
 
               <p className="text-[11px] text-slate-500 text-center">{COPYRIGHT_NOTICE}</p>
             </div>

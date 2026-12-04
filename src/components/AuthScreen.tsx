@@ -4,6 +4,7 @@ import {
   Eye,
   EyeOff,
   HelpCircle,
+  LocateFixed,
   Lock,
   Mail,
   ShieldCheck,
@@ -30,7 +31,11 @@ import {
   wrapDekWithPassword,
 } from '../lib/crypto.ts';
 import { downloadTextPdf } from '../lib/pdfGenerator.ts';
-import { KENYA_COUNTIES, townsForCounty } from '../shared/kenyaLocations.ts';
+import {
+  KENYA_COUNTIES,
+  detectBrowserKenyanLocation,
+  townsForCounty,
+} from '../shared/kenyaLocations.ts';
 import {
   COMPANY_ADDRESS,
   COMPANY_NAME,
@@ -41,6 +46,7 @@ import {
   SUPPORT_EMAIL,
   SUPPORT_PHONE,
 } from '../shared/syncCore.ts';
+import { buildFullUserManualText } from '../shared/appDocumentation.ts';
 import type { Policies, SessionInfo, VendorProfile } from '../shared/types.ts';
 import type { BusinessVerticalId } from '../shared/businessVerticals.ts';
 import { validateUsernamePolicy } from '../shared/usernamePolicy.ts';
@@ -114,6 +120,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [exactLocation, setExactLocation] = useState('');
   const [contactInfo, setContactInfo] = useState('');
   const [vendorIcon, setVendorIcon] = useState<string | undefined>('icon:mart-bag');
+  const [gpsLoading, setGpsLoading] = useState(false);
+  const [gpsNotice, setGpsNotice] = useState('');
 
   // Optional Zero-Knowledge E2EE & recovery state (disabled by default; opt-in)
   const [enableE2EE, setEnableE2EE] = useState(false);
@@ -163,6 +171,25 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
   const applyCooldown = (sec?: number) => {
     setCooldown(typeof sec === 'number' && sec > 0 ? sec : 30);
+  };
+
+  const handleDetectVendorGps = async () => {
+    setGpsNotice('');
+    setGpsLoading(true);
+    try {
+      const detected = await detectBrowserKenyanLocation();
+      setCounty(detected.county);
+      setTown(detected.town || townsForCounty(detected.county)[0] || '');
+      setGpsNotice(`Detected ${detected.town}, ${detected.county}`);
+    } catch (err) {
+      setGpsNotice(
+        err instanceof Error
+          ? err.message
+          : 'Could not detect location. Please pick County & Town manually.'
+      );
+    } finally {
+      setGpsLoading(false);
+    }
   };
 
   const handleSignIn = async (e: React.FormEvent) => {
@@ -594,11 +621,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   };
 
   const glassInput = isBusiness
-    ? `w-full min-h-[44px] rounded-xl border border-white/25 bg-white/15 backdrop-blur-md px-3.5 py-2 text-sm text-white placeholder:text-white/60 focus:outline-none focus:ring-2 ${accentRing}`
-    : `w-full min-h-[46px] rounded-2xl border border-white/45 bg-white/10 backdrop-blur-md px-4 py-2.5 text-sm text-white placeholder:text-white/75 focus:outline-none focus:ring-2 ${accentRing}`;
+    ? `w-full min-h-[44px] rounded-xl border border-white/25 bg-white/15 px-3.5 py-2 text-sm text-white placeholder:text-white/60 focus:outline-none focus:ring-2 ${accentRing}`
+    : `w-full min-h-[46px] rounded-2xl border border-white/45 bg-white/15 px-4 py-2.5 text-sm text-white placeholder:text-white/75 focus:outline-none focus:ring-2 ${accentRing}`;
   const glassSelect = isBusiness
-    ? 'w-full min-h-[40px] rounded-xl border border-white/25 bg-slate-900/75 px-3 text-xs text-white focus:outline-none focus:ring-2 focus:ring-lime-300/40'
-    : 'w-full min-h-[40px] rounded-xl border border-white/35 bg-slate-900/75 px-3 text-xs text-white focus:outline-none focus:ring-2 focus:ring-sky-300/45';
+    ? 'w-full min-h-[40px] rounded-xl border border-white/25 bg-slate-900/85 px-3 text-xs text-white focus:outline-none focus:ring-2 focus:ring-lime-300/40'
+    : 'w-full min-h-[40px] rounded-xl border border-white/35 bg-slate-900/85 px-3 text-xs text-white focus:outline-none focus:ring-2 focus:ring-sky-300/45';
   const primaryBtn = isBusiness
     ? 'w-full min-h-[46px] rounded-xl text-slate-950 text-sm font-bold disabled:opacity-60 transition-all shadow-[0_8px_24px_rgba(16,185,129,0.35)] hover:brightness-105 active:scale-[0.99]'
     : 'w-full min-h-[48px] rounded-2xl text-white text-sm font-bold tracking-wide disabled:opacity-60 transition-all shadow-[0_10px_28px_rgba(37,99,235,0.42)] hover:brightness-105 active:scale-[0.99]';
@@ -625,7 +652,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           src={isBusiness ? authBgBusiness : authBgConsumer}
           alt=""
           aria-hidden="true"
-          className="w-full h-full object-cover scale-[1.03]"
+          className="w-full h-full object-cover"
         />
         <div
           className={`absolute inset-0 ${
@@ -639,10 +666,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       {/* Centered Frosted Glass Auth Card */}
       <div className="relative z-10 w-full mx-auto my-auto flex flex-col items-center justify-center py-2">
         <div
-          className={`w-full ${
+          className={`isolate w-full ${
             mode === 'signup' && accountRole === 'vendor' ? 'max-w-2xl' : 'max-w-md'
           } transition-all duration-300 ${
-            isBusiness ? 'rounded-[24px] p-6 sm:p-8' : 'rounded-[28px] p-7 sm:p-8'
+            isBusiness ? 'rounded-[24px] p-5 sm:p-8' : 'rounded-[28px] p-6 sm:p-8'
           } text-white shadow-[0_24px_64px_rgba(2,6,23,0.55)]`}
           style={{
             backdropFilter: isBusiness ? 'blur(18px) saturate(160%)' : 'blur(22px) saturate(155%)',
@@ -735,7 +762,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           {error && (
             <div
               role="alert"
-              className="mb-4 rounded-xl border border-red-300/50 bg-red-950/60 backdrop-blur-md px-3.5 py-2.5 text-xs sm:text-sm text-red-100"
+              className="mb-4 rounded-xl border border-red-300/50 bg-red-950/75 px-3.5 py-2.5 text-xs sm:text-sm text-red-100"
             >
               {error}
             </div>
@@ -743,10 +770,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
           {info && (
             <div
-              className={`mb-4 rounded-xl border backdrop-blur-md px-3.5 py-2.5 text-xs sm:text-sm ${
+              className={`mb-4 rounded-xl border px-3.5 py-2.5 text-xs sm:text-sm ${
                 isBusiness
-                  ? 'border-lime-300/40 bg-emerald-950/55 text-lime-100'
-                  : 'border-sky-300/45 bg-sky-950/60 text-sky-100'
+                  ? 'border-lime-300/40 bg-emerald-950/75 text-lime-100'
+                  : 'border-sky-300/45 bg-sky-950/75 text-sky-100'
               }`}
             >
               {info}
@@ -1037,10 +1064,26 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     onSelect={setBusinessType}
                   />
 
-                  <div className="rounded-2xl border border-white/25 bg-slate-950/35 p-3.5 space-y-3">
-                    <p className={`text-xs font-bold ${accentText}`}>
-                      Shop Location &amp; Store Identity (Mandatory for Vendor Prices)
-                    </p>
+                  <div className="rounded-2xl border border-white/25 bg-slate-950/45 p-3.5 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className={`text-xs font-bold ${accentText}`}>
+                        Shop Location &amp; Store Identity *
+                      </p>
+                      <button
+                        type="button"
+                        disabled={gpsLoading}
+                        onClick={handleDetectVendorGps}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-lime-300/40 bg-emerald-950/60 hover:bg-emerald-900/80 text-lime-200 text-[11px] font-semibold whitespace-nowrap shrink-0 disabled:opacity-60"
+                      >
+                        <LocateFixed className="w-3.5 h-3.5 shrink-0" />
+                        <span>{gpsLoading ? 'Locating...' : 'Use GPS Location'}</span>
+                      </button>
+                    </div>
+                    {gpsNotice && (
+                      <p className="text-[11px] text-lime-200/95 bg-emerald-950/60 border border-lime-300/25 rounded-lg px-2.5 py-1.5">
+                        {gpsNotice}
+                      </p>
+                    )}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <div>
                       <label className="block text-xs font-medium text-white/85 mb-1">
@@ -1100,7 +1143,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                         }}
                         variant="dark"
                         allowCustom
-                        placeholder="Search town or estate..."
+                        placeholder="Search town..."
                         ariaLabel="Town or Centre"
                       />
                     </div>
@@ -1113,11 +1156,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                       type="text"
                       value={exactLocation}
                       onChange={(e) => setExactLocation(e.target.value)}
-                      placeholder="e.g. Kimathi Street, Stall 14, Ground Floor"
+                      placeholder="e.g. Kimathi St, Stall 14"
                       className="w-full min-h-[40px] rounded-xl border border-white/25 bg-white/15 px-3 text-xs text-white placeholder:text-white/55"
                     />
                   </div>
-                  <div className="bg-white/95 rounded-xl text-slate-900 overflow-hidden">
+                  <div className="bg-white rounded-2xl text-slate-900 isolate shadow-sm">
                     <StoreIconPicker
                       value={vendorIcon}
                       shopName={shopName || username || 'Your Store'}
@@ -1505,7 +1548,24 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 subtitle="Choose your business category."
                 onSelect={setBusinessType}
               />
-              <div className="rounded-2xl border border-white/25 bg-slate-950/35 p-3.5 space-y-3">
+              <div className="rounded-2xl border border-white/25 bg-slate-950/45 p-3.5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className={`text-xs font-bold ${accentText}`}>Shop Location &amp; Store Identity *</p>
+                  <button
+                    type="button"
+                    disabled={gpsLoading}
+                    onClick={handleDetectVendorGps}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-lime-300/40 bg-emerald-950/60 hover:bg-emerald-900/80 text-lime-200 text-[11px] font-semibold whitespace-nowrap shrink-0 disabled:opacity-60"
+                  >
+                    <LocateFixed className="w-3.5 h-3.5 shrink-0" />
+                    <span>{gpsLoading ? 'Locating...' : 'Use GPS Location'}</span>
+                  </button>
+                </div>
+                {gpsNotice && (
+                  <p className="text-[11px] text-lime-200/95 bg-emerald-950/60 border border-lime-300/25 rounded-lg px-2.5 py-1.5">
+                    {gpsNotice}
+                  </p>
+                )}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div>
                     <label className="block text-xs font-medium text-white/85 mb-1">
@@ -1565,7 +1625,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                       }}
                       variant="dark"
                       allowCustom
-                      placeholder="Search town or estate..."
+                      placeholder="Search town..."
                       ariaLabel="Town or Centre"
                     />
                   </div>
@@ -1578,11 +1638,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     type="text"
                     value={exactLocation}
                     onChange={(e) => setExactLocation(e.target.value)}
-                    placeholder="e.g. Kimathi Street, Stall 14, Ground Floor"
+                    placeholder="e.g. Kimathi St, Stall 14"
                     className="w-full min-h-[40px] rounded-xl border border-white/25 bg-white/15 px-3 text-xs text-white placeholder:text-white/55"
                   />
                 </div>
-                <div className="bg-white/95 rounded-xl text-slate-900 overflow-hidden">
+                <div className="bg-white rounded-2xl text-slate-900 isolate shadow-sm">
                   <StoreIconPicker
                     value={vendorIcon}
                     shopName={shopName || pendingFirebaseAuth?.displayName || 'Your Store'}
@@ -1763,40 +1823,63 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               )}
               {legalTab === 'terms' && policies.terms_of_service}
             </div>
-            <div className="p-4 border-t border-slate-200 flex items-center justify-between gap-3">
-              <button
-                type="button"
-                onClick={() => {
-                  if (legalTab === 'setup') {
-                    downloadTextPdf(
-                      'Maze (Nyumba Yangu) - User & Setup Guide',
-                      `Latest Release: v${policies.latest_android_version} | Support: ${SUPPORT_EMAIL}`,
-                      [{ heading: 'Setup & Installation Guide', body: policies.setup_guide }],
-                      'Maze_User_and_Setup_Guide.pdf'
-                    );
-                  } else if (legalTab === 'privacy') {
-                    downloadTextPdf(
-                      'Maze (Nyumba Yangu) - Privacy & Advertising Policy',
-                      `${COMPANY_NAME} | ${COMPANY_ADDRESS}`,
-                      [
-                        { heading: 'Privacy Policy (Kenya DPA 2019)', body: policies.privacy_policy },
-                        { heading: 'Advertising Policy', body: policies.ad_policy },
-                      ],
-                      'Maze_Privacy_Policy.pdf'
-                    );
-                  } else {
-                    downloadTextPdf(
-                      'Maze (Nyumba Yangu) - Terms of Service & EULA',
-                      `${COMPANY_NAME} | ${COMPANY_ADDRESS}`,
-                      [{ heading: 'Terms of Service & EULA', body: policies.terms_of_service }],
-                      'Maze_Terms_of_Service.pdf'
-                    );
-                  }
-                }}
-                className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-              >
-                Download PDF
-              </button>
+            <div className="p-4 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (legalTab === 'setup') {
+                      downloadTextPdf(
+                        'Maze (Nyumba Yangu) - User & Setup Guide',
+                        `Latest Release: v${policies.latest_android_version} | Support: ${SUPPORT_EMAIL}`,
+                        [{ heading: 'Setup & Installation Guide', body: policies.setup_guide }],
+                        'Maze_User_and_Setup_Guide.pdf'
+                      );
+                    } else if (legalTab === 'privacy') {
+                      downloadTextPdf(
+                        'Maze (Nyumba Yangu) - Privacy & Advertising Policy',
+                        `${COMPANY_NAME} | ${COMPANY_ADDRESS}`,
+                        [
+                          { heading: 'Privacy Policy (Kenya DPA 2019)', body: policies.privacy_policy },
+                          { heading: 'Advertising Policy', body: policies.ad_policy },
+                        ],
+                        'Maze_Privacy_Policy.pdf'
+                      );
+                    } else {
+                      downloadTextPdf(
+                        'Maze (Nyumba Yangu) - Terms of Service & EULA',
+                        `${COMPANY_NAME} | ${COMPANY_ADDRESS}`,
+                        [{ heading: 'Terms of Service & EULA', body: policies.terms_of_service }],
+                        'Maze_Terms_of_Service.pdf'
+                      );
+                    }
+                  }}
+                  className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Download PDF
+                </button>
+                {legalTab === 'setup' && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      downloadTextPdf(
+                        'Maze Household & Business - Complete User Handbook',
+                        `Release v${policies.latest_android_version} | Custom Guides for All 21 Business Types`,
+                        [
+                          {
+                            heading: 'Complete User Handbook & 21 Business Type Guides',
+                            body: buildFullUserManualText(),
+                          },
+                        ],
+                        'Maze_Complete_User_Handbook.pdf'
+                      )
+                    }
+                    className="px-3.5 py-2 rounded-xl border border-blue-300 bg-blue-50 text-xs font-semibold text-[#1F5FCF] hover:bg-blue-100"
+                  >
+                    Full 21-Type Handbook PDF
+                  </button>
+                )}
+              </div>
               <button
                 type="button"
                 onClick={() => setLegalTab(null)}

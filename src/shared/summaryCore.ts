@@ -1162,9 +1162,10 @@ export interface StockAvailabilityBadge {
 export function getStockAvailabilityBadge(
   unitsRemaining: number,
   initialStock?: number | null,
-  mode: StockDisplayMode = 'exact'
+  mode: StockDisplayMode = 'exact',
+  options?: { safetyBuffer?: number | null }
 ): StockAvailabilityBadge {
-  const available = Number.isFinite(unitsRemaining) ? Math.max(0, unitsRemaining) : 0;
+  const available = computeBufferedPublicUnits(unitsRemaining, options?.safetyBuffer);
 
   if (available <= 0) {
     return {
@@ -1223,6 +1224,8 @@ export function computeBufferedPublicUnits(
   return Math.max(0, raw - buf);
 }
 
+export const computeEffectivePublicUnits = computeBufferedPublicUnits;
+
 export interface PriceVisibilityResult {
   visible: boolean;
   displayPrice: number | null;
@@ -1243,7 +1246,7 @@ export function canShopperSeeFullPrice(
     | 'lat'
     | 'lng'
   >,
-  shopperLocation?: ConsumerLocationPreference | null
+  shopperLocation?: Partial<ConsumerLocationPreference> | null
 ): PriceVisibilityResult {
   const mode = listing.price_visibility || 'public';
   const hasPromo =
@@ -1292,12 +1295,20 @@ export function canShopperSeeFullPrice(
     };
   }
 
-  const dist = estimateDistanceBetweenLocationsKm(shopperLocation, {
-    county: listing.county,
-    town: listing.town,
-    lat: listing.lat,
-    lng: listing.lng,
-  });
+  const dist = estimateDistanceBetweenLocationsKm(
+    {
+      county: shopperLocation.county,
+      town: shopperLocation.town,
+      lat: shopperLocation.lat,
+      lng: shopperLocation.lng,
+    },
+    {
+      county: listing.county,
+      town: listing.town,
+      lat: listing.lat,
+      lng: listing.lng,
+    }
+  );
 
   if (dist !== null) {
     if (dist <= radiusKm) {
@@ -1322,6 +1333,40 @@ export function canShopperSeeFullPrice(
     displayPrice: null,
     reason: `Restricted to ${listing.town || listing.county} (${radiusKm} km radius)`,
   };
+}
+
+export function resolveVisibleListingPrice(
+  listing: Pick<
+    VendorListing,
+    | 'vendor_uid'
+    | 'price'
+    | 'promo_price'
+    | 'promo_label'
+    | 'price_visibility'
+    | 'price_radius_km'
+    | 'county'
+    | 'town'
+    | 'lat'
+    | 'lng'
+  >,
+  shopperLocation?: Partial<ConsumerLocationPreference> | null,
+  activeAds?: SponsoredAd[]
+): PriceVisibilityResult {
+  const base = canShopperSeeFullPrice(listing, shopperLocation);
+  if (base.visible) return base;
+  if (listing.price_visibility === 'promo_only' && activeAds?.length) {
+    const hasLiveVendorPromo = activeAds.some(
+      (ad) => ad.owner_uid === listing.vendor_uid && isAdLive(ad)
+    );
+    if (hasLiveVendorPromo) {
+      return {
+        visible: true,
+        displayPrice:
+          listing.promo_price && listing.promo_price > 0 ? listing.promo_price : listing.price,
+      };
+    }
+  }
+  return base;
 }
 
 export function mergeVerifiedCatalogItem(

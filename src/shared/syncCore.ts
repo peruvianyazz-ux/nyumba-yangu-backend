@@ -1015,77 +1015,98 @@ export function normalizeAd(
       typeof payload.expires_at === 'string' && payload.expires_at.trim()
         ? payload.expires_at.trim().slice(0, 40)
         : undefined,
+    department:
+      typeof payload.department === 'string' && payload.department.trim()
+        ? payload.department.trim().slice(0, 60)
+        : undefined,
+    promo_badge:
+      typeof payload.promo_badge === 'string' && payload.promo_badge.trim()
+        ? payload.promo_badge.trim().slice(0, 40)
+        : undefined,
+    promo_price_kes:
+      Number.isFinite(Number(payload.promo_price_kes)) && Number(payload.promo_price_kes) > 0
+        ? Number(payload.promo_price_kes)
+        : undefined,
+    original_price_kes:
+      Number.isFinite(Number(payload.original_price_kes)) && Number(payload.original_price_kes) > 0
+        ? Number(payload.original_price_kes)
+        : undefined,
+    valid_until:
+      typeof payload.valid_until === 'string' && payload.valid_until.trim()
+        ? payload.valid_until.trim().slice(0, 20)
+        : undefined,
     status,
     updated: nowIso,
   };
 }
 
-export const POLICIES_SCHEMA_REVISION = 4;
+export const POLICIES_SCHEMA_REVISION = 5;
 
 export const DEFAULT_SETUP_GUIDE =
-  '1. Lightweight Android App (.apk under 15 MB)\n' +
-  '- Download the latest compact Maze® Household (maze.apk) or Maze® Business (maze-business.apk) build from our official release portal.\n' +
-  "- Open the downloaded .apk file and allow 'Install unknown apps' for your browser/files app if prompted.\n" +
-  '- Sign in via 6-digit Email verification or Google Sign-In once while online; after that, Maze® works offline and syncs bundled updates automatically.\n\n' +
-  '2. Windows Desktop App (Maze-Setup.exe / Maze-Business-Setup.exe)\n' +
-  '- Install the desktop build on Windows 10 or Windows 11 for Maze® Household or Maze® Business.\n' +
-  '- Sign in with your verified email or Google account to sync purchases, subscriptions, shopping trips, POS sales, dispatches, events, and live stock listings.\n\n' +
-  '3. Web & Installable PWA (iPhone / iPad / Chrome / Edge)\n' +
-  '- Open Maze® Household (/) or Maze® Business (/business) on the web and tap "Install App".\n' +
-  '- Local changes cache immediately and sync automatically across your connected devices.\n\n' +
-  '4. Consumer Smart Shopping, Basket Optimizer & Calendar\n' +
-  '- Compare live vendor stock and community prices across 500,000+ canonical East African products and optimize single-store or 2-store split Shopping Trip baskets before leaving home.\n' +
-  '- Plan trips across 100+ towns per county across all 47 Kenyan counties with Travelling & Transport route fare estimates, track Bought / Depleted / Planned dates on the Calendar, and export A4 PDF expenditure statements.\n\n' +
-  '5. Maze® Business (21 Industry Workspaces), POS & KRA eTIMS\n' +
-  '- Choose your business category (Shopping, Groceries, Food, Agrovet & Farm, Pharmacy & Chemists, Wholesalers & Distributors, Travelling & Transport, Events & Planners, Real Estate, ISPs, Energy, Building & Construction, Electronics, Clothes & Shoes, Fashion, Services, Furniture, Home Accessories, Kitchen, School, or Utilities & Tools) to open tailored inventory, agrovet/pharmacy batch tracking, SACCO dispatch, ISP packages, solar/fuel meters, or ticketing forms.\n' +
-  '- Store owners configure County, searchable Town/Area, and Exact Location, inherit category/Finance Act tax rules via KRA eTIMS OSCU/VSCU, lock counter tills with 4-digit Cashier PINs, process Cash/M-Pesa/Card/Wallet QR/Bank Transfers, export password-encrypted .mazebackup archives, and publish M-Pesa Express sponsored ads.';
+  '1. Compact Multi-Platform Apps (Android APK <15 MB, Windows .exe & Web PWA)\n' +
+  '- Android (.apk): Download Maze® Household (maze.apk) or Maze® Business (maze-business.apk) from our official Release Portal, open the file, and enable "Install unknown apps" for your browser or Files app if prompted.\n' +
+  '- Windows Desktop (.exe): Run Maze-Setup.exe (Household) or Maze-Business-Setup.exe (Business) on Windows 10 or Windows 11.\n' +
+  '- Web & iPhone / iPad PWA: Open Maze® Household (/) or Maze® Business (/business) in Chrome, Edge, or Safari ("Install App" or Share -> Add to Home Screen).\n' +
+  '- Sign in once via 6-digit Email OTP or Google Sign-In; edits queue offline automatically and sync across your connected devices when online.\n\n' +
+  '2. Location (GPS) & Camera Permissions\n' +
+  '- GPS Location is requested only when you tap "Use GPS Location" (in Market Prices, Trip Planner, Vendor Sign-Up, or Business Store Settings) so Maze® can match your nearest County & Town.\n' +
+  '- You can also manually pick any of Kenya\'s 47 Counties and search 100+ known towns and estates per county without GPS.\n' +
+  '- Camera access is requested only when you tap Barcode Scan for Household Barcode Radar or Business POS/Inventory.\n\n' +
+  '3. Consumer Household Highlights (Nyumba Yangu)\n' +
+  '- Track pantry stock levels and depletion cadences, log purchases, and review color-coded Calendar dots (Blue = Bought, Red = Depleted, Green = Planned Trip/Event).\n' +
+  '- Plan Shopping Trips with Kenyan Matatu/Bus fare estimates, compare Verified live store prices vs. unverified community benchmarks, browse Promotions & Offers, run Single-Store or 2-Store Basket Optimization, log Habits & Events, and export A4 PDF statements.\n\n' +
+  '4. Maze® Business (21 Workspaces), POS & KRA eTIMS Highlights\n' +
+  '- Open More -> Business Type Grid to switch across 21 custom industry workspaces (Retail Shopping, Services/Salons, Travelling & Transport/SACCO, Food & Cafes, Fresh Groceries, Building & Hardware, Electronics, Clothes & Shoes, Fashion, Furniture, Home Accessories, Kitchen, School/Bookshop, Events & Planners, Utilities & Tools, Real Estate, ISPs & Fiber, Energy/Fuel/Solar, Wholesalers & Distributors, Agrovet & Farm, Pharmacy & Chemists).\n' +
+  '- Queue barcode or manual SKU lookups into a unified Customer Cart, settle Cash, M-Pesa Express STK/C2B Till, Card ECR, Wallet QR, Split Payments, Customer Credit (Deni), or PesaLink/EFT/RTGS Bank Transfers, lock counter tills with 4-digit Cashier PINs, configure KRA eTIMS OSCU/VSCU Tax Bands, protect margins with Stock Safety Buffers & Price Visibility Shields, connect Read-Only ERP batch sync, and publish M-Pesa Express Promotions.';
 
 export const DEFAULT_PRIVACY_POLICY =
-  'Maze® (Nyumba Yangu & Maze® Business), operated by Maze Technologies (Sole Proprietorship, P.O. Box 00100, Nairobi, Kenya), respects your privacy and complies with the Kenya Data Protection Act, 2019, as well as Google Play and Microsoft Store data safety standards.\n\n' +
-  '1. Data Controller, Sole Proprietorship & Successor Entity Transfer\n' +
+  'Maze® (Nyumba Yangu & Maze® Business), operated by Maze Technologies (Sole Proprietorship, P.O. Box 00100, Nairobi, Kenya), respects your privacy and complies with the Kenya Data Protection Act, 2019, Google Play Data Safety, and Microsoft Store privacy standards.\n\n' +
+  '1. Data Controller, Contact & Successor Entity Transfer\n' +
   '- Operator: Maze Technologies (Sole Proprietorship), P.O. Box 00100, Nairobi, Kenya.\n' +
   '- Privacy & Support Email: mazeverif@gmail.com | Support Phone: 0702 708 683.\n' +
-  '- Successor Entity Clause: If Maze Technologies incorporates into a limited company or transfers its platform operations to a successor legal entity, all intellectual property, cloud accounts, and active privacy obligations automatically transfer cleanly to that successor entity without disrupting your service or weakening your data protections.\n\n' +
-  '2. Email & Google Authentication Only\n' +
-  '- Account verification and recovery use strictly 6-digit Email OTP verification codes and Google Sign-In. Paid SMS and automated WhatsApp OTP verification are not used.\n' +
-  '- We store your username, verified email address, account role (Household or Business), and active session device labels so you can inspect or revoke signed-in devices anytime.\n\n' +
-  '3. Strict Consumer Isolation, Optional E2EE & Admin Boundaries\n' +
-  '- Standard Cloud Sync vs. Optional Zero-Knowledge Vault (E2EE): By default, accounts use protected Standard Cloud Sync. Consumers may optionally enable End-to-End Encryption with a 26-character Recovery Key and client-encrypted private attachments (stored in R2 as encrypted ciphertext) that Maze® servers cannot read.\n' +
-  '- Strict Consumer Expense Isolation: Your private household purchases, calendar logs, subscriptions, habits, and shopping trip budgets are completely isolated from Maze® Business vendors and paid promotions. Vendors never receive access to household spending or consumer browsing history; direct vendor messaging is strictly consumer-initiated.\n' +
-  '- Admin Privacy Boundary: Administrators cannot inspect private household purchase ledgers or decrypted vault contents — admin account directories display account usernames, emails, roles, and verification/approval status only for support and moderation.\n\n' +
-  '4. Public Vendor Storefronts, Product Media, Routes & Community Conduct\n' +
-  '- Only Business SKUs explicitly marked "Public" appear on Vendor Prices alongside Shop Name, Business Category, County, Town, Exact Location, stock availability badges (exact or relative thresholds), and vendor-uploaded compressed product images.\n' +
-  '- Merchant cost prices, profit margins, restock invoices, SACCO fuel/commission/maintenance costs, 4-digit cashier PIN hashes, and POS sales ledgers remain private to the business workspace.\n' +
-  '- Community Market Prices & Local Events: Never post phone numbers, personal names, or photos of private individuals without consent. Every listing and community price includes an in-app Report button for prompt admin review.\n\n' +
-  '5. Your Rights, Data Export & Permanent Deletion\n' +
-  '- You may export A4 PDF statements, password-encrypted local backups, or permanently delete your account, public listings, messages, encrypted files, and synced cloud records anytime via Account Settings -> Delete Account & Cloud Data.';
+  '- Successor Entity Clause: If Maze Technologies incorporates into a limited company or assigns operations to a successor legal entity, all intellectual property, cloud accounts, and active privacy obligations transfer cleanly without interruption or reduction in data protection.\n\n' +
+  '2. Authentication, Devices & Explicit Permissions\n' +
+  '- Accounts verify strictly via 6-digit Email OTP codes and Google Sign-In (paid SMS and WhatsApp OTP verification are not used).\n' +
+  '- We store your username, verified email address, account role (Household or Business), and active session labels so you can inspect or revoke signed-in devices anytime in Settings & Account.\n' +
+  '- Explicit Location & Camera Permissions: Device GPS coordinates (to match the nearest Kenyan County & Town) and Camera feeds (to decode product barcodes on-device) are accessed strictly when you tap a Location or Scan button. Raw barcode video frames stay on-device and are never uploaded.\n\n' +
+  '3. Strict Consumer Isolation, Optional E2EE Vault & Encrypted Backups\n' +
+  '- Standard Cloud Sync vs. Optional Zero-Knowledge Vault (E2EE): Standard Cloud Sync works out of the box. Household users may optionally enable client-side E2EE with a 26-character Recovery Key; encrypted records and private R2 attachments cannot be read by Maze® servers.\n' +
+  '- Commercial Firewall & Consumer Privacy: Private household purchases, pantry stock, calendar logs, habits, subscriptions, and shopping trip budgets are completely isolated from Maze® Business merchants and sponsored ads. Vendors cannot inspect private consumer budgets or initiate unsolicited messages — all vendor chats start strictly when the consumer reaches out.\n\n' +
+  '4. Public Vendor Storefronts, Commercial Safeguards & Community Safety\n' +
+  '- Only Business SKUs explicitly marked "Public" appear on Vendor Prices alongside Shop Name, Category, Kenyan County/Town/Exact Location, your chosen Stock Display Badge (exact count or relative availability with Stock Safety Buffer), your chosen Price Visibility Shield scope, and vendor-compressed WebP images.\n' +
+  '- Wholesale cost prices, supplier KRA PINs, profit margins, SACCO fuel/commission/maintenance entries, 4-digit Cashier PIN hashes, Deni credit ledgers, and POS till receipts remain private to the business owner and authorized staff.\n' +
+  '- Community Market Prices & Events: Do not post private individuals\' phone numbers, personal names, or unauthorized photos. Public listings and events include a Report button for review.\n\n' +
+  '5. Your Rights, Portable Exports & Permanent Deletion\n' +
+  '- Export A4 PDF statements, CSV reports, or password-encrypted .mazebackup archives anytime, or permanently delete your account, public listings, messages, encrypted files, and cloud records via Settings & Account -> Delete Account.';
 
 export const DEFAULT_TERMS_OF_SERVICE =
   'Maze® Household & Maze® Business — Terms of Service & End-User License Agreement (EULA)\n' +
   'Effective: 2026  |  Maze Technologies (Sole Proprietorship), P.O. Box 00100, Nairobi, Kenya\n\n' +
-  '1. EULA License Grant, Dual Applications & Successor Assignment\n' +
-  '- Software License: Maze Technologies grants you a personal or commercial, non-exclusive, revocable, non-transferable license to use Maze® Household (Web, Android APK, Windows Desktop) for personal planning/expense records and Maze® Business for store, agrovet, pharmacy/chemist, hospitality, SACCO transport, real estate, service, or event operations.\n' +
-  '- Restrictions: You agree not to reverse-engineer authentication, offline license signatures, or encryption controls, scrape or bulk-harvest catalog/vendor feeds without authorization, automate spam registrations, or circumvent cashier PIN and POS permissions.\n' +
+  '1. EULA Software License, Dual Apps & Successor Assignment\n' +
+  '- License Grant: Maze Technologies grants you a non-exclusive, revocable, non-transferable license to run Maze® Household (Web PWA, Android APK, Windows Desktop) for personal/household expense planning and Maze® Business for licensed retail, wholesale, hospitality, service, SACCO transport, agrovet, pharmacy, real estate, ISP, energy, construction, or event operations.\n' +
+  '- Prohibited Conduct: You may not reverse-engineer authentication, offline subscription license signatures, KRA eTIMS signing helpers, or encryption modules; scrape or bulk-harvest catalog/vendor price feeds; automate spam accounts; or bypass 4-digit Cashier PINs and role restrictions.\n' +
   '- Successor Assignment: All platform rights, trademarks, and active user agreements with Maze Technologies transfer automatically to any incorporated or successor legal entity operating Maze®.\n\n' +
-  '2. Neutral Price & Availability Platform Disclaimer (No Transaction Custody)\n' +
-  '- Maze® does not buy, sell, store, ship, dispense prescription medicines, or hold escrow funds between consumers and vendors for listed shop goods, veterinary inputs, pharmacy items, transport fares, rentals, or event tickets. Purchases occur directly at the licensed vendor premises or via the vendor/organizer.\n' +
-  '- Canonical catalog suggestions, Kenyan route fare estimates, stock badges, and community prices are informational planning tools; always confirm final availability, regulatory compliance, and fare directly with the licensed merchant or SACCO operator.\n\n' +
-  '3. Vendor, Wholesale, Agrovet, Pharmacy, Transport, Real Estate, ISP, Energy & Event Listings Conduct\n' +
-  '- Merchants publishing across any of the 21 business categories must list genuine goods, licensed agrovet/veterinary products, PPB-compliant pharmacy products, wholesale bulk stock, connectivity plans, petroleum/LPG/solar energy products, services, properties, or events with truthful KES prices, specifications, and accurate Kenyan County/Town locations.\n' +
-  '- You warrant that product photos and descriptions uploaded for public listings are owned or licensed by you and do not infringe intellectual property, depict private individuals without consent, or contain illegal, counterfeit, or misleading items.\n' +
-  '- Administrators may remove violating listings/events/market entries or suspend accounts without prior notice to protect marketplace integrity.\n\n' +
-  '4. Paid Promotions via M-Pesa Express, E2EE Recovery & Account Security\n' +
-  '- Self-serve promotional ads and featured events publish once Safaricom M-Pesa Express STK callback confirms payment, subject to our Advertising Policy.\n' +
-  '- Keep your Email OTP codes, Google account, password, 4-digit Cashier Till PINs, Store Sync API keys, and optional E2EE 26-character Recovery Key secure (if E2EE is enabled, lost passwords without a Recovery Key cannot unlock encrypted vault records).\n\n' +
-  '5. Termination & Governing Law\n' +
-  '- You may delete your account and all synced cloud data anytime in Account Settings. Governed by the laws of the Republic of Kenya. © 2026 Maze Technologies.';
+  '2. Neutral Price Directory & Non-Custodial Platform Disclaimer\n' +
+  '- Maze® does not buy, hold inventory, ship, dispense medicines, provide transport/ISP/solar installations, or act as a bank/escrow custodian between buyers and vendors. All sales, services, fares, rentals, and tickets transact directly between the consumer and the licensed business.\n' +
+  '- Catalog reference prices, matatu/corridor fare estimates, basket optimization routes, and community prices are informational planning aids; always confirm final shelf availability, licensing, and price at purchase.\n\n' +
+  '3. Business Conduct Across 21 Categories & KRA eTIMS Responsibility\n' +
+  '- Merchants operating in Retail, Wholesale, Food, Groceries, Services, Transport/SACCO, Construction, Electronics, Apparel, Fashion, Furniture, Home, Kitchen, School, Events, Tools, Real Estate, ISPs, Energy, Agrovet & Farm, or Pharmacy & Chemists must list accurate KES pricing, authentic specifications/units, truthful availability, and valid Kenyan locations.\n' +
+  '- Regulatory & Clinical Duty: Pharmacies/Chemists, Agrovets, Petroleum/LPG Energy dealers, Transport SACCOs, and Real Estate operators remain solely responsible for maintaining valid PPB, PCPB/KVB, EPRA, NTSA, or county business permits and complying with prescription, withdrawal-period, safety, and tax laws.\n' +
+  '- Tax & KRA eTIMS: Tax band mappings (A/B/C/D/E), OSCU/VSCU invoice queuing, and Business Summary estimates are workflow tools; each business remains responsible for verifying its KRA PIN, item classification codes, and statutory tax filings.\n\n' +
+  '4. Subscriptions, Trials, Grace Periods, Paid Promotions & ERP Batch Connectors\n' +
+  '- Business Plans & Trials: New merchant workspaces start on a 30-day Growth Trial and may select Free, Starter, Growth, Business, or Enterprise billing (monthly or discounted annual). If a paid subscription lapses, a 7-day grace period preserves editing before transitioning to the Free plan; SKUs exceeding Free vertical limits become safely read-only (never deleted).\n' +
+  '- Payment & Settlement Recording: Cash, M-Pesa Express STK, Card ECR, Wallet QR, Bank Transfer clearing statuses (Pending/Verified), and Customer Credit (Deni) ledgers accurately track business records; M-Pesa Express subscription or promotion payments activate upon verified payment confirmation.\n' +
+  '- Read-Only ERP Batch Sync: Optional Odoo, ERPNext, Microsoft Dynamics, or CSV batch schedules sync catalog counts without giving third parties access to private consumer data.\n\n' +
+  '5. Security, Account Termination & Governing Law\n' +
+  '- Safeguard your Email OTP codes, Google account, password, 4-digit Cashier Till PINs, Store Sync keys, and optional E2EE 26-character Recovery Key (lost passwords without an E2EE Recovery Key cannot unlock zero-knowledge encrypted records).\n' +
+  '- Violating listings, counterfeit offers, or abusive accounts may be suspended to protect community safety. You may permanently delete your account anytime in Settings & Account. Governed by the laws of the Republic of Kenya. © 2026 Maze Technologies.';
 
 export const DEFAULT_AD_POLICY =
-  'Maze® Paid Ads & M-Pesa Express Vendor Standards:\n\n' +
-  "- Clearly Labelled & Click-to-Expand: Promotional cards show a compact 'Sponsored' badge, store location, headline, and thumbnail, expanding cleanly only when clicked to reveal full offer policy, accepted payment methods, and 'Learn More · Private Chat'.\n" +
-  '- Instant STK Push Publishing: Vendors submit their shop poster, offer policy, and payment methods in Maze® Business and confirm payment via Safaricom M-Pesa Express STK Push. Verified callbacks publish the ad immediately across Summary, Market Prices, and Vendor Prices.\n' +
-  '- Zero Intrusive Pop-ups & Strict Consumer Isolation: Promotions never track or inspect private household spending ledgers.\n' +
-  '- Moderation & Prohibited Content: Administrators can approve, suspend, or remove non-compliant ads anytime. Fraudulent pricing, counterfeit goods, pyramid schemes, gambling, tobacco/alcohol, adult content, personal data without consent, and unverified medical claims are strictly prohibited.';
+  'Maze® Sponsored Promotions & Paid Visibility Standards:\n\n' +
+  '- Clearly Labelled & Click-to-Expand: Promotional offers appear in the Market Prices "Promotions & Offers" feed and approved placements with a "Sponsored" badge, store location, and headline, expanding only when clicked to display offer terms and direct chat.\n' +
+  '- Instant M-Pesa Express Publishing: Merchants submit their offer headline, terms, accepted payment methods, and poster image inside Maze® Business and pay the selected tier fee via M-Pesa Express STK Push.\n' +
+  '- Zero Surveillance & Consumer Firewall: Promotions never read, profile, or target private household purchases, pantry inventories, habits, or budgets.\n' +
+  '- Prohibited Content & Moderation: Fraudulent discounts, counterfeit goods, illegal prescriptions, unlicensed financial/pyramid schemes, gambling, tobacco/alcohol, adult content, unauthorized personal photos/numbers, and false medical claims are prohibited and subject to removal.';
 
 export function defaultPolicies(): Policies {
   return {

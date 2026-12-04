@@ -1197,11 +1197,110 @@ export function findNearestKenyanLocation(
 }
 
 export async function detectBrowserKenyanLocation(): Promise<ConsumerLocationPreference> {
+  const cap = (
+    globalThis as {
+      Capacitor?: {
+        isNativePlatform?: () => boolean;
+        Plugins?: {
+          Geolocation?: {
+            checkPermissions?: () => Promise<{ location?: string; coarseLocation?: string }>;
+            requestPermissions?: (opts?: { permissions?: string[] }) => Promise<{
+              location?: string;
+              coarseLocation?: string;
+            }>;
+            getCurrentPosition?: (opts?: {
+              enableHighAccuracy?: boolean;
+              timeout?: number;
+              maximumAge?: number;
+            }) => Promise<{ coords: { latitude: number; longitude: number } }>;
+          };
+        };
+      };
+    }
+  ).Capacitor;
+
+  const capGeo = cap?.isNativePlatform?.() ? cap.Plugins?.Geolocation : undefined;
+  if (capGeo?.getCurrentPosition) {
+    try {
+      const currentPerm = capGeo.checkPermissions ? await capGeo.checkPermissions() : null;
+      const alreadyGranted =
+        currentPerm?.location === 'granted' || currentPerm?.coarseLocation === 'granted';
+      if (!alreadyGranted && capGeo.requestPermissions) {
+        const requested = await capGeo.requestPermissions({
+          permissions: ['location', 'coarseLocation'],
+        });
+        const ok =
+          requested?.location === 'granted' || requested?.coarseLocation === 'granted';
+        if (!ok) {
+          throw new Error(
+            'Location permission denied. Enable Location for Maze® in Android App Info -> Permissions, or choose County & Town manually.'
+          );
+        }
+      }
+      let nativePos: { coords: { latitude: number; longitude: number } };
+      try {
+        nativePos = await capGeo.getCurrentPosition({
+          enableHighAccuracy: true,
+          timeout: 8000,
+          maximumAge: 60_000,
+        });
+      } catch {
+        nativePos = await capGeo.getCurrentPosition({
+          enableHighAccuracy: false,
+          timeout: 12_000,
+          maximumAge: 300_000,
+        });
+      }
+      const nearest = findNearestKenyanLocation(
+        nativePos.coords.latitude,
+        nativePos.coords.longitude
+      );
+      return {
+        county: nearest.county,
+        town: nearest.town,
+        source: 'gps',
+        updatedAt: new Date().toISOString(),
+        lat: nativePos.coords.latitude,
+        lng: nativePos.coords.longitude,
+      };
+    } catch (nativeErr) {
+      const msg = nativeErr instanceof Error ? nativeErr.message : String(nativeErr || '');
+      if (msg.toLowerCase().includes('denied')) {
+        throw new Error(
+          'Location permission denied. Allow Location access in App Permissions or choose County & Town manually.'
+        );
+      }
+      if (!navigator?.geolocation) {
+        throw new Error(
+          'Turn on phone GPS / Location services and try again, or pick your County & Town manually.'
+        );
+      }
+    }
+  }
+
   if (typeof navigator === 'undefined' || !navigator.geolocation) {
-    throw new Error('Device location is not supported in this browser. Select County & Town manually.');
+    throw new Error('Device location is not supported here. Select County & Town manually.');
   }
   if (typeof window !== 'undefined' && window.isSecureContext === false) {
-    throw new Error('GPS requires HTTPS or localhost. Choose your County & Town manually.');
+    throw new Error('Location access requires HTTPS or a secure app context. Choose your County & Town manually.');
+  }
+
+  if (navigator.permissions?.query) {
+    try {
+      const permStatus = await navigator.permissions.query({
+        name: 'geolocation' as PermissionName,
+      });
+      if (permStatus.state === 'denied') {
+        throw new Error(
+          'Location permission is currently blocked. Allow Location for Maze® in your browser or OS site permissions and tap again, or pick County & Town manually.'
+        );
+      }
+    } catch (permErr) {
+      if (permErr instanceof Error && permErr.message.includes('blocked')) {
+        throw permErr;
+      }
+      // Continue cleanly to getCurrentPosition when Permissions API is unsupported (e.g. Safari/Electron/custom schemes)
+    }
   }
 
   const readPos = (options: PositionOptions) =>
@@ -1215,17 +1314,26 @@ export async function detectBrowserKenyanLocation(): Promise<ConsumerLocationPre
   } catch (firstErr) {
     const code = (firstErr as GeolocationPositionError | undefined)?.code;
     if (code === 1) {
-      throw new Error('Location permission denied. Allow browser location access or set County & Town manually.');
+      throw new Error(
+        'Location permission denied. Allow Location access when prompted (or in browser/app Settings) or choose County & Town manually.'
+      );
     }
     try {
       pos = await readPos({ enableHighAccuracy: false, timeout: 10_000, maximumAge: 300_000 });
     } catch (secondErr) {
       const code2 = (secondErr as GeolocationPositionError | undefined)?.code;
       if (code2 === 1) {
-        throw new Error('Location permission denied. Allow browser location access or set County & Town manually.');
+        throw new Error(
+          'Location permission denied. Allow Location access in browser/app Settings or choose County & Town manually.'
+        );
+      }
+      if (code2 === 2) {
+        throw new Error(
+          'Device location is unavailable. Turn on OS Location Services (Windows Settings -> Privacy -> Location, or Phone GPS) and try again, or pick County & Town manually.'
+        );
       }
       if (code2 === 3) {
-        throw new Error('GPS timed out waiting for a fix. Please try again or pick your County & Town manually.');
+        throw new Error('Location request timed out. Please try again or pick your County & Town manually.');
       }
       throw new Error('Could not determine device position. Choose your County & Town manually.');
     }

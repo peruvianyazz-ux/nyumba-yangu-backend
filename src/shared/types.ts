@@ -713,6 +713,7 @@ export interface VendorListing {
   price_visibility?: PriceVisibilityMode;
   price_radius_km?: number;
   has_safety_buffer?: boolean;
+  safety_buffer?: number;
   lat?: number;
   lng?: number;
   updated: string;
@@ -762,6 +763,11 @@ export interface SponsoredAd {
   duration_days?: number;
   priority_rank?: number;
   expires_at?: string;
+  department?: string;
+  promo_badge?: string;
+  promo_price_kes?: number;
+  original_price_kes?: number;
+  valid_until?: string;
   status?: SponsoredAdStatus;
   updated: string;
 }

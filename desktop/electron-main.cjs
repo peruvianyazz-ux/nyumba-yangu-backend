@@ -1,4 +1,4 @@
-const { app, BrowserWindow, shell, protocol, net } = require('electron');
+const { app, BrowserWindow, shell, protocol, net, session } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const { pathToFileURL } = require('node:url');
@@ -94,10 +94,34 @@ function createWindow() {
   });
 }
 
+function isTrustedAppOrigin(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  if (rawUrl.startsWith('maze://app')) return true;
+  if (LIVE_URL) {
+    try {
+      return new URL(rawUrl).origin === new URL(LIVE_URL).origin;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 app.whenReady().then(() => {
   if (!LIVE_URL) {
     registerDistProtocol();
   }
+
+  const ALLOWED_PERMISSIONS = new Set(['geolocation', 'media', 'clipboard-sanitized-write']);
+  session.defaultSession.setPermissionCheckHandler((webContents, permission, requestingOrigin) => {
+    const candidateOrigin = requestingOrigin || webContents?.getURL?.() || '';
+    return ALLOWED_PERMISSIONS.has(permission) && isTrustedAppOrigin(candidateOrigin);
+  });
+  session.defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
+    const candidateOrigin = details?.requestingUrl || webContents?.getURL?.() || '';
+    callback(ALLOWED_PERMISSIONS.has(permission) && isTrustedAppOrigin(candidateOrigin));
+  });
+
   createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

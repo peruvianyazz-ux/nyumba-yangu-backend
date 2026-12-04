@@ -992,6 +992,14 @@ app.get(
   })
 );
 
+app.post(
+  '/api/market/intent',
+  wrap(async (req, res) => {
+    const { store, body } = await requireSession(req);
+    res.json(await store.recordMarketIntentBatch(body.events));
+  })
+);
+
 app.get(
   '/api/catalog/search',
   wrap(async (req, res) => {
@@ -1539,6 +1547,14 @@ app.post(
     const rawKey = headerKey || bearerKey;
     const body = (req.body || {}) as Record<string, unknown>;
     res.json(await store.processPosSync(rawKey, body.events));
+  })
+);
+
+app.get(
+  '/api/business/intent-stats',
+  wrap(async (req, res) => {
+    const { store, user } = await requireSession(req);
+    res.json(await store.getVendorIntentStats(user.uid));
   })
 );
 

@@ -8227,6 +8227,133 @@ export class HouseholdStore {
     };
   }
 
+  async recordMarketIntentBatch(rawEvents: unknown): Promise<{ ok: boolean; recorded: number }> {
+    const items = Array.isArray(rawEvents) ? rawEvents.slice(0, 50) : [];
+    const normalized = items
+      .filter((e): e is Record<string, unknown> => Boolean(e && typeof e === 'object'))
+      .map((e) => {
+        const rawKind = String(e.kind || 'search').trim().toLowerCase();
+        const kind: 'search' | 'view' | 'trip_add' =
+          rawKind === 'trip_add' || rawKind === 'basket_add'
+            ? 'trip_add'
+            : rawKind === 'view'
+              ? 'view'
+              : 'search';
+        return {
+          kind,
+          query: String(e.query || '').trim().slice(0, 80),
+          county: String(e.county || '').trim().slice(0, 50),
+          vendor_uid: String(e.vendor_uid || '').trim().slice(0, 60),
+          product: String(e.product || '').trim().slice(0, 100),
+        };
+      })
+      .filter((e) => e.query || e.vendor_uid || e.product);
+
+    if (normalized.length === 0) return { ok: true, recorded: 0 };
+
+    const vendorIncrementCounts = new Map<string, number>();
+    for (const ev of normalized) {
+      if (ev.vendor_uid && (ev.kind === 'view' || ev.kind === 'trip_add')) {
+        vendorIncrementCounts.set(ev.vendor_uid, (vendorIncrementCounts.get(ev.vendor_uid) || 0) + 1);
+      }
+    }
+
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const raw = await this.kv.get(MARKET_DEMAND_KEY);
+      const doc = decodePayload<{
+        searches?: Record<string, { query: string; count: number; county?: string }>;
+        vendors?: Record<
+          string,
+          {
+            views: number;
+            trip_adds: number;
+            skus: Record<string, { product: string; views: number; trip_adds: number }>;
+          }
+        >;
+      }>(raw) || { searches: {}, vendors: {} };
+
+      const searches = { ...(doc.searches || {}) };
+      const vendors = { ...(doc.vendors || {}) };
+
+      for (const ev of normalized) {
+        if (ev.kind === 'search' && ev.query.length >= 2) {
+          const sKey = `${ev.county.toLowerCase()}:${ev.query.toLowerCase()}`;
+          const prev = searches[sKey] || {
+            query: ev.query,
+            count: 0,
+            ...(ev.county ? { county: ev.county } : {}),
+          };
+          searches[sKey] = {
+            query: ev.query,
+            count: prev.count + 1,
+            ...(ev.county ? { county: ev.county } : {}),
+          };
+        }
+        if (ev.vendor_uid && (ev.kind === 'view' || ev.kind === 'trip_add')) {
+          const vRec = vendors[ev.vendor_uid] || { views: 0, trip_adds: 0, skus: {} };
+          if (ev.kind === 'view') vRec.views += 1;
+          if (ev.kind === 'trip_add') vRec.trip_adds += 1;
+          if (ev.product) {
+            const pKey = ev.product.toLowerCase();
+            const prevSku = vRec.skus[pKey] || { product: ev.product, views: 0, trip_adds: 0 };
+            vRec.skus[pKey] = {
+              product: ev.product,
+              views: prevSku.views + (ev.kind === 'view' ? 1 : 0),
+              trip_adds: prevSku.trip_adds + (ev.kind === 'trip_add' ? 1 : 0),
+            };
+          }
+          vendors[ev.vendor_uid] = vRec;
+        }
+      }
+
+      const searchEntries = Object.entries(searches)
+        .sort((a, b) => b[1].count - a[1].count)
+        .slice(0, 250);
+      try {
+        await this.kv.saveIfUnchanged(
+          MARKET_DEMAND_KEY,
+          fingerprint(raw),
+          encodePayload({ searches: Object.fromEntries(searchEntries), vendors }, true)
+        );
+        break;
+      } catch (err) {
+        if (err instanceof ConflictError && attempt < 2) continue;
+        break;
+      }
+    }
+
+    for (const [vendorUid, delta] of vendorIncrementCounts.entries()) {
+      await this.mutateUserRecord(vendorUid, (target) => {
+        if (!target.vendor_profile) return { changed: false, result: undefined };
+        const cur = target.vendor_profile.trial_plan || this.defaultTrialPlan();
+        const nextViews = cur.current_views + delta;
+        const nextStatus =
+          cur.status === 'trial_active' && nextViews >= cur.view_limit
+            ? 'milestone_reached'
+            : cur.status;
+        target.vendor_profile = {
+          ...target.vendor_profile,
+          trial_plan: {
+            ...cur,
+            current_views: nextViews,
+            status: nextStatus,
+          },
+        };
+        return { changed: true, result: undefined };
+      }).catch(() => undefined);
+    }
+
+    return { ok: true, recorded: normalized.length };
+  }
+
+  async getVendorIntentStats(vendorUid: string): Promise<BusinessDemandAnalytics> {
+    const user = await this.userByUid(vendorUid);
+    if (!user) {
+      throw new ApiError(404, 'Vendor account not found');
+    }
+    return this.getDemandAnalyticsForVendor(user);
+  }
+
   // ---------- KRA eTIMS (OSCU / VSCU) Multi-Tenant Fiscalization ----------
   async getEtimsState(user: StoredUserRecord) {
     const state = await this.loadVendorState(user.uid);

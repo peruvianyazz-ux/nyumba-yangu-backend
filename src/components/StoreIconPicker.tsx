@@ -445,9 +445,9 @@ export const StoreIconPicker: React.FC<StoreIconPickerProps> = ({
   };
 
   return (
-    <div className="rounded-2xl border border-emerald-200/80 bg-emerald-50/40 p-3.5 sm:p-4 space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
+    <div className="isolate rounded-2xl border border-emerald-200 bg-[#F4FBF6] p-3.5 sm:p-4 space-y-3">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
           <StoreAvatar
             icon={value || 'icon:mart-bag'}
             name={shopName || 'Your Store'}
@@ -455,22 +455,22 @@ export const StoreIconPicker: React.FC<StoreIconPickerProps> = ({
             verified
             role="vendor"
           />
-          <div>
-            <p className="text-xs font-bold text-slate-900">
-              Store Icon / Business Profile Picture (PFP)
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-bold text-slate-900 leading-snug">
+              Store Icon / Business Profile Picture
             </p>
-            <p className="text-[11px] text-slate-600">
-              Shown in Messages, Vendor Prices &amp; Storefront badge.{' '}
+            <p className="text-[11px] text-slate-600 leading-snug mt-0.5 break-words">
+              Shown in Messages &amp; Vendor Prices ·{' '}
               {isCustom
                 ? `Custom WebP (${(customBytes / 1024).toFixed(1)} KB)`
                 : value
-                  ? PRESET_MAP.get(value)?.label || 'Preset Emblem'
-                  : 'Default Store Emblem (0 B DB)'}
+                  ? `${PRESET_MAP.get(value)?.label || 'Preset Emblem'} (0 B)`
+                  : 'Default Emblem (0 B)'}
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           <input
             ref={fileRef}
             type="file"
@@ -482,17 +482,18 @@ export const StoreIconPicker: React.FC<StoreIconPickerProps> = ({
             type="button"
             disabled={compressing}
             onClick={() => fileRef.current?.click()}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#2EAB48]/40 bg-white text-[#248F3B] hover:bg-emerald-50 text-xs font-semibold min-h-[36px] transition-colors"
+            className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#2EAB48]/45 bg-white text-[#248F3B] hover:bg-emerald-50 text-xs font-semibold min-h-[36px] whitespace-nowrap shrink-0 transition-colors"
           >
-            <Upload className="w-3.5 h-3.5" />
-            {compressing ? 'Compressing...' : 'Upload Logo (WebP <8KB)'}
+            <Upload className="w-3.5 h-3.5 shrink-0" />
+            <span>{compressing ? 'Compressing...' : 'Upload Logo'}</span>
           </button>
           {value && (
             <button
               type="button"
               onClick={() => onChange(undefined)}
               title="Reset store icon"
-              className="p-2 rounded-xl border border-slate-200 bg-white text-slate-500 hover:text-red-600 hover:border-red-200 min-h-[36px]"
+              aria-label="Reset store icon"
+              className="p-2 rounded-xl border border-slate-200 bg-white text-slate-500 hover:text-red-600 hover:border-red-200 min-h-[36px] shrink-0"
             >
               <Trash2 className="w-3.5 h-3.5" />
             </button>
@@ -507,13 +508,13 @@ export const StoreIconPicker: React.FC<StoreIconPickerProps> = ({
       )}
 
       <div>
-        <p className="text-[11px] font-semibold text-slate-600 mb-2">
-          Or pick a curated store emblem ({STORE_ICON_PRESETS.length} presets · 0 bytes extra storage):
+        <p className="text-[11px] font-semibold text-slate-600 mb-2 leading-snug">
+          Or pick a curated store emblem ({STORE_ICON_PRESETS.length} presets · 0 B extra storage):
         </p>
         <div
           className={`grid ${
-            compact ? 'grid-cols-8 sm:grid-cols-10' : 'grid-cols-8 sm:grid-cols-11 lg:grid-cols-16'
-          } gap-1.5`}
+            compact ? 'grid-cols-6 sm:grid-cols-11' : 'grid-cols-6 sm:grid-cols-11'
+          } gap-2`}
         >
           {STORE_ICON_PRESETS.map((preset) => {
             const active = value === preset.id;
@@ -523,14 +524,15 @@ export const StoreIconPicker: React.FC<StoreIconPickerProps> = ({
                 type="button"
                 title={preset.label}
                 aria-label={preset.label}
+                aria-pressed={active}
                 onClick={() => {
                   setUploadErr('');
                   onChange(preset.id);
                 }}
-                className={`group relative aspect-square rounded-[12px] bg-gradient-to-br ${preset.gradient} text-white flex items-center justify-center transition-all ${
+                className={`group relative aspect-square rounded-[12px] bg-gradient-to-br ${preset.gradient} text-white flex items-center justify-center transition-opacity ${
                   active
-                    ? 'ring-2 ring-offset-2 ring-[#2EAB48] scale-105 shadow-md'
-                    : 'opacity-85 hover:opacity-100 hover:scale-105'
+                    ? 'ring-2 ring-offset-2 ring-[#2EAB48] shadow-md opacity-100'
+                    : 'opacity-85 hover:opacity-100'
                 }`}
               >
                 {preset.renderIcon('w-4 h-4')}

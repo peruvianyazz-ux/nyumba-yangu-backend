@@ -29,7 +29,7 @@ jobs:
           else
             npm install --legacy-peer-deps --no-audit --no-fund
           fi
-          npm install --no-save --legacy-peer-deps --no-audit --no-fund @capacitor/core @capacitor/cli @capacitor/android
+          npm install --no-save --legacy-peer-deps --no-audit --no-fund @capacitor/core @capacitor/cli @capacitor/android @capacitor/geolocation
 
       - name: Install Image Optimizer (Pillow)
         run: |
@@ -133,6 +133,23 @@ PY
                 fi
               done
             done
+            node -e "
+              const fs = require('fs');
+              const manifestPath = 'android/app/src/main/AndroidManifest.xml';
+              if (fs.existsSync(manifestPath)) {
+                let xml = fs.readFileSync(manifestPath, 'utf8');
+                const entries = [
+                  '<uses-permission android:name=\"android.permission.ACCESS_COARSE_LOCATION\" />',
+                  '<uses-permission android:name=\"android.permission.ACCESS_FINE_LOCATION\" />',
+                  '<uses-feature android:name=\"android.hardware.location.gps\" android:required=\"false\" />',
+                ];
+                const missing = entries.filter((line) => !xml.includes(line));
+                if (missing.length > 0 && xml.includes('<application')) {
+                  xml = xml.replace('<application', missing.map((l) => '    ' + l).join('\n') + '\n    <application');
+                  fs.writeFileSync(manifestPath, xml, 'utf8');
+                }
+              }
+            "
             MAZE_APP_FLAVOR="$FLAVOR" VITE_APP_FLAVOR="$FLAVOR" npx cap sync android
             (cd android && ./gradlew assembleRelease --no-daemon)
 
