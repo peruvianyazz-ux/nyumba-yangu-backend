@@ -192,6 +192,9 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
   const [overrideDiscount, setOverrideDiscount] = useState('0');
   const [overrideReason, setOverrideReason] = useState('');
   const [overrideBusy, setOverrideBusy] = useState(false);
+  const [etimsOverrideExpires, setEtimsOverrideExpires] = useState('');
+  const [etimsOverrideReason, setEtimsOverrideReason] = useState('');
+  const [etimsOverrideBusy, setEtimsOverrideBusy] = useState(false);
 
   // Accounts & Broadcast
   const [announcementDraft, setAnnouncementDraft] = useState('');
@@ -625,6 +628,8 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
     setOverrideLifetimeFounding(Boolean(v.override?.lifetime_founding));
     setOverrideDiscount(String(v.override?.discount_pct ?? v.discount_pct ?? 0));
     setOverrideReason(v.override?.reason || '');
+    setEtimsOverrideExpires(v.etims_expires_at ? String(v.etims_expires_at).slice(0, 10) : '');
+    setEtimsOverrideReason(v.etims_override_reason || '');
   };
 
   const handleSaveVendorOverride = async (uid: string, clear = false) => {
@@ -687,6 +692,56 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
       });
     } finally {
       setOverrideBusy(false);
+    }
+  };
+
+  const handleSaveVendorEtimsOverride = async (uid: string, etimsEnabled: boolean) => {
+    setFeedback(null);
+    if (etimsEnabled) {
+      const expStr = etimsOverrideExpires.trim();
+      if (expStr) {
+        const expMs = Date.parse(`${expStr}T23:59:59.999Z`);
+        if (!Number.isFinite(expMs) || expMs <= Date.now()) {
+          setFeedback({
+            type: 'err',
+            text: 'eTIMS override expiry date must be in the future (or leave blank for open grant).',
+          });
+          return;
+        }
+      }
+      if (!etimsOverrideReason.trim()) {
+        setFeedback({
+          type: 'err',
+          text: 'Enter an audit reason before granting KRA eTIMS access.',
+        });
+        return;
+      }
+    }
+    setEtimsOverrideBusy(true);
+    try {
+      await api.adminSetVendorEtimsOverride(session.token, {
+        uid,
+        etims_enabled: etimsEnabled,
+        expires_at: etimsEnabled && etimsOverrideExpires.trim()
+          ? `${etimsOverrideExpires.trim()}T23:59:59.999Z`
+          : null,
+        reason: etimsEnabled ? etimsOverrideReason.trim() : (etimsOverrideReason.trim() || 'Admin revoked eTIMS override'),
+      });
+      await loadAllConsoleData();
+      onDataMutated?.();
+      setFeedback({
+        type: 'ok',
+        text: etimsEnabled
+          ? 'Granted / updated KRA eTIMS add-on override for business.'
+          : 'Revoked Admin KRA eTIMS override for business.',
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Could not update KRA eTIMS override',
+      });
+    } finally {
+      setEtimsOverrideBusy(false);
     }
   };
 
@@ -2230,48 +2285,170 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                 })}
               </div>
 
-              {/* 21 Business Verticals Free SKU Caps */}
+              {/* Modular KRA eTIMS Add-on Pricing */}
+              <section className="bg-white rounded-2xl border border-emerald-200 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-sm font-bold text-slate-900">
+                      Modular KRA eTIMS Integration Add-on (Free &amp; Starter Plans)
+                    </h4>
+                    <p className="text-[11px] text-slate-500">
+                      Growth, Business, and Enterprise plans include KRA eTIMS (OSCU &amp; VSCU) FREE. Free and Starter merchants can unlock eTIMS as a modular add-on at these rates.
+                    </p>
+                  </div>
+                  <span className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] font-semibold text-emerald-800">
+                    Included Free on Growth+
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-xl">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      eTIMS Add-on Monthly Rate (KES)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={pricingDraft.etims_addon_monthly_kes ?? 1000}
+                      onChange={(e) =>
+                        setPricingDraft((prev) => ({
+                          ...prev,
+                          etims_addon_monthly_kes: Math.max(0, Number(e.target.value) || 0),
+                        }))
+                      }
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-mono font-bold tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      eTIMS Add-on Annual Rate (KES)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={pricingDraft.etims_addon_annual_kes ?? 10000}
+                      onChange={(e) =>
+                        setPricingDraft((prev) => ({
+                          ...prev,
+                          etims_addon_annual_kes: Math.max(0, Number(e.target.value) || 0),
+                        }))
+                      }
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-mono font-bold tabular-nums"
+                    />
+                  </div>
+                </div>
+              </section>
+
+              {/* 21 Business Verticals x 5 Tiers Dynamic SKU Quota Matrix */}
               <section className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
                 <div>
                   <h4 className="text-sm font-bold text-slate-900">
-                    Dynamic Free-Tier SKU Caps Across All 21 Business Verticals
+                    Dynamic SKU Quota Matrix — 21 Business Verticals × 5 Tiers
                   </h4>
                   <p className="text-[11px] text-slate-500">
-                    Low-SKU verticals (ISPs, Transport, Salons/Services, Electronics, Real Estate) cap earlier on the Free tier so they upgrade proportionally to their catalog size.
+                    Customize Free, Starter, and Growth SKU caps per business vertical. Business &amp; Enterprise default to Unlimited (∞). Changing Free syncs directly with vertical free caps.
                   </p>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5">
-                  {allVerticalKeys.map((vertical) => {
-                    const val = pricingDraft.free_sku_limits_by_vertical[vertical] ?? 120;
-                    return (
-                      <div
-                        key={vertical}
-                        className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2"
-                      >
-                        <span className="text-xs font-semibold text-slate-800 truncate">{vertical}</span>
-                        <div className="flex items-center gap-1 shrink-0">
-                          <input
-                            type="number"
-                            min={5}
-                            max={10000}
-                            value={val}
-                            onChange={(e) => {
-                              const nextVal = Math.max(5, Math.min(10000, Number(e.target.value) || 5));
-                              setPricingDraft((prev) => ({
-                                ...prev,
-                                free_sku_limits_by_vertical: {
-                                  ...prev.free_sku_limits_by_vertical,
-                                  [vertical]: nextVal,
-                                },
-                              }));
-                            }}
-                            className="w-20 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-mono font-bold text-right tabular-nums"
-                          />
-                          <span className="text-[10px] text-slate-500 font-mono">SKUs</span>
-                        </div>
-                      </div>
-                    );
-                  })}
+                <div className="overflow-x-auto rounded-xl border border-slate-200">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-600">
+                        <th className="px-3 py-2.5 min-w-[200px]">Business Vertical</th>
+                        {SUBSCRIPTION_TIER_ORDER.map((tId) => (
+                          <th key={tId} className="px-3 py-2.5 min-w-[115px] text-right">
+                            {tId} SKUs
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {allVerticalKeys.map((vertical) => {
+                        const rowMatrix = pricingDraft.business_type_configs?.[vertical];
+                        const freeVal =
+                          typeof rowMatrix?.free === 'number'
+                            ? rowMatrix.free
+                            : (pricingDraft.free_sku_limits_by_vertical[vertical] ?? 120);
+                        return (
+                          <tr key={vertical} className="hover:bg-slate-50/70">
+                            <td className="px-3 py-2 font-semibold text-slate-800">{vertical}</td>
+                            {SUBSCRIPTION_TIER_ORDER.map((tierCol) => {
+                              const currentCell =
+                                tierCol === 'free'
+                                  ? freeVal
+                                  : rowMatrix?.[tierCol] !== undefined
+                                    ? rowMatrix[tierCol]
+                                    : pricingDraft.subscription_tiers[tierCol].max_skus;
+                              const isInf = currentCell === null || currentCell === undefined;
+                              const updateCell = (nextVal: number | null) => {
+                                setPricingDraft((prev) => {
+                                  const prevConfigs = { ...(prev.business_type_configs || {}) };
+                                  const fallbackRow = {
+                                    free: prev.free_sku_limits_by_vertical[vertical] ?? 120,
+                                    starter: prev.subscription_tiers.starter.max_skus,
+                                    growth: prev.subscription_tiers.growth.max_skus,
+                                    business: prev.subscription_tiers.business.max_skus,
+                                    enterprise: prev.subscription_tiers.enterprise.max_skus,
+                                  };
+                                  const existingRow = prevConfigs[vertical]
+                                    ? { ...prevConfigs[vertical] }
+                                    : fallbackRow;
+                                  existingRow[tierCol] = nextVal;
+                                  prevConfigs[vertical] = existingRow;
+                                  return {
+                                    ...prev,
+                                    business_type_configs: prevConfigs,
+                                    free_sku_limits_by_vertical:
+                                      tierCol === 'free' && typeof nextVal === 'number'
+                                        ? {
+                                            ...prev.free_sku_limits_by_vertical,
+                                            [vertical]: nextVal,
+                                          }
+                                        : prev.free_sku_limits_by_vertical,
+                                  };
+                                });
+                              };
+                              return (
+                                <td key={tierCol} className="px-3 py-1.5 text-right">
+                                  <div className="inline-flex items-center justify-end gap-1.5">
+                                    {tierCol !== 'free' && (
+                                      <label
+                                        title="Unlimited (∞)"
+                                        className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-indigo-700 cursor-pointer"
+                                      >
+                                        <input
+                                          type="checkbox"
+                                          checked={isInf}
+                                          onChange={(e) =>
+                                            updateCell(
+                                              e.target.checked
+                                                ? null
+                                                : (pricingDraft.subscription_tiers[tierCol].max_skus ?? 1500)
+                                            )
+                                          }
+                                        />
+                                        ∞
+                                      </label>
+                                    )}
+                                    <input
+                                      type="number"
+                                      min={5}
+                                      max={500000}
+                                      disabled={isInf}
+                                      value={isInf ? '' : currentCell}
+                                      placeholder={isInf ? '∞' : '0'}
+                                      onChange={(e) =>
+                                        updateCell(Math.max(5, Math.min(500000, Number(e.target.value) || 5)))
+                                      }
+                                      className="w-20 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-mono font-bold text-right tabular-nums disabled:bg-slate-100 disabled:text-slate-400"
+                                    />
+                                  </div>
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
                 </div>
               </section>
 
@@ -2847,6 +3024,11 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                                   Downgraded
                                 </span>
                               )}
+                              {v.etims_enabled && (
+                                <span className="px-2 py-0.5 rounded-md bg-teal-50 text-teal-800 border border-teal-200 font-mono font-bold text-[10px] uppercase">
+                                  eTIMS: {v.etims_source || 'active'}
+                                </span>
+                              )}
                             </div>
 
                             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-600 font-mono tabular-nums">
@@ -2999,6 +3181,69 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                               >
                                 {overrideBusy ? 'Applying...' : 'Apply Override'}
                               </button>
+                            </div>
+
+                            {/* Admin KRA eTIMS Access Override */}
+                            <div className="pt-3 mt-2 border-t border-indigo-200/80 space-y-2.5">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <p className="text-[11px] font-bold text-teal-950">
+                                  Admin KRA eTIMS Access Override (Free / Starter Modular Unlock)
+                                </p>
+                                <span
+                                  className={`px-2 py-0.5 rounded-md border text-[10px] font-mono font-bold uppercase ${
+                                    v.etims_enabled
+                                      ? 'bg-teal-50 text-teal-800 border-teal-200'
+                                      : 'bg-slate-100 text-slate-600 border-slate-200'
+                                  }`}
+                                >
+                                  {v.etims_enabled
+                                    ? `Active (${v.etims_source || 'override'})${v.etims_expires_at ? ` · Until ${new Date(v.etims_expires_at).toLocaleDateString()}` : ''}`
+                                    : 'eTIMS Locked'}
+                                </span>
+                              </div>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                <div>
+                                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                    eTIMS Expiry Date (Optional)
+                                  </label>
+                                  <input
+                                    type="date"
+                                    value={etimsOverrideExpires}
+                                    onChange={(e) => setEtimsOverrideExpires(e.target.value)}
+                                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                    eTIMS Audit Reason *
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={etimsOverrideReason}
+                                    onChange={(e) => setEtimsOverrideReason(e.target.value)}
+                                    placeholder="e.g. KRA Pilot Compliance Grant"
+                                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                                  />
+                                </div>
+                              </div>
+                              <div className="flex flex-wrap items-center justify-end gap-2">
+                                <button
+                                  type="button"
+                                  disabled={etimsOverrideBusy}
+                                  onClick={() => void handleSaveVendorEtimsOverride(v.uid, false)}
+                                  className="px-3 py-1.5 rounded-lg border border-red-200 bg-white text-[#D92B2B] font-semibold hover:bg-red-50 disabled:opacity-50"
+                                >
+                                  Revoke eTIMS Override
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={etimsOverrideBusy}
+                                  onClick={() => void handleSaveVendorEtimsOverride(v.uid, true)}
+                                  className="px-3.5 py-1.5 rounded-lg bg-teal-700 text-white font-semibold hover:bg-teal-800 disabled:opacity-50"
+                                >
+                                  {etimsOverrideBusy ? 'Saving...' : 'Grant / Extend eTIMS Access'}
+                                </button>
+                              </div>
                             </div>
                           </div>
                         )}

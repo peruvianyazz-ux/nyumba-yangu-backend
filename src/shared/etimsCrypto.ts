@@ -415,3 +415,174 @@ export async function transmitOscuSalesReceipt(opts: {
     };
   }
 }
+
+export interface OscuInitDeviceResult {
+  ok: boolean;
+  cmcKey?: string;
+  sdcId?: string;
+  mrcNo?: string;
+  dvcId?: string;
+  resultCd?: string;
+  message: string;
+}
+
+export async function initOscuDeviceInfo(opts: {
+  baseUrlOverride?: string;
+  env: 'sandbox' | 'production';
+  tin: string;
+  bhfId: string;
+  dvcSrlNo: string;
+}): Promise<OscuInitDeviceResult> {
+  const tin = String(opts.tin || '').trim().toUpperCase();
+  const bhfId = String(opts.bhfId || '00').trim().padStart(2, '0');
+  const dvcSrlNo = String(opts.dvcSrlNo || '').trim();
+  if (!tin || !dvcSrlNo) {
+    return { ok: false, message: 'KRA PIN (TIN) and Device Serial Number are required to initialize OSCU.' };
+  }
+
+  const defaultBase =
+    opts.env === 'production'
+      ? 'https://etims-api.kra.go.ke/etims-api'
+      : 'https://etims-api-sbx.kra.go.ke/etims-api';
+  const rawBase = String(opts.baseUrlOverride || defaultBase).trim().replace(/\/+$/, '');
+  const endpointUrl = `${rawBase}/selectInitOsdcInfo`;
+
+  try {
+    const parsedUrl = new URL(endpointUrl);
+    if (parsedUrl.protocol !== 'https:') {
+      return { ok: false, message: 'KRA OSCU endpoint must use HTTPS.' };
+    }
+    if (opts.baseUrlOverride && isPrivateOrDisallowedHost(parsedUrl.hostname)) {
+      return { ok: false, message: 'OSCU endpoint cannot target private or loopback addresses.' };
+    }
+  } catch {
+    return { ok: false, message: 'Invalid KRA OSCU endpoint URL.' };
+  }
+
+  try {
+    const resp = await fetch(endpointUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tin, bhfId, dvcSrlNo }),
+      signal: AbortSignal.timeout(10000),
+    });
+    const text = await resp.text();
+    let parsed: {
+      resultCd?: string;
+      resultMsg?: string;
+      data?: {
+        info?: {
+          cmcKey?: string;
+          sdcId?: string;
+          mrcNo?: string;
+          dvcId?: string;
+        };
+        cmcKey?: string;
+        sdcId?: string;
+        mrcNo?: string;
+        dvcId?: string;
+      };
+    } = {};
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      return { ok: false, message: `KRA OSCU returned HTTP ${resp.status} non-JSON response.` };
+    }
+
+    const info = parsed.data?.info || parsed.data;
+    const cmcKey = String(info?.cmcKey || '').trim();
+    if (resp.ok && parsed.resultCd === '000' && cmcKey) {
+      return {
+        ok: true,
+        cmcKey,
+        sdcId: info?.sdcId ? String(info.sdcId).trim() : undefined,
+        mrcNo: info?.mrcNo ? String(info.mrcNo).trim() : undefined,
+        dvcId: info?.dvcId ? String(info.dvcId).trim() : undefined,
+        resultCd: parsed.resultCd,
+        message: 'KRA OSCU Device initialized and encrypted cmcKey stored.',
+      };
+    }
+
+    return {
+      ok: false,
+      resultCd: parsed.resultCd,
+      message: parsed.resultMsg
+        ? `KRA OSCU (${parsed.resultCd || resp.status}): ${parsed.resultMsg}`
+        : `KRA OSCU initialization failed (HTTP ${resp.status}).`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message: `KRA OSCU initialization unreachable (${err instanceof Error ? err.message : 'network error'}).`,
+    };
+  }
+}
+
+export async function testOscuConnection(opts: {
+  baseUrlOverride?: string;
+  env: 'sandbox' | 'production';
+  tin: string;
+  bhfId: string;
+  cmcKey: string | null;
+}): Promise<{ ok: boolean; latencyMs: number; message: string }> {
+  const started = Date.now();
+  if (!opts.cmcKey) {
+    return {
+      ok: false,
+      latencyMs: Date.now() - started,
+      message: 'Device not initialized yet — click "Initialize Device & Fetch cmcKey" first.',
+    };
+  }
+  const defaultBase =
+    opts.env === 'production'
+      ? 'https://etims-api.kra.go.ke/etims-api'
+      : 'https://etims-api-sbx.kra.go.ke/etims-api';
+  const rawBase = String(opts.baseUrlOverride || defaultBase).trim().replace(/\/+$/, '');
+  const endpointUrl = `${rawBase}/selectCodeList`;
+  try {
+    const parsedUrl = new URL(endpointUrl);
+    if (parsedUrl.protocol !== 'https:' || (opts.baseUrlOverride && isPrivateOrDisallowedHost(parsedUrl.hostname))) {
+      return { ok: false, latencyMs: Date.now() - started, message: 'Invalid KRA OSCU endpoint URL.' };
+    }
+    const resp = await fetch(endpointUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        tin: opts.tin,
+        bhfId: opts.bhfId,
+        cmcKey: opts.cmcKey,
+      },
+      body: JSON.stringify({ tin: opts.tin, bhfId: opts.bhfId, lastReqDt: '20240101000000' }),
+      signal: AbortSignal.timeout(7000),
+    });
+    const latencyMs = Date.now() - started;
+    const text = await resp.text();
+    let body: { resultCd?: string; resultMsg?: string } = {};
+    try {
+      body = JSON.parse(text);
+    } catch {
+      return { ok: false, latencyMs, message: `KRA OSCU HTTP ${resp.status} non-JSON response.` };
+    }
+    if (resp.ok && (body.resultCd === '000' || body.resultCd === '001')) {
+      return {
+        ok: true,
+        latencyMs,
+        message: `Connected to KRA ${opts.env.toUpperCase()} OSCU (${latencyMs} ms · ${body.resultMsg || 'OK'}).`,
+      };
+    }
+    return {
+      ok: false,
+      latencyMs,
+      message: body.resultMsg
+        ? `KRA OSCU (${body.resultCd || resp.status}): ${body.resultMsg}`
+        : `KRA OSCU responded HTTP ${resp.status}.`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      latencyMs: Date.now() - started,
+      message: `KRA OSCU unreachable (${err instanceof Error ? err.message : 'timeout'}).`,
+    };
+  }
+}
+

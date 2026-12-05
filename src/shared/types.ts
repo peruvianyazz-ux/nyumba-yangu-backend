@@ -235,6 +235,8 @@ export interface VerifiedCatalogRecord {
 
 export type EtimsIntegrationMode = 'disabled' | 'oscu' | 'vscu';
 export type KraTaxTypeCode = 'A' | 'B' | 'C' | 'D' | 'E';
+export type KraRefundReasonCode = '01' | '02' | '03' | '04' | '05' | '06';
+export type EtimsBillingSource = 'tier_included' | 'addon_paid' | 'admin_override' | 'disabled';
 export type BusinessTaxRegime = 'non_vat' | 'turnover_tax' | 'vat_registered';
 export type KraPaymentTypeCode = '01' | '02' | '04' | '05' | '06';
 export type EtimsFiscalStatus =
@@ -314,9 +316,12 @@ export interface EtimsReceiptMetadata {
   tot_tax_amt?: number;
   tot_amt?: number;
   status: EtimsFiscalStatus;
+  env?: 'sandbox' | 'production';
   error_message?: string;
   fiscalized_at?: string;
   queued_offline?: boolean;
+  rfd_rsn_cd?: KraRefundReasonCode;
+  rfd_rsn_label?: string;
 }
 
 export interface EtimsQueueItem {
@@ -493,7 +498,10 @@ export interface VendorSale {
   tax_ty_cd?: KraTaxTypeCode;
   taxable_amount?: number;
   tax_amount?: number;
+  sale_uuid?: string;
   rcpt_ty_cd?: 'S' | 'R';
+  rfd_rsn_cd?: KraRefundReasonCode;
+  refund_restocked?: boolean;
   credit_note_of_sale_id?: string;
   credit_note_of_receipt_id?: string;
   etims?: EtimsReceiptMetadata;
@@ -784,6 +792,7 @@ export interface EventBusinessSummary {
 
 export type StkPaymentPurpose =
   | 'SUBSCRIPTION'
+  | 'ETIMS_ADDON'
   | 'AD_PROMOTION'
   | 'EVENT_BOOST'
   | 'SMS_BUNDLE'
@@ -1097,12 +1106,17 @@ export interface SubscriptionTierSpec {
   features: string[];
 }
 
+export type BusinessTypeSkuMatrix = Record<string, Record<SubscriptionTierId, number | null>>;
+
 export interface PlatformPricingConfig {
   ad_tiers: Record<AdTierId, AdTierSpec>;
   event_boost_kes: number;
   event_boost_days: number;
+  etims_addon_monthly_kes: number;
+  etims_addon_annual_kes: number;
   subscription_tiers: Record<SubscriptionTierId, SubscriptionTierSpec>;
   free_sku_limits_by_vertical: Record<string, number>;
+  business_type_configs?: BusinessTypeSkuMatrix;
   updated?: string;
   updated_by?: string;
 }
@@ -1231,6 +1245,10 @@ export interface BusinessEntitlementSummary {
   paused_staff_count: number;
   near_sku_cap: boolean;
   at_sku_cap: boolean;
+  etims_enabled: boolean;
+  etims_expires_at?: string | null;
+  etims_source: EtimsBillingSource;
+  etims_override_reason?: string | null;
   feature_gates: BusinessFeatureGates;
 }
 
@@ -1449,6 +1467,8 @@ export interface AdminAuditLogEntry {
     | 'subscription_record_direct'
     | 'subscription_override_set'
     | 'subscription_override_remove'
+    | 'etims_override_set'
+    | 'etims_override_remove'
     | 'pricing_update'
     | 'platform_stk_update';
   target_uid?: string;
@@ -1489,6 +1509,10 @@ export interface AdminVendorDirectoryRow {
   paused_staff_count?: number;
   sku_utilization_pct: number;
   near_sku_cap: boolean;
+  etims_enabled?: boolean;
+  etims_expires_at?: string | null;
+  etims_source?: EtimsBillingSource;
+  etims_override_reason?: string | null;
   override: VendorSubscriptionOverride | null;
   created: string;
 }

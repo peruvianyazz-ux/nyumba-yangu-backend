@@ -76,7 +76,21 @@ import {
   validateCloudEcrEndpointUrl,
   validateLocalBridgeUrl,
 } from '../src/shared/cardEcr.ts';
-import { transmitOscuSalesReceipt } from '../src/shared/etimsCrypto.ts';
+import {
+  decryptEtimsCmcKey,
+  initOscuDeviceInfo,
+  testOscuConnection,
+  transmitOscuSalesReceipt,
+} from '../src/shared/etimsCrypto.ts';
+import {
+  computeDowngradeStaffTransition,
+  resolveDynamicSkuLimit,
+  resolveEffectiveBusinessEntitlements,
+} from '../src/shared/subscriptionEntitlements.ts';
+import {
+  computeOfflineBackoffMs,
+  generateSaleUuid,
+} from '../src/lib/localCache.ts';
 import { resolveProductThumbnailUrl } from '../src/components/ProductThumbnail.tsx';
 import {
   ANNOUNCEMENTS_THREAD_ID,
@@ -893,7 +907,7 @@ test('Worker concurrent sign-in succeeds for admin and dev1 without cross-reques
   // First request fails mid-DDL without poisoning module-level shared promises for subsequent requests
   const failedInitResp = await workerApp.fetch(new Request('https://example.workers.dev/api/policies'), env);
   assert.equal(failedInitResp.status, 500);
-  assert.equal(kv.get('schema:extended_v10'), undefined);
+  assert.equal(kv.get('schema:extended_v11'), undefined);
 
   // Burst concurrent sign-ins for admin and dev1 must all resolve independently
   const [adminRes, dev1Res, policiesRes] = await Promise.all([
@@ -929,7 +943,7 @@ test('Worker concurrent sign-in succeeds for admin and dev1 without cross-reques
   assert.ok(dev1Json.token);
 
   assert.equal(policiesRes.status, 200);
-  assert.equal(kv.get('schema:extended_v10')?.v, '1');
+  assert.equal(kv.get('schema:extended_v11')?.v, '1');
 
   // Guard against re-introducing cross-request promise caches in Worker code
   const workerSource = fs.readFileSync(path.join(process.cwd(), 'worker/index.ts'), 'utf8');
@@ -938,8 +952,8 @@ test('Worker concurrent sign-in succeeds for admin and dev1 without cross-reques
   assert.equal(gateSource.includes('waitQueue'), false);
 });
 
-test('Policies v5, EULA, and mergeStoredPolicies align with Email/Google verification, 21 verticals, and 100+ towns/county', () => {
-  assert.equal(POLICIES_SCHEMA_REVISION, 5);
+test('Policies v6, EULA, and mergeStoredPolicies align with Email/Google verification, 21 verticals, and 100+ towns/county', () => {
+  assert.equal(POLICIES_SCHEMA_REVISION, 6);
   assert.match(DEFAULT_PRIVACY_POLICY, /Email.*Google Sign-In/i);
   assert.match(DEFAULT_PRIVACY_POLICY, /Data Protection Act/i);
   assert.match(DEFAULT_TERMS_OF_SERVICE, /End-User License Agreement \(EULA\)/i);
@@ -947,29 +961,29 @@ test('Policies v5, EULA, and mergeStoredPolicies align with Email/Google verific
   assert.match(DEFAULT_AD_POLICY, /M-Pesa Express/i);
   assert.match(DEFAULT_SETUP_GUIDE, /6-digit Email OTP or Google Sign-In/i);
 
-  // Legacy stored policies with policy_revision < 5 upgrade text automatically while keeping download URL/version
+  // Legacy stored policies with policy_revision < 6 upgrade text automatically while keeping download URL/version
   const upgraded = mergeStoredPolicies({
-    policy_revision: 4,
+    policy_revision: 5,
     latest_android_version: '2.5.0',
     android_download_url: 'https://example.com/custom.apk',
-    privacy_policy: 'Very old v4 privacy policy mentioning older copy.',
-    terms_of_service: 'Very old v4 terms.',
+    privacy_policy: 'Very old v5 privacy policy mentioning older copy.',
+    terms_of_service: 'Very old v5 terms.',
     updated: '2025-01-01T00:00:00',
   });
-  assert.equal(upgraded.policy_revision, 5);
+  assert.equal(upgraded.policy_revision, 6);
   assert.equal(upgraded.latest_android_version, '2.5.0');
   assert.equal(upgraded.android_download_url, 'https://example.com/custom.apk');
   assert.equal(upgraded.privacy_policy, DEFAULT_PRIVACY_POLICY);
   assert.equal(upgraded.terms_of_service, DEFAULT_TERMS_OF_SERVICE);
 
-  // Custom v5 edits are preserved intact
-  const customV5 = mergeStoredPolicies({
-    policy_revision: 5,
-    privacy_policy: 'Custom admin v5 policy',
-    terms_of_service: 'Custom admin v5 EULA',
+  // Custom v6 edits are preserved intact
+  const customV6 = mergeStoredPolicies({
+    policy_revision: 6,
+    privacy_policy: 'Custom admin v6 policy',
+    terms_of_service: 'Custom admin v6 EULA',
   });
-  assert.equal(customV5.privacy_policy, 'Custom admin v5 policy');
-  assert.equal(customV5.terms_of_service, 'Custom admin v5 EULA');
+  assert.equal(customV6.privacy_policy, 'Custom admin v6 policy');
+  assert.equal(customV6.terms_of_service, 'Custom admin v6 EULA');
 });
 
 test('Admin Console governance: overview stats, account filters, role/verify/suspend/delete, and content moderation', async () => {
@@ -3435,7 +3449,7 @@ test('5-tier subscription entitlements, admin/dev1-21 exemptions, dynamic vertic
     (err: unknown) => (err as { status?: number })?.status === 402
   );
 
-  // Upgrade to Growth -> 1 manager allowed (2nd blocked) and up to 3,500 SKUs allowed (1,150 succeeds)
+  // Upgrade to Growth -> 1 manager allowed (2nd blocked) and up to 800 ISPs SKUs allowed (600 succeeds; 817 blocked)
   await store.adminResolveSubscriptionPayment(admin, {
     action: 'record_direct',
     uid: ispVendor.uid,
@@ -3450,7 +3464,7 @@ test('5-tier subscription entitlements, admin/dev1-21 exemptions, dynamic vertic
     () => store.saveStaffMember(ispVendor, { action: 'save', name: 'M2', role: 'manager', pin: '9002' }),
     (err: unknown) => (err as { status?: number })?.status === 402
   );
-  const growthBatch = Array.from({ length: 1150 }, (_, i) => ({
+  const growthBatch = Array.from({ length: 600 }, (_, i) => ({
     sku_code: `GRW-${i + 1}`,
     name: `Growth Node ${i + 1}`,
     category: 'ISPs',
@@ -3460,7 +3474,20 @@ test('5-tier subscription entitlements, admin/dev1-21 exemptions, dynamic vertic
     units_remaining: 50,
   }));
   const growthSaved = await store.bulkSaveVendorSkus(ispVendor, growthBatch, []);
-  assert.equal(growthSaved.skus.length, 17 + 1150);
+  assert.equal(growthSaved.skus.length, 17 + 600);
+  const overGrowthIsp = Array.from({ length: 200 }, (_, i) => ({
+    sku_code: `GRW-OVR-${i + 1}`,
+    name: `Over Growth Node ${i + 1}`,
+    category: 'ISPs',
+    unit: 'month',
+    cost_price: 200,
+    sell_price: 500,
+    units_remaining: 50,
+  }));
+  await assert.rejects(
+    () => store.bulkSaveVendorSkus(ispVendor, overGrowthIsp, []),
+    (err: unknown) => (err as { status?: number; code?: string })?.status === 402 && (err as { code?: string })?.code === 'quota_exceeded'
+  );
 
   // Upgrade to Business -> 2 managers & unlimited SKUs (5,200 beyond 3,500 Growth cap) allowed cleanly
   await store.adminResolveSubscriptionPayment(admin, {
@@ -4065,7 +4092,7 @@ test('30-day Growth Trial, 3-stage non-destructive downgrade, staff auto-pause/r
   assert.equal(trialState.entitlements?.effective_tier, 'growth');
   assert.equal(trialState.entitlements?.downgrade_stage, 'trial');
   assert.equal(trialState.entitlements?.feature_gates?.daraja_stk_push, true);
-  assert.equal(trialState.entitlements?.feature_gates?.kra_etims, false);
+  assert.equal(trialState.entitlements?.feature_gates?.kra_etims, true);
 
   // While on Growth Trial, vendor creates 160 SKUs (above 120 Free Retail cap), 2 cashiers + 1 manager, and an unpaid Deni credit sale
   const trialSkus = Array.from({ length: 160 }, (_, i) => ({
@@ -4137,6 +4164,7 @@ test('30-day Growth Trial, 3-stage non-destructive downgrade, staff auto-pause/r
   assert.equal(downgradedState.entitlements?.downgrade_stage, 'downgraded');
   assert.equal(downgradedState.entitlements?.effective_tier, 'free');
   assert.equal(downgradedState.entitlements?.feature_gates?.credit_ledger_mode, 'read_only');
+  assert.equal(downgradedState.entitlements?.feature_gates?.kra_etims, false);
 
   // Excess staff (cashiers & manager) are auto-paused (non-destructive)
   assert.equal(
@@ -4513,8 +4541,8 @@ test('Admin-only Founding Partner pilot alignment, anonymized search demand band
   assert.equal(bizSrc.includes('Select Store Tier (50% Founding Lock Applied After Free Trial)'), false);
 });
 
-test('user documentation covers all 21 business verticals with zero admin internals and policies upgrade to schema revision 5', async () => {
-  assert.equal(POLICIES_SCHEMA_REVISION, 5);
+test('user documentation covers all 21 business verticals with zero admin internals and policies upgrade to schema revision 6', async () => {
+  assert.equal(POLICIES_SCHEMA_REVISION, 6);
 
   const verticalGuides = listAllVerticalDocGuides();
   assert.equal(verticalGuides.length, 21);
@@ -4542,12 +4570,12 @@ test('user documentation covers all 21 business verticals with zero admin intern
   }
 
   const upgraded = mergeStoredPolicies({
-    policy_revision: 4,
+    policy_revision: 5,
     latest_android_version: '3.2.1',
-    privacy_policy: 'Old policy v4',
-    terms_of_service: 'Old EULA v4',
+    privacy_policy: 'Old policy v5',
+    terms_of_service: 'Old EULA v5',
   });
-  assert.equal(upgraded.policy_revision, 5);
+  assert.equal(upgraded.policy_revision, 6);
   assert.equal(upgraded.latest_android_version, '3.2.1');
   assert.equal(upgraded.privacy_policy, DEFAULT_PRIVACY_POLICY);
   assert.equal(upgraded.terms_of_service, DEFAULT_TERMS_OF_SERVICE);
@@ -4788,4 +4816,329 @@ test('Security hardening: Worker blocks null Origin CORS, redacts 500 errors, bl
   assert.equal(etimsSaveRes.status, 200);
   assert.ok(memKv.get('sys:etims_kek')?.v, 'Durable eTIMS KEK should be persisted in kv_store');
 });
+
+test('5 Subscription Tiers, dynamic vertical SKU matrix, Growth+ included eTIMS, modular KES 1,000/mo add-on, Admin eTIMS override, and non-destructive downgrade', async () => {
+  const nowMs = Date.UTC(2026, 11, 5, 12, 0, 0);
+
+  // 1. Dynamic SKU limits across verticals & tiers
+  const shopFreeCap = resolveDynamicSkuLimit('Shopping', 'free');
+  const ispFreeCap = resolveDynamicSkuLimit('ISPs', 'free');
+  assert.ok(shopFreeCap !== null && ispFreeCap !== null && shopFreeCap > ispFreeCap);
+  assert.equal(resolveDynamicSkuLimit('Shopping', 'business'), null);
+  assert.equal(resolveDynamicSkuLimit('Shopping', 'enterprise'), null);
+
+  // 2. Exemption check for admin and dev1-dev21
+  const devEnt = resolveEffectiveBusinessEntitlements({
+    uid: 'usr_dev1',
+    username: 'dev1',
+    businessType: 'ISPs',
+    storedTier: 'free',
+    nowMs,
+  });
+  assert.equal(devEnt.exempt, true);
+  assert.equal(devEnt.effective_tier, 'enterprise');
+  assert.equal(devEnt.max_skus, null);
+  assert.equal(devEnt.etims_enabled, true);
+  assert.equal(devEnt.feature_gates.kra_etims, true);
+
+  // 3. Free tier without modular add-on has eTIMS disabled; Growth tier includes eTIMS free
+  const freeEnt = resolveEffectiveBusinessEntitlements({
+    uid: 'usr_free_1',
+    username: 'small_kiosk',
+    businessType: 'Shopping',
+    storedTier: 'free',
+    nowMs,
+  });
+  assert.equal(freeEnt.etims_enabled, false);
+  assert.equal(freeEnt.etims_source, 'disabled');
+  assert.equal(freeEnt.feature_gates.kra_etims, false);
+
+  const growthEnt = resolveEffectiveBusinessEntitlements({
+    uid: 'usr_growth_1',
+    username: 'growth_shop',
+    businessType: 'Shopping',
+    storedTier: 'growth',
+    paidUntil: new Date(nowMs + 15 * 86_400_000).toISOString(),
+    nowMs,
+  });
+  assert.equal(growthEnt.effective_tier, 'growth');
+  assert.equal(growthEnt.etims_enabled, true);
+  assert.equal(growthEnt.etims_source, 'tier_included');
+  assert.equal(growthEnt.feature_gates.kra_etims, true);
+
+  // 4. Modular eTIMS Add-on on Starter tier + expiry check
+  const starterWithAddon = resolveEffectiveBusinessEntitlements({
+    uid: 'usr_starter_1',
+    username: 'starter_shop',
+    businessType: 'Shopping',
+    storedTier: 'starter',
+    paidUntil: new Date(nowMs + 10 * 86_400_000).toISOString(),
+    etimsEnabled: true,
+    etimsSource: 'addon_paid',
+    etimsExpiresAt: new Date(nowMs + 20 * 86_400_000).toISOString(),
+    nowMs,
+  });
+  assert.equal(starterWithAddon.effective_tier, 'starter');
+  assert.equal(starterWithAddon.etims_enabled, true);
+  assert.equal(starterWithAddon.etims_source, 'addon_paid');
+  assert.equal(starterWithAddon.feature_gates.kra_etims, true);
+
+  const starterExpiredAddon = resolveEffectiveBusinessEntitlements({
+    uid: 'usr_starter_1',
+    username: 'starter_shop',
+    businessType: 'Shopping',
+    storedTier: 'starter',
+    paidUntil: new Date(nowMs + 10 * 86_400_000).toISOString(),
+    etimsEnabled: true,
+    etimsSource: 'addon_paid',
+    etimsExpiresAt: new Date(nowMs - 1_000).toISOString(),
+    nowMs,
+  });
+  assert.equal(starterExpiredAddon.etims_enabled, false);
+  assert.equal(starterExpiredAddon.feature_gates.kra_etims, false);
+
+  // 5. 3-day Grace Period and Non-Destructive Downgrade staff pause/restore
+  const inGraceEnt = resolveEffectiveBusinessEntitlements({
+    uid: 'usr_grace',
+    username: 'grace_shop',
+    businessType: 'Shopping',
+    storedTier: 'growth',
+    paidUntil: new Date(nowMs - 2 * 86_400_000).toISOString(),
+    nowMs,
+  });
+  assert.equal(inGraceEnt.downgrade_stage, 'grace_period');
+  assert.equal(inGraceEnt.effective_tier, 'growth');
+
+  const downgradedEnt = resolveEffectiveBusinessEntitlements({
+    uid: 'usr_grace',
+    username: 'grace_shop',
+    businessType: 'Shopping',
+    storedTier: 'growth',
+    paidUntil: new Date(nowMs - 5 * 86_400_000).toISOString(),
+    nowMs,
+  });
+  assert.equal(downgradedEnt.downgrade_stage, 'downgraded');
+  assert.equal(downgradedEnt.effective_tier, 'free');
+
+  const staffList = [
+    { id: 'st_cash1', role: 'cashier' as const, active: true, status: 'active' as const },
+    { id: 'st_cash2', role: 'cashier' as const, active: true, status: 'active' as const },
+    { id: 'st_mgr1', role: 'manager' as const, active: true, status: 'active' as const },
+  ];
+  const pausedRes = computeDowngradeStaffTransition({ staff: staffList, entitlements: downgradedEnt });
+  assert.ok(pausedRes.pausedIds.length >= 1);
+  assert.equal(pausedRes.updated.find((s) => s.id === 'st_mgr1')?.status, 'paused_by_downgrade');
+
+  const restoredRes = computeDowngradeStaffTransition({
+    staff: pausedRes.updated,
+    entitlements: growthEnt,
+  });
+  assert.ok(restoredRes.restoredIds.length >= 1);
+  assert.equal(restoredRes.updated.every((s) => s.active === true), true);
+
+  // 6. Store Admin eTIMS override endpoint logic + checkoutEtimsAddon on Starter
+  const kv = new MemoryKvClient();
+  const store = new HouseholdStore(kv);
+  const admin = makeTestUser({ uid: 'adm_mod_1', username: 'admin', admin: true, role: 'admin' });
+  const starterVendor = makeTestUser({
+    uid: 'usr_mod_starter',
+    username: 'mod_kiosk',
+    role: 'vendor',
+    vendor_profile: {
+      shop_name: 'Mod Kiosk',
+      county: 'Nairobi',
+      town: 'CBD',
+      exact_location: 'Tom Mboya St',
+      contact_info: '+254711222333',
+      business_type: 'Shopping',
+    },
+  });
+  await kv.set(USER_RECORD_PREFIX + admin.uid, JSON.stringify(admin));
+  await kv.set(USER_RECORD_PREFIX + starterVendor.uid, JSON.stringify(starterVendor));
+
+  const granted = await store.adminSetVendorEtimsOverride(admin, {
+    uid: starterVendor.uid,
+    etims_enabled: true,
+    expires_at: new Date(Date.now() + 30 * 86_400_000).toISOString(),
+    reason: 'Pilot KRA Compliance',
+  });
+  assert.equal(granted.entitlements.etims_enabled, true);
+  assert.equal(granted.entitlements.etims_source, 'admin_override');
+
+  const revoked = await store.adminSetVendorEtimsOverride(admin, {
+    uid: starterVendor.uid,
+    etims_enabled: false,
+    reason: 'Pilot ended',
+  });
+  assert.equal(revoked.entitlements.etims_enabled, false);
+});
+
+test('Offline sale_uuid idempotency, backoff schedule, partial credit notes, and non-restock damaged/wasted codes (03/04)', async () => {
+  // Backoff & UUID sanity checks
+  const uuid = generateSaleUuid();
+  assert.match(uuid, /^[0-9a-f-]{36}$/i);
+  assert.equal(computeOfflineBackoffMs(0), 5_000);
+  assert.equal(computeOfflineBackoffMs(1), 15_000);
+  assert.equal(computeOfflineBackoffMs(10), 600_000);
+
+  const kv = new MemoryKvClient();
+  const store = new HouseholdStore(kv);
+  const admin = makeTestUser({ uid: 'adm_cn_1', username: 'admin', admin: true, role: 'admin' });
+  const shop = makeTestUser({
+    uid: 'usr_cn_shop',
+    username: 'credit_mart',
+    role: 'vendor',
+    vendor_profile: {
+      shop_name: 'Credit Mart Ltd',
+      county: 'Nairobi',
+      town: 'Westlands',
+      exact_location: 'Ring Rd',
+      contact_info: '+254722999888',
+      business_type: 'Shopping',
+    },
+  });
+  await kv.set(USER_RECORD_PREFIX + admin.uid, JSON.stringify(admin));
+  await kv.set(USER_RECORD_PREFIX + shop.uid, JSON.stringify(shop));
+  await store.adminResolveSubscriptionPayment(admin, {
+    action: 'record_direct',
+    uid: shop.uid,
+    tier: 'growth',
+    billing: 'monthly',
+    method: 'cash',
+    reference: 'CN-GROWTH-1',
+    reason: 'Test setup',
+  });
+
+  await store.saveEtimsConfig(shop, {
+    mode: 'vscu',
+    tax_regime: 'vat_registered',
+    tin: 'P051234567A',
+    bhf_id: '00',
+    auto_fiscalize_pos: true,
+  });
+
+  const restock = await store.recordVendorRestocks(shop, [
+    {
+      item_name: 'Cooking Oil 2L',
+      brand: 'Fresh',
+      category: 'Shopping',
+      unit: '2L',
+      qty: 20,
+      unit_cost: 400,
+      sell_price: 580,
+      add_to_skus: true,
+      tax_ty_cd: 'B',
+    },
+  ]);
+  const oilSku = restock.skus.find((s) => s.name === 'Cooking Oil 2L')!;
+
+  // Record sale with deterministic sale_uuid twice -> second replay must NOT double-deduct stock
+  const saleUuid = generateSaleUuid();
+  const firstCheckout = await store.recordVendorSales(
+    shop,
+    [{ sku_id: oilSku.id, qty: 4, unit_price: 580, payment_method: 'cash', sale_uuid: saleUuid }],
+    '2026-12-05',
+    { sale_uuid: saleUuid }
+  );
+  assert.equal(firstCheckout.skus.find((s) => s.id === oilSku.id)?.units_remaining, 16);
+
+  const replayCheckout = await store.recordVendorSales(
+    shop,
+    [{ sku_id: oilSku.id, qty: 4, unit_price: 580, payment_method: 'cash', sale_uuid: saleUuid }],
+    '2026-12-05',
+    { sale_uuid: saleUuid }
+  );
+  assert.equal(replayCheckout.idempotent_replay, true);
+  assert.equal(replayCheckout.receipt_id, firstCheckout.receipt_id);
+  assert.equal(replayCheckout.skus.find((s) => s.id === oilSku.id)?.units_remaining, 16);
+
+  // Attempting Credit Note BEFORE original eTIMS invoice receives CU signature must fail with 409
+  await assert.rejects(
+    () =>
+      store.issueEtimsCreditNote(shop, {
+        receipt_id: firstCheckout.receipt_id,
+        rfd_rsn_cd: '06',
+        reason: 'Unsigned invoice check',
+        items: [{ sale_id: firstCheckout.sales[0].id, sku_id: oilSku.id, qty: 1 }],
+      }),
+    (err: unknown) => (err as { status?: number })?.status === 409
+  );
+
+  // Sign original invoice via VSCU ack
+  await store.syncEtimsQueue(shop, {
+    vscu_acks: [
+      {
+        queue_id: firstCheckout.etims_queue[0].id,
+        receipt_id: firstCheckout.receipt_id,
+        cur_rcpt_no: 201,
+        tot_rcpt_no: 201,
+        sdc_id: 'KRACU0300008888',
+        intrl_data: 'INTRL-CN-TEST',
+        rcpt_sign: 'SIGNORIGINAL201',
+        sdc_date_time: '20261205120000',
+      },
+    ],
+  });
+
+  // Partial Credit Note 1: 1 unit damaged (rfd_rsn_cd: '03') -> must NOT restock (stays 16)
+  const cnDamaged = await store.issueEtimsCreditNote(shop, {
+    receipt_id: firstCheckout.receipt_id,
+    rfd_rsn_cd: '03',
+    reason: 'Broken bottle in transit',
+    items: [{ sale_id: firstCheckout.sales[0].id, sku_id: oilSku.id, qty: 1 }],
+  });
+  assert.equal(cnDamaged.refund_restocked, false);
+  assert.equal(cnDamaged.skus.find((s) => s.id === oilSku.id)?.units_remaining, 16);
+
+  // Partial Credit Note 2: 2 units customer return (rfd_rsn_cd: '06') -> DOES restock (16 -> 18)
+  const cnReturn = await store.issueEtimsCreditNote(shop, {
+    receipt_id: firstCheckout.receipt_id,
+    rfd_rsn_cd: '06',
+    reason: 'Customer return sealed',
+    items: [{ sale_id: firstCheckout.sales[0].id, sku_id: oilSku.id, qty: 2 }],
+  });
+  assert.equal(cnReturn.refund_restocked, true);
+  assert.equal(cnReturn.skus.find((s) => s.id === oilSku.id)?.units_remaining, 18);
+
+  // Over-refunding remaining quantity (only 1 of 4 remains, requesting 2) must fail cleanly
+  await assert.rejects(
+    () =>
+      store.issueEtimsCreditNote(shop, {
+        receipt_id: firstCheckout.receipt_id,
+        rfd_rsn_cd: '06',
+        reason: 'Over-refund test',
+        items: [{ sale_id: firstCheckout.sales[0].id, sku_id: oilSku.id, qty: 2 }],
+      }),
+    (err: unknown) => (err as { status?: number })?.status === 400 || (err as { status?: number })?.status === 409
+  );
+});
+
+test('OSCU device init / test helpers, AndroidManifest permissions, Electron hardware handlers, and zero AI leaks', async () => {
+  // Missing inputs rejected gracefully without external HTTP calls
+  const badInit = await initOscuDeviceInfo({ env: 'sandbox', tin: '', bhfId: '00', dvcSrlNo: '' });
+  assert.equal(badInit.ok, false);
+  const badTest = await testOscuConnection({ env: 'sandbox', tin: 'P051234567A', bhfId: '00', cmcKey: null });
+  assert.equal(badTest.ok, false);
+
+  const workflowSrc = fs.readFileSync(path.join(process.cwd(), '.github/workflows/build-apps.yml'), 'utf8');
+  for (const perm of ['CAMERA', 'BLUETOOTH_SCAN', 'BLUETOOTH_CONNECT', 'ACCESS_FINE_LOCATION', 'POST_NOTIFICATIONS']) {
+    assert.equal(workflowSrc.includes(perm), true, `Missing Android permission in workflow: ${perm}`);
+  }
+
+  const electronSrc = fs.readFileSync(path.join(process.cwd(), 'desktop/electron-main.cjs'), 'utf8');
+  for (const handler of ['setDevicePermissionHandler', 'select-bluetooth-device', 'select-serial-port', 'select-hid-device']) {
+    assert.equal(electronSrc.includes(handler), true, `Missing Electron hardware handler: ${handler}`);
+  }
+
+  const pkgJson = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf8')) as {
+    dependencies?: Record<string, string>;
+  };
+  assert.equal(Boolean(pkgJson.dependencies?.['@google/genai']), false);
+
+  const metaJson = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'metadata.json'), 'utf8')) as {
+    majorCapabilities?: string[];
+  };
+  assert.equal(metaJson.majorCapabilities?.includes('MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API'), true);
+});
+
 

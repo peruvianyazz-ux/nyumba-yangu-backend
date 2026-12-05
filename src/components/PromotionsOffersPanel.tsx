@@ -95,7 +95,12 @@ export const PromotionsOffersPanel: React.FC<PromotionsOffersPanelProps> = ({
     return liveAds.filter((ad) => {
       if (deptFilter !== 'All') {
         const adDept = (ad.department || '').trim().toLowerCase();
-        if (adDept !== deptFilter.toLowerCase()) return false;
+        const vConfig = getBusinessVertical(deptFilter);
+        const targetId = vConfig.id.toLowerCase();
+        const targetShort = vConfig.shortLabel.toLowerCase();
+        if (adDept !== deptFilter.toLowerCase() && adDept !== targetId && adDept !== targetShort) {
+          return false;
+        }
       }
       if (countyFilter !== 'All') {
         const hayLoc = `${ad.county || ''} ${ad.town || ''} ${ad.exact_location || ''} ${ad.title}`.toLowerCase();
@@ -256,6 +261,46 @@ export const PromotionsOffersPanel: React.FC<PromotionsOffersPanelProps> = ({
               </option>
             ))}
           </select>
+        </div>
+
+        {/* 1-Tap Business Type Filter Bar (Defaults to All) */}
+        <div
+          className="flex items-center gap-1.5 overflow-x-auto pb-1 pt-0.5 no-scrollbar"
+          role="tablist"
+          aria-label="Filter promotions by business type"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={deptFilter === 'All'}
+            onClick={() => setDeptFilter('All')}
+            className={`px-3 py-1.5 rounded-xl border text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
+              deptFilter === 'All'
+                ? 'bg-slate-900 border-slate-900 text-white shadow-xs'
+                : 'bg-white/90 border-slate-200 text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            All Business Types
+          </button>
+          {BUSINESS_VERTICALS.map((v) => {
+            const active = deptFilter === v.id;
+            return (
+              <button
+                key={v.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setDeptFilter(v.id)}
+                className={`px-3 py-1.5 rounded-xl border text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                  active
+                    ? 'bg-amber-600 border-amber-600 text-white shadow-xs'
+                    : 'bg-white/90 border-slate-200 text-slate-700 hover:bg-amber-50/70'
+                }`}
+              >
+                {v.shortLabel}
+              </button>
+            );
+          })}
         </div>
       </div>
 

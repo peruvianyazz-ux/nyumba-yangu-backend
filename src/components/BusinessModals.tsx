@@ -25,7 +25,12 @@ import {
   buildCategoryTaxTemplateForVertical,
   ETIMS_PAYMENT_LABELS,
   ETIMS_TAX_TYPE_LABELS,
+  formatKraDateAndTime,
+  formatKraHyphenatedCode,
+  getKraRefundReasonSpec,
   isValidKraPin,
+  KRA_REFUND_REASONS,
+  normalizeKraRefundReasonCode,
 } from '../shared/etims.ts';
 import { buildCbkKeQrPayload } from '../shared/darajaCrypto.ts';
 import {
@@ -54,6 +59,7 @@ import type {
   EtimsQueueItem,
   EtimsReceiptMetadata,
   EtimsVendorConfig,
+  KraRefundReasonCode,
   KraTaxTypeCode,
   MerchantCardEcrConfig,
   MerchantDarajaConfig,
@@ -117,6 +123,7 @@ export interface PosReceiptData {
   receiptNo: string;
   date: string;
   shopName: string;
+  shopPhone?: string;
   kraPin?: string;
   location: string;
   cashierName: string;
@@ -141,9 +148,15 @@ export interface PosReceiptData {
   taxableAmount?: number;
   taxAmount?: number;
   rcptTyCd?: 'S' | 'R';
+  rfdRsnCd?: KraRefundReasonCode;
+  rfdRsnLabel?: string;
+  orgInvcNo?: number | string;
+  refundRestocked?: boolean;
   etims?: EtimsReceiptMetadata;
   paymentQrPayload?: string;
   lines: Array<{
+    saleId?: string;
+    skuId?: string;
     name: string;
     qty: number;
     unit: string;
@@ -171,6 +184,7 @@ export const PosReceiptModal: React.FC<{
   onClose: () => void;
   onNotify: (msg: string) => void;
   onFiscalize?: (receiptId: string) => Promise<void>;
+  onOpenCreditNote?: (receipt: PosReceiptData) => void;
   onIssueCreditNote?: (receiptId: string, reason: string) => Promise<void>;
 }> = ({
   receipt,
@@ -179,18 +193,46 @@ export const PosReceiptModal: React.FC<{
   onClose,
   onNotify,
   onFiscalize,
+  onOpenCreditNote,
   onIssueCreditNote,
 }) => {
   const [creditReason, setCreditReason] = useState('');
   const [confirmCredit, setConfirmCredit] = useState(false);
   const [thermalWidth, setThermalWidth] = useState<80 | 58>(80);
+  const [qrDataUrl, setQrDataUrl] = useState<string>('');
+
+  const qrValue = receipt?.etims?.qr_url || receipt?.paymentQrPayload || '';
+  useEffect(() => {
+    let active = true;
+    if (!qrValue) {
+      setQrDataUrl('');
+      return;
+    }
+    void QRCode.toDataURL(qrValue, {
+      errorCorrectionLevel: 'M',
+      margin: 1,
+      width: 240,
+      color: { dark: '#000000', light: '#FFFFFF' },
+    })
+      .then((url) => {
+        if (active) setQrDataUrl(url);
+      })
+      .catch(() => {
+        if (active) setQrDataUrl('');
+      });
+    return () => {
+      active = false;
+    };
+  }, [qrValue]);
 
   if (!receipt) return null;
 
   const isCreditNote = receipt.rcptTyCd === 'R' || receipt.etims?.rcpt_ty_cd === 'R';
   const isFiscalized =
     receipt.etims?.status === 'fiscalized' || receipt.etims?.status === 'vscu_signed';
-  const isProvisionalOffline = Boolean(receipt.etims?.queued_offline);
+  const hasEtimsActive = Boolean(receipt.etims && receipt.etims.mode !== 'disabled');
+  const isProvisionalOffline =
+    Boolean(receipt.etims?.queued_offline) || (hasEtimsActive && !isFiscalized);
   const canFiscalize =
     Boolean(onFiscalize) &&
     Boolean(receipt.receiptId) &&
@@ -198,9 +240,12 @@ export const PosReceiptModal: React.FC<{
     !isFiscalized &&
     !isCreditNote;
   const canCreditNote =
-    Boolean(onIssueCreditNote) && Boolean(receipt.receiptId) && !isCreditNote;
+    (Boolean(onOpenCreditNote) || Boolean(onIssueCreditNote)) &&
+    Boolean(receipt.receiptId) &&
+    !isCreditNote;
 
   const changeDue =
+    !isCreditNote &&
     (receipt.paymentMethod === 'cash' || receipt.paymentMethod === 'split') &&
     typeof receipt.tenderedCash === 'number' &&
     receipt.tenderedCash > receipt.total
@@ -210,20 +255,25 @@ export const PosReceiptModal: React.FC<{
   const paymentMeta =
     ETIMS_PAYMENT_LABELS[receipt.paymentMethod] || ETIMS_PAYMENT_LABELS.cash;
 
+  const signFactor = isCreditNote ? -1 : 1;
   const totalTaxable =
     typeof receipt.taxableAmount === 'number'
-      ? receipt.taxableAmount
-      : receipt.lines.reduce((acc, l) => acc + (l.taxableAmount ?? l.lineTotal), 0);
+      ? Math.abs(receipt.taxableAmount) * signFactor
+      : receipt.lines.reduce((acc, l) => acc + Math.abs(l.taxableAmount ?? l.lineTotal), 0) * signFactor;
   const totalTax =
     typeof receipt.taxAmount === 'number'
-      ? receipt.taxAmount
-      : receipt.lines.reduce((acc, l) => acc + (l.taxAmount ?? 0), 0);
+      ? Math.abs(receipt.taxAmount) * signFactor
+      : receipt.lines.reduce((acc, l) => acc + Math.abs(l.taxAmount ?? 0), 0) * signFactor;
+  const signedGrandTotal = Math.abs(receipt.total) * signFactor;
 
   const bandSummary = (['B', 'E', 'A', 'C', 'D'] as KraTaxTypeCode[])
     .map((band) => {
       const matching = receipt.lines.filter((l) => (l.taxTyCd || 'B') === band);
-      const base = matching.reduce((acc, l) => acc + Number(l.taxableAmount ?? l.lineTotal ?? 0), 0);
-      const tax = matching.reduce((acc, l) => acc + Number(l.taxAmount ?? 0), 0);
+      const base =
+        matching.reduce((acc, l) => acc + Math.abs(Number(l.taxableAmount ?? l.lineTotal ?? 0)), 0) *
+        signFactor;
+      const tax =
+        matching.reduce((acc, l) => acc + Math.abs(Number(l.taxAmount ?? 0)), 0) * signFactor;
       return {
         band,
         label: ETIMS_TAX_TYPE_LABELS[band]?.shortLabel || band,
@@ -245,36 +295,47 @@ export const PosReceiptModal: React.FC<{
         ]
       : [];
 
+  const kraTimestamp = formatKraDateAndTime(
+    receipt.etims?.fiscalized_at,
+    `${receipt.date || new Date().toISOString().slice(0, 10)}T12:00:00`
+  );
+  const resolvedRefundReason = isCreditNote
+    ? getKraRefundReasonSpec(receipt.rfdRsnCd || receipt.etims?.rfd_rsn_cd)
+    : null;
+  const resolvedOrigCuInv =
+    receipt.orgInvcNo ?? receipt.etims?.org_invc_no ?? null;
+
   const buildPlainText = () => {
     const lines = [
       receipt.shopName,
-      ...(receipt.kraPin ? [`KRA PIN: ${receipt.kraPin}`] : []),
-      receipt.location,
-      `${isCreditNote ? 'CREDIT NOTE' : 'Receipt'}: ${receipt.receiptNo} | Date: ${receipt.date}`,
+      ...(receipt.location ? [receipt.location] : []),
+      ...(receipt.shopPhone ? [`TEL: ${receipt.shopPhone}`] : []),
+      ...(receipt.kraPin ? [`PIN: ${receipt.kraPin}`] : []),
+      '--------------------------------',
+      ...(isCreditNote
+        ? [
+            '*** CREDIT NOTE ***',
+            `CN No: ${receipt.receiptNo}`,
+            `Original CU Inv No: ${resolvedOrigCuInv || '—'}`,
+            ...(resolvedRefundReason ? [`Refund Reason: ${resolvedRefundReason.label}`] : []),
+          ]
+        : [`RECEIPT NO: ${receipt.receiptNo}`]),
+      `Date: ${kraTimestamp.dateLabel}  Time: ${kraTimestamp.timeLabel}`,
       `Cashier: ${receipt.cashierName}`,
-      ...(isProvisionalOffline ? ['*** PROVISIONAL RECEIPT (QUEUED OFFLINE) ***'] : []),
-      `Payment: ${paymentMeta.label} (${paymentMeta.kraLabel})${
-        receipt.paymentProvider ? ` · ${receipt.paymentProvider}` : ''
-      }${receipt.paymentReference ? ` · Ref: ${receipt.paymentReference}` : ''}`,
-      ...(receipt.settlementStatus === 'pending_clearance'
-        ? ['Settlement: PENDING BANK CLEARANCE']
-        : receipt.settlementStatus === 'verified'
-          ? ['Settlement: VERIFIED RECEIVED']
-          : []),
-      ...splitBreakdownLines.map((s) => `  - ${s.label}: ${formatMoney(s.amount)}`),
       ...(receipt.customerName
         ? [`Customer: ${receipt.customerName}${receipt.customerPhone ? ` (${receipt.customerPhone})` : ''}`]
         : []),
+      ...(receipt.customerKraPin ? [`Customer PIN: ${receipt.customerKraPin}`] : []),
       ...(receipt.creditDueDate ? [`Credit Due Date: ${receipt.creditDueDate}`] : []),
-      ...(receipt.customerKraPin ? [`Buyer KRA PIN: ${receipt.customerKraPin}`] : []),
       '--------------------------------',
-      ...receipt.lines.map(
-        (l) =>
-          `${l.name}${l.taxTyCd ? ` [${l.taxTyCd}]` : ''} x${formatQty(l.qty)} ${l.unit} @ ${formatMoney(l.unitPrice)} = ${formatMoney(l.lineTotal)}`
-      ),
+      ...receipt.lines.map((l) => {
+        const q = isCreditNote ? -Math.abs(l.qty) : l.qty;
+        const tot = isCreditNote ? -Math.abs(l.lineTotal) : l.lineTotal;
+        return `${l.name}${l.taxTyCd ? ` [${l.taxTyCd}]` : ''} x${formatQty(q)} ${l.unit} @ ${formatMoney(Math.abs(l.unitPrice))} = ${formatMoney(tot)}`;
+      }),
       '--------------------------------',
       ...bandSummary.map(
-        (b) => `Band ${b.band} (${b.label}): Base ${formatMoney(b.base)} | VAT ${formatMoney(b.tax)}`
+        (b) => `Tax [${b.band}] ${b.label}: Base ${formatMoney(b.base)} | VAT ${formatMoney(b.tax)}`
       ),
       ...(totalTax !== 0
         ? [
@@ -282,14 +343,32 @@ export const PosReceiptModal: React.FC<{
             `VAT / Tax:   ${formatMoney(totalTax)}`,
           ]
         : []),
-      `TOTAL: ${formatMoney(receipt.total)}`,
+      `${isCreditNote ? 'TOTAL REFUND' : 'TOTAL'}: ${formatMoney(signedGrandTotal)}`,
+      `${isCreditNote ? 'Refund Method' : 'Tender'}: ${paymentMeta.label} (${paymentMeta.kraLabel})${
+        receipt.paymentProvider ? ` · ${receipt.paymentProvider}` : ''
+      }${receipt.paymentReference ? ` · Ref: ${receipt.paymentReference}` : ''}`,
+      ...splitBreakdownLines.map((s) => `  - ${s.label}: ${formatMoney(s.amount)}`),
       ...(changeDue > 0
-        ? [`Tendered: ${formatMoney(receipt.tenderedCash || 0)} | Change: ${formatMoney(changeDue)}`]
+        ? [`Tendered: ${formatMoney(receipt.tenderedCash || 0)} | Change Due: ${formatMoney(changeDue)}`]
         : []),
-      ...(receipt.etims?.cu_invc_no ? [`KRA CU Inv: ${receipt.etims.cu_invc_no}`] : []),
-      ...(receipt.etims?.sdc_id ? [`KRA SDC ID: ${receipt.etims.sdc_id}`] : []),
-      ...(receipt.etims?.rcpt_sign ? [`KRA Sign: ${receipt.etims.rcpt_sign}`] : []),
-      ...(receipt.etims?.qr_url ? [`Verify: ${receipt.etims.qr_url}`] : []),
+      '--------------------------------',
+      ...(isFiscalized && receipt.etims
+        ? [
+            'KRA SCU INFORMATION',
+            `Date: ${kraTimestamp.dateLabel}  Time: ${kraTimestamp.timeLabel}`,
+            `SCU ID: ${receipt.etims.sdc_id || '—'}`,
+            `CU Invoice No: ${receipt.etims.cu_invc_no || '—'}`,
+            ...(receipt.etims.intrl_data
+              ? [`Internal Data: ${formatKraHyphenatedCode(receipt.etims.intrl_data)}`]
+              : []),
+            ...(receipt.etims.rcpt_sign
+              ? [`Receipt Sign: ${formatKraHyphenatedCode(receipt.etims.rcpt_sign)}`]
+              : []),
+            ...(receipt.etims.qr_url ? [`Verify: ${receipt.etims.qr_url}`] : []),
+          ]
+        : hasEtimsActive
+          ? ['eTIMS Status: Pending Fiscal Sync (Queued)']
+          : []),
       'Thank you for shopping with us!',
     ];
     return lines.join('\n');
@@ -299,45 +378,54 @@ export const PosReceiptModal: React.FC<{
     const fontSize = thermalWidth === 58 ? '10px' : '11px';
     const qrTarget = receipt.etims?.qr_url || receipt.paymentQrPayload || '';
     const qrSvg = qrTarget ? buildQrSvgData(qrTarget) : null;
-    const qrSizePx = thermalWidth === 58 ? 88 : 112;
+    const qrSizePx = thermalWidth === 58 ? 92 : 116;
     const qrCaption = receipt.etims?.qr_url ? 'Scan to Verify KRA eTIMS' : 'Scan to Pay QR';
 
     const html = `<div style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#0f172a;font-size:${fontSize};line-height:1.35">
-      ${
-        isProvisionalOffline
-          ? `<div style="text-align:center;border:1px solid #b45309;padding:3px;margin-bottom:5px;font-weight:800">PROVISIONAL RECEIPT (OFFLINE QUEUED)</div>`
-          : ''
-      }
-      ${
-        isCreditNote
-          ? `<div style="text-align:center;border:1px solid #b45309;padding:3px;margin-bottom:5px;font-weight:800">CREDIT NOTE (rcptTyCd: R)</div>`
-          : ''
-      }
       <div style="text-align:center;border-bottom:1px dashed #334155;padding-bottom:6px;margin-bottom:6px">
         <div style="font-size:${thermalWidth === 58 ? '12px' : '14px'};font-weight:800">${escapeReceiptHtml(receipt.shopName)}</div>
-        ${receipt.kraPin ? `<div>KRA PIN: ${escapeReceiptHtml(receipt.kraPin)}</div>` : ''}
-        ${receipt.location ? `<div style="font-size:9px;color:#475569">${escapeReceiptHtml(receipt.location)}</div>` : ''}
-        <div style="margin-top:3px">${escapeReceiptHtml(receipt.receiptNo)} · ${escapeReceiptHtml(formatDisplayDate(receipt.date))}</div>
-        <div>Cashier: ${escapeReceiptHtml(receipt.cashierName)}</div>
+        ${receipt.location ? `<div style="font-size:9px;color:#334155">${escapeReceiptHtml(receipt.location)}</div>` : ''}
+        ${receipt.shopPhone ? `<div>TEL: ${escapeReceiptHtml(receipt.shopPhone)}</div>` : ''}
+        ${receipt.kraPin ? `<div style="font-weight:700">PIN: ${escapeReceiptHtml(receipt.kraPin)}</div>` : ''}
       </div>
+      ${
+        isCreditNote
+          ? `<div style="text-align:center;border:1.5px solid #0f172a;padding:4px;margin-bottom:6px;font-weight:800;letter-spacing:0.06em">CREDIT NOTE</div>
+             <div style="font-size:10px;border-bottom:1px dashed #334155;padding-bottom:5px;margin-bottom:5px">
+               <div><strong>CN No:</strong> ${escapeReceiptHtml(receipt.receiptNo)}</div>
+               <div><strong>Original CU Inv No:</strong> ${escapeReceiptHtml(resolvedOrigCuInv || '—')}</div>
+               ${resolvedRefundReason ? `<div><strong>Refund Reason:</strong> ${escapeReceiptHtml(resolvedRefundReason.label)}</div>` : ''}
+               <div>Date: ${escapeReceiptHtml(kraTimestamp.dateLabel)} ${escapeReceiptHtml(kraTimestamp.timeLabel)}</div>
+               <div>Cashier: ${escapeReceiptHtml(receipt.cashierName)}</div>
+             </div>`
+          : `<div style="font-size:10px;border-bottom:1px dashed #334155;padding-bottom:5px;margin-bottom:5px">
+               <div><strong>RECEIPT NO:</strong> ${escapeReceiptHtml(receipt.receiptNo)}</div>
+               <div>Date: ${escapeReceiptHtml(kraTimestamp.dateLabel)} &nbsp; Time: ${escapeReceiptHtml(kraTimestamp.timeLabel)}</div>
+               <div>Cashier: ${escapeReceiptHtml(receipt.cashierName)}</div>
+               ${receipt.customerName ? `<div>Customer: ${escapeReceiptHtml(receipt.customerName)}${receipt.customerPhone ? ` (${escapeReceiptHtml(receipt.customerPhone)})` : ''}</div>` : ''}
+               ${receipt.customerKraPin ? `<div>Customer PIN: ${escapeReceiptHtml(receipt.customerKraPin)}</div>` : ''}
+             </div>`
+      }
       <div style="border-bottom:1px dashed #334155;padding-bottom:6px;margin-bottom:6px">
         ${receipt.lines
-          .map(
-            (l) => `<div style="margin-bottom:4px">
+          .map((l) => {
+            const signedQty = isCreditNote ? -Math.abs(l.qty) : l.qty;
+            const signedTotal = isCreditNote ? -Math.abs(l.lineTotal) : l.lineTotal;
+            return `<div style="margin-bottom:4px">
               <div style="font-weight:700">${escapeReceiptHtml(l.name)}${l.taxTyCd ? ` [${escapeReceiptHtml(l.taxTyCd)}]` : ''}</div>
               <div style="display:flex;justify-content:space-between">
-                <span>${escapeReceiptHtml(formatQty(l.qty))} ${escapeReceiptHtml(l.unit)} x ${escapeReceiptHtml(formatMoney(l.unitPrice))}</span>
-                <strong>${escapeReceiptHtml(formatMoney(l.lineTotal))}</strong>
+                <span>${escapeReceiptHtml(formatQty(signedQty))} ${escapeReceiptHtml(l.unit)} x ${escapeReceiptHtml(formatMoney(Math.abs(l.unitPrice)))}</span>
+                <strong>${escapeReceiptHtml(formatMoney(signedTotal))}</strong>
               </div>
-            </div>`
-          )
+            </div>`;
+          })
           .join('')}
       </div>
       <div style="border-bottom:1px dashed #334155;padding-bottom:6px;margin-bottom:6px">
         ${bandSummary
           .map(
             (b) => `<div style="display:flex;justify-content:space-between;font-size:9px">
-              <span>${escapeReceiptHtml(b.band)} (${escapeReceiptHtml(b.label)})</span>
+              <span>Band [${escapeReceiptHtml(b.band)}] ${escapeReceiptHtml(b.label)}</span>
               <span>${escapeReceiptHtml(formatMoney(b.base))} / VAT ${escapeReceiptHtml(formatMoney(b.tax))}</span>
             </div>`
           )
@@ -349,10 +437,10 @@ export const PosReceiptModal: React.FC<{
             : ''
         }
         <div style="display:flex;justify-content:space-between;font-size:${thermalWidth === 58 ? '12px' : '13px'};font-weight:800;margin-top:3px">
-          <span>TOTAL</span>
-          <span>${escapeReceiptHtml(formatMoney(receipt.total))}</span>
+          <span>${isCreditNote ? 'TOTAL REFUND' : 'TOTAL'}</span>
+          <span>${escapeReceiptHtml(formatMoney(signedGrandTotal))}</span>
         </div>
-        <div style="display:flex;justify-content:space-between;margin-top:3px"><span>Method</span><strong>${escapeReceiptHtml(paymentMeta.label)} (${escapeReceiptHtml(paymentMeta.kraCode)})</strong></div>
+        <div style="display:flex;justify-content:space-between;margin-top:3px"><span>${isCreditNote ? 'Refund Tender' : 'Tender'}</span><strong>${escapeReceiptHtml(paymentMeta.label)} (${escapeReceiptHtml(paymentMeta.kraCode)})</strong></div>
         ${receipt.paymentProvider ? `<div style="display:flex;justify-content:space-between"><span>Channel</span><span>${escapeReceiptHtml(receipt.paymentProvider)}</span></div>` : ''}
         ${receipt.paymentReference ? `<div style="display:flex;justify-content:space-between"><span>Ref / Auth</span><strong>${escapeReceiptHtml(receipt.paymentReference)}</strong></div>` : ''}
         ${receipt.settlementStatus === 'pending_clearance' ? `<div style="display:flex;justify-content:space-between;font-weight:700"><span>Settlement</span><span>PENDING CLEARANCE</span></div>` : receipt.settlementStatus === 'verified' ? `<div style="display:flex;justify-content:space-between"><span>Settlement</span><span>VERIFIED RECEIVED</span></div>` : ''}
@@ -362,31 +450,37 @@ export const PosReceiptModal: React.FC<{
           )
           .join('')}
         ${changeDue > 0 ? `<div style="display:flex;justify-content:space-between;font-weight:700"><span>Change Due</span><span>${escapeReceiptHtml(formatMoney(changeDue))}</span></div>` : ''}
-        ${receipt.customerName ? `<div style="display:flex;justify-content:space-between"><span>Customer</span><span>${escapeReceiptHtml(receipt.customerName)}${receipt.customerPhone ? ` (${escapeReceiptHtml(receipt.customerPhone)})` : ''}</span></div>` : ''}
         ${receipt.creditDueDate ? `<div style="display:flex;justify-content:space-between"><span>Due Date</span><strong>${escapeReceiptHtml(formatDisplayDate(receipt.creditDueDate))}</strong></div>` : ''}
-        ${receipt.customerKraPin ? `<div style="display:flex;justify-content:space-between"><span>Buyer PIN</span><span>${escapeReceiptHtml(receipt.customerKraPin)}</span></div>` : ''}
       </div>
       ${
-        receipt.etims && receipt.etims.mode !== 'disabled'
+        isFiscalized && receipt.etims
           ? `<div style="border-bottom:1px dashed #334155;padding-bottom:6px;margin-bottom:6px;font-size:9px">
-              <div style="font-weight:700">KRA eTIMS (${escapeReceiptHtml(receipt.etims.mode.toUpperCase())})</div>
-              ${receipt.etims.cu_invc_no ? `<div>CU Inv No: ${escapeReceiptHtml(receipt.etims.cu_invc_no)}</div>` : ''}
-              ${receipt.etims.sdc_id ? `<div>SDC ID: ${escapeReceiptHtml(receipt.etims.sdc_id)}</div>` : ''}
-              ${receipt.etims.intrl_data ? `<div style="word-break:break-all">Intrl: ${escapeReceiptHtml(receipt.etims.intrl_data)}</div>` : ''}
-              ${receipt.etims.rcpt_sign ? `<div style="word-break:break-all">Sign: ${escapeReceiptHtml(receipt.etims.rcpt_sign)}</div>` : ''}
+              <div style="font-weight:800;text-align:center;margin-bottom:2px">KRA SCU INFORMATION</div>
+              <div style="display:flex;justify-content:space-between"><span>Date: ${escapeReceiptHtml(kraTimestamp.dateLabel)}</span><span>Time: ${escapeReceiptHtml(kraTimestamp.timeLabel)}</span></div>
+              <div>SCU ID: <strong>${escapeReceiptHtml(receipt.etims.sdc_id || '—')}</strong></div>
+              <div>CU Invoice No: <strong>${escapeReceiptHtml(receipt.etims.cu_invc_no || '—')}</strong></div>
+              ${receipt.etims.intrl_data ? `<div style="word-break:break-all">Internal Data: ${escapeReceiptHtml(formatKraHyphenatedCode(receipt.etims.intrl_data))}</div>` : ''}
+              ${receipt.etims.rcpt_sign ? `<div style="word-break:break-all">Receipt Sign: ${escapeReceiptHtml(formatKraHyphenatedCode(receipt.etims.rcpt_sign))}</div>` : ''}
             </div>`
-          : ''
+          : hasEtimsActive
+            ? `<div style="border-bottom:1px dashed #334155;padding-bottom:5px;margin-bottom:5px;text-align:center;font-size:9px;font-weight:700">eTIMS Status: Pending Fiscal Sync (Queued)</div>`
+            : ''
       }
       ${
-        qrSvg
+        qrDataUrl
           ? `<div style="text-align:center;margin:6px 0">
-              <svg width="${qrSizePx}" height="${qrSizePx}" viewBox="-2 -2 ${qrSvg.size + 4} ${qrSvg.size + 4}" xmlns="http://www.w3.org/2000/svg" style="display:inline-block;background:#fff">
-                <rect x="-2" y="-2" width="${qrSvg.size + 4}" height="${qrSvg.size + 4}" fill="#ffffff"/>
-                <path d="${qrSvg.path}" fill="#0f172a"/>
-              </svg>
+              <img src="${qrDataUrl}" alt="Verification QR Code" width="${qrSizePx}" height="${qrSizePx}" style="display:inline-block;background:#fff;border:1px solid #e2e8f0;padding:2px" />
               <div style="font-size:9px">${escapeReceiptHtml(qrCaption)}</div>
             </div>`
-          : ''
+          : qrSvg
+            ? `<div style="text-align:center;margin:6px 0">
+                <svg width="${qrSizePx}" height="${qrSizePx}" viewBox="-2 -2 ${qrSvg.size + 4} ${qrSvg.size + 4}" xmlns="http://www.w3.org/2000/svg" style="display:inline-block;background:#fff">
+                  <rect x="-2" y="-2" width="${qrSvg.size + 4}" height="${qrSvg.size + 4}" fill="#ffffff"/>
+                  <path d="${qrSvg.path}" fill="#000000"/>
+                </svg>
+                <div style="font-size:9px">${escapeReceiptHtml(qrCaption)}</div>
+              </div>`
+            : ''
       }
       <div style="text-align:center;margin-top:6px;font-size:9px">Thank you for shopping with us!</div>
     </div>`;
@@ -398,7 +492,7 @@ export const PosReceiptModal: React.FC<{
       className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="POS Sale Receipt"
+      aria-label={isCreditNote ? 'KRA Credit Note' : 'POS Sale Receipt'}
     >
       <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full overflow-hidden flex flex-col max-h-[92vh]">
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
@@ -417,7 +511,7 @@ export const PosReceiptModal: React.FC<{
                         : 'bg-amber-50 text-[#D97706]'
                   }`}
                 >
-                  {receipt.etims.status.replace('_', ' ')}
+                  {isFiscalized ? 'KRA SIGNED' : 'PENDING FISCAL SYNC'}
                 </span>
               )}
             </div>
@@ -435,64 +529,94 @@ export const PosReceiptModal: React.FC<{
 
         <div className="p-5 overflow-y-auto space-y-3 text-xs font-mono bg-[#F5F7FA]">
           <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-2.5">
-            {isProvisionalOffline && (
-              <div className="rounded-lg bg-amber-50 border border-amber-300 px-3 py-1.5 text-[11px] font-bold text-[#B45309] text-center">
-                PROVISIONAL RECEIPT — QUEUED OFFLINE FOR eTIMS SYNC
-              </div>
-            )}
             {isCreditNote && (
-              <div className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-1.5 text-[11px] font-bold text-[#B45309] text-center">
-                CREDIT NOTE (rcptTyCd: R){' '}
-                {receipt.etims?.org_invc_no ? `· Orig Inv #${receipt.etims.org_invc_no}` : ''}
+              <div className="rounded-lg bg-amber-50 border border-amber-300 px-3 py-2 text-[11px] text-amber-950 space-y-0.5 text-center">
+                <p className="font-extrabold tracking-wide">CREDIT NOTE (rcptTyCd: R)</p>
+                <p className="text-[10px]">
+                  Original CU Inv No: <strong>{resolvedOrigCuInv || '—'}</strong>
+                </p>
+                {resolvedRefundReason && (
+                  <p className="text-[10px]">
+                    Reason: <strong>{resolvedRefundReason.label}</strong>
+                    {receipt.refundRestocked === false ? ' (No Stock Restock)' : ''}
+                  </p>
+                )}
               </div>
             )}
 
             <div className="text-center border-b border-dashed border-slate-300 pb-2.5">
               <p className="text-sm font-bold text-slate-900">{receipt.shopName}</p>
-              {receipt.kraPin && (
-                <p className="text-[11px] font-semibold text-slate-700">KRA PIN: {receipt.kraPin}</p>
-              )}
               {receipt.location && <p className="text-[11px] text-slate-500">{receipt.location}</p>}
+              {receipt.shopPhone && (
+                <p className="text-[11px] text-slate-700">TEL: {receipt.shopPhone}</p>
+              )}
+              {receipt.kraPin && (
+                <p className="text-[11px] font-semibold text-slate-800">PIN: {receipt.kraPin}</p>
+              )}
               <p className="text-[11px] text-slate-500 mt-1">
-                {formatDisplayDate(receipt.date)} · Cashier: {receipt.cashierName}
+                {kraTimestamp.dateLabel} {kraTimestamp.timeLabel} · Cashier: {receipt.cashierName}
               </p>
             </div>
 
-            <div className="space-y-1.5">
-              {receipt.lines.map((line, i) => (
-                <div key={`${line.name}-${i}`} className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <ProductThumbnail
-                      title={line.name}
-                      imageUrl={line.imageUrl}
-                      size="sm"
-                    />
-                    <div className="min-w-0">
-                      <p className="font-semibold text-slate-900 truncate">
-                        {line.name}{' '}
-                        {line.taxTyCd && (
-                          <span className="text-[10px] font-bold text-slate-500">
-                            [{line.taxTyCd}]
-                          </span>
-                        )}
-                      </p>
-                      <p className="text-[11px] text-slate-500">
-                        {formatQty(line.qty)} {line.unit} × {formatMoney(line.unitPrice)}
-                      </p>
-                    </div>
+            {(receipt.customerName || receipt.customerKraPin) && (
+              <div className="border-b border-dashed border-slate-200 pb-2 text-[11px] text-slate-700 space-y-0.5">
+                {receipt.customerName && (
+                  <div className="flex justify-between">
+                    <span>Customer</span>
+                    <span className="font-semibold">
+                      {receipt.customerName}
+                      {receipt.customerPhone ? ` · ${receipt.customerPhone}` : ''}
+                    </span>
                   </div>
-                  <span className="font-semibold text-slate-900 shrink-0 tabular-nums">
-                    {formatMoney(line.lineTotal)}
-                  </span>
-                </div>
-              ))}
+                )}
+                {receipt.customerKraPin && (
+                  <div className="flex justify-between">
+                    <span>Customer PIN</span>
+                    <span className="font-semibold">{receipt.customerKraPin}</span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              {receipt.lines.map((line, i) => {
+                const signedQty = isCreditNote ? -Math.abs(line.qty) : line.qty;
+                const signedLineTotal = isCreditNote ? -Math.abs(line.lineTotal) : line.lineTotal;
+                return (
+                  <div key={`${line.name}-${i}`} className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <ProductThumbnail
+                        title={line.name}
+                        imageUrl={line.imageUrl}
+                        size="sm"
+                      />
+                      <div className="min-w-0">
+                        <p className="font-semibold text-slate-900 truncate">
+                          {line.name}{' '}
+                          {line.taxTyCd && (
+                            <span className="text-[10px] font-bold text-slate-500">
+                              [{line.taxTyCd}]
+                            </span>
+                          )}
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          {formatQty(signedQty)} {line.unit} × {formatMoney(Math.abs(line.unitPrice))}
+                        </p>
+                      </div>
+                    </div>
+                    <span className="font-semibold text-slate-900 shrink-0 tabular-nums">
+                      {formatMoney(signedLineTotal)}
+                    </span>
+                  </div>
+                );
+              })}
             </div>
 
             <div className="border-t border-dashed border-slate-300 pt-2.5 space-y-1">
               {bandSummary.map((b) => (
                 <div key={b.band} className="flex justify-between text-[10px] text-slate-500">
                   <span>
-                    Tax Band {b.band} ({b.label})
+                    Tax Band [{b.band}] ({b.label})
                   </span>
                   <span className="tabular-nums">
                     {formatMoney(b.base)} · VAT {formatMoney(b.tax)}
@@ -512,30 +636,24 @@ export const PosReceiptModal: React.FC<{
                 </>
               )}
               <div className="flex justify-between text-sm font-bold text-slate-900 pt-0.5">
-                <span>TOTAL</span>
-                <span className="tabular-nums">{formatMoney(receipt.total)}</span>
+                <span>{isCreditNote ? 'TOTAL REFUND' : 'TOTAL'}</span>
+                <span className="tabular-nums">{formatMoney(signedGrandTotal)}</span>
               </div>
               <div className="flex justify-between text-[11px] text-slate-600">
-                <span>Method</span>
+                <span>{isCreditNote ? 'Refund Method' : 'Tender'}</span>
                 <span className="uppercase font-semibold">
                   {paymentMeta.label} ({paymentMeta.kraCode})
                 </span>
               </div>
-              {receipt.captureMode && (
-                <div className="flex justify-between text-[10px] text-slate-500">
-                  <span>Audit Capture</span>
-                  <span className="font-semibold">{receipt.captureMode}</span>
-                </div>
-              )}
               {receipt.paymentProvider && (
                 <div className="flex justify-between text-[11px] text-slate-600">
-                  <span>Provider / Channel</span>
+                  <span>Channel</span>
                   <span>{receipt.paymentProvider}</span>
                 </div>
               )}
               {receipt.paymentReference && (
                 <div className="flex justify-between text-[11px] text-slate-600">
-                  <span>Payment Ref / Auth</span>
+                  <span>Ref / Auth</span>
                   <span className="font-semibold">{receipt.paymentReference}</span>
                 </div>
               )}
@@ -565,25 +683,10 @@ export const PosReceiptModal: React.FC<{
                   </span>
                 </div>
               )}
-              {receipt.customerName && (
-                <div className="flex justify-between text-[11px] text-slate-600">
-                  <span>Customer</span>
-                  <span>
-                    {receipt.customerName}
-                    {receipt.customerPhone ? ` · ${receipt.customerPhone}` : ''}
-                  </span>
-                </div>
-              )}
               {receipt.creditDueDate && (
                 <div className="flex justify-between text-[11px] text-slate-600">
                   <span>Payment Due Date</span>
                   <span className="font-semibold">{formatDisplayDate(receipt.creditDueDate)}</span>
-                </div>
-              )}
-              {receipt.customerKraPin && (
-                <div className="flex justify-between text-[11px] text-slate-600">
-                  <span>Buyer KRA PIN</span>
-                  <span>{receipt.customerKraPin}</span>
                 </div>
               )}
               {changeDue > 0 && (
@@ -594,60 +697,70 @@ export const PosReceiptModal: React.FC<{
               )}
             </div>
 
-            {(receipt.etims || receipt.paymentQrPayload) && (
+            {(isFiscalized || hasEtimsActive || receipt.paymentQrPayload) && (
               <div className="border-t border-dashed border-slate-300 pt-2.5 space-y-2">
-                {receipt.etims && receipt.etims.mode !== 'disabled' && (
-                  <div className="space-y-0.5 text-[10px] text-slate-600">
-                    <p className="font-bold text-slate-800">
-                      KRA eTIMS ({receipt.etims.mode.toUpperCase()})
+                {isFiscalized && receipt.etims ? (
+                  <div className="space-y-0.5 text-[10px] text-slate-700">
+                    <p className="font-bold text-slate-900 text-center">
+                      KRA SCU INFORMATION
                     </p>
-                    {receipt.etims.cu_invc_no && (
-                      <p>CU Invoice No: {receipt.etims.cu_invc_no}</p>
-                    )}
-                    {receipt.etims.sdc_id && <p>SDC ID: {receipt.etims.sdc_id}</p>}
+                    <div className="flex justify-between">
+                      <span>Date: {kraTimestamp.dateLabel}</span>
+                      <span>Time: {kraTimestamp.timeLabel}</span>
+                    </div>
+                    <p>SCU ID: <strong>{receipt.etims.sdc_id || '—'}</strong></p>
+                    <p>CU Invoice No: <strong>{receipt.etims.cu_invc_no || '—'}</strong></p>
                     {receipt.etims.intrl_data && (
-                      <p className="break-all">Internal Data: {receipt.etims.intrl_data}</p>
+                      <p className="break-all">
+                        Internal Data: {formatKraHyphenatedCode(receipt.etims.intrl_data)}
+                      </p>
                     )}
                     {receipt.etims.rcpt_sign && (
-                      <p className="break-all">Signature: {receipt.etims.rcpt_sign}</p>
-                    )}
-                    {receipt.etims.error_message && (
-                      <p className="text-[#D92B2B] font-semibold">
-                        Status note: {receipt.etims.error_message}
+                      <p className="break-all">
+                        Receipt Sign: {formatKraHyphenatedCode(receipt.etims.rcpt_sign)}
                       </p>
                     )}
                   </div>
-                )}
+                ) : hasEtimsActive ? (
+                  <div className="rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-1.5 text-[10px] font-bold text-[#B45309] text-center">
+                    eTIMS Status: Pending Fiscal Sync (Queued)
+                    {receipt.etims?.error_message ? (
+                      <span className="block font-normal mt-0.5">{receipt.etims.error_message}</span>
+                    ) : null}
+                  </div>
+                ) : null}
 
-                {(receipt.etims?.qr_url || receipt.paymentQrPayload) && (
-                  <div className="flex items-center justify-center gap-3 pt-1">
-                    {receipt.etims?.qr_url && (
-                      <div className="flex flex-col items-center gap-1">
-                        <QrSvgGraphic
-                          value={receipt.etims.qr_url}
-                          label="KRA eTIMS Verification QR Code"
-                          sizePx={108}
-                        />
-                        <span className="text-[10px] text-slate-500">Scan to Verify KRA eTIMS</span>
-                      </div>
+                {(qrDataUrl || receipt.etims?.qr_url || receipt.paymentQrPayload) && (
+                  <div className="flex flex-col items-center gap-1 pt-1">
+                    {qrDataUrl ? (
+                      <img
+                        src={qrDataUrl}
+                        alt={receipt.etims?.qr_url ? 'KRA eTIMS Verification QR Code' : 'Payment QR Code'}
+                        width={112}
+                        height={112}
+                        className="bg-white rounded-lg border border-slate-200 p-1"
+                      />
+                    ) : (
+                      <QrSvgGraphic
+                        value={receipt.etims?.qr_url || receipt.paymentQrPayload || ''}
+                        label="Verification QR Code"
+                        sizePx={112}
+                      />
                     )}
-                    {receipt.paymentQrPayload && !receipt.etims?.qr_url && (
-                      <div className="flex flex-col items-center gap-1">
-                        <QrSvgGraphic
-                          value={receipt.paymentQrPayload}
-                          label="Digital Payment QR Code"
-                          sizePx={108}
-                        />
-                        <span className="text-[10px] text-slate-500">Scan to Pay QR</span>
-                      </div>
-                    )}
+                    <span className="text-[10px] text-slate-500">
+                      {receipt.etims?.qr_url ? 'Scan to Verify KRA eTIMS' : 'Scan to Pay QR'}
+                    </span>
                   </div>
                 )}
               </div>
             )}
+
+            <p className="text-center text-[10px] text-slate-500 pt-1">
+              Thank you for shopping with us!
+            </p>
           </div>
 
-          {confirmCredit && canCreditNote && receipt.receiptId && onIssueCreditNote && (
+          {!onOpenCreditNote && confirmCredit && canCreditNote && receipt.receiptId && onIssueCreditNote && (
             <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 space-y-2 font-sans">
               <p className="text-xs font-bold text-amber-950">
                 Issue KRA Credit Note (Returns Stock &amp; Reverses Output VAT)
@@ -700,11 +813,17 @@ export const PosReceiptModal: React.FC<{
             <button
               type="button"
               disabled={saving}
-              onClick={() => setConfirmCredit(true)}
+              onClick={() => {
+                if (onOpenCreditNote) {
+                  onOpenCreditNote(receipt);
+                } else {
+                  setConfirmCredit(true);
+                }
+              }}
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-amber-300 bg-amber-50 text-xs font-semibold text-[#B45309] hover:bg-amber-100 min-h-[38px]"
             >
               <FileWarning className="w-3.5 h-3.5" />
-              Credit Note
+              Issue Credit Note
             </button>
           )}
           <a
@@ -767,6 +886,361 @@ export const PosReceiptModal: React.FC<{
             Done
           </button>
         </div>
+      </div>
+    </div>
+  );
+};
+
+export interface CreditNoteModalProps {
+  open: boolean;
+  receipt: PosReceiptData | null;
+  existingSales: VendorSale[];
+  etimsConfig: EtimsVendorConfig;
+  saving: boolean;
+  onClose: () => void;
+  onSubmit: (payload: {
+    receipt_id: string;
+    rfd_rsn_cd: KraRefundReasonCode;
+    reason: string;
+    refund_payment_method: SalePaymentMethod;
+    items: Array<{ sale_id?: string; sku_id?: string; qty: number }>;
+  }) => Promise<void>;
+}
+
+export const CreditNoteModal: React.FC<CreditNoteModalProps> = ({
+  open,
+  receipt,
+  existingSales,
+  etimsConfig,
+  saving,
+  onClose,
+  onSubmit,
+}) => {
+  const [rfdRsnCd, setRfdRsnCd] = useState<KraRefundReasonCode>('06');
+  const [reasonNote, setReasonNote] = useState('');
+  const [refundMethod, setRefundMethod] = useState<SalePaymentMethod>('cash');
+  const [lineQtys, setLineQtys] = useState<Record<string, string>>({});
+  const [error, setError] = useState('');
+
+  const lineRows = useMemo(() => {
+    if (!receipt) return [];
+    const origReceiptId = receipt.receiptId || '';
+    const priorCredits = origReceiptId
+      ? existingSales.filter(
+          (s) => s.rcpt_ty_cd === 'R' && s.credit_note_of_receipt_id === origReceiptId
+        )
+      : [];
+    const refundedMap = new Map<string, number>();
+    for (const cr of priorCredits) {
+      const key = cr.credit_note_of_sale_id || cr.sku_id;
+      refundedMap.set(key, (refundedMap.get(key) || 0) + Math.abs(cr.qty));
+    }
+    return receipt.lines.map((line, idx) => {
+      const key = line.saleId || line.skuId || `line_${idx}`;
+      const already =
+        (line.saleId ? refundedMap.get(line.saleId) : undefined) ??
+        (line.skuId ? refundedMap.get(line.skuId) : undefined) ??
+        0;
+      const origQty = Math.abs(line.qty);
+      const remainingQty = Math.max(0, Math.round((origQty - already) * 1000) / 1000);
+      return {
+        key,
+        saleId: line.saleId,
+        skuId: line.skuId,
+        name: line.name,
+        unit: line.unit,
+        unitPrice: Math.abs(line.unitPrice),
+        origQty,
+        remainingQty,
+        taxTyCd: line.taxTyCd || 'B',
+      };
+    });
+  }, [existingSales, receipt]);
+
+  useEffect(() => {
+    if (open && receipt) {
+      setRfdRsnCd('06');
+      setReasonNote('');
+      setRefundMethod(
+        receipt.paymentMethod === 'split' || receipt.paymentMethod === 'credit'
+          ? 'cash'
+          : receipt.paymentMethod || 'cash'
+      );
+      const initQtys: Record<string, string> = {};
+      for (const r of lineRows) {
+        initQtys[r.key] = r.remainingQty > 0 ? String(r.remainingQty) : '0';
+      }
+      setLineQtys(initQtys);
+      setError('');
+    }
+  }, [open, receipt, lineRows]);
+
+  if (!open || !receipt || !receipt.receiptId) return null;
+
+  const reasonSpec = getKraRefundReasonSpec(rfdRsnCd);
+  const etimsActive = etimsConfig.mode !== 'disabled' && isValidKraPin(etimsConfig.tin);
+  const hasSignedOriginal = Boolean(
+    receipt.etims?.cu_invc_no &&
+      (receipt.etims.status === 'fiscalized' || receipt.etims.status === 'vscu_signed')
+  );
+  const blockedByUnsignedOriginal = etimsActive && !hasSignedOriginal;
+  const totalRefundAmount = lineRows.reduce((acc, r) => {
+    const q = Math.max(0, Math.min(r.remainingQty, Number(lineQtys[r.key] || 0) || 0));
+    return acc + Math.round(q * r.unitPrice * 100) / 100;
+  }, 0);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    if (blockedByUnsignedOriginal) {
+      setError('Original receipt must be fiscalized with a KRA CU Invoice Number first.');
+      return;
+    }
+    const selectedItems = lineRows
+      .map((r) => ({
+        sale_id: r.saleId,
+        sku_id: r.skuId,
+        qty: Math.round(Math.max(0, Number(lineQtys[r.key] || 0) || 0) * 1000) / 1000,
+        remaining: r.remainingQty,
+        name: r.name,
+      }))
+      .filter((x) => x.qty > 0);
+
+    if (selectedItems.length === 0) {
+      setError('Enter a refund quantity greater than 0 for at least one line item.');
+      return;
+    }
+    for (const item of selectedItems) {
+      if (item.qty > item.remaining + 0.0001) {
+        setError(`Cannot refund more than ${item.remaining} remaining unit(s) of "${item.name}".`);
+        return;
+      }
+    }
+
+    try {
+      await onSubmit({
+        receipt_id: receipt.receiptId!,
+        rfd_rsn_cd: rfdRsnCd,
+        reason: reasonNote.trim() || reasonSpec.label,
+        refund_payment_method: refundMethod,
+        items: selectedItems.map(({ sale_id, sku_id, qty }) => ({
+          ...(sale_id ? { sale_id } : {}),
+          ...(sku_id ? { sku_id } : {}),
+          qty,
+        })),
+      });
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to issue Credit Note');
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Issue KRA eTIMS Credit Note"
+    >
+      <div className="bg-white rounded-2xl border border-slate-200 max-w-xl w-full max-h-[92vh] flex flex-col overflow-hidden shadow-2xl">
+        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+          <div>
+            <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+              <FileWarning className="w-4 h-4 text-[#D97706]" />
+              Issue KRA Credit Note
+            </h3>
+            <p className="text-xs text-slate-500 font-mono">
+              Receipt {receipt.receiptNo}
+              {receipt.etims?.cu_invc_no ? ` · CU Inv #${receipt.etims.cu_invc_no}` : ''}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close credit note dialog"
+            className="p-1.5 text-slate-400 hover:text-slate-700"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="p-5 overflow-y-auto space-y-4 text-xs flex-1 min-h-0">
+          {blockedByUnsignedOriginal && (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-[#D92B2B] flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-bold">Original receipt is not fiscalized yet</p>
+                <p className="text-[11px]">
+                  KRA eTIMS requires a signed original CU Invoice Number before submitting a Credit Note. Sync your eTIMS queue first.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {error && (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-[#D92B2B] flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">
+                KRA Refund Reason Code (rfdRsnCd) *
+              </label>
+              <select
+                value={rfdRsnCd}
+                onChange={(e) => setRfdRsnCd(normalizeKraRefundReasonCode(e.target.value))}
+                className="w-full min-h-[38px] rounded-xl border border-slate-300 bg-white px-3 font-semibold text-slate-900"
+              >
+                {KRA_REFUND_REASONS.map((r) => (
+                  <option key={r.code} value={r.code}>
+                    {r.label}
+                  </option>
+                ))}
+              </select>
+              <p className="text-[10px] text-slate-500 mt-1">{reasonSpec.description}</p>
+            </div>
+
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">
+                Refund Payout Method
+              </label>
+              <select
+                value={refundMethod}
+                onChange={(e) => setRefundMethod(e.target.value as SalePaymentMethod)}
+                className="w-full min-h-[38px] rounded-xl border border-slate-300 bg-white px-3 font-semibold text-slate-900"
+              >
+                <option value="cash">Cash (01)</option>
+                <option value="mpesa">M-Pesa (05)</option>
+                <option value="bank_transfer">Bank Transfer (06)</option>
+                <option value="card">Bank Card Reversal (04)</option>
+              </select>
+            </div>
+          </div>
+
+          {!reasonSpec.restocksInventory && (
+            <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-amber-950 text-[11px] font-semibold">
+              Damaged / Wasted Goods ({reasonSpec.code}) — returned quantity will NOT be added back to sellable inventory.
+            </div>
+          )}
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label className="font-bold text-slate-700 uppercase tracking-wide text-[11px]">
+                Select Partial or Full Refund Quantities
+              </label>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next: Record<string, string> = {};
+                    for (const r of lineRows) next[r.key] = String(r.remainingQty);
+                    setLineQtys(next);
+                  }}
+                  className="px-2 py-1 rounded-lg border border-slate-300 bg-white text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Full Refund
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next: Record<string, string> = {};
+                    for (const r of lineRows) next[r.key] = '0';
+                    setLineQtys(next);
+                  }}
+                  className="px-2 py-1 rounded-lg border border-slate-300 bg-white text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Zero All
+                </button>
+              </div>
+            </div>
+
+            <div className="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-slate-50/70">
+              {lineRows.map((row) => {
+                const qtyNum = Math.max(
+                  0,
+                  Math.min(row.remainingQty, Number(lineQtys[row.key] || 0) || 0)
+                );
+                const lineAmt = Math.round(qtyNum * row.unitPrice * 100) / 100;
+                return (
+                  <div
+                    key={row.key}
+                    className="p-3 flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="font-bold text-slate-900 truncate">
+                        {row.name}{' '}
+                        <span className="text-[10px] text-slate-500">[{row.taxTyCd}]</span>
+                      </p>
+                      <p className="text-[11px] text-slate-500 font-mono">
+                        Sold {formatQty(row.origQty)} {row.unit} · Remaining refundable:{' '}
+                        <strong>{formatQty(row.remainingQty)}</strong> @ {formatMoney(row.unitPrice)}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <input
+                        type="number"
+                        min={0}
+                        max={row.remainingQty}
+                        step="any"
+                        disabled={row.remainingQty <= 0}
+                        value={lineQtys[row.key] ?? '0'}
+                        onChange={(e) =>
+                          setLineQtys((prev) => ({ ...prev, [row.key]: e.target.value }))
+                        }
+                        aria-label={`Refund quantity for ${row.name}`}
+                        className="w-20 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-right font-mono font-bold"
+                      />
+                      <span className="w-24 text-right font-mono font-bold text-slate-900 tabular-nums">
+                        -{formatMoney(lineAmt)}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <div>
+            <label className="block font-semibold text-slate-700 mb-1">
+              Optional Note (Customer / Audit Reference)
+            </label>
+            <input
+              type="text"
+              value={reasonNote}
+              onChange={(e) => setReasonNote(e.target.value)}
+              placeholder={`e.g. ${reasonSpec.label}`}
+              className="w-full min-h-[38px] rounded-xl border border-slate-300 bg-white px-3"
+            />
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 flex items-center justify-between">
+            <span className="font-semibold text-slate-700">Credit Note Total Refund</span>
+            <span className="text-base font-extrabold font-mono text-[#D97706] tabular-nums">
+              -{formatMoney(totalRefundAmount)}
+            </span>
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving || blockedByUnsignedOriginal || totalRefundAmount <= 0}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#D97706] hover:bg-[#B45309] text-white text-xs font-bold disabled:opacity-50"
+            >
+              <FileWarning className="w-3.5 h-3.5" />
+              {saving ? 'Issuing Credit Note...' : 'Submit KRA Credit Note'}
+            </button>
+          </div>
+        </form>
       </div>
     </div>
   );
@@ -1789,7 +2263,6 @@ export const EtimsSettingsModal: React.FC<{
     bhf_id?: string;
     dvc_srl_no?: string;
     env?: 'sandbox' | 'production';
-    cmc_key?: string;
     clear_cmc_key?: boolean;
     vscu_endpoint_url?: string;
     default_tax_ty_cd?: KraTaxTypeCode;
@@ -1799,6 +2272,19 @@ export const EtimsSettingsModal: React.FC<{
     category_tax_rules?: Record<string, CategoryTaxRule>;
     scheduled_tax_rules?: ScheduledTaxRule[];
   }) => Promise<void>;
+  onInitDevice?: (payload: {
+    tin: string;
+    bhf_id: string;
+    dvc_srl_no: string;
+    env: 'sandbox' | 'production';
+  }) => Promise<{ ok: boolean; message: string; sdc_id?: string; mrc_no?: string }>;
+  onTestConnection?: (payload: {
+    mode: EtimsIntegrationMode;
+    tin: string;
+    bhf_id: string;
+    env: 'sandbox' | 'production';
+    vscu_endpoint_url?: string;
+  }) => Promise<{ ok: boolean; message: string }>;
   onSyncQueue: () => Promise<void>;
   onNotify: (msg: string, tone?: 'ok' | 'err') => void;
 }> = ({
@@ -1809,6 +2295,8 @@ export const EtimsSettingsModal: React.FC<{
   businessType,
   onClose,
   onSaveConfig,
+  onInitDevice,
+  onTestConnection,
   onSyncQueue,
   onNotify,
 }) => {
@@ -1821,7 +2309,6 @@ export const EtimsSettingsModal: React.FC<{
   const [bhfId, setBhfId] = useState(config.bhf_id || '00');
   const [dvcSrlNo, setDvcSrlNo] = useState(config.dvc_srl_no || '');
   const [env, setEnv] = useState<'sandbox' | 'production'>(config.env || 'sandbox');
-  const [cmcKey, setCmcKey] = useState('');
   const [clearCmcKey, setClearCmcKey] = useState(false);
   const [vscuUrl, setVscuUrl] = useState(config.vscu_endpoint_url || 'http://127.0.0.1:8088');
   const [defaultTaxTyCd, setDefaultTaxTyCd] = useState<KraTaxTypeCode>(
@@ -1845,6 +2332,10 @@ export const EtimsSettingsModal: React.FC<{
   const [newSchedDate, setNewSchedDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [newSchedCat, setNewSchedCat] = useState('');
   const [newSchedTaxCd, setNewSchedTaxCd] = useState<KraTaxTypeCode>('B');
+  const [initBusy, setInitBusy] = useState(false);
+  const [initStatus, setInitStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  const [testBusy, setTestBusy] = useState(false);
+  const [oscuProbeMsg, setOscuProbeMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [vscuProbeMsg, setVscuProbeMsg] = useState('');
   const [error, setError] = useState('');
 
@@ -1852,15 +2343,17 @@ export const EtimsSettingsModal: React.FC<{
     if (open) {
       setActiveSection('general');
       setMode(config.mode || 'disabled');
-      setTaxRegime(config.tax_regime || 'vat_registered');
+      const reg = config.tax_regime || 'vat_registered';
+      setTaxRegime(reg);
       setTin(config.tin || '');
       setBhfId(config.bhf_id || '00');
       setDvcSrlNo(config.dvc_srl_no || '');
       setEnv(config.env || 'sandbox');
-      setCmcKey('');
       setClearCmcKey(false);
       setVscuUrl(config.vscu_endpoint_url || 'http://127.0.0.1:8088');
-      setDefaultTaxTyCd(config.default_tax_ty_cd || 'B');
+      setDefaultTaxTyCd(
+        reg === 'non_vat' || reg === 'turnover_tax' ? 'D' : config.default_tax_ty_cd || 'B'
+      );
       setPricesTaxInclusive(config.prices_tax_inclusive !== false);
       setLevyPct(String(config.catering_or_levy_pct || 0));
       setAutoFiscalizePos(config.auto_fiscalize_pos !== false);
@@ -1873,6 +2366,8 @@ export const EtimsSettingsModal: React.FC<{
       setNewSchedDate(new Date().toISOString().slice(0, 10));
       setNewSchedCat('');
       setNewSchedTaxCd('B');
+      setInitStatus(null);
+      setOscuProbeMsg(null);
       setVscuProbeMsg('');
       setError('');
     }
@@ -1880,7 +2375,63 @@ export const EtimsSettingsModal: React.FC<{
 
   if (!open) return null;
 
+  const isNonVatOrTot = taxRegime === 'non_vat' || taxRegime === 'turnover_tax';
   const pendingQueue = queue.filter((q) => q.status !== 'synced');
+
+  const handleInitOscuDevice = async () => {
+    setError('');
+    setInitStatus(null);
+    const cleanTin = tin.trim().toUpperCase();
+    if (!isValidKraPin(cleanTin)) {
+      setError('Enter a valid 11-character KRA PIN (e.g. P051234567A) first.');
+      return;
+    }
+    if (!dvcSrlNo.trim()) {
+      setError('Enter your KRA Device Serial Number (dvcSrlNo) first.');
+      return;
+    }
+    if (!onInitDevice) return;
+    setInitBusy(true);
+    try {
+      const res = await onInitDevice({
+        tin: cleanTin,
+        bhf_id: bhfId.trim() || '00',
+        dvc_srl_no: dvcSrlNo.trim(),
+        env,
+      });
+      setInitStatus({ ok: res.ok, text: res.message });
+      if (res.ok) setClearCmcKey(false);
+    } catch (err) {
+      setInitStatus({
+        ok: false,
+        text: err instanceof Error ? err.message : 'OSCU device initialization failed.',
+      });
+    } finally {
+      setInitBusy(false);
+    }
+  };
+
+  const handleTestOscu = async () => {
+    setOscuProbeMsg(null);
+    if (!onTestConnection) return;
+    setTestBusy(true);
+    try {
+      const res = await onTestConnection({
+        mode: 'oscu',
+        tin: tin.trim().toUpperCase(),
+        bhf_id: bhfId.trim() || '00',
+        env,
+      });
+      setOscuProbeMsg({ ok: res.ok, text: res.message });
+    } catch (err) {
+      setOscuProbeMsg({
+        ok: false,
+        text: err instanceof Error ? err.message : 'OSCU connection check failed.',
+      });
+    } finally {
+      setTestBusy(false);
+    }
+  };
 
   const handleTestVscu = async () => {
     const cleanUrl = vscuUrl.trim().replace(/\/+$/, '');
@@ -1889,6 +2440,15 @@ export const EtimsSettingsModal: React.FC<{
       return;
     }
     setVscuProbeMsg('Testing local VSCU daemon...');
+    if (onTestConnection) {
+      void onTestConnection({
+        mode: 'vscu',
+        tin: tin.trim().toUpperCase(),
+        bhf_id: bhfId.trim() || '00',
+        env,
+        vscu_endpoint_url: cleanUrl,
+      }).catch(() => undefined);
+    }
     try {
       const controller = new AbortController();
       const t = window.setTimeout(() => controller.abort(), 3500);
@@ -1911,7 +2471,7 @@ export const EtimsSettingsModal: React.FC<{
     } catch (err) {
       setVscuProbeMsg(
         err instanceof Error
-          ? `Could not reach VSCU from this browser (${err.message}). Ensure KRA VSCU JAR is running on LAN/localhost with CORS enabled.`
+          ? `Could not reach VSCU from this browser (${err.message}). Ensure KRA VSCU JAR is running on LAN/localhost with HTTPS or Private Network permission enabled.`
           : 'Could not reach local VSCU daemon.'
       );
     }
@@ -1925,10 +2485,6 @@ export const EtimsSettingsModal: React.FC<{
       setError('Enter a valid 11-character KRA PIN (e.g. P051234567A or A001234567B).');
       return;
     }
-    if (mode === 'oscu' && !config.has_cmc_key && !cmcKey.trim()) {
-      setError('OSCU Cloud API requires your KRA Communication Key (cmcKey).');
-      return;
-    }
     try {
       await onSaveConfig({
         mode,
@@ -1937,10 +2493,9 @@ export const EtimsSettingsModal: React.FC<{
         bhf_id: bhfId.trim() || '00',
         dvc_srl_no: dvcSrlNo.trim(),
         env,
-        ...(cmcKey.trim() ? { cmc_key: cmcKey.trim() } : {}),
         ...(clearCmcKey ? { clear_cmc_key: true } : {}),
         vscu_endpoint_url: vscuUrl.trim() || 'http://127.0.0.1:8088',
-        default_tax_ty_cd: defaultTaxTyCd,
+        default_tax_ty_cd: isNonVatOrTot ? 'D' : defaultTaxTyCd,
         prices_tax_inclusive: pricesTaxInclusive,
         catering_or_levy_pct: Math.max(0, Math.min(25, Number(levyPct || 0) || 0)),
         auto_fiscalize_pos: autoFiscalizePos,
@@ -2036,7 +2591,7 @@ export const EtimsSettingsModal: React.FC<{
                   {
                     id: 'oscu',
                     title: 'OSCU (Cloud API)',
-                    desc: 'Direct cloud-to-KRA fiscal signing via cmcKey',
+                    desc: 'Direct cloud-to-KRA fiscal signing via Device Init',
                   },
                   {
                     id: 'vscu',
@@ -2068,7 +2623,13 @@ export const EtimsSettingsModal: React.FC<{
               <label className="block font-semibold text-slate-700 mb-1">Business Tax Regime</label>
               <select
                 value={taxRegime}
-                onChange={(e) => setTaxRegime(e.target.value as BusinessTaxRegime)}
+                onChange={(e) => {
+                  const nextReg = e.target.value as BusinessTaxRegime;
+                  setTaxRegime(nextReg);
+                  if (nextReg === 'non_vat' || nextReg === 'turnover_tax') {
+                    setDefaultTaxTyCd('D');
+                  }
+                }}
                 className="w-full min-h-[38px] rounded-xl border border-slate-300 bg-white px-3"
               >
                 <option value="vat_registered">VAT Registered (16% / 8% / 0% / Exempt)</option>
@@ -2127,9 +2688,10 @@ export const EtimsSettingsModal: React.FC<{
                 Default SKU Tax Code
               </label>
               <select
-                value={defaultTaxTyCd}
+                value={isNonVatOrTot ? 'D' : defaultTaxTyCd}
+                disabled={isNonVatOrTot}
                 onChange={(e) => setDefaultTaxTyCd(e.target.value as KraTaxTypeCode)}
-                className="w-full min-h-[38px] rounded-xl border border-slate-300 bg-white px-3"
+                className="w-full min-h-[38px] rounded-xl border border-slate-300 bg-white px-3 disabled:bg-slate-100 disabled:text-slate-600"
               >
                 {Object.values(ETIMS_TAX_TYPE_LABELS).map((t) => (
                   <option key={t.code} value={t.code}>
@@ -2137,44 +2699,69 @@ export const EtimsSettingsModal: React.FC<{
                   </option>
                 ))}
               </select>
+              {isNonVatOrTot && (
+                <p className="text-[10px] text-slate-500 mt-0.5">
+                  Locked to D (Non-VAT) for Non-VAT / TOT regime.
+                </p>
+              )}
             </div>
           </div>
 
           {mode === 'oscu' && (
-            <div className="rounded-xl border border-[#BCE6C6] bg-[#ECF9F0]/60 p-3.5 space-y-2">
+            <div className="rounded-xl border border-[#BCE6C6] bg-[#ECF9F0]/60 p-3.5 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="font-bold text-slate-800">
-                  OSCU Communication Key (cmcKey — Encrypted at Rest)
-                </label>
-                {config.has_cmc_key && (
-                  <span className="text-[11px] font-mono font-semibold text-[#248F3B]">
-                    Configured {config.cmc_key_masked || '••••'}
-                  </span>
-                )}
+                <div>
+                  <p className="font-bold text-slate-900 flex items-center gap-1.5">
+                    <KeyRound className="w-3.5 h-3.5 text-[#248F3B]" />
+                    OSCU Communication Key (cmcKey — Provisioned via KRA)
+                  </p>
+                  <p className="text-[11px] text-slate-600 mt-0.5">
+                    Fetched securely from KRA <span className="font-mono">/selectInitOsdcInfo</span> and stored XChaCha20-encrypted on the server.
+                  </p>
+                </div>
+                <span
+                  className={`px-2.5 py-1 rounded-full text-[10px] font-bold uppercase ${
+                    config.has_cmc_key && !clearCmcKey
+                      ? 'bg-[#2EAB48] text-white'
+                      : 'bg-amber-100 text-amber-900'
+                  }`}
+                >
+                  {config.has_cmc_key && !clearCmcKey
+                    ? `Active (${config.cmc_key_masked || '••••••••'})`
+                    : clearCmcKey
+                      ? 'Marked for Clear'
+                      : 'Not Initialized'}
+                </span>
               </div>
-              <div className="flex flex-wrap gap-2">
-                <input
-                  type="password"
-                  value={cmcKey}
-                  onChange={(e) => {
-                    setCmcKey(e.target.value);
-                    if (e.target.value) setClearCmcKey(false);
-                  }}
-                  placeholder={
-                    config.has_cmc_key
-                      ? 'Leave blank to keep existing cmcKey, or paste new key to rotate'
-                      : 'Paste KRA OSCU cmcKey'
-                  }
-                  className="flex-1 min-w-[200px] min-h-[38px] rounded-xl border border-slate-300 bg-white px-3 font-mono"
-                />
+
+              <div className="flex flex-wrap items-center gap-2">
+                {onInitDevice && (
+                  <button
+                    type="button"
+                    disabled={initBusy || saving}
+                    onClick={() => void handleInitOscuDevice()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white font-bold text-xs disabled:opacity-50"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    {initBusy ? 'Initializing...' : 'Initialize Device & Fetch cmcKey'}
+                  </button>
+                )}
+                {onTestConnection && (
+                  <button
+                    type="button"
+                    disabled={testBusy || saving}
+                    onClick={() => void handleTestOscu()}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#BCE6C6] bg-white text-[#248F3B] font-semibold text-xs hover:bg-[#ECF9F0] disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${testBusy ? 'animate-spin' : ''}`} />
+                    {testBusy ? 'Testing...' : 'Test Connection'}
+                  </button>
+                )}
                 {config.has_cmc_key && (
                   <button
                     type="button"
-                    onClick={() => {
-                      setClearCmcKey((v) => !v);
-                      setCmcKey('');
-                    }}
-                    className={`px-3 py-1.5 rounded-xl border text-xs font-semibold ${
+                    onClick={() => setClearCmcKey((v) => !v)}
+                    className={`px-3 py-2 rounded-xl border text-xs font-semibold ${
                       clearCmcKey
                         ? 'border-[#D92B2B] bg-red-50 text-[#D92B2B]'
                         : 'border-slate-300 bg-white text-slate-700'
@@ -2184,6 +2771,25 @@ export const EtimsSettingsModal: React.FC<{
                   </button>
                 )}
               </div>
+
+              {initStatus && (
+                <p
+                  className={`text-[11px] font-medium ${
+                    initStatus.ok ? 'text-[#248F3B]' : 'text-[#D92B2B]'
+                  }`}
+                >
+                  {initStatus.text}
+                </p>
+              )}
+              {oscuProbeMsg && (
+                <p
+                  className={`text-[11px] font-medium ${
+                    oscuProbeMsg.ok ? 'text-[#248F3B]' : 'text-[#D92B2B]'
+                  }`}
+                >
+                  {oscuProbeMsg.text}
+                </p>
+              )}
             </div>
           )}
 
@@ -2208,6 +2814,10 @@ export const EtimsSettingsModal: React.FC<{
                   Test Connection
                 </button>
               </div>
+              <p className="text-[11px] text-sky-900 leading-relaxed">
+                Non-<span className="font-mono">127.0.0.1</span> LAN IPs (e.g.{' '}
+                <span className="font-mono">192.168.1.50:8088</span>) called from an HTTPS tab require local HTTPS on your VSCU JAR or enabling Private Network Access / insecure-localhost in your browser settings.
+              </p>
               {vscuProbeMsg && <p className="text-[11px] text-slate-700">{vscuProbeMsg}</p>}
             </div>
           )}

@@ -1,5 +1,6 @@
 import { normalizeBusinessVerticalId } from './businessVerticals.ts';
 import {
+  DEFAULT_BUSINESS_TYPE_CONFIGS,
   DEFAULT_FREE_SKU_LIMITS_BY_VERTICAL,
   SUBSCRIPTION_TIER_ORDER,
   normalizeSubscriptionTierId,
@@ -10,6 +11,7 @@ import type {
   BusinessEntitlementSummary,
   BusinessFeatureGates,
   DowngradeStage,
+  EtimsBillingSource,
   PlatformPricingConfig,
   SubscriptionTierId,
   VendorStaffMember,
@@ -57,7 +59,9 @@ export function resolveFreeSkuLimitForVertical(
 ): number {
   const verticalId = normalizeBusinessVerticalId(businessType);
   const configuredMap = pricing?.free_sku_limits_by_vertical;
+  const matrixFree = pricing?.business_type_configs?.[verticalId]?.free;
   const raw =
+    (typeof matrixFree === 'number' ? matrixFree : undefined) ??
     (configuredMap && typeof configuredMap[verticalId] === 'number'
       ? configuredMap[verticalId]
       : undefined) ??
@@ -67,6 +71,38 @@ export function resolveFreeSkuLimitForVertical(
   return Number.isFinite(Number(raw)) && Number(raw) >= 5
     ? Math.round(Number(raw))
     : DEFAULT_FREE_BASE_SKUS;
+}
+
+export function resolveDynamicSkuLimit(
+  businessType: string | null | undefined,
+  tier: SubscriptionTierId,
+  pricing?: PlatformPricingConfig | null
+): number | null {
+  const verticalId = normalizeBusinessVerticalId(businessType);
+  const tierSpec = resolveSubscriptionTierSpec(tier, pricing);
+  if (tier === 'free') {
+    const baseFree = resolveFreeSkuLimitForVertical(verticalId, pricing);
+    const freeTierConfiguredBase =
+      pricing?.subscription_tiers?.free?.max_skus ?? DEFAULT_FREE_BASE_SKUS;
+    const scaledFree =
+      freeTierConfiguredBase !== null &&
+      freeTierConfiguredBase > 0 &&
+      freeTierConfiguredBase !== DEFAULT_FREE_BASE_SKUS
+        ? Math.max(5, Math.round((baseFree * freeTierConfiguredBase) / DEFAULT_FREE_BASE_SKUS))
+        : baseFree;
+    return Math.min(scaledFree, tierSpec.max_skus ?? scaledFree);
+  }
+  const matrixVal = pricing?.business_type_configs?.[verticalId]?.[tier];
+  if (matrixVal !== undefined) {
+    return matrixVal === null ? null : Math.max(5, Math.round(matrixVal));
+  }
+  const defaultMatrixVal = DEFAULT_BUSINESS_TYPE_CONFIGS[verticalId]?.[tier];
+  if (defaultMatrixVal !== undefined) {
+    if (defaultMatrixVal === null) return null;
+    if (tierSpec.max_skus === null) return null;
+    return defaultMatrixVal;
+  }
+  return tierSpec.max_skus;
 }
 
 export function isOverrideActive(
@@ -97,7 +133,8 @@ export function applySubscriptionDiscount(
 
 export function resolveFeatureGatesForTier(
   effectiveTier: SubscriptionTierId,
-  exempt: boolean
+  exempt: boolean,
+  modularEtimsActive = false
 ): BusinessFeatureGates {
   if (exempt) {
     return {
@@ -125,7 +162,7 @@ export function resolveFeatureGatesForTier(
     batch_expiry_tracking: rank >= tierRank('growth'),
     profit_analytics: rank >= tierRank('growth'),
     purchase_orders: rank >= tierRank('growth'),
-    kra_etims: rank >= tierRank('business'),
+    kra_etims: rank >= tierRank('growth') || modularEtimsActive,
     wholesale_tiered_pricing: rank >= tierRank('business'),
     multi_branch_transfers: rank >= tierRank('business'),
     erp_connectors: rank >= tierRank('enterprise'),
@@ -142,6 +179,10 @@ export function resolveEffectiveBusinessEntitlements(opts: {
   paidUntil?: string | null;
   growthTrialStartedAt?: string | null;
   growthTrialEndsAt?: string | null;
+  etimsEnabled?: boolean | number | null;
+  etimsExpiresAt?: string | null;
+  etimsSource?: EtimsBillingSource | string | null;
+  etimsOverrideReason?: string | null;
   pricing?: PlatformPricingConfig | null;
   override?: VendorSubscriptionOverride | null;
   skuCount?: number;
@@ -251,21 +292,9 @@ export function resolveEffectiveBusinessEntitlements(opts: {
 
   const effectiveSpec = resolveSubscriptionTierSpec(effectiveTier, opts.pricing);
   const baseFreeSkuLimit = resolveFreeSkuLimitForVertical(businessType, opts.pricing);
-  const freeTierConfiguredBase =
-    opts.pricing?.subscription_tiers?.free?.max_skus ?? DEFAULT_FREE_BASE_SKUS;
-  // Scale dynamic vertical cap relative to the admin's configured Free base SKU limit (default 120)
-  const scaledFreeSkuLimit =
-    freeTierConfiguredBase !== null &&
-    freeTierConfiguredBase > 0 &&
-    freeTierConfiguredBase !== DEFAULT_FREE_BASE_SKUS
-      ? Math.max(5, Math.round((baseFreeSkuLimit * freeTierConfiguredBase) / DEFAULT_FREE_BASE_SKUS))
-      : baseFreeSkuLimit;
-
   const maxSkus = exemption.exempt
     ? null
-    : effectiveTier === 'free'
-      ? Math.min(scaledFreeSkuLimit, effectiveSpec.max_skus ?? scaledFreeSkuLimit)
-      : effectiveSpec.max_skus;
+    : resolveDynamicSkuLimit(businessType, effectiveTier, opts.pricing);
 
   const maxTills = exemption.exempt ? null : effectiveSpec.max_tills;
   const maxUsers = exemption.exempt ? null : effectiveSpec.max_users;
@@ -284,7 +313,34 @@ export function resolveEffectiveBusinessEntitlements(opts: {
   const nearSkuCap =
     maxSkus !== null && maxSkus > 0 ? skuCount >= Math.ceil(maxSkus * 0.8) : false;
   const atSkuCap = maxSkus !== null && maxSkus > 0 ? skuCount >= maxSkus : false;
-  const featureGates = resolveFeatureGatesForTier(effectiveTier, exemption.exempt);
+
+  const etimsExpStr = opts.etimsExpiresAt || null;
+  const etimsExpMs = etimsExpStr ? Date.parse(etimsExpStr) : NaN;
+  const rawEtimsFlag = Boolean(opts.etimsEnabled);
+  const rawEtimsSource =
+    opts.etimsSource === 'admin_override' || opts.etimsSource === 'addon_paid' || opts.etimsSource === 'tier_included'
+      ? opts.etimsSource
+      : 'disabled';
+  const modularAddonValid =
+    rawEtimsFlag &&
+    (Number.isFinite(etimsExpMs)
+      ? etimsExpMs > nowMs
+      : rawEtimsSource === 'admin_override');
+  const tierIncludesEtims = exemption.exempt || tierRank(effectiveTier) >= tierRank('growth');
+  const resolvedEtimsEnabled = tierIncludesEtims || modularAddonValid;
+  const resolvedEtimsSource: EtimsBillingSource = !resolvedEtimsEnabled
+    ? 'disabled'
+    : tierIncludesEtims
+      ? (rawEtimsSource === 'admin_override' && modularAddonValid ? 'admin_override' : 'tier_included')
+      : rawEtimsSource === 'admin_override'
+        ? 'admin_override'
+        : 'addon_paid';
+  const resolvedEtimsExpiresAt =
+    resolvedEtimsSource === 'tier_included'
+      ? (paidUntilStr || trialEndsStr || null)
+      : etimsExpStr;
+
+  const featureGates = resolveFeatureGatesForTier(effectiveTier, exemption.exempt, modularAddonValid);
 
   return {
     uid: opts.uid,
@@ -320,6 +376,10 @@ export function resolveEffectiveBusinessEntitlements(opts: {
     paused_staff_count: pausedStaffCount,
     near_sku_cap: nearSkuCap,
     at_sku_cap: atSkuCap,
+    etims_enabled: resolvedEtimsEnabled,
+    etims_expires_at: resolvedEtimsExpiresAt,
+    etims_source: resolvedEtimsSource,
+    etims_override_reason: resolvedEtimsSource === 'admin_override' ? (opts.etimsOverrideReason || null) : null,
     feature_gates: featureGates,
   };
 }

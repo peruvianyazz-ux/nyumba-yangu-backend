@@ -4,12 +4,77 @@ import type {
   CategoryTaxRule,
   EtimsVendorConfig,
   KraPaymentTypeCode,
+  KraRefundReasonCode,
   KraTaxTypeCode,
   SalePaymentMethod,
   ScheduledTaxRule,
   TaxResolutionSource,
   VendorSku,
 } from './types.ts';
+
+export interface KraRefundReasonSpec {
+  code: KraRefundReasonCode;
+  label: string;
+  restocksInventory: boolean;
+  description: string;
+}
+
+export const KRA_REFUND_REASONS: readonly KraRefundReasonSpec[] = [
+  { code: '01', label: '01 — Missing Quantity', restocksInventory: true, description: 'Short-shipped or unfulfilled item count' },
+  { code: '02', label: '02 — Missing Data', restocksInventory: true, description: 'Incorrect customer PIN or invoice metadata' },
+  { code: '03', label: '03 — Damaged Goods', restocksInventory: false, description: 'Broken or spoiled items — do NOT return to sellable stock' },
+  { code: '04', label: '04 — Wasted Goods', restocksInventory: false, description: 'Expired or spoiled — do NOT return to sellable stock' },
+  { code: '05', label: '05 — Raw Material Shortage', restocksInventory: true, description: 'Cancelled order or unfulfilled production supply' },
+  { code: '06', label: '06 — Customer Return / Refund', restocksInventory: true, description: 'Resalable item returned to store inventory' },
+] as const;
+
+export function getKraRefundReasonSpec(code?: string | null): KraRefundReasonSpec {
+  const found = KRA_REFUND_REASONS.find((r) => r.code === String(code || '').trim());
+  return found || KRA_REFUND_REASONS[5];
+}
+
+export function normalizeKraRefundReasonCode(raw: unknown): KraRefundReasonCode {
+  const c = String(raw || '').trim();
+  if (c === '01' || c === '02' || c === '03' || c === '04' || c === '05' || c === '06') {
+    return c;
+  }
+  return '06';
+}
+
+export function formatKraHyphenatedCode(raw?: string | null): string {
+  const clean = String(raw || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+  if (!clean) return '—';
+  const groups: string[] = [];
+  for (let i = 0; i < clean.length; i += 4) {
+    groups.push(clean.slice(i, i + 4));
+  }
+  return groups.join('-');
+}
+
+export function formatKraDateAndTime(rawDateOr14?: string | null, fallbackIso?: string): {
+  dateLabel: string;
+  timeLabel: string;
+} {
+  const digits = String(rawDateOr14 || '').replace(/[^0-9]/g, '');
+  if (digits.length >= 14) {
+    const yyyy = digits.slice(0, 4);
+    const mm = digits.slice(4, 6);
+    const dd = digits.slice(6, 8);
+    const hh = digits.slice(8, 10);
+    const mi = digits.slice(10, 12);
+    const ss = digits.slice(12, 14);
+    return { dateLabel: `${dd}/${mm}/${yyyy}`, timeLabel: `${hh}:${mi}:${ss}` };
+  }
+  const d = fallbackIso ? new Date(fallbackIso) : new Date();
+  const valid = Number.isFinite(d.getTime()) ? d : new Date();
+  const dd = String(valid.getDate()).padStart(2, '0');
+  const mm = String(valid.getMonth() + 1).padStart(2, '0');
+  const yyyy = String(valid.getFullYear());
+  const hh = String(valid.getHours()).padStart(2, '0');
+  const mi = String(valid.getMinutes()).padStart(2, '0');
+  const ss = String(valid.getSeconds()).padStart(2, '0');
+  return { dateLabel: `${dd}/${mm}/${yyyy}`, timeLabel: `${hh}:${mi}:${ss}` };
+}
 
 export interface EtimsVerticalDefaults {
   verticalId: BusinessVerticalId;
@@ -861,6 +926,7 @@ export function buildSaveTrnsSalesOsdcPayload(opts: {
   invcNo: number;
   orgInvcNo?: number;
   rcptTyCd: 'S' | 'R';
+  rfdRsnCd?: KraRefundReasonCode;
   paymentMethod: SalePaymentMethod;
   salesDateIso: string;
   customerName?: string;
@@ -924,14 +990,14 @@ export function buildSaveTrnsSalesOsdcPayload(opts: {
     salesTyCd: 'N',
     rcptTyCd: opts.rcptTyCd,
     pmtTyCd,
-    salesSttsCd: '02',
+    salesSttsCd: opts.rcptTyCd === 'R' ? '05' : '02',
     cfmDt: now14,
     salesDt,
     stockRlsDt: now14,
     cnclReqDt: null,
     cnclDt: null,
     rfdDt: opts.rcptTyCd === 'R' ? now14 : null,
-    rfdRsnCd: opts.rcptTyCd === 'R' ? '01' : null,
+    rfdRsnCd: opts.rcptTyCd === 'R' ? normalizeKraRefundReasonCode(opts.rfdRsnCd) : null,
     totItemCnt: calculatedLines.length,
     taxblAmtA: totals.taxblAmtA,
     taxblAmtB: totals.taxblAmtB,

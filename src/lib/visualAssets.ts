@@ -11,12 +11,12 @@ export const VISUAL_BANNERS = {
 } as const;
 
 export const CONSUMER_GALLERY_BANNERS = {
-  cartAisle: '/assets/aistudio/WhatsApp_Image_2026-12-02_at_07.56.23_b8d46960.jpeg',
-  mallInterior: '/assets/aistudio/WhatsApp_Image_2026-12-02_at_07.56.25_bac85426.jpeg',
-  freshGroceryAisles: '/assets/aistudio/WhatsApp_Image_2026-12-02_at_07.56.25__1__2be7f0b8.jpeg',
-  luxuryShoppingBags: '/assets/aistudio/WhatsApp_Image_2026-12-02_at_07.56.25__2__b9cf5779.jpeg',
-  boutiqueBags: '/assets/aistudio/WhatsApp_Image_2026-12-02_at_07.56.26_41b76510.jpeg',
-  sunlitPromenade: '/assets/aistudio/WhatsApp_Image_2026-12-02_at_07.56.26__1__254f3acf.jpeg',
+  cartAisle: '/assets/media/WhatsApp_Image_2026-12-02_at_07.56.23_b8d46960.jpeg',
+  mallInterior: '/assets/media/WhatsApp_Image_2026-12-02_at_07.56.25_bac85426.jpeg',
+  freshGroceryAisles: '/assets/media/WhatsApp_Image_2026-12-02_at_07.56.25__1__2be7f0b8.jpeg',
+  luxuryShoppingBags: '/assets/media/WhatsApp_Image_2026-12-02_at_07.56.25__2__b9cf5779.jpeg',
+  boutiqueBags: '/assets/media/WhatsApp_Image_2026-12-02_at_07.56.26_41b76510.jpeg',
+  sunlitPromenade: '/assets/media/WhatsApp_Image_2026-12-02_at_07.56.26__1__254f3acf.jpeg',
 } as const;
 
 export function resolveAdBannerImage(

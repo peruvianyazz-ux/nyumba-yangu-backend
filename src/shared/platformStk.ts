@@ -54,6 +54,12 @@ export const CORE_PLATFORM_STK_PURPOSES: Array<{
     account_reference_prefix: 'MAZE-SUB',
   },
   {
+    purpose: 'etims_addon',
+    label: 'KRA eTIMS Add-on STK',
+    description: 'Collects modular KRA eTIMS add-on billing from Free & Starter workspaces on the Web.',
+    account_reference_prefix: 'MAZE-ETIMS',
+  },
+  {
     purpose: 'ads',
     label: 'Promotional Ads STK',
     description: 'Collects M-Pesa Express payments when merchants boost shop promotions.',
@@ -258,7 +264,11 @@ export function resolveExecutablePlatformStkConfig(opts: {
 } | null {
   const purpose = normalizeStkPurposeKey(opts.purpose);
   const stored = opts.storedMap && typeof opts.storedMap === 'object' ? opts.storedMap : {};
-  const candidate = stored[purpose] || stored['general'] || null;
+  const candidate =
+    stored[purpose] ||
+    (purpose === 'etims_addon' ? stored['subscriptions'] : undefined) ||
+    stored['general'] ||
+    null;
   const envFb = opts.envFallback || {};
   const defaultCb = opts.baseUrl
     ? `${opts.baseUrl.replace(/\/+$/, '')}/api/mpesa/platform-callback/${encodeURIComponent(purpose)}`

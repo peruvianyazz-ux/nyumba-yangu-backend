@@ -29,6 +29,7 @@ import { resolveProductThumbnailUrl } from './components/ProductThumbnail.tsx';
 import { SummaryView } from './components/SummaryView.tsx';
 import { SupportChatModal } from './components/SupportChatModal.tsx';
 import { VaultUnlockModal } from './components/VaultUnlockModal.tsx';
+import { PermissionsHardwareModal } from './components/PermissionsHardwareModal.tsx';
 import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall.ts';
 import { ApiHttpError, api } from './lib/api.ts';
 import { CONSUMER_GALLERY_BANNERS } from './lib/visualAssets.ts';
@@ -178,6 +179,7 @@ export default function App() {
     open: boolean;
     tab: 'account' | 'help' | 'admin';
   }>({ open: false, tab: 'account' });
+  const [permissionsModalOpen, setPermissionsModalOpen] = useState(false);
   const [purchasePrefill, setPurchasePrefill] = useState<PurchasePrefill | null>(null);
   const [events, setEvents] = useState<LocalEvent[]>([]);
   const [toast, setToast] = useState<{ text: string; tone: 'ok' | 'err' } | null>(null);
@@ -1812,6 +1814,20 @@ export default function App() {
 
                     <button
                       type="button"
+                      onClick={() => setPermissionsModalOpen(true)}
+                      className="bento-glass hover:border-blue-300 p-4 flex flex-col items-start gap-2.5 text-left min-h-[108px] hover:shadow-md transition-all"
+                    >
+                      <div className="w-9 h-9 rounded-xl bg-blue-50 text-[#1F5FCF] flex items-center justify-center">
+                        <Shield className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <p className="text-xs font-bold text-slate-900">Permissions &amp; Sensors</p>
+                        <p className="text-[11px] text-slate-500 mt-0.5">Camera, GPS &amp; Bluetooth</p>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={() => setAccountModal({ open: true, tab: 'help' })}
                       className="bento-glass hover:border-amber-300 p-4 flex flex-col items-start gap-2.5 text-left min-h-[108px] hover:shadow-md transition-all"
                     >
@@ -1890,6 +1906,23 @@ export default function App() {
         }}
         onRefresh={() => refreshChat(currentThreadId)}
         onSendMessage={handleSendChat}
+      />
+
+      <PermissionsHardwareModal
+        open={permissionsModalOpen}
+        uid={session.uid}
+        mode="consumer"
+        accent="blue"
+        onClose={() => setPermissionsModalOpen(false)}
+        onLocationDetected={(loc) => {
+          handleChangeConsumerLocation({
+            county: loc.county,
+            town: loc.town,
+            source: 'gps',
+            updatedAt: new Date().toISOString(),
+          });
+          notify(`Location synced to ${loc.town}, ${loc.county}`);
+        }}
       />
 
       {/* Account, Help & Admin Modal */}

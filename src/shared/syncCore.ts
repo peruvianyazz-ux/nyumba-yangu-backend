@@ -3,6 +3,7 @@ import { sanitizeProductPhotoDataUrl } from '../lib/imageCompression.ts';
 import type {
   AdTierId,
   AdTierSpec,
+  BusinessTypeSkuMatrix,
   HouseholdData,
   MarketPriceEntry,
   PlatformPricingConfig,
@@ -648,6 +649,8 @@ export const AD_TIERS: Record<AdTierId, AdTierSpec> = {
 
 export const DEFAULT_EVENT_BOOST_KES = 250;
 export const DEFAULT_EVENT_BOOST_DAYS = 14;
+export const DEFAULT_ETIMS_ADDON_MONTHLY_KES = 1000;
+export const DEFAULT_ETIMS_ADDON_ANNUAL_KES = 10000;
 
 export const SUBSCRIPTION_TIER_ORDER: SubscriptionTierId[] = [
   'free',
@@ -681,6 +684,30 @@ export const DEFAULT_FREE_SKU_LIMITS_BY_VERTICAL: Record<string, number> = {
   School: 150,
 };
 
+export const DEFAULT_BUSINESS_TYPE_CONFIGS: BusinessTypeSkuMatrix = {
+  Shopping: { free: 120, starter: 1000, growth: 3500, business: null, enterprise: null },
+  'Agrovet & Farm': { free: 120, starter: 1000, growth: 3500, business: null, enterprise: null },
+  'Building & Construction': { free: 150, starter: 1500, growth: 5000, business: null, enterprise: null },
+  'Pharmacy & Chemists': { free: 150, starter: 1500, growth: 5000, business: null, enterprise: null },
+  School: { free: 150, starter: 1500, growth: 4500, business: null, enterprise: null },
+  Groceries: { free: 100, starter: 800, growth: 3000, business: null, enterprise: null },
+  'Clothes & Shoes': { free: 100, starter: 1000, growth: 3500, business: null, enterprise: null },
+  'Wholesalers & Distributors': { free: 100, starter: 1000, growth: 4000, business: null, enterprise: null },
+  Fashion: { free: 80, starter: 800, growth: 3000, business: null, enterprise: null },
+  'Home Accessories': { free: 80, starter: 800, growth: 3000, business: null, enterprise: null },
+  Kitchen: { free: 80, starter: 800, growth: 3000, business: null, enterprise: null },
+  'Utilities & Tools': { free: 60, starter: 700, growth: 2500, business: null, enterprise: null },
+  Electronics: { free: 50, starter: 600, growth: 2500, business: null, enterprise: null },
+  Food: { free: 50, starter: 500, growth: 2000, business: null, enterprise: null },
+  Energy: { free: 40, starter: 400, growth: 1800, business: null, enterprise: null },
+  Furniture: { free: 40, starter: 400, growth: 1800, business: null, enterprise: null },
+  Services: { free: 30, starter: 300, growth: 1500, business: null, enterprise: null },
+  'Events & Planners': { free: 25, starter: 250, growth: 1200, business: null, enterprise: null },
+  'Real Estate': { free: 20, starter: 200, growth: 1000, business: null, enterprise: null },
+  'Travelling & Transport': { free: 15, starter: 150, growth: 800, business: null, enterprise: null },
+  ISPs: { free: 15, starter: 150, growth: 800, business: null, enterprise: null },
+};
+
 export const SUBSCRIPTION_TIERS: Record<SubscriptionTierId, SubscriptionTierSpec> = {
   free: {
     id: 'free',
@@ -697,9 +724,9 @@ export const SUBSCRIPTION_TIERS: Record<SubscriptionTierId, SubscriptionTierSpec
     trial_days: 30,
     offline_grace_days: 3,
     features: [
-      'Up to 120 SKUs base (scaled lower per business vertical) + 30-day Growth Trial',
-      '1 Counter Till · 1 Owner User (0 extra cashiers/managers)',
-      'Core POS, Thermal Receipts & Free WhatsApp Receipt Sharing',
+      'Dynamic per-vertical starter SKU cap + 30-day Growth Trial',
+      '1 Counter Till · 1 Owner User · 1 Branch · Core POS & Thermal Receipts',
+      'Optional KRA eTIMS OSCU/VSCU Add-on (+KES 1,000/mo)',
     ],
   },
   starter: {
@@ -717,9 +744,9 @@ export const SUBSCRIPTION_TIERS: Record<SubscriptionTierId, SubscriptionTierSpec
     trial_days: 30,
     offline_grace_days: 3,
     features: [
-      'Up to 1,000 SKUs across your store catalog',
-      'Up to 3 Concurrent Tills & 5 Staff Logins (Morning/Evening shifts)',
-      'Low-Stock Alerts, Full Deni/Credit Ledger & Shift Audit Logs',
+      'Dynamic per-vertical SKU cap · 3 Tills · 5 Users · 1 Branch',
+      'Low-Stock Alerts, Full Deni Ledger, Cashier Shift Audit Logs & Basic Reports',
+      'Optional KRA eTIMS OSCU/VSCU Add-on (+KES 1,000/mo)',
     ],
   },
   growth: {
@@ -737,9 +764,9 @@ export const SUBSCRIPTION_TIERS: Record<SubscriptionTierId, SubscriptionTierSpec
     trial_days: 30,
     offline_grace_days: 3,
     features: [
-      'Up to 3,500 SKUs across up to 2 branches',
-      'Up to 6 Concurrent Tills + 10 Staff Logins + 1 Store Manager',
-      'Shop Daraja M-Pesa STK Push, Batch/Expiry & IMEI, Commissions & Profit Analytics',
+      'KRA eTIMS OSCU/VSCU INCLUDED FREE (Tax Regimes, Auto-Fiscalize & Credit Notes)',
+      '6 Tills · 10 Users · 1 Manager · 2 Branches · Dynamic SKU cap',
+      'M-Pesa STK Push, Batch/Expiry & IMEI Tracking, Staff Commissions & Profit Analytics',
     ],
   },
   business: {
@@ -757,9 +784,9 @@ export const SUBSCRIPTION_TIERS: Record<SubscriptionTierId, SubscriptionTierSpec
     trial_days: 30,
     offline_grace_days: 3,
     features: [
-      'Unlimited SKUs across up to 5 branches',
-      'Up to 15 Counter Tills + 25 Staff Users + 2 Managers',
-      'KRA eTIMS OSCU/VSCU, Wholesale Tiered Pricing & Inter-Branch Transfers',
+      'Unlimited SKUs · 15 Tills · 25 Users · 2 Managers · 5 Branches',
+      'KRA eTIMS INCLUDED FREE · Inter-Branch Transfers & Wholesale Tiered Pricing',
+      'Custom Staff Roles, Supplier POs & Multi-Register Shift Auditing',
     ],
   },
   enterprise: {
@@ -775,14 +802,22 @@ export const SUBSCRIPTION_TIERS: Record<SubscriptionTierId, SubscriptionTierSpec
     max_skus: null,
     sync_interval_min: 1,
     trial_days: 30,
-    offline_grace_days: 14,
+    offline_grace_days: 3,
     features: [
       'Unlimited SKUs, Counter Tills, Staff Users, Managers & Branches',
-      'Full ERP REST/Odoo Connectors + Dedicated eTIMS Queue',
-      '14-Day Offline Continuity + Executive Audit Controls',
+      'KRA eTIMS INCLUDED FREE + Priority Queue + API / ERP Connectors',
+      'White-Label Thermal Receipts & Priority Dedicated Support',
     ],
   },
 };
+
+export function cloneBusinessTypeConfigs(): BusinessTypeSkuMatrix {
+  const out: BusinessTypeSkuMatrix = {};
+  for (const [k, row] of Object.entries(DEFAULT_BUSINESS_TYPE_CONFIGS)) {
+    out[k] = { ...row };
+  }
+  return out;
+}
 
 export function defaultPricingConfig(): PlatformPricingConfig {
   return {
@@ -793,6 +828,8 @@ export function defaultPricingConfig(): PlatformPricingConfig {
     },
     event_boost_kes: DEFAULT_EVENT_BOOST_KES,
     event_boost_days: DEFAULT_EVENT_BOOST_DAYS,
+    etims_addon_monthly_kes: DEFAULT_ETIMS_ADDON_MONTHLY_KES,
+    etims_addon_annual_kes: DEFAULT_ETIMS_ADDON_ANNUAL_KES,
     subscription_tiers: {
       free: { ...SUBSCRIPTION_TIERS.free, features: [...SUBSCRIPTION_TIERS.free.features] },
       starter: { ...SUBSCRIPTION_TIERS.starter, features: [...SUBSCRIPTION_TIERS.starter.features] },
@@ -804,6 +841,7 @@ export function defaultPricingConfig(): PlatformPricingConfig {
       },
     },
     free_sku_limits_by_vertical: { ...DEFAULT_FREE_SKU_LIMITS_BY_VERTICAL },
+    business_type_configs: cloneBusinessTypeConfigs(),
   };
 }
 
@@ -846,10 +884,20 @@ export function normalizePlatformPricing(
 
   const boostKes = Number(src.event_boost_kes ?? base.event_boost_kes);
   const boostDays = Number(src.event_boost_days ?? base.event_boost_days);
+  const etimsAddonMonthly = Number(src.etims_addon_monthly_kes ?? base.etims_addon_monthly_kes);
+  const etimsAddonAnnual = Number(src.etims_addon_annual_kes ?? base.etims_addon_annual_kes);
   base.event_boost_kes =
     Number.isFinite(boostKes) && boostKes >= 1 ? Math.round(boostKes) : DEFAULT_EVENT_BOOST_KES;
   base.event_boost_days =
     Number.isFinite(boostDays) && boostDays >= 1 ? Math.min(365, Math.round(boostDays)) : DEFAULT_EVENT_BOOST_DAYS;
+  base.etims_addon_monthly_kes =
+    Number.isFinite(etimsAddonMonthly) && etimsAddonMonthly >= 0
+      ? Math.round(etimsAddonMonthly)
+      : DEFAULT_ETIMS_ADDON_MONTHLY_KES;
+  base.etims_addon_annual_kes =
+    Number.isFinite(etimsAddonAnnual) && etimsAddonAnnual >= 0
+      ? Math.round(etimsAddonAnnual)
+      : DEFAULT_ETIMS_ADDON_ANNUAL_KES;
 
   const rawSubs =
     src.subscription_tiers && typeof src.subscription_tiers === 'object'
@@ -909,6 +957,47 @@ export function normalizePlatformPricing(
     }
   }
   base.free_sku_limits_by_vertical = nextVertCaps;
+
+  const rawMatrix =
+    src.business_type_configs && typeof src.business_type_configs === 'object'
+      ? (src.business_type_configs as Record<string, unknown>)
+      : {};
+  const nextMatrix = cloneBusinessTypeConfigs();
+  for (const [vertical, defRow] of Object.entries(nextMatrix)) {
+    const rowObj =
+      rawMatrix[vertical] && typeof rawMatrix[vertical] === 'object'
+        ? (rawMatrix[vertical] as Record<string, unknown>)
+        : {};
+    for (const tier of SUBSCRIPTION_TIER_ORDER) {
+      if (tier === 'business' || tier === 'enterprise') {
+        defRow[tier] =
+          rowObj[tier] !== undefined
+            ? normalizeNullableLimit(rowObj[tier], null, 5, 500000)
+            : null;
+      } else if (tier === 'free') {
+        const hasMatrixFree = rowObj.free !== undefined;
+        const parsedMatrixFree = hasMatrixFree
+          ? normalizeNullableLimit(rowObj.free, nextVertCaps[vertical] ?? defRow.free, 5, 10000)
+          : undefined;
+        const hasVertCap =
+          rawVertCaps[vertical] !== undefined && Number.isFinite(Number(rawVertCaps[vertical]));
+        const preferVertCap =
+          hasVertCap &&
+          nextVertCaps[vertical] !== defRow.free &&
+          (!hasMatrixFree || parsedMatrixFree === defRow.free);
+        const resolvedFree = preferVertCap
+          ? nextVertCaps[vertical]
+          : (parsedMatrixFree ?? nextVertCaps[vertical] ?? defRow.free);
+        defRow.free = resolvedFree ?? defRow.free;
+        if (typeof defRow.free === 'number') {
+          nextVertCaps[vertical] = defRow.free;
+        }
+      } else {
+        defRow[tier] = normalizeNullableLimit(rowObj[tier], defRow[tier], 5, 500000);
+      }
+    }
+  }
+  base.business_type_configs = nextMatrix;
 
   if (nowIso) base.updated = nowIso;
   else if (typeof src.updated === 'string' && src.updated) base.updated = src.updated;
@@ -1046,7 +1135,7 @@ export function normalizeAd(
   };
 }
 
-export const POLICIES_SCHEMA_REVISION = 5;
+export const POLICIES_SCHEMA_REVISION = 6;
 
 export const DEFAULT_SETUP_GUIDE =
   '1. Compact Multi-Platform Apps (Android APK <15 MB, Windows .exe & Web PWA)\n' +
@@ -1100,7 +1189,7 @@ export const DEFAULT_TERMS_OF_SERVICE =
   '- Regulatory & Clinical Duty: Pharmacies/Chemists, Agrovets, Petroleum/LPG Energy dealers, Transport SACCOs, and Real Estate operators remain solely responsible for maintaining valid PPB, PCPB/KVB, EPRA, NTSA, or county business permits and complying with prescription, withdrawal-period, safety, and tax laws.\n' +
   '- Tax & KRA eTIMS: Tax band mappings (A/B/C/D/E), OSCU/VSCU invoice queuing, and Business Summary estimates are workflow tools; each business remains responsible for verifying its KRA PIN, item classification codes, and statutory tax filings.\n\n' +
   '4. Subscriptions, Trials, Grace Periods, Paid Promotions & ERP Batch Connectors\n' +
-  '- Business Plans & Trials: New merchant workspaces start on a 30-day Growth Trial and may select Free, Starter, Growth, Business, or Enterprise billing (monthly or discounted annual). If a paid subscription lapses, a 7-day grace period preserves editing before transitioning to the Free plan; SKUs exceeding Free vertical limits become safely read-only (never deleted).\n' +
+  '- Business Plans & Trials: New merchant workspaces start on a 30-day Growth Trial and may select Free, Starter, Growth, Business, or Enterprise billing (monthly or discounted annual), plus an optional KRA eTIMS add-on on Free/Starter (included free on Growth and above). If a paid subscription lapses, a 3-day grace period preserves editing before transitioning cleanly to the Free plan; SKUs exceeding Free vertical limits remain sellable in POS while new SKU additions above the cap require upgrading.\n' +
   '- Payment & Settlement Recording: Cash, M-Pesa Express STK, Card ECR, Wallet QR, Bank Transfer clearing statuses (Pending/Verified), and Customer Credit (Deni) ledgers accurately track business records; M-Pesa Express subscription or promotion payments activate upon verified payment confirmation.\n' +
   '- Read-Only ERP Batch Sync: Optional Odoo, ERPNext, Microsoft Dynamics, or CSV batch schedules sync catalog counts without giving third parties access to private consumer data.\n\n' +
   '5. Security, Account Termination & Governing Law\n' +

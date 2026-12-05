@@ -6,6 +6,7 @@ import {
   Banknote,
   BarChart3,
   Barcode,
+  Bluetooth,
   Building2,
   Camera,
   Check,
@@ -70,7 +71,12 @@ import { IS_UNIFIED_FLAVOR } from '../lib/appFlavor.ts';
 import { useExtraKenyanCatalog } from '../lib/extraCatalog.ts';
 import { compressProductPhotoHd } from '../lib/imageCompression.ts';
 import {
+  computeOfflineBackoffMs,
+  generateSaleUuid,
+  loadCachedPosCatalogAsync,
   loadOfflinePosSalesQueue,
+  loadOfflinePosSalesQueueAsync,
+  saveCachedPosCatalog,
   saveOfflinePosSalesQueue,
   type OfflinePosBatch,
 } from '../lib/localCache.ts';
@@ -136,6 +142,7 @@ import {
   applySubscriptionDiscount,
   resolveEffectiveBusinessEntitlements,
   resolveFreeSkuLimitForVertical,
+  tierRank,
 } from '../shared/subscriptionEntitlements.ts';
 import {
   BUSINESS_VERTICALS,
@@ -188,6 +195,7 @@ import type {
   EtimsVendorConfig,
   EventCategory,
   HouseholdData,
+  KraRefundReasonCode,
   KraTaxTypeCode,
   LocalEvent,
   MarketPriceEntry,
@@ -258,8 +266,10 @@ function offsetIsoDays(baseIso: string, days: number): string {
 import { BarcodeScannerModal } from './BarcodeScannerModal.tsx';
 import { BusinessTypeSelectorGrid } from './BusinessTypeSelectorGrid.tsx';
 import { PartnerBriefModal } from './PartnerBriefModal.tsx';
+import { PermissionsHardwareModal } from './PermissionsHardwareModal.tsx';
 import {
   CardEcrSetupModal,
+  CreditNoteModal,
   CustomerQrDisplayModal,
   DarajaSetupWizardModal,
   EditRestockModal,
@@ -636,6 +646,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const [etimsConfig, setEtimsConfig] = useState<EtimsVendorConfig>(() => defaultEtimsConfig());
   const [etimsQueue, setEtimsQueue] = useState<EtimsQueueItem[]>([]);
   const [showEtimsModal, setShowEtimsModal] = useState(false);
+  const [creditNoteTarget, setCreditNoteTarget] = useState<PosReceiptData | null>(null);
+  const [permissionsModalOpen, setPermissionsModalOpen] = useState(false);
   const [darajaConfig, setDarajaConfig] = useState<MerchantDarajaConfig>({
     enabled: false,
     configured: false,
@@ -732,6 +744,13 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   } | null>(null);
   const [subPollingPaymentId, setSubPollingPaymentId] = useState<string | null>(null);
   const subPollTimerRef = useRef<number | null>(null);
+  const [etimsAddonOpen, setEtimsAddonOpen] = useState(false);
+  const [etimsAddonBilling, setEtimsAddonBilling] = useState<'monthly' | 'annual'>('monthly');
+  const [etimsAddonPayMethod, setEtimsAddonPayMethod] = useState<SubscriptionPaymentMethod>('mpesa_stk');
+  const [etimsAddonPhone, setEtimsAddonPhone] = useState('');
+  const [etimsAddonRef, setEtimsAddonRef] = useState('');
+  const [etimsAddonNotes, setEtimsAddonNotes] = useState('');
+  const [etimsAddonBusy, setEtimsAddonBusy] = useState(false);
   const [skuQuotaWarning, setSkuQuotaWarning] = useState<string | null>(null);
   const [licenseLastSeenMs, setLicenseLastSeenMs] = useState<number>(() => {
     try {
@@ -1076,6 +1095,56 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   );
 
   useEffect(() => {
+    let active = true;
+    void loadCachedPosCatalogAsync(session.uid).then((cached) => {
+      if (!active || !cached) return;
+      setSkus((prev) => {
+        if (prev.length > 0 || cached.skus.length === 0) return prev;
+        setSkuDrafts(cached.skus.map(toSkuDraft));
+        return cached.skus;
+      });
+      if (cached.etimsConfig) {
+        setEtimsConfig((prev) => (prev.tin || prev.mode !== 'disabled' ? prev : cached.etimsConfig!));
+      }
+    });
+    void loadOfflinePosSalesQueueAsync(session.uid).then((idbQueue) => {
+      if (!active || idbQueue.length === 0) return;
+      setOfflinePosBatches((prev) => {
+        const seen = new Set(prev.map((b) => b.sale_uuid || b.id));
+        const merged = [...prev];
+        for (const item of idbQueue) {
+          const key = item.sale_uuid || item.id;
+          if (!seen.has(key)) {
+            seen.add(key);
+            merged.push(item);
+          }
+        }
+        return merged;
+      });
+    });
+    return () => {
+      active = false;
+    };
+  }, [session.uid]);
+
+  useEffect(() => {
+    if (!initialLoadDoneRef.current && skus.length === 0) return;
+    const customerNames = Array.from(
+      new Set(
+        sales
+          .map((s) => (s.customer_name || '').trim())
+          .filter(Boolean)
+      )
+    ).slice(0, 150);
+    saveCachedPosCatalog(session.uid, {
+      skus,
+      customers: customerNames,
+      etimsConfig,
+      updatedAt: new Date().toISOString(),
+    });
+  }, [etimsConfig, sales, session.uid, skus]);
+
+  useEffect(() => {
     loadState();
   }, [loadState]);
 
@@ -1175,6 +1244,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         profile.growth_trial_started_at ?? serverEntitlements?.trial_started_at ?? null,
       growthTrialEndsAt:
         profile.growth_trial_ends_at ?? serverEntitlements?.trial_ends_at ?? null,
+      etimsEnabled: serverEntitlements?.etims_enabled,
+      etimsExpiresAt: serverEntitlements?.etims_expires_at ?? null,
+      etimsSource: serverEntitlements?.etims_source,
+      etimsOverrideReason: serverEntitlements?.etims_override_reason ?? null,
       pricing: platformPricing,
       override: subscriptionOverride,
       skuCount: skus.length,
@@ -2904,6 +2977,34 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     }
   };
 
+  const handleInitEtimsDevice = async (payload: {
+    tin: string;
+    bhf_id: string;
+    dvc_srl_no: string;
+    env: 'sandbox' | 'production';
+  }) => {
+    const res = await api.initEtimsDevice(session.token, payload);
+    if (res.etims_config) {
+      setEtimsConfig(res.etims_config);
+    }
+    onNotify(res.message, res.ok ? 'ok' : 'err');
+    return res;
+  };
+
+  const handleTestEtimsConnection = async (payload: {
+    mode: EtimsVendorConfig['mode'];
+    tin: string;
+    bhf_id: string;
+    env: 'sandbox' | 'production';
+    vscu_endpoint_url?: string;
+  }) => {
+    const res = await api.testEtimsConnection(session.token, payload);
+    if (payload.mode === 'oscu') {
+      onNotify(res.message, res.ok ? 'ok' : 'err');
+    }
+    return res;
+  };
+
   const applyActivatedSubscriptionLicense = useCallback(
     (
       license: SignedOfflineLicense,
@@ -3118,6 +3219,77 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       onNotify(msg, 'err');
     } finally {
       setLicenseBusy(false);
+    }
+  };
+
+  const handleCheckoutEtimsAddon = async () => {
+    if (isStoreApp) {
+      setSubCheckoutNotice({
+        tone: 'warn',
+        text: 'Manage your KRA eTIMS Add-on billing on the Maze® Web Dashboard, then tap "Refresh License" here.',
+      });
+      return;
+    }
+    if (etimsAddonPayMethod === 'mpesa_stk' && !etimsAddonPhone.trim()) {
+      setSubCheckoutNotice({
+        tone: 'err',
+        text: 'Enter your Safaricom M-Pesa phone number (e.g. 0712 345 678) for the eTIMS Add-on STK Push.',
+      });
+      return;
+    }
+    setEtimsAddonBusy(true);
+    setSubCheckoutNotice(null);
+    try {
+      const res = await api.checkoutEtimsAddon(session.token, {
+        billing: etimsAddonBilling,
+        method: etimsAddonPayMethod,
+        ...(etimsAddonPayMethod === 'mpesa_stk' ? { phone: etimsAddonPhone.trim() } : {}),
+        ...(etimsAddonPayMethod !== 'mpesa_stk' && etimsAddonRef.trim()
+          ? { reference: etimsAddonRef.trim() }
+          : {}),
+        ...(etimsAddonNotes.trim() ? { notes: etimsAddonNotes.trim() } : {}),
+        source_platform: appPlatform,
+      });
+      if (res.entitlements) {
+        setServerEntitlements(res.entitlements);
+      }
+      if (res.payment) {
+        const pay = res.payment;
+        setSubscriptionPayments((prev) => [pay, ...prev.filter((p) => p.id !== pay.id)]);
+      }
+      if (res.pending && res.payment) {
+        setSubCheckoutNotice({
+          tone: etimsAddonPayMethod === 'mpesa_stk' ? 'warn' : 'ok',
+          text:
+            res.customer_message ||
+            `Submitted eTIMS Add-on (${etimsAddonBilling}) invoice for KES ${formatMoney(res.amount_kes)}.`,
+        });
+        if (etimsAddonPayMethod === 'mpesa_stk') {
+          startSubscriptionPaymentPolling(res.payment.id);
+        } else {
+          setEtimsAddonRef('');
+          setEtimsAddonNotes('');
+          setEtimsAddonOpen(false);
+        }
+        onNotify(
+          etimsAddonPayMethod === 'mpesa_stk'
+            ? 'M-Pesa STK sent for eTIMS Add-on — enter PIN to unlock'
+            : 'eTIMS Add-on invoice submitted for Admin approval'
+        );
+      } else {
+        setEtimsAddonOpen(false);
+        const okText = res.already_included
+          ? 'KRA eTIMS is already included in your current plan!'
+          : `KRA eTIMS Add-on activated (${etimsAddonBilling}) · KES ${formatMoney(res.amount_kes)}`;
+        setSubCheckoutNotice({ tone: 'ok', text: okText });
+        onNotify(okText);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'KRA eTIMS Add-on checkout failed';
+      setSubCheckoutNotice({ tone: 'err', text: msg });
+      onNotify(msg, 'err');
+    } finally {
+      setEtimsAddonBusy(false);
     }
   };
 
@@ -3626,13 +3798,16 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     }
   };
 
-  const handleIssueCreditNote = async (receiptId: string, reason: string) => {
+  const handleSubmitCreditNote = async (payload: {
+    receipt_id: string;
+    rfd_rsn_cd: KraRefundReasonCode;
+    reason: string;
+    refund_payment_method?: SalePaymentMethod;
+    items?: Array<{ sale_id?: string; sku_id?: string; qty: number }>;
+  }) => {
     setSaving(true);
     try {
-      const res = await api.issueEtimsCreditNote(session.token, {
-        receipt_id: receiptId,
-        reason,
-      });
+      const res = await api.issueEtimsCreditNote(session.token, payload);
       const updatedSkus = res.skus || [];
       setSkus(updatedSkus);
       setSkuDrafts(updatedSkus.map(toSkuDraft));
@@ -3647,12 +3822,25 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       if (cnSales.length > 0) {
         openReceiptForSale(cnSales[0], res.sales || [], updatedSkus);
       }
-      onNotify('KRA Credit Note issued and stock restored');
+      onNotify(
+        res.refund_restocked === false
+          ? 'KRA Credit Note issued (damaged/wasted — stock not restocked)'
+          : 'KRA Credit Note issued and stock restored'
+      );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Failed to issue credit note', 'err');
+      throw err;
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleIssueCreditNote = async (receiptId: string, reason: string) => {
+    await handleSubmitCreditNote({
+      receipt_id: receiptId,
+      rfd_rsn_cd: '06',
+      reason,
+    });
   };
 
   const handleSyncOfflinePosBatches = useCallback(
@@ -3662,11 +3850,16 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       if (!silent) setSaving(true);
       const remaining: OfflinePosBatch[] = [];
       let syncedCount = 0;
+      let maxAttempts = 0;
       try {
-        for (const batch of currentBatches) {
+        // Chronological FIFO order (oldest offline receipt first) for KRA invoice sequencing
+        const orderedBatches = [...currentBatches].reverse();
+        for (const batch of orderedBatches) {
           try {
+            const batchUuid = batch.sale_uuid || batch.id || generateSaleUuid();
             const stampedItems = batch.items.map((item) => ({
               ...item,
+              sale_uuid: String(item.sale_uuid || batchUuid),
               capture_mode: (item.capture_mode as SaleCaptureMode | undefined) || 'OFFLINE_MANUAL',
             }));
             const res = await api.recordVendorSales(
@@ -3681,8 +3874,14 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
             if (res.etims_config) setEtimsConfig(res.etims_config);
             if (res.etims_queue) setEtimsQueue(res.etims_queue);
             syncedCount += 1;
-          } catch {
-            remaining.push(batch);
+          } catch (err) {
+            const nextAttempts = (batch.attempts || 0) + 1;
+            maxAttempts = Math.max(maxAttempts, nextAttempts);
+            remaining.unshift({
+              ...batch,
+              attempts: nextAttempts,
+              last_error: err instanceof Error ? err.message : 'Sync pending',
+            });
           }
         }
         if (syncedCount > 0) {
@@ -3692,7 +3891,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           await onRefreshVendorMarket();
           onNotify(`Synced ${syncedCount} offline POS checkout(s) to server`);
         } else {
-          lastOfflineSyncFailRef.current = Date.now();
+          lastOfflineSyncFailRef.current = Date.now() + computeOfflineBackoffMs(maxAttempts) - 30_000;
+          setOfflinePosBatches(remaining);
+          saveOfflinePosSalesQueue(session.uid, remaining);
           if (!silent) {
             onNotify('Could not sync offline checkouts yet — check connection.', 'err');
           }
@@ -3774,8 +3975,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     ]
   );
 
-  const openReceiptForSale = useCallback(
-    (s: VendorSale, overrideSales?: VendorSale[], overrideSkus?: VendorSku[]) => {
+  const buildReceiptForSale = useCallback(
+    (s: VendorSale, overrideSales?: VendorSale[], overrideSkus?: VendorSku[]): PosReceiptData => {
       const sourceSales = overrideSales || sales;
       const sourceSkus = overrideSkus || skus;
       const grouped = s.receipt_id
@@ -3793,11 +3994,12 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       const sumField = (key: 'cash_amount' | 'mpesa_amount' | 'card_amount' | 'wallet_amount' | 'bank_amount') =>
         rows.reduce((acc, row) => acc + Number(row[key] || 0), 0);
 
-      setReceiptData({
+      return {
         receiptId: primary.receipt_id,
         receiptNo: primary.receipt_no || primary.id.toUpperCase().slice(0, 10),
         date: primary.date,
         shopName: profile.shop_name || session.username,
+        shopPhone: profile.contact_info || undefined,
         kraPin: etimsConfig.tin || profile.kra_pin || undefined,
         location: [
           profile.exact_location,
@@ -3826,6 +4028,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         taxableAmount: Math.round(totalTaxable * 100) / 100,
         taxAmount: Math.round(totalTax * 100) / 100,
         rcptTyCd: primary.rcpt_ty_cd || primary.etims?.rcpt_ty_cd || 'S',
+        rfdRsnCd: primary.rfd_rsn_cd || primary.etims?.rfd_rsn_cd,
+        orgInvcNo: primary.etims?.org_invc_no,
+        refundRestocked: primary.refund_restocked,
         etims: primary.etims,
         paymentQrPayload:
           payMethod === 'wallet_qr'
@@ -3834,6 +4039,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         lines: rows.map((row) => {
           const sku = sourceSkus.find((k) => k.id === row.sku_id);
           return {
+            saleId: row.id,
+            skuId: row.sku_id,
             name: row.sku_name,
             qty: row.qty,
             unit: sku?.unit || 'unit',
@@ -3845,11 +4052,12 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
             taxAmount: row.tax_amount,
           };
         }),
-      });
+      };
     },
     [
       buildPaymentQrPayload,
       etimsConfig.tin,
+      profile.contact_info,
       profile.county,
       profile.exact_location,
       profile.kra_pin,
@@ -3859,6 +4067,13 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       session.username,
       skus,
     ]
+  );
+
+  const openReceiptForSale = useCallback(
+    (s: VendorSale, overrideSales?: VendorSale[], overrideSkus?: VendorSku[]) => {
+      setReceiptData(buildReceiptForSale(s, overrideSales, overrideSkus));
+    },
+    [buildReceiptForSale]
   );
 
   const executeSubmitSales = async (overrides?: {
@@ -4017,6 +4232,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
               : 'MANUAL'
           : 'MANUAL';
 
+    const saleUuid = generateSaleUuid();
     const cleaned = lineSpecs.map(({ r, sku, unitPrice, taxTyCd, taxCalc }) => {
       const ratio = totalCart > 0 ? taxCalc.totAmt / totalCart : 1 / lineSpecs.length;
       const catalogUnitPrice = Number(sku?.sell_price || unitPrice || 0);
@@ -4027,6 +4243,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       return {
         receipt_id: receiptId,
         receipt_no: receiptNo,
+        sale_uuid: saleUuid,
         sku_id: r.sku_id,
         qty: Number(r.qty),
         unit_price: unitPrice,
@@ -4106,6 +4323,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         receiptNo,
         date: saleDate,
         shopName: profile.shop_name || session.username,
+        shopPhone: profile.contact_info || undefined,
         kraPin: etimsConfig.tin || profile.kra_pin || undefined,
         location: [
           profile.exact_location,
@@ -4150,6 +4368,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
             ? buildPaymentQrPayload(totalCart, cleanRef)
             : undefined,
         lines: lineSpecs.map(({ r, sku, unitPrice, taxCalc }) => ({
+          skuId: r.sku_id,
           name: sku?.name || r.sku_id,
           qty: Number(r.qty),
           unit: sku?.unit || 'unit',
@@ -4163,11 +4382,24 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       });
     };
 
-    if (!isOnline) {
+    const queueSaleLocally = (noticeMsg: string) => {
+      const offlineCleaned = cleaned.map((item) => ({
+        ...item,
+        capture_mode: 'OFFLINE_MANUAL' as SaleCaptureMode,
+      }));
       const queuedBatch: OfflinePosBatch = {
         id: receiptId,
+        sale_uuid: saleUuid,
         date: saleDate,
-        items: cleaned as Array<Record<string, unknown>>,
+        items: offlineCleaned as Array<Record<string, unknown>>,
+        payment_method: salePaymentMethod,
+        ...(cleanRef ? { payment_reference: cleanRef } : {}),
+        ...(creditCustomer.trim() ? { customer_name: creditCustomer.trim() } : {}),
+        ...(creditCustomerPhone.trim() ? { customer_phone: creditCustomerPhone.trim() } : {}),
+        ...(cleanBuyerPin ? { customer_kra_pin: cleanBuyerPin } : {}),
+        provisional_receipt_no: receiptNo,
+        total_kes: totalCart,
+        attempts: 0,
         created_at: new Date().toISOString(),
       };
       const nextQueue = [queuedBatch, ...offlinePosBatches];
@@ -4181,10 +4413,14 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         pmt_ty_cd: ETIMS_PAYMENT_LABELS[salePaymentMethod].kraCode,
         status: etimsConfig.mode === 'vscu' ? 'vscu_queued' : 'pending_oscu',
         queued_offline: true,
-        error_message: 'Saved offline on device — auto-syncs when back online.',
+        error_message: noticeMsg,
       });
       resetCartInputs();
-      onNotify(`Offline mode: Queued ${cleaned.length} item(s) under 1 receipt (${receiptNo})`);
+      onNotify(noticeMsg);
+    };
+
+    if (!isOnline) {
+      queueSaleLocally(`Offline mode: Queued ${cleaned.length} item(s) under 1 receipt (${receiptNo})`);
       return;
     }
 
@@ -4195,7 +4431,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         session.token,
         cleaned,
         saleDate,
-        pendingAudit.length > 0 ? pendingAudit : undefined
+        pendingAudit.length > 0 ? pendingAudit : undefined,
+        3000
       );
       if (pendingAudit.length > 0) {
         posAuditBufferRef.current = [];
@@ -4248,34 +4485,12 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       api.fetchEvents().then((ev) => setEvents(ev.events || [])).catch(() => {});
       onNotify(`Checked out ${cleaned.length} line(s) on 1 receipt (${receiptNo})`);
     } catch (err) {
-      if (err instanceof ApiHttpError) {
+      if (err instanceof ApiHttpError && err.status >= 400) {
         onNotify(err.message, 'err');
       } else {
-        const offlineCleaned = cleaned.map((item) => ({
-          ...item,
-          capture_mode: 'OFFLINE_MANUAL' as SaleCaptureMode,
-        }));
-        const queuedBatch: OfflinePosBatch = {
-          id: receiptId,
-          date: saleDate,
-          items: offlineCleaned as Array<Record<string, unknown>>,
-          created_at: new Date().toISOString(),
-        };
-        const nextQueue = [queuedBatch, ...offlinePosBatches];
-        setOfflinePosBatches(nextQueue);
-        saveOfflinePosSalesQueue(session.uid, nextQueue);
-        showLocalReceipt({
-          receipt_id: receiptId,
-          receipt_no: receiptNo,
-          mode: etimsConfig.mode,
-          rcpt_ty_cd: 'S',
-          pmt_ty_cd: ETIMS_PAYMENT_LABELS[salePaymentMethod].kraCode,
-          status: etimsConfig.mode === 'vscu' ? 'vscu_queued' : 'pending_oscu',
-          queued_offline: true,
-          error_message: 'Network unavailable — checkout saved offline and queued for sync.',
-        });
-        resetCartInputs();
-        onNotify('Network unavailable — checkout saved offline and queued for sync');
+        queueSaleLocally(
+          'Slow/offline connection — checkout saved locally and queued for fiscal sync.'
+        );
       }
     } finally {
       setSaving(false);
@@ -9746,25 +9961,35 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                 {effectiveEntitlements.feature_gates?.daraja_stk_push &&
                                   darajaConfig.enabled &&
                                   darajaConfig.configured && (
-                                  <div className="flex flex-wrap items-center gap-2">
-                                    <input
-                                      type="tel"
-                                      value={stkCustomerPhone}
-                                      onChange={(e) => setStkCustomerPhone(e.target.value)}
-                                      placeholder="Customer Phone (07XXXXXXXX / 2547...)"
-                                      className="flex-1 min-w-[180px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono"
-                                    />
-                                    <button
-                                      type="button"
-                                      disabled={stkLoading || saleDraftTotal <= 0}
-                                      onClick={() => handleSendPosStkPush(saleDraftTotal)}
-                                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#2EAB48] hover:bg-[#248F3B] text-white font-bold disabled:opacity-50"
-                                    >
-                                      <Smartphone className="w-3.5 h-3.5" />
-                                      {stkLoading
-                                        ? 'Sending STK...'
-                                        : `Send STK (${formatMoney(saleDraftTotal)})`}
-                                    </button>
+                                  <div className="space-y-1.5">
+                                    {!isOnline && (
+                                      <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-100 border border-amber-300 text-amber-950 text-[11px] font-bold">
+                                        <WifiOff className="w-3.5 h-3.5 shrink-0" />
+                                        Offline Mode: Use Cash or Manual M-Pesa Code
+                                      </div>
+                                    )}
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <input
+                                        type="tel"
+                                        value={stkCustomerPhone}
+                                        onChange={(e) => setStkCustomerPhone(e.target.value)}
+                                        placeholder="Customer Phone (07XXXXXXXX / 2547...)"
+                                        className="flex-1 min-w-[180px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono"
+                                      />
+                                      <button
+                                        type="button"
+                                        disabled={!isOnline || stkLoading || saleDraftTotal <= 0}
+                                        onClick={() => handleSendPosStkPush(saleDraftTotal)}
+                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#2EAB48] hover:bg-[#248F3B] text-white font-bold disabled:opacity-50"
+                                      >
+                                        <Smartphone className="w-3.5 h-3.5" />
+                                        {!isOnline
+                                          ? 'Offline (STK Paused)'
+                                          : stkLoading
+                                            ? 'Sending STK...'
+                                            : `Send STK (${formatMoney(saleDraftTotal)})`}
+                                      </button>
+                                    </div>
                                   </div>
                                 )}
 
@@ -11166,6 +11391,15 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   >
                                     Receipt
                                   </button>
+                                  {!isCashierLocked && s.rcpt_ty_cd !== 'R' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setCreditNoteTarget(buildReceiptForSale(s))}
+                                      className="px-2.5 py-1.5 rounded-lg border border-amber-300 bg-amber-50 text-xs font-semibold text-amber-900"
+                                    >
+                                      Credit Note
+                                    </button>
+                                  )}
                                   {!isCashierLocked && !isFiscalLocked && (
                                     <>
                                       <button
@@ -11388,6 +11622,15 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                       >
                                         Receipt
                                       </button>
+                                      {!isCashierLocked && s.rcpt_ty_cd !== 'R' && (
+                                        <button
+                                          type="button"
+                                          onClick={() => setCreditNoteTarget(buildReceiptForSale(s))}
+                                          className="px-2 py-1 rounded-xl border border-amber-300 bg-amber-50 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+                                        >
+                                          Credit Note
+                                        </button>
+                                      )}
                                       {!isCashierLocked && !isFiscalLocked && (
                                         <>
                                           <button
@@ -13607,6 +13850,126 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         </div>
                       )}
 
+                      {!effectiveEntitlements.exempt &&
+                        tierRank(currentTierId) < tierRank('growth') && (
+                          <div className="rounded-xl border border-[#BCE6C6] bg-[#ECF9F0]/65 p-3.5 space-y-2.5 text-xs">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div>
+                                <p className="font-bold text-slate-900 flex items-center gap-1.5">
+                                  <QrCode className="w-4 h-4 text-[#2EAB48]" />
+                                  KRA eTIMS Modular Add-on (OSCU / VSCU)
+                                </p>
+                                <p className="text-[11px] text-slate-600 mt-0.5">
+                                  Included FREE on Growth Plan &amp; above, or unlock standalone on Free / Starter for{' '}
+                                  <strong className="font-mono text-[#248F3B]">
+                                    KES {formatMoney(platformPricing.etims_addon_monthly_kes || 1000)}/mo
+                                  </strong>{' '}
+                                  (KES {formatMoney(platformPricing.etims_addon_annual_kes || 10000)}/yr).
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                {effectiveEntitlements.etims_enabled ? (
+                                  <span className="px-2.5 py-1 rounded-full bg-[#2EAB48] text-white text-[10px] font-bold uppercase">
+                                    Active · {effectiveEntitlements.etims_source.replace('_', ' ')}
+                                    {effectiveEntitlements.etims_expires_at
+                                      ? ` (until ${effectiveEntitlements.etims_expires_at.slice(0, 10)})`
+                                      : ''}
+                                  </span>
+                                ) : isStoreApp ? (
+                                  <span className="text-[11px] font-semibold text-amber-800">
+                                    Activate on Maze® Web
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setEtimsAddonOpen((v) => !v)}
+                                    className="px-3 py-1.5 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white font-bold text-xs"
+                                  >
+                                    {etimsAddonOpen ? 'Close' : 'Add KRA eTIMS'}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+
+                            {!isStoreApp && etimsAddonOpen && !effectiveEntitlements.etims_enabled && (
+                              <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-2.5">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => setEtimsAddonBilling('monthly')}
+                                    className={`px-3 py-1.5 rounded-lg border font-semibold ${
+                                      etimsAddonBilling === 'monthly'
+                                        ? 'border-[#2EAB48] bg-[#ECF9F0] text-[#248F3B]'
+                                        : 'border-slate-200 text-slate-700'
+                                    }`}
+                                  >
+                                    Monthly · KES {formatMoney(platformPricing.etims_addon_monthly_kes || 1000)}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setEtimsAddonBilling('annual')}
+                                    className={`px-3 py-1.5 rounded-lg border font-semibold ${
+                                      etimsAddonBilling === 'annual'
+                                        ? 'border-[#2EAB48] bg-[#ECF9F0] text-[#248F3B]'
+                                        : 'border-slate-200 text-slate-700'
+                                    }`}
+                                  >
+                                    Annual · KES {formatMoney(platformPricing.etims_addon_annual_kes || 10000)}
+                                  </button>
+                                </div>
+                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                  <select
+                                    value={etimsAddonPayMethod}
+                                    onChange={(e) =>
+                                      setEtimsAddonPayMethod(e.target.value as SubscriptionPaymentMethod)
+                                    }
+                                    aria-label="eTIMS Add-on Payment Method"
+                                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold"
+                                  >
+                                    <option value="mpesa_stk">M-Pesa STK Push</option>
+                                    <option value="mpesa_manual">Manual M-Pesa</option>
+                                    <option value="bank_transfer">Bank Transfer</option>
+                                    <option value="cash">Cash (Admin Approval)</option>
+                                  </select>
+                                  {etimsAddonPayMethod === 'mpesa_stk' ? (
+                                    <input
+                                      type="tel"
+                                      value={etimsAddonPhone}
+                                      onChange={(e) => setEtimsAddonPhone(e.target.value)}
+                                      placeholder="M-Pesa Phone (0712...)"
+                                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs"
+                                    />
+                                  ) : (
+                                    <input
+                                      type="text"
+                                      value={etimsAddonRef}
+                                      onChange={(e) => setEtimsAddonRef(e.target.value)}
+                                      placeholder="Transaction Ref / Receipt #"
+                                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs"
+                                    />
+                                  )}
+                                  <button
+                                    type="button"
+                                    disabled={etimsAddonBusy || !isOnline}
+                                    onClick={() => void handleCheckoutEtimsAddon()}
+                                    className="px-3 py-1.5 rounded-lg bg-[#2EAB48] hover:bg-[#248F3B] text-white font-bold text-xs disabled:opacity-50"
+                                  >
+                                    {etimsAddonBusy
+                                      ? 'Processing...'
+                                      : etimsAddonPayMethod === 'mpesa_stk'
+                                        ? `Send STK (KES ${formatMoney(
+                                            etimsAddonBilling === 'annual'
+                                              ? platformPricing.etims_addon_annual_kes || 10000
+                                              : platformPricing.etims_addon_monthly_kes || 1000
+                                          )})`
+                                        : 'Submit Add-on Payment'}
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
+
                       {!isStoreApp &&
                         !effectiveEntitlements.exempt &&
                         subCheckoutTarget &&
@@ -14033,7 +14396,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       </span>
                       {!effectiveEntitlements.feature_gates?.kra_etims && (
                         <span className="text-[10px] font-bold uppercase text-amber-700">
-                          Business Plan+
+                          Growth+ or +KES {formatMoney(platformPricing.etims_addon_monthly_kes || 1000)}/mo
                         </span>
                       )}
                     </button>
@@ -14124,6 +14487,25 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
                     <button
                       type="button"
+                      onClick={() => setPermissionsModalOpen(true)}
+                      className="bento-glass p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
+                    >
+                      <div
+                        className="w-9 h-9 rounded-xl border flex items-center justify-center"
+                        style={{
+                          background: vertical.theme.tintBgCss,
+                          borderColor: vertical.theme.tintBorderCss,
+                        }}
+                      >
+                        <Bluetooth className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
+                      </div>
+                      <span className="text-xs font-bold text-slate-900">
+                        Permissions &amp; POS Hardware
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={() => setBriefModalOpen(true)}
                       className="bento-glass p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
                     >
@@ -14208,7 +14590,18 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         onClose={() => setReceiptData(null)}
         onNotify={(msg) => onNotify(msg)}
         onFiscalize={handleFiscalizeReceipt}
+        onOpenCreditNote={(rec) => setCreditNoteTarget(rec)}
         onIssueCreditNote={handleIssueCreditNote}
+      />
+
+      <CreditNoteModal
+        open={Boolean(creditNoteTarget)}
+        receipt={creditNoteTarget}
+        existingSales={sales}
+        etimsConfig={etimsConfig}
+        saving={saving}
+        onClose={() => setCreditNoteTarget(null)}
+        onSubmit={handleSubmitCreditNote}
       />
 
       <EtimsSettingsModal
@@ -14219,8 +14612,25 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         businessType={vertical.id}
         onClose={() => setShowEtimsModal(false)}
         onSaveConfig={handleSaveEtimsConfig}
+        onInitDevice={handleInitEtimsDevice}
+        onTestConnection={handleTestEtimsConnection}
         onSyncQueue={handleSyncEtimsQueue}
         onNotify={onNotify}
+      />
+
+      <PermissionsHardwareModal
+        open={permissionsModalOpen}
+        uid={session.uid}
+        accent="green"
+        mode="business"
+        onClose={() => setPermissionsModalOpen(false)}
+        onLocationDetected={(loc) => {
+          setProfile((p) => ({
+            ...p,
+            county: loc.county,
+            town: loc.town || townsForCounty(loc.county)[0] || p.town,
+          }));
+        }}
       />
 
       <DarajaSetupWizardModal

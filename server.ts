@@ -1218,6 +1218,14 @@ app.post(
   })
 );
 
+app.post(
+  '/api/business/billing/etims-addon',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json(await store.checkoutEtimsAddon(user, body, resolveRequestBaseUrl(req)));
+  })
+);
+
 app.get(
   '/api/business/subscription/payments',
   wrap(async (req, res) => {
@@ -1572,6 +1580,22 @@ app.post(
 );
 
 app.post(
+  '/api/business/etims/init-device',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json(await store.initEtimsDevice(user, body));
+  })
+);
+
+app.post(
+  '/api/business/etims/test-connection',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json(await store.testEtimsConnection(user, body));
+  })
+);
+
+app.post(
   '/api/business/etims/fiscalize',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
@@ -1857,6 +1881,14 @@ app.post(
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
     res.json(await store.adminSetVendorOverride(user, body));
+  })
+);
+
+app.post(
+  '/api/admin/etims-override',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json(await store.adminSetVendorEtimsOverride(user, body));
   })
 );
 

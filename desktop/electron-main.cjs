@@ -92,6 +92,33 @@ function createWindow() {
     }
     return { action: 'deny' };
   });
+  win.webContents.on('select-bluetooth-device', (event, deviceList, callback) => {
+    event.preventDefault();
+    if (Array.isArray(deviceList) && deviceList.length > 0) {
+      callback(deviceList[0].deviceId);
+    } else {
+      callback('');
+    }
+  });
+
+  win.webContents.session.on('select-serial-port', (event, portList, webContents, callback) => {
+    event.preventDefault();
+    if (Array.isArray(portList) && portList.length > 0 && isTrustedAppOrigin(webContents?.getURL?.() || '')) {
+      callback(portList[0].portId);
+    } else {
+      callback('');
+    }
+  });
+
+  win.webContents.session.on('select-hid-device', (event, details, callback) => {
+    event.preventDefault();
+    const first = details?.deviceList?.[0];
+    if (first && isTrustedAppOrigin(details?.frame?.url || win.webContents.getURL() || '')) {
+      callback(first.deviceId);
+    } else {
+      callback('');
+    }
+  });
 }
 
 function isTrustedAppOrigin(rawUrl) {
@@ -112,7 +139,18 @@ app.whenReady().then(() => {
     registerDistProtocol();
   }
 
-  const ALLOWED_PERMISSIONS = new Set(['geolocation', 'media', 'clipboard-sanitized-write']);
+  const ALLOWED_PERMISSIONS = new Set([
+    'geolocation',
+    'media',
+    'notifications',
+    'bluetooth',
+    'usb',
+    'serial',
+    'hid',
+    'clipboard-sanitized-write',
+  ]);
+  const ALLOWED_DEVICE_TYPES = new Set(['usb', 'serial', 'hid', 'bluetooth']);
+
   session.defaultSession.setPermissionCheckHandler((webContents, permission, requestingOrigin) => {
     const candidateOrigin = requestingOrigin || webContents?.getURL?.() || '';
     return ALLOWED_PERMISSIONS.has(permission) && isTrustedAppOrigin(candidateOrigin);
@@ -120,6 +158,10 @@ app.whenReady().then(() => {
   session.defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
     const candidateOrigin = details?.requestingUrl || webContents?.getURL?.() || '';
     callback(ALLOWED_PERMISSIONS.has(permission) && isTrustedAppOrigin(candidateOrigin));
+  });
+  session.defaultSession.setDevicePermissionHandler((details) => {
+    const candidateOrigin = details?.origin || '';
+    return ALLOWED_DEVICE_TYPES.has(details?.deviceType) && isTrustedAppOrigin(candidateOrigin);
   });
 
   createWindow();

@@ -70,7 +70,7 @@ jobs:
                 return out;
               }
               const refText = walk('src').concat(['index.html']).filter(p => fs.existsSync(p)).map(p => fs.readFileSync(p, 'utf8')).join('\n');
-              const dir = 'dist/assets/aistudio';
+              const dir = 'dist/assets/media';
               if (fs.existsSync(dir)) {
                 for (const f of fs.readdirSync(dir)) {
                   if (!refText.includes(f)) fs.rmSync(path.join(dir, f), { force: true });
@@ -139,8 +139,19 @@ PY
               if (fs.existsSync(manifestPath)) {
                 let xml = fs.readFileSync(manifestPath, 'utf8');
                 const entries = [
+                  '<uses-permission android:name=\"android.permission.INTERNET\" />',
+                  '<uses-permission android:name=\"android.permission.CAMERA\" />',
+                  '<uses-permission android:name=\"android.permission.POST_NOTIFICATIONS\" />',
+                  '<uses-permission android:name=\"android.permission.BLUETOOTH\" android:maxSdkVersion=\"30\" />',
+                  '<uses-permission android:name=\"android.permission.BLUETOOTH_ADMIN\" android:maxSdkVersion=\"30\" />',
+                  '<uses-permission android:name=\"android.permission.BLUETOOTH_SCAN\" android:usesPermissionFlags=\"neverForLocation\" />',
+                  '<uses-permission android:name=\"android.permission.BLUETOOTH_CONNECT\" />',
                   '<uses-permission android:name=\"android.permission.ACCESS_COARSE_LOCATION\" />',
                   '<uses-permission android:name=\"android.permission.ACCESS_FINE_LOCATION\" />',
+                  '<uses-feature android:name=\"android.hardware.camera\" android:required=\"false\" />',
+                  '<uses-feature android:name=\"android.hardware.bluetooth\" android:required=\"false\" />',
+                  '<uses-feature android:name=\"android.hardware.bluetooth_le\" android:required=\"false\" />',
+                  '<uses-feature android:name=\"android.hardware.usb.host\" android:required=\"false\" />',
                   '<uses-feature android:name=\"android.hardware.location.gps\" android:required=\"false\" />',
                 ];
                 const missing = entries.filter((line) => !xml.includes(line));
@@ -253,7 +264,7 @@ PY
                 return out;
               }
               const refText = walk('src').concat(['index.html']).filter(p => fs.existsSync(p)).map(p => fs.readFileSync(p, 'utf8')).join('\n');
-              const dir = 'dist/assets/aistudio';
+              const dir = 'dist/assets/media';
               if (fs.existsSync(dir)) {
                 for (const f of fs.readdirSync(dir)) {
                   if (!refText.includes(f)) fs.rmSync(path.join(dir, f), { force: true });

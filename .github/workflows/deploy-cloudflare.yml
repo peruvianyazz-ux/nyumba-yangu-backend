@@ -38,7 +38,7 @@ jobs:
               return out;
             }
             const refText = walk('src').concat(['index.html']).filter(p => fs.existsSync(p)).map(p => fs.readFileSync(p, 'utf8')).join('\n');
-            const dir = 'dist/assets/aistudio';
+            const dir = 'dist/assets/media';
             if (fs.existsSync(dir)) {
               for (const f of fs.readdirSync(dir)) {
                 if (!refText.includes(f)) fs.rmSync(path.join(dir, f), { force: true });

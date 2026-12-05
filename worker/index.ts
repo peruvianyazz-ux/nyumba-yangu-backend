@@ -92,8 +92,10 @@ import {
   defaultEtimsConfig,
   effectiveTaxTypeForSku,
   getEtimsVerticalDefaults,
+  getKraRefundReasonSpec,
   isValidKraPin,
   mapPaymentMethodToKraCode,
+  normalizeKraRefundReasonCode,
   normalizeKraTaxType,
   resolveSplitPrimaryKraCode,
   roundHalfUp2,
@@ -102,6 +104,7 @@ import {
   decryptEtimsCmcKey,
   encryptEtimsCmcKey,
   findDuplicatePaymentReference,
+  initOscuDeviceInfo,
   maskEtimsCmcKey,
   sanitizeBankSettlementStatus,
   sanitizeBankTransferRail,
@@ -110,6 +113,7 @@ import {
   sanitizePublicEtimsConfig,
   sanitizeSalePaymentMethod,
   sanitizeScheduledTaxRules,
+  testOscuConnection,
   transmitOscuSalesReceipt,
 } from '../src/shared/etimsCrypto.ts';
 import {
@@ -153,11 +157,14 @@ import {
   type CompactBatchSaleLine,
   type ConsumerLocationPreference,
   type DarajaEnv,
+  type EncryptedFileMeta,
+  type EtimsBillingSource,
   type EtimsQueueItem,
   type EtimsReceiptMetadata,
   type EtimsVendorConfig,
   type FailedStkLogEntry,
   type HouseholdData,
+  type KraRefundReasonCode,
   type KraTaxTypeCode,
   type LocalEvent,
   type MarketPriceEntry,
@@ -372,6 +379,10 @@ interface VendorStateDoc {
   subscription_billing?: 'monthly' | 'annual';
   subscription_paid_until?: string | null;
   subscription_override?: VendorSubscriptionOverride | null;
+  etims_enabled?: boolean;
+  etims_expires_at?: string | null;
+  etims_source?: EtimsBillingSource;
+  etims_override_reason?: string | null;
   batch_ids_seen?: string[];
 }
 
@@ -1587,6 +1598,10 @@ function emptyVendorStateDoc(): VendorStateDoc {
     subscription_billing: 'monthly',
     subscription_paid_until: null,
     subscription_override: null,
+    etims_enabled: false,
+    etims_expires_at: null,
+    etims_source: 'disabled',
+    etims_override_reason: null,
     batch_ids_seen: [],
   };
 }
@@ -1628,6 +1643,10 @@ function parseVendorStateDoc(payload?: string | null): VendorStateDoc {
       subscription_billing: doc.subscription_billing === 'annual' ? 'annual' : 'monthly',
       subscription_paid_until: doc.subscription_paid_until || null,
       subscription_override: doc.subscription_override || null,
+      etims_enabled: Boolean(doc.etims_enabled),
+      etims_expires_at: doc.etims_expires_at || null,
+      etims_source: doc.etims_source || 'disabled',
+      etims_override_reason: doc.etims_override_reason || null,
       batch_ids_seen: Array.isArray(doc.batch_ids_seen) ? doc.batch_ids_seen : [],
     };
   } catch {
@@ -1964,7 +1983,7 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
   if (extendedTablesEnsured) return;
 
   try {
-    const schemaMarker = await kvGet(db, 'schema:extended_v10');
+    const schemaMarker = await kvGet(db, 'schema:extended_v11');
     if (schemaMarker === '1') {
       extendedTablesEnsured = true;
       return;
@@ -1996,6 +2015,9 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
     'CREATE TABLE IF NOT EXISTS vendor_quota_snapshot (uid TEXT PRIMARY KEY, sku_count INTEGER NOT NULL DEFAULT 0, staff_count INTEGER NOT NULL DEFAULT 0, manager_count INTEGER NOT NULL DEFAULT 0, paid_until TEXT, updated_at TEXT NOT NULL)',
     'CREATE TABLE IF NOT EXISTS admin_audit_logs (id TEXT PRIMARY KEY, actor_uid TEXT NOT NULL, actor_username TEXT NOT NULL, action TEXT NOT NULL, target_uid TEXT, target_username TEXT, reference TEXT, reason TEXT, amount_kes INTEGER, details TEXT, created_at TEXT NOT NULL)',
     'CREATE TABLE IF NOT EXISTS failed_stk_logs (id TEXT PRIMARY KEY, checkout_request_id TEXT, owner_uid TEXT NOT NULL, username TEXT, shop_name TEXT, payment_purpose TEXT NOT NULL, phone TEXT NOT NULL, amount_kes INTEGER NOT NULL, result_code INTEGER, error_message TEXT NOT NULL, created_at TEXT NOT NULL)',
+    'CREATE TABLE IF NOT EXISTS business_type_configs (business_type TEXT PRIMARY KEY, free_max_skus INTEGER, starter_max_skus INTEGER, growth_max_skus INTEGER, business_max_skus INTEGER, enterprise_max_skus INTEGER, updated_at TEXT NOT NULL)',
+    'CREATE TABLE IF NOT EXISTS vendor_sale_uuids (uid TEXT NOT NULL, sale_uuid TEXT NOT NULL, receipt_id TEXT NOT NULL, receipt_no TEXT, created_at TEXT NOT NULL, PRIMARY KEY (uid, sale_uuid))',
+    "CREATE TABLE IF NOT EXISTS vendor_etims_billing (uid TEXT PRIMARY KEY, etims_enabled INTEGER NOT NULL DEFAULT 0, etims_expires_at TEXT, etims_source TEXT NOT NULL DEFAULT 'disabled', etims_override_reason TEXT, updated_at TEXT NOT NULL)",
   ];
   if (typeof db.batch === 'function') {
     await db.batch(createTableDdls.map((sql) => db.prepare(sql)));
@@ -2080,6 +2102,7 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
     'CREATE INDEX IF NOT EXISTS idx_admin_audit_target ON admin_audit_logs (target_uid, created_at DESC)',
     'CREATE INDEX IF NOT EXISTS idx_failed_stk_created ON failed_stk_logs (created_at DESC)',
     'CREATE INDEX IF NOT EXISTS idx_failed_stk_purpose ON failed_stk_logs (payment_purpose, created_at DESC)',
+    'CREATE INDEX IF NOT EXISTS idx_vendor_sale_uuids_uid ON vendor_sale_uuids (uid, created_at DESC)',
   ];
   for (const sql of indexDdls) {
     try {
@@ -2115,7 +2138,7 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
     await kvSet(db, 'migration:purge_legacy_pitch_v1', '1', null);
   }
   try {
-    await kvSet(db, 'schema:extended_v10', '1', null);
+    await kvSet(db, 'schema:extended_v11', '1', null);
   } catch {
     // Non-fatal if kv_store write fails during bootstrap
   }
@@ -2741,13 +2764,27 @@ async function computeVendorEntitlementsEdge(
   pricing?: PlatformPricingConfig,
   staffRows?: VendorStaffMember[]
 ): Promise<BusinessEntitlementSummary> {
-  const [st, pr, ov, staff] = await Promise.all([
+  const [st, pr, ov, staff, etimsBilling] = await Promise.all([
     state ? Promise.resolve(state) : loadVendorState(db, user.uid),
     pricing ? Promise.resolve(pricing) : getPolicies(db).then((p) => normalizePlatformPricing(p.pricing, p.updated)),
     loadVendorOverrideEdge(db, user.uid),
     staffRows ? Promise.resolve(staffRows) : listShopStaffEdge(db, user.uid),
+    db
+      .prepare('SELECT etims_enabled, etims_expires_at, etims_source, etims_override_reason FROM vendor_etims_billing WHERE uid = ?')
+      .bind(user.uid)
+      .first<{
+        etims_enabled: number;
+        etims_expires_at: string | null;
+        etims_source: string | null;
+        etims_override_reason: string | null;
+      }>()
+      .catch(() => null),
   ]);
   const prof = parseVendorProfile(user.vendor_profile);
+  const etimsEnabled = etimsBilling ? Boolean(etimsBilling.etims_enabled) : st.etims_enabled;
+  const etimsExpiresAt = etimsBilling?.etims_expires_at ?? st.etims_expires_at ?? null;
+  const etimsSource = ((etimsBilling?.etims_source as EtimsBillingSource | undefined) || st.etims_source || null);
+  const etimsOverrideReason = etimsBilling?.etims_override_reason ?? st.etims_override_reason ?? null;
   return resolveEffectiveBusinessEntitlements({
     uid: user.uid,
     username: user.username,
@@ -2758,11 +2795,98 @@ async function computeVendorEntitlementsEdge(
     paidUntil: resolveVendorPaidUntilEdge(user, st),
     growthTrialStartedAt: prof?.growth_trial_started_at || null,
     growthTrialEndsAt: prof?.growth_trial_ends_at || null,
+    etimsEnabled,
+    etimsExpiresAt,
+    etimsSource,
+    etimsOverrideReason,
     pricing: pr,
     override: ov || st.subscription_override || null,
     skuCount: st.skus.length,
     staff,
   });
+}
+
+async function syncBusinessTypeConfigsEdge(db: D1Database, pricing: PlatformPricingConfig): Promise<void> {
+  await ensureExtendedTables(db);
+  const stamp = nowUtcIso();
+  const matrix = pricing.business_type_configs || {};
+  const statements: D1PreparedStatement[] = [];
+  for (const [btype, cfg] of Object.entries(matrix)) {
+    if (!cfg) continue;
+    statements.push(
+      db
+        .prepare(
+          'INSERT OR REPLACE INTO business_type_configs (business_type, free_max_skus, starter_max_skus, growth_max_skus, business_max_skus, enterprise_max_skus, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+        )
+        .bind(
+          btype,
+          cfg.free ?? null,
+          cfg.starter ?? null,
+          cfg.growth ?? null,
+          cfg.business ?? null,
+          cfg.enterprise ?? null,
+          stamp
+        )
+    );
+  }
+  if (statements.length === 0) return;
+  if (typeof db.batch === 'function') {
+    await db.batch(statements).catch(() => undefined);
+  } else {
+    for (const stmt of statements) {
+      await stmt.run().catch(() => undefined);
+    }
+  }
+}
+
+async function activateEtimsAddonEdge(
+  env: Env,
+  uid: string,
+  billing: 'monthly' | 'annual' = 'monthly'
+): Promise<{ entitlements: BusinessEntitlementSummary }> {
+  await ensureExtendedTables(env.DB);
+  const durationMs = (billing === 'annual' ? 365 : 30) * 86_400_000;
+  const curState = await loadVendorState(env.DB, uid);
+  const curExpMs = Date.parse(curState.etims_expires_at || '');
+  const baseStartMs = Number.isFinite(curExpMs) && curExpMs > Date.now() ? curExpMs : Date.now();
+  const expiresAtIso = new Date(baseStartMs + durationMs).toISOString();
+  const stamp = nowUtcIso();
+
+  await mutateVendorStateEdge(env.DB, uid, (doc) => {
+    doc.etims_enabled = true;
+    doc.etims_expires_at = expiresAtIso;
+    doc.etims_source = 'addon_paid';
+    return { changed: true, result: undefined };
+  });
+
+  await env.DB
+    .prepare(
+      'INSERT OR REPLACE INTO vendor_etims_billing (uid, etims_enabled, etims_expires_at, etims_source, etims_override_reason, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
+    )
+    .bind(uid, 1, expiresAtIso, 'addon_paid', curState.etims_override_reason || null, stamp)
+    .run()
+    .catch(() => undefined);
+
+  const [targetUser, policies, updatedState] = await Promise.all([
+    env.DB.prepare('SELECT * FROM users WHERE uid = ?').bind(uid).first<DbUserRow>(),
+    getPolicies(env.DB),
+    loadVendorState(env.DB, uid),
+  ]);
+  const pricing = normalizePlatformPricing(policies.pricing, policies.updated);
+  const entitlements = targetUser
+    ? await computeVendorEntitlementsEdge(env.DB, targetUser, updatedState, pricing)
+    : resolveEffectiveBusinessEntitlements({
+        uid,
+        storedTier: updatedState.subscription_tier,
+        billing: updatedState.subscription_billing,
+        paidUntil: updatedState.subscription_paid_until,
+        etimsEnabled: true,
+        etimsExpiresAt: expiresAtIso,
+        etimsSource: 'addon_paid',
+        pricing,
+        skuCount: updatedState.skus.length,
+      });
+  return { entitlements };
 }
 
 async function issueWorkerSignedLicense(
@@ -5656,6 +5780,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             billing: s.subscription_billing,
             paidUntil: resolveVendorPaidUntilEdge(user, s),
             pricing,
+            etimsEnabled: s.etims_enabled,
+            etimsExpiresAt: s.etims_expires_at || null,
+            etimsSource: s.etims_source || null,
+            etimsOverrideReason: s.etims_override_reason || null,
             override: overrideRec || s.subscription_override || null,
             skuCount: s.skus.length,
             staff: staffRows,
@@ -5817,6 +5945,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             paidUntil: resolveVendorPaidUntilEdge(user, s),
             growthTrialStartedAt: restockProfile?.growth_trial_started_at || null,
             growthTrialEndsAt: restockProfile?.growth_trial_ends_at || null,
+            etimsEnabled: s.etims_enabled,
+            etimsExpiresAt: s.etims_expires_at || null,
+            etimsSource: s.etims_source || null,
+            etimsOverrideReason: s.etims_override_reason || null,
             pricing: restockPricing,
             override: restockOverride || s.subscription_override || null,
             skuCount: s.skus.length,
@@ -6024,12 +6156,16 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const cleanDate = String(body.date || todayIso(env)).slice(0, 10) || todayIso(env);
         const stamp = nowUtcIso();
         let requestedReceiptId = '';
+        let requestedSaleUuid = '';
         for (const raw of itemsRaw) {
           if (raw && typeof raw === 'object') {
             const rid = (raw as Record<string, unknown>).receipt_id;
-            if (typeof rid === 'string' && rid.trim()) {
+            const suid = (raw as Record<string, unknown>).sale_uuid;
+            if (!requestedReceiptId && typeof rid === 'string' && rid.trim()) {
               requestedReceiptId = rid.trim().slice(0, 48);
-              break;
+            }
+            if (!requestedSaleUuid && typeof suid === 'string' && suid.trim()) {
+              requestedSaleUuid = suid.trim().slice(0, 64);
             }
           }
         }
@@ -6040,11 +6176,15 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           Boolean(preState.etims_cmc_enc),
           preState.etims_cmc_masked || undefined
         );
-        if (requestedReceiptId && preState.sales.some((s) => s.receipt_id === requestedReceiptId)) {
+        const preIdempotentMatch =
+          (requestedSaleUuid && preState.sales.find((s) => s.sale_uuid === requestedSaleUuid)) ||
+          (requestedReceiptId && preState.sales.find((s) => s.receipt_id === requestedReceiptId)) ||
+          null;
+        if (preIdempotentMatch) {
           return json({
             skus: preState.skus,
             sales: preState.sales,
-            receipt_id: requestedReceiptId,
+            receipt_id: preIdempotentMatch.receipt_id || requestedReceiptId,
             etims_config: preCfg,
             etims_queue: preState.etims_queue || [],
             mpesa_c2b_pool: (preState.mpesa_c2b_pool || []).slice(0, 40),
@@ -6077,13 +6217,17 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               Boolean(s.etims_cmc_enc),
               s.etims_cmc_masked || undefined
             );
-            if (requestedReceiptId && s.sales.some((row) => row.receipt_id === requestedReceiptId)) {
+            const casIdempotentMatch =
+              (requestedSaleUuid && s.sales.find((row) => row.sale_uuid === requestedSaleUuid)) ||
+              (requestedReceiptId && s.sales.find((row) => row.receipt_id === requestedReceiptId)) ||
+              null;
+            if (casIdempotentMatch) {
               return {
                 changed: false,
                 result: {
                   idempotentReplay: true,
-                  batchReceiptId: requestedReceiptId,
-                  batchReceiptNo: '',
+                  batchReceiptId: casIdempotentMatch.receipt_id || requestedReceiptId,
+                  batchReceiptNo: casIdempotentMatch.receipt_no || '',
                   pendingQueueItem: null as EtimsQueueItem | null,
                   cfg,
                   incomingAudit: [] as PosAuditEvent[],
@@ -6296,6 +6440,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                 tax_ty_cd: taxTyCd,
                 taxable_amount: taxCalc.taxblAmt,
                 tax_amount: taxCalc.taxAmt,
+                ...(requestedSaleUuid ? { sale_uuid: requestedSaleUuid } : {}),
                 rcpt_ty_cd: 'S',
               });
             }
@@ -6325,6 +6470,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                   paidUntil: resolveVendorPaidUntilEdge(user, s),
                   growthTrialStartedAt: profForSale?.growth_trial_started_at || null,
                   growthTrialEndsAt: profForSale?.growth_trial_ends_at || null,
+                  etimsEnabled: s.etims_enabled,
+                  etimsExpiresAt: s.etims_expires_at || null,
+                  etimsSource: s.etims_source || null,
+                  etimsOverrideReason: s.etims_override_reason || null,
                   pricing: salesPricing,
                   override: salesOverride || s.subscription_override || null,
                   skuCount: s.skus.length,
@@ -6418,6 +6567,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                 receipt_id: batchReceiptId,
                 receipt_no: batchReceiptNo,
                 mode: cfg.mode,
+                env: cfg.env,
                 status: cfg.mode === 'vscu' ? 'vscu_queued' : 'pending_oscu',
                 queued_offline: true,
                 tin: cfg.tin,
@@ -6518,6 +6668,15 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             idempotent_replay: true,
             state_version: finalVersion,
           });
+        }
+        if (requestedSaleUuid) {
+          await env.DB
+            .prepare(
+              'INSERT OR IGNORE INTO vendor_sale_uuids (uid, sale_uuid, receipt_id, receipt_no, created_at) VALUES (?, ?, ?, ?, ?)'
+            )
+            .bind(user.uid, requestedSaleUuid, commitMeta.batchReceiptId, commitMeta.batchReceiptNo, stamp)
+            .run()
+            .catch(() => undefined);
         }
 
         if (commitMeta.pendingQueueItem && commitMeta.pendingQueueItem.mode === 'oscu') {
@@ -7733,12 +7892,20 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               )
               .run();
             if (resultCode === 0) {
-              await activatePaidSubscriptionEdge(
-                env,
-                subRow.uid,
-                normalizeSubscriptionTierId(subRow.tier),
-                subRow.billing === 'annual' ? 'annual' : 'monthly'
-              ).catch(() => undefined);
+              if (subRow.payment_purpose === 'ETIMS_ADDON') {
+                await activateEtimsAddonEdge(
+                  env,
+                  subRow.uid,
+                  subRow.billing === 'annual' ? 'annual' : 'monthly'
+                ).catch(() => undefined);
+              } else {
+                await activatePaidSubscriptionEdge(
+                  env,
+                  subRow.uid,
+                  normalizeSubscriptionTierId(subRow.tier),
+                  subRow.billing === 'annual' ? 'annual' : 'monthly'
+                ).catch(() => undefined);
+              }
             }
           }
 
@@ -8844,7 +9011,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             return json(
               {
                 error:
-                  'KRA eTIMS OSCU/VSCU integration requires the Business or Enterprise plan. Manage your plan on Maze Web.',
+                  'KRA eTIMS OSCU/VSCU requires the Growth+ plan or the +KES 1,000/mo eTIMS Add-on. Manage your plan on Maze Web.',
                 code: 'quota_exceeded',
               },
               402
@@ -8862,6 +9029,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             400
           );
         }
+        const defaultTaxTyCd =
+          taxRegime === 'non_vat' || taxRegime === 'turnover_tax'
+            ? 'D'
+            : normalizeKraTaxType(body.default_tax_ty_cd, 'B');
         const plainCmcKey = typeof body.cmc_key === 'string' ? body.cmc_key.trim() : '';
         const etimsKek = plainCmcKey ? await resolveWorkerEtimsKekSecret(env) : '';
         const { state, result: nextCfg } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
@@ -8883,7 +9054,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               dvc_srl_no: String(body.dvc_srl_no || '').trim().slice(0, 60),
               env: body.env === 'production' ? 'production' : 'sandbox',
               vscu_endpoint_url: String(body.vscu_endpoint_url || 'http://127.0.0.1:8088').trim().slice(0, 160),
-              default_tax_ty_cd: normalizeKraTaxType(body.default_tax_ty_cd, 'B'),
+              default_tax_ty_cd: defaultTaxTyCd,
               prices_tax_inclusive: body.prices_tax_inclusive === undefined ? true : Boolean(body.prices_tax_inclusive),
               catering_or_levy_pct: Math.max(0, Math.min(25, Number(body.catering_or_levy_pct || 0) || 0)),
               auto_fiscalize_pos: body.auto_fiscalize_pos === undefined ? true : Boolean(body.auto_fiscalize_pos),
@@ -8918,6 +9089,134 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         }
 
         return json({ etims_config: nextCfg, etims_queue: state.etims_queue || [] });
+      }
+
+      if (pathname === '/api/business/etims/init-device' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        const ent = await computeVendorEntitlementsEdge(env.DB, user);
+        if (!ent.feature_gates.kra_etims) {
+          return json(
+            {
+              error: 'KRA eTIMS OSCU initialization requires the Growth+ plan or active eTIMS Add-on on Maze Web.',
+              code: 'quota_exceeded',
+            },
+            402
+          );
+        }
+        const curState = await loadVendorState(env.DB, user.uid);
+        const curCfg = sanitizePublicEtimsConfig(
+          curState.etims_config,
+          Boolean(curState.etims_cmc_enc),
+          curState.etims_cmc_masked || undefined
+        );
+        const tin = String(body.tin || curCfg.tin || '').trim().toUpperCase().slice(0, 20);
+        const bhfId = String(body.bhf_id || curCfg.bhf_id || '00').trim().padStart(2, '0').slice(0, 4);
+        const dvcSrlNo = String(body.dvc_srl_no || curCfg.dvc_srl_no || '').trim().slice(0, 60);
+        const etimsEnv = body.env === 'production' ? 'production' : body.env === 'sandbox' ? 'sandbox' : curCfg.env;
+        if (!isValidKraPin(tin)) {
+          return json({ error: 'Enter a valid KRA PIN (TIN) before initializing the OSCU device.' }, 400);
+        }
+        if (!dvcSrlNo) {
+          return json({ error: 'Enter the KRA Device Serial Number (dvcSrlNo) before initializing.' }, 400);
+        }
+
+        const initRes = await initOscuDeviceInfo({
+          baseUrlOverride: env.KRA_ETIMS_OSCU_BASE_URL,
+          env: etimsEnv,
+          tin,
+          bhfId,
+          dvcSrlNo,
+        });
+        if (!initRes.ok || !initRes.cmcKey) {
+          return json({
+            ok: false,
+            message: initRes.message,
+            resultCd: initRes.resultCd,
+            etims_config: curCfg,
+          });
+        }
+
+        const etimsKek = await resolveWorkerEtimsKekSecret(env);
+        const encCmc = encryptEtimsCmcKey(initRes.cmcKey, etimsKek);
+        const maskedCmc = maskEtimsCmcKey(initRes.cmcKey) || '••••••••';
+        const stamp = nowUtcIso();
+        const { result: savedCfg } = await mutateVendorStateEdge(env.DB, user.uid, (doc) => {
+          doc.etims_cmc_enc = encCmc;
+          doc.etims_cmc_masked = maskedCmc;
+          const prevCfg = doc.etims_config || defaultEtimsConfig();
+          const nextCfg = sanitizePublicEtimsConfig(
+            {
+              ...prevCfg,
+              mode: 'oscu',
+              tin,
+              bhf_id: bhfId,
+              dvc_srl_no: dvcSrlNo,
+              env: etimsEnv,
+              last_synced_at: stamp,
+            },
+            true,
+            maskedCmc
+          );
+          doc.etims_config = nextCfg;
+          return { changed: true, result: nextCfg };
+        });
+
+        return json({
+          ok: true,
+          message: initRes.message,
+          sdc_id: initRes.sdcId,
+          mrc_no: initRes.mrcNo,
+          etims_config: savedCfg,
+        });
+      }
+
+      if (pathname === '/api/business/etims/test-connection' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        const ent = await computeVendorEntitlementsEdge(env.DB, user);
+        if (!ent.feature_gates.kra_etims) {
+          return json(
+            {
+              error: 'KRA eTIMS connection testing requires the Growth+ plan or active eTIMS Add-on.',
+              code: 'quota_exceeded',
+            },
+            402
+          );
+        }
+        const curState = await loadVendorState(env.DB, user.uid);
+        const curCfg = sanitizePublicEtimsConfig(
+          curState.etims_config,
+          Boolean(curState.etims_cmc_enc),
+          curState.etims_cmc_masked || undefined
+        );
+        const mode = body.mode === 'vscu' ? 'vscu' : body.mode === 'oscu' ? 'oscu' : curCfg.mode;
+        const tin = String(body.tin || curCfg.tin || '').trim().toUpperCase();
+        const bhfId = String(body.bhf_id || curCfg.bhf_id || '00').trim().padStart(2, '0');
+        const etimsEnv = body.env === 'production' ? 'production' : body.env === 'sandbox' ? 'sandbox' : curCfg.env;
+
+        if (mode === 'vscu') {
+          const vscuUrl = String(body.vscu_endpoint_url || curCfg.vscu_endpoint_url || 'http://127.0.0.1:8088')
+            .trim()
+            .replace(/\/+$/, '');
+          if (!/^https?:\/\//i.test(vscuUrl)) {
+            return json({ ok: false, mode: 'vscu', message: 'Enter a valid http:// or https:// VSCU daemon URL.' });
+          }
+          return json({
+            ok: true,
+            mode: 'vscu',
+            vscu_endpoint_url: vscuUrl,
+            message: `VSCU config validated for ${tin || 'PIN'} (${bhfId}). Click Test Local Daemon in POS to probe ${vscuUrl} directly from your LAN.`,
+          });
+        }
+
+        const cmcKey = decryptEtimsCmcKey(curState.etims_cmc_enc, await resolveWorkerEtimsKekSecret(env));
+        const res = await testOscuConnection({
+          baseUrlOverride: env.KRA_ETIMS_OSCU_BASE_URL,
+          env: etimsEnv,
+          tin,
+          bhfId,
+          cmcKey,
+        });
+        return json({ ...res, mode: 'oscu' });
       }
 
       if (pathname === '/api/business/sales/batch' && request.method === 'POST') {
@@ -9205,7 +9504,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               resolveWorkerDarajaKekSecret(env),
             ]);
             const qRes = await queryPlatformStkStatus({
-              purpose: 'subscriptions',
+              purpose: payment.payment_purpose === 'ETIMS_ADDON' ? 'etims_addon' : 'subscriptions',
               storedMap: stkMap,
               kekSecret: darajaKek,
               envFallback: platformStkEnvFallbackEdge(env),
@@ -9237,7 +9536,11 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                 .first<SubscriptionPaymentRow>();
               if (refreshedRow) payment = mapSubscriptionPaymentRow(refreshedRow);
               if (nextStatus === 'paid') {
-                await activatePaidSubscriptionEdge(env, payment.uid, payment.tier, payment.billing);
+                if (payment.payment_purpose === 'ETIMS_ADDON') {
+                  await activateEtimsAddonEdge(env, payment.uid, payment.billing);
+                } else {
+                  await activatePaidSubscriptionEdge(env, payment.uid, payment.tier, payment.billing);
+                }
               } else {
                 await appendFailedStkLogEdge(env.DB, {
                   id: `fstk_${Date.now().toString(36)}_${randomHex(3)}`,
@@ -9442,6 +9745,170 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         });
       }
 
+      if (pathname === '/api/business/billing/etims-addon' && request.method === 'POST') {
+        await ensureExtendedTables(env.DB);
+        const { user } = await requireSession(request, env, body);
+        if (user.role !== 'vendor' && !user.admin) return json({ error: 'Vendor account required' }, 403);
+        const sourcePlatform = String(body.source_platform || 'web').trim().toLowerCase();
+        if (sourcePlatform === 'android_twa' || sourcePlatform === 'windows') {
+          return json(
+            {
+              error:
+                'Play Store and Microsoft Store policy requires activating the KRA eTIMS add-on on the Maze® Web Dashboard.',
+              code: 'web_billing_required',
+            },
+            403
+          );
+        }
+
+        const billing: 'monthly' | 'annual' = body.billing === 'annual' ? 'annual' : 'monthly';
+        const rawMethod = String(body.method || 'mpesa_stk').trim().toLowerCase();
+        const method: SubscriptionPaymentMethod =
+          rawMethod === 'cash' ||
+          rawMethod === 'mpesa_manual' ||
+          rawMethod === 'bank_transfer' ||
+          rawMethod === 'card'
+            ? rawMethod
+            : 'mpesa_stk';
+
+        const policies = await getPolicies(env.DB);
+        const pricing = normalizePlatformPricing(policies.pricing, policies.updated);
+        const curEntitlements = await computeVendorEntitlementsEdge(env.DB, user, undefined, pricing);
+
+        if (curEntitlements.exempt || tierRank(curEntitlements.effective_tier) >= tierRank('growth')) {
+          return json({
+            ok: true,
+            pending: false,
+            already_included: true,
+            billing,
+            amount_kes: 0,
+            entitlements: curEntitlements,
+            server_now_ms: Date.now(),
+          });
+        }
+
+        const baseAmountKes =
+          billing === 'annual'
+            ? Math.max(0, Math.round(Number(pricing.etims_addon_annual_kes ?? 10000)))
+            : Math.max(0, Math.round(Number(pricing.etims_addon_monthly_kes ?? 1000)));
+        const disc = applySubscriptionDiscount(baseAmountKes, curEntitlements.discount_pct);
+
+        if (disc.final_amount_kes === 0) {
+          const { entitlements } = await activateEtimsAddonEdge(env, user.uid, billing);
+          return json({
+            ok: true,
+            pending: false,
+            billing,
+            amount_kes: 0,
+            entitlements,
+            server_now_ms: Date.now(),
+          });
+        }
+
+        const stamp = nowUtcIso();
+        const payId = `etims_${Date.now().toString(36)}_${randomHex(4)}`;
+        const reference = String(body.reference || '').trim().slice(0, 80) || undefined;
+        const notes = String(body.notes || '').trim().slice(0, 240) || undefined;
+        let phone: string | undefined;
+        let checkoutRequestId: string | undefined;
+        let merchantRequestId: string | undefined;
+        let customerMessage: string | undefined;
+
+        if (method === 'mpesa_stk') {
+          phone = normalizeKenyaMsisdn(body.phone);
+          const [stkMap, darajaKek] = await Promise.all([
+            loadPlatformStkMapEdge(env.DB),
+            resolveWorkerDarajaKekSecret(env),
+          ]);
+          try {
+            const stkRes = await triggerPlatformStkPush({
+              purpose: 'etims_addon',
+              storedMap: stkMap,
+              kekSecret: darajaKek,
+              envFallback: platformStkEnvFallbackEdge(env),
+              baseUrl: resolveWorkerBaseUrl(request),
+              phone,
+              amount: disc.final_amount_kes,
+              transactionDesc: 'Maze KRA eTIMS'.slice(0, 20),
+            });
+            checkoutRequestId = stkRes.checkoutRequestId;
+            merchantRequestId = stkRes.merchantRequestId;
+            customerMessage = stkRes.customerMessage || 'Check your phone to enter your M-Pesa PIN.';
+          } catch (err) {
+            const code = (err as { code?: string })?.code;
+            const status = (err as { status?: number })?.status;
+            const msg = err instanceof Error ? err.message : 'Safaricom M-Pesa STK push failed';
+            const errProf = parseVendorProfile(user.vendor_profile);
+            await appendFailedStkLogEdge(env.DB, {
+              id: `fstk_${Date.now().toString(36)}_${randomHex(3)}`,
+              owner_uid: user.uid,
+              username: user.username,
+              shop_name: errProf?.shop_name || user.username,
+              payment_purpose: 'ETIMS_ADDON',
+              phone,
+              amount_kes: disc.final_amount_kes,
+              error_message: msg,
+              created_at: stamp,
+            });
+            if (code === 'mpesa_not_configured' || status === 503) {
+              return json(
+                {
+                  error:
+                    'Platform M-Pesa STK gateway is not configured yet. Choose Cash, Manual M-Pesa, or Bank Transfer, or ask Admin to configure Platform M-Pesa STK Profiles.',
+                  code: 'mpesa_not_configured',
+                },
+                503
+              );
+            }
+            return json({ error: msg }, 502);
+          }
+        } else if (body.phone) {
+          phone = String(body.phone).trim().slice(0, 24);
+        }
+
+        const prof = parseVendorProfile(user.vendor_profile);
+        const payment: BusinessSubscriptionPayment = {
+          id: payId,
+          uid: user.uid,
+          username: user.username,
+          shop_name: prof?.shop_name || user.username,
+          business_type: normalizeBusinessVerticalId(prof?.business_type),
+          tier: curEntitlements.effective_tier,
+          billing,
+          method,
+          payment_purpose: 'ETIMS_ADDON',
+          amount_kes: disc.final_amount_kes,
+          base_amount_kes: disc.base_amount_kes,
+          discount_pct: disc.discount_pct,
+          discount_kes: disc.discount_kes,
+          status: 'pending',
+          ...(phone ? { phone } : {}),
+          ...(checkoutRequestId ? { checkout_request_id: checkoutRequestId } : {}),
+          ...(merchantRequestId ? { merchant_request_id: merchantRequestId } : {}),
+          ...(reference ? { reference } : {}),
+          ...(notes ? { notes } : {}),
+          source_platform: 'web',
+          created_at: stamp,
+          updated_at: stamp,
+        };
+        await insertSubscriptionPaymentEdge(env.DB, payment);
+
+        return json({
+          ok: true,
+          pending: true,
+          billing,
+          amount_kes: disc.final_amount_kes,
+          base_amount_kes: disc.base_amount_kes,
+          discount_pct: disc.discount_pct,
+          payment,
+          customer_message:
+            customerMessage ||
+            'KRA eTIMS add-on invoice submitted and awaiting Admin verification. eTIMS activates immediately once marked Paid.',
+          entitlements: curEntitlements,
+          server_now_ms: Date.now(),
+        });
+      }
+
       if (pathname === '/api/business/etims/fiscalize' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
         const entForEtims = await computeVendorEntitlementsEdge(env.DB, user);
@@ -9449,7 +9916,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           return json(
             {
               error:
-                'KRA eTIMS receipt fiscalization requires the Business or Enterprise plan. Manage your plan on Maze Web.',
+                'KRA eTIMS receipt fiscalization requires the Growth+ plan or active +KES 1,000/mo eTIMS Add-on.',
               code: 'quota_exceeded',
             },
             402
@@ -9697,7 +10164,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         if (!receiptIdInput && !saleIdInput) {
           return json({ error: 'Specify receipt_id or sale_id for the credit note' }, 400);
         }
-        const reason = String(body.reason || 'Customer return / Credit note').trim().slice(0, 140);
+        const rfdRsnCd: KraRefundReasonCode = normalizeKraRefundReasonCode(body.rfd_rsn_cd ?? body.refund_reason_code);
+        const reasonSpec = getKraRefundReasonSpec(rfdRsnCd);
+        const reasonNote = String(body.reason || reasonSpec.label).trim().slice(0, 140);
+        const requestedItemsRaw = Array.isArray(body.items) ? body.items : null;
         const stamp = nowUtcIso();
         const today = todayIso(env);
         const state = await loadVendorState(env.DB, user.uid);
@@ -9714,18 +10184,32 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           return json({ error: 'Cannot issue a credit note against another credit note' }, 400);
         }
         const origReceiptId = targetSale.receipt_id || targetSale.id;
-        if (state.sales.some((s) => s.rcpt_ty_cd === 'R' && s.credit_note_of_receipt_id === origReceiptId)) {
-          return json({ error: 'A KRA Credit Note has already been issued for this receipt' }, 409);
+        const etimsRequired = cfg.mode !== 'disabled' && isValidKraPin(cfg.tin);
+        if (etimsRequired) {
+          const hasSignedOriginal = Boolean(
+            targetSale.etims?.cu_invc_no &&
+              (targetSale.etims.status === 'fiscalized' || targetSale.etims.status === 'vscu_signed')
+          );
+          if (!hasSignedOriginal) {
+            return json(
+              {
+                error:
+                  'Original receipt must be fiscalized with a KRA CU Invoice Number before issuing an eTIMS Credit Note. Sync your eTIMS queue first.',
+              },
+              409
+            );
+          }
         }
 
         let nextInvcNo: number | undefined;
-        if (cfg.mode !== 'disabled' && isValidKraPin(cfg.tin)) {
+        if (etimsRequired) {
           nextInvcNo = await nextEtimsInvcNoEdge(env.DB, user.uid, cfg.last_invc_no);
         }
 
         const cnReceiptId = `cn_${randomHex(5)}`;
         const cnReceiptNo = `CN-${today.replace(/-/g, '')}-${randomHex(2).toUpperCase()}`;
         const touchedSkuIds = new Set<string>();
+        const shouldRestock = reasonSpec.restocksInventory;
 
         const { state: cnState, result: cnCommit } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
           touchedSkuIds.clear();
@@ -9741,21 +10225,64 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           if (tSale.rcpt_ty_cd === 'R') {
             throw new EdgeApiError(400, 'Cannot issue a credit note against another credit note');
           }
-          const origReceiptId = tSale.receipt_id || tSale.id;
-          if (s.sales.some((r) => r.rcpt_ty_cd === 'R' && r.credit_note_of_receipt_id === origReceiptId)) {
-            throw new EdgeApiError(409, 'A KRA Credit Note has already been issued for this receipt');
+          const origRcptId = tSale.receipt_id || tSale.id;
+          const origLines = s.sales.filter((r) => (r.receipt_id || r.id) === origRcptId);
+          const existingCreditLines = s.sales.filter(
+            (r) => r.rcpt_ty_cd === 'R' && r.credit_note_of_receipt_id === origRcptId
+          );
+          const refundedBySaleId = new Map<string, number>();
+          for (const cr of existingCreditLines) {
+            const key = cr.credit_note_of_sale_id || cr.sku_id;
+            refundedBySaleId.set(key, (refundedBySaleId.get(key) || 0) + Math.abs(cr.qty));
           }
-          const origLines = s.sales.filter((r) => (r.receipt_id || r.id) === origReceiptId);
-          const orgInvcNo = tSale.etims?.invc_no || Math.max(1, Number(curCfg.last_invc_no || 1));
 
+          const linesToRefund: Array<{ orig: VendorSale; qty: number }> = [];
+          if (requestedItemsRaw && requestedItemsRaw.length > 0) {
+            for (const reqRaw of requestedItemsRaw) {
+              if (!reqRaw || typeof reqRaw !== 'object') continue;
+              const reqObj = reqRaw as Record<string, unknown>;
+              const reqSaleId = String(reqObj.sale_id || '').trim();
+              const reqSkuId = String(reqObj.sku_id || '').trim();
+              const orig = origLines.find(
+                (l) => (reqSaleId && l.id === reqSaleId) || (reqSkuId && l.sku_id === reqSkuId)
+              );
+              if (!orig) throw new EdgeApiError(400, 'Selected credit note item was not on the original receipt');
+              const reqQty = Number(reqObj.qty ?? 0);
+              if (!Number.isFinite(reqQty) || reqQty <= 0) continue;
+              const alreadyQty = refundedBySaleId.get(orig.id) ?? refundedBySaleId.get(orig.sku_id) ?? 0;
+              const remainingQty = Math.max(0, Math.round((Math.abs(orig.qty) - alreadyQty) * 1000) / 1000);
+              if (reqQty > remainingQty + 0.0001) {
+                throw new EdgeApiError(
+                  400,
+                  `Cannot refund ${reqQty} of "${orig.sku_name}" — only ${remainingQty} unrefunded unit(s) remain on receipt.`
+                );
+              }
+              linesToRefund.push({ orig, qty: Math.round(reqQty * 1000) / 1000 });
+            }
+          } else {
+            for (const orig of origLines) {
+              const alreadyQty = refundedBySaleId.get(orig.id) ?? refundedBySaleId.get(orig.sku_id) ?? 0;
+              const remainingQty = Math.max(0, Math.round((Math.abs(orig.qty) - alreadyQty) * 1000) / 1000);
+              if (remainingQty > 0) {
+                linesToRefund.push({ orig, qty: remainingQty });
+              }
+            }
+          }
+
+          if (linesToRefund.length === 0) {
+            throw new EdgeApiError(409, 'All quantities on this receipt have already been refunded via Credit Notes.');
+          }
+
+          const orgInvcNo = tSale.etims?.invc_no || Math.max(1, Number(curCfg.last_invc_no || 1));
           let cnMeta: EtimsReceiptMetadata | undefined;
-          if (nextInvcNo && curCfg.mode !== 'disabled' && isValidKraPin(curCfg.tin)) {
+          if (nextInvcNo && etimsRequired) {
             curCfg.last_invc_no = Math.max(Number(curCfg.last_invc_no || 0), nextInvcNo);
             s.etims_config = curCfg;
             cnMeta = {
               receipt_id: cnReceiptId,
               receipt_no: cnReceiptNo,
               mode: curCfg.mode,
+              env: curCfg.env,
               status: curCfg.mode === 'vscu' ? 'vscu_queued' : 'pending_oscu',
               queued_offline: true,
               tin: curCfg.tin,
@@ -9763,22 +10290,27 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               invc_no: nextInvcNo,
               org_invc_no: orgInvcNo,
               rcpt_ty_cd: 'R',
+              rfd_rsn_cd: rfdRsnCd,
+              rfd_rsn_label: reasonSpec.label,
             };
           }
 
+          const refundMethod = sanitizeSalePaymentMethod(
+            body.refund_payment_method,
+            tSale.payment_method || 'cash'
+          );
           const etimsLines: Array<{ sku: VendorSku; qty: number; unitPrice: number; taxTyCd: KraTaxTypeCode }> = [];
           const cnSales: VendorSale[] = [];
-          for (const orig of origLines) {
+          for (const { orig, qty: absQty } of linesToRefund) {
             const sku = s.skus.find((k) => k.id === orig.sku_id);
-            if (sku) {
-              sku.units_remaining = Math.round((sku.units_remaining + Math.abs(orig.qty)) * 1000) / 1000;
+            if (sku && shouldRestock) {
+              sku.units_remaining = Math.round((sku.units_remaining + absQty) * 1000) / 1000;
               sku.updated = stamp;
               touchedSkuIds.add(sku.id);
             }
-            const absQty = Math.abs(orig.qty);
             const absPrice = Math.abs(orig.unit_price);
-            const absTotal = Math.abs(orig.total);
-            const absCogs = Math.abs(orig.qty * orig.cost_price);
+            const absTotal = roundHalfUp2(absQty * absPrice);
+            const absCogs = roundHalfUp2(absQty * orig.cost_price);
             const taxTyCd = orig.tax_ty_cd || effectiveTaxTypeForSku(sku, curCfg.tax_regime, curCfg.default_tax_ty_cd);
             const taxCalc = calculateEtimsLineTax({
               qty: absQty,
@@ -9818,9 +10350,11 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               profit: roundHalfUp2(absTotal - absCogs),
               channel: orig.channel || 'manual',
               date: today,
-              note: `Credit Note (${reason}) · Ref ${orig.receipt_no || origReceiptId}`,
-              payment_method: sanitizeSalePaymentMethod(body.refund_payment_method, orig.payment_method || 'cash'),
+              created_at: stamp,
+              note: `Credit Note (${reasonNote}${shouldRestock ? '' : ' · Damaged/No Restock'}) · Ref ${orig.receipt_no || origRcptId}`,
+              payment_method: refundMethod,
               customer_name: orig.customer_name,
+              customer_phone: orig.customer_phone,
               customer_kra_pin: orig.customer_kra_pin,
               paid: true,
               cashier_id: orig.cashier_id,
@@ -9829,21 +10363,24 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               taxable_amount: taxCalc.taxblAmt,
               tax_amount: taxCalc.taxAmt,
               rcpt_ty_cd: 'R',
+              rfd_rsn_cd: rfdRsnCd,
+              refund_restocked: shouldRestock,
               credit_note_of_sale_id: orig.id,
-              credit_note_of_receipt_id: origReceiptId,
+              credit_note_of_receipt_id: origRcptId,
               ...(cnMeta ? { etims: { ...cnMeta } } : {}),
             });
           }
 
           let qItem: EtimsQueueItem | null = null;
-          if (nextInvcNo && curCfg.mode !== 'disabled' && isValidKraPin(curCfg.tin)) {
+          if (nextInvcNo && etimsRequired) {
             const { payload: kraPayload, totals: kraTotals } = buildSaveTrnsSalesOsdcPayload({
               tin: curCfg.tin,
               bhfId: curCfg.bhf_id,
               invcNo: nextInvcNo,
               orgInvcNo,
               rcptTyCd: 'R',
-              paymentMethod: cnSales[0]?.payment_method || 'cash',
+              rfdRsnCd,
+              paymentMethod: refundMethod,
               salesDateIso: today,
               customerName: tSale.customer_name,
               customerKraPin: tSale.customer_kra_pin,
@@ -9903,7 +10440,13 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               qRef.updated = nowStamp;
             }
             for (const row of s.sales) {
-              if (row.receipt_id === cnReceiptId) row.etims = txResult.metadata;
+              if (row.receipt_id === cnReceiptId) {
+                row.etims = {
+                  ...txResult.metadata,
+                  rfd_rsn_cd: rfdRsnCd,
+                  rfd_rsn_label: reasonSpec.label,
+                };
+              }
             }
             if (txResult.fiscalized && s.etims_config) s.etims_config.last_synced_at = nowStamp;
             return { changed: true, result: undefined };
@@ -9922,6 +10465,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           ),
           etims_queue: finalCnState.etims_queue || [],
           credit_note_receipt_id: cnReceiptId,
+          credit_note_receipt_no: cnReceiptNo,
+          rfd_rsn_cd: rfdRsnCd,
+          refund_restocked: shouldRestock,
         });
       }
 
@@ -11391,11 +11937,44 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         if (!user.admin) return json({ error: 'Not allowed' }, 403);
         const existingPolicies = await getPolicies(env.DB);
         const stamp = nowUtcIso().slice(0, 19);
-        const pricingInput =
+        const prevPricing = normalizePlatformPricing(existingPolicies.pricing, stamp);
+        const rawInput =
           body.pricing && typeof body.pricing === 'object' && !Array.isArray(body.pricing)
             ? (body.pricing as Partial<PlatformPricingConfig>)
             : (body as Partial<PlatformPricingConfig>);
-        const nextPricing = normalizePlatformPricing(pricingInput, stamp);
+        const reconciledInput: Partial<PlatformPricingConfig> = { ...rawInput };
+        if (
+          rawInput.free_sku_limits_by_vertical &&
+          typeof rawInput.free_sku_limits_by_vertical === 'object' &&
+          rawInput.business_type_configs &&
+          typeof rawInput.business_type_configs === 'object'
+        ) {
+          const nextMatrix = { ...rawInput.business_type_configs };
+          for (const [vertical, rawCap] of Object.entries(rawInput.free_sku_limits_by_vertical)) {
+            const capNum = Number(rawCap);
+            const prevCap = prevPricing.free_sku_limits_by_vertical?.[vertical];
+            const prevMatFree = prevPricing.business_type_configs?.[vertical]?.free;
+            const incMatFree = nextMatrix[vertical]?.free;
+            if (
+              Number.isFinite(capNum) &&
+              capNum !== prevCap &&
+              (incMatFree === undefined || incMatFree === prevMatFree)
+            ) {
+              nextMatrix[vertical] = {
+                ...(nextMatrix[vertical] || prevPricing.business_type_configs?.[vertical] || {
+                  free: capNum,
+                  starter: 400,
+                  growth: 3500,
+                  business: null,
+                  enterprise: null,
+                }),
+                free: capNum,
+              };
+            }
+          }
+          reconciledInput.business_type_configs = nextMatrix;
+        }
+        const nextPricing = normalizePlatformPricing(reconciledInput, stamp);
         const nextPolicies = normalizePolicies(
           {
             ...existingPolicies,
@@ -11409,6 +11988,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           .bind('pricing', JSON.stringify(nextPricing), stamp)
           .run()
           .catch(() => undefined);
+        await syncBusinessTypeConfigsEdge(env.DB, nextPricing);
         await edgeCacheDeleteByPath(request.url, '/api/policies');
         await edgeCacheDeleteByPath(request.url, '/api/pricing');
         await appendAdminAuditLogEdge(env.DB, {
@@ -11653,6 +12233,28 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         };
         await insertSubscriptionPaymentEdge(env.DB, nextPayment);
         if (nextStatus === 'paid') {
+          if (nextPayment.payment_purpose === 'ETIMS_ADDON') {
+            const { entitlements } = await activateEtimsAddonEdge(
+              env,
+              nextPayment.uid,
+              nextPayment.billing
+            );
+            await appendAdminAuditLogEdge(env.DB, {
+              id: `aud_${Date.now().toString(36)}_${randomHex(3)}`,
+              actor_uid: user.uid,
+              actor_username: user.username,
+              action: 'subscription_mark_paid',
+              target_uid: nextPayment.uid,
+              target_username: nextPayment.username,
+              reference: nextPayment.reference,
+              reason: nextPayment.notes || 'eTIMS Add-on payment approved',
+              amount_kes: nextPayment.amount_kes,
+              details: `ETIMS_ADDON/${nextPayment.billing} (${nextPayment.id})`,
+              created_at: stamp,
+            });
+            return json({ ok: true, payment: nextPayment, entitlements });
+          }
+
           const { license, entitlements } = await activatePaidSubscriptionEdge(
             env,
             nextPayment.uid,
@@ -11675,6 +12277,70 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           return json({ ok: true, payment: nextPayment, license, entitlements });
         }
         return json({ ok: true, payment: nextPayment });
+      }
+
+      if (pathname === '/api/admin/etims-override' && request.method === 'POST') {
+        await ensureExtendedTables(env.DB);
+        const { user } = await requireSession(request, env, body);
+        if (!user.admin) return json({ error: 'Not allowed' }, 403);
+        const uid = String(body.uid || '').trim();
+        if (!uid) return json({ error: 'Business uid is required' }, 400);
+        const targetUser = await env.DB.prepare('SELECT * FROM users WHERE uid = ?').bind(uid).first<DbUserRow>();
+        if (!targetUser) return json({ error: 'Business account not found' }, 404);
+
+        const enable = body.etims_enabled !== false;
+        const reason =
+          String(body.reason || '').trim().slice(0, 200) ||
+          (enable ? 'Admin eTIMS access granted' : 'Admin eTIMS override revoked');
+        const rawExpires =
+          typeof body.expires_at === 'string' && body.expires_at.trim()
+            ? body.expires_at.trim().slice(0, 40)
+            : null;
+        if (enable && rawExpires) {
+          const ms = Date.parse(rawExpires);
+          if (!Number.isFinite(ms) || ms <= Date.now()) {
+            return json({ error: 'eTIMS expiry date must be in the future.' }, 400);
+          }
+        }
+
+        const stamp = nowUtcIso();
+        await mutateVendorStateEdge(env.DB, uid, (doc) => {
+          doc.etims_enabled = enable;
+          doc.etims_expires_at = enable ? rawExpires : null;
+          doc.etims_source = enable ? 'admin_override' : 'disabled';
+          doc.etims_override_reason = enable ? reason : null;
+          return { changed: true, result: undefined };
+        });
+
+        await env.DB
+          .prepare(
+            'INSERT OR REPLACE INTO vendor_etims_billing (uid, etims_enabled, etims_expires_at, etims_source, etims_override_reason, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
+          )
+          .bind(
+            uid,
+            enable ? 1 : 0,
+            enable ? rawExpires : null,
+            enable ? 'admin_override' : 'disabled',
+            enable ? reason : null,
+            stamp
+          )
+          .run()
+          .catch(() => undefined);
+
+        const entitlements = await computeVendorEntitlementsEdge(env.DB, targetUser);
+        await appendAdminAuditLogEdge(env.DB, {
+          id: `aud_${Date.now().toString(36)}_${randomHex(3)}`,
+          actor_uid: user.uid,
+          actor_username: user.username,
+          action: enable ? 'etims_override_set' : 'etims_override_remove',
+          target_uid: uid,
+          target_username: targetUser.username,
+          reason,
+          details: enable ? `etims=ON exp=${rawExpires || 'INDEFINITE'}` : 'etims=REVOKED',
+          created_at: stamp,
+        });
+
+        return json({ ok: true, entitlements });
       }
 
       if (pathname === '/api/admin/vendor-override' && request.method === 'POST') {
@@ -11778,6 +12444,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           paidUntil: resolveVendorPaidUntilEdge(targetUser, curState),
           growthTrialStartedAt: prof?.growth_trial_started_at || null,
           growthTrialEndsAt: prof?.growth_trial_ends_at || null,
+          etimsEnabled: curState.etims_enabled,
+          etimsExpiresAt: curState.etims_expires_at || null,
+          etimsSource: curState.etims_source || null,
+          etimsOverrideReason: curState.etims_override_reason || null,
           pricing,
           override: overrideObj,
           skuCount: curState.skus.length,
@@ -11835,6 +12505,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           auditRes,
           ads,
           policies,
+          etimsBillingRes,
         ] = await Promise.all([
           env.DB
             .prepare(
@@ -11868,6 +12539,16 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             .all<AdminAuditLogEntry>(),
           listAllAdsEdge(env.DB),
           getPolicies(env.DB),
+          env.DB
+            .prepare('SELECT uid, etims_enabled, etims_expires_at, etims_source, etims_override_reason FROM vendor_etims_billing')
+            .all<{
+              uid: string;
+              etims_enabled: number;
+              etims_expires_at: string | null;
+              etims_source: string | null;
+              etims_override_reason: string | null;
+            }>()
+            .catch(() => ({ results: [] })),
         ]);
 
         const pricing = normalizePlatformPricing(policies.pricing, policies.updated);
@@ -11889,6 +12570,18 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const pausedCountByUid = new Map<string, number>();
         for (const r of pausedStaffRes.results || []) {
           pausedCountByUid.set(r.shop_uid, Number(r.cnt || 0));
+        }
+        const etimsByUid = new Map<
+          string,
+          { etimsEnabled: boolean; etimsExpiresAt: string | null; etimsSource: EtimsBillingSource; etimsOverrideReason: string | null }
+        >();
+        for (const r of etimsBillingRes.results || []) {
+          etimsByUid.set(r.uid, {
+            etimsEnabled: Boolean(r.etims_enabled),
+            etimsExpiresAt: r.etims_expires_at || null,
+            etimsSource: (r.etims_source as EtimsBillingSource) || 'disabled',
+            etimsOverrideReason: r.etims_override_reason || null,
+          });
         }
 
         const missingSnapshotUids = (vendorRowsRes.results || [])
@@ -11932,6 +12625,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           const snap = snapByUid.get(u.uid);
           const lic = licByUid.get(u.uid);
           const hydrated = hydratedStatesByUid.get(u.uid);
+          const eb = etimsByUid.get(u.uid);
           const storedTier =
             hydrated?.state.subscription_tier ||
             (lic?.tier_id ? normalizeSubscriptionTierId(lic.tier_id) : 'free');
@@ -11960,6 +12654,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             staffCount: snap?.staff_count ?? 0,
             managerCount: snap?.manager_count ?? 0,
             pausedStaffCount: pausedFromHydrated ?? pausedCountByUid.get(u.uid) ?? 0,
+            etimsEnabled: eb ? eb.etimsEnabled : hydrated?.state.etims_enabled,
+            etimsExpiresAt: eb ? eb.etimsExpiresAt : hydrated?.state.etims_expires_at || null,
+            etimsSource: eb ? eb.etimsSource : hydrated?.state.etims_source || null,
+            etimsOverrideReason: eb ? eb.etimsOverrideReason : hydrated?.state.etims_override_reason || null,
             override: ovByUid.get(u.uid) || hydrated?.state.subscription_override || null,
           };
         });

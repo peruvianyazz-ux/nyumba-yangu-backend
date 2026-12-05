@@ -8,12 +8,15 @@ import {
 import type {
   ChatMessage,
   ChatThreadSummary,
+  EtimsVendorConfig,
   HouseholdData,
   MarketPriceEntry,
   Policies,
+  SalePaymentMethod,
   SponsoredAd,
   SyncConflict,
   VendorListing,
+  VendorSku,
 } from '../shared/types.ts';
 import type { ConsumerLocationPreference } from '../shared/kenyaLocations.ts';
 
@@ -156,36 +159,204 @@ export function saveConsumerLocation(uid: string, pref: ConsumerLocationPreferen
 }
 
 const POS_OFFLINE_QUEUE_PREFIX = 'maze_pos_offline_queue_v1:';
+const POS_CATALOG_CACHE_PREFIX = 'maze_pos_catalog_cache_v1:';
+const IDB_DB_NAME = 'maze_pos_offline_db';
+const IDB_STORE_NAME = 'offline_kv';
 
-export interface OfflinePosBatch {
+export interface OfflinePosSaleRecord {
   id: string;
+  sale_uuid: string;
   date: string;
   items: Array<Record<string, unknown>>;
+  payment_method?: SalePaymentMethod;
+  payment_reference?: string;
+  customer_name?: string;
+  customer_phone?: string;
+  customer_kra_pin?: string;
+  provisional_receipt_no?: string;
+  total_kes?: number;
+  attempts?: number;
+  last_error?: string;
   created_at: string;
 }
 
-export function loadOfflinePosSalesQueue(uid: string): OfflinePosBatch[] {
+// Legacy alias preserved for imports
+export type OfflinePosBatch = OfflinePosSaleRecord;
+
+export interface CachedPosWorkspaceCatalog {
+  skus: VendorSku[];
+  customers: string[];
+  etimsConfig?: EtimsVendorConfig | null;
+  updatedAt: string;
+}
+
+export function generateSaleUuid(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  const bytes = new Uint8Array(16);
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < 16; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+export function computeOfflineBackoffMs(attempts: number): number {
+  const step = Math.max(0, Math.min(6, Math.round(attempts || 0)));
+  const delays = [5_000, 15_000, 45_000, 120_000, 300_000, 600_000, 600_000];
+  return delays[step] ?? 60_000;
+}
+
+function openOfflineIdb(): Promise<IDBDatabase | null> {
+  if (typeof window === 'undefined' || typeof indexedDB === 'undefined') {
+    return Promise.resolve(null);
+  }
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(IDB_DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(IDB_STORE_NAME)) {
+          db.createObjectStore(IDB_STORE_NAME);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function idbPutValue(key: string, value: unknown): Promise<void> {
+  const db = await openOfflineIdb();
+  if (!db) return;
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE_NAME, 'readwrite');
+      const store = tx.objectStore(IDB_STORE_NAME);
+      if (value === null || value === undefined) {
+        store.delete(key);
+      } else {
+        store.put(value, key);
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
+async function idbGetValue<T>(key: string): Promise<T | null> {
+  const db = await openOfflineIdb();
+  if (!db) return null;
+  return new Promise<T | null>((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE_NAME, 'readonly');
+      const req = tx.objectStore(IDB_STORE_NAME).get(key);
+      req.onsuccess = () => resolve((req.result as T | undefined) ?? null);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+export function loadOfflinePosSalesQueue(uid: string): OfflinePosSaleRecord[] {
   if (!uid || typeof window === 'undefined') return [];
   try {
     const raw = window.localStorage.getItem(POS_OFFLINE_QUEUE_PREFIX + uid);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as OfflinePosBatch[]) : [];
+    if (!Array.isArray(parsed)) return [];
+    return (parsed as OfflinePosSaleRecord[]).map((row) => ({
+      ...row,
+      sale_uuid: row.sale_uuid || row.id || generateSaleUuid(),
+    }));
   } catch {
     return [];
   }
 }
 
-export function saveOfflinePosSalesQueue(uid: string, batches: OfflinePosBatch[]): void {
+export async function loadOfflinePosSalesQueueAsync(uid: string): Promise<OfflinePosSaleRecord[]> {
+  if (!uid || typeof window === 'undefined') return [];
+  const idbRows = await idbGetValue<OfflinePosSaleRecord[]>(`sales_queue:${uid}`);
+  if (Array.isArray(idbRows) && idbRows.length > 0) {
+    return idbRows.map((row) => ({
+      ...row,
+      sale_uuid: row.sale_uuid || row.id || generateSaleUuid(),
+    }));
+  }
+  return loadOfflinePosSalesQueue(uid);
+}
+
+export function saveOfflinePosSalesQueue(uid: string, batches: OfflinePosSaleRecord[]): void {
   if (!uid || typeof window === 'undefined') return;
+  const trimmed = batches.slice(0, 200);
   try {
-    if (!batches.length) {
+    if (!trimmed.length) {
       window.localStorage.removeItem(POS_OFFLINE_QUEUE_PREFIX + uid);
     } else {
-      window.localStorage.setItem(POS_OFFLINE_QUEUE_PREFIX + uid, JSON.stringify(batches.slice(0, 100)));
+      window.localStorage.setItem(POS_OFFLINE_QUEUE_PREFIX + uid, JSON.stringify(trimmed));
     }
   } catch {
-    // ignore
+    // ignore storage quota errors; IndexedDB mirror still persists larger offline batches
+  }
+  void idbPutValue(`sales_queue:${uid}`, trimmed.length ? trimmed : null);
+}
+
+export function loadCachedPosCatalog(uid: string): CachedPosWorkspaceCatalog | null {
+  if (!uid || typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(POS_CATALOG_CACHE_PREFIX + uid);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CachedPosWorkspaceCatalog>;
+    if (!parsed || !Array.isArray(parsed.skus)) return null;
+    return {
+      skus: parsed.skus,
+      customers: Array.isArray(parsed.customers) ? parsed.customers : [],
+      etimsConfig: parsed.etimsConfig || null,
+      updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString(),
+    };
+  } catch {
+    return null;
   }
 }
 
+export async function loadCachedPosCatalogAsync(uid: string): Promise<CachedPosWorkspaceCatalog | null> {
+  if (!uid || typeof window === 'undefined') return null;
+  const idbCat = await idbGetValue<CachedPosWorkspaceCatalog>(`catalog:${uid}`);
+  if (idbCat && Array.isArray(idbCat.skus) && idbCat.skus.length > 0) {
+    return idbCat;
+  }
+  return loadCachedPosCatalog(uid);
+}
+
+export function saveCachedPosCatalog(uid: string, data: CachedPosWorkspaceCatalog): void {
+  if (!uid || typeof window === 'undefined') return;
+  const payload: CachedPosWorkspaceCatalog = {
+    skus: (data.skus || []).slice(0, 5000),
+    customers: (data.customers || []).slice(0, 500),
+    etimsConfig: data.etimsConfig || null,
+    updatedAt: data.updatedAt || new Date().toISOString(),
+  };
+  void idbPutValue(`catalog:${uid}`, payload);
+  try {
+    // Keep lightweight snapshot in localStorage without bloated base64 photos if quota is tight
+    const compactSkus = payload.skus.map((s) =>
+      s.image_url && s.image_url.length > 4096 ? { ...s, image_url: undefined } : s
+    );
+    window.localStorage.setItem(
+      POS_CATALOG_CACHE_PREFIX + uid,
+      JSON.stringify({ ...payload, skus: compactSkus })
+    );
+  } catch {
+    // IndexedDB copy remains available
+  }
+}

@@ -32,6 +32,7 @@ import type {
   EtimsReceiptMetadata,
   EtimsVendorConfig,
   HouseholdData,
+  KraRefundReasonCode,
   KraTaxTypeCode,
   LocalEvent,
   MarketPriceEntry,
@@ -210,7 +211,8 @@ async function requestJson<T>(
   path: string,
   body?: unknown,
   token?: string | null,
-  extraHeaders?: Record<string, string>
+  extraHeaders?: Record<string, string>,
+  timeoutMs?: number
 ): Promise<T> {
   const headers: Record<string, string> = {
     Accept: 'application/json',
@@ -226,15 +228,23 @@ async function requestJson<T>(
   }
 
   let response: Response;
+  const controller =
+    typeof timeoutMs === 'number' && timeoutMs > 0 && typeof AbortController !== 'undefined'
+      ? new AbortController()
+      : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
   try {
     response = await fetch(resolveApiUrl(path), {
       method,
       headers,
       credentials: 'include',
       body: body !== undefined ? JSON.stringify(body) : undefined,
+      ...(controller ? { signal: controller.signal } : {}),
     });
   } catch {
     throw new ApiHttpError(0, 'Unable to reach server — working with your cached copy.');
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 
   const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
@@ -1123,6 +1133,7 @@ export const api = {
     items: Array<{
       receipt_id?: string;
       receipt_no?: string;
+      sale_uuid?: string;
       sku_id: string;
       qty: number;
       unit_price?: number;
@@ -1141,7 +1152,9 @@ export const api = {
       payment_provider?: string;
       payment_reference?: string;
       customer_name?: string;
+      customer_phone?: string;
       customer_kra_pin?: string;
+      credit_due_date?: string;
       paid?: boolean;
       cashier_id?: string;
       cashier_name?: string;
@@ -1149,7 +1162,8 @@ export const api = {
       auto_fiscalize?: boolean;
     }>,
     date?: string,
-    auditEvents?: Partial<PosAuditEvent>[]
+    auditEvents?: Partial<PosAuditEvent>[],
+    timeoutMs?: number
   ) =>
     requestJson<{
       skus: VendorSku[];
@@ -1165,7 +1179,9 @@ export const api = {
       'POST',
       '/api/business/sales',
       { items, date, ...(auditEvents && auditEvents.length > 0 ? { audit_events: auditEvents } : {}) },
-      token
+      token,
+      undefined,
+      timeoutMs
     ),
 
   manageVendorSale: (
@@ -1330,6 +1346,42 @@ export const api = {
       token
     ),
 
+  initEtimsDevice: (
+    token: string | null,
+    payload: {
+      tin?: string;
+      bhf_id?: string;
+      dvc_srl_no?: string;
+      env?: 'sandbox' | 'production';
+    }
+  ) =>
+    requestJson<{
+      ok: boolean;
+      message: string;
+      resultCd?: string;
+      sdc_id?: string;
+      mrc_no?: string;
+      etims_config: EtimsVendorConfig;
+    }>('POST', '/api/business/etims/init-device', payload, token),
+
+  testEtimsConnection: (
+    token: string | null,
+    payload: {
+      mode?: EtimsIntegrationMode;
+      tin?: string;
+      bhf_id?: string;
+      env?: 'sandbox' | 'production';
+      vscu_endpoint_url?: string;
+    } = {}
+  ) =>
+    requestJson<{
+      ok: boolean;
+      mode?: EtimsIntegrationMode;
+      message: string;
+      resultCd?: string;
+      vscu_endpoint_url?: string;
+    }>('POST', '/api/business/etims/test-connection', payload, token),
+
   fiscalizeReceipt: (
     token: string | null,
     payload: { receipt_id?: string; sale_id?: string }
@@ -1346,8 +1398,10 @@ export const api = {
     payload: {
       receipt_id?: string;
       sale_id?: string;
+      rfd_rsn_cd?: KraRefundReasonCode;
       reason?: string;
       refund_payment_method?: SalePaymentMethod;
+      items?: Array<{ sale_id?: string; sku_id?: string; qty: number }>;
     }
   ) =>
     requestJson<{
@@ -1356,6 +1410,9 @@ export const api = {
       etims_config: EtimsVendorConfig;
       etims_queue: EtimsQueueItem[];
       credit_note_receipt_id: string;
+      credit_note_receipt_no?: string;
+      rfd_rsn_cd?: KraRefundReasonCode;
+      refund_restocked?: boolean;
       state_version?: string | null;
     }>('POST', '/api/business/etims/credit-note', payload, token),
 
@@ -1932,6 +1989,31 @@ export const api = {
       server_now_ms: number;
     }>('POST', '/api/business/subscription/checkout', payload, token),
 
+  checkoutEtimsAddon: (
+    token: string | null,
+    payload: {
+      billing: 'monthly' | 'annual';
+      method?: SubscriptionPaymentMethod;
+      phone?: string;
+      reference?: string;
+      notes?: string;
+      source_platform?: 'web' | 'android_twa' | 'windows';
+    }
+  ) =>
+    requestJson<{
+      ok: boolean;
+      pending?: boolean;
+      already_included?: boolean;
+      billing: 'monthly' | 'annual';
+      amount_kes: number;
+      base_amount_kes?: number;
+      discount_pct?: number;
+      payment?: BusinessSubscriptionPayment;
+      customer_message?: string;
+      entitlements?: BusinessEntitlementSummary;
+      server_now_ms: number;
+    }>('POST', '/api/business/billing/etims-addon', payload, token),
+
   adminDeepSummary: (token: string | null) =>
     requestJson<AdminDeepSummaryResponse>('GET', '/api/admin/deep-summary', undefined, token),
 
@@ -1999,6 +2081,20 @@ export const api = {
       entitlements: BusinessEntitlementSummary;
       license: SignedOfflineLicense;
     }>('POST', '/api/admin/vendor-override', payload, token),
+
+  adminSetVendorEtimsOverride: (
+    token: string | null,
+    payload: {
+      uid: string;
+      etims_enabled: boolean;
+      expires_at?: string | null;
+      reason?: string;
+    }
+  ) =>
+    requestJson<{
+      ok: boolean;
+      entitlements: BusinessEntitlementSummary;
+    }>('POST', '/api/admin/etims-override', payload, token),
 
   adminGetPlatformStkProfiles: (token: string | null) =>
     requestJson<{ ok: boolean; profiles: PlatformStkProfile[] }>(

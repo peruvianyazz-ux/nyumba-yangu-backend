@@ -37,6 +37,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
   const [manualCode, setManualCode] = useState('');
   const [cameraState, setCameraState] = useState<'idle' | 'starting' | 'active' | 'unsupported' | 'denied'>('idle');
   const [err, setErr] = useState('');
+  const [retryNonce, setRetryNonce] = useState(0);
 
   const stopCamera = () => {
     if (rafRef.current !== null) {
@@ -139,7 +140,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
       cancelled = true;
       stopCamera();
     };
-  }, [open, onDetected]);
+  }, [open, onDetected, retryNonce]);
 
   if (!open) return null;
 
@@ -212,15 +213,26 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
           ) : (
             <div className="rounded-2xl bg-amber-50/90 border border-amber-200/90 p-3.5 flex items-start gap-2.5 text-xs text-amber-950">
               <Camera className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-              <div>
-                <p className="font-semibold">
-                  {cameraState === 'denied'
-                    ? 'Camera permission not granted'
-                    : 'Live camera BarcodeDetector unavailable on this browser'}
-                </p>
-                <p className="text-[11px] text-amber-900/90 mt-0.5">
-                  Use Chrome/Edge on Android or enter the 8–13 digit barcode printed under the stripes below.
-                </p>
+              <div className="flex-1 min-w-0 space-y-2">
+                <div>
+                  <p className="font-semibold">
+                    {cameraState === 'denied'
+                      ? 'Camera permission needed'
+                      : 'Live camera BarcodeDetector unavailable on this browser'}
+                  </p>
+                  <p className="text-[11px] text-amber-900/90 mt-0.5">
+                    Tap &ldquo;Allow Camera&rdquo; below (or allow camera in browser settings), pair a Bluetooth/USB barcode scanner, or enter the 8–13 digit barcode manually.
+                  </p>
+                </div>
+                {typeof navigator !== 'undefined' && Boolean(navigator.mediaDevices?.getUserMedia) && (
+                  <button
+                    type="button"
+                    onClick={() => setRetryNonce((n) => n + 1)}
+                    className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition-colors ${primaryBtn}`}
+                  >
+                    Allow Camera Access
+                  </button>
+                )}
               </div>
             </div>
           )}

@@ -40,6 +40,11 @@ export interface VendorUsageSummaryInput {
   staffCount: number;
   managerCount: number;
   pausedStaffCount?: number;
+  managed?: boolean;
+  etimsEnabled?: boolean;
+  etimsExpiresAt?: string | null;
+  etimsSource?: string | null;
+  etimsOverrideReason?: string | null;
   override?: VendorSubscriptionOverride | null;
 }
 
@@ -53,6 +58,7 @@ const CHANNEL_LABELS: Record<SubscriptionPaymentMethod | string, string> = {
 
 const PURPOSE_LABELS: Record<StkPaymentPurpose, string> = {
   SUBSCRIPTION: 'POS Subscriptions',
+  ETIMS_ADDON: 'KRA eTIMS Add-on',
   AD_PROMOTION: 'Ad Promotions',
   EVENT_BOOST: 'Event Boosts',
   SMS_BUNDLE: 'SMS Bundles',
@@ -62,6 +68,7 @@ const PURPOSE_LABELS: Record<StkPaymentPurpose, string> = {
 
 const PLATFORM_PURPOSES: StkPaymentPurpose[] = [
   'SUBSCRIPTION',
+  'ETIMS_ADDON',
   'AD_PROMOTION',
   'EVENT_BOOST',
   'SMS_BUNDLE',
@@ -71,6 +78,7 @@ const PLATFORM_PURPOSES: StkPaymentPurpose[] = [
 function inferMpesaPurpose(mp: MpesaPaymentRecord): StkPaymentPurpose {
   if (mp.payment_purpose) return mp.payment_purpose;
   const adId = String(mp.ad_id || '');
+  if (adId.startsWith('etims:')) return 'ETIMS_ADDON';
   if (adId.startsWith('sub:')) return 'SUBSCRIPTION';
   if (adId.startsWith('event:')) return 'EVENT_BOOST';
   if (adId.startsWith('sms:')) return 'SMS_BUNDLE';
@@ -365,6 +373,10 @@ export function buildAdminDeepSummary(opts: {
         item.growthTrialStartedAt ?? item.vendorProfile?.growth_trial_started_at ?? null,
       growthTrialEndsAt:
         item.growthTrialEndsAt ?? item.vendorProfile?.growth_trial_ends_at ?? null,
+      etimsEnabled: item.etimsEnabled,
+      etimsExpiresAt: item.etimsExpiresAt ?? null,
+      etimsSource: item.etimsSource ?? null,
+      etimsOverrideReason: item.etimsOverrideReason ?? null,
       pricing: opts.pricing,
       override: item.override,
       skuCount: item.skuCount,
@@ -440,6 +452,10 @@ export function buildAdminDeepSummary(opts: {
       paused_staff_count: item.pausedStaffCount ?? ent.paused_staff_count,
       sku_utilization_pct: utilPct,
       near_sku_cap: ent.near_sku_cap,
+      etims_enabled: ent.etims_enabled,
+      etims_expires_at: ent.etims_expires_at,
+      etims_source: ent.etims_source,
+      etims_override_reason: ent.etims_override_reason,
       override: item.override || null,
       created: item.created,
     });

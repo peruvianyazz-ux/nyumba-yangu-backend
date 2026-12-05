@@ -139,10 +139,10 @@ test('Shopping preserves the exact default green theme while Services, Food, Rea
   assert.ok(pharmKeys.includes('storage_condition'));
 });
 
-test('every vertical photo references an existing file in public/assets/aistudio', () => {
+test('every vertical photo references an existing file in public/assets/media', () => {
   const rootDir = process.cwd();
   for (const v of BUSINESS_VERTICALS) {
-    assert.ok(v.heroImage.startsWith('/assets/aistudio/'), `${v.id} heroImage must be local`);
+    assert.ok(v.heroImage.startsWith('/assets/media/'), `${v.id} heroImage must be local`);
     const heroOnDisk = path.join(rootDir, 'public', v.heroImage.replace(/^\//, ''));
     assert.equal(fs.existsSync(heroOnDisk), true, `Missing image file: ${heroOnDisk}`);
     for (const img of v.galleryImages) {

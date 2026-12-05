@@ -122,10 +122,12 @@ import {
   defaultEtimsConfig,
   effectiveTaxTypeForSku,
   getEtimsVerticalDefaults,
+  getKraRefundReasonSpec,
   isValidKraPin,
   mapPaymentMethodToKraCode,
   mapUnitToKraPkgUnitCd,
   mapUnitToKraQtyUnitCd,
+  normalizeKraRefundReasonCode,
   normalizeKraTaxType,
   resolveSplitPrimaryKraCode,
   roundHalfUp2,
@@ -134,6 +136,7 @@ import {
   decryptEtimsCmcKey,
   encryptEtimsCmcKey,
   findDuplicatePaymentReference,
+  initOscuDeviceInfo,
   maskEtimsCmcKey,
   sanitizeBankSettlementStatus,
   sanitizeBankTransferRail,
@@ -142,6 +145,7 @@ import {
   sanitizePublicEtimsConfig,
   sanitizeSalePaymentMethod,
   sanitizeScheduledTaxRules,
+  testOscuConnection,
   transmitOscuSalesReceipt,
 } from '../src/shared/etimsCrypto.ts';
 import {
@@ -164,12 +168,14 @@ import {
   type DarajaEnv,
   type DarajaShortcodeType,
   type ErpConnectorType,
+  type EtimsBillingSource,
   type EtimsQueueItem,
   type EtimsReceiptMetadata,
   type EtimsVendorConfig,
   type ExtraCatalogItem,
   type FailedStkLogEntry,
   type HouseholdData,
+  type KraRefundReasonCode,
   type KraTaxTypeCode,
   type LocalEvent,
   type MarketPriceEntry,
@@ -742,6 +748,10 @@ interface VendorStateDocument {
   subscription_billing?: 'monthly' | 'annual';
   subscription_paid_until?: string | null;
   subscription_override?: VendorSubscriptionOverride | null;
+  etims_enabled?: boolean;
+  etims_expires_at?: string | null;
+  etims_source?: EtimsBillingSource;
+  etims_override_reason?: string | null;
   batch_ids_seen?: string[];
 }
 
@@ -3859,11 +3869,18 @@ export class HouseholdStore {
     }
 
     if (matchedSubPayment && matchedSubPayment.status === 'paid') {
-      await this.activatePaidSubscriptionForUid(
-        matchedSubPayment.uid,
-        matchedSubPayment.tier,
-        matchedSubPayment.billing
-      ).catch(() => undefined);
+      if (matchedSubPayment.payment_purpose === 'ETIMS_ADDON') {
+        await this.activateEtimsAddonForUid(
+          matchedSubPayment.uid,
+          matchedSubPayment.billing
+        ).catch(() => undefined);
+      } else {
+        await this.activatePaidSubscriptionForUid(
+          matchedSubPayment.uid,
+          matchedSubPayment.tier,
+          matchedSubPayment.billing
+        ).catch(() => undefined);
+      }
     } else if (matchedSubPayment && matchedSubPayment.status === 'failed') {
       await this.appendFailedStkLog({
         id: `stkfail_${checkoutId}`,
@@ -4738,6 +4755,10 @@ export class HouseholdStore {
       subscription_billing: 'monthly',
       subscription_paid_until: null,
       subscription_override: null,
+      etims_enabled: false,
+      etims_expires_at: null,
+      etims_source: 'disabled',
+      etims_override_reason: null,
       license: null,
       batch_ids_seen: [],
     };
@@ -4779,6 +4800,10 @@ export class HouseholdStore {
       subscription_billing: doc.subscription_billing === 'annual' ? 'annual' : 'monthly',
       subscription_paid_until: doc.subscription_paid_until || null,
       subscription_override: doc.subscription_override || null,
+      etims_enabled: Boolean(doc.etims_enabled),
+      etims_expires_at: doc.etims_expires_at || null,
+      etims_source: doc.etims_source || 'disabled',
+      etims_override_reason: doc.etims_override_reason || null,
       license: doc.license || null,
       batch_ids_seen: Array.isArray(doc.batch_ids_seen) ? doc.batch_ids_seen : [],
     };
@@ -4825,6 +4850,10 @@ export class HouseholdStore {
         subscription_billing: parsed.subscription_billing === 'annual' ? 'annual' : 'monthly',
         subscription_paid_until: parsed.subscription_paid_until || null,
         subscription_override: parsed.subscription_override || null,
+        etims_enabled: Boolean(parsed.etims_enabled),
+        etims_expires_at: parsed.etims_expires_at || null,
+        etims_source: parsed.etims_source || 'disabled',
+        etims_override_reason: parsed.etims_override_reason || null,
         license: parsed.license || null,
         batch_ids_seen: Array.isArray(parsed.batch_ids_seen) ? parsed.batch_ids_seen : [],
       };
@@ -5270,6 +5299,10 @@ export class HouseholdStore {
         paidUntil: this.resolveVendorPaidUntil(user, doc),
         growthTrialStartedAt: user.vendor_profile?.growth_trial_started_at || null,
         growthTrialEndsAt: user.vendor_profile?.growth_trial_ends_at || null,
+        etimsEnabled: doc.etims_enabled,
+        etimsExpiresAt: doc.etims_expires_at || null,
+        etimsSource: doc.etims_source || null,
+        etimsOverrideReason: doc.etims_override_reason || null,
         pricing: policies.pricing,
         override: overridesMap[user.uid] || doc.subscription_override || null,
         skuCount: doc.skus.length,
@@ -5470,6 +5503,10 @@ export class HouseholdStore {
         paidUntil: this.resolveVendorPaidUntil(user, doc),
         growthTrialStartedAt: user.vendor_profile?.growth_trial_started_at || null,
         growthTrialEndsAt: user.vendor_profile?.growth_trial_ends_at || null,
+        etimsEnabled: doc.etims_enabled,
+        etimsExpiresAt: doc.etims_expires_at || null,
+        etimsSource: doc.etims_source || null,
+        etimsOverrideReason: doc.etims_override_reason || null,
         pricing: policies.pricing,
         override: overridesMap[user.uid] || doc.subscription_override || null,
         skuCount: doc.skus.length,
@@ -5725,27 +5762,34 @@ export class HouseholdStore {
       );
 
       let requestedReceiptId = '';
+      let requestedSaleUuid = '';
       for (const raw of itemsRaw) {
         if (raw && typeof raw === 'object') {
           const rid = (raw as Record<string, unknown>).receipt_id;
-          if (typeof rid === 'string' && rid.trim()) {
+          const suid = (raw as Record<string, unknown>).sale_uuid;
+          if (!requestedReceiptId && typeof rid === 'string' && rid.trim()) {
             requestedReceiptId = rid.trim().slice(0, 48);
-            break;
+          }
+          if (!requestedSaleUuid && typeof suid === 'string' && suid.trim()) {
+            requestedSaleUuid = suid.trim().slice(0, 64);
           }
         }
       }
 
-      if (requestedReceiptId && doc.sales.some((s) => s.receipt_id === requestedReceiptId)) {
+      const idempotentMatch =
+        (requestedSaleUuid && doc.sales.find((s) => s.sale_uuid === requestedSaleUuid)) ||
+        (requestedReceiptId && doc.sales.find((s) => s.receipt_id === requestedReceiptId)) ||
+        null;
+
+      if (idempotentMatch) {
         return {
           changed: false,
           result: {
             idempotentReplay: true,
             skus: doc.skus,
             sales: doc.sales,
-            receipt_id: requestedReceiptId,
-            receipt_no:
-              doc.sales.find((s) => s.receipt_id === requestedReceiptId)?.receipt_no ||
-              fallbackReceiptNo,
+            receipt_id: idempotentMatch.receipt_id || requestedReceiptId || idempotentMatch.id,
+            receipt_no: idempotentMatch.receipt_no || fallbackReceiptNo,
             etims_config: cfg,
             etims_queue: doc.etims_queue || [],
             mpesa_c2b_pool: (doc.mpesa_c2b_pool || []).slice(0, 40),
@@ -5964,6 +6008,7 @@ export class HouseholdStore {
           tax_ty_cd: taxTyCd,
           taxable_amount: taxCalc.taxblAmt,
           tax_amount: taxCalc.taxAmt,
+          ...(requestedSaleUuid ? { sale_uuid: requestedSaleUuid } : {}),
           rcpt_ty_cd: 'S',
         });
       }
@@ -5993,6 +6038,10 @@ export class HouseholdStore {
             growthTrialStartedAt: user.vendor_profile?.growth_trial_started_at || null,
             growthTrialEndsAt: user.vendor_profile?.growth_trial_ends_at || null,
             pricing: salesPolicies?.pricing,
+            etimsEnabled: doc.etims_enabled,
+            etimsExpiresAt: doc.etims_expires_at || null,
+            etimsSource: doc.etims_source || null,
+            etimsOverrideReason: doc.etims_override_reason || null,
             override: salesOverridesMap[user.uid] || doc.subscription_override || null,
             skuCount: doc.skus.length,
             staff: (doc.staff || []).map(({ pin_salt: _s, pin_hash: _h, ...pub }) => pub),
@@ -6092,6 +6141,7 @@ export class HouseholdStore {
           receipt_id: batchReceiptId,
           receipt_no: batchReceiptNo,
           mode: cfg.mode,
+          env: cfg.env,
           status: initStatus,
           queued_offline: true,
           tin: cfg.tin,
@@ -6958,6 +7008,10 @@ export class HouseholdStore {
         paidUntil: this.resolveVendorPaidUntil(user, doc),
         growthTrialStartedAt: user.vendor_profile?.growth_trial_started_at || null,
         growthTrialEndsAt: user.vendor_profile?.growth_trial_ends_at || null,
+        etimsEnabled: doc.etims_enabled,
+        etimsExpiresAt: doc.etims_expires_at || null,
+        etimsSource: doc.etims_source || null,
+        etimsOverrideReason: doc.etims_override_reason || null,
         pricing: policies.pricing,
         override: overridesMap[user.uid] || doc.subscription_override || null,
         skuCount: doc.skus.length,
@@ -8388,7 +8442,7 @@ export class HouseholdStore {
       if (!ent.feature_gates.kra_etims) {
         throw new ApiError(
           402,
-          'KRA eTIMS OSCU/VSCU integration requires the Business or Enterprise plan. Manage your plan on Maze Web.',
+          'KRA eTIMS OSCU/VSCU requires the Growth+ plan or the +KES 1,000/mo eTIMS Add-on. Manage your plan on Maze Web.',
           'quota_exceeded'
         );
       }
@@ -8410,7 +8464,10 @@ export class HouseholdStore {
     const vscuEndpoint = String(payload.vscu_endpoint_url || 'http://127.0.0.1:8088')
       .trim()
       .slice(0, 160);
-    const defaultTax = normalizeKraTaxType(payload.default_tax_ty_cd, 'B');
+    const defaultTax =
+      taxRegime === 'non_vat' || taxRegime === 'turnover_tax'
+        ? 'D'
+        : normalizeKraTaxType(payload.default_tax_ty_cd, 'B');
     const pricesTaxInclusive =
       payload.prices_tax_inclusive === undefined ? true : Boolean(payload.prices_tax_inclusive);
     const levyPct = Math.max(0, Math.min(25, Number(payload.catering_or_levy_pct || 0) || 0));
@@ -8481,12 +8538,137 @@ export class HouseholdStore {
     return saved;
   }
 
+  async initEtimsDevice(user: StoredUserRecord, payload: Record<string, unknown>) {
+    const ent = await this.computeUserEntitlements(user);
+    if (!ent.feature_gates.kra_etims) {
+      throw new ApiError(
+        402,
+        'KRA eTIMS OSCU initialization requires the Growth+ plan or active eTIMS Add-on on Maze Web.',
+        'quota_exceeded'
+      );
+    }
+    const state = await this.loadVendorState(user.uid);
+    const curCfg = sanitizePublicEtimsConfig(
+      state.etims_config,
+      Boolean(state.etims_cmc_enc),
+      state.etims_cmc_masked || undefined
+    );
+    const tin = String(payload.tin || curCfg.tin || '').trim().toUpperCase().slice(0, 20);
+    const bhfId = String(payload.bhf_id || curCfg.bhf_id || '00').trim().padStart(2, '0').slice(0, 4);
+    const dvcSrlNo = String(payload.dvc_srl_no || curCfg.dvc_srl_no || '').trim().slice(0, 60);
+    const env = payload.env === 'production' ? 'production' : payload.env === 'sandbox' ? 'sandbox' : curCfg.env;
+    if (!isValidKraPin(tin)) {
+      throw new ApiError(400, 'Enter a valid KRA PIN (TIN) before initializing the OSCU device.');
+    }
+    if (!dvcSrlNo) {
+      throw new ApiError(400, 'Enter the KRA Device Serial Number (dvcSrlNo) before initializing.');
+    }
+
+    const initRes = await initOscuDeviceInfo({
+      baseUrlOverride: process.env.KRA_ETIMS_OSCU_BASE_URL,
+      env,
+      tin,
+      bhfId,
+      dvcSrlNo,
+    });
+    if (!initRes.ok || !initRes.cmcKey) {
+      return {
+        ok: false,
+        message: initRes.message,
+        resultCd: initRes.resultCd,
+        etims_config: curCfg,
+      };
+    }
+
+    const etimsKek = await this.etimsKekSecret();
+    const encCmc = encryptEtimsCmcKey(initRes.cmcKey, etimsKek);
+    const maskedCmc = maskEtimsCmcKey(initRes.cmcKey) || '••••••••';
+    const stamp = nowUtcIso();
+    const saved = await this.mutateVendorState(user.uid, (doc) => {
+      doc.etims_cmc_enc = encCmc;
+      doc.etims_cmc_masked = maskedCmc;
+      const prevCfg = doc.etims_config || defaultEtimsConfig();
+      const nextCfg = sanitizePublicEtimsConfig(
+        {
+          ...prevCfg,
+          mode: 'oscu',
+          tin,
+          bhf_id: bhfId,
+          dvc_srl_no: dvcSrlNo,
+          env,
+          last_synced_at: stamp,
+        },
+        true,
+        maskedCmc
+      );
+      doc.etims_config = nextCfg;
+      return { changed: true, result: nextCfg };
+    });
+
+    return {
+      ok: true,
+      message: initRes.message,
+      sdc_id: initRes.sdcId,
+      mrc_no: initRes.mrcNo,
+      etims_config: saved,
+    };
+  }
+
+  async testEtimsConnection(user: StoredUserRecord, payload: Record<string, unknown>) {
+    const ent = await this.computeUserEntitlements(user);
+    if (!ent.feature_gates.kra_etims) {
+      throw new ApiError(
+        402,
+        'KRA eTIMS connection testing requires the Growth+ plan or active eTIMS Add-on.',
+        'quota_exceeded'
+      );
+    }
+    const state = await this.loadVendorState(user.uid);
+    const curCfg = sanitizePublicEtimsConfig(
+      state.etims_config,
+      Boolean(state.etims_cmc_enc),
+      state.etims_cmc_masked || undefined
+    );
+    const mode = payload.mode === 'vscu' ? 'vscu' : payload.mode === 'oscu' ? 'oscu' : curCfg.mode;
+    const tin = String(payload.tin || curCfg.tin || '').trim().toUpperCase();
+    const bhfId = String(payload.bhf_id || curCfg.bhf_id || '00').trim().padStart(2, '0');
+    const env = payload.env === 'production' ? 'production' : payload.env === 'sandbox' ? 'sandbox' : curCfg.env;
+
+    if (mode === 'vscu') {
+      const vscuUrl = String(payload.vscu_endpoint_url || curCfg.vscu_endpoint_url || 'http://127.0.0.1:8088')
+        .trim()
+        .replace(/\/+$/, '');
+      if (!/^https?:\/\//i.test(vscuUrl)) {
+        return { ok: false, mode: 'vscu', message: 'Enter a valid http:// or https:// VSCU daemon URL.' };
+      }
+      return {
+        ok: true,
+        mode: 'vscu',
+        vscu_endpoint_url: vscuUrl,
+        message: `VSCU config validated for ${tin || 'PIN'} (${bhfId}). Click Test Local Daemon in POS to probe ${vscuUrl} directly from your LAN.`,
+      };
+    }
+
+    const cmcKey = decryptEtimsCmcKey(state.etims_cmc_enc, await this.etimsKekSecret());
+    const res = await testOscuConnection({
+      baseUrlOverride: process.env.KRA_ETIMS_OSCU_BASE_URL,
+      env,
+      tin,
+      bhfId,
+      cmcKey,
+    });
+    return {
+      ...res,
+      mode: 'oscu',
+    };
+  }
+
   async fiscalizeEtimsReceipt(user: StoredUserRecord, payload: Record<string, unknown>) {
     const ent = await this.computeUserEntitlements(user);
     if (!ent.feature_gates.kra_etims) {
       throw new ApiError(
         402,
-        'KRA eTIMS receipt fiscalization requires the Business or Enterprise plan. Manage your plan on Maze Web.',
+        'KRA eTIMS receipt fiscalization requires the Growth+ plan or active +KES 1,000/mo eTIMS Add-on.',
         'quota_exceeded'
       );
     }
@@ -8715,7 +8897,10 @@ export class HouseholdStore {
     if (!receiptIdInput && !saleIdInput) {
       throw new ApiError(400, 'Specify receipt_id or sale_id for the credit note');
     }
-    const reason = String(payload.reason || 'Customer return / Credit note').trim().slice(0, 140);
+    const rfdRsnCd: KraRefundReasonCode = normalizeKraRefundReasonCode(payload.rfd_rsn_cd ?? payload.refund_reason_code);
+    const reasonSpec = getKraRefundReasonSpec(rfdRsnCd);
+    const reasonNote = String(payload.reason || reasonSpec.label).trim().slice(0, 140);
+    const requestedItemsRaw = Array.isArray(payload.items) ? payload.items : null;
     const stamp = nowUtcIso();
     const today = todayIso();
 
@@ -8733,14 +8918,67 @@ export class HouseholdStore {
         throw new ApiError(400, 'Cannot issue a credit note against another credit note');
       }
       const origReceiptId = targetSale.receipt_id || targetSale.id;
-      const alreadyCredited = doc.sales.some(
-        (s) => s.rcpt_ty_cd === 'R' && s.credit_note_of_receipt_id === origReceiptId
-      );
-      if (alreadyCredited) {
-        throw new ApiError(409, 'A KRA Credit Note has already been issued for this receipt');
+      const etimsRequired = cfg.mode !== 'disabled' && isValidKraPin(cfg.tin);
+      if (etimsRequired) {
+        const hasSignedOriginal = Boolean(
+          targetSale.etims?.cu_invc_no &&
+            (targetSale.etims.status === 'fiscalized' || targetSale.etims.status === 'vscu_signed')
+        );
+        if (!hasSignedOriginal) {
+          throw new ApiError(
+            409,
+            'Original receipt must be fiscalized with a KRA CU Invoice Number before issuing an eTIMS Credit Note. Sync your eTIMS queue first.'
+          );
+        }
       }
 
       const origLines = doc.sales.filter((s) => (s.receipt_id || s.id) === origReceiptId);
+      const existingCreditLines = doc.sales.filter(
+        (s) => s.rcpt_ty_cd === 'R' && s.credit_note_of_receipt_id === origReceiptId
+      );
+      const refundedBySaleId = new Map<string, number>();
+      for (const cr of existingCreditLines) {
+        const key = cr.credit_note_of_sale_id || cr.sku_id;
+        refundedBySaleId.set(key, (refundedBySaleId.get(key) || 0) + Math.abs(cr.qty));
+      }
+
+      const linesToRefund: Array<{ orig: VendorSale; qty: number }> = [];
+      if (requestedItemsRaw && requestedItemsRaw.length > 0) {
+        for (const reqRaw of requestedItemsRaw) {
+          if (!reqRaw || typeof reqRaw !== 'object') continue;
+          const reqObj = reqRaw as Record<string, unknown>;
+          const reqSaleId = String(reqObj.sale_id || '').trim();
+          const reqSkuId = String(reqObj.sku_id || '').trim();
+          const orig = origLines.find(
+            (l) => (reqSaleId && l.id === reqSaleId) || (reqSkuId && l.sku_id === reqSkuId)
+          );
+          if (!orig) throw new ApiError(400, 'Selected credit note item was not on the original receipt');
+          const reqQty = Number(reqObj.qty ?? 0);
+          if (!Number.isFinite(reqQty) || reqQty <= 0) continue;
+          const alreadyQty = refundedBySaleId.get(orig.id) ?? refundedBySaleId.get(orig.sku_id) ?? 0;
+          const remainingQty = Math.max(0, Math.round((Math.abs(orig.qty) - alreadyQty) * 1000) / 1000);
+          if (reqQty > remainingQty + 0.0001) {
+            throw new ApiError(
+              400,
+              `Cannot refund ${reqQty} of "${orig.sku_name}" — only ${remainingQty} unrefunded unit(s) remain on receipt.`
+            );
+          }
+          linesToRefund.push({ orig, qty: Math.round(reqQty * 1000) / 1000 });
+        }
+      } else {
+        for (const orig of origLines) {
+          const alreadyQty = refundedBySaleId.get(orig.id) ?? refundedBySaleId.get(orig.sku_id) ?? 0;
+          const remainingQty = Math.max(0, Math.round((Math.abs(orig.qty) - alreadyQty) * 1000) / 1000);
+          if (remainingQty > 0) {
+            linesToRefund.push({ orig, qty: remainingQty });
+          }
+        }
+      }
+
+      if (linesToRefund.length === 0) {
+        throw new ApiError(409, 'All quantities on this receipt have already been refunded via Credit Notes.');
+      }
+
       const cnReceiptId = `cn_${crypto.randomBytes(5).toString('hex')}`;
       const cnReceiptNo = `CN-${today.replace(/-/g, '')}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
       const orgInvcNo = targetSale.etims?.invc_no || Math.max(1, Number(cfg.last_invc_no || 1));
@@ -8751,7 +8989,7 @@ export class HouseholdStore {
       const etimsLines: Array<{ sku: VendorSku; qty: number; unitPrice: number; taxTyCd: KraTaxTypeCode }> = [];
       const cnSales: VendorSale[] = [];
 
-      if (cfg.mode !== 'disabled' && isValidKraPin(cfg.tin)) {
+      if (etimsRequired) {
         nextInvcNo = Math.max(0, Number(cfg.last_invc_no || 0)) + 1;
         cfg.last_invc_no = nextInvcNo;
         doc.etims_config = cfg;
@@ -8759,6 +8997,7 @@ export class HouseholdStore {
           receipt_id: cnReceiptId,
           receipt_no: cnReceiptNo,
           mode: cfg.mode,
+          env: cfg.env,
           status: cfg.mode === 'vscu' ? 'vscu_queued' : 'pending_oscu',
           queued_offline: true,
           tin: cfg.tin,
@@ -8766,19 +9005,26 @@ export class HouseholdStore {
           invc_no: nextInvcNo,
           org_invc_no: orgInvcNo,
           rcpt_ty_cd: 'R',
+          rfd_rsn_cd: rfdRsnCd,
+          rfd_rsn_label: reasonSpec.label,
         };
       }
 
-      for (const orig of origLines) {
+      const refundMethod = sanitizeSalePaymentMethod(
+        payload.refund_payment_method,
+        targetSale.payment_method || 'cash'
+      );
+      const shouldRestock = reasonSpec.restocksInventory;
+
+      for (const { orig, qty: absQty } of linesToRefund) {
         const sku = doc.skus.find((k) => k.id === orig.sku_id);
-        if (sku) {
-          sku.units_remaining = Math.round((sku.units_remaining + Math.abs(orig.qty)) * 1000) / 1000;
+        if (sku && shouldRestock) {
+          sku.units_remaining = Math.round((sku.units_remaining + absQty) * 1000) / 1000;
           sku.updated = stamp;
         }
-        const absQty = Math.abs(orig.qty);
         const absPrice = Math.abs(orig.unit_price);
-        const absTotal = Math.abs(orig.total);
-        const absCogs = Math.abs(orig.qty * orig.cost_price);
+        const absTotal = roundHalfUp2(absQty * absPrice);
+        const absCogs = roundHalfUp2(absQty * orig.cost_price);
         const taxTyCd =
           orig.tax_ty_cd ||
           effectiveTaxTypeForSku(sku, cfg.tax_regime, cfg.default_tax_ty_cd);
@@ -8821,9 +9067,11 @@ export class HouseholdStore {
           profit: roundHalfUp2(absTotal - absCogs),
           channel: orig.channel || 'manual',
           date: today,
-          note: `Credit Note (${reason}) · Ref ${orig.receipt_no || origReceiptId}`,
-          payment_method: sanitizeSalePaymentMethod(payload.refund_payment_method, orig.payment_method || 'cash'),
+          created_at: stamp,
+          note: `Credit Note (${reasonNote}${shouldRestock ? '' : ' · Damaged/No Restock'}) · Ref ${orig.receipt_no || origReceiptId}`,
+          payment_method: refundMethod,
           customer_name: orig.customer_name,
+          customer_phone: orig.customer_phone,
           customer_kra_pin: orig.customer_kra_pin,
           paid: true,
           cashier_name: orig.cashier_name,
@@ -8831,20 +9079,23 @@ export class HouseholdStore {
           taxable_amount: taxCalc.taxblAmt,
           tax_amount: taxCalc.taxAmt,
           rcpt_ty_cd: 'R',
+          rfd_rsn_cd: rfdRsnCd,
+          refund_restocked: shouldRestock,
           credit_note_of_sale_id: orig.id,
           credit_note_of_receipt_id: origReceiptId,
           ...(cnMeta ? { etims: { ...cnMeta } } : {}),
         });
       }
 
-      if (nextInvcNo && cfg.mode !== 'disabled' && isValidKraPin(cfg.tin)) {
+      if (nextInvcNo && etimsRequired) {
         const { payload: kraPayload, totals: kraTotals } = buildSaveTrnsSalesOsdcPayload({
           tin: cfg.tin,
           bhfId: cfg.bhf_id,
           invcNo: nextInvcNo,
           orgInvcNo,
           rcptTyCd: 'R',
-          paymentMethod: cnSales[0]?.payment_method || 'cash',
+          rfdRsnCd,
+          paymentMethod: refundMethod,
           salesDateIso: today,
           customerName: targetSale.customer_name,
           customerKraPin: targetSale.customer_kra_pin,
@@ -8873,10 +9124,12 @@ export class HouseholdStore {
       }
 
       const eventTicketDeltas: Array<{ eventId: string; soldDelta: number }> = [];
-      for (const s of cnSales) {
-        const sku = doc.skus.find((k) => k.id === s.sku_id);
-        if (sku?.linked_event_id) {
-          eventTicketDeltas.push({ eventId: sku.linked_event_id, soldDelta: -Math.abs(s.qty) });
+      if (shouldRestock) {
+        for (const s of cnSales) {
+          const sku = doc.skus.find((k) => k.id === s.sku_id);
+          if (sku?.linked_event_id) {
+            eventTicketDeltas.push({ eventId: sku.linked_event_id, soldDelta: -Math.abs(s.qty) });
+          }
         }
       }
 
@@ -8890,6 +9143,8 @@ export class HouseholdStore {
           etims_queue: doc.etims_queue || [],
           credit_note_receipt_id: cnReceiptId,
           credit_note_receipt_no: cnReceiptNo,
+          rfd_rsn_cd: rfdRsnCd,
+          refund_restocked: shouldRestock,
           pendingQueueItem,
           cmcEnc: doc.etims_cmc_enc || null,
           eventTicketDeltas,
@@ -8968,6 +9223,9 @@ export class HouseholdStore {
       etims_config: commit.etims_config,
       etims_queue: commit.etims_queue,
       credit_note_receipt_id: commit.credit_note_receipt_id,
+      credit_note_receipt_no: commit.credit_note_receipt_no,
+      rfd_rsn_cd: commit.rfd_rsn_cd,
+      refund_restocked: commit.refund_restocked,
     };
   }
 
@@ -10773,11 +11031,51 @@ export class HouseholdStore {
       paidUntil: this.resolveVendorPaidUntil(user, st),
       growthTrialStartedAt: user.vendor_profile?.growth_trial_started_at || null,
       growthTrialEndsAt: user.vendor_profile?.growth_trial_ends_at || null,
+      etimsEnabled: st.etims_enabled,
+      etimsExpiresAt: st.etims_expires_at || null,
+      etimsSource: st.etims_source || null,
+      etimsOverrideReason: st.etims_override_reason || null,
       pricing: pr,
       override: overrides[user.uid] || st.subscription_override || null,
       skuCount: st.skus.length,
       staff: (st.staff || []).map(({ pin_salt: _s, pin_hash: _h, ...pub }) => pub),
     });
+  }
+
+  private async activateEtimsAddonForUid(
+    uid: string,
+    billing: 'monthly' | 'annual' = 'monthly'
+  ): Promise<{ entitlements: BusinessEntitlementSummary }> {
+    const durationMs = (billing === 'annual' ? 365 : 30) * 86_400_000;
+    const curState = await this.loadVendorState(uid);
+    const curExpMs = Date.parse(curState.etims_expires_at || '');
+    const baseStartMs = Number.isFinite(curExpMs) && curExpMs > Date.now() ? curExpMs : Date.now();
+    const expiresAtIso = new Date(baseStartMs + durationMs).toISOString();
+
+    await this.mutateVendorState(uid, (doc) => {
+      doc.etims_enabled = true;
+      doc.etims_expires_at = expiresAtIso;
+      doc.etims_source = 'addon_paid';
+      return { changed: true, result: null };
+    });
+
+    const targetUser = await this.userByUid(uid);
+    const pricing = await this.getPricingConfig();
+    const nextState = await this.loadVendorState(uid);
+    const entitlements = targetUser
+      ? await this.computeUserEntitlements(targetUser, nextState, pricing)
+      : resolveEffectiveBusinessEntitlements({
+          uid,
+          storedTier: nextState.subscription_tier,
+          billing: nextState.subscription_billing,
+          paidUntil: nextState.subscription_paid_until,
+          etimsEnabled: true,
+          etimsExpiresAt: expiresAtIso,
+          etimsSource: 'addon_paid',
+          pricing,
+          skuCount: nextState.skus.length,
+        });
+    return { entitlements };
   }
 
   private async issueSignedLicense(
@@ -10852,6 +11150,10 @@ export class HouseholdStore {
           paidUntil: doc.subscription_paid_until,
           growthTrialStartedAt: targetUser.vendor_profile?.growth_trial_started_at || null,
           growthTrialEndsAt: targetUser.vendor_profile?.growth_trial_ends_at || null,
+          etimsEnabled: doc.etims_enabled,
+          etimsExpiresAt: doc.etims_expires_at || null,
+          etimsSource: doc.etims_source || null,
+          etimsOverrideReason: doc.etims_override_reason || null,
           pricing,
           override: overrides[uid] || doc.subscription_override || null,
           skuCount: doc.skus.length,
@@ -10922,11 +11224,44 @@ export class HouseholdStore {
     this.requireAdmin(user);
     const existing = await this.getPolicies();
     const stamp = nowUtcIso().slice(0, 19);
-    const pricingInput =
+    const prevPricing = normalizePlatformPricing(existing.pricing, stamp);
+    const rawInput =
       payload.pricing && typeof payload.pricing === 'object' && !Array.isArray(payload.pricing)
         ? (payload.pricing as Partial<PlatformPricingConfig>)
         : (payload as Partial<PlatformPricingConfig>);
-    const nextPricing = normalizePlatformPricing(pricingInput, stamp, user.username);
+    const reconciledInput: Partial<PlatformPricingConfig> = { ...rawInput };
+    if (
+      rawInput.free_sku_limits_by_vertical &&
+      typeof rawInput.free_sku_limits_by_vertical === 'object' &&
+      rawInput.business_type_configs &&
+      typeof rawInput.business_type_configs === 'object'
+    ) {
+      const nextMatrix = { ...rawInput.business_type_configs };
+      for (const [vertical, rawCap] of Object.entries(rawInput.free_sku_limits_by_vertical)) {
+        const capNum = Number(rawCap);
+        const prevCap = prevPricing.free_sku_limits_by_vertical?.[vertical];
+        const prevMatFree = prevPricing.business_type_configs?.[vertical]?.free;
+        const incMatFree = nextMatrix[vertical]?.free;
+        if (
+          Number.isFinite(capNum) &&
+          capNum !== prevCap &&
+          (incMatFree === undefined || incMatFree === prevMatFree)
+        ) {
+          nextMatrix[vertical] = {
+            ...(nextMatrix[vertical] || prevPricing.business_type_configs?.[vertical] || {
+              free: capNum,
+              starter: 400,
+              growth: 3500,
+              business: null,
+              enterprise: null,
+            }),
+            free: capNum,
+          };
+        }
+      }
+      reconciledInput.business_type_configs = nextMatrix;
+    }
+    const nextPricing = normalizePlatformPricing(reconciledInput, stamp, user.username);
     const nextPolicies = normalizePolicies(
       {
         ...existing,
@@ -11051,7 +11386,11 @@ export class HouseholdStore {
             }
           }
           if (nextStatus === 'paid') {
-            await this.activatePaidSubscriptionForUid(payment.uid, payment.tier, payment.billing);
+            if (payment.payment_purpose === 'ETIMS_ADDON') {
+              await this.activateEtimsAddonForUid(payment.uid, payment.billing);
+            } else {
+              await this.activatePaidSubscriptionForUid(payment.uid, payment.tier, payment.billing);
+            }
           } else if (nextStatus === 'failed') {
             await this.appendFailedStkLog({
               id: `stkfail_${payment.checkout_request_id || payment.id}`,
@@ -11259,6 +11598,178 @@ export class HouseholdStore {
       customer_message:
         customerMessage ||
         'Payment submitted and awaiting Admin verification. Your plan upgrades immediately once marked as Paid.',
+      entitlements: curEntitlements,
+      server_now_ms: Date.now(),
+    };
+  }
+
+  async checkoutEtimsAddon(
+    user: StoredUserRecord,
+    payload: Record<string, unknown>,
+    baseUrl = ''
+  ) {
+    if (user.role !== 'vendor' && !user.admin) {
+      throw new ApiError(403, 'Vendor account required');
+    }
+    const sourcePlatform = String(payload.source_platform || 'web').trim().toLowerCase();
+    if (sourcePlatform === 'android_twa' || sourcePlatform === 'windows') {
+      throw new ApiError(
+        403,
+        'Play Store and Microsoft Store policy requires activating the KRA eTIMS add-on on the Maze® Web Dashboard.',
+        'web_billing_required'
+      );
+    }
+
+    const billing: 'monthly' | 'annual' = payload.billing === 'annual' ? 'annual' : 'monthly';
+    const rawMethod = String(payload.method || 'mpesa_stk').trim().toLowerCase();
+    const method: SubscriptionPaymentMethod =
+      rawMethod === 'cash' ||
+      rawMethod === 'mpesa_manual' ||
+      rawMethod === 'bank_transfer' ||
+      rawMethod === 'card'
+        ? rawMethod
+        : 'mpesa_stk';
+
+    const pricing = await this.getPricingConfig();
+    const curEntitlements = await this.computeUserEntitlements(user, undefined, pricing);
+
+    if (curEntitlements.exempt || tierRank(curEntitlements.effective_tier) >= tierRank('growth')) {
+      return {
+        ok: true,
+        pending: false,
+        already_included: true,
+        billing,
+        amount_kes: 0,
+        entitlements: curEntitlements,
+        server_now_ms: Date.now(),
+      };
+    }
+
+    const baseAmountKes =
+      billing === 'annual'
+        ? Math.max(0, Math.round(Number(pricing.etims_addon_annual_kes ?? 10000)))
+        : Math.max(0, Math.round(Number(pricing.etims_addon_monthly_kes ?? 1000)));
+    const disc = applySubscriptionDiscount(baseAmountKes, curEntitlements.discount_pct);
+
+    if (disc.final_amount_kes === 0) {
+      const { entitlements } = await this.activateEtimsAddonForUid(user.uid, billing);
+      return {
+        ok: true,
+        pending: false,
+        billing,
+        amount_kes: 0,
+        entitlements,
+        server_now_ms: Date.now(),
+      };
+    }
+
+    const stamp = nowUtcIso();
+    const payId = `etims_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
+    const reference = String(payload.reference || '').trim().slice(0, 80) || undefined;
+    const notes = String(payload.notes || '').trim().slice(0, 240) || undefined;
+    let phone: string | undefined;
+    let checkoutRequestId: string | undefined;
+    let merchantRequestId: string | undefined;
+    let customerMessage: string | undefined;
+
+    if (method === 'mpesa_stk') {
+      phone = normalizeKenyaMsisdn(payload.phone);
+      const stkMap = await this.loadPlatformStkProfilesMap();
+      try {
+        const stkRes = await triggerPlatformStkPush({
+          purpose: 'etims_addon',
+          storedMap: stkMap,
+          kekSecret: await this.platformDarajaKekSecretAsync(),
+          envFallback: this.platformStkEnvFallback(),
+          baseUrl,
+          phone,
+          amount: disc.final_amount_kes,
+          transactionDesc: 'Maze KRA eTIMS'.slice(0, 20),
+        });
+        checkoutRequestId = stkRes.checkoutRequestId;
+        merchantRequestId = stkRes.merchantRequestId;
+        customerMessage = stkRes.customerMessage || 'Check your phone to enter your M-Pesa PIN.';
+      } catch (err) {
+        const code = (err as { code?: string })?.code;
+        const status = (err as { status?: number })?.status;
+        if (code === 'mpesa_not_configured' || status === 503) {
+          throw new ApiError(
+            503,
+            'Platform M-Pesa STK gateway is not configured yet. Choose Cash, Manual M-Pesa, or Bank Transfer, or ask Admin to configure Platform M-Pesa STK Profiles.',
+            'mpesa_not_configured'
+          );
+        }
+        const errMsg = err instanceof Error ? err.message : 'Safaricom M-Pesa STK push failed';
+        await this.appendFailedStkLog({
+          id: `stkfail_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
+          owner_uid: user.uid,
+          username: user.username,
+          shop_name: user.vendor_profile?.shop_name || user.username,
+          payment_purpose: 'ETIMS_ADDON',
+          phone,
+          amount_kes: disc.final_amount_kes,
+          error_message: errMsg,
+          created_at: nowUtcIso(),
+        }).catch(() => undefined);
+        throw new ApiError(502, errMsg);
+      }
+    } else if (payload.phone) {
+      phone = String(payload.phone).trim().slice(0, 24);
+    }
+
+    const payment: BusinessSubscriptionPayment = {
+      id: payId,
+      uid: user.uid,
+      username: user.username,
+      shop_name: user.vendor_profile?.shop_name || user.username,
+      business_type: normalizeBusinessVerticalId(user.vendor_profile?.business_type),
+      tier: curEntitlements.effective_tier,
+      billing,
+      method,
+      payment_purpose: 'ETIMS_ADDON',
+      amount_kes: disc.final_amount_kes,
+      base_amount_kes: disc.base_amount_kes,
+      discount_pct: disc.discount_pct,
+      discount_kes: disc.discount_kes,
+      status: 'pending',
+      ...(phone ? { phone } : {}),
+      ...(checkoutRequestId ? { checkout_request_id: checkoutRequestId } : {}),
+      ...(merchantRequestId ? { merchant_request_id: merchantRequestId } : {}),
+      ...(reference ? { reference } : {}),
+      ...(notes ? { notes } : {}),
+      source_platform: 'web',
+      created_at: stamp,
+      updated_at: stamp,
+    };
+
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const raw = await this.kv.get(SUBSCRIPTION_PAYMENTS_KEY);
+      const list = decodePayload<BusinessSubscriptionPayment[]>(raw) || [];
+      list.unshift(payment);
+      try {
+        await this.kv.saveIfUnchanged(
+          SUBSCRIPTION_PAYMENTS_KEY,
+          fingerprint(raw),
+          encodePayload(list.slice(0, 1000), true)
+        );
+        break;
+      } catch (err) {
+        if (err instanceof ConflictError && attempt < 3) continue;
+        throw err;
+      }
+    }
+
+    return {
+      ok: true,
+      pending: true,
+      billing,
+      amount_kes: disc.final_amount_kes,
+      base_amount_kes: disc.base_amount_kes,
+      discount_pct: disc.discount_pct,
+      payment,
+      customer_message:
+        customerMessage ||
+        'KRA eTIMS add-on invoice submitted and awaiting Admin verification. eTIMS activates immediately once marked Paid.',
       entitlements: curEntitlements,
       server_now_ms: Date.now(),
     };
@@ -11547,6 +12058,27 @@ export class HouseholdStore {
     if (!updatedPayment) throw new ApiError(404, 'Subscription payment invoice not found');
 
     if (updatedPayment.status === 'paid') {
+      if (updatedPayment.payment_purpose === 'ETIMS_ADDON') {
+        const { entitlements } = await this.activateEtimsAddonForUid(
+          updatedPayment.uid,
+          updatedPayment.billing
+        );
+        await this.appendAdminAuditLog({
+          id: `aud_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
+          actor_uid: admin.uid,
+          actor_username: admin.username,
+          action: 'subscription_mark_paid',
+          target_uid: updatedPayment.uid,
+          target_username: updatedPayment.username,
+          reference: updatedPayment.reference,
+          reason: updatedPayment.notes || 'eTIMS Add-on payment approved',
+          amount_kes: updatedPayment.amount_kes,
+          details: `ETIMS_ADDON/${updatedPayment.billing} (${updatedPayment.id})`,
+          created_at: stamp,
+        }).catch(() => undefined);
+        return { ok: true, payment: updatedPayment, entitlements };
+      }
+
       const { license, entitlements } = await this.activatePaidSubscriptionForUid(
         updatedPayment.uid,
         updatedPayment.tier,
@@ -11569,6 +12101,53 @@ export class HouseholdStore {
     }
 
     return { ok: true, payment: updatedPayment };
+  }
+
+  async adminSetVendorEtimsOverride(
+    admin: StoredUserRecord,
+    payload: Record<string, unknown>
+  ) {
+    this.requireAdmin(admin);
+    const uid = String(payload.uid || '').trim();
+    if (!uid) throw new ApiError(400, 'Business uid is required');
+    const targetUser = await this.userByUid(uid);
+    if (!targetUser) throw new ApiError(404, 'Business account not found');
+
+    const enable = payload.etims_enabled !== false;
+    const reason = String(payload.reason || '').trim().slice(0, 200) || (enable ? 'Admin eTIMS access granted' : 'Admin eTIMS override revoked');
+    const rawExpires = typeof payload.expires_at === 'string' && payload.expires_at.trim()
+      ? payload.expires_at.trim().slice(0, 40)
+      : null;
+    if (enable && rawExpires) {
+      const ms = Date.parse(rawExpires);
+      if (!Number.isFinite(ms) || ms <= Date.now()) {
+        throw new ApiError(400, 'eTIMS expiry date must be in the future.');
+      }
+    }
+
+    const stamp = nowUtcIso();
+    await this.mutateVendorState(uid, (doc) => {
+      doc.etims_enabled = enable;
+      doc.etims_expires_at = enable ? rawExpires : null;
+      doc.etims_source = enable ? 'admin_override' : 'disabled';
+      doc.etims_override_reason = enable ? reason : null;
+      return { changed: true, result: null };
+    });
+
+    const entitlements = await this.computeUserEntitlements(targetUser);
+    await this.appendAdminAuditLog({
+      id: `aud_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
+      actor_uid: admin.uid,
+      actor_username: admin.username,
+      action: enable ? 'etims_override_set' : 'etims_override_remove',
+      target_uid: uid,
+      target_username: targetUser.username,
+      reason,
+      details: enable ? `etims=ON exp=${rawExpires || 'INDEFINITE'}` : 'etims=REVOKED',
+      created_at: stamp,
+    }).catch(() => undefined);
+
+    return { ok: true, entitlements };
   }
 
   async adminSetVendorOverride(
@@ -11662,6 +12241,10 @@ export class HouseholdStore {
       paidUntil: this.resolveVendorPaidUntil(targetUser, curState),
       growthTrialStartedAt: targetUser.vendor_profile?.growth_trial_started_at || null,
       growthTrialEndsAt: targetUser.vendor_profile?.growth_trial_ends_at || null,
+      etimsEnabled: curState.etims_enabled,
+      etimsExpiresAt: curState.etims_expires_at || null,
+      etimsSource: curState.etims_source || null,
+      etimsOverrideReason: curState.etims_override_reason || null,
       pricing,
       override: overrideObj,
       skuCount: curState.skus.length,
@@ -11772,6 +12355,10 @@ export class HouseholdStore {
         staffCount: staff.filter((s) => s.active !== false).length,
         managerCount: staff.filter((s) => s.active !== false && s.role === 'manager').length,
         pausedStaffCount: staff.filter((s) => s.status === 'paused_by_downgrade' && s.active === false).length,
+        etimsEnabled: st.etims_enabled,
+        etimsExpiresAt: st.etims_expires_at || null,
+        etimsSource: st.etims_source || null,
+        etimsOverrideReason: st.etims_override_reason || null,
         override: overridesMap[u.uid] || st.subscription_override || null,
       };
     });

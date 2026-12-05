@@ -10,6 +10,9 @@ import {
   calculateEtimsLineTax,
   calculateEtimsReceiptTotals,
   effectiveTaxTypeForSku,
+  formatKraDateAndTime,
+  formatKraHyphenatedCode,
+  getKraRefundReasonSpec,
   isValidKraPin,
   mapPaymentMethodToKraCode,
   resolveSplitPrimaryKraCode,
@@ -1047,6 +1050,20 @@ test('computeCashDenominationsTotal and summarizeElaborateZReport compute blind 
   assert.ok(!cashierDigest.includes('Gross Profit:'));
   assert.ok(ownerDigest.includes('Gross Profit:'));
 });
+
+test('KRA receipt formatting helpers hyphenate SCU codes, split 14-digit timestamps, and enforce refund restock rules', () => {
+  assert.equal(formatKraHyphenatedCode('ABCD1234EFGH5678'), 'ABCD-1234-EFGH-5678');
+  assert.equal(formatKraHyphenatedCode(''), '—');
+
+  const dt = formatKraDateAndTime('20261205143522');
+  assert.equal(dt.dateLabel, '05/12/2026');
+  assert.equal(dt.timeLabel, '14:35:22');
+
+  assert.equal(getKraRefundReasonSpec('03').restocksInventory, false);
+  assert.equal(getKraRefundReasonSpec('04').restocksInventory, false);
+  assert.equal(getKraRefundReasonSpec('06').restocksInventory, true);
+});
+
 
 
 
