@@ -1,4 +1,4 @@
-export const MAX_PRODUCT_PHOTO_EDGE = 720;
+export const MAX_PRODUCT_PHOTO_EDGE = 800;
 export const MAX_PRODUCT_PHOTO_BYTES = 18_500;
 export const MAX_PRODUCT_PHOTO_DATA_URL_CHARS = 28_000;
 
@@ -14,11 +14,11 @@ export function sanitizeProductPhotoDataUrl(raw: unknown): string | undefined {
   const trimmed = raw.trim();
   if (!trimmed) return undefined;
   if (/^\/(r2|assets|api\/media)\//i.test(trimmed)) {
-    return trimmed.slice(0, 512);
+    return trimmed.slice(0, 1024);
   }
   if (/^https?:\/\/\S+$/i.test(trimmed)) {
     if (/\.svg(\?|$)/i.test(trimmed)) return undefined;
-    return trimmed.slice(0, 512);
+    return trimmed.slice(0, 1024);
   }
   if (!/^data:image\/(webp|jpeg|jpg|png|gif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
     return undefined;
@@ -36,13 +36,13 @@ export function pickCompressedDimensionSteps(
 ): Array<{ width: number; height: number; qualities: number[] }> {
   const safeW = Math.max(1, Math.round(srcWidth));
   const safeH = Math.max(1, Math.round(srcHeight));
-  const edges = [maxEdge, 600, 480, 360].filter((edge, idx, arr) => idx === 0 || edge < arr[idx - 1]);
+  const edges = [maxEdge, 640, 480, 360].filter((edge, idx, arr) => idx === 0 || edge < arr[idx - 1]);
   return edges.map((edge, idx) => {
     const scale = Math.min(1, edge / Math.max(safeW, safeH));
     return {
       width: Math.max(1, Math.round(safeW * scale)),
       height: Math.max(1, Math.round(safeH * scale)),
-      qualities: idx === 0 ? [0.84, 0.72, 0.58, 0.45] : [0.64, 0.5, 0.38],
+      qualities: idx === 0 ? [0.85, 0.74, 0.6, 0.45] : [0.64, 0.5, 0.38],
     };
   });
 }

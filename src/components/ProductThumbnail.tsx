@@ -966,7 +966,7 @@ export const ProductThumbnail: React.FC<ProductThumbnailProps> = ({
           loading="lazy"
           referrerPolicy="no-referrer"
           onError={() => setImgFailed(true)}
-          className="w-full h-full object-cover"
+          className="w-full h-full object-cover crisp-studio-img"
         />
       ) : (
         renderInlineProductSvg(visual.iconKey, dims.px)
@@ -994,6 +994,8 @@ export const ProductPhotoField: React.FC<{
 }) => {
   const [busy, setBusy] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [showUrlInput, setShowUrlInput] = useState(false);
+  const [draftUrl, setDraftUrl] = useState('');
   const activeUrl = (imageUrl || '').trim() || (resolvedFallbackUrl || '').trim() || undefined;
   const hasCustom = Boolean((imageUrl || '').trim() && isCustomVendorUploadUrl(imageUrl));
 
@@ -1015,53 +1017,101 @@ export const ProductPhotoField: React.FC<{
     }
   };
 
+  const applyExternalUrl = () => {
+    const clean = draftUrl.trim();
+    if (!clean) {
+      setShowUrlInput(false);
+      return;
+    }
+    if (!isCustomVendorUploadUrl(clean)) {
+      const msg = 'Enter a valid https:// product photo URL (JPG, PNG, or WebP).';
+      setLocalError(msg);
+      onError?.(msg);
+      return;
+    }
+    setLocalError(null);
+    onChange(clean.slice(0, 1024));
+    setShowUrlInput(false);
+    setDraftUrl('');
+  };
+
   return (
-    <div className="rounded-xl border border-slate-200 bg-slate-50/75 px-3 py-2.5 flex items-center justify-between gap-3">
-      <div className="flex items-center gap-2.5 min-w-0">
-        <ProductThumbnail
-          title={title || 'Item'}
-          department={department}
-          imageUrl={activeUrl}
-          size="md"
-        />
-        <div className="min-w-0">
-          <p className="text-xs font-semibold text-slate-800 truncate">{label}</p>
-          <p className="text-[11px] text-slate-500 truncate">
-            {hasCustom
-              ? 'Custom thumbnail attached (carried everywhere with this item)'
-              : activeUrl
-                ? 'Matched photo from catalog / store'
-                : 'Auto icon shown until you attach a photo'}
-          </p>
-          {localError && <p className="text-[11px] text-[#D92B2B] mt-0.5">{localError}</p>}
-        </div>
-      </div>
-      <div className="flex items-center gap-1.5 shrink-0">
-        <label
-          className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-[11px] font-semibold text-slate-700 cursor-pointer ${
-            busy ? 'opacity-50 pointer-events-none' : ''
-          }`}
-        >
-          <Camera className="w-3.5 h-3.5 text-[#1F5FCF]" />
-          <span>{busy ? 'Compressing...' : hasCustom ? 'Change' : 'Photo'}</span>
-          <input
-            type="file"
-            accept="image/png,image/jpeg,image/webp,image/*"
-            onChange={(e) => void handleFile(e)}
-            className="hidden"
+    <div className="rounded-xl border border-slate-200 bg-slate-50/75 px-3 py-2.5 space-y-2">
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <ProductThumbnail
+            title={title || 'Item'}
+            department={department}
+            imageUrl={activeUrl}
+            size="md"
           />
-        </label>
-        {hasCustom && (
+          <div className="min-w-0">
+            <p className="text-xs font-semibold text-slate-800 truncate">{label}</p>
+            <p className="text-[11px] text-slate-500 truncate">
+              {hasCustom
+                ? '800px WebP / 4K photo attached (synced to Mall & POS)'
+                : activeUrl
+                  ? 'Matched photo from catalog / store'
+                  : 'Auto icon shown until you attach 800px WebP or 4K URL'}
+            </p>
+            {localError && <p className="text-[11px] text-[#D92B2B] mt-0.5">{localError}</p>}
+          </div>
+        </div>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <label
+            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-[11px] font-semibold text-slate-700 cursor-pointer ${
+              busy ? 'opacity-50 pointer-events-none' : ''
+            }`}
+          >
+            <Camera className="w-3.5 h-3.5 text-[#1F5FCF]" />
+            <span>{busy ? 'Compressing...' : hasCustom ? 'Change' : 'Photo'}</span>
+            <input
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/*"
+              onChange={(e) => void handleFile(e)}
+              className="hidden"
+            />
+          </label>
           <button
             type="button"
-            onClick={() => onChange('')}
-            aria-label="Remove item photo"
-            className="p-1.5 rounded-lg border border-slate-300 bg-white text-slate-500 hover:text-[#D92B2B]"
+            onClick={() => {
+              setDraftUrl(/^https?:\/\//i.test(imageUrl || '') ? String(imageUrl) : '');
+              setShowUrlInput((prev) => !prev);
+            }}
+            className="px-2 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-[11px] font-semibold text-slate-700"
           >
-            <Trash2 className="w-3.5 h-3.5" />
+            4K URL
           </button>
-        )}
+          {hasCustom && (
+            <button
+              type="button"
+              onClick={() => onChange('')}
+              aria-label="Remove item photo"
+              className="p-1.5 rounded-lg border border-slate-300 bg-white text-slate-500 hover:text-[#D92B2B]"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
       </div>
+      {showUrlInput && (
+        <div className="flex items-center gap-1.5 pt-1 border-t border-slate-200/80">
+          <input
+            type="url"
+            value={draftUrl}
+            onChange={(e) => setDraftUrl(e.target.value)}
+            placeholder="https://cdn.example.com/product-4k.webp"
+            className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-800 outline-none focus:border-[#059669]"
+          />
+          <button
+            type="button"
+            onClick={applyExternalUrl}
+            className="px-2.5 py-1.5 rounded-lg bg-[#059669] text-white text-[11px] font-semibold"
+          >
+            Attach URL
+          </button>
+        </div>
+      )}
     </div>
   );
 };

@@ -2,12 +2,21 @@ import heroHomePantry from '../assets/images/hero_home_pantry_1796048321710.jpg'
 import heroPosCounter from '../assets/images/hero_pos_counter_1796048322251.jpg';
 import heroFreshMarket from '../assets/images/hero_fresh_market_1796047339987.jpg';
 import heroBusinessStore from '../assets/images/hero_business_store_1796047340431.jpg';
+import mallOffersBanner from '../assets/images/mall_offers_banner_1796470955218.jpg';
+import mallBundlesBanner from '../assets/images/mall_bundles_banner_1796470956232.jpg';
+import mallFlashBanner from '../assets/images/mall_flash_banner_1796470956353.jpg';
 
 export const VISUAL_BANNERS = {
   homePantry: heroHomePantry,
   posCounter: heroPosCounter,
   freshMarket: heroFreshMarket,
   businessStore: heroBusinessStore,
+} as const;
+
+export const MALL_CAMPAIGN_BANNERS = {
+  offers: mallOffersBanner,
+  bundles: mallBundlesBanner,
+  flash: mallFlashBanner,
 } as const;
 
 export const CONSUMER_GALLERY_BANNERS = {

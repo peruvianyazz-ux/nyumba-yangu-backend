@@ -1134,8 +1134,37 @@ export default function App() {
           initialStoreSlug={mallRoute.storeSlug}
           defaultShopperName={session?.username || ''}
           defaultShopperPhone={session?.phone_number || ''}
+          isSignedIn={Boolean(session)}
+          shopperUsername={session?.username || ''}
           onNavigateStore={(slug) => openMarketplaceMall(slug)}
           onBack={closeMarketplaceMall}
+          onOpenLogin={() => {
+            if (!session) {
+              closeMarketplaceMall();
+            } else {
+              closeMarketplaceMall();
+              setAccountModal({ open: true, tab: 'account' });
+            }
+          }}
+          onOpenDownloads={openDownloads}
+          onMessageStore={(listing) => {
+            if (!session) {
+              closeMarketplaceMall();
+              notify('Sign in to send a direct encrypted message to this store.');
+              return;
+            }
+            closeMarketplaceMall();
+            handleOpenDirectChat(
+              listing.vendor_uid,
+              listing.vendor_username || listing.shop_name,
+              `Inquiry: ${listing.product} (${listing.shop_name})`,
+              {
+                shop_name: listing.shop_name,
+                icon: listing.vendor_icon,
+                role: 'vendor',
+              }
+            );
+          }}
           onNotify={notify}
         />
       </React.Suspense>

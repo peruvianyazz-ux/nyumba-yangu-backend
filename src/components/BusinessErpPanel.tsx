@@ -656,7 +656,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
                       </span>
                     </div>
                     <div className="flex justify-between py-1 border-b border-slate-100">
-                      <span className="text-slate-600">Claimable Input VAT (1300)</span>
+                      <span className="text-slate-600">Claimable Input VAT (1350)</span>
                       <span className="font-mono text-slate-900">
                         {fmtMoneyCur(erp.statements.kra_tax_jar.input_vat_kes, currency)}
                       </span>

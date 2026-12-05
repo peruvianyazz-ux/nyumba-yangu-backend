@@ -174,8 +174,11 @@ import {
   validateLocalBridgeUrl,
 } from '../shared/cardEcr.ts';
 import { buildCbkKeQrPayload } from '../shared/darajaCrypto.ts';
+import { computeWeightedAverageCost } from '../shared/erpAccounting.ts';
 import type {
   AdTierId,
+  B2bRestockOrder,
+  B2bRestockOrderStatus,
   BankSettlementStatus,
   BankTransferRail,
   BusinessDemandAnalytics,
@@ -540,6 +543,71 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     emptyRestockRow(getBusinessVertical(session.vendor_profile?.business_type)),
   ]);
   const [editingRestock, setEditingRestock] = useState<VendorRestockPurchase | null>(null);
+  const [b2bRestockOrders, setB2bRestockOrders] = useState<B2bRestockOrder[]>([]);
+  const [purchasesSubTab, setPurchasesSubTab] = useState<
+    'receive' | 'followup' | 'direct' | 'history'
+  >('receive');
+  const [selectedReceiveOrderId, setSelectedReceiveOrderId] = useState<string>('');
+  const [receiveDraftDate, setReceiveDraftDate] = useState<string>(todayIsoDate());
+  const [receiveDraftPaymentStatus, setReceiveDraftPaymentStatus] = useState<'paid' | 'credit'>(
+    'credit'
+  );
+  const [receiveDraftVatEligible, setReceiveDraftVatEligible] = useState<boolean>(true);
+  const [receiveDraftKraPin, setReceiveDraftKraPin] = useState<string>('');
+  const [receiveDraftCuInv, setReceiveDraftCuInv] = useState<string>('');
+  const [receiveDraftLines, setReceiveDraftLines] = useState<
+    Array<{
+      line_id: string;
+      sku_id: string;
+      item_name: string;
+      unit: string;
+      ordered_qty: number;
+      actual_qty_received: string;
+      damaged_short_qty: string;
+      unit_cost: string;
+      sell_price: string;
+      batch_no: string;
+      expiry_date: string;
+      short_delivery_note: string;
+    }>
+  >([]);
+  const [newPoOpen, setNewPoOpen] = useState(false);
+  const [newPoSupplierName, setNewPoSupplierName] = useState('');
+  const [newPoSupplierContact, setNewPoSupplierContact] = useState('');
+  const [newPoSupplierKraPin, setNewPoSupplierKraPin] = useState('');
+  const [newPoExpectedDate, setNewPoExpectedDate] = useState(todayIsoDate());
+  const [newPoStatus, setNewPoStatus] = useState<'ORDERED' | 'DISPATCHED' | 'DELIVERED'>(
+    'DELIVERED'
+  );
+  const [newPoPaymentStatus, setNewPoPaymentStatus] = useState<'paid' | 'credit'>('credit');
+  const [newPoItems, setNewPoItems] = useState<
+    Array<{
+      localId: string;
+      sku_id: string;
+      listing_id: string;
+      item_name: string;
+      brand: string;
+      category: string;
+      unit: string;
+      ordered_qty: string;
+      unit_cost: string;
+      sell_price: string;
+    }>
+  >(() => [
+    {
+      localId: makeLocalId(),
+      sku_id: '',
+      listing_id: '',
+      item_name: '',
+      brand: '',
+      category: 'Shopping',
+      unit: 'unit(s)',
+      ordered_qty: '10',
+      unit_cost: '0',
+      sell_price: '',
+    },
+  ]);
+  const [resolvingFollowupNote, setResolvingFollowupNote] = useState<Record<string, string>>({});
 
   const [dispatches, setDispatches] = useState<TransportDispatchRecord[]>([]);
   const [editingDispatchId, setEditingDispatchId] = useState<string | null>(null);
@@ -1003,6 +1071,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         setDeletedSkuIds([]);
       }
       setRestocks(bizRes.restocks || []);
+      setB2bRestockOrders(bizRes.b2b_restock_orders || []);
       setSales(bizRes.sales || []);
       setDispatches(bizRes.dispatches || []);
       setStaff(bizRes.staff || []);
@@ -1947,6 +2016,252 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         ? `Reset ${selectedSkuIds.length} SKU(s) to inherit Category VAT Rules`
         : `Applied Band ${band || bulkTaxBand} override to ${selectedSkuIds.length} SKU(s)`
     );
+  };
+
+  const pendingReceiveOrders = useMemo(
+    () =>
+      b2bRestockOrders.filter(
+        (o) => o.status === 'DELIVERED' || o.status === 'DISPATCHED' || o.status === 'ORDERED'
+      ),
+    [b2bRestockOrders]
+  );
+
+  const shortFollowupOrders = useMemo(
+    () =>
+      b2bRestockOrders.filter(
+        (o) =>
+          o.short_delivery_flagged &&
+          !o.short_delivery_resolved &&
+          o.supplier_followup_status !== 'resolved'
+      ),
+    [b2bRestockOrders]
+  );
+
+  const selectOrderForVerify = useCallback(
+    (ord: B2bRestockOrder, currentSkus: VendorSku[] = skus) => {
+      setSelectedReceiveOrderId(ord.id);
+      setReceiveDraftDate(todayIsoDate());
+      setReceiveDraftPaymentStatus(ord.payment_status === 'paid' ? 'paid' : 'credit');
+      const defTaxCd = getEtimsVerticalDefaults(vertical.id).defaultTaxTyCd;
+      setReceiveDraftVatEligible(ord.vat_eligible ?? (defTaxCd === 'B' || defTaxCd === 'E'));
+      setReceiveDraftKraPin(ord.supplier_kra_pin || '');
+      setReceiveDraftCuInv('');
+      setReceiveDraftLines(
+        ord.items.map((item) => {
+          const matchedSku =
+            currentSkus.find((s) => s.id === item.sku_id) ||
+            currentSkus.find(
+              (s) => s.name.trim().toLowerCase() === item.item_name.trim().toLowerCase()
+            );
+          return {
+            line_id: item.line_id,
+            sku_id: matchedSku?.id || item.sku_id || '',
+            item_name: item.item_name,
+            unit: item.unit || matchedSku?.unit || 'unit(s)',
+            ordered_qty: item.ordered_qty,
+            actual_qty_received: String(item.ordered_qty),
+            damaged_short_qty: '0',
+            unit_cost: String(item.unit_cost ?? matchedSku?.cost_price ?? 0),
+            sell_price: item.sell_price
+              ? String(item.sell_price)
+              : matchedSku
+                ? String(matchedSku.sell_price)
+                : '',
+            batch_no: item.batch_no || '',
+            expiry_date: item.expiry_date || '',
+            short_delivery_note: item.short_delivery_note || '',
+          };
+        })
+      );
+    },
+    [skus, vertical.id]
+  );
+
+  useEffect(() => {
+    if (selectedReceiveOrderId) {
+      const stillPending = pendingReceiveOrders.find((o) => o.id === selectedReceiveOrderId);
+      if (stillPending) return;
+    }
+    const nextDelivered =
+      pendingReceiveOrders.find((o) => o.status === 'DELIVERED') || pendingReceiveOrders[0];
+    if (nextDelivered) {
+      selectOrderForVerify(nextDelivered, skus);
+    } else if (selectedReceiveOrderId) {
+      setSelectedReceiveOrderId('');
+      setReceiveDraftLines([]);
+    }
+  }, [pendingReceiveOrders, selectedReceiveOrderId, selectOrderForVerify, skus]);
+
+  const handleCreateB2bPo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanedItems = newPoItems
+      .filter((it) => (it.sku_id || it.item_name.trim()) && Number(it.ordered_qty) > 0)
+      .map((it) => {
+        const linked = skus.find((s) => s.id === it.sku_id);
+        return {
+          sku_id: linked?.id || undefined,
+          listing_id: it.listing_id || undefined,
+          item_name: linked ? linked.name : it.item_name.trim(),
+          brand: it.brand.trim() || linked?.brand || '',
+          category: it.category || linked?.category || vertical.id || 'Pantry & Kitchen',
+          unit: it.unit || linked?.unit || 'unit(s)',
+          ordered_qty: Math.max(0.01, Number(it.ordered_qty)),
+          unit_cost: Math.max(0, Number(it.unit_cost || 0)),
+          sell_price: it.sell_price ? Math.max(0, Number(it.sell_price)) : linked?.sell_price,
+        };
+      });
+    if (!newPoSupplierName.trim() || cleanedItems.length === 0) {
+      onNotify('Enter supplier name and at least one PO item with quantity > 0.', 'err');
+      return;
+    }
+    setSaving(true);
+    try {
+      const defTaxCd = getEtimsVerticalDefaults(vertical.id).defaultTaxTyCd;
+      const res = await api.createB2bRestockOrder(session.token, {
+        supplier_name: newPoSupplierName.trim(),
+        supplier_contact: newPoSupplierContact.trim() || undefined,
+        supplier_kra_pin: newPoSupplierKraPin.trim().toUpperCase() || undefined,
+        expected_date: newPoExpectedDate || todayIsoDate(),
+        status: newPoStatus,
+        payment_status: newPoPaymentStatus,
+        vat_eligible: defTaxCd === 'B' || defTaxCd === 'E',
+        items: cleanedItems,
+      });
+      setB2bRestockOrders(res.b2b_restock_orders || []);
+      setNewPoOpen(false);
+      setNewPoSupplierName('');
+      setNewPoSupplierContact('');
+      setNewPoSupplierKraPin('');
+      setNewPoItems([
+        {
+          localId: makeLocalId(),
+          sku_id: '',
+          listing_id: '',
+          item_name: '',
+          brand: '',
+          category: vertical.id || 'Pantry & Kitchen',
+          unit: 'unit(s)',
+          ordered_qty: '10',
+          unit_cost: '0',
+          sell_price: '',
+        },
+      ]);
+      selectOrderForVerify(res.order, skus);
+      onNotify(
+        `PO ${res.order.po_number} created (${res.order.status}). Stock remains unchanged until you submit Receive Stock verification.`
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to create B2B PO', 'err');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleUpdateB2bPoStatus = async (orderId: string, status: B2bRestockOrderStatus) => {
+    setSaving(true);
+    try {
+      const res = await api.updateB2bRestockOrderStatus(session.token, {
+        order_id: orderId,
+        status,
+      });
+      setB2bRestockOrders(res.b2b_restock_orders || []);
+      if (status === 'DELIVERED') {
+        selectOrderForVerify(res.order, skus);
+        onNotify(
+          `${res.order.po_number} marked DELIVERED by supplier — inventory will NOT update until you complete physical Receive Stock verification.`
+        );
+      } else {
+        onNotify(`${res.order.po_number} updated to ${status}`);
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to update PO status', 'err');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSubmitReceiveVerification = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedReceiveOrderId || receiveDraftLines.length === 0) {
+      onNotify('Select a B2B restock order to verify.', 'err');
+      return;
+    }
+    if (!locationComplete) {
+      setEditingLocation(true);
+      onNotify('Please complete your shop location first.', 'err');
+      return;
+    }
+    if (
+      effectiveEntitlements.feature_gates?.credit_ledger_mode === 'read_only' &&
+      receiveDraftPaymentStatus === 'credit'
+    ) {
+      onNotify(
+        'Supplier credit creation is paused on the Free tier. Mark payment Paid or upgrade on Maze Web.',
+        'err'
+      );
+      return;
+    }
+    setSaving(true);
+    try {
+      const res = await api.receiveB2bRestockOrder(session.token, {
+        order_id: selectedReceiveOrderId,
+        received_date: receiveDraftDate || todayIsoDate(),
+        payment_status: receiveDraftPaymentStatus,
+        vat_eligible: receiveDraftVatEligible,
+        supplier_kra_pin: receiveDraftKraPin.trim().toUpperCase() || undefined,
+        etims_cu_invc_no: receiveDraftCuInv.trim() || undefined,
+        verified_by: activeCashier?.name || session.username || 'Purchaser',
+        lines: receiveDraftLines.map((line) => ({
+          line_id: line.line_id,
+          sku_id: line.sku_id || undefined,
+          actual_qty_received: Math.max(0, Number(line.actual_qty_received || 0)),
+          damaged_short_qty: Math.max(0, Number(line.damaged_short_qty || 0)),
+          unit_cost: Math.max(0, Number(line.unit_cost || 0)),
+          sell_price: line.sell_price ? Math.max(0, Number(line.sell_price)) : undefined,
+          batch_no: line.batch_no.trim() || undefined,
+          expiry_date: line.expiry_date || undefined,
+          short_delivery_note: line.short_delivery_note.trim() || undefined,
+          vat_eligible: receiveDraftVatEligible,
+          tax_ty_cd: receiveDraftVatEligible ? 'B' : 'D',
+        })),
+      });
+      setSkus(res.skus || []);
+      setSkuDrafts((res.skus || []).map(toSkuDraft));
+      setRestocks(res.restocks || []);
+      setB2bRestockOrders(res.b2b_restock_orders || []);
+      await onRefreshVendorMarket();
+      if (res.order.short_delivery_flagged) {
+        onNotify(
+          `Stock-in verified for ${res.order.po_number}. Inventory & WAC updated; short-delivery flagged for supplier follow-up!`
+        );
+      } else {
+        onNotify(
+          `Stock-in verified for ${res.order.po_number}. Inventory, WAC & ERP journal (Dr 1300 / Cr ${receiveDraftPaymentStatus === 'credit' ? '2010 AP' : '1010 Cash'}) posted.`
+        );
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Physical verification failed', 'err');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleResolveShortFollowup = async (orderId: string) => {
+    setSaving(true);
+    try {
+      const note = resolvingFollowupNote[orderId]?.trim() || 'Supplier credit / replacement settled';
+      const res = await api.resolveB2bShortDeliveryFollowup(session.token, {
+        order_id: orderId,
+        note,
+      });
+      setB2bRestockOrders(res.b2b_restock_orders || []);
+      setRestocks(res.restocks || []);
+      onNotify(`Follow-up resolved for ${res.order.po_number}`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to resolve follow-up', 'err');
+    } finally {
+      setSaving(false);
+    }
   };
 
   // Multi-item Restock / Purchase & Expense handler
@@ -6768,7 +7083,12 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       }`}
                     >
                       <Receipt className="w-3.5 h-3.5" />
-                      {navLabels.purchases}
+                      <span>{navLabels.purchases}</span>
+                      {(pendingReceiveOrders.length > 0 || shortFollowupOrders.length > 0) && (
+                        <span className="ml-0.5 px-1.5 py-0.2 rounded-full bg-[#F97316] text-white text-[10px] font-bold tabular-nums">
+                          {pendingReceiveOrders.length + shortFollowupOrders.length}
+                        </span>
+                      )}
                     </button>
                     <button
                       type="button"
@@ -6882,10 +7202,991 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                 </section>
               )}
 
-            {/* PURCHASES / RESTOCK / INGREDIENT & FLEET EXPENSE LEDGER */}
+            {/* PURCHASES / RECEIVE STOCK VERIFICATION / RESTOCK & EXPENSE LEDGER */}
             {tab === 'purchases' && !isCashierLocked && (
               <div className="space-y-5">
-                {vertical.purchaseMode === 'fleet' && (
+                {/* Sub-Tab Bar inside Purchases */}
+                <div className="bento-glass p-2 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setPurchasesSubTab('receive')}
+                      className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors min-h-[38px] ${
+                        purchasesSubTab === 'receive'
+                          ? 'bg-[#059669] text-white shadow-sm'
+                          : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      <Package className="w-3.5 h-3.5" />
+                      <span>Receive Stock (B2B Verify)</span>
+                      {pendingReceiveOrders.length > 0 && (
+                        <span
+                          className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold tabular-nums ${
+                            purchasesSubTab === 'receive'
+                              ? 'bg-white text-[#059669]'
+                              : 'bg-[#F97316] text-white'
+                          }`}
+                        >
+                          {pendingReceiveOrders.length}
+                        </span>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPurchasesSubTab('followup')}
+                      className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors min-h-[38px] ${
+                        purchasesSubTab === 'followup'
+                          ? 'bg-[#DC2626] text-white shadow-sm'
+                          : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      <AlertTriangle className="w-3.5 h-3.5" />
+                      <span>Supplier Follow-Up</span>
+                      {shortFollowupOrders.length > 0 && (
+                        <span
+                          className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold tabular-nums ${
+                            purchasesSubTab === 'followup'
+                              ? 'bg-white text-[#DC2626]'
+                              : 'bg-[#DC2626] text-white'
+                          }`}
+                        >
+                          {shortFollowupOrders.length}
+                        </span>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPurchasesSubTab('direct')}
+                      className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors min-h-[38px] ${
+                        purchasesSubTab === 'direct'
+                          ? 'bg-slate-900 text-white shadow-sm'
+                          : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      <Receipt className="w-3.5 h-3.5" />
+                      <span>Direct Log &amp; Expenses</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPurchasesSubTab('history')}
+                      className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors min-h-[38px] ${
+                        purchasesSubTab === 'history'
+                          ? 'bg-slate-900 text-white shadow-sm'
+                          : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      <Clock className="w-3.5 h-3.5" />
+                      <span>History ({restocks.length})</span>
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPurchasesSubTab('receive');
+                      setNewPoOpen((v) => !v);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#F97316] hover:bg-[#EA580C] text-white text-xs font-bold min-h-[38px]"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    {newPoOpen ? 'Close New PO' : 'New B2B Restock PO'}
+                  </button>
+                </div>
+
+                {/* RECEIVE STOCK (MANUAL PURCHASER VERIFICATION WORKFLOW) */}
+                {purchasesSubTab === 'receive' && (
+                  <section className="bento-glass p-5 space-y-5">
+                    <div className="rounded-xl border border-amber-200 bg-amber-50/90 px-4 py-3 flex items-start gap-3 text-xs text-amber-950">
+                      <ShieldCheck className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                      <div>
+                        <p className="font-bold">
+                          Manual Purchaser Verification Required (B2B Restock Error Prevention)
+                        </p>
+                        <p className="text-amber-900/90 mt-0.5">
+                          When a wholesaler marks a B2B restock order <strong>DELIVERED</strong>, stock is never added automatically. Verify physical quantities, unit buying cost, and batch/expiry below to update inventory, recalculate <strong>Weighted Average Cost (WAC)</strong>, and post ERP journal <strong>Dr 1300 Inventory Asset / Cr 2010 AP or 1010 Cash</strong>.
+                        </p>
+                      </div>
+                    </div>
+
+                    {newPoOpen && (
+                      <form
+                        onSubmit={handleCreateB2bPo}
+                        className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <h3 className="text-sm font-bold text-slate-900">
+                              Create B2B Purchase Order / Log Supplier Delivery
+                            </h3>
+                            <p className="text-[11px] text-slate-500">
+                              Stock remains at 0 change until the physical Receive Stock verification form is submitted.
+                            </p>
+                          </div>
+                          {vendorListings.length > 0 && (
+                            <select
+                              aria-label="Quick-add from Maze Wholesaler listing"
+                              defaultValue=""
+                              onChange={(e) => {
+                                const listing = vendorListings.find((l) => l.id === e.target.value);
+                                if (!listing) return;
+                                if (!newPoSupplierName) {
+                                  setNewPoSupplierName(listing.shop_name);
+                                }
+                                if (!newPoSupplierContact && listing.contact_info) {
+                                  setNewPoSupplierContact(listing.contact_info);
+                                }
+                                setNewPoItems((prev) => [
+                                  ...prev.filter((r) => r.item_name.trim() || r.sku_id),
+                                  {
+                                    localId: makeLocalId(),
+                                    sku_id:
+                                      skus.find(
+                                        (s) =>
+                                          s.name.toLowerCase() === listing.product.toLowerCase()
+                                      )?.id || '',
+                                    listing_id: listing.id,
+                                    item_name: listing.product,
+                                    brand: '',
+                                    category: listing.category || vertical.id || 'Pantry & Kitchen',
+                                    unit: listing.unit || 'unit(s)',
+                                    ordered_qty: '10',
+                                    unit_cost: String(listing.promo_price || listing.price || 0),
+                                    sell_price: String(
+                                      Math.round((listing.promo_price || listing.price || 0) * 1.2)
+                                    ),
+                                  },
+                                ]);
+                                e.target.value = '';
+                              }}
+                              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs max-w-[280px]"
+                            >
+                              <option value="">+ Quick-add from Maze Marketplace...</option>
+                              {vendorListings.slice(0, 60).map((l) => (
+                                <option key={l.id} value={l.id}>
+                                  {l.product} — {l.shop_name} (KES {l.promo_price || l.price})
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 text-xs">
+                          <div>
+                            <label className="block font-semibold text-slate-600 mb-1">
+                              Wholesaler / Supplier *
+                            </label>
+                            <input
+                              type="text"
+                              required
+                              value={newPoSupplierName}
+                              onChange={(e) => setNewPoSupplierName(e.target.value)}
+                              placeholder="e.g. Kamukunji Wholesale Hub"
+                              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 min-h-[38px]"
+                            />
+                          </div>
+                          <div>
+                            <label className="block font-semibold text-slate-600 mb-1">
+                              Supplier Phone / Contact
+                            </label>
+                            <input
+                              type="text"
+                              value={newPoSupplierContact}
+                              onChange={(e) => setNewPoSupplierContact(e.target.value)}
+                              placeholder="07XXXXXXXX"
+                              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 min-h-[38px]"
+                            />
+                          </div>
+                          <div>
+                            <label className="block font-semibold text-slate-600 mb-1">
+                              Delivery Stage
+                            </label>
+                            <select
+                              value={newPoStatus}
+                              onChange={(e) =>
+                                setNewPoStatus(
+                                  e.target.value as 'ORDERED' | 'DISPATCHED' | 'DELIVERED'
+                                )
+                              }
+                              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 min-h-[38px]"
+                            >
+                              <option value="ORDERED">Ordered (Sent to Wholesaler)</option>
+                              <option value="DISPATCHED">Dispatched (In Transit)</option>
+                              <option value="DELIVERED">Delivered (Ready to Verify)</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block font-semibold text-slate-600 mb-1">
+                              Expected Payment Terms
+                            </label>
+                            <select
+                              value={newPoPaymentStatus}
+                              onChange={(e) =>
+                                setNewPoPaymentStatus(e.target.value as 'paid' | 'credit')
+                              }
+                              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 min-h-[38px]"
+                            >
+                              <option value="credit">Supplier Credit (AP 2010)</option>
+                              <option value="paid">Paid Cash / M-Pesa (1010)</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block font-semibold text-slate-600 mb-1">
+                              Expected Date
+                            </label>
+                            <input
+                              type="date"
+                              value={newPoExpectedDate}
+                              onChange={(e) => setNewPoExpectedDate(e.target.value)}
+                              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 min-h-[38px]"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="space-y-2">
+                          {newPoItems.map((it) => (
+                            <div
+                              key={it.localId}
+                              className="grid grid-cols-1 md:grid-cols-12 gap-2 items-end bg-white p-2.5 rounded-lg border border-slate-200 text-xs"
+                            >
+                              <div className="md:col-span-4">
+                                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                  Link Existing SKU (optional)
+                                </label>
+                                <select
+                                  value={it.sku_id}
+                                  onChange={(e) => {
+                                    const picked = skus.find((s) => s.id === e.target.value);
+                                    setNewPoItems((prev) =>
+                                      prev.map((row) =>
+                                        row.localId === it.localId
+                                          ? {
+                                              ...row,
+                                              sku_id: e.target.value,
+                                              item_name: picked ? picked.name : row.item_name,
+                                              unit: picked ? picked.unit : row.unit,
+                                              category: picked ? picked.category : row.category,
+                                              unit_cost: picked
+                                                ? String(picked.cost_price)
+                                                : row.unit_cost,
+                                              sell_price: picked
+                                                ? String(picked.sell_price)
+                                                : row.sell_price,
+                                            }
+                                          : row
+                                      )
+                                    );
+                                  }}
+                                  className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 min-h-[36px]"
+                                >
+                                  <option value="">-- New / Unlinked Item --</option>
+                                  {skus.map((s) => (
+                                    <option key={s.id} value={s.id}>
+                                      {s.name} ({s.units_remaining} {s.unit})
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                              <div className="md:col-span-3">
+                                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                  Item Name *
+                                </label>
+                                <input
+                                  type="text"
+                                  required
+                                  value={it.item_name}
+                                  onChange={(e) =>
+                                    setNewPoItems((prev) =>
+                                      prev.map((row) =>
+                                        row.localId === it.localId
+                                          ? { ...row, item_name: e.target.value }
+                                          : row
+                                      )
+                                    )
+                                  }
+                                  placeholder="Product name"
+                                  className="w-full rounded-lg border border-slate-300 px-2 py-1.5 min-h-[36px]"
+                                />
+                              </div>
+                              <div className="md:col-span-2">
+                                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                  Ordered Qty
+                                </label>
+                                <input
+                                  type="number"
+                                  min="0.01"
+                                  step="0.01"
+                                  value={it.ordered_qty}
+                                  onChange={(e) =>
+                                    setNewPoItems((prev) =>
+                                      prev.map((row) =>
+                                        row.localId === it.localId
+                                          ? { ...row, ordered_qty: e.target.value }
+                                          : row
+                                      )
+                                    )
+                                  }
+                                  className="w-full rounded-lg border border-slate-300 px-2 py-1.5 tabular-nums min-h-[36px]"
+                                />
+                              </div>
+                              <div className="md:col-span-2">
+                                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                  PO Unit Cost (KES)
+                                </label>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="0.01"
+                                  value={it.unit_cost}
+                                  onChange={(e) =>
+                                    setNewPoItems((prev) =>
+                                      prev.map((row) =>
+                                        row.localId === it.localId
+                                          ? { ...row, unit_cost: e.target.value }
+                                          : row
+                                      )
+                                    )
+                                  }
+                                  className="w-full rounded-lg border border-slate-300 px-2 py-1.5 tabular-nums min-h-[36px]"
+                                />
+                              </div>
+                              <div className="md:col-span-1 flex justify-end">
+                                <button
+                                  type="button"
+                                  disabled={newPoItems.length <= 1}
+                                  onClick={() =>
+                                    setNewPoItems((prev) =>
+                                      prev.filter((row) => row.localId !== it.localId)
+                                    )
+                                  }
+                                  className="p-2 rounded-lg border border-slate-200 text-slate-400 hover:text-[#DC2626] disabled:opacity-40"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setNewPoItems((prev) => [
+                                ...prev,
+                                {
+                                  localId: makeLocalId(),
+                                  sku_id: '',
+                                  listing_id: '',
+                                  item_name: '',
+                                  brand: '',
+                                  category: vertical.id || 'Pantry & Kitchen',
+                                  unit: 'unit(s)',
+                                  ordered_qty: '10',
+                                  unit_cost: '0',
+                                  sell_price: '',
+                                },
+                              ])
+                            }
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            Add PO Line
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={saving}
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold min-h-[38px]"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            Save Purchase Order
+                          </button>
+                        </div>
+                      </form>
+                    )}
+
+                    {/* Incoming Orders Awaiting Verification */}
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="text-sm font-bold text-slate-900">
+                          Incoming B2B Deliveries &amp; Open POs ({pendingReceiveOrders.length})
+                        </h3>
+                        <span className="text-[11px] text-slate-500">
+                          Click an order to verify received quantities
+                        </span>
+                      </div>
+
+                      {pendingReceiveOrders.length === 0 ? (
+                        <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-6 text-center space-y-2">
+                          <p className="text-sm font-semibold text-slate-800">
+                            No B2B deliveries waiting for physical stock-in
+                          </p>
+                          <p className="text-xs text-slate-500 max-w-lg mx-auto">
+                            Orders placed with Maze Wholesalers marked DELIVERED appear here automatically, or click <strong>New B2B Restock PO</strong> above to log a wholesale delivery.
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                          {pendingReceiveOrders.map((ord) => {
+                            const selected = selectedReceiveOrderId === ord.id;
+                            return (
+                              <div
+                                key={ord.id}
+                                className={`rounded-xl border p-3.5 space-y-2.5 transition-all ${
+                                  selected
+                                    ? 'border-[#059669] bg-emerald-50/50 ring-1 ring-[#059669]'
+                                    : 'border-slate-200 bg-white hover:border-slate-300'
+                                }`}
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <p className="font-mono text-xs font-bold text-slate-900 truncate">
+                                      {ord.po_number}
+                                    </p>
+                                    <p className="text-sm font-bold text-slate-900 truncate">
+                                      {ord.supplier_name}
+                                    </p>
+                                    <p className="text-[11px] text-slate-500 tabular-nums">
+                                      {ord.items.length} SKU(s) · Est.{' '}
+                                      {formatMoney(ord.total_ordered_kes)}
+                                    </p>
+                                  </div>
+                                  <span
+                                    className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase shrink-0 ${
+                                      ord.status === 'DELIVERED'
+                                        ? 'bg-emerald-100 text-[#059669]'
+                                        : ord.status === 'DISPATCHED'
+                                          ? 'bg-amber-100 text-amber-800'
+                                          : 'bg-slate-100 text-slate-700'
+                                    }`}
+                                  >
+                                    {ord.status === 'DELIVERED'
+                                      ? 'Delivered · Unverified'
+                                      : ord.status}
+                                  </span>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-100">
+                                  {ord.status === 'ORDERED' && (
+                                    <button
+                                      type="button"
+                                      disabled={saving}
+                                      onClick={() =>
+                                        void handleUpdateB2bPoStatus(ord.id, 'DISPATCHED')
+                                      }
+                                      className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                                    >
+                                      Mark Dispatched
+                                    </button>
+                                  )}
+                                  {ord.status !== 'DELIVERED' && (
+                                    <button
+                                      type="button"
+                                      disabled={saving}
+                                      onClick={() =>
+                                        void handleUpdateB2bPoStatus(ord.id, 'DELIVERED')
+                                      }
+                                      className="px-2.5 py-1 rounded-lg border border-amber-300 bg-amber-50 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
+                                    >
+                                      Wholesaler Delivered
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => selectOrderForVerify(ord, skus)}
+                                    className={`ml-auto px-3 py-1 rounded-lg text-[11px] font-bold ${
+                                      selected
+                                        ? 'bg-[#059669] text-white'
+                                        : 'bg-slate-900 text-white hover:bg-slate-800'
+                                    }`}
+                                  >
+                                    {selected ? 'Verifying Below' : 'Receive Stock'}
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Side-by-Side Physical Verification Form */}
+                    {selectedReceiveOrderId &&
+                      (() => {
+                        const activeOrd = b2bRestockOrders.find(
+                          (o) => o.id === selectedReceiveOrderId
+                        );
+                        if (!activeOrd) return null;
+                        const netTotal = receiveDraftLines.reduce(
+                          (sum, l) =>
+                            sum +
+                            Math.max(0, Number(l.actual_qty_received || 0)) *
+                              Math.max(0, Number(l.unit_cost || 0)),
+                          0
+                        );
+                        const vatAmount = receiveDraftVatEligible
+                          ? Math.round((netTotal - netTotal / 1.16) * 100) / 100
+                          : 0;
+                        const inventoryDebit =
+                          Math.round((netTotal - vatAmount) * 100) / 100;
+                        const anyDiscrepancy = receiveDraftLines.some((l) => {
+                          const act = Math.max(0, Number(l.actual_qty_received || 0));
+                          const dmg = Math.max(0, Number(l.damaged_short_qty || 0));
+                          return act < l.ordered_qty || dmg > 0;
+                        });
+                        return (
+                          <form
+                            onSubmit={handleSubmitReceiveVerification}
+                            className="rounded-2xl border-2 border-[#059669]/30 bg-white p-4 sm:p-5 space-y-4 shadow-xs"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
+                              <div>
+                                <div className="flex items-center gap-2">
+                                  <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-emerald-100 text-[#059669]">
+                                    {activeOrd.po_number}
+                                  </span>
+                                  <h3 className="text-base font-bold text-slate-900">
+                                    Physical Verification — {activeOrd.supplier_name}
+                                  </h3>
+                                </div>
+                                <p className="text-xs text-slate-500 mt-0.5">
+                                  Count delivered crates/units side-by-side before updating inventory, WAC &amp; ERP ledger.
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <label className="text-xs font-semibold text-slate-600">
+                                  Received Date
+                                </label>
+                                <input
+                                  type="date"
+                                  value={receiveDraftDate}
+                                  onChange={(e) => setReceiveDraftDate(e.target.value)}
+                                  className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs min-h-[36px]"
+                                />
+                              </div>
+                            </div>
+
+                            <div className="space-y-3">
+                              {receiveDraftLines.map((line) => {
+                                const linkedSku = skus.find((s) => s.id === line.sku_id);
+                                const actualNum = Math.max(
+                                  0,
+                                  Number(line.actual_qty_received || 0)
+                                );
+                                const dmgNum = Math.max(0, Number(line.damaged_short_qty || 0));
+                                const unitCostNum = Math.max(0, Number(line.unit_cost || 0));
+                                const isShortOrDamaged =
+                                  actualNum < line.ordered_qty || dmgNum > 0;
+                                const nextWac = computeWeightedAverageCost(
+                                  linkedSku?.units_remaining || 0,
+                                  linkedSku?.cost_price || 0,
+                                  actualNum,
+                                  unitCostNum
+                                );
+                                return (
+                                  <div
+                                    key={line.line_id}
+                                    className={`rounded-xl border p-3.5 space-y-3 ${
+                                      isShortOrDamaged
+                                        ? 'border-red-300 bg-red-50/40'
+                                        : 'border-slate-200 bg-slate-50/70'
+                                    }`}
+                                  >
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <div className="flex flex-wrap items-center gap-2 min-w-0">
+                                        <span className="text-sm font-bold text-slate-900">
+                                          {line.item_name}
+                                        </span>
+                                        <span className="px-2 py-0.5 rounded-full bg-slate-200/80 text-slate-700 text-[11px] font-bold tabular-nums">
+                                          Ordered: {formatQty(line.ordered_qty)} {line.unit}
+                                        </span>
+                                        {isShortOrDamaged ? (
+                                          <span className="px-2 py-0.5 rounded-full bg-[#DC2626] text-white text-[10px] font-extrabold uppercase">
+                                            Short / Damaged Flag
+                                          </span>
+                                        ) : (
+                                          <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-[#059669] text-[10px] font-extrabold uppercase">
+                                            Full Count Match
+                                          </span>
+                                        )}
+                                      </div>
+                                      <select
+                                        aria-label={`Map ${line.item_name} to Inventory SKU`}
+                                        value={line.sku_id}
+                                        onChange={(e) =>
+                                          setReceiveDraftLines((prev) =>
+                                            prev.map((row) =>
+                                              row.line_id === line.line_id
+                                                ? { ...row, sku_id: e.target.value }
+                                                : row
+                                            )
+                                          )
+                                        }
+                                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs max-w-[260px]"
+                                      >
+                                        <option value="">+ Create / Match Inventory SKU</option>
+                                        {skus.map((s) => (
+                                          <option key={s.id} value={s.id}>
+                                            {s.name} ({s.units_remaining} {s.unit} @ KES{' '}
+                                            {s.cost_price})
+                                          </option>
+                                        ))}
+                                      </select>
+                                    </div>
+
+                                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
+                                      <div>
+                                        <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                                          Actual Qty Received *
+                                        </label>
+                                        <input
+                                          type="number"
+                                          min="0"
+                                          step="0.01"
+                                          required
+                                          value={line.actual_qty_received}
+                                          onChange={(e) => {
+                                            const rawVal = e.target.value;
+                                            const numVal = Math.max(0, Number(rawVal || 0));
+                                            const autoShort = Math.max(
+                                              0,
+                                              Math.round((line.ordered_qty - numVal) * 100) / 100
+                                            );
+                                            setReceiveDraftLines((prev) =>
+                                              prev.map((row) =>
+                                                row.line_id === line.line_id
+                                                  ? {
+                                                      ...row,
+                                                      actual_qty_received: rawVal,
+                                                      damaged_short_qty: String(autoShort),
+                                                    }
+                                                  : row
+                                              )
+                                            );
+                                          }}
+                                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-bold tabular-nums min-h-[38px]"
+                                        />
+                                      </div>
+                                      <div>
+                                        <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                                          Damaged / Short Qty
+                                        </label>
+                                        <input
+                                          type="number"
+                                          min="0"
+                                          step="0.01"
+                                          value={line.damaged_short_qty}
+                                          onChange={(e) =>
+                                            setReceiveDraftLines((prev) =>
+                                              prev.map((row) =>
+                                                row.line_id === line.line_id
+                                                  ? { ...row, damaged_short_qty: e.target.value }
+                                                  : row
+                                              )
+                                            )
+                                          }
+                                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 tabular-nums min-h-[38px]"
+                                        />
+                                      </div>
+                                      <div>
+                                        <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                                          Unit Buying Cost (KES)
+                                        </label>
+                                        <input
+                                          type="number"
+                                          min="0"
+                                          step="0.01"
+                                          required
+                                          value={line.unit_cost}
+                                          onChange={(e) =>
+                                            setReceiveDraftLines((prev) =>
+                                              prev.map((row) =>
+                                                row.line_id === line.line_id
+                                                  ? { ...row, unit_cost: e.target.value }
+                                                  : row
+                                              )
+                                            )
+                                          }
+                                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 tabular-nums min-h-[38px]"
+                                        />
+                                      </div>
+                                      <div>
+                                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                          Batch No. (opt.)
+                                        </label>
+                                        <input
+                                          type="text"
+                                          value={line.batch_no}
+                                          onChange={(e) =>
+                                            setReceiveDraftLines((prev) =>
+                                              prev.map((row) =>
+                                                row.line_id === line.line_id
+                                                  ? { ...row, batch_no: e.target.value }
+                                                  : row
+                                              )
+                                            )
+                                          }
+                                          placeholder="e.g. B-2026-12"
+                                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-mono min-h-[38px]"
+                                        />
+                                      </div>
+                                      <div>
+                                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                          Expiry Date (opt.)
+                                        </label>
+                                        <input
+                                          type="date"
+                                          value={line.expiry_date}
+                                          onChange={(e) =>
+                                            setReceiveDraftLines((prev) =>
+                                              prev.map((row) =>
+                                                row.line_id === line.line_id
+                                                  ? { ...row, expiry_date: e.target.value }
+                                                  : row
+                                              )
+                                            )
+                                          }
+                                          className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2 min-h-[38px]"
+                                        />
+                                      </div>
+                                      <div className="rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5 flex flex-col justify-center">
+                                        <span className="text-[10px] font-semibold text-slate-500">
+                                          New WAC Preview
+                                        </span>
+                                        <span className="text-xs font-extrabold text-[#059669] tabular-nums">
+                                          {linkedSku
+                                            ? `${formatMoney(linkedSku.cost_price)} -> ${formatMoney(nextWac)}`
+                                            : formatMoney(nextWac)}
+                                        </span>
+                                      </div>
+                                    </div>
+
+                                    {isShortOrDamaged && (
+                                      <div>
+                                        <input
+                                          type="text"
+                                          value={line.short_delivery_note}
+                                          onChange={(e) =>
+                                            setReceiveDraftLines((prev) =>
+                                              prev.map((row) =>
+                                                row.line_id === line.line_id
+                                                  ? {
+                                                      ...row,
+                                                      short_delivery_note: e.target.value,
+                                                    }
+                                                  : row
+                                              )
+                                            )
+                                          }
+                                          placeholder="Discrepancy note for supplier follow-up (e.g. 2 cartons damaged in transit)"
+                                          className="w-full rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs text-red-900"
+                                        />
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+
+                            {/* Settlement & Double-Entry ERP Journal Preview */}
+                            <div className="grid grid-cols-1 md:grid-cols-4 gap-3 pt-2 border-t border-slate-200 text-xs">
+                              <div>
+                                <label className="block font-semibold text-slate-600 mb-1">
+                                  ERP Settlement Account
+                                </label>
+                                <select
+                                  value={receiveDraftPaymentStatus}
+                                  onChange={(e) =>
+                                    setReceiveDraftPaymentStatus(
+                                      e.target.value as 'paid' | 'credit'
+                                    )
+                                  }
+                                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 min-h-[38px]"
+                                >
+                                  <option
+                                    value="credit"
+                                    disabled={
+                                      effectiveEntitlements.feature_gates?.credit_ledger_mode ===
+                                      'read_only'
+                                    }
+                                  >
+                                    Accounts Payable (Cr 2010 AP)
+                                  </option>
+                                  <option value="paid">Cash / M-Pesa Paid (Cr 1010 Cash)</option>
+                                </select>
+                              </div>
+                              <div>
+                                <label className="block font-semibold text-slate-600 mb-1">
+                                  Supplier KRA PIN (opt.)
+                                </label>
+                                <input
+                                  type="text"
+                                  value={receiveDraftKraPin}
+                                  onChange={(e) =>
+                                    setReceiveDraftKraPin(e.target.value.toUpperCase())
+                                  }
+                                  placeholder="P051..."
+                                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-mono uppercase min-h-[38px]"
+                                />
+                              </div>
+                              <div>
+                                <label className="block font-semibold text-slate-600 mb-1">
+                                  eTIMS CU Invoice # (opt.)
+                                </label>
+                                <input
+                                  type="text"
+                                  value={receiveDraftCuInv}
+                                  onChange={(e) => setReceiveDraftCuInv(e.target.value)}
+                                  placeholder="CU00..."
+                                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-mono min-h-[38px]"
+                                />
+                              </div>
+                              <div className="flex items-end pb-2">
+                                <label className="inline-flex items-center gap-2 font-semibold text-slate-700 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={receiveDraftVatEligible}
+                                    onChange={(e) =>
+                                      setReceiveDraftVatEligible(e.target.checked)
+                                    }
+                                    className="rounded border-slate-300 accent-[#059669]"
+                                  />
+                                  Claim 16% Input VAT (Dr 1350)
+                                </label>
+                              </div>
+                            </div>
+
+                            <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                              <div className="space-y-0.5 text-xs tabular-nums">
+                                <p className="font-bold text-slate-900">
+                                  ERP Journal Preview: Dr 1300 Inventory ({formatMoney(inventoryDebit)})
+                                  {vatAmount > 0 ? ` + Dr 1350 Input VAT (${formatMoney(vatAmount)})` : ''}{' '}
+                                  / Cr{' '}
+                                  {receiveDraftPaymentStatus === 'credit'
+                                    ? '2010 Accounts Payable'
+                                    : '1010 Cash'}{' '}
+                                  ({formatMoney(netTotal)})
+                                </p>
+                                {anyDiscrepancy && (
+                                  <p className="text-[#DC2626] font-semibold">
+                                    Short-delivery detected — this order will be flagged for supplier follow-up.
+                                  </p>
+                                )}
+                              </div>
+                              <button
+                                type="submit"
+                                disabled={saving}
+                                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#059669] hover:bg-[#047857] disabled:opacity-60 text-white text-sm font-bold min-h-[42px]"
+                              >
+                                <ShieldCheck className="w-4 h-4" />
+                                {saving ? 'Posting Stock-In...' : 'Verify & Post Stock-In'}
+                              </button>
+                            </div>
+                          </form>
+                        );
+                      })()}
+                  </section>
+                )}
+
+                {/* SUPPLIER FOLLOW-UP TAB (SHORT-DELIVERIES) */}
+                {purchasesSubTab === 'followup' && (
+                  <section className="bento-glass p-5 space-y-4">
+                    <div>
+                      <h2 className="text-lg font-bold text-slate-900">
+                        Short-Delivery &amp; Damaged Stock Supplier Follow-Up
+                      </h2>
+                      <p className="text-xs text-slate-500">
+                        Orders where actual physically verified units were lower than ordered or contained damaged goods.
+                      </p>
+                    </div>
+                    {shortFollowupOrders.length === 0 ? (
+                      <div className="rounded-xl border border-slate-200 bg-slate-50 p-6 text-center text-sm text-slate-500">
+                        No open short-delivery discrepancies require supplier follow-up.
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        {shortFollowupOrders.map((ord) => (
+                          <div
+                            key={ord.id}
+                            className="rounded-xl border border-red-200 bg-white p-4 space-y-3"
+                          >
+                            <div className="flex flex-wrap items-start justify-between gap-2">
+                              <div>
+                                <div className="flex items-center gap-2">
+                                  <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-red-100 text-[#DC2626]">
+                                    {ord.po_number}
+                                  </span>
+                                  <h3 className="text-sm font-bold text-slate-900">
+                                    {ord.supplier_name}
+                                  </h3>
+                                  {ord.supplier_contact && (
+                                    <span className="text-xs text-slate-500">
+                                      ({ord.supplier_contact})
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-xs text-slate-600 mt-1">
+                                  {ord.short_delivery_note ||
+                                    ord.supplier_followup_note ||
+                                    'Short or damaged delivery recorded during Receive Stock verification.'}
+                                </p>
+                              </div>
+                              <span className="text-xs font-bold text-[#DC2626] tabular-nums">
+                                Variance: Ordered {formatMoney(ord.total_ordered_kes)} vs Verified{' '}
+                                {formatMoney(ord.total_received_kes || 0)}
+                              </span>
+                            </div>
+                            <div className="space-y-1 text-xs">
+                              {ord.items
+                                .filter(
+                                  (it) =>
+                                    (it.actual_qty_received ?? it.ordered_qty) < it.ordered_qty ||
+                                    (it.damaged_short_qty || 0) > 0
+                                )
+                                .map((it) => (
+                                  <div
+                                    key={it.line_id}
+                                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-red-50/70 px-3 py-1.5"
+                                  >
+                                    <span className="font-semibold text-slate-900">
+                                      {it.item_name}
+                                    </span>
+                                    <span className="tabular-nums text-red-900">
+                                      Ordered {it.ordered_qty} · Received{' '}
+                                      {it.actual_qty_received ?? 0} · Damaged/Short{' '}
+                                      {it.damaged_short_qty ?? 0}
+                                      {it.short_delivery_note ? ` — "${it.short_delivery_note}"` : ''}
+                                    </span>
+                                  </div>
+                                ))}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2 pt-1">
+                              <input
+                                type="text"
+                                value={resolvingFollowupNote[ord.id] || ''}
+                                onChange={(e) =>
+                                  setResolvingFollowupNote((prev) => ({
+                                    ...prev,
+                                    [ord.id]: e.target.value,
+                                  }))
+                                }
+                                placeholder="Resolution note (e.g. Credit note #CN-402 issued / replacement delivered)"
+                                className="flex-1 min-w-[220px] rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
+                              />
+                              <button
+                                type="button"
+                                disabled={saving}
+                                onClick={() => void handleResolveShortFollowup(ord.id)}
+                                className="px-3.5 py-2 rounded-xl bg-[#059669] hover:bg-[#047857] text-white text-xs font-bold"
+                              >
+                                Mark Follow-Up Resolved
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                )}
+
+                {purchasesSubTab === 'direct' && vertical.purchaseMode === 'fleet' && (
                   <section className="bento-glass p-5 space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="flex items-center gap-2.5">
@@ -7234,6 +8535,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   </section>
                 )}
 
+                {purchasesSubTab === 'direct' && (
                 <section className="bento-glass p-5 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
@@ -7639,7 +8941,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     </div>
                   </form>
                 </section>
+                )}
 
+                {(purchasesSubTab === 'history' || purchasesSubTab === 'direct') && (
                 <section className="bento-glass p-5">
                   <h3 className="text-base font-bold text-slate-900 mb-3">
                     Purchase &amp; Operational Expense History ({restocks.length})
@@ -7673,8 +8977,28 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     <p className="text-sm font-bold text-slate-900 leading-snug truncate">{r.item_name}</p>
                                     <p className="text-xs text-slate-500 mt-0.5 truncate">
                                       {formatDisplayDate(r.date)} · {r.supplier}
+                                      {r.po_number ? ` · ${r.po_number}` : ''}
                                       {modeLabel ? ` · ${modeLabel}` : ''}
                                     </p>
+                                    {(r.batch_no || r.expiry_date || r.short_delivery_flagged) && (
+                                      <div className="flex flex-wrap items-center gap-1 mt-1">
+                                        {r.batch_no && (
+                                          <span className="px-1.5 py-0.5 rounded bg-slate-200/70 text-[10px] font-mono text-slate-700">
+                                            Batch {r.batch_no}
+                                          </span>
+                                        )}
+                                        {r.expiry_date && (
+                                          <span className="px-1.5 py-0.5 rounded bg-sky-50 text-[10px] text-sky-800">
+                                            Exp {r.expiry_date}
+                                          </span>
+                                        )}
+                                        {r.short_delivery_flagged && (
+                                          <span className="px-1.5 py-0.5 rounded bg-red-100 text-[#DC2626] text-[10px] font-bold">
+                                            Short/Damaged ({r.damaged_short_qty || 0})
+                                          </span>
+                                        )}
+                                      </div>
+                                    )}
                                   </div>
                                 </div>
                                 <span
@@ -7751,6 +9075,35 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                             {r.expense_mode.replace('_', ' ')}
                                           </span>
                                         )}
+                                        {(r.po_number || r.batch_no || r.expiry_date || typeof r.wac_after === 'number' || r.short_delivery_flagged) && (
+                                          <div className="flex flex-wrap items-center gap-1 mt-0.5 text-[10px]">
+                                            {r.po_number && (
+                                              <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-[#059669] font-mono font-semibold">
+                                                {r.po_number}
+                                              </span>
+                                            )}
+                                            {r.batch_no && (
+                                              <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-mono">
+                                                Batch {r.batch_no}
+                                              </span>
+                                            )}
+                                            {r.expiry_date && (
+                                              <span className="px-1.5 py-0.5 rounded bg-sky-50 text-sky-800">
+                                                Exp {r.expiry_date}
+                                              </span>
+                                            )}
+                                            {typeof r.wac_after === 'number' && (
+                                              <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 tabular-nums">
+                                                WAC {formatMoney(r.wac_after)}
+                                              </span>
+                                            )}
+                                            {r.short_delivery_flagged && (
+                                              <span className="px-1.5 py-0.5 rounded bg-red-100 text-[#DC2626] font-bold">
+                                                Short ({r.damaged_short_qty || 0})
+                                              </span>
+                                            )}
+                                          </div>
+                                        )}
                                       </div>
                                     </div>
                                   </td>
@@ -7802,6 +9155,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     </>
                   )}
                 </section>
+                )}
               </div>
             )}
 
@@ -9834,6 +11188,21 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                       >
                                         Ready
                                       </button>
+                                    )}
+                                    {(ord.status === 'CONFIRMED' || ord.status === 'READY') && (
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleUpdateOrderStatus(ord.order_code, 'DELIVERED')}
+                                        className="px-2 py-1 rounded border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 font-medium"
+                                        title="Marks delivery completed; buyer stock only updates after buyer Receive Stock verification"
+                                      >
+                                        Mark Delivered
+                                      </button>
+                                    )}
+                                    {ord.status === 'DELIVERED' && (
+                                      <span className="px-2 py-1 rounded bg-amber-50 text-amber-800 border border-amber-200 font-semibold">
+                                        Delivered (Verify on Buyer POS)
+                                      </span>
                                     )}
                                     <button
                                       type="button"

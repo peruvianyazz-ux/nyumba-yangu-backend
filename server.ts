@@ -1175,7 +1175,52 @@ app.post(
   '/api/business/restocks/manage',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
+    assertNotReadOnlyStaffNode(req);
     res.json(await store.manageVendorRestock(user, body));
+  })
+);
+
+app.get(
+  '/api/business/b2b-restock-orders',
+  wrap(async (req, res) => {
+    const { store, user } = await requireSession(req);
+    res.json(await store.listB2bRestockOrders(user));
+  })
+);
+
+app.post(
+  '/api/business/b2b-restock-orders',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    assertNotReadOnlyStaffNode(req);
+    res.json(await store.createB2bRestockOrder(user, body));
+  })
+);
+
+app.post(
+  '/api/business/b2b-restock-orders/status',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    assertNotReadOnlyStaffNode(req);
+    res.json(await store.updateB2bRestockOrderStatus(user, body));
+  })
+);
+
+app.post(
+  '/api/business/b2b-restock-orders/receive',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    assertNotReadOnlyStaffNode(req);
+    res.json(await store.receiveB2bRestockOrder(user, body));
+  })
+);
+
+app.post(
+  '/api/business/b2b-restock-orders/followup',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    assertNotReadOnlyStaffNode(req);
+    res.json(await store.resolveB2bShortDeliveryFollowup(user, body));
   })
 );
 

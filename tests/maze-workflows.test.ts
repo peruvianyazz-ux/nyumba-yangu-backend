@@ -5489,5 +5489,207 @@ test('Play Store & Microsoft Store billing compliance guards plus Admin SaaS ERP
   assert.equal(adminErpPanelSrc.includes('4045 · Affiliate Commission Revenue'), true);
 });
 
+test('Manual Purchaser Stock-In: DELIVERED order never auto-adds inventory; physical Receive Stock updates inventory, WAC, Dr 1300 / Cr 2010, and flags short-deliveries', async () => {
+  const { computeWeightedAverageCost } = await import('../src/shared/erpAccounting.ts');
+  assert.equal(computeWeightedAverageCost(10, 100, 10, 140), 120);
+  assert.equal(computeWeightedAverageCost(0, 0, 5, 250), 250);
+
+  const kv = new MemoryKvClient();
+  const store = new HouseholdStore(kv);
+  const buyer = makeTestUser({
+    uid: 'usr_buyer_b2b',
+    username: 'kiosk_buyer',
+    role: 'vendor',
+    vendor_profile: {
+      shop_name: 'Nairobi Corner Mart',
+      store_slug: 'nairobi-corner-mart',
+      county: 'Nairobi',
+      town: 'Westlands',
+      exact_location: 'Parklands Rd',
+      contact_info: '0711222333',
+      business_type: 'shop_retail',
+    },
+  });
+  const wholesaler = makeTestUser({
+    uid: 'usr_whole_b2b',
+    username: 'kamukunji_wh',
+    role: 'vendor',
+    vendor_profile: {
+      shop_name: 'Kamukunji Wholesale Depot',
+      store_slug: 'kamukunji-wholesale-depot',
+      county: 'Nairobi',
+      town: 'Kamukunji',
+      exact_location: 'Racecourse Rd',
+      contact_info: '0722333444',
+      business_type: 'wholesale_depot',
+    },
+  });
+  const admin = makeTestUser({ uid: 'usr_admin_b2b', username: 'admin_b2b', admin: true });
+  await kv.set(USER_RECORD_PREFIX + admin.uid, JSON.stringify(admin));
+  await kv.set(USER_RECORD_PREFIX + buyer.uid, JSON.stringify(buyer));
+  await kv.set(USER_RECORD_PREFIX + wholesaler.uid, JSON.stringify(wholesaler));
+  await kv.set(USERS_KEY, JSON.stringify([admin.uid, buyer.uid, wholesaler.uid]));
+
+  await store.adminResolveSubscriptionPayment(admin, {
+    action: 'record_direct',
+    uid: buyer.uid,
+    tier: 'growth',
+    billing: 'monthly',
+    method: 'mpesa_stk',
+    reference: 'SAAS-B2B-1500',
+    reason: 'Growth subscription for B2B test',
+  });
+
+  // Buyer starts with 10 units @ KES 100 WAC
+  await store.bulkSaveVendorSkus(
+    buyer,
+    [
+      {
+        id: 'sku_sugar_2kg',
+        name: 'Kabras Sugar 2kg',
+        category: 'Pantry & Kitchen',
+        unit: 'pack(s)',
+        cost_price: 100,
+        sell_price: 165,
+        units_remaining: 10,
+        reorder_level: 5,
+        published: true,
+      },
+    ],
+    []
+  );
+
+  // Wholesaler publishes listing
+  await store.bulkSaveVendorSkus(
+    wholesaler,
+    [
+      {
+        id: 'wh_sugar_2kg',
+        name: 'Kabras Sugar 2kg',
+        category: 'Pantry & Kitchen',
+        unit: 'pack(s)',
+        cost_price: 110,
+        sell_price: 140,
+        units_remaining: 500,
+        reorder_level: 50,
+        published: true,
+      },
+    ],
+    []
+  );
+
+  // Buyer places B2B Marketplace order (identifying buyer_business_id)
+  const ordRes = await store.createMarketplaceOrders({
+    shopper_name: 'Nairobi Corner Mart',
+    shopper_phone: '0711222333',
+    buyer_business_id: buyer.uid,
+    fulfillment_mode: 'LOCAL_DELIVERY',
+    payment_method: 'CASH_ON_PICKUP_DELIVERY',
+    delivery_address: 'Parklands Rd',
+    groups: [{ business_id: wholesaler.uid, items: [{ sku_id: 'wh_sugar_2kg', qty: 12 }] }],
+  });
+  assert.equal(ordRes.orders.length, 1);
+  const orderCode = ordRes.orders[0].order_code;
+
+  // Wholesaler marks order DELIVERED -> MUST NOT increment buyer inventory or WAC or post ERP journal
+  await store.updateBusinessOrderStatus(wholesaler, { order_code: orderCode, status: 'DELIVERED' });
+
+  const bizBeforeVerify = await store.getBusinessState(buyer);
+  const skuBefore = bizBeforeVerify.skus.find((s) => s.id === 'sku_sugar_2kg');
+  assert.equal(skuBefore?.units_remaining, 10);
+  assert.equal(skuBefore?.cost_price, 100);
+  assert.equal((bizBeforeVerify.b2b_restock_orders || []).length, 1);
+  assert.equal(bizBeforeVerify.b2b_restock_orders?.[0]?.status, 'DELIVERED');
+
+  const today = new Date().toISOString().slice(0, 10);
+  const erpBefore = await store.getBusinessErpSummary(buyer, today.slice(0, 7));
+  assert.equal(
+    erpBefore.recent_journals.some((j) => j.source_type === 'RESTOCK'),
+    false
+  );
+
+  // Purchaser manually verifies in Purchases -> Receive Stock: ordered 12, actual 10 received, 2 damaged/short @ KES 140
+  const poId = bizBeforeVerify.b2b_restock_orders![0].id;
+  const lineId = bizBeforeVerify.b2b_restock_orders![0].items[0].line_id;
+  const verifyRes = await store.receiveB2bRestockOrder(buyer, {
+    order_id: poId,
+    received_date: today,
+    payment_status: 'credit',
+    vat_eligible: false,
+    supplier_kra_pin: 'P051234567A',
+    verified_by: 'kiosk_buyer',
+    lines: [
+      {
+        line_id: lineId,
+        sku_id: 'sku_sugar_2kg',
+        actual_qty_received: 10,
+        damaged_short_qty: 2,
+        unit_cost: 140,
+        batch_no: 'BATCH-SUG-2026',
+        expiry_date: '2027-06-30',
+        short_delivery_note: '2 packs torn during transit',
+      },
+    ],
+  });
+
+  // Inventory incremented by actual_qty_received (10 + 10 = 20, NOT 22), WAC = (10*100 + 10*140)/20 = 120
+  const skuAfter = verifyRes.skus.find((s) => s.id === 'sku_sugar_2kg');
+  assert.equal(skuAfter?.units_remaining, 20);
+  assert.equal(skuAfter?.cost_price, 120);
+
+  // Short-delivery flagged + batch/expiry stored
+  assert.equal(verifyRes.order.status, 'PARTIALLY_RECEIVED');
+  assert.equal(verifyRes.order.short_delivery_flagged, true);
+  assert.equal(verifyRes.restocks[0].batch_no, 'BATCH-SUG-2026');
+  assert.equal(verifyRes.restocks[0].expiry_date, '2027-06-30');
+  assert.equal(verifyRes.restocks[0].wac_before, 100);
+  assert.equal(verifyRes.restocks[0].wac_after, 120);
+
+  // Double-entry ERP journal: Dr 1300 Inventory Asset 1400 / Cr 2010 Accounts Payable 1400
+  const erpAfter = await store.getBusinessErpSummary(buyer, today.slice(0, 7));
+  assert.equal(erpAfter.statements.trial_balance.balanced, true);
+  const restockJournal = erpAfter.recent_journals.find((j) => j.source_type === 'RESTOCK');
+  assert.ok(restockJournal);
+  assert.ok(
+    (restockJournal.lines || []).some((l) => l.account_code === '1300' && l.debit_kes === 1400)
+  );
+  assert.ok(
+    (restockJournal.lines || []).some((l) => l.account_code === '2010' && l.credit_kes === 1400)
+  );
+
+  // Resolve short-delivery follow-up
+  const resolved = await store.resolveB2bShortDeliveryFollowup(buyer, {
+    order_id: poId,
+    note: 'Supplier issued KES 280 credit note',
+  });
+  assert.equal(resolved.order.short_delivery_resolved, true);
+  assert.equal(resolved.order.status, 'RECEIVED');
+});
+
+test('Maze Mall 4K storefront & crisp WebP compression constants are properly configured', async () => {
+  const mallSrc = fs.readFileSync(
+    path.join(process.cwd(), 'src/components/MarketplaceMallView.tsx'),
+    'utf8'
+  );
+  const imgSrc = fs.readFileSync(path.join(process.cwd(), 'src/lib/imageCompression.ts'), 'utf8');
+  const cssSrc = fs.readFileSync(path.join(process.cwd(), 'src/index.css'), 'utf8');
+
+  assert.equal(imgSrc.includes('MAX_PRODUCT_PHOTO_EDGE = 800'), true);
+  assert.equal(imgSrc.includes('0.85'), true);
+  assert.equal(cssSrc.includes('.crisp-studio-img'), true);
+
+  assert.equal(mallSrc.includes('bg-[#FFFFFF]'), true);
+  assert.equal(mallSrc.includes('#059669'), true);
+  assert.equal(mallSrc.includes('#F97316'), true);
+  assert.equal(mallSrc.includes('#DC2626'), true);
+  assert.equal(mallSrc.includes('#1F5FCF'), true);
+  assert.equal(mallSrc.includes('All Offers in One Place'), true);
+  assert.equal(mallSrc.includes('Campus & Weekend Bundles'), true);
+  assert.equal(mallSrc.includes('Flash Deals'), true);
+  assert.equal(mallSrc.includes('Claim Voucher / Message Store'), true);
+  assert.equal(mallSrc.includes('crisp-studio-img'), true);
+});
+
+
 
 

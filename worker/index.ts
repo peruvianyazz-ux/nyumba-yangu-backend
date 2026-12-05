@@ -209,6 +209,9 @@ import {
   type AccountBalanceRollup,
   type AdminSaasExpense,
   type AffiliateAttributionRecord,
+  type B2bRestockOrder,
+  type B2bRestockOrderItem,
+  type B2bRestockOrderStatus,
   type CoaAccount,
   type ErpCurrencyCode,
   type FixedAssetRecord,
@@ -231,6 +234,7 @@ import {
   computeDeniEclAging,
   computeStarterTasteSummary,
   computeVerticalSpecificKpis,
+  computeWeightedAverageCost,
   DEFAULT_FX_RATES_TO_KES,
   periodYmFromDate,
   seedAdminSaasChartOfAccounts,
@@ -393,6 +397,7 @@ interface DbUserRow {
 interface VendorStateDoc {
   skus: VendorSku[];
   restocks: VendorRestockPurchase[];
+  b2b_restock_orders?: B2bRestockOrder[];
   sales: VendorSale[];
   dispatches?: TransportDispatchRecord[];
   pos_key_hash?: string | null;
@@ -1637,6 +1642,7 @@ function emptyVendorStateDoc(): VendorStateDoc {
   return {
     skus: [],
     restocks: [],
+    b2b_restock_orders: [],
     sales: [],
     dispatches: [],
     pos_key_hash: null,
@@ -1678,6 +1684,7 @@ function parseVendorStateDoc(payload?: string | null): VendorStateDoc {
     return {
       skus: Array.isArray(doc.skus) ? doc.skus : [],
       restocks: Array.isArray(doc.restocks) ? doc.restocks : [],
+      b2b_restock_orders: Array.isArray(doc.b2b_restock_orders) ? doc.b2b_restock_orders : [],
       sales: Array.isArray(doc.sales) ? doc.sales : [],
       dispatches: Array.isArray(doc.dispatches) ? doc.dispatches : [],
       pos_key_hash: doc.pos_key_hash || null,
@@ -1724,6 +1731,7 @@ function trimVendorStateDoc(doc: VendorStateDoc): VendorStateDoc {
     ...doc,
     skus: doc.skus.slice(0, MAX_VENDOR_SKUS),
     restocks: doc.restocks.slice(0, MAX_VENDOR_LOGS),
+    b2b_restock_orders: (doc.b2b_restock_orders || []).slice(0, 300),
     sales: doc.sales.slice(0, MAX_VENDOR_LOGS),
     dispatches: (doc.dispatches || []).slice(0, MAX_VENDOR_LOGS),
     pos_events: doc.pos_events.slice(0, MAX_POS_EVENTS),
@@ -2264,18 +2272,32 @@ async function ensureBusinessCoaSeededEdge(
       ? seedAdminSaasChartOfAccounts(businessId)
       : seedChartOfAccountsForBusiness(businessId, businessType);
 
-  const have = new Set((existing.results || []).map((r) => r.account_code));
-  const missing = seeded.filter((a) => !have.has(a.account_code));
-  if (missing.length > 0) {
-    const stamp = nowUtcIso();
-    const stmts = missing.map((a) =>
-      db
-        .prepare(
-          'INSERT OR IGNORE INTO coa_accounts (business_id, account_code, name, account_type, normal_side, subtype, vertical_tag, is_system, active, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-        )
-        .bind(a.business_id, a.account_code, a.name, a.account_type, a.normal_side, a.subtype || null, a.vertical_tag || null, 1, 1, stamp)
-    );
-    if (typeof db.batch === 'function') await db.batch(stmts).catch(() => undefined);
+  const have = new Map((existing.results || []).map((r) => [r.account_code, r]));
+  const stamp = nowUtcIso();
+  const stmts: D1PreparedStatement[] = [];
+  for (const a of seeded) {
+    const cur = have.get(a.account_code);
+    if (!cur) {
+      stmts.push(
+        db
+          .prepare(
+            'INSERT OR IGNORE INTO coa_accounts (business_id, account_code, name, account_type, normal_side, subtype, vertical_tag, is_system, active, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+          )
+          .bind(a.business_id, a.account_code, a.name, a.account_type, a.normal_side, a.subtype || null, a.vertical_tag || null, 1, 1, stamp)
+      );
+    } else if (
+      (a.account_code === '1300' || a.account_code === '1350') &&
+      (cur.name !== a.name || cur.subtype !== a.subtype)
+    ) {
+      stmts.push(
+        db
+          .prepare('UPDATE coa_accounts SET name = ?, subtype = ? WHERE business_id = ? AND account_code = ?')
+          .bind(a.name, a.subtype || null, businessId, a.account_code)
+      );
+    }
+  }
+  if (stmts.length > 0 && typeof db.batch === 'function') {
+    await db.batch(stmts).catch(() => undefined);
   }
   return seeded;
 }
@@ -6048,6 +6070,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           msg_visible: Boolean(user.msg_visible),
           skus: state.skus,
           restocks: state.restocks,
+          b2b_restock_orders: state.b2b_restock_orders || [],
           sales: state.sales,
           dispatches: state.dispatches || [],
           staff: currentStaff,
@@ -6335,11 +6358,17 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                 : s.skus.find((k) => k.name.toLowerCase() === itemName.toLowerCase());
 
               if (sku) {
+                const wacAfter = computeWeightedAverageCost(
+                  sku.units_remaining,
+                  sku.cost_price,
+                  qty,
+                  unitCost
+                );
                 sku.units_remaining = Math.round((sku.units_remaining + qty) * 1000) / 1000;
                 if (sku.units_remaining > (sku.initial_stock ?? 0)) {
                   sku.initial_stock = sku.units_remaining;
                 }
-                sku.cost_price = unitCost;
+                sku.cost_price = wacAfter;
                 if (r.sell_price !== undefined && Number(r.sell_price) >= 0) {
                   sku.sell_price = Number(r.sell_price);
                 }
@@ -6504,6 +6533,466 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         });
         await syncTouchedVendorListingsEdge(env.DB, user, state.skus, touchedSkuIds, false);
         return json({ skus: state.skus, restocks: state.restocks, state_version: version });
+      }
+
+      if (pathname === '/api/business/b2b-restock-orders' && request.method === 'GET') {
+        const { user } = await requireSession(request, env);
+        const state = await loadVendorState(env.DB, user.uid);
+        return json({ ok: true, b2b_restock_orders: state.b2b_restock_orders || [] });
+      }
+
+      if (pathname === '/api/business/b2b-restock-orders' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        assertNotReadOnlyStaffEdge(request);
+        const supplierName = String(body.supplier_name || 'Wholesale Supplier').trim().slice(0, 80);
+        if (!supplierName) return json({ error: 'Supplier name is required.' }, 400);
+        const itemsRaw = Array.isArray(body.items) ? body.items : [];
+        if (itemsRaw.length === 0) return json({ error: 'Add at least one item to the B2B purchase order.' }, 400);
+        const stamp = nowUtcIso();
+        const cleanItems: B2bRestockOrderItem[] = [];
+        let totalOrderedKes = 0;
+        for (const rawItem of itemsRaw) {
+          if (!rawItem || typeof rawItem !== 'object') continue;
+          const r = rawItem as Record<string, unknown>;
+          const itemName = String(r.item_name ?? r.name ?? '').trim().slice(0, 100);
+          if (!itemName) return json({ error: 'Every PO line must include an item name.' }, 400);
+          const orderedQty = Number(r.ordered_qty ?? r.qty ?? 0);
+          const unitCost = Number(r.unit_cost ?? 0);
+          if (!Number.isFinite(orderedQty) || orderedQty <= 0 || !Number.isFinite(unitCost) || unitCost < 0) {
+            return json({ error: `Enter valid ordered quantity and unit cost for "${itemName}".` }, 400);
+          }
+          totalOrderedKes = Math.round((totalOrderedKes + orderedQty * unitCost) * 100) / 100;
+          cleanItems.push({
+            line_id: String(r.line_id || '').trim() || `ln_${randomHex(4)}`,
+            ...(r.sku_id ? { sku_id: String(r.sku_id).trim() } : {}),
+            ...(r.listing_id ? { listing_id: String(r.listing_id).trim() } : {}),
+            item_name: itemName,
+            ...(r.brand ? { brand: String(r.brand).trim().slice(0, 60) } : {}),
+            category: String(r.category || 'Inventory').trim().slice(0, 50),
+            unit: String(r.unit || 'unit(s)').trim().slice(0, 20),
+            ordered_qty: Math.round(orderedQty * 1000) / 1000,
+            unit_cost: Math.round(unitCost * 100) / 100,
+            ...(r.sell_price !== undefined && Number(r.sell_price) >= 0 ? { sell_price: Number(r.sell_price) } : {}),
+          });
+        }
+        const poNumber =
+          String(body.po_number || '').trim().toUpperCase().slice(0, 32) ||
+          `PO-${Date.now().toString(36).toUpperCase().slice(-5)}-${randomHex(2).toUpperCase()}`;
+        const initialStatus: B2bRestockOrderStatus =
+          body.status === 'DELIVERED' ? 'DELIVERED' : body.status === 'DISPATCHED' ? 'DISPATCHED' : 'ORDERED';
+        const order: B2bRestockOrder = {
+          id: `b2b_${Date.now().toString(36)}_${randomHex(4)}`,
+          po_number: poNumber,
+          buyer_business_id: user.uid,
+          ...(body.supplier_business_id ? { supplier_business_id: String(body.supplier_business_id).trim() } : {}),
+          supplier_name: supplierName,
+          ...(body.supplier_contact ? { supplier_contact: String(body.supplier_contact).trim().slice(0, 80) } : {}),
+          ...(body.supplier_kra_pin
+            ? { supplier_kra_pin: String(body.supplier_kra_pin).trim().toUpperCase().slice(0, 20) }
+            : {}),
+          ...(body.linked_marketplace_order_code
+            ? { linked_marketplace_order_code: String(body.linked_marketplace_order_code).trim().toUpperCase().slice(0, 32) }
+            : {}),
+          status: initialStatus,
+          payment_status: body.payment_status === 'paid' ? 'paid' : 'credit',
+          vat_eligible: Boolean(body.vat_eligible),
+          ...(body.expected_date ? { expected_date: String(body.expected_date).slice(0, 10) } : {}),
+          ...(initialStatus === 'DELIVERED' ? { delivered_by_wholesaler_at: stamp } : {}),
+          short_delivery_flagged: false,
+          total_ordered_kes: totalOrderedKes,
+          items: cleanItems,
+          created_at: stamp,
+          updated_at: stamp,
+        };
+        const { state } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
+          s.b2b_restock_orders = [order, ...(s.b2b_restock_orders || [])].slice(0, 300);
+          return { changed: true, result: order };
+        });
+        return json({ ok: true, order, b2b_restock_orders: state.b2b_restock_orders || [], skus: state.skus });
+      }
+
+      if (pathname === '/api/business/b2b-restock-orders/status' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        assertNotReadOnlyStaffEdge(request);
+        const orderId = String(body.order_id || body.id || '').trim();
+        const rawStatus = String(body.status || '').trim().toUpperCase();
+        const allowed: B2bRestockOrderStatus[] = ['ORDERED', 'DISPATCHED', 'DELIVERED', 'CANCELLED'];
+        if (!orderId || !allowed.includes(rawStatus as B2bRestockOrderStatus)) {
+          return json({ error: 'Valid order_id and status required.' }, 400);
+        }
+        const nextStatus = rawStatus as B2bRestockOrderStatus;
+        const stamp = nowUtcIso();
+        const { state, result: updatedOrder } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
+          const orders = s.b2b_restock_orders || [];
+          const idx = orders.findIndex((o) => o.id === orderId || o.po_number === orderId);
+          if (idx < 0) throw new EdgeApiError(404, 'B2B restock order not found.');
+          const cur = orders[idx];
+          if (
+            cur.status === 'RECEIVED' ||
+            cur.status === 'PARTIALLY_RECEIVED' ||
+            cur.status === 'SHORT_DELIVERY_FLAGGED'
+          ) {
+            throw new EdgeApiError(409, 'Verified order status cannot be reverted.');
+          }
+          // Explicitly NEVER increments inventory, WAC, or ERP journal on DELIVERED.
+          const updated: B2bRestockOrder = {
+            ...cur,
+            status: nextStatus,
+            ...(nextStatus === 'DELIVERED' ? { delivered_by_wholesaler_at: stamp } : {}),
+            updated_at: stamp,
+          };
+          orders[idx] = updated;
+          s.b2b_restock_orders = orders;
+          return { changed: true, result: updated };
+        });
+        return json({ ok: true, order: updatedOrder, b2b_restock_orders: state.b2b_restock_orders || [], skus: state.skus });
+      }
+
+      if (pathname === '/api/business/b2b-restock-orders/receive' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        assertNotReadOnlyStaffEdge(request);
+        const orderId = String(body.order_id || body.id || '').trim();
+        if (!orderId) return json({ error: 'Missing B2B restock order_id.' }, 400);
+        const linesRaw = Array.isArray(body.lines) ? body.lines : [];
+        if (linesRaw.length === 0) return json({ error: 'Submit physical verification lines for received items.' }, 400);
+        const receivedDate = /^\d{4}-\d{2}-\d{2}$/.test(String(body.received_date || ''))
+          ? String(body.received_date)
+          : todayIso(env);
+        const stamp = nowUtcIso();
+        const paymentStatus: 'paid' | 'credit' = body.payment_status === 'paid' ? 'paid' : 'credit';
+        const orderVatEligible = body.vat_eligible === true;
+        const supplierKraPin = String(body.supplier_kra_pin || '').trim().toUpperCase().slice(0, 20) || undefined;
+        const etimsCuInvcNo = String(body.etims_cu_invc_no || '').trim().slice(0, 60) || undefined;
+        const verifiedBy = String(body.verified_by || user.username).trim().slice(0, 60) || user.username;
+
+        const [policies, overrideRec, staffRows] = await Promise.all([
+          getPolicies(env.DB),
+          loadVendorOverrideEdge(env.DB, user.uid),
+          listShopStaffEdge(env.DB, user.uid),
+        ]);
+        const pricing = normalizePlatformPricing(policies.pricing, policies.updated);
+        const profile = parseVendorProfile(user.vendor_profile);
+        const touchedSkuIds = new Set<string>();
+
+        const { state, result: receiveResult } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
+          touchedSkuIds.clear();
+          const entitlements = resolveEffectiveBusinessEntitlements({
+            uid: user.uid,
+            username: user.username,
+            admin: Boolean(user.admin),
+            businessType: profile?.business_type,
+            storedTier: s.subscription_tier,
+            billing: s.subscription_billing,
+            paidUntil: resolveVendorPaidUntilEdge(user, s),
+            growthTrialStartedAt: profile?.growth_trial_started_at || null,
+            growthTrialEndsAt: profile?.growth_trial_ends_at || null,
+            etimsEnabled: s.etims_enabled,
+            etimsExpiresAt: s.etims_expires_at || null,
+            etimsSource: s.etims_source || null,
+            etimsOverrideReason: s.etims_override_reason || null,
+            pricing,
+            override: overrideRec || s.subscription_override || null,
+            skuCount: s.skus.length,
+            staff: staffRows,
+          });
+          if (paymentStatus === 'credit' && entitlements.feature_gates.credit_ledger_mode === 'read_only') {
+            throw new EdgeApiError(
+              402,
+              'Supplier credit purchases are locked in Read-Only mode on the Free plan. Select Paid or upgrade your plan.',
+              'quota_exceeded'
+            );
+          }
+          const orders = s.b2b_restock_orders || [];
+          const orderIdx = orders.findIndex((o) => o.id === orderId || o.po_number === orderId);
+          if (orderIdx < 0) throw new EdgeApiError(404, 'B2B restock order not found.');
+          const curOrder = orders[orderIdx];
+          if (
+            curOrder.status === 'RECEIVED' ||
+            curOrder.status === 'PARTIALLY_RECEIVED' ||
+            curOrder.status === 'SHORT_DELIVERY_FLAGGED'
+          ) {
+            throw new EdgeApiError(409, `Order ${curOrder.po_number} has already been physically verified.`);
+          }
+          if (curOrder.status === 'CANCELLED') {
+            throw new EdgeApiError(409, `Order ${curOrder.po_number} is cancelled.`);
+          }
+
+          const byLineId = new Map<string, Record<string, unknown>>();
+          for (const lr of linesRaw) {
+            if (!lr || typeof lr !== 'object') continue;
+            const obj = lr as Record<string, unknown>;
+            const lid = String(obj.line_id || '').trim();
+            if (lid) byLineId.set(lid, obj);
+          }
+
+          const addedRestocks: VendorRestockPurchase[] = [];
+          let anyShort = false;
+          let totalReceivedQty = 0;
+          let totalReceivedKes = 0;
+          const updatedItems: B2bRestockOrderItem[] = [];
+
+          for (const item of curOrder.items) {
+            const input = byLineId.get(item.line_id) || {};
+            const actualQty = Number(
+              input.actual_qty_received !== undefined ? input.actual_qty_received : item.ordered_qty
+            );
+            const damagedQty = Number(input.damaged_short_qty ?? 0);
+            const unitCost = Number(input.unit_cost !== undefined ? input.unit_cost : item.unit_cost);
+            if (
+              !Number.isFinite(actualQty) ||
+              actualQty < 0 ||
+              !Number.isFinite(damagedQty) ||
+              damagedQty < 0 ||
+              !Number.isFinite(unitCost) ||
+              unitCost < 0
+            ) {
+              throw new EdgeApiError(400, `Invalid quantity or cost for "${item.item_name}".`);
+            }
+            const cleanActual = Math.round(actualQty * 1000) / 1000;
+            const cleanDamaged = Math.round(damagedQty * 1000) / 1000;
+            const cleanCost = Math.round(unitCost * 100) / 100;
+            const batchNo = String(input.batch_no || '').trim().slice(0, 48) || undefined;
+            const expiryDate = /^\d{4}-\d{2}-\d{2}$/.test(String(input.expiry_date || ''))
+              ? String(input.expiry_date)
+              : undefined;
+            const shortNote = String(input.short_delivery_note || '').trim().slice(0, 160) || undefined;
+            const isShort = cleanActual < item.ordered_qty || cleanDamaged > 0;
+            if (isShort) anyShort = true;
+            totalReceivedQty += cleanActual;
+
+            let sku =
+              (input.sku_id ? s.skus.find((k) => k.id === String(input.sku_id)) : undefined) ||
+              (item.sku_id ? s.skus.find((k) => k.id === item.sku_id) : undefined) ||
+              s.skus.find((k) => k.name.toLowerCase() === item.item_name.toLowerCase());
+
+            const prevUnits = sku ? Math.max(0, Number(sku.units_remaining || 0)) : 0;
+            const prevCost = sku ? Math.max(0, Number(sku.cost_price || 0)) : 0;
+            const wacAfter =
+              cleanActual > 0
+                ? computeWeightedAverageCost(prevUnits, prevCost, cleanActual, cleanCost)
+                : prevCost;
+
+            if (cleanActual > 0) {
+              if (sku) {
+                sku.units_remaining = Math.round((prevUnits + cleanActual) * 1000) / 1000;
+                if (sku.units_remaining > (sku.initial_stock ?? 0)) sku.initial_stock = sku.units_remaining;
+                sku.cost_price = wacAfter;
+                if (input.sell_price !== undefined && Number(input.sell_price) >= 0) {
+                  sku.sell_price = Number(input.sell_price);
+                }
+                if (batchNo || expiryDate) {
+                  sku.custom_fields = {
+                    ...(sku.custom_fields || {}),
+                    ...(batchNo ? { batch_no: batchNo } : {}),
+                    ...(expiryDate ? { expiry: expiryDate } : {}),
+                  };
+                }
+                sku.updated = stamp;
+              } else {
+                const newId = randomHex(5);
+                try {
+                  assertWithinSkuQuota({
+                    entitlements,
+                    existingSkuIdsAfterDelete: new Set(s.skus.map((k) => k.id)),
+                    incomingUpsertIds: [newId],
+                  });
+                } catch (err) {
+                  if (err instanceof QuotaExceededError) throw new EdgeApiError(402, err.message, 'quota_exceeded');
+                  throw err;
+                }
+                const newSku: VendorSku = {
+                  id: newId,
+                  sku_code: item.item_name.replace(/[^A-Za-z0-9]+/g, '-').toUpperCase().slice(0, 16),
+                  canonical_key: buildCanonicalProductKey(item.item_name, item.brand, item.unit) || undefined,
+                  name: item.item_name,
+                  ...(item.brand ? { brand: item.brand } : {}),
+                  category: item.category || 'Inventory',
+                  unit: item.unit || 'unit(s)',
+                  cost_price: wacAfter,
+                  sell_price:
+                    input.sell_price !== undefined && Number(input.sell_price) >= 0
+                      ? Number(input.sell_price)
+                      : item.sell_price && item.sell_price >= 0
+                        ? item.sell_price
+                        : Math.round(cleanCost * 1.2),
+                  units_remaining: cleanActual,
+                  initial_stock: cleanActual,
+                  reorder_level: 5,
+                  published: true,
+                  ...(batchNo || expiryDate
+                    ? {
+                        custom_fields: {
+                          ...(batchNo ? { batch_no: batchNo } : {}),
+                          ...(expiryDate ? { expiry: expiryDate } : {}),
+                        },
+                      }
+                    : {}),
+                  updated: stamp,
+                };
+                s.skus.unshift(newSku);
+                sku = newSku;
+              }
+              if (sku) touchedSkuIds.add(sku.id);
+
+              const lineTotal = roundHalfUp2(cleanActual * cleanCost);
+              totalReceivedKes = roundHalfUp2(totalReceivedKes + lineTotal);
+              const lineVat =
+                input.vat_eligible === true || (input.vat_eligible === undefined && orderVatEligible);
+              const taxTyCd = input.tax_ty_cd ? normalizeKraTaxType(input.tax_ty_cd, 'B') : undefined;
+              const computedInputVat = lineVat
+                ? calculateEtimsLineTax({
+                    qty: 1,
+                    unitPrice: lineTotal,
+                    taxTyCd: taxTyCd || 'B',
+                    taxInclusive: true,
+                  }).taxAmt
+                : 0;
+
+              addedRestocks.push({
+                id: randomHex(5),
+                sku_id: sku?.id,
+                item_name: item.item_name,
+                supplier: curOrder.supplier_name,
+                category: item.category || 'Inventory',
+                qty: cleanActual,
+                unit_cost: cleanCost,
+                total_cost: lineTotal,
+                date: receivedDate,
+                note:
+                  shortNote ||
+                  `B2B PO ${curOrder.po_number} verified (${cleanActual}/${item.ordered_qty}${cleanDamaged > 0 ? `, ${cleanDamaged} damaged/short` : ''})`,
+                payment_status: paymentStatus,
+                paid: paymentStatus !== 'credit',
+                expense_mode: 'resale_stock',
+                ...(taxTyCd ? { tax_ty_cd: taxTyCd } : {}),
+                ...(lineVat ? { vat_eligible: true } : {}),
+                ...(computedInputVat > 0 ? { input_vat_amount: computedInputVat } : {}),
+                ...(supplierKraPin || curOrder.supplier_kra_pin
+                  ? { supplier_kra_pin: supplierKraPin || curOrder.supplier_kra_pin }
+                  : {}),
+                ...(etimsCuInvcNo ? { etims_cu_invc_no: etimsCuInvcNo } : {}),
+                b2b_order_id: curOrder.id,
+                po_number: curOrder.po_number,
+                ordered_qty: item.ordered_qty,
+                actual_qty_received: cleanActual,
+                damaged_short_qty: cleanDamaged,
+                short_delivery_flagged: isShort,
+                ...(isShort ? { short_delivery_resolved: false } : {}),
+                ...(shortNote ? { short_delivery_note: shortNote } : {}),
+                ...(batchNo ? { batch_no: batchNo } : {}),
+                ...(expiryDate ? { expiry_date: expiryDate } : {}),
+                wac_before: prevCost,
+                wac_after: wacAfter,
+                verified_by: verifiedBy,
+                verified_at: stamp,
+              });
+            }
+
+            updatedItems.push({
+              ...item,
+              ...(sku?.id ? { sku_id: sku.id } : {}),
+              actual_qty_received: cleanActual,
+              damaged_short_qty: cleanDamaged,
+              verified_unit_cost: cleanCost,
+              ...(batchNo ? { batch_no: batchNo } : {}),
+              ...(expiryDate ? { expiry_date: expiryDate } : {}),
+              short_delivery_flagged: isShort,
+              ...(shortNote ? { short_delivery_note: shortNote } : {}),
+              wac_before: prevCost,
+              wac_after: wacAfter,
+            });
+          }
+
+          if (totalReceivedQty <= 0 && !anyShort) {
+            throw new EdgeApiError(400, 'Enter actual received or damaged/short quantities before submitting.');
+          }
+
+          const nextStatus: B2bRestockOrderStatus = anyShort
+            ? totalReceivedQty === 0
+              ? 'SHORT_DELIVERY_FLAGGED'
+              : 'PARTIALLY_RECEIVED'
+            : 'RECEIVED';
+          const journalId =
+            addedRestocks.length > 0 ? `j_b2b_${curOrder.id.slice(-10)}_${randomHex(3)}` : undefined;
+          const updatedOrder: B2bRestockOrder = {
+            ...curOrder,
+            status: nextStatus,
+            payment_status: paymentStatus,
+            vat_eligible: orderVatEligible,
+            ...(supplierKraPin ? { supplier_kra_pin: supplierKraPin } : {}),
+            ...(etimsCuInvcNo ? { etims_cu_invc_no: etimsCuInvcNo } : {}),
+            received_verified_at: stamp,
+            received_verified_by: verifiedBy,
+            short_delivery_flagged: anyShort,
+            ...(anyShort ? { supplier_followup_status: 'open' as const } : {}),
+            total_received_kes: totalReceivedKes,
+            items: updatedItems,
+            ...(journalId ? { journal_id: journalId } : {}),
+            updated_at: stamp,
+          };
+          orders[orderIdx] = updatedOrder;
+          s.b2b_restock_orders = orders;
+          if (addedRestocks.length > 0) {
+            s.restocks = [...addedRestocks, ...s.restocks];
+          }
+          return { changed: true, result: { updatedOrder, addedRestocks, journalId } };
+        });
+
+        await upsertVendorQuotaSnapshotEdge(env.DB, user.uid, { skuCount: state.skus.length });
+        await syncTouchedVendorListingsEdge(env.DB, user, state.skus, touchedSkuIds, true);
+        let postedJournal: JournalEntryRecord | null = null;
+        if (receiveResult.addedRestocks.length > 0 && receiveResult.journalId) {
+          const coa = await ensureBusinessCoaSeededEdge(env.DB, user.uid, profile?.business_type);
+          postedJournal = buildJournalForRestocksAndExpenses({
+            journalId: receiveResult.journalId,
+            businessId: user.uid,
+            entryDate: receivedDate,
+            restocks: receiveResult.addedRestocks,
+            createdBy: verifiedBy,
+          });
+          await postBalancedJournalEdge(env.DB, postedJournal, coa).catch(() => undefined);
+        }
+        return json({
+          ok: true,
+          order: receiveResult.updatedOrder,
+          b2b_restock_orders: state.b2b_restock_orders || [],
+          skus: state.skus,
+          restocks: state.restocks,
+          journal: postedJournal,
+        });
+      }
+
+      if (pathname === '/api/business/b2b-restock-orders/followup' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        assertNotReadOnlyStaffEdge(request);
+        const orderId = String(body.order_id || body.id || '').trim();
+        if (!orderId) return json({ error: 'Missing order_id.' }, 400);
+        const note = String(body.note || 'Supplier follow-up resolved').trim().slice(0, 200);
+        const stamp = nowUtcIso();
+        const { state, result: updatedOrder } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
+          const orders = s.b2b_restock_orders || [];
+          const idx = orders.findIndex((o) => o.id === orderId || o.po_number === orderId);
+          if (idx < 0) throw new EdgeApiError(404, 'B2B restock order not found.');
+          orders[idx] = {
+            ...orders[idx],
+            status: 'RECEIVED',
+            short_delivery_resolved: true,
+            supplier_followup_status: 'resolved',
+            supplier_followup_note: note,
+            updated_at: stamp,
+          };
+          s.b2b_restock_orders = orders;
+          for (const r of s.restocks) {
+            if (r.b2b_order_id === orders[idx].id) r.short_delivery_resolved = true;
+          }
+          return { changed: true, result: orders[idx] };
+        });
+        return json({
+          ok: true,
+          order: updatedOrder,
+          b2b_restock_orders: state.b2b_restock_orders || [],
+          restocks: state.restocks,
+        });
       }
 
       if (pathname === '/api/business/sales' && request.method === 'POST') {
@@ -13743,6 +14232,13 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             parentCheckoutId,
             nowIso: stamp,
           });
+          const buyerBizId =
+            typeof body.buyer_business_id === 'string' && body.buyer_business_id.trim()
+              ? body.buyer_business_id.trim().slice(0, 80)
+              : undefined;
+          if (buyerBizId && !order.referral_tag) {
+            order.referral_tag = `b2b:${buyerBizId}`;
+          }
 
           // Zero-Custody Direct Vendor STK Push if vendor Daraja is enabled & buyer picked VENDOR_MPESA_STK
           if (paymentMethod === 'VENDOR_MPESA_STK' && vState.daraja_config?.enabled && vState.daraja_secrets_enc) {
@@ -13934,13 +14430,83 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const { user } = await requireSession(request, env, body);
         assertNotReadOnlyStaffEdge(request);
         const orderCode = String(body.order_code || body.code || '').trim().toUpperCase();
-        const status = ['NEW', 'CONFIRMED', 'READY', 'REDEEMED_AND_PAID', 'CANCELLED'].includes(String(body.status || ''))
+        const status = [
+          'NEW',
+          'CONFIRMED',
+          'READY',
+          'DELIVERED',
+          'REDEEMED_AND_PAID',
+          'CANCELLED',
+        ].includes(String(body.status || ''))
           ? String(body.status)
           : 'CONFIRMED';
+        const stamp = nowUtcIso();
         await env.DB
           .prepare('UPDATE marketplace_orders SET status = ?, updated_at = ? WHERE order_code = ? AND business_id = ?')
-          .bind(status, nowUtcIso(), orderCode, user.uid)
+          .bind(status, stamp, orderCode, user.uid)
           .run();
+        // B2B safety guard: marking DELIVERED only enqueues buyer verification in Purchases -> Receive Stock;
+        // it NEVER auto-increments stock, NEVER modifies WAC, and NEVER posts ERP journals.
+        if (status === 'DELIVERED') {
+          const ordRow = await env.DB
+            .prepare('SELECT * FROM marketplace_orders WHERE order_code = ? AND business_id = ? LIMIT 1')
+            .bind(orderCode, user.uid)
+            .first<MarketplaceOrder & { items_json?: string }>();
+          const buyerUid =
+            ordRow?.referral_tag && ordRow.referral_tag.startsWith('b2b:')
+              ? ordRow.referral_tag.slice(4).trim()
+              : '';
+          if (ordRow && buyerUid) {
+            const ordItems = ordRow.items_json
+              ? (JSON.parse(ordRow.items_json) as MarketplaceOrder['items'])
+              : [];
+            await mutateVendorStateEdge(env.DB, buyerUid, (bDoc) => {
+              const orders = bDoc.b2b_restock_orders || [];
+              const exIdx = orders.findIndex(
+                (po) => po.linked_marketplace_order_code === orderCode || po.po_number === orderCode
+              );
+              if (exIdx >= 0) {
+                if (orders[exIdx].status === 'ORDERED' || orders[exIdx].status === 'DISPATCHED') {
+                  orders[exIdx] = {
+                    ...orders[exIdx],
+                    status: 'DELIVERED',
+                    delivered_by_wholesaler_at: stamp,
+                    updated_at: stamp,
+                  };
+                  bDoc.b2b_restock_orders = orders;
+                  return { changed: true, result: null };
+                }
+                return { changed: false, result: null };
+              }
+              orders.unshift({
+                id: `b2b_${Date.now().toString(36)}_${crypto.randomUUID().slice(0, 6)}`,
+                po_number: orderCode,
+                buyer_business_id: buyerUid,
+                supplier_business_id: ordRow.business_id,
+                supplier_name: ordRow.shop_name || user.username,
+                linked_marketplace_order_code: orderCode,
+                status: 'DELIVERED',
+                payment_status: 'credit',
+                delivered_by_wholesaler_at: stamp,
+                total_ordered_kes: Number(ordRow.total_kes || 0),
+                short_delivery_flagged: false,
+                items: ordItems.map((it, idx) => ({
+                  line_id: `ln_${idx + 1}_${crypto.randomUUID().slice(0, 4)}`,
+                  sku_id: it.sku_id,
+                  item_name: it.product_name,
+                  category: 'Shopping',
+                  unit: it.unit || 'unit(s)',
+                  ordered_qty: Number(it.qty || 1),
+                  unit_cost: Number(it.unit_price_kes || 0),
+                })),
+                created_at: ordRow.created_at || stamp,
+                updated_at: stamp,
+              });
+              bDoc.b2b_restock_orders = orders.slice(0, 200);
+              return { changed: true, result: null };
+            });
+          }
+        }
         return json({ ok: true, order_code: orderCode, status });
       }
 

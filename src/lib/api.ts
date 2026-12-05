@@ -4,6 +4,8 @@ import type {
   AdminAccountSummary,
   AdminDeepSummaryResponse,
   AdminOverviewResponse,
+  B2bRestockOrder,
+  B2bRestockOrderStatus,
   BankSettlementStatus,
   BankTransferRail,
   BasketOptimizeResponse,
@@ -1050,6 +1052,7 @@ export const api = {
       msg_visible?: boolean;
       skus?: VendorSku[];
       restocks?: VendorRestockPurchase[];
+      b2b_restock_orders?: B2bRestockOrder[];
       sales?: VendorSale[];
       dispatches?: TransportDispatchRecord[];
       staff?: VendorStaffMember[];
@@ -1141,6 +1144,104 @@ export const api = {
       payload,
       token
     ),
+
+  listB2bRestockOrders: (token: string | null) =>
+    requestJson<{ ok: boolean; b2b_restock_orders: B2bRestockOrder[] }>(
+      'GET',
+      '/api/business/b2b-restock-orders',
+      undefined,
+      token
+    ),
+
+  createB2bRestockOrder: (
+    token: string | null,
+    payload: {
+      po_number?: string;
+      supplier_business_id?: string;
+      supplier_name: string;
+      supplier_contact?: string;
+      supplier_kra_pin?: string;
+      linked_marketplace_order_code?: string;
+      status?: 'ORDERED' | 'DISPATCHED' | 'DELIVERED';
+      payment_status?: 'paid' | 'credit';
+      vat_eligible?: boolean;
+      expected_date?: string;
+      items: Array<{
+        line_id?: string;
+        sku_id?: string;
+        listing_id?: string;
+        item_name: string;
+        brand?: string;
+        category?: string;
+        unit?: string;
+        ordered_qty: number;
+        unit_cost: number;
+        sell_price?: number;
+      }>;
+    }
+  ) =>
+    requestJson<{
+      ok: boolean;
+      order: B2bRestockOrder;
+      b2b_restock_orders: B2bRestockOrder[];
+      skus: VendorSku[];
+    }>('POST', '/api/business/b2b-restock-orders', payload, token),
+
+  updateB2bRestockOrderStatus: (
+    token: string | null,
+    payload: { order_id: string; status: B2bRestockOrderStatus }
+  ) =>
+    requestJson<{
+      ok: boolean;
+      order: B2bRestockOrder;
+      b2b_restock_orders: B2bRestockOrder[];
+      skus: VendorSku[];
+    }>('POST', '/api/business/b2b-restock-orders/status', payload, token),
+
+  receiveB2bRestockOrder: (
+    token: string | null,
+    payload: {
+      order_id: string;
+      received_date?: string;
+      payment_status: 'paid' | 'credit';
+      vat_eligible?: boolean;
+      supplier_kra_pin?: string;
+      etims_cu_invc_no?: string;
+      verified_by?: string;
+      lines: Array<{
+        line_id: string;
+        sku_id?: string;
+        actual_qty_received: number;
+        damaged_short_qty?: number;
+        unit_cost: number;
+        sell_price?: number;
+        batch_no?: string;
+        expiry_date?: string;
+        short_delivery_note?: string;
+        vat_eligible?: boolean;
+        tax_ty_cd?: KraTaxTypeCode;
+      }>;
+    }
+  ) =>
+    requestJson<{
+      ok: boolean;
+      order: B2bRestockOrder;
+      b2b_restock_orders: B2bRestockOrder[];
+      skus: VendorSku[];
+      restocks: VendorRestockPurchase[];
+      journal?: unknown;
+    }>('POST', '/api/business/b2b-restock-orders/receive', payload, token),
+
+  resolveB2bShortDeliveryFollowup: (
+    token: string | null,
+    payload: { order_id: string; note?: string }
+  ) =>
+    requestJson<{
+      ok: boolean;
+      order: B2bRestockOrder;
+      b2b_restock_orders: B2bRestockOrder[];
+      restocks: VendorRestockPurchase[];
+    }>('POST', '/api/business/b2b-restock-orders/followup', payload, token),
 
   recordVendorSales: (
     token: string | null,
@@ -2349,7 +2450,7 @@ export const api = {
     token: string | null,
     payload: {
       order_code: string;
-      status: 'NEW' | 'CONFIRMED' | 'READY' | 'REDEEMED_AND_PAID' | 'CANCELLED';
+      status: 'NEW' | 'CONFIRMED' | 'READY' | 'DELIVERED' | 'REDEEMED_AND_PAID' | 'CANCELLED';
     }
   ) =>
     requestJson<{ ok: boolean; order_code: string; status: string }>(

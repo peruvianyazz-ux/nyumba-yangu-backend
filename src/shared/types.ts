@@ -540,6 +540,81 @@ export interface VendorRestockPurchase {
   input_vat_amount?: number;
   supplier_kra_pin?: string;
   etims_cu_invc_no?: string;
+  b2b_order_id?: string;
+  po_number?: string;
+  ordered_qty?: number;
+  actual_qty_received?: number;
+  damaged_short_qty?: number;
+  short_delivery_flagged?: boolean;
+  short_delivery_resolved?: boolean;
+  short_delivery_note?: string;
+  batch_no?: string;
+  expiry_date?: string;
+  wac_before?: number;
+  wac_after?: number;
+  verified_by?: string;
+  verified_at?: string;
+}
+
+export type B2bRestockOrderStatus =
+  | 'ORDERED'
+  | 'DISPATCHED'
+  | 'DELIVERED'
+  | 'PARTIALLY_RECEIVED'
+  | 'RECEIVED'
+  | 'SHORT_DELIVERY_FLAGGED'
+  | 'CANCELLED';
+
+export interface B2bRestockOrderItem {
+  line_id: string;
+  sku_id?: string;
+  listing_id?: string;
+  item_name: string;
+  brand?: string;
+  category: string;
+  unit: string;
+  ordered_qty: number;
+  unit_cost: number;
+  sell_price?: number;
+  actual_qty_received?: number;
+  damaged_short_qty?: number;
+  verified_unit_cost?: number;
+  batch_no?: string;
+  expiry_date?: string;
+  short_delivery_flagged?: boolean;
+  short_delivery_note?: string;
+  wac_before?: number;
+  wac_after?: number;
+}
+
+export interface B2bRestockOrder {
+  id: string;
+  po_number: string;
+  buyer_business_id: string;
+  supplier_business_id?: string;
+  supplier_name: string;
+  supplier_contact?: string;
+  supplier_kra_pin?: string;
+  linked_marketplace_order_code?: string;
+  status: B2bRestockOrderStatus;
+  payment_status: 'paid' | 'credit';
+  vat_eligible?: boolean;
+  etims_cu_invc_no?: string;
+  expected_date?: string;
+  delivered_by_wholesaler_at?: string;
+  received_verified_at?: string;
+  received_verified_by?: string;
+  short_delivery_flagged: boolean;
+  short_delivery_resolved?: boolean;
+  short_delivery_note?: string;
+  supplier_followup_status?: 'open' | 'resolved';
+  supplier_followup_note?: string;
+  total_ordered_kes: number;
+  total_received_kes?: number;
+  items: B2bRestockOrderItem[];
+  journal_id?: string;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface TransportDispatchRecord {
@@ -2147,7 +2222,13 @@ export interface AdminSaasErpResponse {
 
 export type MarketplaceFulfillmentMode = 'CLICK_COLLECT' | 'LOCAL_DELIVERY';
 export type MarketplaceOrderPaymentMethod = 'VENDOR_MPESA_STK' | 'CASH_ON_PICKUP_DELIVERY';
-export type MarketplaceOrderStatus = 'NEW' | 'CONFIRMED' | 'READY' | 'REDEEMED_AND_PAID' | 'CANCELLED';
+export type MarketplaceOrderStatus =
+  | 'NEW'
+  | 'CONFIRMED'
+  | 'READY'
+  | 'DELIVERED'
+  | 'REDEEMED_AND_PAID'
+  | 'CANCELLED';
 
 export interface MarketplaceOrderItem {
   sku_id: string;
@@ -2166,6 +2247,7 @@ export interface MarketplaceOrder {
   order_code: string;
   parent_checkout_id?: string;
   business_id: string;
+  buyer_business_id?: string;
   shop_name: string;
   store_slug: string;
   shopper_hash: string;

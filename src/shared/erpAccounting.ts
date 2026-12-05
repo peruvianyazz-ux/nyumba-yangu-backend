@@ -26,6 +26,23 @@ function round2(val: number): number {
   return Math.round((Number(val || 0) + Number.EPSILON) * 100) / 100;
 }
 
+export function computeWeightedAverageCost(
+  existingUnits: number,
+  existingUnitCost: number,
+  incomingUnits: number,
+  incomingUnitCost: number
+): number {
+  const prevQty = Math.max(0, Number(existingUnits || 0));
+  const prevCost = Math.max(0, Number(existingUnitCost || 0));
+  const addQty = Math.max(0, Number(incomingUnits || 0));
+  const addCost = Math.max(0, Number(incomingUnitCost || 0));
+  if (addQty <= 0) return round2(prevCost);
+  if (prevQty <= 0) return round2(addCost);
+  const totalQty = prevQty + addQty;
+  const totalValue = prevQty * prevCost + addQty * addCost;
+  return round2(totalValue / totalQty);
+}
+
 export const DEFAULT_FX_RATES_TO_KES: Record<ErpCurrencyCode, number> = {
   KES: 1,
   USD: 129.5,
@@ -52,8 +69,8 @@ const CORE_IFRS_SME_ACCOUNTS: Array<{
   { account_code: '1030', name: 'Bank & PDQ Settlement Account', account_type: 'ASSET', normal_side: 'DEBIT', subtype: 'cash' },
   { account_code: '1100', name: 'Accounts Receivable (Deni)', account_type: 'ASSET', normal_side: 'DEBIT', subtype: 'receivable' },
   { account_code: '1150', name: 'Allowance for Expected Credit Loss (ECL)', account_type: 'ASSET', normal_side: 'CREDIT', subtype: 'contra_receivable' },
-  { account_code: '1200', name: 'Inventory Asset (WAC)', account_type: 'ASSET', normal_side: 'DEBIT', subtype: 'inventory' },
-  { account_code: '1300', name: 'Input VAT Receivable & Prepayments', account_type: 'ASSET', normal_side: 'DEBIT', subtype: 'tax_asset' },
+  { account_code: '1300', name: 'Inventory Asset (WAC)', account_type: 'ASSET', normal_side: 'DEBIT', subtype: 'inventory' },
+  { account_code: '1350', name: 'Input VAT Receivable & Prepayments', account_type: 'ASSET', normal_side: 'DEBIT', subtype: 'tax_asset' },
   { account_code: '1500', name: 'Property, Plant & Equipment', account_type: 'ASSET', normal_side: 'DEBIT', subtype: 'fixed_asset' },
   { account_code: '1510', name: 'Accumulated Depreciation', account_type: 'ASSET', normal_side: 'CREDIT', subtype: 'contra_fixed_asset' },
   { account_code: '2010', name: 'Accounts Payable (Suppliers)', account_type: 'LIABILITY', normal_side: 'CREDIT', subtype: 'payable' },
@@ -429,7 +446,7 @@ export function buildJournalForPosSalesBatch(opts: {
   // Industry-specific automatic cost/reserve postings
   if (cogsTotal > 0) {
     lines.push({ account_code: '5010', debit_kes: cogsTotal, credit_kes: 0, line_memo: 'COGS recognized' });
-    lines.push({ account_code: '1200', debit_kes: 0, credit_kes: cogsTotal, line_memo: 'Inventory relieved (WAC)' });
+    lines.push({ account_code: '1300', debit_kes: 0, credit_kes: cogsTotal, line_memo: 'Inventory relieved (WAC)' });
   }
   if (vertical === 'Services' && netRevenue > 0) {
     const commissionReserve = round2(netRevenue * 0.25);
@@ -505,7 +522,7 @@ export function buildJournalForCreditNote(opts: {
 
   if (cogsRefund > 0) {
     if (opts.restockInventory) {
-      lines.push({ account_code: '1200', debit_kes: cogsRefund, credit_kes: 0, line_memo: 'Goods returned to inventory' });
+      lines.push({ account_code: '1300', debit_kes: cogsRefund, credit_kes: 0, line_memo: 'Goods returned to inventory' });
       lines.push({ account_code: '5010', debit_kes: 0, credit_kes: cogsRefund, line_memo: 'COGS reversed' });
     } else {
       lines.push({ account_code: '5105', debit_kes: cogsRefund, credit_kes: 0, line_memo: 'Damaged/expired return shrinkage' });
@@ -599,21 +616,24 @@ export function buildJournalForRestocksAndExpenses(opts: {
     }
   }
 
-  if (invDebit > 0) lines.push({ account_code: '1200', debit_kes: invDebit, credit_kes: 0, line_memo: 'Inventory restock intake' });
+  if (invDebit > 0) lines.push({ account_code: '1300', debit_kes: invDebit, credit_kes: 0, line_memo: 'Inventory Asset (WAC Stock-In)' });
   if (fleetDebit > 0) lines.push({ account_code: '5220', debit_kes: fleetDebit, credit_kes: 0, line_memo: 'Fuel & fleet expense' });
   if (opexDebit > 0) lines.push({ account_code: '5230', debit_kes: opexDebit, credit_kes: 0, line_memo: 'Service / event operating cost' });
-  if (inputVatDebit > 0) lines.push({ account_code: '1300', debit_kes: inputVatDebit, credit_kes: 0, line_memo: 'Claimable eTIMS Input VAT' });
+  if (inputVatDebit > 0) lines.push({ account_code: '1350', debit_kes: inputVatDebit, credit_kes: 0, line_memo: 'Claimable eTIMS Input VAT' });
   if (cashCredit > 0) lines.push({ account_code: '1010', debit_kes: 0, credit_kes: cashCredit, line_memo: 'Paid from cash / till' });
-  if (apCredit > 0) lines.push({ account_code: '2010', debit_kes: 0, credit_kes: apCredit, line_memo: 'Supplier credit payable' });
+  if (apCredit > 0) lines.push({ account_code: '2010', debit_kes: 0, credit_kes: apCredit, line_memo: 'Accounts Payable (Supplier Credit)' });
   if (lines.length < 2) return null;
 
+  const hasVerifiedB2b = opts.restocks.some((r) => Boolean(r.b2b_order_id || r.po_number));
   return buildBalancedJournalEntry({
     id: opts.journalId,
     business_id: opts.businessId,
     entry_date: opts.entryDate,
     source_type: invDebit > 0 ? 'RESTOCK' : 'EXPENSE',
     source_id: opts.restocks[0]?.id,
-    memo: `Restock & Expense Batch (${opts.restocks.length} line${opts.restocks.length === 1 ? '' : 's'})`,
+    memo: hasVerifiedB2b
+      ? `B2B Stock-In Verification (${opts.restocks[0]?.po_number || opts.restocks.length + ' line(s)'})`
+      : `Restock & Expense Batch (${opts.restocks.length} line${opts.restocks.length === 1 ? '' : 's'})`,
     created_by: opts.createdBy,
     lines,
   });
@@ -836,7 +856,7 @@ export function buildStatementsFromBalances(opts: {
   const netProfit = round2(grossProfit - totalOpex);
 
   const outputVatRow = cumAgg.get('2100') || { debit: 0, credit: 0 };
-  const inputVatRow = cumAgg.get('1300') || { debit: 0, credit: 0 };
+  const inputVatRow = cumAgg.get('1350') || { debit: 0, credit: 0 };
   const outputVatKes = Math.max(0, round2(outputVatRow.credit - outputVatRow.debit));
   const inputVatKes = Math.max(0, round2(inputVatRow.debit - inputVatRow.credit));
   const netVatPayable = Math.max(0, round2(outputVatKes - inputVatKes));
@@ -1134,7 +1154,7 @@ export function computeVerticalSpecificKpis(opts: {
         label: 'Batch Stock Valuation (1210)',
         value: `KES ${wacInventoryValue.toLocaleString()}`,
         subtitle: `${opts.skus.length} batch-tracked SKUs on hand`,
-        account_code: '1200',
+        account_code: '1300',
         tone: 'good',
       },
     ];
@@ -1277,11 +1297,11 @@ export function computeVerticalSpecificKpis(opts: {
   const dsi = turnoverRatio > 0 ? Math.round(365 / turnoverRatio) : 0;
   return [
     {
-      id: 'wac_1200',
-      label: 'WAC Inventory Valuation (1200)',
+      id: 'wac_1300',
+      label: 'WAC Inventory Valuation (1300)',
       value: `KES ${wacInventoryValue.toLocaleString()}`,
       subtitle: `Weighted average cost across ${opts.skus.length} SKUs`,
-      account_code: '1200',
+      account_code: '1300',
       tone: 'good',
     },
     {
