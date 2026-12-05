@@ -721,6 +721,7 @@ export const api = {
       category?: string;
       county?: string;
       town?: string;
+      b2bOnly?: boolean;
       limit?: number;
       offset?: number;
     }
@@ -737,6 +738,7 @@ export const api = {
     if (filters?.category && filters.category !== 'All') qs.set('category', filters.category);
     if (filters?.county && filters.county !== 'All') qs.set('county', filters.county);
     if (filters?.town) qs.set('town', filters.town);
+    if (filters?.b2bOnly) qs.set('b2b_only', '1');
     if (filters?.limit) qs.set('limit', String(filters.limit));
     if (filters?.offset) qs.set('offset', String(filters.offset));
     const raw = await requestJson<Record<string, unknown>>(
@@ -1053,6 +1055,8 @@ export const api = {
       skus?: VendorSku[];
       restocks?: VendorRestockPurchase[];
       b2b_restock_orders?: B2bRestockOrder[];
+      incoming_b2b_orders?: B2bRestockOrder[];
+      incoming_b2b_unread_count?: number;
       sales?: VendorSale[];
       dispatches?: TransportDispatchRecord[];
       staff?: VendorStaffMember[];
@@ -1146,7 +1150,12 @@ export const api = {
     ),
 
   listB2bRestockOrders: (token: string | null) =>
-    requestJson<{ ok: boolean; b2b_restock_orders: B2bRestockOrder[] }>(
+    requestJson<{
+      ok: boolean;
+      b2b_restock_orders: B2bRestockOrder[];
+      incoming_b2b_orders?: B2bRestockOrder[];
+      incoming_unread_count?: number;
+    }>(
       'GET',
       '/api/business/b2b-restock-orders',
       undefined,
@@ -1156,13 +1165,19 @@ export const api = {
   createB2bRestockOrder: (
     token: string | null,
     payload: {
+      order_code?: string;
       po_number?: string;
       supplier_business_id?: string;
       supplier_name: string;
       supplier_contact?: string;
       supplier_kra_pin?: string;
+      buyer_business_name?: string;
+      buyer_location?: string;
+      buyer_phone?: string;
+      fulfillment_type?: string;
+      notes?: string;
       linked_marketplace_order_code?: string;
-      status?: 'ORDERED' | 'DISPATCHED' | 'DELIVERED';
+      status?: B2bRestockOrderStatus;
       payment_status?: 'paid' | 'credit';
       vat_eligible?: boolean;
       expected_date?: string;
@@ -1174,6 +1189,8 @@ export const api = {
         brand?: string;
         category?: string;
         unit?: string;
+        units_per_case?: string;
+        moq?: number;
         ordered_qty: number;
         unit_cost: number;
         sell_price?: number;
@@ -1186,6 +1203,25 @@ export const api = {
       b2b_restock_orders: B2bRestockOrder[];
       skus: VendorSku[];
     }>('POST', '/api/business/b2b-restock-orders', payload, token),
+
+  supplierActionB2bRestockOrder: (
+    token: string | null,
+    payload: {
+      order_id: string;
+      action: 'accept' | 'modify' | 'decline' | 'complete';
+      items?: Array<{ line_id: string; ordered_qty: number }>;
+      decline_reason?: string;
+      pos_receipt_id?: string;
+      pos_receipt_no?: string;
+      etims_cu_invc_no?: string;
+    }
+  ) =>
+    requestJson<{
+      ok: boolean;
+      order: B2bRestockOrder;
+      incoming_b2b_orders: B2bRestockOrder[];
+      incoming_unread_count: number;
+    }>('POST', '/api/business/b2b-restock-orders/supplier-action', payload, token),
 
   updateB2bRestockOrderStatus: (
     token: string | null,
@@ -1202,13 +1238,14 @@ export const api = {
     token: string | null,
     payload: {
       order_id: string;
+      confirm_all?: boolean;
       received_date?: string;
       payment_status: 'paid' | 'credit';
       vat_eligible?: boolean;
       supplier_kra_pin?: string;
       etims_cu_invc_no?: string;
       verified_by?: string;
-      lines: Array<{
+      lines?: Array<{
         line_id: string;
         sku_id?: string;
         actual_qty_received: number;
@@ -1279,7 +1316,8 @@ export const api = {
     date?: string,
     auditEvents?: Partial<PosAuditEvent>[],
     timeoutMs?: number,
-    redeemCode?: string
+    redeemCode?: string,
+    b2bOrderId?: string
   ) =>
     requestJson<{
       skus: VendorSku[];
@@ -1299,6 +1337,7 @@ export const api = {
         date,
         ...(auditEvents && auditEvents.length > 0 ? { audit_events: auditEvents } : {}),
         ...(redeemCode && redeemCode.trim() ? { redeem_code: redeemCode.trim().toUpperCase() } : {}),
+        ...(b2bOrderId && b2bOrderId.trim() ? { b2b_order_id: b2bOrderId.trim() } : {}),
       },
       token,
       undefined,

@@ -969,6 +969,7 @@ app.get(
       category: typeof req.query.category === 'string' ? req.query.category.trim() : '',
       county: typeof req.query.county === 'string' ? req.query.county.trim() : '',
       town: typeof req.query.town === 'string' ? req.query.town.trim() : '',
+      b2bOnly: req.query.b2b_only === '1' || req.query.b2b_only === 'true',
       limit: typeof req.query.limit === 'string' ? Number.parseInt(req.query.limit, 10) : undefined,
       offset: typeof req.query.offset === 'string' ? Number.parseInt(req.query.offset, 10) : undefined,
     };
@@ -1207,6 +1208,15 @@ app.post(
 );
 
 app.post(
+  '/api/business/b2b-restock-orders/supplier-action',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    assertNotReadOnlyStaffNode(req);
+    res.json(await store.supplierActionB2bRestockOrder(user, body));
+  })
+);
+
+app.post(
   '/api/business/b2b-restock-orders/receive',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
@@ -1234,7 +1244,8 @@ app.post(
         body.items,
         typeof body.date === 'string' ? body.date : undefined,
         body.audit_events,
-        typeof body.redeem_code === 'string' ? body.redeem_code : undefined
+        typeof body.redeem_code === 'string' ? body.redeem_code : undefined,
+        typeof body.b2b_order_id === 'string' ? body.b2b_order_id : undefined
       )
     );
   })

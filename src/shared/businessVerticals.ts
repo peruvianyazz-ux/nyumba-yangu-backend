@@ -2262,6 +2262,7 @@ export function normalizeBusinessVerticalId(raw?: unknown): BusinessVerticalId {
   if (
     lower.includes('wholesal') ||
     lower.includes('distribut') ||
+    lower.includes('depot') ||
     lower.includes('cash and carry') ||
     lower.includes('cash & carry') ||
     lower.includes('stockist') ||
@@ -2272,6 +2273,40 @@ export function normalizeBusinessVerticalId(raw?: unknown): BusinessVerticalId {
     return 'Wholesalers & Distributors';
   }
   return DEFAULT_BUSINESS_VERTICAL;
+}
+
+export function isWholesaleB2bBusiness(
+  businessType?: unknown,
+  verifiedB2bSupplier?: boolean | null
+): boolean {
+  if (verifiedB2bSupplier === true) return true;
+  const raw = String(businessType || '').trim();
+  if (!raw) return false;
+  return normalizeBusinessVerticalId(raw) === 'Wholesalers & Distributors';
+}
+
+export function isWholesaleB2bListing(listing?: {
+  business_type?: string | null;
+  verified_b2b_supplier?: boolean | null;
+} | null): boolean {
+  if (!listing) return false;
+  return isWholesaleB2bBusiness(listing.business_type, listing.verified_b2b_supplier);
+}
+
+export function isWholesaleB2bAd(ad?: {
+  owner_business_type?: string | null;
+  verified_b2b_supplier?: boolean | null;
+  department?: string | null;
+} | null): boolean {
+  if (!ad) return false;
+  if (ad.verified_b2b_supplier === true) return true;
+  if (ad.owner_business_type) {
+    return isWholesaleB2bBusiness(ad.owner_business_type, ad.verified_b2b_supplier);
+  }
+  if (ad.department) {
+    return isWholesaleB2bBusiness(ad.department, ad.verified_b2b_supplier);
+  }
+  return false;
 }
 
 export function getBusinessVertical(raw?: unknown): BusinessVerticalConfig {

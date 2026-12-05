@@ -22,6 +22,7 @@ import {
   FileText,
   Flame,
   Home,
+  Inbox,
   KeyRound,
   Landmark,
   LayoutGrid,
@@ -33,6 +34,7 @@ import {
   MessageCircle,
   MessageSquare,
   Package,
+  Phone,
   Plus,
   Printer,
   QrCode,
@@ -152,6 +154,9 @@ import {
   formatCustomFieldBadges,
   getBusinessVertical,
   getVerticalCustomFieldsForItem,
+  isWholesaleB2bAd,
+  isWholesaleB2bBusiness,
+  isWholesaleB2bListing,
   normalizeBusinessVerticalId,
   type BusinessVerticalConfig,
   type BusinessVerticalId,
@@ -299,7 +304,7 @@ import { BusinessErpPanel } from './BusinessErpPanel.tsx';
 import { summarizeWholesaleExposure } from '../shared/wholesaleDesk.ts';
 import { VISUAL_BANNERS } from '../lib/visualAssets.ts';
 
-type BizTab = 'purchases' | 'inventory' | 'sales' | 'market' | 'summary' | 'erp' | 'more';
+type BizTab = 'purchases' | 'inventory' | 'sales' | 'market' | 'b2b_inbox' | 'summary' | 'erp' | 'more';
 
 interface BusinessAppProps {
   session: SessionInfo;
@@ -377,6 +382,27 @@ interface SkuDraftRow {
 
 function makeLocalId(): string {
   return Math.random().toString(36).slice(2, 10);
+}
+
+function parseLeadingPositiveNumber(raw?: string | null, fallback = 1): number {
+  if (!raw) return fallback;
+  const match = String(raw).match(/(\d+(?:\.\d+)?)/);
+  if (!match) return fallback;
+  const num = Number(match[1]);
+  return Number.isFinite(num) && num > 0 ? num : fallback;
+}
+
+function formatWhatsAppUrl(phone?: string | null, prefillText?: string): string | null {
+  const digits = String(phone || '').replace(/\D+/g, '');
+  if (!digits) return null;
+  let normalized = digits;
+  if (normalized.startsWith('0') && normalized.length >= 9) {
+    normalized = `254${normalized.slice(1)}`;
+  } else if ((normalized.startsWith('7') || normalized.startsWith('1')) && normalized.length === 9) {
+    normalized = `254${normalized}`;
+  }
+  const base = `https://wa.me/${normalized}`;
+  return prefillText ? `${base}?text=${encodeURIComponent(prefillText)}` : base;
 }
 
 function toSkuDraft(s: VendorSku): SkuDraftRow {
@@ -544,6 +570,19 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   ]);
   const [editingRestock, setEditingRestock] = useState<VendorRestockPurchase | null>(null);
   const [b2bRestockOrders, setB2bRestockOrders] = useState<B2bRestockOrder[]>([]);
+  const [incomingB2bOrders, setIncomingB2bOrders] = useState<B2bRestockOrder[]>([]);
+  const [incomingB2bUnreadCount, setIncomingB2bUnreadCount] = useState<number>(0);
+  const [b2bDirectoryListings, setB2bDirectoryListings] = useState<VendorListing[]>([]);
+  const [restockOrderModalListing, setRestockOrderModalListing] = useState<VendorListing | null>(null);
+  const [restockOrderQty, setRestockOrderQty] = useState<string>('1');
+  const [restockOrderFulfillment, setRestockOrderFulfillment] = useState<string>('Depot Pickup');
+  const [restockOrderPaymentStatus, setRestockOrderPaymentStatus] = useState<'paid' | 'credit'>('credit');
+  const [restockOrderNotes, setRestockOrderNotes] = useState<string>('');
+  const [modifyingB2bOrderId, setModifyingB2bOrderId] = useState<string | null>(null);
+  const [modifyingB2bQtys, setModifyingB2bQtys] = useState<Record<string, string>>({});
+  const [decliningB2bOrderId, setDecliningB2bOrderId] = useState<string | null>(null);
+  const [declineB2bReason, setDeclineB2bReason] = useState<string>('');
+  const [loadedB2bOrder, setLoadedB2bOrder] = useState<B2bRestockOrder | null>(null);
   const [purchasesSubTab, setPurchasesSubTab] = useState<
     'receive' | 'followup' | 'direct' | 'history'
   >('receive');
@@ -1072,6 +1111,14 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       }
       setRestocks(bizRes.restocks || []);
       setB2bRestockOrders(bizRes.b2b_restock_orders || []);
+      if (Array.isArray(bizRes.incoming_b2b_orders)) {
+        setIncomingB2bOrders(bizRes.incoming_b2b_orders);
+        setIncomingB2bUnreadCount(
+          typeof bizRes.incoming_b2b_unread_count === 'number'
+            ? bizRes.incoming_b2b_unread_count
+            : bizRes.incoming_b2b_orders.filter((o) => o.status === 'PENDING_SUPPLIER').length
+        );
+      }
       setSales(bizRes.sales || []);
       setDispatches(bizRes.dispatches || []);
       setStaff(bizRes.staff || []);
@@ -1177,19 +1224,58 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     [session.uid]
   );
 
+  const refreshB2bDirectory = useCallback(async () => {
+    if (!isOnline || !session.token) return;
+    try {
+      const res = await api.fetchVendorMarket(session.token, null, {
+        b2bOnly: true,
+        limit: 500,
+      });
+      if (Array.isArray(res.listings)) {
+        setB2bDirectoryListings(res.listings);
+      }
+    } catch {
+      // keep existing directory snapshot
+    }
+  }, [isOnline, session.token]);
+
+  const refreshIncomingB2bOrders = useCallback(async () => {
+    if (!isOnline || !session.token) return;
+    try {
+      const res = await api.listB2bRestockOrders(session.token);
+      if (Array.isArray(res.b2b_restock_orders)) {
+        setB2bRestockOrders(res.b2b_restock_orders);
+      }
+      if (Array.isArray(res.incoming_b2b_orders)) {
+        setIncomingB2bOrders(res.incoming_b2b_orders);
+        setIncomingB2bUnreadCount(
+          typeof res.incoming_unread_count === 'number'
+            ? res.incoming_unread_count
+            : res.incoming_b2b_orders.filter((o) => o.status === 'PENDING_SUPPLIER').length
+        );
+      }
+    } catch {
+      // ignore transient polling failures
+    }
+  }, [isOnline, session.token]);
+
   const loadState = useCallback(async () => {
     if (!initialLoadDoneRef.current) {
       setLoading(true);
     }
     try {
       lastSyncAttemptRef.current = Date.now();
-      const [bizRes, evtRes, priceRes] = await Promise.all([
+      const [bizRes, evtRes, priceRes, b2bRes] = await Promise.all([
         api.getBusinessState(session.token),
         api.fetchEvents().catch(() => ({ events: [] as LocalEvent[] })),
         api.getPricing().catch(() => null),
+        api.fetchVendorMarket(session.token, null, { b2bOnly: true, limit: 500 }).catch(() => null),
       ]);
       if (priceRes?.pricing) {
         setPlatformPricing(normalizePlatformPricing(priceRes.pricing, priceRes.pricing.updated));
+      }
+      if (b2bRes && Array.isArray(b2bRes.listings)) {
+        setB2bDirectoryListings(b2bRes.listings);
       }
       applyBusinessStateSnapshot(bizRes, { isDelta: false });
       setEvents(evtRes.events || []);
@@ -1369,6 +1455,51 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     [profile.business_type]
   );
   const vertical = useMemo(() => getBusinessVertical(activeVerticalId), [activeVerticalId]);
+  const isWholesalerOrSupplier = useMemo(
+    () =>
+      activeVerticalId === 'Wholesalers & Distributors' ||
+      isWholesaleB2bBusiness(profile.business_type, profile.verified_b2b_supplier),
+    [activeVerticalId, profile.business_type, profile.verified_b2b_supplier]
+  );
+
+  // Live 15-second poll for Direct Zero-Custody B2B Restock Orders & Unread Counter
+  useEffect(() => {
+    if (isCashierLocked || !isOnline || !session.token) return;
+    const hasOpenBuyerOrders = b2bRestockOrders.some(
+      (o) => o.status === 'PENDING_SUPPLIER' || o.status === 'ACCEPTED' || o.status === 'COMPLETED'
+    );
+    if (
+      !isWholesalerOrSupplier &&
+      incomingB2bOrders.length === 0 &&
+      !hasOpenBuyerOrders &&
+      tab !== 'b2b_inbox' &&
+      tab !== 'purchases'
+    ) {
+      return;
+    }
+    const intervalId = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      void refreshIncomingB2bOrders();
+    }, 15_000);
+    return () => window.clearInterval(intervalId);
+  }, [
+    b2bRestockOrders,
+    incomingB2bOrders.length,
+    isCashierLocked,
+    isOnline,
+    isWholesalerOrSupplier,
+    refreshIncomingB2bOrders,
+    session.token,
+    tab,
+  ]);
+
+  useEffect(() => {
+    if (tab === 'market') {
+      void refreshB2bDirectory();
+    } else if (tab === 'b2b_inbox' || tab === 'purchases') {
+      void refreshIncomingB2bOrders();
+    }
+  }, [refreshB2bDirectory, refreshIncomingB2bOrders, tab]);
   const [showRowBarcodes, setShowRowBarcodes] = useState(vertical.fields.showBarcode);
 
   const effectiveEntitlements = useMemo<BusinessEntitlementSummary>(() => {
@@ -1810,9 +1941,33 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     }
   };
 
+  const b2bScopedListings = useMemo(() => {
+    const source = b2bDirectoryListings.length > 0 ? b2bDirectoryListings : vendorListings;
+    return source.filter((v) => isWholesaleB2bListing(v));
+  }, [b2bDirectoryListings, vendorListings]);
+
+  const wholesaleOwnerUids = useMemo(() => {
+    const set = new Set<string>();
+    for (const l of b2bScopedListings) {
+      if (l.vendor_uid) set.add(l.vendor_uid);
+    }
+    if (isWholesalerOrSupplier) {
+      set.add(session.uid);
+    }
+    return set;
+  }, [b2bScopedListings, isWholesalerOrSupplier, session.uid]);
+
+  const b2bSponsoredAds = useMemo(
+    () =>
+      ads.filter(
+        (ad) => isWholesaleB2bAd(ad) || (ad.owner_uid ? wholesaleOwnerUids.has(ad.owner_uid) : false)
+      ),
+    [ads, wholesaleOwnerUids]
+  );
+
   const skuIntelligence = useMemo(
-    () => analyzeSkuIntelligence(skus, sales, marketPrices, vendorListings),
-    [marketPrices, sales, skus, vendorListings]
+    () => analyzeSkuIntelligence(skus, sales, [], b2bScopedListings),
+    [b2bScopedListings, sales, skus]
   );
 
   const totalReorderCapital = useMemo(
@@ -2021,8 +2176,19 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const pendingReceiveOrders = useMemo(
     () =>
       b2bRestockOrders.filter(
-        (o) => o.status === 'DELIVERED' || o.status === 'DISPATCHED' || o.status === 'ORDERED'
+        (o) =>
+          o.status === 'PENDING_SUPPLIER' ||
+          o.status === 'ACCEPTED' ||
+          o.status === 'COMPLETED' ||
+          o.status === 'DELIVERED' ||
+          o.status === 'DISPATCHED' ||
+          o.status === 'ORDERED'
       ),
+    [b2bRestockOrders]
+  );
+
+  const declinedB2bOrders = useMemo(
+    () => b2bRestockOrders.filter((o) => o.status === 'DECLINED'),
     [b2bRestockOrders]
   );
 
@@ -2083,7 +2249,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       if (stillPending) return;
     }
     const nextDelivered =
-      pendingReceiveOrders.find((o) => o.status === 'DELIVERED') || pendingReceiveOrders[0];
+      pendingReceiveOrders.find((o) => o.status === 'COMPLETED') ||
+      pendingReceiveOrders.find((o) => o.status === 'DELIVERED') ||
+      pendingReceiveOrders[0];
     if (nextDelivered) {
       selectOrderForVerify(nextDelivered, skus);
     } else if (selectedReceiveOrderId) {
@@ -2091,6 +2259,219 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       setReceiveDraftLines([]);
     }
   }, [pendingReceiveOrders, selectedReceiveOrderId, selectOrderForVerify, skus]);
+
+  const openRestockOrderModal = (listing: VendorListing) => {
+    const moqVal = parseLeadingPositiveNumber(listing.custom_fields?.min_order_qty, 1);
+    setRestockOrderModalListing(listing);
+    setRestockOrderQty(String(moqVal));
+    setRestockOrderFulfillment('Depot Pickup');
+    setRestockOrderPaymentStatus('credit');
+    setRestockOrderNotes('');
+  };
+
+  const handleSubmitB2bRestockOrder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const listing = restockOrderModalListing;
+    if (!listing) return;
+    if (!locationComplete) {
+      setEditingLocation(true);
+      onNotify('Complete your shop County, Town, and Exact Location before submitting a B2B restock PO.', 'err');
+      return;
+    }
+    const qtyNum = Number(restockOrderQty);
+    const moqVal = parseLeadingPositiveNumber(listing.custom_fields?.min_order_qty, 1);
+    if (!Number.isFinite(qtyNum) || qtyNum <= 0) {
+      onNotify('Enter a valid restock quantity greater than 0.', 'err');
+      return;
+    }
+    if (qtyNum < moqVal) {
+      onNotify(`Minimum order quantity (MOQ) for ${listing.product} is ${moqVal} ${listing.unit}.`, 'err');
+      return;
+    }
+    const matchedSku = skus.find(
+      (s) =>
+        (listing.barcode &&
+          s.barcode &&
+          normalizeBarcode(s.barcode) === normalizeBarcode(listing.barcode)) ||
+        s.name.trim().toLowerCase() === listing.product.trim().toLowerCase()
+    );
+    const unitCost = Math.max(0, Number(listing.promo_price || listing.price || 0));
+    const buyerLoc = [profile.exact_location, profile.town, profile.county]
+      .filter(Boolean)
+      .join(', ');
+    setSaving(true);
+    try {
+      const defTaxCd = getEtimsVerticalDefaults(vertical.id).defaultTaxTyCd;
+      const res = await api.createB2bRestockOrder(session.token, {
+        supplier_business_id: listing.vendor_uid,
+        supplier_name: listing.shop_name || listing.vendor_username,
+        supplier_contact: listing.contact_info || undefined,
+        buyer_business_name: profile.shop_name || session.username,
+        buyer_location: buyerLoc || undefined,
+        buyer_phone: profile.contact_info || undefined,
+        fulfillment_type: restockOrderFulfillment,
+        notes: restockOrderNotes.trim() || undefined,
+        status: 'PENDING_SUPPLIER',
+        payment_status: restockOrderPaymentStatus,
+        vat_eligible: defTaxCd === 'B' || defTaxCd === 'E',
+        expected_date: offsetIsoDays(todayIsoDate(), 2),
+        items: [
+          {
+            sku_id: matchedSku?.id,
+            listing_id: listing.id,
+            item_name: listing.product,
+            brand: listing.brand || '',
+            category: listing.category || 'Wholesalers & Distributors',
+            unit: listing.unit || 'carton',
+            units_per_case: listing.custom_fields?.units_per_case || undefined,
+            moq: moqVal,
+            ordered_qty: qtyNum,
+            unit_cost: unitCost,
+            sell_price: matchedSku?.sell_price,
+          },
+        ],
+      });
+      setB2bRestockOrders(res.b2b_restock_orders || []);
+      setRestockOrderModalListing(null);
+      selectOrderForVerify(res.order, skus);
+      setPurchasesSubTab('receive');
+      selectTab('purchases');
+      onNotify(
+        `Sent ${res.order.order_code || res.order.po_number} to ${res.order.supplier_name} & logged draft PO in Purchases. Settle payment directly with the supplier.`
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to submit restock PO', 'err');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleQuickConfirmStockReceived = async (ord: B2bRestockOrder) => {
+    if (!locationComplete) {
+      setEditingLocation(true);
+      onNotify('Please complete your shop location first.', 'err');
+      return;
+    }
+    const payMode = ord.payment_status === 'paid' ? 'paid' : 'credit';
+    if (
+      effectiveEntitlements.feature_gates?.credit_ledger_mode === 'read_only' &&
+      payMode === 'credit'
+    ) {
+      onNotify(
+        'Supplier credit creation is paused on the Free tier. Click Verify Counts and mark Paid.',
+        'err'
+      );
+      return;
+    }
+    setSaving(true);
+    try {
+      const res = await api.receiveB2bRestockOrder(session.token, {
+        order_id: ord.id,
+        confirm_all: true,
+        received_date: todayIsoDate(),
+        payment_status: payMode,
+        vat_eligible: ord.vat_eligible ?? false,
+        supplier_kra_pin: ord.supplier_kra_pin || undefined,
+        verified_by: activeCashier?.name || session.username || 'Purchaser',
+      });
+      setSkus(res.skus || []);
+      setSkuDrafts((res.skus || []).map(toSkuDraft));
+      setRestocks(res.restocks || []);
+      setB2bRestockOrders(res.b2b_restock_orders || []);
+      await onRefreshVendorMarket();
+      void refreshB2bDirectory();
+      onNotify(
+        `Confirmed stock received for ${res.order.order_code || res.order.po_number}. Inventory, WAC & ERP journal updated!`
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to confirm stock received', 'err');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSupplierB2bAction = async (
+    orderId: string,
+    action: 'accept' | 'modify' | 'decline' | 'complete',
+    extra?: {
+      items?: Array<{ line_id: string; ordered_qty: number }>;
+      decline_reason?: string;
+    }
+  ) => {
+    setSaving(true);
+    try {
+      const res = await api.supplierActionB2bRestockOrder(session.token, {
+        order_id: orderId,
+        action,
+        ...(extra?.items ? { items: extra.items } : {}),
+        ...(extra?.decline_reason ? { decline_reason: extra.decline_reason } : {}),
+      });
+      setIncomingB2bOrders(res.incoming_b2b_orders || []);
+      setIncomingB2bUnreadCount(res.incoming_unread_count ?? 0);
+      setModifyingB2bOrderId(null);
+      setDecliningB2bOrderId(null);
+      setDeclineB2bReason('');
+      onNotify(
+        action === 'accept'
+          ? `Accepted ${res.order.order_code || res.order.po_number}`
+          : action === 'modify'
+            ? `Updated quantities & accepted ${res.order.order_code || res.order.po_number}`
+            : action === 'decline'
+              ? `Declined ${res.order.order_code || res.order.po_number}`
+              : `Completed ${res.order.order_code || res.order.po_number}`
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to update B2B order', 'err');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleLoadB2bOrderToPos = (ord: B2bRestockOrder) => {
+    const matchedRows: SaleDraftRow[] = [];
+    const unmatchedNames: string[] = [];
+    for (const item of ord.items) {
+      const skuMatch =
+        skus.find((s) => s.id === item.sku_id) ||
+        (item.listing_id
+          ? skus.find((s) => item.listing_id?.endsWith(`:${s.id}`))
+          : undefined) ||
+        skus.find((s) => s.name.trim().toLowerCase() === item.item_name.trim().toLowerCase());
+      if (!skuMatch) {
+        unmatchedNames.push(item.item_name);
+        continue;
+      }
+      matchedRows.push({
+        localId: makeLocalId(),
+        sku_id: skuMatch.id,
+        qty: String(item.ordered_qty),
+        unit_price: String(item.unit_cost > 0 ? item.unit_cost : skuMatch.sell_price),
+        note: `B2B ${ord.order_code || ord.po_number} · ${ord.buyer_business_name || 'Retailer'}`,
+      });
+    }
+    if (matchedRows.length === 0) {
+      onNotify(
+        `Could not match any item from ${ord.order_code || ord.po_number} to an active SKU in your inventory.`,
+        'err'
+      );
+      return;
+    }
+    setSaleRows(matchedRows);
+    setLoadedB2bOrder(ord);
+    setCreditCustomer(ord.buyer_business_name || '');
+    setCreditCustomerPhone(ord.buyer_phone || '');
+    setSalePaymentMethod(ord.payment_status === 'credit' ? 'credit' : 'mpesa');
+    selectTab('sales');
+    if (unmatchedNames.length > 0) {
+      onNotify(
+        `Loaded ${matchedRows.length} SKU(s) into POS (${unmatchedNames.length} unlinked item(s) skipped: ${unmatchedNames.join(', ')}).`
+      );
+    } else {
+      onNotify(
+        `Loaded ${ord.order_code || ord.po_number} into POS Checkout. Record direct payment & submit to complete.`
+      );
+    }
+  };
 
   const handleCreateB2bPo = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -2939,8 +3320,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       const clean = normalizeBarcode(barcode) || barcode.trim();
       const matched = compareCatalogAndVendorPrices({
         barcode: clean,
-        vendorListings,
-        marketPrices,
+        vendorListings: b2bScopedListings,
+        marketPrices: [],
         extraCatalog,
       });
       const header = matched.canonicalHeader;
@@ -2969,7 +3350,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         suggestedPrice: header.lowestVendorPrice,
       };
     },
-    [extraCatalog, marketPrices, vendorListings]
+    [b2bScopedListings, extraCatalog]
   );
 
   const deductOneUnitFromBarcodeSale = useCallback(
@@ -4840,7 +5221,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         saleDate,
         pendingAudit.length > 0 ? pendingAudit : undefined,
         3000,
-        activeRedeemInfo?.code || undefined
+        activeRedeemInfo?.code || undefined,
+        loadedB2bOrder?.id || undefined
       );
       if (pendingAudit.length > 0) {
         posAuditBufferRef.current = [];
@@ -4887,12 +5269,21 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       }
 
       resetCartInputs();
+      if (loadedB2bOrder) {
+        setLoadedB2bOrder(null);
+        void refreshIncomingB2bOrders();
+      }
       setStkAttempt(null);
       setPosQrResult(null);
       await onRefreshVendorMarket();
+      void refreshB2bDirectory();
       void refreshPosOrders(true);
       api.fetchEvents().then((ev) => setEvents(ev.events || [])).catch(() => {});
-      onNotify(`Checked out ${cleaned.length} line(s) on 1 receipt (${receiptNo})`);
+      onNotify(
+        loadedB2bOrder
+          ? `Checked out B2B order ${loadedB2bOrder.order_code || loadedB2bOrder.po_number} (${receiptNo}) & marked COMPLETED.`
+          : `Checked out ${cleaned.length} line(s) on 1 receipt (${receiptNo})`
+      );
     } catch (err) {
       if (err instanceof ApiHttpError && err.status >= 400) {
         onNotify(err.message, 'err');
@@ -5918,7 +6309,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
   const filteredListings = useMemo(() => {
     const q = marketSearch.trim().toLowerCase();
-    return vendorListings.filter((v) => {
+    return b2bScopedListings.filter((v) => {
       if (marketCounty && v.county.toLowerCase() !== marketCounty.toLowerCase()) return false;
       if (!q) return true;
       return (
@@ -5929,7 +6320,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         v.exact_location.toLowerCase().includes(q)
       );
     });
-  }, [marketCounty, marketSearch, vendorListings]);
+  }, [b2bScopedListings, marketCounty, marketSearch]);
 
   const filteredRestocks = useMemo(
     () =>
@@ -6210,7 +6601,12 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     }
   }, [vertical.id]);
 
-  const DESKTOP_NAV_ITEMS: Array<{ id: BizTab; label: string; icon: React.ReactNode }> = isReadOnlyFinanceRole
+  const DESKTOP_NAV_ITEMS: Array<{
+    id: BizTab;
+    label: string;
+    icon: React.ReactNode;
+    badge?: number;
+  }> = isReadOnlyFinanceRole
     ? [
         { id: 'erp', label: 'Accounting & ERP', icon: <Landmark className="w-4 h-4" /> },
         { id: 'summary', label: 'Summary', icon: <BarChart3 className="w-4 h-4" /> },
@@ -6220,6 +6616,16 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         { id: 'inventory', label: navLabels.inventory, icon: <Package className="w-4 h-4" /> },
         { id: 'sales', label: navLabels.sales, icon: <ShoppingBag className="w-4 h-4" /> },
         { id: 'market', label: navLabels.market, icon: <Store className="w-4 h-4" /> },
+        ...(isWholesalerOrSupplier || incomingB2bOrders.length > 0
+          ? [
+              {
+                id: 'b2b_inbox' as BizTab,
+                label: 'Incoming B2B Orders',
+                icon: <Inbox className="w-4 h-4" />,
+                badge: incomingB2bUnreadCount,
+              },
+            ]
+          : []),
         { id: 'summary', label: 'Summary', icon: <BarChart3 className="w-4 h-4" /> },
         { id: 'erp', label: 'ERP', icon: <Landmark className="w-4 h-4" /> },
         { id: 'more', label: 'More', icon: <LayoutGrid className="w-4 h-4" /> },
@@ -6317,6 +6723,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     >
                       {item.icon}
                       <span>{item.label}</span>
+                      {typeof item.badge === 'number' && item.badge > 0 && (
+                        <span className="ml-1 inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-[#F97316] text-white text-[10px] font-extrabold tabular-nums">
+                          {item.badge}
+                        </span>
+                      )}
                     </button>
                   );
                 })}
@@ -7098,6 +7509,21 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       <Store className="w-3.5 h-3.5" />
                       {navLabels.market}
                     </button>
+                    {(isWholesalerOrSupplier || incomingB2bOrders.length > 0) && (
+                      <button
+                        type="button"
+                        onClick={() => selectTab('b2b_inbox')}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-white/25 bg-white/15 text-white text-xs font-semibold hover:bg-white/25 backdrop-blur-sm min-h-[38px] transition-colors"
+                      >
+                        <Inbox className="w-3.5 h-3.5" />
+                        <span>Incoming B2B Orders</span>
+                        {incomingB2bUnreadCount > 0 && (
+                          <span className="ml-0.5 px-1.5 py-0.2 rounded-full bg-[#F97316] text-white text-[10px] font-bold tabular-nums">
+                            {incomingB2bUnreadCount}
+                          </span>
+                        )}
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
@@ -7321,12 +7747,12 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                               Stock remains at 0 change until the physical Receive Stock verification form is submitted.
                             </p>
                           </div>
-                          {vendorListings.length > 0 && (
+                          {b2bScopedListings.length > 0 && (
                             <select
                               aria-label="Quick-add from Maze Wholesaler listing"
                               defaultValue=""
                               onChange={(e) => {
-                                const listing = vendorListings.find((l) => l.id === e.target.value);
+                                const listing = b2bScopedListings.find((l) => l.id === e.target.value);
                                 if (!listing) return;
                                 if (!newPoSupplierName) {
                                   setNewPoSupplierName(listing.shop_name);
@@ -7348,7 +7774,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     brand: '',
                                     category: listing.category || vertical.id || 'Pantry & Kitchen',
                                     unit: listing.unit || 'unit(s)',
-                                    ordered_qty: '10',
+                                    ordered_qty: String(
+                                      parseLeadingPositiveNumber(listing.custom_fields?.min_order_qty, 10)
+                                    ),
                                     unit_cost: String(listing.promo_price || listing.price || 0),
                                     sell_price: String(
                                       Math.round((listing.promo_price || listing.price || 0) * 1.2)
@@ -7359,8 +7787,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                               }}
                               className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs max-w-[280px]"
                             >
-                              <option value="">+ Quick-add from Maze Marketplace...</option>
-                              {vendorListings.slice(0, 60).map((l) => (
+                              <option value="">+ Quick-add from Verified Wholesalers...</option>
+                              {b2bScopedListings.slice(0, 60).map((l) => (
                                 <option key={l.id} value={l.id}>
                                   {l.product} — {l.shop_name} (KES {l.promo_price || l.price})
                                 </option>
@@ -7627,6 +8055,26 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                           {pendingReceiveOrders.map((ord) => {
                             const selected = selectedReceiveOrderId === ord.id;
+                            const isReadyToConfirm =
+                              ord.status === 'COMPLETED' || ord.status === 'DELIVERED';
+                            const statusLabel =
+                              ord.status === 'PENDING_SUPPLIER'
+                                ? 'Pending Supplier'
+                                : ord.status === 'ACCEPTED'
+                                  ? 'Accepted by Wholesaler'
+                                  : ord.status === 'COMPLETED'
+                                    ? 'Completed by Wholesaler'
+                                    : ord.status === 'DELIVERED'
+                                      ? 'Delivered · Unverified'
+                                      : ord.status;
+                            const statusClass =
+                              ord.status === 'COMPLETED' || ord.status === 'DELIVERED'
+                                ? 'bg-emerald-100 text-[#059669]'
+                                : ord.status === 'ACCEPTED'
+                                  ? 'bg-blue-100 text-[#1F5FCF]'
+                                  : ord.status === 'PENDING_SUPPLIER' || ord.status === 'DISPATCHED'
+                                    ? 'bg-amber-100 text-amber-800'
+                                    : 'bg-slate-100 text-slate-700';
                             return (
                               <div
                                 key={ord.id}
@@ -7638,31 +8086,43 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                               >
                                 <div className="flex items-start justify-between gap-2">
                                   <div className="min-w-0">
-                                    <p className="font-mono text-xs font-bold text-slate-900 truncate">
-                                      {ord.po_number}
-                                    </p>
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <p className="font-mono text-xs font-bold text-slate-900 truncate">
+                                        {ord.order_code || ord.po_number}
+                                      </p>
+                                      {ord.order_code && ord.po_number && ord.order_code !== ord.po_number && (
+                                        <span className="font-mono text-[10px] text-slate-500">
+                                          ({ord.po_number})
+                                        </span>
+                                      )}
+                                    </div>
                                     <p className="text-sm font-bold text-slate-900 truncate">
                                       {ord.supplier_name}
                                     </p>
                                     <p className="text-[11px] text-slate-500 tabular-nums">
                                       {ord.items.length} SKU(s) · Est.{' '}
                                       {formatMoney(ord.total_ordered_kes)}
+                                      {ord.fulfillment_type ? ` · ${ord.fulfillment_type}` : ''}
                                     </p>
                                   </div>
                                   <span
-                                    className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase shrink-0 ${
-                                      ord.status === 'DELIVERED'
-                                        ? 'bg-emerald-100 text-[#059669]'
-                                        : ord.status === 'DISPATCHED'
-                                          ? 'bg-amber-100 text-amber-800'
-                                          : 'bg-slate-100 text-slate-700'
-                                    }`}
+                                    className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase shrink-0 ${statusClass}`}
                                   >
-                                    {ord.status === 'DELIVERED'
-                                      ? 'Delivered · Unverified'
-                                      : ord.status}
+                                    {statusLabel}
                                   </span>
                                 </div>
+
+                                <div className="rounded-lg bg-slate-50 border border-slate-200/80 px-2.5 py-1.5 text-[10px] text-slate-600 leading-snug">
+                                  <strong className="text-slate-800">Zero-Custody Direct Pay:</strong>{' '}
+                                  {ord.supplier_payment_instructions ||
+                                    'Pay directly to supplier via M-Pesa Till/Paybill, Bank Transfer, or Cash on Delivery.'}
+                                  {ord.pos_receipt_no && (
+                                    <span className="block font-mono text-[#059669] font-semibold mt-0.5">
+                                      Supplier Receipt: {ord.pos_receipt_no}
+                                    </span>
+                                  )}
+                                </div>
+
                                 <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-100">
                                   {ord.status === 'ORDERED' && (
                                     <button
@@ -7676,7 +8136,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                       Mark Dispatched
                                     </button>
                                   )}
-                                  {ord.status !== 'DELIVERED' && (
+                                  {ord.status === 'DISPATCHED' && (
                                     <button
                                       type="button"
                                       disabled={saving}
@@ -7688,21 +8148,51 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                       Wholesaler Delivered
                                     </button>
                                   )}
+                                  {isReadyToConfirm && (
+                                    <button
+                                      type="button"
+                                      disabled={saving}
+                                      onClick={() => void handleQuickConfirmStockReceived(ord)}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#059669] hover:bg-[#047857] text-white text-[11px] font-bold shadow-xs"
+                                    >
+                                      <CheckCircle2 className="w-3 h-3" />
+                                      Confirm Stock Received
+                                    </button>
+                                  )}
                                   <button
                                     type="button"
                                     onClick={() => selectOrderForVerify(ord, skus)}
                                     className={`ml-auto px-3 py-1 rounded-lg text-[11px] font-bold ${
                                       selected
-                                        ? 'bg-[#059669] text-white'
-                                        : 'bg-slate-900 text-white hover:bg-slate-800'
+                                        ? 'bg-slate-900 text-white'
+                                        : 'border border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
                                     }`}
                                   >
-                                    {selected ? 'Verifying Below' : 'Receive Stock'}
+                                    {selected ? 'Verifying Below' : 'Verify Counts'}
                                   </button>
                                 </div>
                               </div>
                             );
                           })}
+                        </div>
+                      )}
+
+                      {declinedB2bOrders.length > 0 && (
+                        <div className="rounded-xl border border-red-200 bg-red-50/70 p-3 space-y-1.5 text-xs">
+                          <p className="font-bold text-[#D92B2B]">
+                            Declined Restock POs ({declinedB2bOrders.length})
+                          </p>
+                          <div className="space-y-1">
+                            {declinedB2bOrders.slice(0, 5).map((ord) => (
+                              <p key={ord.id} className="text-[11px] text-slate-700">
+                                <span className="font-mono font-bold text-slate-900">
+                                  {ord.order_code || ord.po_number}
+                                </span>{' '}
+                                · {ord.supplier_name}
+                                {ord.decline_reason ? ` — Reason: ${ord.decline_reason}` : ''}
+                              </p>
+                            ))}
+                          </div>
                         </div>
                       )}
                     </div>
@@ -10955,6 +11445,36 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   </div>
                 )}
 
+                {loadedB2bOrder && (
+                  <div className="rounded-2xl border border-[#BCE6C6] bg-[#ECF9F0] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-900 shadow-xs">
+                    <div className="space-y-0.5 min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="px-2 py-0.5 rounded-full bg-[#248F3B] text-white text-[10px] font-extrabold uppercase">
+                          B2B Order Loaded · {loadedB2bOrder.order_code || loadedB2bOrder.po_number}
+                        </span>
+                        <span className="font-bold text-slate-900">
+                          {loadedB2bOrder.buyer_business_name || 'Retailer'}
+                        </span>
+                        {loadedB2bOrder.buyer_phone && (
+                          <span className="font-mono text-[11px] text-slate-600">
+                            {loadedB2bOrder.buyer_phone}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-[#166534]">
+                        <strong>Zero-Custody Direct Payment:</strong> Collect payment directly via your M-Pesa Till/Paybill, Bank, or Cash, then submit POS Checkout below to deduct your stock, generate your KRA eTIMS receipt, and mark this order <strong>COMPLETED</strong>.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setLoadedB2bOrder(null)}
+                      className="px-3 py-1.5 rounded-xl border border-[#BCE6C6] bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 shrink-0"
+                    >
+                      Unload Order
+                    </button>
+                  </div>
+                )}
+
                 <section className="bento-glass p-5 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
@@ -13419,12 +13939,12 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
               </div>
             )}
 
-            {/* VENDOR MARKET & SAFARICOM DARAJA M-PESA EXPRESS ADS */}
+            {/* VERIFIED SUPPLIERS & WHOLESALERS DIRECTORY (STRICT B2B) & M-PESA EXPRESS ADS */}
             {tab === 'market' && !isCashierLocked && (
               <div className="space-y-5">
                 <SponsoredAdBanner
-                  ads={ads}
-                  heading="Live Store Promotions"
+                  ads={b2bSponsoredAds}
+                  heading="Featured Wholesale Deals"
                   accent="green"
                   onMessageUser={(uid, username, topic) =>
                     onOpenChat({ uid, username, topic })
@@ -13436,12 +13956,27 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <h2 className="text-lg font-bold text-slate-900">
-                          Public Vendor Prices Directory
+                          Verified Suppliers &amp; Wholesalers Directory
                         </h2>
                         <p className="text-xs text-slate-500">
-                          Browse live shop prices across Kenya. Published SKUs from your Inventory appear here automatically.
+                          Source bulk stock and compare wholesale carton prices across Kenya. Retail competitor prices are hidden to protect merchant margins.
                         </p>
                       </div>
+                      {(isWholesalerOrSupplier || incomingB2bOrders.length > 0) && (
+                        <button
+                          type="button"
+                          onClick={() => selectTab('b2b_inbox')}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-slate-800 shrink-0"
+                        >
+                          <Inbox className="w-3.5 h-3.5 text-[#248F3B]" />
+                          <span>Incoming B2B Orders</span>
+                          {incomingB2bUnreadCount > 0 && (
+                            <span className="px-1.5 py-0.2 rounded-full bg-[#F97316] text-white text-[10px] font-extrabold tabular-nums">
+                              {incomingB2bUnreadCount}
+                            </span>
+                          )}
+                        </button>
+                      )}
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -13451,7 +13986,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           type="text"
                           value={marketSearch}
                           onChange={(e) => setMarketSearch(e.target.value)}
-                          placeholder="Search product, shop name, town, or street..."
+                          placeholder="Search bulk product, wholesaler depot, town, or street..."
                           className="w-full rounded-xl border border-slate-300 pl-9 pr-3 py-2 text-sm min-h-[40px]"
                         />
                       </div>
@@ -13470,9 +14005,14 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     </div>
 
                     {filteredListings.length === 0 ? (
-                      <p className="text-sm text-slate-500 py-6 text-center">
-                        No matching vendor prices yet.
-                      </p>
+                      <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50/70 p-6 text-center space-y-1.5">
+                        <p className="text-sm font-semibold text-slate-800">
+                          No matching verified B2B wholesale listings yet.
+                        </p>
+                        <p className="text-xs text-slate-500 max-w-md mx-auto">
+                          Only verified Wholesalers &amp; Distributors appear here. Retail consumer listings remain strictly separated on the Consumer App.
+                        </p>
+                      </div>
                     ) : (
                       <div className="maze-bento-grid">
                         {filteredListings.map((item) => {
@@ -13487,113 +14027,149 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           );
                           const pillClass = stockBadge.badgeClass;
                           const itemVertical = getBusinessVertical(item.business_type || item.category);
+                          const unitsPerCase = item.custom_fields?.units_per_case?.trim() || '';
+                          const rawMoq = item.custom_fields?.min_order_qty?.trim() || '';
+                          const moqDisplay = rawMoq || `1 ${item.unit || 'carton'}`;
+                          const effectiveWholesalePrice = item.promo_price || item.price;
                           const itemBadges = formatCustomFieldBadges(
                             item.custom_fields,
                             item.business_type || item.category,
                             6
                           );
                           return (
-                          <div
-                            key={item.id}
-                            className="rounded-2xl border border-white/85 bg-white/78 backdrop-blur-md p-4 space-y-2 shadow-xs hover:bg-white/95 hover:border-[#2EAB48]/60 transition-all"
-                          >
-                            <div className="flex items-start justify-between gap-2">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <span
-                                  className="px-2 py-0.5 rounded-full text-[10px] font-bold border"
-                                  style={{
-                                    background: itemVertical.theme.tintBgCss,
-                                    borderColor: itemVertical.theme.tintBorderCss,
-                                    color: itemVertical.theme.tintTextHex,
-                                  }}
-                                >
-                                  {itemVertical.shortLabel}
-                                </span>
-                                {item.item_mode && (
-                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-700">
-                                    {item.item_mode}
+                            <div
+                              key={item.id}
+                              className="rounded-2xl border border-white/85 bg-white/82 backdrop-blur-md p-4 space-y-2.5 shadow-xs hover:bg-white/95 hover:border-[#2EAB48]/60 transition-all flex flex-col justify-between"
+                            >
+                              <div className="space-y-2">
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span
+                                      className="px-2 py-0.5 rounded-full text-[10px] font-bold border"
+                                      style={{
+                                        background: itemVertical.theme.tintBgCss,
+                                        borderColor: itemVertical.theme.tintBorderCss,
+                                        color: itemVertical.theme.tintTextHex,
+                                      }}
+                                    >
+                                      {item.verified_b2b_supplier
+                                        ? 'Verified B2B Supplier'
+                                        : itemVertical.shortLabel}
+                                    </span>
+                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 border border-amber-200 text-amber-900">
+                                      MOQ: {moqDisplay}
+                                    </span>
+                                  </div>
+                                  <div className="text-right shrink-0">
+                                    <span className="text-sm font-extrabold text-slate-900 tabular-nums block">
+                                      {formatMoney(effectiveWholesalePrice)}
+                                      <span className="text-[11px] font-medium text-slate-500">
+                                        {' '}/ {item.unit || 'carton'}
+                                        {unitsPerCase ? ` (${unitsPerCase})` : ''}
+                                      </span>
+                                    </span>
+                                  </div>
+                                </div>
+
+                                <div className="flex items-start gap-3">
+                                  <ProductThumbnail
+                                    title={item.product}
+                                    department={item.category}
+                                    imageUrl={item.image_url}
+                                    size="md"
+                                  />
+                                  <div className="flex-1 min-w-0">
+                                    <h3 className="text-sm font-bold text-slate-900 leading-snug break-words">
+                                      {item.product}
+                                    </h3>
+                                    {item.item_mode && (
+                                      <span className="inline-block mt-0.5 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 text-slate-700">
+                                        {item.item_mode}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <div className="flex items-start gap-1.5">
+                                  <StoreAvatar
+                                    icon={item.vendor_icon}
+                                    name={item.shop_name || item.vendor_username}
+                                    size="xs"
+                                    verified
+                                    role="vendor"
+                                  />
+                                  <p className="text-xs font-semibold text-[#2EAB48] leading-snug break-words whitespace-normal">
+                                    {item.shop_name || item.vendor_username}
+                                  </p>
+                                </div>
+
+                                <p className="text-xs text-slate-600 flex items-start gap-1">
+                                  <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
+                                  <span>
+                                    {item.exact_location}, {item.town}, {item.county}
                                   </span>
+                                </p>
+
+                                {itemBadges.length > 0 && (
+                                  <div className="flex flex-wrap gap-1">
+                                    {itemBadges.map((b) => (
+                                      <span
+                                        key={b.key}
+                                        className="px-2 py-0.5 rounded-md bg-slate-100 text-[10px] font-medium text-slate-700"
+                                      >
+                                        {b.label}: {b.value}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+
+                                {item.specs && (
+                                  <p className="text-[11px] text-slate-500 break-words leading-snug">
+                                    Specs: {item.specs}
+                                  </p>
                                 )}
                               </div>
-                              <span className="text-sm font-bold text-slate-900 tabular-nums shrink-0">
-                                {formatMoney(item.price)}
-                                <span className="text-[11px] font-normal text-slate-500">
-                                  /{item.unit}
-                                </span>
-                              </span>
-                            </div>
-                            <div className="flex items-start gap-3">
-                              <ProductThumbnail
-                                title={item.product}
-                                department={item.category}
-                                imageUrl={item.image_url}
-                                size="md"
-                              />
-                              <div className="flex-1 min-w-0">
-                                <h3 className="text-sm font-bold text-slate-900 leading-snug break-words">
-                                  {item.product}
-                                </h3>
-                              </div>
-                            </div>
-                            <div className="flex items-start gap-1.5">
-                              <StoreAvatar
-                                icon={item.vendor_icon}
-                                name={item.shop_name || item.vendor_username}
-                                size="xs"
-                                verified
-                                role="vendor"
-                              />
-                              <p className="text-xs font-semibold text-[#2EAB48] leading-snug break-words whitespace-normal">
-                                {item.shop_name || item.vendor_username}
-                              </p>
-                            </div>
-                            <p className="text-xs text-slate-600 flex items-start gap-1">
-                              <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
-                              <span>
-                                {item.exact_location}, {item.town}, {item.county}
-                              </span>
-                            </p>
-                            {itemBadges.length > 0 && (
-                              <div className="flex flex-wrap gap-1">
-                                {itemBadges.map((b) => (
-                                  <span
-                                    key={b.key}
-                                    className="px-2 py-0.5 rounded-md bg-slate-100 text-[10px] font-medium text-slate-700"
-                                  >
-                                    {b.label}: {b.value}
-                                  </span>
-                                ))}
-                              </div>
-                            )}
-                            {item.specs && (
-                              <p className="text-[11px] text-slate-500 break-words leading-snug">
-                                Specs: {item.specs}
-                              </p>
-                            )}
-                            <div className="flex items-center justify-between text-[11px] text-slate-500 pt-1">
-                              <span
-                                className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold tabular-nums ${pillClass}`}
-                              >
-                                {stockBadge.label}
-                              </span>
-                              {item.allow_message && item.vendor_uid !== session.uid && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    onOpenChat({
-                                      uid: item.vendor_uid,
-                                      username: item.vendor_username,
-                                      topic: `Inquiry about ${item.product} (${formatMoney(item.price)})`,
-                                    })
-                                  }
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white font-semibold"
+
+                              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 pt-2 border-t border-slate-100">
+                                <span
+                                  className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold tabular-nums ${pillClass}`}
                                 >
-                                  <MessageCircle className="w-3 h-3" />
-                                  Message
-                                </button>
-                              )}
+                                  {stockBadge.label}
+                                </span>
+                                {item.vendor_uid === session.uid ? (
+                                  <span className="px-2.5 py-1 rounded-xl bg-slate-100 text-slate-700 font-semibold">
+                                    Your Wholesale Listing
+                                  </span>
+                                ) : (
+                                  <div className="flex items-center gap-1.5 ml-auto">
+                                    {item.allow_message && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          onOpenChat({
+                                            uid: item.vendor_uid,
+                                            username: item.vendor_username,
+                                            topic: `Wholesale inquiry: ${item.product} (${formatMoney(effectiveWholesalePrice)})`,
+                                          })
+                                        }
+                                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold"
+                                      >
+                                        <MessageCircle className="w-3 h-3" />
+                                        Chat
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => openRestockOrderModal(item)}
+                                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white font-bold shadow-xs"
+                                    >
+                                      <ShoppingBag className="w-3 h-3" />
+                                      Order Restock (PO)
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
                             </div>
-                          </div>
                           );
                         })}
                       </div>
@@ -13894,6 +14470,359 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     )}
                   </section>
                 </div>
+              </div>
+            )}
+
+            {/* WHOLESALER INCOMING B2B RESTOCK ORDERS INBOX (DIRECT ZERO-CUSTODY) */}
+            {tab === 'b2b_inbox' && !isCashierLocked && (
+              <div className="space-y-5">
+                <section className="bento-glass p-5 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="text-lg font-bold text-slate-900">
+                          Incoming B2B Orders
+                        </h2>
+                        <span className="px-2.5 py-0.5 rounded-full bg-[#ECF9F0] border border-[#BCE6C6] text-[#248F3B] text-[11px] font-bold">
+                          Zero-Custody · Direct Settlement
+                        </span>
+                        {incomingB2bUnreadCount > 0 && (
+                          <span className="px-2.5 py-0.5 rounded-full bg-[#F97316] text-white text-[11px] font-extrabold tabular-nums">
+                            {incomingB2bUnreadCount} Pending
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-600">
+                        Review incoming retailer restock orders, modify quantities if needed, contact buyers directly on WhatsApp/phone, and load accepted orders straight into your POS Checkout. Auto-refreshes every 15 seconds.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void refreshIncomingB2bOrders()}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      Refresh Inbox
+                    </button>
+                  </div>
+
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/75 px-4 py-2.5 text-xs text-emerald-950 flex items-start gap-2.5">
+                    <ShieldCheck className="w-4 h-4 text-[#059669] shrink-0 mt-0.5" />
+                    <p>
+                      <strong>No Platform Middleman:</strong> Retailers pay you directly (your M-Pesa Till/Paybill, Bank Transfer, or Cash on Delivery). Click <strong>Load into My POS Checkout</strong> to record payment yourself, deduct stock, and issue your own KRA eTIMS receipt.
+                    </p>
+                  </div>
+
+                  {incomingB2bOrders.length === 0 ? (
+                    <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50/70 p-8 text-center space-y-2">
+                      <Inbox className="w-8 h-8 text-slate-400 mx-auto" />
+                      <p className="text-sm font-bold text-slate-800">
+                        No incoming B2B restock orders yet
+                      </p>
+                      <p className="text-xs text-slate-500 max-w-md mx-auto">
+                        When retail businesses click <strong>Order Restock (PO)</strong> on your wholesale SKUs in the Suppliers Directory, their orders appear here in real time.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-4">
+                      {incomingB2bOrders.map((ord) => {
+                        const isModifying = modifyingB2bOrderId === ord.id;
+                        const isDeclining = decliningB2bOrderId === ord.id;
+                        const waUrl = formatWhatsAppUrl(
+                          ord.buyer_phone,
+                          `Hello ${ord.buyer_business_name || 'Partner'}, regarding your Maze B2B Restock Order ${ord.order_code || ord.po_number} (${formatMoney(ord.total_ordered_kes)}).`
+                        );
+                        const statusPillClass =
+                          ord.status === 'PENDING_SUPPLIER'
+                            ? 'bg-amber-100 text-amber-900'
+                            : ord.status === 'ACCEPTED'
+                              ? 'bg-blue-100 text-[#1F5FCF]'
+                              : ord.status === 'COMPLETED' || ord.status === 'RECEIVED'
+                                ? 'bg-emerald-100 text-[#059669]'
+                                : ord.status === 'DECLINED'
+                                  ? 'bg-red-100 text-[#D92B2B]'
+                                  : 'bg-slate-100 text-slate-700';
+
+                        return (
+                          <div
+                            key={ord.id}
+                            className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-3 shadow-xs"
+                          >
+                            <div className="flex flex-wrap items-start justify-between gap-3">
+                              <div className="space-y-1 min-w-0">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="font-mono text-sm font-extrabold text-slate-900">
+                                    {ord.order_code || ord.po_number}
+                                  </span>
+                                  <span
+                                    className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${statusPillClass}`}
+                                  >
+                                    {ord.status.replace(/_/g, ' ')}
+                                  </span>
+                                  {ord.fulfillment_type && (
+                                    <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[10px] font-semibold">
+                                      {ord.fulfillment_type}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-700">
+                                  <span className="inline-flex items-center gap-1 font-bold text-slate-900">
+                                    <Building2 className="w-3.5 h-3.5 text-slate-500" />
+                                    {ord.buyer_business_name || 'Retail Business'}
+                                  </span>
+                                  {ord.buyer_location && (
+                                    <span className="inline-flex items-center gap-1 text-slate-600">
+                                      <MapPin className="w-3.5 h-3.5 text-slate-400" />
+                                      {ord.buyer_location}
+                                    </span>
+                                  )}
+                                  {ord.buyer_phone && (
+                                    <span className="inline-flex items-center gap-1 font-mono text-slate-700">
+                                      <Phone className="w-3.5 h-3.5 text-slate-400" />
+                                      {ord.buyer_phone}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-2">
+                                {waUrl && (
+                                  <a
+                                    href={waUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#25D366] hover:bg-[#1EBE5B] text-white text-xs font-bold shadow-xs"
+                                  >
+                                    <MessageCircle className="w-3.5 h-3.5" />
+                                    WhatsApp Buyer
+                                  </a>
+                                )}
+                                <div className="text-right">
+                                  <p className="text-[10px] uppercase font-bold text-slate-500">
+                                    Order Total (Direct Pay)
+                                  </p>
+                                  <p className="text-base font-extrabold text-slate-900 tabular-nums">
+                                    {formatMoney(ord.total_ordered_kes)}
+                                  </p>
+                                </div>
+                              </div>
+                            </div>
+
+                            {ord.notes && (
+                              <p className="text-xs text-slate-600 bg-slate-50 rounded-xl px-3 py-2 border border-slate-100">
+                                <strong>Buyer Note:</strong> {ord.notes}
+                              </p>
+                            )}
+
+                            {/* Itemized Quantities */}
+                            <div className="overflow-x-auto rounded-xl border border-slate-200">
+                              <table className="w-full text-left text-xs">
+                                <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
+                                  <tr>
+                                    <th className="py-2 px-3 font-semibold">Item</th>
+                                    <th className="py-2 px-3 font-semibold text-right">Qty</th>
+                                    <th className="py-2 px-3 font-semibold text-right">Wholesale Cost</th>
+                                    <th className="py-2 px-3 font-semibold text-right">Line Total</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-100">
+                                  {ord.items.map((item) => {
+                                    const draftQty = isModifying
+                                      ? modifyingB2bQtys[item.line_id] ?? String(item.ordered_qty)
+                                      : String(item.ordered_qty);
+                                    const effQty = isModifying
+                                      ? Math.max(0.01, Number(draftQty || 0))
+                                      : item.ordered_qty;
+                                    return (
+                                      <tr key={item.line_id}>
+                                        <td className="py-2 px-3 font-semibold text-slate-900">
+                                          {item.item_name}
+                                          <span className="block text-[10px] font-normal text-slate-500">
+                                            {item.unit}
+                                            {item.units_per_case ? ` (${item.units_per_case})` : ''}
+                                          </span>
+                                        </td>
+                                        <td className="py-2 px-3 text-right tabular-nums">
+                                          {isModifying ? (
+                                            <input
+                                              type="number"
+                                              min="0.01"
+                                              step="0.01"
+                                              aria-label={`Modify quantity for ${item.item_name}`}
+                                              value={draftQty}
+                                              onChange={(e) =>
+                                                setModifyingB2bQtys((prev) => ({
+                                                  ...prev,
+                                                  [item.line_id]: e.target.value,
+                                                }))
+                                              }
+                                              className="w-24 rounded-lg border border-slate-300 px-2 py-1 text-right text-xs font-bold tabular-nums"
+                                            />
+                                          ) : (
+                                            `${formatQty(item.ordered_qty)} ${item.unit}`
+                                          )}
+                                        </td>
+                                        <td className="py-2 px-3 text-right tabular-nums">
+                                          {formatMoney(item.unit_cost)}
+                                        </td>
+                                        <td className="py-2 px-3 text-right font-bold tabular-nums">
+                                          {formatMoney(effQty * item.unit_cost)}
+                                        </td>
+                                      </tr>
+                                    );
+                                  })}
+                                </tbody>
+                              </table>
+                            </div>
+
+                            {isDeclining && (
+                              <div className="rounded-xl border border-red-200 bg-red-50 p-3 flex flex-wrap items-center gap-2">
+                                <input
+                                  type="text"
+                                  value={declineB2bReason}
+                                  onChange={(e) => setDeclineB2bReason(e.target.value)}
+                                  placeholder="Optional reason (e.g. Out of stock until Friday)"
+                                  className="flex-1 min-w-[200px] rounded-xl border border-red-200 bg-white px-3 py-1.5 text-xs"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={saving}
+                                  onClick={() =>
+                                    void handleSupplierB2bAction(ord.id, 'decline', {
+                                      decline_reason: declineB2bReason.trim() || undefined,
+                                    })
+                                  }
+                                  className="px-3 py-1.5 rounded-xl bg-[#D92B2B] text-white text-xs font-bold"
+                                >
+                                  Confirm Decline
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setDecliningB2bOrderId(null);
+                                    setDeclineB2bReason('');
+                                  }}
+                                  className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            )}
+
+                            {/* Wholesaler Actions */}
+                            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-100 text-xs">
+                              <div className="text-[11px] text-slate-500">
+                                {ord.pos_receipt_no ? (
+                                  <span className="font-mono text-[#059669] font-semibold">
+                                    POS Receipt: {ord.pos_receipt_no}
+                                    {ord.etims_cu_invc_no ? ` · eTIMS ${ord.etims_cu_invc_no}` : ''}
+                                  </span>
+                                ) : ord.decline_reason ? (
+                                  <span className="text-[#D92B2B]">
+                                    Declined: {ord.decline_reason}
+                                  </span>
+                                ) : (
+                                  <span>
+                                    Settlement: Direct M-Pesa / Bank / Cash between merchant &amp; supplier
+                                  </span>
+                                )}
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-2 ml-auto">
+                                {ord.status === 'PENDING_SUPPLIER' && !isModifying && (
+                                  <button
+                                    type="button"
+                                    disabled={saving}
+                                    onClick={() => void handleSupplierB2bAction(ord.id, 'accept')}
+                                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold"
+                                  >
+                                    <Check className="w-3.5 h-3.5" />
+                                    Accept
+                                  </button>
+                                )}
+
+                                {(ord.status === 'PENDING_SUPPLIER' || ord.status === 'ACCEPTED') && (
+                                  isModifying ? (
+                                    <>
+                                      <button
+                                        type="button"
+                                        disabled={saving}
+                                        onClick={() =>
+                                          void handleSupplierB2bAction(ord.id, 'modify', {
+                                            items: ord.items.map((it) => ({
+                                              line_id: it.line_id,
+                                              ordered_qty: Math.max(
+                                                0.01,
+                                                Number(modifyingB2bQtys[it.line_id] || it.ordered_qty)
+                                              ),
+                                            })),
+                                          })
+                                        }
+                                        className="px-3 py-1.5 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white font-bold"
+                                      >
+                                        Save Modified Quantities
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setModifyingB2bOrderId(null)}
+                                        className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white font-semibold text-slate-700"
+                                      >
+                                        Cancel
+                                      </button>
+                                    </>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      disabled={saving}
+                                      onClick={() => {
+                                        const init: Record<string, string> = {};
+                                        for (const it of ord.items) {
+                                          init[it.line_id] = String(it.ordered_qty);
+                                        }
+                                        setModifyingB2bQtys(init);
+                                        setModifyingB2bOrderId(ord.id);
+                                      }}
+                                      className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 font-semibold text-slate-800"
+                                    >
+                                      Modify Quantities
+                                    </button>
+                                  )
+                                )}
+
+                                {(ord.status === 'PENDING_SUPPLIER' || ord.status === 'ACCEPTED') &&
+                                  !isDeclining && (
+                                    <button
+                                      type="button"
+                                      disabled={saving}
+                                      onClick={() => {
+                                        setDecliningB2bOrderId(ord.id);
+                                        setDeclineB2bReason('');
+                                      }}
+                                      className="px-3 py-1.5 rounded-xl border border-red-200 bg-white hover:bg-red-50 text-[#D92B2B] font-semibold"
+                                    >
+                                      Decline
+                                    </button>
+                                  )}
+
+                                {(ord.status === 'PENDING_SUPPLIER' || ord.status === 'ACCEPTED') && (
+                                  <button
+                                    type="button"
+                                    disabled={saving}
+                                    onClick={() => handleLoadB2bOrderToPos(ord)}
+                                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white font-bold shadow-xs"
+                                  >
+                                    <ShoppingBag className="w-3.5 h-3.5" />
+                                    Load into My POS Checkout
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
               </div>
             )}
 
@@ -15354,8 +16283,23 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         onClick={() => selectTab('market')}
                         className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white/95 hover:bg-slate-50 text-slate-800 text-xs font-semibold transition-colors"
                       >
-                        {isStoreApp ? 'Store Offers & Drafts' : 'Promote via M-Pesa'}
+                        {isStoreApp ? 'Store Offers & Drafts' : 'Verified Suppliers & Ads'}
                       </button>
+                      {(isWholesalerOrSupplier || incomingB2bOrders.length > 0) && (
+                        <button
+                          type="button"
+                          onClick={() => selectTab('b2b_inbox')}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#BCE6C6] bg-[#ECF9F0] hover:bg-emerald-100 text-[#248F3B] text-xs font-bold transition-colors"
+                        >
+                          <Inbox className="w-3.5 h-3.5" />
+                          <span>Incoming B2B Orders</span>
+                          {incomingB2bUnreadCount > 0 && (
+                            <span className="px-1.5 py-0.2 rounded-full bg-[#F97316] text-white text-[10px] font-extrabold tabular-nums">
+                              {incomingB2bUnreadCount}
+                            </span>
+                          )}
+                        </button>
+                      )}
                     </div>
                   </div>
                 </section>
@@ -17623,6 +18567,158 @@ Body:
         onBlindCloseShift={handleBlindCloseShift}
         onNotify={(msg) => onNotify(msg)}
       />
+      {restockOrderModalListing && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-lg rounded-3xl bg-white border border-slate-200 shadow-2xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3 bg-slate-50">
+              <div className="min-w-0">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[#248F3B]">
+                  Direct B2B Purchase Order
+                </p>
+                <h3 className="text-base font-extrabold text-slate-900 truncate">
+                  Order Restock: {restockOrderModalListing.product}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRestockOrderModalListing(null)}
+                aria-label="Close restock order modal"
+                className="p-2 rounded-xl border border-slate-200 bg-white text-slate-500 hover:text-slate-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmitB2bRestockOrder} className="p-5 space-y-4 text-xs">
+              <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3.5 space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-slate-900 text-sm">
+                    {restockOrderModalListing.shop_name || restockOrderModalListing.vendor_username}
+                  </span>
+                  <span className="font-extrabold text-[#248F3B] tabular-nums text-sm">
+                    {formatMoney(
+                      restockOrderModalListing.promo_price || restockOrderModalListing.price
+                    )}{' '}
+                    / {restockOrderModalListing.unit || 'carton'}
+                  </span>
+                </div>
+                <p className="text-slate-600">
+                  {restockOrderModalListing.exact_location}, {restockOrderModalListing.town},{' '}
+                  {restockOrderModalListing.county}
+                  {restockOrderModalListing.custom_fields?.units_per_case
+                    ? ` · Pack: ${restockOrderModalListing.custom_fields.units_per_case}`
+                    : ''}
+                  {restockOrderModalListing.custom_fields?.min_order_qty
+                    ? ` · MOQ: ${restockOrderModalListing.custom_fields.min_order_qty}`
+                    : ''}
+                </p>
+              </div>
+
+              <div className="rounded-2xl border border-amber-200 bg-amber-50/90 px-3.5 py-2.5 text-amber-950 leading-snug">
+                <strong>Zero-Custody Direct Payment:</strong> Maze® does not hold funds or act as a payment middleman. You settle payment directly with the wholesaler via their M-Pesa Till/Paybill, Bank Transfer, or Cash on Delivery.
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Order Quantity ({restockOrderModalListing.unit || 'cartons'}) *
+                  </label>
+                  <input
+                    type="number"
+                    min={parseLeadingPositiveNumber(
+                      restockOrderModalListing.custom_fields?.min_order_qty,
+                      1
+                    )}
+                    step="0.01"
+                    required
+                    value={restockOrderQty}
+                    onChange={(e) => setRestockOrderQty(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold tabular-nums min-h-[40px]"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Fulfillment Preference
+                  </label>
+                  <select
+                    value={restockOrderFulfillment}
+                    onChange={(e) => setRestockOrderFulfillment(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm min-h-[40px]"
+                  >
+                    <option value="Depot Pickup">Depot Pickup</option>
+                    <option value="Wholesaler Van Delivery">Wholesaler Van Delivery</option>
+                    <option value="Courier / Lorry Dispatch">Courier / Lorry Dispatch</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Planned Direct Settlement Terms
+                </label>
+                <select
+                  value={restockOrderPaymentStatus}
+                  onChange={(e) =>
+                    setRestockOrderPaymentStatus(e.target.value as 'paid' | 'credit')
+                  }
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm min-h-[40px]"
+                >
+                  <option value="credit">Direct Supplier Credit / Pay on Delivery (AP 2010)</option>
+                  <option value="paid">Direct M-Pesa / Bank / Cash on Order (1010)</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Delivery Instructions / Note (optional)
+                </label>
+                <input
+                  type="text"
+                  value={restockOrderNotes}
+                  onChange={(e) => setRestockOrderNotes(e.target.value)}
+                  placeholder="e.g. Call 07XX before offloading at back gate"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs min-h-[38px]"
+                />
+              </div>
+
+              <div className="rounded-xl bg-slate-100 px-3.5 py-2.5 flex items-center justify-between">
+                <span className="font-semibold text-slate-700">Estimated PO Total</span>
+                <strong className="text-base font-extrabold text-slate-900 tabular-nums">
+                  {formatMoney(
+                    Math.max(0, Number(restockOrderQty || 0)) *
+                      Math.max(
+                        0,
+                        Number(
+                          restockOrderModalListing.promo_price ||
+                            restockOrderModalListing.price ||
+                            0
+                        )
+                      )
+                  )}
+                </strong>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setRestockOrderModalListing(null)}
+                  className="px-4 py-2 rounded-xl border border-slate-300 bg-white font-semibold text-slate-700"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white font-bold disabled:opacity-60"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  {saving ? 'Sending PO...' : 'Send Restock Order (PO)'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

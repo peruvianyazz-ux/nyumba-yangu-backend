@@ -907,7 +907,7 @@ test('Worker concurrent sign-in succeeds for admin and dev1 without cross-reques
   // First request fails mid-DDL without poisoning module-level shared promises for subsequent requests
   const failedInitResp = await workerApp.fetch(new Request('https://example.workers.dev/api/policies'), env);
   assert.equal(failedInitResp.status, 500);
-  assert.equal(kv.get('schema:extended_v12'), undefined);
+  assert.equal(kv.get('schema:extended_v13'), undefined);
 
   // Burst concurrent sign-ins for admin and dev1 must all resolve independently
   const [adminRes, dev1Res, policiesRes] = await Promise.all([
@@ -943,7 +943,7 @@ test('Worker concurrent sign-in succeeds for admin and dev1 without cross-reques
   assert.ok(dev1Json.token);
 
   assert.equal(policiesRes.status, 200);
-  assert.equal(kv.get('schema:extended_v12')?.v, '1');
+  assert.equal(kv.get('schema:extended_v13')?.v, '1');
 
   // Guard against re-introducing cross-request promise caches in Worker code
   const workerSource = fs.readFileSync(path.join(process.cwd(), 'worker/index.ts'), 'utf8');
@@ -5722,3 +5722,399 @@ test('Consumer Vendor Prices uses Crisp Red & White supermarket header, 6-col/2-
   assert.equal(viewSrc.includes('Add to Trip'), true);
   assert.equal(viewSrc.includes('Message Vendor'), true);
 });
+
+test('Strict B2B Filtering hides retail consumer prices from Maze Business while preserving full Consumer App feed', async () => {
+  const { isWholesaleB2bAd, isWholesaleB2bListing } = await import(
+    '../src/shared/businessVerticals.ts'
+  );
+  const kv = new MemoryKvClient();
+  const store = new HouseholdStore(kv);
+
+  const retailUser = makeTestUser({
+    uid: 'usr_retail_shop',
+    username: 'westlands_retail',
+    role: 'vendor',
+    vendor_profile: {
+      shop_name: 'Westlands Mini Mart',
+      store_slug: 'westlands-mini-mart',
+      county: 'Nairobi',
+      town: 'Westlands',
+      exact_location: 'Sarit Way',
+      contact_info: '0700111222',
+      business_type: 'Shopping',
+    },
+  });
+  const foodUser = makeTestUser({
+    uid: 'usr_food_shop',
+    username: 'kilimani_cafe',
+    role: 'vendor',
+    vendor_profile: {
+      shop_name: 'Kilimani Cafe',
+      store_slug: 'kilimani-cafe',
+      county: 'Nairobi',
+      town: 'Kilimani',
+      exact_location: 'Argwings Rd',
+      contact_info: '0700111333',
+      business_type: 'Food',
+    },
+  });
+  const wholesalerUser = makeTestUser({
+    uid: 'usr_wh_depot',
+    username: 'industrial_depot',
+    role: 'vendor',
+    vendor_profile: {
+      shop_name: 'Industrial Area Wholesale Depot',
+      store_slug: 'industrial-area-wholesale-depot',
+      county: 'Nairobi',
+      town: 'Industrial Area',
+      exact_location: 'Likoni Rd Godown 4',
+      contact_info: '0722444555',
+      business_type: 'Wholesalers & Distributors',
+    },
+  });
+  const taggedB2bUser = makeTestUser({
+    uid: 'usr_tagged_b2b',
+    username: 'millers_b2b',
+    role: 'vendor',
+    vendor_profile: {
+      shop_name: 'Rift Valley Millers B2B',
+      store_slug: 'rift-valley-millers-b2b',
+      county: 'Nakuru',
+      town: 'Nakuru',
+      exact_location: 'Kenyatta Ave',
+      contact_info: '0733555666',
+      business_type: 'Shopping',
+      verified_b2b_supplier: true,
+    },
+  });
+
+  await kv.set(USER_RECORD_PREFIX + retailUser.uid, JSON.stringify(retailUser));
+  await kv.set(USER_RECORD_PREFIX + foodUser.uid, JSON.stringify(foodUser));
+  await kv.set(USER_RECORD_PREFIX + wholesalerUser.uid, JSON.stringify(wholesalerUser));
+  await kv.set(USER_RECORD_PREFIX + taggedB2bUser.uid, JSON.stringify(taggedB2bUser));
+  await kv.set(
+    USERS_KEY,
+    JSON.stringify([retailUser.uid, foodUser.uid, wholesalerUser.uid, taggedB2bUser.uid])
+  );
+
+  await store.bulkSaveVendorSkus(
+    retailUser,
+    [
+      {
+        id: 'ret_sku_1',
+        name: 'Exe Unga 2kg',
+        category: 'Shopping',
+        unit: 'pack(s)',
+        cost_price: 150,
+        sell_price: 195,
+        units_remaining: 40,
+        reorder_level: 10,
+        published: true,
+      },
+    ],
+    []
+  );
+  await store.bulkSaveVendorSkus(
+    foodUser,
+    [
+      {
+        id: 'food_sku_1',
+        name: 'Chicken Pilau Plate',
+        category: 'Food',
+        unit: 'plate',
+        cost_price: 200,
+        sell_price: 450,
+        units_remaining: 25,
+        reorder_level: 5,
+        published: true,
+      },
+    ],
+    []
+  );
+  await store.bulkSaveVendorSkus(
+    wholesalerUser,
+    [
+      {
+        id: 'wh_sku_1',
+        name: 'Exe Unga 2kg Bale',
+        category: 'Wholesalers & Distributors',
+        unit: 'bale',
+        cost_price: 1700,
+        sell_price: 1850,
+        units_remaining: 200,
+        reorder_level: 20,
+        published: true,
+        custom_fields: { units_per_case: '12 x 2kg', min_order_qty: '5 Bales' },
+      },
+    ],
+    []
+  );
+  await store.bulkSaveVendorSkus(
+    taggedB2bUser,
+    [
+      {
+        id: 'tag_sku_1',
+        name: 'Maize Flour Bulk Sack 50kg',
+        category: 'Shopping',
+        unit: 'bag',
+        cost_price: 3100,
+        sell_price: 3400,
+        units_remaining: 150,
+        reorder_level: 15,
+        published: true,
+      },
+    ],
+    []
+  );
+
+  // Unfiltered Consumer App feed returns all 4 listings
+  const consumerFeed = await store.getVendorFeed(null);
+  const consumerListings = consumerFeed.listings || [];
+  assert.equal(consumerListings.length, 4);
+
+  // Strict B2B Business feed hides retail & food consumer shops
+  const b2bFeed = await store.getVendorFeed(null, { b2bOnly: true });
+  const b2bListings = b2bFeed.listings || [];
+  assert.equal(b2bListings.length, 2);
+  const b2bVendorIds = new Set(b2bListings.map((l) => l.vendor_uid));
+  assert.equal(b2bVendorIds.has(wholesalerUser.uid), true);
+  assert.equal(b2bVendorIds.has(taggedB2bUser.uid), true);
+  assert.equal(b2bVendorIds.has(retailUser.uid), false);
+  assert.equal(b2bVendorIds.has(foodUser.uid), false);
+  assert.equal(b2bListings.every((l) => isWholesaleB2bListing(l)), true);
+
+  // Ad helper excludes retail ads and includes wholesaler / verified B2B supplier ads
+  assert.equal(
+    isWholesaleB2bAd({ owner_business_type: 'Shopping', department: 'Shopping' }),
+    false
+  );
+  assert.equal(
+    isWholesaleB2bAd({ owner_business_type: 'Wholesalers & Distributors' }),
+    true
+  );
+  assert.equal(
+    isWholesaleB2bAd({ owner_business_type: 'Shopping', verified_b2b_supplier: true }),
+    true
+  );
+});
+
+test('Zero-Custody Direct B2B Restock Order Inbox: submit -> modify & accept -> POS checkout -> Confirm Stock Received', async () => {
+  const kv = new MemoryKvClient();
+  const store = new HouseholdStore(kv);
+
+  const buyer = makeTestUser({
+    uid: 'usr_ret_po',
+    username: 'ngara_mart',
+    role: 'vendor',
+    vendor_profile: {
+      shop_name: 'Ngara Corner Mart',
+      store_slug: 'ngara-corner-mart',
+      county: 'Nairobi',
+      town: 'Ngara',
+      exact_location: 'Muranga Rd',
+      contact_info: '0711888999',
+      business_type: 'Shopping',
+    },
+  });
+  const wholesaler = makeTestUser({
+    uid: 'usr_wh_inbox',
+    username: 'nairobi_wholesalers',
+    role: 'vendor',
+    vendor_profile: {
+      shop_name: 'Nairobi Cash & Carry Depot',
+      store_slug: 'nairobi-cash-carry-depot',
+      county: 'Nairobi',
+      town: 'Industrial Area',
+      exact_location: 'Enterprise Rd',
+      contact_info: '0722777888',
+      business_type: 'Wholesalers & Distributors',
+    },
+  });
+  const admin = makeTestUser({ uid: 'usr_admin_b2b2', username: 'admin_b2b2', admin: true });
+  await kv.set(USER_RECORD_PREFIX + admin.uid, JSON.stringify(admin));
+  await kv.set(USER_RECORD_PREFIX + buyer.uid, JSON.stringify(buyer));
+  await kv.set(USER_RECORD_PREFIX + wholesaler.uid, JSON.stringify(wholesaler));
+  await kv.set(USERS_KEY, JSON.stringify([admin.uid, buyer.uid, wholesaler.uid]));
+
+  await store.adminResolveSubscriptionPayment(admin, {
+    action: 'record_direct',
+    uid: buyer.uid,
+    tier: 'growth',
+    billing: 'monthly',
+    method: 'mpesa_stk',
+    reference: 'SAAS-B2B-INBOX-1',
+    reason: 'Growth subscription for buyer',
+  });
+  await store.adminResolveSubscriptionPayment(admin, {
+    action: 'record_direct',
+    uid: wholesaler.uid,
+    tier: 'growth',
+    billing: 'monthly',
+    method: 'mpesa_stk',
+    reference: 'SAAS-B2B-INBOX-2',
+    reason: 'Growth subscription for wholesaler',
+  });
+
+  // Buyer starts with 5 cartons @ KES 1,700
+  await store.bulkSaveVendorSkus(
+    buyer,
+    [
+      {
+        id: 'buyer_oil_ctn',
+        name: 'Fresh Fri Cooking Oil Carton',
+        category: 'Pantry & Kitchen',
+        unit: 'carton',
+        cost_price: 1700,
+        sell_price: 2200,
+        units_remaining: 5,
+        reorder_level: 3,
+        published: true,
+      },
+    ],
+    []
+  );
+
+  // Wholesaler has 100 cartons @ KES 1,850 wholesale sell price
+  await store.bulkSaveVendorSkus(
+    wholesaler,
+    [
+      {
+        id: 'wh_oil_ctn',
+        name: 'Fresh Fri Cooking Oil Carton',
+        category: 'Wholesalers & Distributors',
+        unit: 'carton',
+        cost_price: 1600,
+        sell_price: 1850,
+        units_remaining: 100,
+        reorder_level: 10,
+        published: true,
+        custom_fields: { units_per_case: '12 x 1L', min_order_qty: '3 Cartons' },
+      },
+    ],
+    []
+  );
+
+  // 1. Retailer clicks "Order Restock (PO)" -> creates B2B-XXXX PENDING_SUPPLIER on both buyer & wholesaler
+  const created = await store.createB2bRestockOrder(buyer, {
+    supplier_business_id: wholesaler.uid,
+    supplier_name: 'Nairobi Cash & Carry Depot',
+    buyer_business_name: 'Ngara Corner Mart',
+    buyer_location: 'Muranga Rd, Ngara, Nairobi',
+    buyer_phone: '0711888999',
+    fulfillment_type: 'Depot Pickup',
+    payment_status: 'credit',
+    status: 'PENDING_SUPPLIER',
+    items: [
+      {
+        sku_id: 'buyer_oil_ctn',
+        listing_id: `${wholesaler.uid}:wh_oil_ctn`,
+        item_name: 'Fresh Fri Cooking Oil Carton',
+        category: 'Wholesalers & Distributors',
+        unit: 'carton',
+        units_per_case: '12 x 1L',
+        moq: 3,
+        ordered_qty: 10,
+        unit_cost: 1850,
+      },
+    ],
+  });
+
+  assert.equal(created.order.status, 'PENDING_SUPPLIER');
+  assert.match(created.order.order_code || '', /^B2B-/);
+  assert.equal(created.order.total_ordered_kes, 18500);
+
+  // Wholesaler sees incoming order & unread badge = 1
+  const inbox1 = await store.listB2bRestockOrders(wholesaler);
+  assert.equal(inbox1.incoming_unread_count, 1);
+  assert.equal(inbox1.incoming_b2b_orders[0].buyer_business_name, 'Ngara Corner Mart');
+  assert.equal(inbox1.incoming_b2b_orders[0].buyer_phone, '0711888999');
+
+  // 2. Wholesaler modifies quantity (10 -> 8 cartons) & accepts
+  const lineId = created.order.items[0].line_id;
+  const modified = await store.supplierActionB2bRestockOrder(wholesaler, {
+    order_id: created.order.id,
+    action: 'modify',
+    items: [{ line_id: lineId, ordered_qty: 8 }],
+  });
+  assert.equal(modified.order.status, 'ACCEPTED');
+  assert.equal(modified.order.items[0].ordered_qty, 8);
+  assert.equal(modified.order.total_ordered_kes, 14800);
+  assert.equal(modified.incoming_unread_count, 0);
+
+  // Buyer sees ACCEPTED order and modified qty = 8
+  const buyerInboxAfterModify = await store.listB2bRestockOrders(buyer);
+  assert.equal(buyerInboxAfterModify.b2b_restock_orders[0].status, 'ACCEPTED');
+  assert.equal(buyerInboxAfterModify.b2b_restock_orders[0].items[0].ordered_qty, 8);
+
+  // 3. Wholesaler loads into their own POS Checkout & records sale directly (M-Pesa / Cash)
+  const today = new Date().toISOString().slice(0, 10);
+  const saleRes = await store.recordVendorSales(
+    wholesaler,
+    [
+      {
+        sku_id: 'wh_oil_ctn',
+        qty: 8,
+        unit_price: 1850,
+        payment_method: 'mpesa',
+        payment_reference: 'UJK81DIRECT',
+        customer_name: 'Ngara Corner Mart',
+        customer_phone: '0711888999',
+      },
+    ],
+    today,
+    undefined,
+    undefined,
+    created.order.id
+  );
+  // Wholesaler inventory deducted 100 -> 92
+  assert.equal(saleRes.skus.find((s) => s.id === 'wh_oil_ctn')?.units_remaining, 92);
+
+  // Order automatically marked COMPLETED on both wholesaler & buyer, while buyer stock STILL stays at 5!
+  const inboxAfterPos = await store.listB2bRestockOrders(wholesaler);
+  assert.equal(inboxAfterPos.incoming_b2b_orders[0].status, 'COMPLETED');
+  assert.ok(inboxAfterPos.incoming_b2b_orders[0].pos_receipt_no);
+
+  const buyerBeforeConfirm = await store.getBusinessState(buyer);
+  assert.equal(buyerBeforeConfirm.b2b_restock_orders?.[0]?.status, 'COMPLETED');
+  assert.equal(
+    buyerBeforeConfirm.skus.find((s) => s.id === 'buyer_oil_ctn')?.units_remaining,
+    5
+  );
+
+  // 4. Buyer clicks "Confirm Stock Received" (confirm_all: true) -> increments inventory + WAC + ERP journal
+  const received = await store.receiveB2bRestockOrder(buyer, {
+    order_id: created.order.id,
+    confirm_all: true,
+    received_date: today,
+    payment_status: 'credit',
+    verified_by: 'ngara_mart',
+  });
+  // Inventory: 5 + 8 = 13; WAC: (5*1700 + 8*1850)/13 = 23300/13 = 1792.31
+  const buyerSkuAfter = received.skus.find((s) => s.id === 'buyer_oil_ctn');
+  assert.equal(buyerSkuAfter?.units_remaining, 13);
+  assert.equal(Math.round((buyerSkuAfter?.cost_price || 0) * 100) / 100, 1792.31);
+  assert.equal(received.order.status, 'RECEIVED');
+
+  // Double-entry ERP journal: Dr 1300 Inventory Asset 14800 / Cr 2010 AP 14800
+  const erpSummary = await store.getBusinessErpSummary(buyer, today.slice(0, 7));
+  assert.equal(erpSummary.statements.trial_balance.balanced, true);
+  const journal = erpSummary.recent_journals.find((j) => j.source_type === 'RESTOCK');
+  assert.ok(journal);
+  assert.ok((journal.lines || []).some((l) => l.account_code === '1300' && l.debit_kes === 14800));
+  assert.ok((journal.lines || []).some((l) => l.account_code === '2010' && l.credit_kes === 14800));
+
+  // BusinessApp UI invariants check
+  const bizSrc = fs.readFileSync(
+    path.join(process.cwd(), 'src/components/BusinessApp.tsx'),
+    'utf8'
+  );
+  assert.equal(bizSrc.includes('Public Vendor Prices Directory'), false);
+  assert.equal(bizSrc.includes('Verified Suppliers &amp; Wholesalers Directory'), true);
+  assert.equal(bizSrc.includes('Featured Wholesale Deals'), true);
+  assert.equal(bizSrc.includes('Order Restock (PO)'), true);
+  assert.equal(bizSrc.includes('Incoming B2B Orders'), true);
+  assert.equal(bizSrc.includes('Load into My POS Checkout'), true);
+  assert.equal(bizSrc.includes('Confirm Stock Received'), true);
+  assert.equal(bizSrc.includes('https://wa.me/'), true);
+});
+

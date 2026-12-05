@@ -1087,6 +1087,12 @@ export function normalizeAd(
     active,
     owner_uid: typeof payload.owner_uid === 'string' ? payload.owner_uid : undefined,
     owner_username: typeof payload.owner_username === 'string' ? payload.owner_username.slice(0, 60) : undefined,
+    owner_business_type:
+      typeof payload.owner_business_type === 'string' && payload.owner_business_type.trim()
+        ? payload.owner_business_type.trim().slice(0, 80)
+        : undefined,
+    verified_b2b_supplier:
+      payload.verified_b2b_supplier === true ? true : undefined,
     shop_name: typeof payload.shop_name === 'string' ? payload.shop_name.trim().slice(0, 80) : sponsor,
     county: typeof payload.county === 'string' ? payload.county.trim().slice(0, 60) : undefined,
     town: typeof payload.town === 'string' ? payload.town.trim().slice(0, 60) : undefined,

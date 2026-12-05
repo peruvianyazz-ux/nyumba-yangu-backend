@@ -5,6 +5,8 @@ import zlib from 'node:zlib';
 import { buildCanonicalProductKey, normalizeBarcode } from '../src/shared/canonicalProduct.ts';
 import {
   buildSpecsFromCustomFields,
+  isWholesaleB2bBusiness,
+  isWholesaleB2bListing,
   normalizeBusinessVerticalId,
 } from '../src/shared/businessVerticals.ts';
 import { verifyFirebaseIdToken } from '../src/shared/firebaseVerify.ts';
@@ -768,6 +770,7 @@ interface VendorStateDocument {
   skus: VendorSku[];
   restocks: VendorRestockPurchase[];
   b2b_restock_orders?: B2bRestockOrder[];
+  incoming_b2b_orders?: B2bRestockOrder[];
   sales: VendorSale[];
   dispatches?: TransportDispatchRecord[];
   staff?: StoredStaffRecord[];
@@ -3415,6 +3418,26 @@ export class HouseholdStore {
     const adsDoc = decodePayload<{ ads?: SponsoredAd[] }>(adsRaw) || {};
     const prices = rawEntries.map((e) => this.sanitizePriceForViewer(e, user, visibleByUid));
     let ads = [...(adsDoc.ads || [])];
+    const adOwnerUids = Array.from(
+      new Set(ads.map((a) => a.owner_uid).filter((u): u is string => Boolean(u)))
+    );
+    if (adOwnerUids.length > 0) {
+      const adOwnerMap = await this.usersByUids(adOwnerUids);
+      ads = ads.map((a) => {
+        const owner = a.owner_uid ? adOwnerMap.get(a.owner_uid) : undefined;
+        if (!owner?.vendor_profile) return a;
+        return {
+          ...a,
+          owner_business_type:
+            a.owner_business_type ||
+            (owner.vendor_profile.business_type
+              ? normalizeBusinessVerticalId(owner.vendor_profile.business_type)
+              : undefined),
+          verified_b2b_supplier:
+            a.verified_b2b_supplier || Boolean(owner.vendor_profile.verified_b2b_supplier) || undefined,
+        };
+      });
+    }
     if (!includeAllAds) {
       ads = sortLiveAds(ads.filter((a) => isAdLive(a)));
     }
@@ -3706,6 +3729,10 @@ export class HouseholdStore {
           contact_info: payload.contact_info || profile?.contact_info,
           owner_uid: user.uid,
           owner_username: user.username,
+          owner_business_type: profile?.business_type
+            ? normalizeBusinessVerticalId(profile.business_type)
+            : undefined,
+          verified_b2b_supplier: Boolean(profile?.verified_b2b_supplier) || undefined,
           active: Boolean(user.admin && payload.active !== false),
           status: user.admin ? 'published' : 'unpaid',
         },
@@ -3749,6 +3776,10 @@ export class HouseholdStore {
           contact_info: payload.contact_info || profile?.contact_info,
           owner_uid: user.uid,
           owner_username: user.username,
+          owner_business_type: profile?.business_type
+            ? normalizeBusinessVerticalId(profile.business_type)
+            : undefined,
+          verified_b2b_supplier: Boolean(profile?.verified_b2b_supplier) || undefined,
           amount_kes: feeKes,
           ad_tier: tierSpec.id,
           tier_label: tierSpec.label,
@@ -4389,6 +4420,11 @@ export class HouseholdStore {
               contact_info: existing.contact_info || profile?.contact_info,
               owner_uid: existing.owner_uid,
               owner_username: existing.owner_username,
+              owner_business_type:
+                existing.owner_business_type ||
+                (profile?.business_type ? normalizeBusinessVerticalId(profile.business_type) : undefined),
+              verified_b2b_supplier:
+                existing.verified_b2b_supplier || Boolean(profile?.verified_b2b_supplier) || undefined,
               active: existing.active,
               status: existing.status,
               mpesa_receipt: existing.mpesa_receipt,
@@ -4806,6 +4842,7 @@ export class HouseholdStore {
       skus: [],
       restocks: [],
       b2b_restock_orders: [],
+      incoming_b2b_orders: [],
       sales: [],
       dispatches: [],
       staff: [],
@@ -4847,6 +4884,7 @@ export class HouseholdStore {
       skus: Array.isArray(doc.skus) ? doc.skus : [],
       restocks: Array.isArray(doc.restocks) ? doc.restocks : [],
       b2b_restock_orders: Array.isArray(doc.b2b_restock_orders) ? doc.b2b_restock_orders : [],
+      incoming_b2b_orders: Array.isArray(doc.incoming_b2b_orders) ? doc.incoming_b2b_orders : [],
       sales: Array.isArray(doc.sales) ? doc.sales : [],
       dispatches: Array.isArray(doc.dispatches) ? doc.dispatches : [],
       staff: Array.isArray(doc.staff) ? doc.staff : [],
@@ -4898,6 +4936,7 @@ export class HouseholdStore {
         skus: Array.isArray(parsed.skus) ? parsed.skus : [],
         restocks: Array.isArray(parsed.restocks) ? parsed.restocks : [],
         b2b_restock_orders: Array.isArray(parsed.b2b_restock_orders) ? parsed.b2b_restock_orders : [],
+        incoming_b2b_orders: Array.isArray(parsed.incoming_b2b_orders) ? parsed.incoming_b2b_orders : [],
         sales: Array.isArray(parsed.sales) ? parsed.sales : [],
         dispatches: Array.isArray(parsed.dispatches) ? parsed.dispatches : [],
         staff: Array.isArray(parsed.staff) ? parsed.staff : [],
@@ -4940,6 +4979,7 @@ export class HouseholdStore {
       doc.skus = doc.skus.slice(0, MAX_VENDOR_SKUS);
       doc.restocks = doc.restocks.slice(0, MAX_VENDOR_LOGS);
       doc.b2b_restock_orders = (doc.b2b_restock_orders || []).slice(0, 300);
+      doc.incoming_b2b_orders = (doc.incoming_b2b_orders || []).slice(0, 300);
       doc.sales = doc.sales.slice(0, MAX_VENDOR_LOGS);
       doc.dispatches = (doc.dispatches || []).slice(0, 300);
       doc.pos_events = doc.pos_events.slice(0, MAX_POS_EVENTS);
@@ -5015,6 +5055,7 @@ export class HouseholdStore {
                 vendor_username: user.username,
                 ...(profile?.icon ? { vendor_icon: profile.icon } : {}),
                 business_type: normalizeBusinessVerticalId(profile?.business_type || sku.category),
+                ...(profile?.verified_b2b_supplier ? { verified_b2b_supplier: true } : {}),
                 shop_name: profile!.shop_name || user.username,
                 county: profile!.county,
                 town: profile!.town,
@@ -5078,6 +5119,7 @@ export class HouseholdStore {
       category?: string;
       county?: string;
       town?: string;
+      b2bOnly?: boolean;
       limit?: number;
       offset?: number;
     }
@@ -5088,9 +5130,10 @@ export class HouseholdStore {
     const category = (filter?.category || '').trim().toLowerCase();
     const county = (filter?.county || '').trim().toLowerCase();
     const town = (filter?.town || '').trim().toLowerCase();
+    const b2bOnly = Boolean(filter?.b2bOnly);
     const limit = Math.min(500, Math.max(1, Number(filter?.limit) || 300));
     const offset = Math.max(0, Number(filter?.offset) || 0);
-    const hasFilter = Boolean(q || canonicalKey || category || county || town || offset > 0);
+    const hasFilter = Boolean(q || canonicalKey || category || county || town || b2bOnly || offset > 0);
 
     const revRaw = await this.kv.get(VENDOR_REV_KEY);
     const rev = revRaw !== null ? Number.parseInt(revRaw, 10) || 0 : 0;
@@ -5110,6 +5153,7 @@ export class HouseholdStore {
       const iconByUid = new Map<string, string>();
       const modeByUid = new Map<string, 'exact' | 'relative'>();
       const bizTypeByUid = new Map<string, string>();
+      const verifiedB2bByUid = new Map<string, boolean>();
       const visByUid = new Map<string, PriceVisibilityMode>();
       const radiusByUid = new Map<string, number>();
       const geoByUid = new Map<string, { lat: number; lng: number }>();
@@ -5123,6 +5167,9 @@ export class HouseholdStore {
         }
         if (u.vendor_profile?.business_type) {
           bizTypeByUid.set(u.uid, normalizeBusinessVerticalId(u.vendor_profile.business_type));
+        }
+        if (u.vendor_profile?.verified_b2b_supplier) {
+          verifiedB2bByUid.set(u.uid, true);
         }
         if (u.vendor_profile?.price_visibility) {
           visByUid.set(u.uid, u.vendor_profile.price_visibility);
@@ -5145,6 +5192,8 @@ export class HouseholdStore {
           bizTypeByUid.get(l.vendor_uid) ||
           (l.business_type ? normalizeBusinessVerticalId(l.business_type) : undefined) ||
           normalizeBusinessVerticalId(l.category);
+        const latestVerifiedB2b =
+          verifiedB2bByUid.get(l.vendor_uid) ?? Boolean(l.verified_b2b_supplier);
         const latestVis = visByUid.get(l.vendor_uid) || l.price_visibility;
         const latestRadius = radiusByUid.get(l.vendor_uid) || l.price_radius_km;
         const latestGeo = geoByUid.get(l.vendor_uid);
@@ -5152,6 +5201,7 @@ export class HouseholdStore {
         return {
           ...l,
           business_type: latestBizType,
+          ...(latestVerifiedB2b ? { verified_b2b_supplier: true } : {}),
           ...(cKey ? { canonical_key: cKey } : {}),
           ...(latestIcon ? { vendor_icon: latestIcon } : {}),
           stock_display_mode: latestMode,
@@ -5167,6 +5217,7 @@ export class HouseholdStore {
     const qCanonKey = q ? buildCanonicalProductKey(q) : '';
     const filtered = hasFilter
       ? hydrated.filter((l) => {
+          if (b2bOnly && !isWholesaleB2bListing(l)) return false;
           if (canonicalKey && l.canonical_key !== canonicalKey) return false;
           if (category && l.category.toLowerCase() !== category) return false;
           if (county && l.county.toLowerCase() !== county) return false;
@@ -5299,6 +5350,10 @@ export class HouseholdStore {
       skus: currentState.skus,
       restocks: currentState.restocks,
       b2b_restock_orders: currentState.b2b_restock_orders || [],
+      incoming_b2b_orders: currentState.incoming_b2b_orders || [],
+      incoming_b2b_unread_count: (currentState.incoming_b2b_orders || []).filter(
+        (o) => o.status === 'PENDING_SUPPLIER'
+      ).length,
       sales: currentState.sales,
       dispatches: currentState.dispatches || [],
       staff: (currentState.staff || []).map(({ pin_salt: _s, pin_hash: _h, ...pub }) => pub),
@@ -5838,7 +5893,8 @@ export class HouseholdStore {
     itemsRaw: unknown,
     dateIso?: string,
     auditEventsRaw?: unknown,
-    redeemCode?: string
+    redeemCode?: string,
+    b2bOrderId?: string
   ) {
     if (!Array.isArray(itemsRaw) || itemsRaw.length === 0) {
       throw new ApiError(400, 'Select at least one SKU sale');
@@ -6454,6 +6510,15 @@ export class HouseholdStore {
           kraRcptNo: kraNo,
           actualOrderTotalKes: totalOrderKes,
           coa,
+        }).catch(() => undefined);
+      }
+      const cleanB2bOrderId = typeof b2bOrderId === 'string' ? b2bOrderId.trim() : '';
+      if (cleanB2bOrderId) {
+        const cuInvcNo = commit.addedSales[0]?.etims?.cu_invc_no;
+        await this.completeB2bOrderFromPosSale(user, cleanB2bOrderId, {
+          receiptId: commit.receipt_id,
+          receiptNo: commit.receipt_no,
+          etimsCuInvcNo: cuInvcNo,
         }).catch(() => undefined);
       }
     }
@@ -13932,18 +13997,60 @@ export class HouseholdStore {
     return { ok: true, expense };
   }
 
-  // ---------- Manual Purchaser Stock-In (B2B Restock Verification) ----------
+  // ---------- Manual Purchaser Stock-In & Direct Zero-Custody B2B Restock Inbox ----------
 
   async listB2bRestockOrders(user: StoredUserRecord) {
     const state = await this.loadVendorState(user.uid);
+    const incoming = state.incoming_b2b_orders || [];
     return {
       ok: true,
       b2b_restock_orders: state.b2b_restock_orders || [],
+      incoming_b2b_orders: incoming,
+      incoming_unread_count: incoming.filter((o) => o.status === 'PENDING_SUPPLIER').length,
     };
   }
 
+  private async syncOrderToBuyerAndSupplier(order: B2bRestockOrder): Promise<void> {
+    if (order.buyer_business_id) {
+      await this.mutateVendorState(order.buyer_business_id, (doc) => {
+        const list = [...(doc.b2b_restock_orders || [])];
+        const idx = list.findIndex((o) => o.id === order.id);
+        if (idx >= 0) {
+          list[idx] = order;
+        } else {
+          list.unshift(order);
+        }
+        doc.b2b_restock_orders = list;
+        return { changed: true, result: null };
+      }).catch(() => undefined);
+    }
+    if (order.supplier_business_id && order.supplier_business_id !== order.buyer_business_id) {
+      await this.mutateVendorState(order.supplier_business_id, (doc) => {
+        const list = [...(doc.incoming_b2b_orders || [])];
+        const idx = list.findIndex((o) => o.id === order.id);
+        if (idx >= 0) {
+          list[idx] = order;
+        } else {
+          list.unshift(order);
+        }
+        doc.incoming_b2b_orders = list;
+        return { changed: true, result: null };
+      }).catch(() => undefined);
+    }
+  }
+
   async createB2bRestockOrder(user: StoredUserRecord, payload: Record<string, unknown>) {
-    const supplierName = String(payload.supplier_name || 'Wholesale Supplier').trim().slice(0, 80);
+    const supplierBizId = payload.supplier_business_id
+      ? String(payload.supplier_business_id).trim()
+      : undefined;
+    if (supplierBizId && supplierBizId === user.uid) {
+      throw new ApiError(400, 'Cannot submit a B2B restock order to your own business.');
+    }
+    const supplierUser = supplierBizId ? await this.userByUid(supplierBizId) : null;
+    const supplierName =
+      String(payload.supplier_name || supplierUser?.vendor_profile?.shop_name || 'Wholesale Supplier')
+        .trim()
+        .slice(0, 80);
     if (!supplierName) throw new ApiError(400, 'Supplier name is required.');
     const itemsRaw = Array.isArray(payload.items) ? payload.items : [];
     if (itemsRaw.length === 0) {
@@ -13970,6 +14077,8 @@ export class HouseholdStore {
         ...(raw.brand ? { brand: String(raw.brand).trim().slice(0, 60) } : {}),
         category: String(raw.category || 'Inventory').trim().slice(0, 50),
         unit: String(raw.unit || 'unit(s)').trim().slice(0, 20),
+        ...(raw.units_per_case ? { units_per_case: String(raw.units_per_case).trim().slice(0, 40) } : {}),
+        ...(raw.moq !== undefined && Number(raw.moq) > 0 ? { moq: Math.round(Number(raw.moq)) } : {}),
         ordered_qty: Math.round(orderedQty * 1000) / 1000,
         unit_cost: Math.round(unitCost * 100) / 100,
         ...(raw.sell_price !== undefined && Number(raw.sell_price) >= 0
@@ -13978,30 +14087,85 @@ export class HouseholdStore {
       });
     }
 
+    const orderCode =
+      String(payload.order_code || '').trim().toUpperCase().slice(0, 24) ||
+      `B2B-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
     const poNumber =
       String(payload.po_number || '').trim().toUpperCase().slice(0, 32) ||
-      `PO-${Date.now().toString(36).toUpperCase().slice(-5)}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+      `PO-${orderCode.replace(/^B2B-/, '')}-${Date.now().toString(36).toUpperCase().slice(-4)}`;
     const initialStatus: B2bRestockOrderStatus =
       payload.status === 'DELIVERED'
         ? 'DELIVERED'
         : payload.status === 'DISPATCHED'
           ? 'DISPATCHED'
-          : 'ORDERED';
+          : payload.status === 'ORDERED'
+            ? 'ORDERED'
+            : supplierBizId
+              ? 'PENDING_SUPPLIER'
+              : 'ORDERED';
+
+    const buyerProfile = user.vendor_profile;
+    const buyerBusinessName = String(
+      payload.buyer_business_name || buyerProfile?.shop_name || user.username
+    )
+      .trim()
+      .slice(0, 80);
+    const buyerLocation = String(
+      payload.buyer_location ||
+        [buyerProfile?.exact_location, buyerProfile?.town, buyerProfile?.county]
+          .filter(Boolean)
+          .join(', ')
+    )
+      .trim()
+      .slice(0, 140);
+    const buyerPhone = String(
+      payload.buyer_phone || buyerProfile?.contact_info || user.phone_number || ''
+    )
+      .trim()
+      .slice(0, 32);
+
+    const supProfile = supplierUser?.vendor_profile;
+    const supplierPayHints = [
+      supProfile?.mpesa_till_or_paybill ? `M-Pesa Till/Paybill: ${supProfile.mpesa_till_or_paybill}` : '',
+      supProfile?.bank_account_hint ? `Bank: ${supProfile.bank_account_hint}` : '',
+      supProfile?.contact_info ? `Tel: ${supProfile.contact_info}` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
+    const fulfillmentType = String(payload.fulfillment_type || 'Depot Pickup')
+      .trim()
+      .slice(0, 60);
+    const notes = String(payload.notes || '').trim().slice(0, 240) || undefined;
 
     const order: B2bRestockOrder = {
       id: `b2b_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`,
+      order_code: orderCode,
       po_number: poNumber,
       buyer_business_id: user.uid,
-      ...(payload.supplier_business_id
-        ? { supplier_business_id: String(payload.supplier_business_id).trim() }
-        : {}),
+      ...(buyerBusinessName ? { buyer_business_name: buyerBusinessName } : {}),
+      ...(buyerLocation ? { buyer_location: buyerLocation } : {}),
+      ...(buyerPhone ? { buyer_phone: buyerPhone } : {}),
+      ...(supplierBizId ? { supplier_business_id: supplierBizId } : {}),
       supplier_name: supplierName,
-      ...(payload.supplier_contact
-        ? { supplier_contact: String(payload.supplier_contact).trim().slice(0, 80) }
+      ...(payload.supplier_contact || supProfile?.contact_info
+        ? {
+            supplier_contact: String(payload.supplier_contact || supProfile?.contact_info || '')
+              .trim()
+              .slice(0, 80),
+          }
         : {}),
-      ...(payload.supplier_kra_pin
-        ? { supplier_kra_pin: String(payload.supplier_kra_pin).trim().toUpperCase().slice(0, 20) }
+      ...(payload.supplier_kra_pin || supProfile?.kra_pin
+        ? {
+            supplier_kra_pin: String(payload.supplier_kra_pin || supProfile?.kra_pin || '')
+              .trim()
+              .toUpperCase()
+              .slice(0, 20),
+          }
         : {}),
+      ...(supplierPayHints ? { supplier_payment_instructions: supplierPayHints } : {}),
+      fulfillment_type: fulfillmentType,
+      ...(notes ? { notes } : {}),
       ...(payload.linked_marketplace_order_code
         ? {
             linked_marketplace_order_code: String(payload.linked_marketplace_order_code)
@@ -14025,7 +14189,7 @@ export class HouseholdStore {
     };
 
     const result = await this.mutateVendorState(user.uid, (doc) => {
-      // Creating or marking DELIVERED on a B2B order MUST NEVER increment inventory or WAC.
+      // Creating or marking DELIVERED/COMPLETED on a B2B order MUST NEVER increment inventory or WAC.
       doc.b2b_restock_orders = [order, ...(doc.b2b_restock_orders || [])].slice(0, 300);
       return {
         changed: true,
@@ -14036,21 +14200,154 @@ export class HouseholdStore {
         },
       };
     });
+
+    if (supplierBizId) {
+      await this.mutateVendorState(supplierBizId, (doc) => {
+        doc.incoming_b2b_orders = [order, ...(doc.incoming_b2b_orders || [])].slice(0, 300);
+        return { changed: true, result: null };
+      }).catch(() => undefined);
+    }
+
     return { ok: true, ...result };
+  }
+
+  async supplierActionB2bRestockOrder(user: StoredUserRecord, payload: Record<string, unknown>) {
+    const orderId = String(payload.order_id || payload.id || payload.order_code || '').trim();
+    const action = String(payload.action || '').trim().toLowerCase();
+    const allowedActions = ['accept', 'modify', 'decline', 'complete'];
+    if (!orderId || !allowedActions.includes(action)) {
+      throw new ApiError(400, 'Valid order_id and supplier action (accept, modify, decline, complete) required.');
+    }
+    const stamp = nowUtcIso();
+    const result = await this.mutateVendorState(user.uid, (doc) => {
+      const incoming = [...(doc.incoming_b2b_orders || [])];
+      const idx = incoming.findIndex(
+        (o) => o.id === orderId || o.order_code === orderId || o.po_number === orderId
+      );
+      if (idx < 0) throw new ApiError(404, 'Incoming B2B restock order not found.');
+      const cur = incoming[idx];
+      if (cur.supplier_business_id && cur.supplier_business_id !== user.uid) {
+        throw new ApiError(403, 'Not authorized to manage this supplier order.');
+      }
+      if (
+        cur.status === 'RECEIVED' ||
+        cur.status === 'PARTIALLY_RECEIVED' ||
+        cur.status === 'SHORT_DELIVERY_FLAGGED'
+      ) {
+        throw new ApiError(409, 'Buyer has already verified stock receipt for this order.');
+      }
+
+      let nextItems = cur.items;
+      let nextTotal = cur.total_ordered_kes;
+      if (action === 'modify' && Array.isArray(payload.items)) {
+        const qtyByLineId = new Map<string, number>();
+        for (const row of payload.items) {
+          if (!row || typeof row !== 'object') continue;
+          const r = row as Record<string, unknown>;
+          const lid = String(r.line_id || '').trim();
+          const q = Number(r.ordered_qty ?? r.qty ?? 0);
+          if (lid && Number.isFinite(q) && q > 0) {
+            qtyByLineId.set(lid, Math.round(q * 1000) / 1000);
+          }
+        }
+        nextItems = cur.items.map((it) => {
+          const updatedQty = qtyByLineId.get(it.line_id);
+          return updatedQty !== undefined ? { ...it, ordered_qty: updatedQty } : it;
+        });
+        nextTotal =
+          Math.round(
+            nextItems.reduce((sum, it) => sum + it.ordered_qty * it.unit_cost, 0) * 100
+          ) / 100;
+      }
+
+      const nextStatus: B2bRestockOrderStatus =
+        action === 'decline'
+          ? 'DECLINED'
+          : action === 'complete'
+            ? 'COMPLETED'
+            : 'ACCEPTED';
+
+      const updated: B2bRestockOrder = {
+        ...cur,
+        items: nextItems,
+        total_ordered_kes: nextTotal,
+        status: nextStatus,
+        ...(nextStatus === 'ACCEPTED' ? { accepted_at: cur.accepted_at || stamp } : {}),
+        ...(action === 'modify' ? { supplier_modified_at: stamp } : {}),
+        ...(nextStatus === 'DECLINED'
+          ? {
+              declined_at: stamp,
+              ...(payload.decline_reason
+                ? { decline_reason: String(payload.decline_reason).trim().slice(0, 180) }
+                : {}),
+            }
+          : {}),
+        ...(nextStatus === 'COMPLETED'
+          ? {
+              completed_at: stamp,
+              delivered_by_wholesaler_at: cur.delivered_by_wholesaler_at || stamp,
+              ...(payload.pos_receipt_id ? { pos_receipt_id: String(payload.pos_receipt_id).trim() } : {}),
+              ...(payload.pos_receipt_no ? { pos_receipt_no: String(payload.pos_receipt_no).trim() } : {}),
+              ...(payload.etims_cu_invc_no
+                ? { etims_cu_invc_no: String(payload.etims_cu_invc_no).trim() }
+                : {}),
+            }
+          : {}),
+        updated_at: stamp,
+      };
+      incoming[idx] = updated;
+      doc.incoming_b2b_orders = incoming;
+      return {
+        changed: true,
+        result: {
+          order: updated,
+          incoming_b2b_orders: incoming,
+          incoming_unread_count: incoming.filter((o) => o.status === 'PENDING_SUPPLIER').length,
+        },
+      };
+    });
+
+    await this.syncOrderToBuyerAndSupplier(result.order);
+    return { ok: true, ...result };
+  }
+
+  async completeB2bOrderFromPosSale(
+    supplier: StoredUserRecord,
+    b2bOrderId: string,
+    saleMeta: { receiptId?: string; receiptNo?: string; etimsCuInvcNo?: string }
+  ) {
+    return this.supplierActionB2bRestockOrder(supplier, {
+      order_id: b2bOrderId,
+      action: 'complete',
+      pos_receipt_id: saleMeta.receiptId,
+      pos_receipt_no: saleMeta.receiptNo,
+      etims_cu_invc_no: saleMeta.etimsCuInvcNo,
+    });
   }
 
   async updateB2bRestockOrderStatus(user: StoredUserRecord, payload: Record<string, unknown>) {
     const orderId = String(payload.order_id || payload.id || '').trim();
     const rawStatus = String(payload.status || '').trim().toUpperCase();
-    const allowed: B2bRestockOrderStatus[] = ['ORDERED', 'DISPATCHED', 'DELIVERED', 'CANCELLED'];
+    const allowed: B2bRestockOrderStatus[] = [
+      'ORDERED',
+      'DISPATCHED',
+      'DELIVERED',
+      'CANCELLED',
+      'PENDING_SUPPLIER',
+      'ACCEPTED',
+      'DECLINED',
+      'COMPLETED',
+    ];
     if (!orderId || !allowed.includes(rawStatus as B2bRestockOrderStatus)) {
-      throw new ApiError(400, 'Valid order_id and status (ORDERED, DISPATCHED, DELIVERED, CANCELLED) required.');
+      throw new ApiError(400, 'Valid order_id and status required.');
     }
     const nextStatus = rawStatus as B2bRestockOrderStatus;
     const stamp = nowUtcIso();
     const result = await this.mutateVendorState(user.uid, (doc) => {
       const orders = doc.b2b_restock_orders || [];
-      const idx = orders.findIndex((o) => o.id === orderId || o.po_number === orderId);
+      const idx = orders.findIndex(
+        (o) => o.id === orderId || o.po_number === orderId || o.order_code === orderId
+      );
       if (idx < 0) throw new ApiError(404, 'B2B restock order not found.');
       const cur = orders[idx];
       if (
@@ -14060,11 +14357,14 @@ export class HouseholdStore {
       ) {
         throw new ApiError(409, 'Verified order status cannot be reverted.');
       }
-      // Explicitly DO NOT touch doc.skus, doc.restocks, or ERP ledger on wholesaler DELIVERED!
+      // Explicitly DO NOT touch doc.skus, doc.restocks, or ERP ledger on wholesaler DELIVERED/COMPLETED!
       const updated: B2bRestockOrder = {
         ...cur,
         status: nextStatus,
-        ...(nextStatus === 'DELIVERED' ? { delivered_by_wholesaler_at: stamp } : {}),
+        ...(nextStatus === 'DELIVERED' || nextStatus === 'COMPLETED'
+          ? { delivered_by_wholesaler_at: cur.delivered_by_wholesaler_at || stamp }
+          : {}),
+        ...(nextStatus === 'COMPLETED' ? { completed_at: stamp } : {}),
         updated_at: stamp,
       };
       orders[idx] = updated;
@@ -14078,14 +14378,18 @@ export class HouseholdStore {
         },
       };
     });
+    if (result.order.supplier_business_id) {
+      await this.syncOrderToBuyerAndSupplier(result.order);
+    }
     return { ok: true, ...result };
   }
 
   async receiveB2bRestockOrder(user: StoredUserRecord, payload: Record<string, unknown>) {
     const orderId = String(payload.order_id || payload.id || '').trim();
     if (!orderId) throw new ApiError(400, 'Missing B2B restock order_id.');
-    const linesRaw = Array.isArray(payload.lines) ? payload.lines : [];
-    if (linesRaw.length === 0) {
+    const linesRawInput = Array.isArray(payload.lines) ? payload.lines : [];
+    const confirmAll = payload.confirm_all === true;
+    if (linesRawInput.length === 0 && !confirmAll) {
       throw new ApiError(400, 'Submit physical verification lines for received items.');
     }
     const receivedDate = /^\d{4}-\d{2}-\d{2}$/.test(String(payload.received_date || ''))
@@ -14130,7 +14434,9 @@ export class HouseholdStore {
       }
 
       const orders = doc.b2b_restock_orders || [];
-      const orderIdx = orders.findIndex((o) => o.id === orderId || o.po_number === orderId);
+      const orderIdx = orders.findIndex(
+        (o) => o.id === orderId || o.po_number === orderId || o.order_code === orderId
+      );
       if (orderIdx < 0) throw new ApiError(404, 'B2B restock order not found.');
       const curOrder = orders[orderIdx];
       if (
@@ -14140,12 +14446,24 @@ export class HouseholdStore {
       ) {
         throw new ApiError(409, `Order ${curOrder.po_number} has already been physically verified.`);
       }
-      if (curOrder.status === 'CANCELLED') {
-        throw new ApiError(409, `Order ${curOrder.po_number} is cancelled and cannot be stocked in.`);
+      if (curOrder.status === 'CANCELLED' || curOrder.status === 'DECLINED') {
+        throw new ApiError(409, `Order ${curOrder.po_number} is ${curOrder.status.toLowerCase()} and cannot be stocked in.`);
       }
 
+      const effectiveLines =
+        linesRawInput.length > 0
+          ? linesRawInput
+          : curOrder.items.map((item) => ({
+              line_id: item.line_id,
+              sku_id: item.sku_id,
+              actual_qty_received: item.ordered_qty,
+              damaged_short_qty: 0,
+              unit_cost: item.unit_cost,
+              sell_price: item.sell_price,
+            }));
+
       const byLineId = new Map<string, Record<string, unknown>>();
-      for (const lr of linesRaw) {
+      for (const lr of effectiveLines) {
         if (!lr || typeof lr !== 'object') continue;
         const obj = lr as Record<string, unknown>;
         const lid = String(obj.line_id || '').trim();
@@ -14191,7 +14509,9 @@ export class HouseholdStore {
 
         let sku =
           (input.sku_id ? doc.skus.find((s) => s.id === String(input.sku_id)) : undefined) ||
-          (item.sku_id ? doc.skus.find((s) => s.id === item.sku_id) : undefined) ||
+          (item.sku_id && item.sku_id !== item.listing_id?.split(':')[1]
+            ? doc.skus.find((s) => s.id === item.sku_id)
+            : undefined) ||
           doc.skus.find((s) => s.name.toLowerCase() === item.item_name.toLowerCase());
 
         const prevUnits = sku ? Math.max(0, Number(sku.units_remaining || 0)) : 0;
@@ -14302,7 +14622,9 @@ export class HouseholdStore {
             ...(supplierKraPin || curOrder.supplier_kra_pin
               ? { supplier_kra_pin: supplierKraPin || curOrder.supplier_kra_pin }
               : {}),
-            ...(etimsCuInvcNo ? { etims_cu_invc_no: etimsCuInvcNo } : {}),
+            ...(etimsCuInvcNo || curOrder.etims_cu_invc_no
+              ? { etims_cu_invc_no: etimsCuInvcNo || curOrder.etims_cu_invc_no }
+              : {}),
             b2b_order_id: curOrder.id,
             po_number: curOrder.po_number,
             ordered_qty: item.ordered_qty,
@@ -14385,6 +14707,9 @@ export class HouseholdStore {
 
     await this.rebuildPublicVendorListings(user, result.skus);
     await this.stampVendorActivity(user.uid, { last_stock_update_at: stamp }).catch(() => undefined);
+    if (result.order.supplier_business_id) {
+      await this.syncOrderToBuyerAndSupplier(result.order);
+    }
 
     let postedJournal: JournalEntryRecord | null = null;
     if (result.addedRestocks.length > 0 && result.journalId) {
@@ -14416,7 +14741,9 @@ export class HouseholdStore {
     const stamp = nowUtcIso();
     const result = await this.mutateVendorState(user.uid, (doc) => {
       const orders = doc.b2b_restock_orders || [];
-      const idx = orders.findIndex((o) => o.id === orderId || o.po_number === orderId);
+      const idx = orders.findIndex(
+        (o) => o.id === orderId || o.po_number === orderId || o.order_code === orderId
+      );
       if (idx < 0) throw new ApiError(404, 'B2B restock order not found.');
       orders[idx] = {
         ...orders[idx],
@@ -14441,6 +14768,9 @@ export class HouseholdStore {
         },
       };
     });
+    if (result.order.supplier_business_id) {
+      await this.syncOrderToBuyerAndSupplier(result.order);
+    }
     return { ok: true, ...result };
   }
 }

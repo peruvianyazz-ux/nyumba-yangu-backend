@@ -373,6 +373,7 @@ export interface VendorProfile {
   banner_image_url?: string;
   local_delivery_enabled?: boolean;
   local_delivery_fee_kes?: number;
+  verified_b2b_supplier?: boolean;
   lat?: number;
   lng?: number;
 }
@@ -557,6 +558,10 @@ export interface VendorRestockPurchase {
 }
 
 export type B2bRestockOrderStatus =
+  | 'PENDING_SUPPLIER'
+  | 'ACCEPTED'
+  | 'DECLINED'
+  | 'COMPLETED'
   | 'ORDERED'
   | 'DISPATCHED'
   | 'DELIVERED'
@@ -573,6 +578,8 @@ export interface B2bRestockOrderItem {
   brand?: string;
   category: string;
   unit: string;
+  units_per_case?: string;
+  moq?: number;
   ordered_qty: number;
   unit_cost: number;
   sell_price?: number;
@@ -589,18 +596,32 @@ export interface B2bRestockOrderItem {
 
 export interface B2bRestockOrder {
   id: string;
+  order_code?: string;
   po_number: string;
   buyer_business_id: string;
+  buyer_business_name?: string;
+  buyer_location?: string;
+  buyer_phone?: string;
   supplier_business_id?: string;
   supplier_name: string;
   supplier_contact?: string;
   supplier_kra_pin?: string;
+  supplier_payment_instructions?: string;
+  fulfillment_type?: string;
+  notes?: string;
   linked_marketplace_order_code?: string;
   status: B2bRestockOrderStatus;
   payment_status: 'paid' | 'credit';
   vat_eligible?: boolean;
   etims_cu_invc_no?: string;
   expected_date?: string;
+  accepted_at?: string;
+  supplier_modified_at?: string;
+  declined_at?: string;
+  decline_reason?: string;
+  completed_at?: string;
+  pos_receipt_id?: string;
+  pos_receipt_no?: string;
   delivered_by_wholesaler_at?: string;
   received_verified_at?: string;
   received_verified_by?: string;
@@ -777,6 +798,7 @@ export interface VendorListing {
   vendor_username: string;
   vendor_icon?: string;
   business_type?: string;
+  verified_b2b_supplier?: boolean;
   shop_name: string;
   county: string;
   town: string;
@@ -842,6 +864,8 @@ export interface SponsoredAd {
   active: boolean;
   owner_uid?: string;
   owner_username?: string;
+  owner_business_type?: string;
+  verified_b2b_supplier?: boolean;
   shop_name?: string;
   county?: string;
   town?: string;

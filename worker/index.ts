@@ -398,6 +398,7 @@ interface VendorStateDoc {
   skus: VendorSku[];
   restocks: VendorRestockPurchase[];
   b2b_restock_orders?: B2bRestockOrder[];
+  incoming_b2b_orders?: B2bRestockOrder[];
   sales: VendorSale[];
   dispatches?: TransportDispatchRecord[];
   pos_key_hash?: string | null;
@@ -479,6 +480,8 @@ interface ExtendedAdRow {
   active: number;
   amount_kes: number;
   mpesa_receipt: string | null;
+  owner_business_type?: string | null;
+  verified_b2b_supplier?: number | null;
   updated: string;
 }
 
@@ -516,6 +519,7 @@ interface VendorListingRow {
   vendor_username: string;
   vendor_icon?: string | null;
   business_type?: string | null;
+  verified_b2b_supplier?: number | null;
   shop_name: string;
   county: string;
   town: string;
@@ -995,6 +999,8 @@ function normalizeVendorProfile(raw: unknown, requireFields = false): VendorProf
   const rawDelFee = Number(rec.local_delivery_fee_kes);
   const local_delivery_fee_kes =
     Number.isFinite(rawDelFee) && rawDelFee >= 0 ? Math.min(10000, Math.round(rawDelFee)) : undefined;
+  const verified_b2b_supplier =
+    rec.verified_b2b_supplier !== undefined ? Boolean(rec.verified_b2b_supplier) : undefined;
 
   if (requireFields) {
     if (!county || !isValidKenyanCounty(county)) {
@@ -1013,6 +1019,7 @@ function normalizeVendorProfile(raw: unknown, requireFields = false): VendorProf
     ...(icon ? { icon } : {}),
     ...(stock_display_mode ? { stock_display_mode } : {}),
     ...(business_type ? { business_type } : {}),
+    ...(verified_b2b_supplier !== undefined ? { verified_b2b_supplier } : {}),
     ...(kra_pin ? { kra_pin } : {}),
     ...(tax_regime ? { tax_regime } : {}),
     ...(etims_mode ? { etims_mode } : {}),
@@ -1643,6 +1650,7 @@ function emptyVendorStateDoc(): VendorStateDoc {
     skus: [],
     restocks: [],
     b2b_restock_orders: [],
+    incoming_b2b_orders: [],
     sales: [],
     dispatches: [],
     pos_key_hash: null,
@@ -1685,6 +1693,7 @@ function parseVendorStateDoc(payload?: string | null): VendorStateDoc {
       skus: Array.isArray(doc.skus) ? doc.skus : [],
       restocks: Array.isArray(doc.restocks) ? doc.restocks : [],
       b2b_restock_orders: Array.isArray(doc.b2b_restock_orders) ? doc.b2b_restock_orders : [],
+      incoming_b2b_orders: Array.isArray(doc.incoming_b2b_orders) ? doc.incoming_b2b_orders : [],
       sales: Array.isArray(doc.sales) ? doc.sales : [],
       dispatches: Array.isArray(doc.dispatches) ? doc.dispatches : [],
       pos_key_hash: doc.pos_key_hash || null,
@@ -1732,6 +1741,7 @@ function trimVendorStateDoc(doc: VendorStateDoc): VendorStateDoc {
     skus: doc.skus.slice(0, MAX_VENDOR_SKUS),
     restocks: doc.restocks.slice(0, MAX_VENDOR_LOGS),
     b2b_restock_orders: (doc.b2b_restock_orders || []).slice(0, 300),
+    incoming_b2b_orders: (doc.incoming_b2b_orders || []).slice(0, 300),
     sales: doc.sales.slice(0, MAX_VENDOR_LOGS),
     dispatches: (doc.dispatches || []).slice(0, MAX_VENDOR_LOGS),
     pos_events: doc.pos_events.slice(0, MAX_POS_EVENTS),
@@ -1840,6 +1850,7 @@ async function syncTouchedVendorListingsEdge(
   const stamp = nowUtcIso();
   const displayMode = profile!.stock_display_mode === 'relative' ? 'relative' : 'exact';
   const bizTypeDefault = normalizeBusinessVerticalId(profile?.business_type);
+  const verifiedB2bFlag = profile?.verified_b2b_supplier ? 1 : 0;
   const stmts: D1PreparedStatement[] = [];
   for (const skuId of touchedIds) {
     const sku = skus.find((s) => s.id === skuId);
@@ -1859,7 +1870,7 @@ async function syncTouchedVendorListingsEdge(
       stmts.push(
         db
           .prepare(
-            'INSERT OR REPLACE INTO vendor_listings (id, vendor_uid, vendor_username, vendor_icon, business_type, shop_name, county, town, exact_location, contact_info, allow_message, product, brand, barcode, canonical_key, specs, item_mode, custom_fields, image_url, category, unit, price, units_remaining, initial_stock, stock_display_mode, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+            'INSERT OR REPLACE INTO vendor_listings (id, vendor_uid, vendor_username, vendor_icon, business_type, verified_b2b_supplier, shop_name, county, town, exact_location, contact_info, allow_message, product, brand, barcode, canonical_key, specs, item_mode, custom_fields, image_url, category, unit, price, units_remaining, initial_stock, stock_display_mode, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
           )
           .bind(
             listingId,
@@ -1867,6 +1878,7 @@ async function syncTouchedVendorListingsEdge(
             user.username,
             profile!.icon || null,
             bizType,
+            verifiedB2bFlag,
             profile!.shop_name || user.username,
             profile!.county,
             profile!.town,
@@ -1975,6 +1987,7 @@ async function rebuildVendorListings(db: D1Database, user: DbUserRow, skus: Vend
     const published = skus.filter((s) => s.published !== false);
     const stamp = nowUtcIso();
     const displayMode = profile!.stock_display_mode === 'relative' ? 'relative' : 'exact';
+    const verifiedB2bFlag = profile?.verified_b2b_supplier ? 1 : 0;
     for (const sku of published) {
       const canonicalKey =
         (sku.canonical_key || '').trim() || buildCanonicalProductKey(sku.name, sku.brand, sku.unit);
@@ -1982,7 +1995,7 @@ async function rebuildVendorListings(db: D1Database, user: DbUserRow, skus: Vend
       stmts.push(
         db
           .prepare(
-            'INSERT OR REPLACE INTO vendor_listings (id, vendor_uid, vendor_username, vendor_icon, business_type, shop_name, county, town, exact_location, contact_info, allow_message, product, brand, barcode, canonical_key, specs, item_mode, custom_fields, image_url, category, unit, price, units_remaining, initial_stock, stock_display_mode, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+            'INSERT OR REPLACE INTO vendor_listings (id, vendor_uid, vendor_username, vendor_icon, business_type, verified_b2b_supplier, shop_name, county, town, exact_location, contact_info, allow_message, product, brand, barcode, canonical_key, specs, item_mode, custom_fields, image_url, category, unit, price, units_remaining, initial_stock, stock_display_mode, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
           )
           .bind(
             `${user.uid}:${sku.id}`,
@@ -1990,6 +2003,7 @@ async function rebuildVendorListings(db: D1Database, user: DbUserRow, skus: Vend
             user.username,
             profile!.icon || null,
             bizType,
+            verifiedB2bFlag,
             profile!.shop_name || user.username,
             profile!.county,
             profile!.town,
@@ -2056,7 +2070,7 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
   if (extendedTablesEnsured) return;
 
   try {
-    const schemaMarker = await kvGet(db, 'schema:extended_v12');
+    const schemaMarker = await kvGet(db, 'schema:extended_v13');
     if (schemaMarker === '1') {
       extendedTablesEnsured = true;
       return;
@@ -2130,6 +2144,9 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
     'ALTER TABLE vendor_listings ADD COLUMN item_mode TEXT',
     'ALTER TABLE vendor_listings ADD COLUMN custom_fields TEXT',
     'ALTER TABLE vendor_listings ADD COLUMN image_url TEXT',
+    'ALTER TABLE vendor_listings ADD COLUMN verified_b2b_supplier INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE ads ADD COLUMN owner_business_type TEXT',
+    'ALTER TABLE ads ADD COLUMN verified_b2b_supplier INTEGER NOT NULL DEFAULT 0',
     'ALTER TABLE market_prices ADD COLUMN image_url TEXT',
     "ALTER TABLE shop_staff ADD COLUMN status TEXT NOT NULL DEFAULT 'active'",
     "ALTER TABLE mpesa_payments ADD COLUMN payment_purpose TEXT NOT NULL DEFAULT 'AD_PROMOTION'",
@@ -2233,7 +2250,7 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
     await kvSet(db, 'migration:purge_legacy_pitch_v1', '1', null);
   }
   try {
-    await kvSet(db, 'schema:extended_v12', '1', null);
+    await kvSet(db, 'schema:extended_v13', '1', null);
   } catch {
     // Non-fatal if kv_store write fails during bootstrap
   }
@@ -3471,6 +3488,8 @@ function mapExtendedAdRow(row: ExtendedAdRow): SponsoredAd {
     active,
     owner_uid: row.owner_uid,
     owner_username: row.owner_username || undefined,
+    ...(row.owner_business_type ? { owner_business_type: row.owner_business_type } : {}),
+    ...(row.verified_b2b_supplier ? { verified_b2b_supplier: true } : {}),
     status: mapAdStatus(row.status, active),
     amount_kes: row.amount_kes || 100,
     mpesa_receipt: row.mpesa_receipt || undefined,
@@ -3538,12 +3557,14 @@ async function upsertExtendedAdEdge(db: D1Database, ad: SponsoredAd): Promise<vo
   const activeFlag = status === 'published' && ad.active ? 1 : 0;
   await db
     .prepare(
-      'INSERT OR REPLACE INTO ads (id, owner_uid, owner_username, shop_name, county, town, exact_location, contact_info, title, description, offer_policy, payment_method, link_url, image_url, status, active, amount_kes, mpesa_receipt, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      'INSERT OR REPLACE INTO ads (id, owner_uid, owner_username, owner_business_type, verified_b2b_supplier, shop_name, county, town, exact_location, contact_info, title, description, offer_policy, payment_method, link_url, image_url, status, active, amount_kes, mpesa_receipt, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
     )
     .bind(
       ad.id,
       ad.owner_uid || '',
       ad.owner_username || null,
+      ad.owner_business_type || null,
+      ad.verified_b2b_supplier ? 1 : 0,
       ad.shop_name || ad.sponsor,
       ad.county || null,
       ad.town || null,
@@ -4946,7 +4967,45 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         });
 
         const allAds = await listAllAdsEdge(env.DB, revRaw);
-        const ads = sortLiveAds(allAds.filter((a) => isAdLive(a)));
+        const liveAds = sortLiveAds(allAds.filter((a) => isAdLive(a)));
+        const adOwnerUidsToHydrate = Array.from(
+          new Set(
+            liveAds
+              .filter((a) => Boolean(a.owner_uid) && !a.owner_business_type)
+              .map((a) => a.owner_uid as string)
+          )
+        );
+        const ownerMetaByUid = new Map<string, { bizType?: string; verifiedB2b?: boolean }>();
+        if (adOwnerUidsToHydrate.length > 0) {
+          for (let i = 0; i < adOwnerUidsToHydrate.length; i += 80) {
+            const chunk = adOwnerUidsToHydrate.slice(i, i + 80);
+            const placeholders = chunk.map(() => '?').join(',');
+            const ownerRows = await env.DB.prepare(
+              `SELECT uid, vendor_profile FROM users WHERE uid IN (${placeholders})`
+            )
+              .bind(...chunk)
+              .all<{ uid: string; vendor_profile: string | null }>();
+            for (const row of ownerRows.results) {
+              const p = parseVendorProfile(row.vendor_profile);
+              if (p) {
+                ownerMetaByUid.set(row.uid, {
+                  bizType: p.business_type ? normalizeBusinessVerticalId(p.business_type) : undefined,
+                  verifiedB2b: Boolean(p.verified_b2b_supplier),
+                });
+              }
+            }
+          }
+        }
+        const ads = liveAds.map((ad) => {
+          if (ad.owner_business_type || !ad.owner_uid) return ad;
+          const meta = ownerMetaByUid.get(ad.owner_uid);
+          if (!meta) return ad;
+          return {
+            ...ad,
+            ...(meta.bizType ? { owner_business_type: meta.bizType } : {}),
+            ...(meta.verifiedB2b ? { verified_b2b_supplier: true } : {}),
+          };
+        });
 
         if (compressed) {
           return {
@@ -5165,9 +5224,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const category = (url.searchParams.get('category') || '').trim();
         const county = (url.searchParams.get('county') || '').trim();
         const town = (url.searchParams.get('town') || '').trim();
+        const b2bOnly = url.searchParams.get('b2b_only') === '1' || url.searchParams.get('b2b_only') === 'true';
         const limit = Math.min(500, Math.max(1, Number.parseInt(url.searchParams.get('limit') || '300', 10) || 300));
         const offset = Math.max(0, Number.parseInt(url.searchParams.get('offset') || '0', 10) || 0);
-        const hasFilter = Boolean(q || canonicalKey || category || county || town || offset > 0);
+        const hasFilter = Boolean(q || canonicalKey || category || county || town || b2bOnly || offset > 0);
 
         const revRaw = await kvGet(env.DB, 'vendor:rev');
         const rev = revRaw ? Number.parseInt(revRaw, 10) || 1 : 1;
@@ -5184,6 +5244,11 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
         const whereParts: string[] = [];
         const binds: unknown[] = [];
+        if (b2bOnly) {
+          whereParts.push(
+            "(LOWER(COALESCE(business_type, '')) LIKE '%wholesal%' OR LOWER(COALESCE(business_type, '')) LIKE '%distributor%' OR COALESCE(verified_b2b_supplier, 0) = 1)"
+          );
+        }
         if (canonicalKey) {
           whereParts.push('canonical_key = ?');
           binds.push(canonicalKey);
@@ -5232,6 +5297,11 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           try {
             const ftsWhere: string[] = ['id IN (SELECT listing_id FROM vendor_listings_fts WHERE vendor_listings_fts MATCH ?)'];
             const ftsBinds: unknown[] = [ftsTokens];
+            if (b2bOnly) {
+              ftsWhere.push(
+                "(LOWER(COALESCE(business_type, '')) LIKE '%wholesal%' OR LOWER(COALESCE(business_type, '')) LIKE '%distributor%' OR COALESCE(verified_b2b_supplier, 0) = 1)"
+              );
+            }
             if (canonicalKey) {
               ftsWhere.push('canonical_key = ?');
               ftsBinds.push(canonicalKey);
@@ -5284,6 +5354,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             vendor_username: r.vendor_username,
             ...(r.vendor_icon ? { vendor_icon: r.vendor_icon } : {}),
             business_type: bizType,
+            ...(r.verified_b2b_supplier ? { verified_b2b_supplier: true } : {}),
             shop_name: r.shop_name,
             county: r.county,
             town: r.town,
@@ -6071,6 +6142,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           skus: state.skus,
           restocks: state.restocks,
           b2b_restock_orders: state.b2b_restock_orders || [],
+          incoming_b2b_orders: state.incoming_b2b_orders || [],
+          incoming_b2b_unread_count: (state.incoming_b2b_orders || []).filter((o) => o.status === 'PENDING_SUPPLIER').length,
           sales: state.sales,
           dispatches: state.dispatches || [],
           staff: currentStaff,
@@ -6535,16 +6608,161 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         return json({ skus: state.skus, restocks: state.restocks, state_version: version });
       }
 
+      async function syncOrderToBuyerAndSupplierEdge(order: B2bRestockOrder): Promise<void> {
+        if (order.buyer_business_id) {
+          await mutateVendorStateEdge(env.DB, order.buyer_business_id, (doc) => {
+            const list = [...(doc.b2b_restock_orders || [])];
+            const idx = list.findIndex((o) => o.id === order.id);
+            if (idx >= 0) list[idx] = order;
+            else list.unshift(order);
+            doc.b2b_restock_orders = list;
+            return { changed: true, result: null };
+          }).catch(() => undefined);
+        }
+        if (order.supplier_business_id && order.supplier_business_id !== order.buyer_business_id) {
+          await mutateVendorStateEdge(env.DB, order.supplier_business_id, (doc) => {
+            const list = [...(doc.incoming_b2b_orders || [])];
+            const idx = list.findIndex((o) => o.id === order.id);
+            if (idx >= 0) list[idx] = order;
+            else list.unshift(order);
+            doc.incoming_b2b_orders = list;
+            return { changed: true, result: null };
+          }).catch(() => undefined);
+        }
+      }
+
+      async function applySupplierB2bActionEdge(
+        supplierUser: DbUserRow,
+        actionPayload: Record<string, unknown>
+      ) {
+        const orderId = String(actionPayload.order_id || actionPayload.id || actionPayload.order_code || '').trim();
+        const action = String(actionPayload.action || '').trim().toLowerCase();
+        const allowedActions = ['accept', 'modify', 'decline', 'complete'];
+        if (!orderId || !allowedActions.includes(action)) {
+          throw new EdgeApiError(400, 'Valid order_id and supplier action (accept, modify, decline, complete) required.');
+        }
+        const stamp = nowUtcIso();
+        const { result } = await mutateVendorStateEdge(env.DB, supplierUser.uid, (doc) => {
+          const incoming = [...(doc.incoming_b2b_orders || [])];
+          const idx = incoming.findIndex(
+            (o) => o.id === orderId || o.order_code === orderId || o.po_number === orderId
+          );
+          if (idx < 0) throw new EdgeApiError(404, 'Incoming B2B restock order not found.');
+          const cur = incoming[idx];
+          if (cur.supplier_business_id && cur.supplier_business_id !== supplierUser.uid) {
+            throw new EdgeApiError(403, 'Not authorized to manage this supplier order.');
+          }
+          if (
+            cur.status === 'RECEIVED' ||
+            cur.status === 'PARTIALLY_RECEIVED' ||
+            cur.status === 'SHORT_DELIVERY_FLAGGED'
+          ) {
+            throw new EdgeApiError(409, 'Buyer has already verified stock receipt for this order.');
+          }
+
+          let nextItems = cur.items;
+          let nextTotal = cur.total_ordered_kes;
+          if (action === 'modify' && Array.isArray(actionPayload.items)) {
+            const qtyByLineId = new Map<string, number>();
+            for (const row of actionPayload.items) {
+              if (!row || typeof row !== 'object') continue;
+              const r = row as Record<string, unknown>;
+              const lid = String(r.line_id || '').trim();
+              const q = Number(r.ordered_qty ?? r.qty ?? 0);
+              if (lid && Number.isFinite(q) && q > 0) {
+                qtyByLineId.set(lid, Math.round(q * 1000) / 1000);
+              }
+            }
+            nextItems = cur.items.map((it) => {
+              const updatedQty = qtyByLineId.get(it.line_id);
+              return updatedQty !== undefined ? { ...it, ordered_qty: updatedQty } : it;
+            });
+            nextTotal =
+              Math.round(
+                nextItems.reduce((sum, it) => sum + it.ordered_qty * it.unit_cost, 0) * 100
+              ) / 100;
+          }
+
+          const nextStatus: B2bRestockOrderStatus =
+            action === 'decline'
+              ? 'DECLINED'
+              : action === 'complete'
+                ? 'COMPLETED'
+                : 'ACCEPTED';
+
+          const updated: B2bRestockOrder = {
+            ...cur,
+            items: nextItems,
+            total_ordered_kes: nextTotal,
+            status: nextStatus,
+            ...(nextStatus === 'ACCEPTED' ? { accepted_at: cur.accepted_at || stamp } : {}),
+            ...(action === 'modify' ? { supplier_modified_at: stamp } : {}),
+            ...(nextStatus === 'DECLINED'
+              ? {
+                  declined_at: stamp,
+                  ...(actionPayload.decline_reason
+                    ? { decline_reason: String(actionPayload.decline_reason).trim().slice(0, 180) }
+                    : {}),
+                }
+              : {}),
+            ...(nextStatus === 'COMPLETED'
+              ? {
+                  completed_at: stamp,
+                  delivered_by_wholesaler_at: cur.delivered_by_wholesaler_at || stamp,
+                  ...(actionPayload.pos_receipt_id ? { pos_receipt_id: String(actionPayload.pos_receipt_id).trim() } : {}),
+                  ...(actionPayload.pos_receipt_no ? { pos_receipt_no: String(actionPayload.pos_receipt_no).trim() } : {}),
+                  ...(actionPayload.etims_cu_invc_no
+                    ? { etims_cu_invc_no: String(actionPayload.etims_cu_invc_no).trim() }
+                    : {}),
+                }
+              : {}),
+            updated_at: stamp,
+          };
+          incoming[idx] = updated;
+          doc.incoming_b2b_orders = incoming;
+          return {
+            changed: true,
+            result: {
+              order: updated,
+              incoming_b2b_orders: incoming,
+              incoming_unread_count: incoming.filter((o) => o.status === 'PENDING_SUPPLIER').length,
+            },
+          };
+        });
+        await syncOrderToBuyerAndSupplierEdge(result.order);
+        return { ok: true, ...result };
+      }
+
       if (pathname === '/api/business/b2b-restock-orders' && request.method === 'GET') {
         const { user } = await requireSession(request, env);
         const state = await loadVendorState(env.DB, user.uid);
-        return json({ ok: true, b2b_restock_orders: state.b2b_restock_orders || [] });
+        const incoming = state.incoming_b2b_orders || [];
+        return json({
+          ok: true,
+          b2b_restock_orders: state.b2b_restock_orders || [],
+          incoming_b2b_orders: incoming,
+          incoming_unread_count: incoming.filter((o) => o.status === 'PENDING_SUPPLIER').length,
+        });
       }
 
       if (pathname === '/api/business/b2b-restock-orders' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
         assertNotReadOnlyStaffEdge(request);
-        const supplierName = String(body.supplier_name || 'Wholesale Supplier').trim().slice(0, 80);
+        const supplierBizId = body.supplier_business_id ? String(body.supplier_business_id).trim() : undefined;
+        if (supplierBizId && supplierBizId === user.uid) {
+          return json({ error: 'Cannot submit a B2B restock order to your own business.' }, 400);
+        }
+        const supplierRow = supplierBizId
+          ? await env.DB.prepare('SELECT uid, username, vendor_profile FROM users WHERE uid = ?')
+              .bind(supplierBizId)
+              .first<{ uid: string; username: string; vendor_profile: string | null }>()
+          : null;
+        const supProfile = supplierRow ? parseVendorProfile(supplierRow.vendor_profile) : null;
+        const supplierName = String(
+          body.supplier_name || supProfile?.shop_name || 'Wholesale Supplier'
+        )
+          .trim()
+          .slice(0, 80);
         if (!supplierName) return json({ error: 'Supplier name is required.' }, 400);
         const itemsRaw = Array.isArray(body.items) ? body.items : [];
         if (itemsRaw.length === 0) return json({ error: 'Add at least one item to the B2B purchase order.' }, 400);
@@ -6570,26 +6788,89 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             ...(r.brand ? { brand: String(r.brand).trim().slice(0, 60) } : {}),
             category: String(r.category || 'Inventory').trim().slice(0, 50),
             unit: String(r.unit || 'unit(s)').trim().slice(0, 20),
+            ...(r.units_per_case ? { units_per_case: String(r.units_per_case).trim().slice(0, 40) } : {}),
+            ...(r.moq !== undefined && Number(r.moq) > 0 ? { moq: Math.round(Number(r.moq)) } : {}),
             ordered_qty: Math.round(orderedQty * 1000) / 1000,
             unit_cost: Math.round(unitCost * 100) / 100,
             ...(r.sell_price !== undefined && Number(r.sell_price) >= 0 ? { sell_price: Number(r.sell_price) } : {}),
           });
         }
+        const orderCode =
+          String(body.order_code || '').trim().toUpperCase().slice(0, 24) ||
+          `B2B-${randomHex(2).toUpperCase()}`;
         const poNumber =
           String(body.po_number || '').trim().toUpperCase().slice(0, 32) ||
-          `PO-${Date.now().toString(36).toUpperCase().slice(-5)}-${randomHex(2).toUpperCase()}`;
+          `PO-${orderCode.replace(/^B2B-/, '')}-${Date.now().toString(36).toUpperCase().slice(-4)}`;
         const initialStatus: B2bRestockOrderStatus =
-          body.status === 'DELIVERED' ? 'DELIVERED' : body.status === 'DISPATCHED' ? 'DISPATCHED' : 'ORDERED';
+          body.status === 'DELIVERED'
+            ? 'DELIVERED'
+            : body.status === 'DISPATCHED'
+              ? 'DISPATCHED'
+              : body.status === 'ORDERED'
+                ? 'ORDERED'
+                : supplierBizId
+                  ? 'PENDING_SUPPLIER'
+                  : 'ORDERED';
+
+        const buyerProfile = parseVendorProfile(user.vendor_profile);
+        const buyerBusinessName = String(
+          body.buyer_business_name || buyerProfile?.shop_name || user.username
+        )
+          .trim()
+          .slice(0, 80);
+        const buyerLocation = String(
+          body.buyer_location ||
+            [buyerProfile?.exact_location, buyerProfile?.town, buyerProfile?.county]
+              .filter(Boolean)
+              .join(', ')
+        )
+          .trim()
+          .slice(0, 140);
+        const buyerPhone = String(
+          body.buyer_phone || buyerProfile?.contact_info || user.phone_number || ''
+        )
+          .trim()
+          .slice(0, 32);
+
+        const supplierPayHints = [
+          supProfile?.mpesa_till_or_paybill ? `M-Pesa Till/Paybill: ${supProfile.mpesa_till_or_paybill}` : '',
+          supProfile?.bank_account_hint ? `Bank: ${supProfile.bank_account_hint}` : '',
+          supProfile?.contact_info ? `Tel: ${supProfile.contact_info}` : '',
+        ]
+          .filter(Boolean)
+          .join(' · ');
+
+        const fulfillmentType = String(body.fulfillment_type || 'Depot Pickup').trim().slice(0, 60);
+        const notes = String(body.notes || '').trim().slice(0, 240) || undefined;
+
         const order: B2bRestockOrder = {
           id: `b2b_${Date.now().toString(36)}_${randomHex(4)}`,
+          order_code: orderCode,
           po_number: poNumber,
           buyer_business_id: user.uid,
-          ...(body.supplier_business_id ? { supplier_business_id: String(body.supplier_business_id).trim() } : {}),
+          ...(buyerBusinessName ? { buyer_business_name: buyerBusinessName } : {}),
+          ...(buyerLocation ? { buyer_location: buyerLocation } : {}),
+          ...(buyerPhone ? { buyer_phone: buyerPhone } : {}),
+          ...(supplierBizId ? { supplier_business_id: supplierBizId } : {}),
           supplier_name: supplierName,
-          ...(body.supplier_contact ? { supplier_contact: String(body.supplier_contact).trim().slice(0, 80) } : {}),
-          ...(body.supplier_kra_pin
-            ? { supplier_kra_pin: String(body.supplier_kra_pin).trim().toUpperCase().slice(0, 20) }
+          ...(body.supplier_contact || supProfile?.contact_info
+            ? {
+                supplier_contact: String(body.supplier_contact || supProfile?.contact_info || '')
+                  .trim()
+                  .slice(0, 80),
+              }
             : {}),
+          ...(body.supplier_kra_pin || supProfile?.kra_pin
+            ? {
+                supplier_kra_pin: String(body.supplier_kra_pin || supProfile?.kra_pin || '')
+                  .trim()
+                  .toUpperCase()
+                  .slice(0, 20),
+              }
+            : {}),
+          ...(supplierPayHints ? { supplier_payment_instructions: supplierPayHints } : {}),
+          fulfillment_type: fulfillmentType,
+          ...(notes ? { notes } : {}),
           ...(body.linked_marketplace_order_code
             ? { linked_marketplace_order_code: String(body.linked_marketplace_order_code).trim().toUpperCase().slice(0, 32) }
             : {}),
@@ -6608,7 +6889,20 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           s.b2b_restock_orders = [order, ...(s.b2b_restock_orders || [])].slice(0, 300);
           return { changed: true, result: order };
         });
+        if (supplierBizId) {
+          await mutateVendorStateEdge(env.DB, supplierBizId, (s) => {
+            s.incoming_b2b_orders = [order, ...(s.incoming_b2b_orders || [])].slice(0, 300);
+            return { changed: true, result: null };
+          }).catch(() => undefined);
+        }
         return json({ ok: true, order, b2b_restock_orders: state.b2b_restock_orders || [], skus: state.skus });
+      }
+
+      if (pathname === '/api/business/b2b-restock-orders/supplier-action' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        assertNotReadOnlyStaffEdge(request);
+        const result = await applySupplierB2bActionEdge(user, body);
+        return json(result);
       }
 
       if (pathname === '/api/business/b2b-restock-orders/status' && request.method === 'POST') {
@@ -6616,7 +6910,16 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         assertNotReadOnlyStaffEdge(request);
         const orderId = String(body.order_id || body.id || '').trim();
         const rawStatus = String(body.status || '').trim().toUpperCase();
-        const allowed: B2bRestockOrderStatus[] = ['ORDERED', 'DISPATCHED', 'DELIVERED', 'CANCELLED'];
+        const allowed: B2bRestockOrderStatus[] = [
+          'ORDERED',
+          'DISPATCHED',
+          'DELIVERED',
+          'CANCELLED',
+          'PENDING_SUPPLIER',
+          'ACCEPTED',
+          'DECLINED',
+          'COMPLETED',
+        ];
         if (!orderId || !allowed.includes(rawStatus as B2bRestockOrderStatus)) {
           return json({ error: 'Valid order_id and status required.' }, 400);
         }
@@ -6624,7 +6927,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const stamp = nowUtcIso();
         const { state, result: updatedOrder } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
           const orders = s.b2b_restock_orders || [];
-          const idx = orders.findIndex((o) => o.id === orderId || o.po_number === orderId);
+          const idx = orders.findIndex(
+            (o) => o.id === orderId || o.po_number === orderId || o.order_code === orderId
+          );
           if (idx < 0) throw new EdgeApiError(404, 'B2B restock order not found.');
           const cur = orders[idx];
           if (
@@ -6634,17 +6939,23 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           ) {
             throw new EdgeApiError(409, 'Verified order status cannot be reverted.');
           }
-          // Explicitly NEVER increments inventory, WAC, or ERP journal on DELIVERED.
+          // Explicitly NEVER increments inventory, WAC, or ERP journal on DELIVERED/COMPLETED.
           const updated: B2bRestockOrder = {
             ...cur,
             status: nextStatus,
-            ...(nextStatus === 'DELIVERED' ? { delivered_by_wholesaler_at: stamp } : {}),
+            ...(nextStatus === 'DELIVERED' || nextStatus === 'COMPLETED'
+              ? { delivered_by_wholesaler_at: cur.delivered_by_wholesaler_at || stamp }
+              : {}),
+            ...(nextStatus === 'COMPLETED' ? { completed_at: stamp } : {}),
             updated_at: stamp,
           };
           orders[idx] = updated;
           s.b2b_restock_orders = orders;
           return { changed: true, result: updated };
         });
+        if (updatedOrder.supplier_business_id) {
+          await syncOrderToBuyerAndSupplierEdge(updatedOrder);
+        }
         return json({ ok: true, order: updatedOrder, b2b_restock_orders: state.b2b_restock_orders || [], skus: state.skus });
       }
 
@@ -6653,8 +6964,11 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         assertNotReadOnlyStaffEdge(request);
         const orderId = String(body.order_id || body.id || '').trim();
         if (!orderId) return json({ error: 'Missing B2B restock order_id.' }, 400);
-        const linesRaw = Array.isArray(body.lines) ? body.lines : [];
-        if (linesRaw.length === 0) return json({ error: 'Submit physical verification lines for received items.' }, 400);
+        const linesRawInput = Array.isArray(body.lines) ? body.lines : [];
+        const confirmAll = body.confirm_all === true;
+        if (linesRawInput.length === 0 && !confirmAll) {
+          return json({ error: 'Submit physical verification lines for received items.' }, 400);
+        }
         const receivedDate = /^\d{4}-\d{2}-\d{2}$/.test(String(body.received_date || ''))
           ? String(body.received_date)
           : todayIso(env);
@@ -6703,7 +7017,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             );
           }
           const orders = s.b2b_restock_orders || [];
-          const orderIdx = orders.findIndex((o) => o.id === orderId || o.po_number === orderId);
+          const orderIdx = orders.findIndex(
+            (o) => o.id === orderId || o.po_number === orderId || o.order_code === orderId
+          );
           if (orderIdx < 0) throw new EdgeApiError(404, 'B2B restock order not found.');
           const curOrder = orders[orderIdx];
           if (
@@ -6713,12 +7029,24 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           ) {
             throw new EdgeApiError(409, `Order ${curOrder.po_number} has already been physically verified.`);
           }
-          if (curOrder.status === 'CANCELLED') {
-            throw new EdgeApiError(409, `Order ${curOrder.po_number} is cancelled.`);
+          if (curOrder.status === 'CANCELLED' || curOrder.status === 'DECLINED') {
+            throw new EdgeApiError(409, `Order ${curOrder.po_number} is ${curOrder.status.toLowerCase()} and cannot be stocked in.`);
           }
 
+          const effectiveLines =
+            linesRawInput.length > 0
+              ? linesRawInput
+              : curOrder.items.map((item) => ({
+                  line_id: item.line_id,
+                  sku_id: item.sku_id,
+                  actual_qty_received: item.ordered_qty,
+                  damaged_short_qty: 0,
+                  unit_cost: item.unit_cost,
+                  sell_price: item.sell_price,
+                }));
+
           const byLineId = new Map<string, Record<string, unknown>>();
-          for (const lr of linesRaw) {
+          for (const lr of effectiveLines) {
             if (!lr || typeof lr !== 'object') continue;
             const obj = lr as Record<string, unknown>;
             const lid = String(obj.line_id || '').trim();
@@ -6762,7 +7090,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
             let sku =
               (input.sku_id ? s.skus.find((k) => k.id === String(input.sku_id)) : undefined) ||
-              (item.sku_id ? s.skus.find((k) => k.id === item.sku_id) : undefined) ||
+              (item.sku_id && item.sku_id !== item.listing_id?.split(':')[1]
+                ? s.skus.find((k) => k.id === item.sku_id)
+                : undefined) ||
               s.skus.find((k) => k.name.toLowerCase() === item.item_name.toLowerCase());
 
             const prevUnits = sku ? Math.max(0, Number(sku.units_remaining || 0)) : 0;
@@ -6870,7 +7200,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                 ...(supplierKraPin || curOrder.supplier_kra_pin
                   ? { supplier_kra_pin: supplierKraPin || curOrder.supplier_kra_pin }
                   : {}),
-                ...(etimsCuInvcNo ? { etims_cu_invc_no: etimsCuInvcNo } : {}),
+                ...(etimsCuInvcNo || curOrder.etims_cu_invc_no
+                  ? { etims_cu_invc_no: etimsCuInvcNo || curOrder.etims_cu_invc_no }
+                  : {}),
                 b2b_order_id: curOrder.id,
                 po_number: curOrder.po_number,
                 ordered_qty: item.ordered_qty,
@@ -6940,6 +7272,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
         await upsertVendorQuotaSnapshotEdge(env.DB, user.uid, { skuCount: state.skus.length });
         await syncTouchedVendorListingsEdge(env.DB, user, state.skus, touchedSkuIds, true);
+        if (receiveResult.updatedOrder.supplier_business_id) {
+          await syncOrderToBuyerAndSupplierEdge(receiveResult.updatedOrder);
+        }
         let postedJournal: JournalEntryRecord | null = null;
         if (receiveResult.addedRestocks.length > 0 && receiveResult.journalId) {
           const coa = await ensureBusinessCoaSeededEdge(env.DB, user.uid, profile?.business_type);
@@ -6971,7 +7306,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const stamp = nowUtcIso();
         const { state, result: updatedOrder } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
           const orders = s.b2b_restock_orders || [];
-          const idx = orders.findIndex((o) => o.id === orderId || o.po_number === orderId);
+          const idx = orders.findIndex(
+            (o) => o.id === orderId || o.po_number === orderId || o.order_code === orderId
+          );
           if (idx < 0) throw new EdgeApiError(404, 'B2B restock order not found.');
           orders[idx] = {
             ...orders[idx],
@@ -6987,6 +7324,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           }
           return { changed: true, result: orders[idx] };
         });
+        if (updatedOrder.supplier_business_id) {
+          await syncOrderToBuyerAndSupplierEdge(updatedOrder);
+        }
         return json({
           ok: true,
           order: updatedOrder,
@@ -7610,6 +7950,16 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               kraRcptNo: kraNo,
               actualOrderTotalKes: totalOrderKes,
               coa,
+            }).catch(() => undefined);
+          }
+          const cleanB2bOrderId = typeof body.b2b_order_id === 'string' ? body.b2b_order_id.trim() : '';
+          if (cleanB2bOrderId) {
+            await applySupplierB2bActionEdge(user, {
+              order_id: cleanB2bOrderId,
+              action: 'complete',
+              pos_receipt_id: commitMeta.batchReceiptId,
+              pos_receipt_no: commitMeta.batchReceiptNo,
+              etims_cu_invc_no: commitMeta.addedSales[0]?.etims?.cu_invc_no,
             }).catch(() => undefined);
           }
         }
@@ -8523,6 +8873,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               contact_info: body.contact_info || profile?.contact_info,
               owner_uid: user.uid,
               owner_username: user.username,
+              ...(profile?.business_type ? { owner_business_type: normalizeBusinessVerticalId(profile.business_type) } : {}),
+              ...(profile?.verified_b2b_supplier ? { verified_b2b_supplier: true } : {}),
               active: Boolean(user.admin && body.active !== false),
               status: user.admin ? 'published' : 'unpaid',
             },
@@ -8574,6 +8926,16 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               contact_info: existing.contact_info || profile?.contact_info,
               owner_uid: existing.owner_uid,
               owner_username: existing.owner_username,
+              ...(existing.owner_business_type || profile?.business_type
+                ? {
+                    owner_business_type: normalizeBusinessVerticalId(
+                      existing.owner_business_type || profile?.business_type
+                    ),
+                  }
+                : {}),
+              ...(existing.verified_b2b_supplier || profile?.verified_b2b_supplier
+                ? { verified_b2b_supplier: true }
+                : {}),
               active: existing.active,
               status: existing.status,
               mpesa_receipt: existing.mpesa_receipt,
@@ -8616,6 +8978,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               contact_info: body.contact_info || profile?.contact_info,
               owner_uid: user.uid,
               owner_username: user.username,
+              ...(profile?.business_type ? { owner_business_type: normalizeBusinessVerticalId(profile.business_type) } : {}),
+              ...(profile?.verified_b2b_supplier ? { verified_b2b_supplier: true } : {}),
               amount_kes: feeKes,
               ad_tier: tierSpec.id,
               tier_label: tierSpec.label,
