@@ -360,3 +360,89 @@ export function saveCachedPosCatalog(uid: string, data: CachedPosWorkspaceCatalo
     // IndexedDB copy remains available
   }
 }
+
+// ---------- Closed-Period ERP IndexedDB Cache (Zero-Read Replay) ----------
+
+const ERP_CLOSED_PERIOD_KEY = (uid: string, periodYm: string) => `erp_closed:${uid}:${periodYm}`;
+
+export async function saveClosedErpPeriodCache<T>(uid: string, periodYm: string, payload: T): Promise<void> {
+  if (!uid || !periodYm || typeof window === 'undefined') return;
+  const currentYm = new Date().toISOString().slice(0, 7);
+  // Only permanently cache closed historical periods in IndexedDB; always keep short TTL for current open month
+  const record = {
+    periodYm,
+    isClosed: periodYm < currentYm,
+    cachedAt: new Date().toISOString(),
+    payload,
+  };
+  await idbPutValue(ERP_CLOSED_PERIOD_KEY(uid, periodYm), record);
+}
+
+export async function loadClosedErpPeriodCache<T>(
+  uid: string,
+  periodYm: string
+): Promise<{ payload: T; cachedAt: string; isClosed: boolean } | null> {
+  if (!uid || !periodYm || typeof window === 'undefined') return null;
+  const row = await idbGetValue<{ periodYm: string; isClosed: boolean; cachedAt: string; payload: T }>(
+    ERP_CLOSED_PERIOD_KEY(uid, periodYm)
+  );
+  if (!row || !row.payload) return null;
+  return { payload: row.payload, cachedAt: row.cachedAt, isClosed: Boolean(row.isClosed) };
+}
+
+// ---------- Multi-Vendor Marketplace Cart Storage ----------
+
+const MARKETPLACE_CART_KEY = 'maze_marketplace_cart_v1';
+
+export interface MarketplaceCartEntry {
+  business_id: string;
+  shop_name: string;
+  store_slug: string;
+  sku_id: string;
+  listing_id?: string;
+  product_name: string;
+  unit: string;
+  qty: number;
+  unit_price_kes: number;
+  promo_price_kes?: number;
+  image_url?: string;
+  local_delivery_enabled?: boolean;
+  local_delivery_fee_kes?: number;
+  has_daraja_stk?: boolean;
+  mpesa_till_or_paybill?: string;
+  referral_tag?: string;
+}
+
+export function loadMarketplaceCart(): MarketplaceCartEntry[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(MARKETPLACE_CART_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as MarketplaceCartEntry[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveMarketplaceCart(items: MarketplaceCartEntry[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (!items.length) {
+      window.localStorage.removeItem(MARKETPLACE_CART_KEY);
+    } else {
+      window.localStorage.setItem(MARKETPLACE_CART_KEY, JSON.stringify(items.slice(0, 120)));
+    }
+  } catch {
+    // ignore storage quota
+  }
+}
+
+export function clearMarketplaceCart(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(MARKETPLACE_CART_KEY);
+  } catch {
+    // ignore
+  }
+}

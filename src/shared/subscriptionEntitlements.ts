@@ -150,9 +150,21 @@ export function resolveFeatureGatesForTier(
       wholesale_tiered_pricing: true,
       multi_branch_transfers: true,
       erp_connectors: true,
+      erp_tier_access: 'enterprise_actuarial',
+      erp_csv_reconcile: true,
+      erp_loan_dossier: true,
+      erp_readonly_staff: true,
     };
   }
   const rank = tierRank(effectiveTier);
+  const erpTierAccess: BusinessFeatureGates['erp_tier_access'] =
+    rank >= tierRank('business')
+      ? 'enterprise_actuarial'
+      : rank >= tierRank('growth')
+        ? 'growth_statements'
+        : rank >= tierRank('starter')
+          ? 'starter_taste'
+          : 'preview';
   return {
     whatsapp_receipt_sharing: true,
     low_stock_alerts: rank >= tierRank('starter'),
@@ -166,6 +178,10 @@ export function resolveFeatureGatesForTier(
     wholesale_tiered_pricing: rank >= tierRank('business'),
     multi_branch_transfers: rank >= tierRank('business'),
     erp_connectors: rank >= tierRank('enterprise'),
+    erp_tier_access: erpTierAccess,
+    erp_csv_reconcile: rank >= tierRank('growth'),
+    erp_loan_dossier: rank >= tierRank('business'),
+    erp_readonly_staff: rank >= tierRank('business'),
   };
 }
 
@@ -469,10 +485,26 @@ export function computeDowngradeStaffTransition<
     }
     const allowCashiers = maxUsers > 1;
     for (const member of next) {
-      if (member.active === false || member.role !== 'cashier') continue;
+      if (member.active === false || (member.role !== 'cashier' && member.role !== 'accountant' && member.role !== 'auditor')) {
+        continue;
+      }
+      if ((member.role === 'accountant' || member.role === 'auditor') && !entitlements.feature_gates.erp_readonly_staff) {
+        member.active = false;
+        member.status = 'paused_by_downgrade';
+        pausedIds.push(member.id);
+        continue;
+      }
       if (allowCashiers && keptNonManagers < maxUsers) {
         keptNonManagers += 1;
       } else {
+        member.active = false;
+        member.status = 'paused_by_downgrade';
+        pausedIds.push(member.id);
+      }
+    }
+  } else if (!entitlements.feature_gates.erp_readonly_staff) {
+    for (const member of next) {
+      if (member.active !== false && (member.role === 'accountant' || member.role === 'auditor')) {
         member.active = false;
         member.status = 'paused_by_downgrade';
         pausedIds.push(member.id);
@@ -549,7 +581,22 @@ export function assertWithinStaffQuota(opts: {
     return;
   }
 
-  // Non-manager staff (cashier or owner PIN)
+  if (
+    (nextMember.role === 'accountant' || nextMember.role === 'auditor') &&
+    !entitlements.feature_gates?.erp_readonly_staff
+  ) {
+    throw new QuotaExceededError(
+      `Read-only ${nextMember.role.toUpperCase()} ERP seats require the Business or Enterprise plan. Upgrade your plan on Maze Web.`,
+      {
+        limit_kind: 'readonly_erp_staff',
+        limit: 0,
+        projected: 1,
+        effective_tier: entitlements.effective_tier,
+      }
+    );
+  }
+
+  // Non-manager staff (cashier, accountant, auditor, or owner PIN)
   if (entitlements.max_users !== null) {
     if (entitlements.max_users <= 1 && nextMember.role !== 'owner') {
       throw new QuotaExceededError(

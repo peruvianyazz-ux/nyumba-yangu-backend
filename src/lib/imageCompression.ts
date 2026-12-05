@@ -13,7 +13,7 @@ export function sanitizeProductPhotoDataUrl(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined;
   const trimmed = raw.trim();
   if (!trimmed) return undefined;
-  if (/^\/(r2|assets)\//i.test(trimmed)) {
+  if (/^\/(r2|assets|api\/media)\//i.test(trimmed)) {
     return trimmed.slice(0, 512);
   }
   if (/^https?:\/\/\S+$/i.test(trimmed)) {
@@ -143,6 +143,128 @@ export async function compressProductPhotoHd(
       width: bestWidth,
       height: bestHeight,
       bytes: bestBytes,
+      mime: bestMime,
+    };
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+export async function sha256HexOfBlob(blob: Blob): Promise<string> {
+  const buf = await blob.arrayBuffer();
+  if (typeof crypto !== 'undefined' && crypto.subtle?.digest) {
+    const hash = await crypto.subtle.digest('SHA-256', buf);
+    return Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  const view = new Uint8Array(buf);
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < view.length; i += 1) {
+    h1 = Math.imul(h1 ^ view[i], 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ view[i], 0x85ebca6b) >>> 0;
+  }
+  return `${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
+}
+
+export const MAX_R2_MEDIA_WEBP_BYTES = 80 * 1024;
+
+/**
+ * Client-side WebP compression (<80KB, max 800x800 product / 1200x400 banner) prior to R2 upload.
+ */
+export async function compressToWebpUnderLimit(
+  file: Blob,
+  opts?: { kind?: 'product' | 'banner'; maxBytes?: number }
+): Promise<{
+  blob: Blob;
+  dataUrl: string;
+  sha256: string;
+  width: number;
+  height: number;
+  bytes: number;
+  mime: string;
+}> {
+  const kind = opts?.kind || 'product';
+  const maxBytes = opts?.maxBytes ?? MAX_R2_MEDIA_WEBP_BYTES;
+  const maxW = kind === 'banner' ? 1200 : 800;
+  const maxH = kind === 'banner' ? 400 : 800;
+
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Could not decode selected image.'));
+      el.src = objectUrl;
+    });
+
+    const natW = Math.max(1, img.naturalWidth || img.width || maxW);
+    const natH = Math.max(1, img.naturalHeight || img.height || maxH);
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Image compression context unavailable.');
+
+    const scaleSteps = [1, 0.82, 0.68, 0.52];
+    const qualitySteps = [0.82, 0.72, 0.6, 0.48, 0.36];
+    let bestUrl = '';
+    let bestBytes = Number.POSITIVE_INFINITY;
+    let bestW = maxW;
+    let bestH = maxH;
+    let bestMime = 'image/webp';
+
+    for (const factor of scaleSteps) {
+      const baseScale = Math.min(1, maxW / natW, maxH / natH) * factor;
+      const targetW = Math.max(32, Math.round(natW * baseScale));
+      const targetH = Math.max(32, Math.round(natH * baseScale));
+      canvas.width = targetW;
+      canvas.height = targetH;
+      ctx.clearRect(0, 0, targetW, targetH);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(img, 0, 0, targetW, targetH);
+
+      for (const mime of ['image/webp', 'image/jpeg']) {
+        for (const q of qualitySteps) {
+          const url = canvas.toDataURL(mime, q);
+          if (!url.startsWith(`data:${mime}`)) continue;
+          const bytes = estimateBase64Bytes(url);
+          if (bytes < bestBytes) {
+            bestUrl = url;
+            bestBytes = bytes;
+            bestW = targetW;
+            bestH = targetH;
+            bestMime = mime;
+          }
+          if (bytes <= maxBytes) {
+            const resp = await fetch(url);
+            const blob = await resp.blob();
+            const sha256 = await sha256HexOfBlob(blob);
+            return {
+              blob,
+              dataUrl: url,
+              sha256,
+              width: targetW,
+              height: targetH,
+              bytes: blob.size || bytes,
+              mime,
+            };
+          }
+        }
+      }
+    }
+
+    if (!bestUrl || bestBytes > maxBytes + 4096) {
+      throw new Error('Image could not be compressed under 80KB WebP target.');
+    }
+    const resp = await fetch(bestUrl);
+    const blob = await resp.blob();
+    const sha256 = await sha256HexOfBlob(blob);
+    return {
+      blob,
+      dataUrl: bestUrl,
+      sha256,
+      width: bestW,
+      height: bestH,
+      bytes: blob.size || bestBytes,
       mime: bestMime,
     };
   } finally {

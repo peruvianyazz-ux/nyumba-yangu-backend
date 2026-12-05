@@ -204,8 +204,46 @@ import {
   type VendorSale,
   type VendorSku,
   type VendorStaffMember,
+  type VendorStaffRole,
   type VendorSubscriptionOverride,
+  type AccountBalanceRollup,
+  type AdminSaasExpense,
+  type AffiliateAttributionRecord,
+  type CoaAccount,
+  type ErpCurrencyCode,
+  type FixedAssetRecord,
+  type JournalEntryRecord,
+  type JournalLineInput,
+  type MarketplaceFulfillmentMode,
+  type MarketplaceOrder,
+  type MarketplaceOrderPaymentMethod,
 } from '../src/shared/types.ts';
+import {
+  applyJournalToBalances,
+  buildBalancedJournalEntry,
+  buildJournalForCreditNote,
+  buildJournalForDeniPayment,
+  buildJournalForDepreciation,
+  buildJournalForPosSalesBatch,
+  buildJournalForRestocksAndExpenses,
+  buildStatementsFromBalances,
+  computeCashRunwayForecast,
+  computeDeniEclAging,
+  computeStarterTasteSummary,
+  computeVerticalSpecificKpis,
+  DEFAULT_FX_RATES_TO_KES,
+  periodYmFromDate,
+  seedAdminSaasChartOfAccounts,
+  seedChartOfAccountsForBusiness,
+} from '../src/shared/erpAccounting.ts';
+import {
+  buildAdminSaasErpSummary,
+  buildStorefrontDirectoryAndDeals,
+  buildVendorOrderFromCatalog,
+  generateShortCode,
+  hashShopperIdentifier,
+  normalizeStoreSlug,
+} from '../src/shared/marketplaceErpCore.ts';
 
 interface D1PreparedStatement {
   bind(...values: unknown[]): D1PreparedStatement;
@@ -933,6 +971,25 @@ function normalizeVendorProfile(raw: unknown, requireFields = false): VendorProf
     rec.trial_plan && typeof rec.trial_plan === 'object'
       ? (rec.trial_plan as VendorProfile['trial_plan'])
       : undefined;
+  const affiliate_opt_in = rec.affiliate_opt_in !== undefined ? Boolean(rec.affiliate_opt_in) : undefined;
+  const rawAffRate = Number(rec.affiliate_commission_rate);
+  const affiliate_commission_rate =
+    Number.isFinite(rawAffRate) && rawAffRate >= 0
+      ? Math.round(Math.min(35, Math.max(0, rawAffRate)) * 10) / 10
+      : undefined;
+  const store_slug =
+    typeof rec.store_slug === 'string' && rec.store_slug.trim()
+      ? normalizeStoreSlug(rec.store_slug, shop_name)
+      : shop_name
+        ? normalizeStoreSlug(undefined, shop_name)
+        : undefined;
+  const banner_image_url =
+    rec.banner_image_url !== undefined ? sanitizeProductPhotoDataUrl(rec.banner_image_url) : undefined;
+  const local_delivery_enabled =
+    rec.local_delivery_enabled !== undefined ? Boolean(rec.local_delivery_enabled) : undefined;
+  const rawDelFee = Number(rec.local_delivery_fee_kes);
+  const local_delivery_fee_kes =
+    Number.isFinite(rawDelFee) && rawDelFee >= 0 ? Math.min(10000, Math.round(rawDelFee)) : undefined;
 
   if (requireFields) {
     if (!county || !isValidKenyanCounty(county)) {
@@ -961,6 +1018,12 @@ function normalizeVendorProfile(raw: unknown, requireFields = false): VendorProf
     ...(trial_plan ? { trial_plan } : {}),
     ...(growth_trial_started_at ? { growth_trial_started_at } : {}),
     ...(growth_trial_ends_at ? { growth_trial_ends_at } : {}),
+    ...(affiliate_opt_in !== undefined ? { affiliate_opt_in } : {}),
+    ...(affiliate_commission_rate !== undefined ? { affiliate_commission_rate } : {}),
+    ...(store_slug ? { store_slug } : {}),
+    ...(banner_image_url ? { banner_image_url } : {}),
+    ...(local_delivery_enabled !== undefined ? { local_delivery_enabled } : {}),
+    ...(local_delivery_fee_kes !== undefined ? { local_delivery_fee_kes } : {}),
   };
 }
 
@@ -1985,7 +2048,7 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
   if (extendedTablesEnsured) return;
 
   try {
-    const schemaMarker = await kvGet(db, 'schema:extended_v11');
+    const schemaMarker = await kvGet(db, 'schema:extended_v12');
     if (schemaMarker === '1') {
       extendedTablesEnsured = true;
       return;
@@ -2020,6 +2083,15 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
     'CREATE TABLE IF NOT EXISTS business_type_configs (business_type TEXT PRIMARY KEY, free_max_skus INTEGER, starter_max_skus INTEGER, growth_max_skus INTEGER, business_max_skus INTEGER, enterprise_max_skus INTEGER, updated_at TEXT NOT NULL)',
     'CREATE TABLE IF NOT EXISTS vendor_sale_uuids (uid TEXT NOT NULL, sale_uuid TEXT NOT NULL, receipt_id TEXT NOT NULL, receipt_no TEXT, created_at TEXT NOT NULL, PRIMARY KEY (uid, sale_uuid))',
     "CREATE TABLE IF NOT EXISTS vendor_etims_billing (uid TEXT PRIMARY KEY, etims_enabled INTEGER NOT NULL DEFAULT 0, etims_expires_at TEXT, etims_source TEXT NOT NULL DEFAULT 'disabled', etims_override_reason TEXT, updated_at TEXT NOT NULL)",
+    'CREATE TABLE IF NOT EXISTS coa_accounts (business_id TEXT NOT NULL, account_code TEXT NOT NULL, name TEXT NOT NULL, account_type TEXT NOT NULL, normal_side TEXT NOT NULL, subtype TEXT, vertical_tag TEXT, is_system INTEGER NOT NULL DEFAULT 1, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, PRIMARY KEY (business_id, account_code))',
+    "CREATE TABLE IF NOT EXISTS journal_entries (id TEXT PRIMARY KEY, business_id TEXT NOT NULL, entry_date TEXT NOT NULL, period_ym TEXT NOT NULL, source_type TEXT NOT NULL, source_id TEXT, memo TEXT NOT NULL, currency TEXT NOT NULL DEFAULT 'KES', fx_rate REAL NOT NULL DEFAULT 1, total_debit_kes REAL NOT NULL, total_credit_kes REAL NOT NULL, created_by TEXT, created_at TEXT NOT NULL)",
+    'CREATE TABLE IF NOT EXISTS journal_lines (id TEXT PRIMARY KEY, journal_id TEXT NOT NULL, business_id TEXT NOT NULL, period_ym TEXT NOT NULL, account_code TEXT NOT NULL, debit_kes REAL NOT NULL DEFAULT 0, credit_kes REAL NOT NULL DEFAULT 0, line_memo TEXT, dimension_tag TEXT)',
+    'CREATE TABLE IF NOT EXISTS account_balances (business_id TEXT NOT NULL, account_code TEXT NOT NULL, period_ym TEXT NOT NULL, debit_total REAL NOT NULL DEFAULT 0, credit_total REAL NOT NULL DEFAULT 0, net_balance REAL NOT NULL DEFAULT 0, updated_at TEXT NOT NULL, PRIMARY KEY (business_id, account_code, period_ym))',
+    "CREATE TABLE IF NOT EXISTS fixed_assets (id TEXT PRIMARY KEY, business_id TEXT NOT NULL, name TEXT NOT NULL, asset_category TEXT NOT NULL, purchase_date TEXT NOT NULL, cost_kes REAL NOT NULL, salvage_value_kes REAL NOT NULL DEFAULT 0, useful_life_months INTEGER NOT NULL DEFAULT 36, accumulated_dep_kes REAL NOT NULL DEFAULT 0, last_depreciated_ym TEXT, status TEXT NOT NULL DEFAULT 'ACTIVE', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS admin_saas_expenses (id TEXT PRIMARY KEY, category_code TEXT NOT NULL, title TEXT NOT NULL, vendor_name TEXT, amount_kes REAL NOT NULL, expense_date TEXT NOT NULL, payment_method TEXT NOT NULL DEFAULT 'mpesa', reference TEXT, notes TEXT, created_by TEXT NOT NULL, created_at TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS canonical_media (media_id TEXT PRIMARY KEY, canonical_id TEXT NOT NULL, content_hash TEXT NOT NULL, r2_key TEXT NOT NULL, mime_type TEXT NOT NULL DEFAULT 'image/webp', width INTEGER NOT NULL DEFAULT 0, height INTEGER NOT NULL DEFAULT 0, size_bytes INTEGER NOT NULL DEFAULT 0, inline_fallback TEXT, uploaded_by TEXT NOT NULL, created_at TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS marketplace_orders (id TEXT PRIMARY KEY, order_code TEXT NOT NULL UNIQUE, parent_checkout_id TEXT, business_id TEXT NOT NULL, shop_name TEXT NOT NULL, store_slug TEXT NOT NULL, shopper_hash TEXT NOT NULL, shopper_name TEXT NOT NULL, shopper_phone TEXT NOT NULL, fulfillment_mode TEXT NOT NULL, delivery_address TEXT, payment_method TEXT NOT NULL, payment_status TEXT NOT NULL DEFAULT 'PENDING_VENDOR_DIRECT', vendor_mpesa_ref TEXT, subtotal_kes REAL NOT NULL DEFAULT 0, discount_kes REAL NOT NULL DEFAULT 0, total_kes REAL NOT NULL DEFAULT 0, items_json TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'NEW', redeemed_sale_id TEXT, kra_rcpt_no TEXT, source_surface TEXT NOT NULL DEFAULT 'shop_subdomain', referral_tag TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS affiliate_attributions (id TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE, code_type TEXT NOT NULL, shopper_hash TEXT NOT NULL, business_id TEXT NOT NULL, shop_name TEXT, sku_id TEXT, sku_name TEXT, promo_id TEXT, promo_title TEXT, discovery_timestamp TEXT NOT NULL, source_surface TEXT NOT NULL, referral_tag TEXT, discount_pct REAL NOT NULL DEFAULT 0, discount_kes REAL NOT NULL DEFAULT 0, order_total_kes REAL NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'CLAIMED', sale_id TEXT, kra_rcpt_no TEXT, commission_rate_pct REAL NOT NULL DEFAULT 0, commission_amount_kes REAL NOT NULL DEFAULT 0, billed_cycle_ym TEXT, billed_invoice_id TEXT, redeemed_at TEXT, created_at TEXT NOT NULL)",
   ];
   if (typeof db.batch === 'function') {
     await db.batch(createTableDdls.map((sql) => db.prepare(sql)));
@@ -2105,6 +2177,19 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
     'CREATE INDEX IF NOT EXISTS idx_failed_stk_created ON failed_stk_logs (created_at DESC)',
     'CREATE INDEX IF NOT EXISTS idx_failed_stk_purpose ON failed_stk_logs (payment_purpose, created_at DESC)',
     'CREATE INDEX IF NOT EXISTS idx_vendor_sale_uuids_uid ON vendor_sale_uuids (uid, created_at DESC)',
+    'CREATE INDEX IF NOT EXISTS idx_journal_entries_biz_date ON journal_entries (business_id, entry_date DESC, created_at DESC)',
+    'CREATE INDEX IF NOT EXISTS idx_journal_entries_source ON journal_entries (business_id, source_type, source_id)',
+    'CREATE INDEX IF NOT EXISTS idx_journal_lines_journal ON journal_lines (journal_id)',
+    'CREATE INDEX IF NOT EXISTS idx_journal_lines_biz_period ON journal_lines (business_id, period_ym, account_code)',
+    'CREATE INDEX IF NOT EXISTS idx_account_balances_biz_period ON account_balances (business_id, period_ym)',
+    'CREATE INDEX IF NOT EXISTS idx_fixed_assets_biz ON fixed_assets (business_id, status)',
+    'CREATE INDEX IF NOT EXISTS idx_admin_saas_expenses_date ON admin_saas_expenses (expense_date DESC)',
+    'CREATE UNIQUE INDEX IF NOT EXISTS idx_canonical_media_canon ON canonical_media (canonical_id)',
+    'CREATE INDEX IF NOT EXISTS idx_canonical_media_hash ON canonical_media (content_hash)',
+    'CREATE INDEX IF NOT EXISTS idx_marketplace_orders_biz ON marketplace_orders (business_id, status, created_at DESC)',
+    'CREATE INDEX IF NOT EXISTS idx_marketplace_orders_code ON marketplace_orders (order_code)',
+    'CREATE INDEX IF NOT EXISTS idx_affiliate_attr_biz ON affiliate_attributions (business_id, status, created_at DESC)',
+    'CREATE INDEX IF NOT EXISTS idx_affiliate_attr_code ON affiliate_attributions (code)',
   ];
   for (const sql of indexDdls) {
     try {
@@ -2140,11 +2225,265 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
     await kvSet(db, 'migration:purge_legacy_pitch_v1', '1', null);
   }
   try {
-    await kvSet(db, 'schema:extended_v11', '1', null);
+    await kvSet(db, 'schema:extended_v12', '1', null);
   } catch {
     // Non-fatal if kv_store write fails during bootstrap
   }
   extendedTablesEnsured = true;
+}
+
+function assertNotReadOnlyStaffEdge(request: Request): void {
+  const staffRole = String(request.headers.get('x-staff-role') || '').trim().toLowerCase();
+  if (staffRole === 'accountant' || staffRole === 'auditor') {
+    throw new EdgeApiError(403, 'Read-only Accountant/Auditor session cannot modify POS or ledger records.');
+  }
+}
+
+async function ensureBusinessCoaSeededEdge(
+  db: D1Database,
+  businessId: string,
+  businessType?: string | null
+): Promise<CoaAccount[]> {
+  await ensureExtendedTables(db);
+  const existing = await db
+    .prepare('SELECT business_id, account_code, name, account_type, normal_side, subtype, vertical_tag, is_system, active FROM coa_accounts WHERE business_id = ? ORDER BY account_code ASC')
+    .bind(businessId)
+    .all<{
+      business_id: string;
+      account_code: string;
+      name: string;
+      account_type: CoaAccount['account_type'];
+      normal_side: CoaAccount['normal_side'];
+      subtype?: string;
+      vertical_tag?: string;
+      is_system: number;
+      active: number;
+    }>();
+  const seeded =
+    businessId === '__platform_admin__'
+      ? seedAdminSaasChartOfAccounts(businessId)
+      : seedChartOfAccountsForBusiness(businessId, businessType);
+
+  const have = new Set((existing.results || []).map((r) => r.account_code));
+  const missing = seeded.filter((a) => !have.has(a.account_code));
+  if (missing.length > 0) {
+    const stamp = nowUtcIso();
+    const stmts = missing.map((a) =>
+      db
+        .prepare(
+          'INSERT OR IGNORE INTO coa_accounts (business_id, account_code, name, account_type, normal_side, subtype, vertical_tag, is_system, active, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        )
+        .bind(a.business_id, a.account_code, a.name, a.account_type, a.normal_side, a.subtype || null, a.vertical_tag || null, 1, 1, stamp)
+    );
+    if (typeof db.batch === 'function') await db.batch(stmts).catch(() => undefined);
+  }
+  return seeded;
+}
+
+async function postBalancedJournalEdge(
+  db: D1Database,
+  entry: JournalEntryRecord | null,
+  coa: CoaAccount[]
+): Promise<void> {
+  if (!entry || !entry.lines || entry.lines.length < 2) return;
+  await ensureExtendedTables(db);
+  if (entry.source_id && entry.source_type !== 'MANUAL') {
+    const dup = await db
+      .prepare('SELECT id FROM journal_entries WHERE business_id = ? AND source_type = ? AND source_id = ? LIMIT 1')
+      .bind(entry.business_id, entry.source_type, entry.source_id)
+      .first<{ id: string }>();
+    if (dup) return;
+  }
+
+  const coaByCode = new Map(coa.map((c) => [c.account_code, c]));
+  const stmts: D1PreparedStatement[] = [
+    db
+      .prepare(
+        'INSERT OR IGNORE INTO journal_entries (id, business_id, entry_date, period_ym, source_type, source_id, memo, currency, fx_rate, total_debit_kes, total_credit_kes, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      )
+      .bind(
+        entry.id,
+        entry.business_id,
+        entry.entry_date,
+        entry.period_ym,
+        entry.source_type,
+        entry.source_id || null,
+        entry.memo,
+        entry.currency || 'KES',
+        entry.fx_rate || 1,
+        entry.total_debit_kes,
+        entry.total_credit_kes,
+        entry.created_by || null,
+        entry.created_at
+      ),
+  ];
+
+  for (let i = 0; i < entry.lines.length; i += 1) {
+    const ln = entry.lines[i];
+    const acct = coaByCode.get(ln.account_code);
+    const debitNormal = acct ? acct.normal_side === 'DEBIT' : true;
+    const netDelta = debitNormal ? ln.debit_kes - ln.credit_kes : ln.credit_kes - ln.debit_kes;
+    stmts.push(
+      db
+        .prepare(
+          'INSERT INTO journal_lines (id, journal_id, business_id, period_ym, account_code, debit_kes, credit_kes, line_memo, dimension_tag) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        )
+        .bind(
+          `${entry.id}_l${i + 1}`,
+          entry.id,
+          entry.business_id,
+          entry.period_ym,
+          ln.account_code,
+          ln.debit_kes,
+          ln.credit_kes,
+          ln.line_memo || null,
+          ln.dimension_tag || null
+        )
+    );
+    stmts.push(
+      db
+        .prepare(
+          `INSERT INTO account_balances (business_id, account_code, period_ym, debit_total, credit_total, net_balance, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(business_id, account_code, period_ym) DO UPDATE SET
+             debit_total = debit_total + excluded.debit_total,
+             credit_total = credit_total + excluded.credit_total,
+             net_balance = net_balance + excluded.net_balance,
+             updated_at = excluded.updated_at`
+        )
+        .bind(entry.business_id, ln.account_code, entry.period_ym, ln.debit_kes, ln.credit_kes, netDelta, entry.created_at)
+    );
+  }
+
+  if (typeof db.batch === 'function') {
+    await db.batch(stmts);
+  } else {
+    for (const s of stmts) await s.run();
+  }
+}
+
+async function backfillBusinessErpIfEmptyEdge(
+  db: D1Database,
+  user: DbUserRow,
+  state: VendorStateDoc
+): Promise<CoaAccount[]> {
+  const prof = parseVendorProfile(user.vendor_profile);
+  const coa = await ensureBusinessCoaSeededEdge(db, user.uid, prof?.business_type);
+  const hasEntry = await db
+    .prepare('SELECT id FROM journal_entries WHERE business_id = ? LIMIT 1')
+    .bind(user.uid)
+    .first<{ id: string }>();
+  if (hasEntry) return coa;
+
+  // Hydrate recent receipts & restocks into balanced double-entry journals + account_balances once
+  const groupedSales = new Map<string, VendorSale[]>();
+  for (const s of (state.sales || []).slice(0, 300)) {
+    const key = s.receipt_id || s.id;
+    const arr = groupedSales.get(key) || [];
+    arr.push(s);
+    groupedSales.set(key, arr);
+  }
+  for (const [rcptId, lines] of groupedSales.entries()) {
+    const hasCn = lines.some((l) => l.rcpt_ty_cd === 'R');
+    if (hasCn) {
+      const cn = buildJournalForCreditNote({
+        journalId: `j_bf_cn_${rcptId.slice(0, 18)}`,
+        businessId: user.uid,
+        entryDate: (lines[0]?.date || nowUtcIso()).slice(0, 10),
+        cnReceiptId: rcptId,
+        cnReceiptNo: lines[0]?.receipt_no || rcptId,
+        cnSales: lines,
+        restockInventory: Boolean(lines[0]?.refund_restocked),
+        createdBy: user.username,
+      });
+      await postBalancedJournalEdge(db, cn, coa).catch(() => undefined);
+    } else {
+      const j = buildJournalForPosSalesBatch({
+        journalId: `j_bf_pos_${rcptId.slice(0, 18)}`,
+        businessId: user.uid,
+        businessType: prof?.business_type,
+        entryDate: (lines[0]?.date || nowUtcIso()).slice(0, 10),
+        receiptId: rcptId,
+        receiptNo: lines[0]?.receipt_no || rcptId,
+        sales: lines,
+        createdBy: user.username,
+      });
+      await postBalancedJournalEdge(db, j, coa).catch(() => undefined);
+    }
+  }
+  const restocksSlice = (state.restocks || []).slice(0, 100);
+  if (restocksSlice.length > 0) {
+    const rj = buildJournalForRestocksAndExpenses({
+      journalId: `j_bf_rst_${user.uid.slice(0, 10)}`,
+      businessId: user.uid,
+      entryDate: (restocksSlice[0]?.date || nowUtcIso()).slice(0, 10),
+      restocks: restocksSlice,
+      createdBy: user.username,
+    });
+    await postBalancedJournalEdge(db, rj, coa).catch(() => undefined);
+  }
+  return coa;
+}
+
+async function redeemAffiliateCodeOnSaleEdge(opts: {
+  db: D1Database;
+  user: DbUserRow;
+  redeemCode: string;
+  saleId: string;
+  kraRcptNo: string;
+  actualOrderTotalKes: number;
+  coa: CoaAccount[];
+}) {
+  const code = String(opts.redeemCode || '').trim().toUpperCase();
+  if (!code) return null;
+  await ensureExtendedTables(opts.db);
+  const attr = await opts.db
+    .prepare('SELECT * FROM affiliate_attributions WHERE code = ? AND business_id = ?')
+    .bind(code, opts.user.uid)
+    .first<AffiliateAttributionRecord>();
+  if (!attr) return null;
+
+  const prof = parseVendorProfile(opts.user.vendor_profile);
+  const rate = prof?.affiliate_opt_in
+    ? Math.max(0, Math.min(35, Number(attr.commission_rate_pct || prof.affiliate_commission_rate || 5)))
+    : 0;
+  const gmv = Math.max(0, Number(opts.actualOrderTotalKes || attr.order_total_kes || 0));
+  const commissionKes = Math.round(((gmv * rate) / 100) * 100) / 100;
+  const stamp = nowUtcIso();
+  const cycleYm = stamp.slice(0, 7);
+
+  await opts.db
+    .prepare(
+      "UPDATE affiliate_attributions SET status = 'REDEEMED_AND_PAID', sale_id = ?, kra_rcpt_no = ?, order_total_kes = ?, commission_rate_pct = ?, commission_amount_kes = ?, billed_cycle_ym = ?, redeemed_at = ? WHERE code = ? AND business_id = ?"
+    )
+    .bind(opts.saleId, opts.kraRcptNo, gmv, rate, commissionKes, cycleYm, stamp, code, opts.user.uid)
+    .run();
+
+  await opts.db
+    .prepare(
+      "UPDATE marketplace_orders SET status = 'REDEEMED_AND_PAID', payment_status = 'PAID_TO_VENDOR', redeemed_sale_id = ?, kra_rcpt_no = ?, updated_at = ? WHERE order_code = ? AND business_id = ?"
+    )
+    .bind(opts.saleId, opts.kraRcptNo, stamp, code, opts.user.uid)
+    .run()
+    .catch(() => undefined);
+
+  if (commissionKes > 0) {
+    const bizExp = buildBalancedJournalEntry({
+      id: `j_aff_exp_${code}`,
+      business_id: opts.user.uid,
+      entry_date: stamp.slice(0, 10),
+      source_type: 'AFFILIATE',
+      source_id: code,
+      memo: `Maze Affiliate Commission (${rate}%) · ${code}`,
+      created_by: opts.user.username,
+      lines: [
+        { account_code: '5260', debit_kes: commissionKes, credit_kes: 0, line_memo: `Attributed GMV KES ${gmv}` },
+        { account_code: '2010', debit_kes: 0, credit_kes: commissionKes, line_memo: 'Payable to Maze Platform' },
+      ],
+    });
+    await postBalancedJournalEdge(opts.db, bizExp, opts.coa).catch(() => undefined);
+  }
+  return { code, commission_kes: commissionKes };
 }
 
 async function hasActiveVerifiedAdminEdge(db: D1Database): Promise<boolean> {
@@ -5738,6 +6077,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/business/skus/bulk' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
+        assertNotReadOnlyStaffEdge(request);
         const deleteIds = new Set<string>(
           Array.isArray(body.delete_ids) ? body.delete_ids.map((id) => String(id || '').trim()).filter(Boolean) : []
         );
@@ -5770,7 +6110,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const pricing = normalizePlatformPricing(policies.pricing, policies.updated);
         const profile = parseVendorProfile(user.vendor_profile);
 
-        const { state, version } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
+        const { state, version, result: restockResult } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
           touchedIds.clear();
           for (const dId of deleteIds) touchedIds.add(dId);
 
@@ -5907,6 +6247,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/business/restocks' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
+        assertNotReadOnlyStaffEdge(request);
         const itemsRaw = body.items;
         if (!Array.isArray(itemsRaw) || itemsRaw.length === 0) {
           return json({ error: 'Add at least one restock or expense item' }, 400);
@@ -5939,7 +6280,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const restockPricing = normalizePlatformPricing(restockPolicies.pricing, restockPolicies.updated);
         const restockProfile = parseVendorProfile(user.vendor_profile);
         const touchedSkuIds = new Set<string>();
-        const { state, version } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
+        const { state, version, result: restockResult } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
           touchedSkuIds.clear();
           const entitlements = resolveEffectiveBusinessEntitlements({
             uid: user.uid,
@@ -6084,15 +6425,27 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             });
           }
           s.restocks = [...added, ...s.restocks];
-          return { changed: added.length > 0, result: undefined };
+          return { changed: added.length > 0, result: added };
         });
         await upsertVendorQuotaSnapshotEdge(env.DB, user.uid, { skuCount: state.skus.length });
         await syncTouchedVendorListingsEdge(env.DB, user, state.skus, touchedSkuIds, true);
+        if (Array.isArray(restockResult) && restockResult.length > 0) {
+          const coa = await ensureBusinessCoaSeededEdge(env.DB, user.uid, restockProfile?.business_type);
+          const rstJournal = buildJournalForRestocksAndExpenses({
+            journalId: `j_rst_${randomHex(5)}`,
+            businessId: user.uid,
+            entryDate: cleanDate,
+            restocks: restockResult,
+            createdBy: user.username,
+          });
+          await postBalancedJournalEdge(env.DB, rstJournal, coa).catch(() => undefined);
+        }
         return json({ skus: state.skus, restocks: state.restocks, state_version: version });
       }
 
       if (pathname === '/api/business/restocks/manage' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
+        assertNotReadOnlyStaffEdge(request);
         const id = String(body.id || '').trim();
         const action = body.action === 'delete' ? 'delete' : 'update';
         if (!id) return json({ error: 'Missing restock id' }, 400);
@@ -6155,6 +6508,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/business/sales' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
+        assertNotReadOnlyStaffEdge(request);
         const itemsRaw = body.items;
         if (!Array.isArray(itemsRaw) || itemsRaw.length === 0) {
           return json({ error: 'Select at least one SKU sale' }, 400);
@@ -6234,6 +6588,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                   idempotentReplay: true,
                   batchReceiptId: casIdempotentMatch.receipt_id || requestedReceiptId,
                   batchReceiptNo: casIdempotentMatch.receipt_no || '',
+                  addedSales: [] as VendorSale[],
                   pendingQueueItem: null as EtimsQueueItem | null,
                   cfg,
                   incomingAudit: [] as PosAuditEvent[],
@@ -6653,6 +7008,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                 idempotentReplay: false,
                 batchReceiptId,
                 batchReceiptNo,
+                addedSales: added,
                 pendingQueueItem,
                 cfg,
                 incomingAudit,
@@ -6734,6 +7090,40 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         }
 
         await syncTouchedVendorListingsEdge(env.DB, user, finalState.skus, touchedSkuIds, false);
+        // Auto-post balanced Double-Entry Journal + redeem optional Affiliate / Online Order code
+        if (Array.isArray(commitMeta.addedSales) && commitMeta.addedSales.length > 0) {
+          const sellerProf = parseVendorProfile(user.vendor_profile);
+          const coa = await ensureBusinessCoaSeededEdge(env.DB, user.uid, sellerProf?.business_type);
+          const posJournal = buildJournalForPosSalesBatch({
+            journalId: `j_pos_${commitMeta.batchReceiptId}`,
+            businessId: user.uid,
+            businessType: sellerProf?.business_type,
+            entryDate: cleanDate,
+            receiptId: commitMeta.batchReceiptId,
+            receiptNo: commitMeta.batchReceiptNo,
+            sales: commitMeta.addedSales,
+            createdBy: commitMeta.addedSales[0]?.cashier_name || user.username,
+          });
+          await postBalancedJournalEdge(env.DB, posJournal, coa).catch(() => undefined);
+          const redeemCode = typeof body.redeem_code === 'string' ? body.redeem_code.trim() : '';
+          if (redeemCode) {
+            const totalOrderKes = commitMeta.addedSales.reduce((acc, row) => acc + Number(row.total || 0), 0);
+            const kraNo =
+              commitMeta.addedSales[0]?.etims?.receipt_no ||
+              (commitMeta.addedSales[0]?.etims?.cur_rcpt_no
+                ? String(commitMeta.addedSales[0]?.etims?.cur_rcpt_no)
+                : commitMeta.batchReceiptNo);
+            await redeemAffiliateCodeOnSaleEdge({
+              db: env.DB,
+              user,
+              redeemCode,
+              saleId: commitMeta.addedSales[0]?.id || commitMeta.batchReceiptId,
+              kraRcptNo: kraNo,
+              actualOrderTotalKes: totalOrderKes,
+              coa,
+            }).catch(() => undefined);
+          }
+        }
         if (Array.isArray(commitMeta.incomingAudit) && commitMeta.incomingAudit.length > 0) {
           await ensureExtendedTables(env.DB);
           const auditStmts = commitMeta.incomingAudit.map((ev) =>
@@ -6781,6 +7171,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/business/sales/manage' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
+        assertNotReadOnlyStaffEdge(request);
         const id = String(body.id || '').trim();
         const action =
           body.action === 'delete'
@@ -6793,8 +7184,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         if (!id) return json({ error: 'Missing sale id' }, 400);
         const stamp = nowUtcIso();
         const touchedSkuIds = new Set<string>();
-        const { state, version } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
+        const { state, version, result: manageMeta } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
           touchedSkuIds.clear();
+          let creditPayMeta: { saleId: string; amount: number; method: CreditRepaymentRecord['method']; date: string; customer?: string } | null = null;
           const idx = s.sales.findIndex((row) => row.id === id);
           if (idx < 0) throw new EdgeApiError(404, 'Sale record not found');
           const existing = s.sales[idx];
@@ -6886,6 +7278,13 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             if (receiptLines[0]) {
               receiptLines[0].credit_payments = [...(receiptLines[0].credit_payments || []), repayment];
             }
+            creditPayMeta = {
+              saleId: existing.id,
+              amount: payAmount,
+              method: payMethod,
+              date: payDate,
+              customer: existing.customer_name,
+            };
           } else if (action === 'delete') {
             if (isFiscalized) {
               throw new EdgeApiError(
@@ -7015,9 +7414,24 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                 : {}),
             };
           }
-          return { changed: true, result: undefined };
+          return { changed: true, result: creditPayMeta };
         });
         await syncTouchedVendorListingsEdge(env.DB, user, state.skus, touchedSkuIds, false);
+        if (manageMeta) {
+          const prof = parseVendorProfile(user.vendor_profile);
+          const coa = await ensureBusinessCoaSeededEdge(env.DB, user.uid, prof?.business_type);
+          const deniJournal = buildJournalForDeniPayment({
+            journalId: `j_deni_${randomHex(5)}`,
+            businessId: user.uid,
+            entryDate: manageMeta.date,
+            saleId: manageMeta.saleId,
+            amountKes: manageMeta.amount,
+            method: manageMeta.method,
+            customerName: manageMeta.customer,
+            createdBy: user.username,
+          });
+          await postBalancedJournalEdge(env.DB, deniJournal, coa).catch(() => undefined);
+        }
         return json({
           skus: state.skus,
           sales: state.sales,
@@ -7396,6 +7810,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/business/dispatches' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
+        assertNotReadOnlyStaffEdge(request);
         const vehiclePlate = String(body.vehicle_plate ?? '').trim().toUpperCase().slice(0, 24);
         const driverName = String(body.driver_name ?? '').trim().slice(0, 60);
         const route = String(body.route ?? '').trim().slice(0, 120);
@@ -7440,6 +7855,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/business/dispatches/manage' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
+        assertNotReadOnlyStaffEdge(request);
         const id = String(body.id || '').trim();
         const action = body.action === 'delete' ? 'delete' : 'update';
         if (!id) return json({ error: 'Missing dispatch id' }, 400);
@@ -7505,7 +7921,13 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const id = String(body.id || '').trim() || `st_${randomHex(5)}`;
         const name = String(body.name || '').trim().slice(0, 60);
         if (!name) return json({ error: 'Staff member name is required' }, 400);
-        const role = body.role === 'manager' || body.role === 'owner' ? body.role : 'cashier';
+        const role: VendorStaffRole =
+          body.role === 'manager' ||
+          body.role === 'owner' ||
+          body.role === 'accountant' ||
+          body.role === 'auditor'
+            ? body.role
+            : 'cashier';
         const pinRaw = typeof body.pin === 'string' ? body.pin.trim() : '';
         const existing = await env.DB.prepare('SELECT * FROM shop_staff WHERE id = ? AND shop_uid = ?')
           .bind(id, user.uid)
@@ -9228,6 +9650,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       if (pathname === '/api/business/sales/batch' && request.method === 'POST') {
         await ensureExtendedTables(env.DB);
         const { user } = await requireSession(request, env, body);
+        assertNotReadOnlyStaffEdge(request);
         let batch: CompactBatchPayload;
         if (typeof body.payload_gz_b64 === 'string' && body.payload_gz_b64.trim()) {
           batch = await gzipDecompressJsonBase64<CompactBatchPayload>(body.payload_gz_b64.trim());
@@ -9264,6 +9687,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                 mpesa_kes: 0,
                 card_kes: 0,
                 credit_kes: 0,
+                added_sales: [] as VendorSale[],
               },
             };
           }
@@ -9383,6 +9807,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               mpesa_kes: roundHalfUp2(mpesaTotal),
               card_kes: roundHalfUp2(cardTotal),
               credit_kes: roundHalfUp2(creditTotal),
+              added_sales: added,
             },
           };
         });
@@ -9436,6 +9861,21 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
           if (touchedSkuIds.size > 0) {
             await syncTouchedVendorListingsEdge(env.DB, user, batchState.skus, touchedSkuIds, false);
+          }
+          if (Array.isArray(batchMeta.added_sales) && batchMeta.added_sales.length > 0) {
+            const prof = parseVendorProfile(user.vendor_profile);
+            const coa = await ensureBusinessCoaSeededEdge(env.DB, user.uid, prof?.business_type);
+            const bJournal = buildJournalForPosSalesBatch({
+              journalId: `j_bat_${batchId}`,
+              businessId: user.uid,
+              businessType: prof?.business_type,
+              entryDate: businessDate,
+              receiptId: batchId,
+              receiptNo: batchId,
+              sales: batchMeta.added_sales,
+              createdBy: user.username,
+            });
+            await postBalancedJournalEdge(env.DB, bJournal, coa).catch(() => undefined);
           }
         }
 
@@ -10165,6 +10605,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/business/etims/credit-note' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
+        assertNotReadOnlyStaffEdge(request);
         const receiptIdInput = String(body.receipt_id || '').trim();
         const saleIdInput = String(body.sale_id || '').trim();
         if (!receiptIdInput && !saleIdInput) {
@@ -10415,7 +10856,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           }
 
           s.sales = [...cnSales, ...s.sales];
-          return { changed: true, result: { curCfg, qItem, orgInvcNo } };
+          return { changed: true, result: { curCfg, qItem, orgInvcNo, cnSales } };
         });
 
         let finalCnState = cnState;
@@ -10461,6 +10902,21 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         }
 
         await syncTouchedVendorListingsEdge(env.DB, user, finalCnState.skus, touchedSkuIds, false);
+        if (Array.isArray(cnCommit.cnSales) && cnCommit.cnSales.length > 0) {
+          const prof = parseVendorProfile(user.vendor_profile);
+          const coa = await ensureBusinessCoaSeededEdge(env.DB, user.uid, prof?.business_type);
+          const cnJournal = buildJournalForCreditNote({
+            journalId: `j_cn_${cnReceiptId}`,
+            businessId: user.uid,
+            entryDate: today,
+            cnReceiptId,
+            cnReceiptNo,
+            cnSales: cnCommit.cnSales,
+            restockInventory: shouldRestock,
+            createdBy: user.username,
+          });
+          await postBalancedJournalEdge(env.DB, cnJournal, coa).catch(() => undefined);
+        }
         return json({
           skus: finalCnState.skus,
           sales: finalCnState.sales,
@@ -12724,6 +13180,917 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           nowIso: nowUtcIso(),
         });
         return json(summary);
+      }
+
+      // ---------- Canonical WebP Media Upload & R2 Serving ----------
+      if (pathname === '/api/media/upload' && request.method === 'POST') {
+        await ensureExtendedTables(env.DB);
+        const { user } = await requireSession(request, env, body);
+        const dataUrl = String(body.data_url || '').trim();
+        const m = dataUrl.match(/^data:(image\/(?:webp|jpeg|png));base64,([A-Za-z0-9+/=]+)$/i);
+        if (!m) {
+          return json({ error: 'Upload a compressed WebP or JPEG data URL (under 80KB).' }, 400);
+        }
+        const mimeType = m[1].toLowerCase();
+        const binStr = atob(m[2]);
+        if (binStr.length > 105 * 1024) {
+          return json({ error: 'Media exceeds 80KB WebP target. Please compress before upload.' }, 413);
+        }
+        const bytes = new Uint8Array(binStr.length);
+        for (let i = 0; i < binStr.length; i += 1) bytes[i] = binStr.charCodeAt(i);
+        const hashBuf = await crypto.subtle.digest('SHA-256', bytes);
+        const contentHash = Array.from(new Uint8Array(hashBuf), (b) => b.toString(16).padStart(2, '0')).join('');
+        const requestedCanon = String(body.canonical_id || '').trim().slice(0, 120);
+        const canonicalId = requestedCanon || `hash_${contentHash.slice(0, 24)}`;
+
+        const existingByCanon = await env.DB
+          .prepare('SELECT media_id, canonical_id, content_hash, r2_key, mime_type, size_bytes FROM canonical_media WHERE canonical_id = ? OR content_hash = ? LIMIT 1')
+          .bind(canonicalId, contentHash)
+          .first<{ media_id: string; canonical_id: string; content_hash: string; r2_key: string; mime_type: string; size_bytes: number }>();
+        if (existingByCanon) {
+          return json({
+            ok: true,
+            deduplicated: true,
+            media_id: existingByCanon.media_id,
+            canonical_id: existingByCanon.canonical_id,
+            url: `/api/media/${encodeURIComponent(existingByCanon.canonical_id)}`,
+            size_bytes: existingByCanon.size_bytes,
+          });
+        }
+
+        const mediaId = `med_${randomHex(6)}`;
+        const r2Key = `media/${canonicalId}.webp`;
+        let inlineFallback: string | null = null;
+        if (env.VAULT_R2 && typeof env.VAULT_R2.put === 'function') {
+          await env.VAULT_R2.put(r2Key, bytes, { httpMetadata: { contentType: mimeType } });
+        } else {
+          inlineFallback = m[2];
+        }
+        await env.DB
+          .prepare(
+            'INSERT OR REPLACE INTO canonical_media (media_id, canonical_id, content_hash, r2_key, mime_type, width, height, size_bytes, inline_fallback, uploaded_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+          )
+          .bind(
+            mediaId,
+            canonicalId,
+            contentHash,
+            r2Key,
+            mimeType,
+            Math.max(0, Math.round(Number(body.width || 0))),
+            Math.max(0, Math.round(Number(body.height || 0))),
+            bytes.length,
+            inlineFallback,
+            user.uid,
+            nowUtcIso()
+          )
+          .run();
+
+        return json({
+          ok: true,
+          deduplicated: false,
+          media_id: mediaId,
+          canonical_id: canonicalId,
+          url: `/api/media/${encodeURIComponent(canonicalId)}`,
+          size_bytes: bytes.length,
+        });
+      }
+
+      if (pathname.startsWith('/api/media/') && request.method === 'GET') {
+        await ensureExtendedTables(env.DB);
+        const rawParam = decodeURIComponent(pathname.slice('/api/media/'.length)).trim();
+        if (!rawParam) return json({ error: 'Not found' }, 404);
+        const row = await env.DB
+          .prepare('SELECT r2_key, mime_type, inline_fallback FROM canonical_media WHERE canonical_id = ? OR media_id = ? LIMIT 1')
+          .bind(rawParam, rawParam)
+          .first<{ r2_key: string; mime_type: string; inline_fallback: string | null }>();
+        if (!row) return json({ error: 'Media not found' }, 404);
+
+        const headers = {
+          'Content-Type': row.mime_type || 'image/webp',
+          'Cache-Control': 'public, max-age=31536000, immutable',
+          'Access-Control-Allow-Origin': '*',
+        };
+        if (env.VAULT_R2 && typeof env.VAULT_R2.get === 'function') {
+          const obj = await env.VAULT_R2.get(row.r2_key);
+          if (obj && obj.body) {
+            return new Response(obj.body as unknown as BodyInit, { status: 200, headers });
+          }
+        }
+        if (row.inline_fallback) {
+          const bin = atob(row.inline_fallback);
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+          return new Response(bytes, { status: 200, headers });
+        }
+        return json({ error: 'Media binary unavailable' }, 404);
+      }
+
+      // ---------- Business Double-Entry ERP, Fixed Assets & Affiliate ROI ----------
+      if (pathname === '/api/business/erp/summary' && request.method === 'GET') {
+        await ensureExtendedTables(env.DB);
+        const { user } = await requireSession(request, env);
+        const periodYm = /^\d{4}-\d{2}$/.test(String(url.searchParams.get('period_ym') || ''))
+          ? String(url.searchParams.get('period_ym'))
+          : todayIso(env).slice(0, 7);
+
+        const [state, entitlements] = await Promise.all([
+          loadVendorState(env.DB, user.uid),
+          computeVendorEntitlementsEdge(env.DB, user),
+        ]);
+        const coa = await backfillBusinessErpIfEmptyEdge(env.DB, user, state);
+        const prof = parseVendorProfile(user.vendor_profile);
+
+        const [balRes, assetRes, jRes] = await Promise.all([
+          env.DB
+            .prepare('SELECT business_id, account_code, period_ym, debit_total, credit_total, net_balance, updated_at FROM account_balances WHERE business_id = ?')
+            .bind(user.uid)
+            .all<AccountBalanceRollup>(),
+          env.DB
+            .prepare('SELECT * FROM fixed_assets WHERE business_id = ? ORDER BY created_at DESC')
+            .bind(user.uid)
+            .all<FixedAssetRecord>(),
+          env.DB
+            .prepare('SELECT * FROM journal_entries WHERE business_id = ? ORDER BY entry_date DESC, created_at DESC LIMIT 40')
+            .bind(user.uid)
+            .all<JournalEntryRecord>(),
+        ]);
+
+        const balances = balRes.results || [];
+        const taxRegime = state.etims_config?.tax_regime || prof?.tax_regime || 'vat_registered';
+        const statements = buildStatementsFromBalances({
+          coa,
+          balances,
+          periodYm,
+          taxRegime,
+        });
+        const starterTaste = computeStarterTasteSummary({
+          sales: state.sales || [],
+          restocks: state.restocks || [],
+          statements,
+          nowIso: nowUtcIso(),
+        });
+        const verticalKpis = computeVerticalSpecificKpis({
+          businessType: prof?.business_type,
+          skus: state.skus || [],
+          sales: state.sales || [],
+          restocks: state.restocks || [],
+          dispatches: state.dispatches || [],
+          statements,
+        });
+        const eclAging = computeDeniEclAging(state.sales || [], nowUtcIso());
+        const avgDailyRev = starterTaste.rolling_7d_revenue_kes / 7;
+        const avgDailyOut = Math.max(starterTaste.rolling_7d_cash_out_kes / 7, starterTaste.monthly_fixed_overhead_kes / 30);
+        const runway90d = computeCashRunwayForecast({
+          startingCashKes: statements.cash_flow.closing_cash_and_mpesa_kes,
+          avgDailyRevenueKes: avgDailyRev,
+          avgDailyOutflowKes: avgDailyOut,
+          monthlyBreakEvenTargetKes: starterTaste.monthly_break_even_revenue_kes,
+        });
+
+        return json({
+          ok: true,
+          period_ym: periodYm,
+          business_type: normalizeBusinessVerticalId(prof?.business_type),
+          access_level: entitlements.feature_gates.erp_tier_access || 'preview',
+          coa,
+          balances,
+          starter_taste: starterTaste,
+          statements,
+          vertical_kpis: verticalKpis,
+          ecl_aging: eclAging,
+          fixed_assets: assetRes.results || [],
+          runway_90d: runway90d,
+          recent_journals: jRes.results || [],
+        });
+      }
+
+      if (pathname === '/api/business/erp/manual-journal' && request.method === 'POST') {
+        await ensureExtendedTables(env.DB);
+        const { user } = await requireSession(request, env, body);
+        assertNotReadOnlyStaffEdge(request);
+        const entitlements = await computeVendorEntitlementsEdge(env.DB, user);
+        const level = entitlements.feature_gates.erp_tier_access || 'preview';
+        if (level === 'preview' || level === 'starter_taste') {
+          return json({ error: 'Upgrade to Growth or Business to post double-entry journals.', code: 'quota_exceeded' }, 402);
+        }
+        const prof = parseVendorProfile(user.vendor_profile);
+        const coa = await ensureBusinessCoaSeededEdge(env.DB, user.uid, prof?.business_type);
+        const entryDate = /^\d{4}-\d{2}-\d{2}$/.test(String(body.entry_date || ''))
+          ? String(body.entry_date)
+          : todayIso(env);
+        const sourceType =
+          body.source_type === 'PAYROLL' ||
+          body.source_type === 'EXPENSE' ||
+          body.source_type === 'FX_REVAL'
+            ? body.source_type
+            : 'MANUAL';
+        const memo = String(body.memo || 'Manual accounting journal').trim().slice(0, 200);
+        const currency = (['KES', 'USD', 'EUR', 'UGX', 'TZS'].includes(String(body.currency || 'KES'))
+          ? String(body.currency)
+          : 'KES') as ErpCurrencyCode;
+        const fxRate = Number(body.fx_rate || DEFAULT_FX_RATES_TO_KES[currency] || 1);
+        const linesRaw = Array.isArray(body.lines) ? (body.lines as JournalLineInput[]) : [];
+
+        let entry: JournalEntryRecord;
+        try {
+          entry = buildBalancedJournalEntry({
+            id: `j_man_${Date.now().toString(36)}_${randomHex(4)}`,
+            business_id: user.uid,
+            entry_date: entryDate,
+            source_type: sourceType,
+            memo,
+            currency,
+            fx_rate: fxRate,
+            created_by: user.username,
+            lines: linesRaw,
+          });
+        } catch (err) {
+          return json({ error: err instanceof Error ? err.message : 'Journal entry is not balanced.' }, 400);
+        }
+        await postBalancedJournalEdge(env.DB, entry, coa);
+        return json({ ok: true, entry });
+      }
+
+      if (pathname === '/api/business/erp/assets' && request.method === 'GET') {
+        await ensureExtendedTables(env.DB);
+        const { user } = await requireSession(request, env);
+        const rows = await env.DB
+          .prepare('SELECT * FROM fixed_assets WHERE business_id = ? ORDER BY created_at DESC')
+          .bind(user.uid)
+          .all<FixedAssetRecord>();
+        return json({ ok: true, assets: rows.results || [] });
+      }
+
+      if (pathname === '/api/business/erp/assets' && request.method === 'POST') {
+        await ensureExtendedTables(env.DB);
+        const { user } = await requireSession(request, env, body);
+        assertNotReadOnlyStaffEdge(request);
+        const entitlements = await computeVendorEntitlementsEdge(env.DB, user);
+        if (entitlements.feature_gates.erp_tier_access !== 'enterprise_actuarial') {
+          return json({ error: 'Fixed Asset Register requires Business or Enterprise tier.', code: 'quota_exceeded' }, 402);
+        }
+        const name = String(body.name || '').trim().slice(0, 80);
+        const assetCat = String(body.asset_category || 'Equipment').trim().slice(0, 48);
+        const purchaseDate = /^\d{4}-\d{2}-\d{2}$/.test(String(body.purchase_date || ''))
+          ? String(body.purchase_date)
+          : todayIso(env);
+        const costKes = Math.max(0, Number(body.cost_kes || 0));
+        const salvageKes = Math.max(0, Math.min(costKes, Number(body.salvage_value_kes || 0)));
+        const lifeMonths = Math.max(1, Math.min(360, Math.round(Number(body.useful_life_months || 36))));
+        if (!name || costKes <= 0) return json({ error: 'Asset name and positive cost are required' }, 400);
+
+        const stamp = nowUtcIso();
+        const asset: FixedAssetRecord = {
+          id: `ast_${Date.now().toString(36)}_${randomHex(4)}`,
+          business_id: user.uid,
+          name,
+          asset_category: assetCat,
+          purchase_date: purchaseDate,
+          cost_kes: costKes,
+          salvage_value_kes: salvageKes,
+          useful_life_months: lifeMonths,
+          accumulated_dep_kes: 0,
+          status: 'ACTIVE',
+          created_at: stamp,
+          updated_at: stamp,
+        };
+        await env.DB
+          .prepare(
+            'INSERT INTO fixed_assets (id, business_id, name, asset_category, purchase_date, cost_kes, salvage_value_kes, useful_life_months, accumulated_dep_kes, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)'
+          )
+          .bind(asset.id, asset.business_id, asset.name, asset.asset_category, asset.purchase_date, asset.cost_kes, asset.salvage_value_kes, asset.useful_life_months, asset.status, stamp, stamp)
+          .run();
+
+        const prof = parseVendorProfile(user.vendor_profile);
+        const coa = await ensureBusinessCoaSeededEdge(env.DB, user.uid, prof?.business_type);
+        const fundingAcct = body.funding_account === '1010' ? '1010' : body.funding_account === '3010' ? '3010' : '1030';
+        const capJournal = buildBalancedJournalEntry({
+          id: `j_cap_${asset.id}`,
+          business_id: user.uid,
+          entry_date: purchaseDate,
+          source_type: 'MANUAL',
+          source_id: asset.id,
+          memo: `Fixed Asset Acquired · ${name}`,
+          created_by: user.username,
+          lines: [
+            { account_code: '1500', debit_kes: costKes, credit_kes: 0, line_memo: assetCat },
+            { account_code: fundingAcct, debit_kes: 0, credit_kes: costKes, line_memo: 'Asset purchase funding' },
+          ],
+        });
+        await postBalancedJournalEdge(env.DB, capJournal, coa).catch(() => undefined);
+        return json({ ok: true, asset });
+      }
+
+      if (pathname === '/api/business/erp/depreciate' && request.method === 'POST') {
+        await ensureExtendedTables(env.DB);
+        const { user } = await requireSession(request, env, body);
+        assertNotReadOnlyStaffEdge(request);
+        const entitlements = await computeVendorEntitlementsEdge(env.DB, user);
+        if (entitlements.feature_gates.erp_tier_access !== 'enterprise_actuarial') {
+          return json({ error: 'Fixed Asset Depreciation runs require Business or Enterprise tier.', code: 'quota_exceeded' }, 402);
+        }
+        const periodYm = /^\d{4}-\d{2}$/.test(String(body.period_ym || ''))
+          ? String(body.period_ym)
+          : todayIso(env).slice(0, 7);
+        const prof = parseVendorProfile(user.vendor_profile);
+        const coa = await ensureBusinessCoaSeededEdge(env.DB, user.uid, prof?.business_type);
+        const assetsRes = await env.DB
+          .prepare("SELECT * FROM fixed_assets WHERE business_id = ? AND status = 'ACTIVE'")
+          .bind(user.uid)
+          .all<FixedAssetRecord>();
+        let postedCount = 0;
+        let totalDepKes = 0;
+        const stamp = nowUtcIso();
+        for (const asset of assetsRes.results || []) {
+          if (asset.last_depreciated_ym === periodYm) continue;
+          const { entry, monthlyDepKes } = buildJournalForDepreciation({
+            journalId: `j_dep_${asset.id}_${periodYm}`,
+            businessId: user.uid,
+            entryDate: `${periodYm}-28`,
+            asset,
+            createdBy: user.username,
+          });
+          if (!entry || monthlyDepKes <= 0) continue;
+          await postBalancedJournalEdge(env.DB, entry, coa);
+          const nextAcc = Math.round((asset.accumulated_dep_kes + monthlyDepKes) * 100) / 100;
+          const fullyDep = nextAcc >= asset.cost_kes - asset.salvage_value_kes - 0.05;
+          await env.DB
+            .prepare('UPDATE fixed_assets SET accumulated_dep_kes = ?, last_depreciated_ym = ?, status = ?, updated_at = ? WHERE id = ? AND business_id = ?')
+            .bind(nextAcc, periodYm, fullyDep ? 'FULLY_DEPRECIATED' : 'ACTIVE', stamp, asset.id, user.uid)
+            .run();
+          postedCount += 1;
+          totalDepKes += monthlyDepKes;
+        }
+        return json({ ok: true, period_ym: periodYm, posted_count: postedCount, total_depreciation_kes: Math.round(totalDepKes * 100) / 100 });
+      }
+
+      if (pathname === '/api/business/erp/affiliate-roi' && request.method === 'GET') {
+        await ensureExtendedTables(env.DB);
+        const { user } = await requireSession(request, env);
+        const prof = parseVendorProfile(user.vendor_profile);
+        const [attrRes, ordRes] = await Promise.all([
+          env.DB
+            .prepare('SELECT * FROM affiliate_attributions WHERE business_id = ? ORDER BY created_at DESC LIMIT 200')
+            .bind(user.uid)
+            .all<AffiliateAttributionRecord>(),
+          env.DB
+            .prepare('SELECT * FROM marketplace_orders WHERE business_id = ? ORDER BY created_at DESC LIMIT 100')
+            .bind(user.uid)
+            .all<MarketplaceOrder & { items_json?: string }>(),
+        ]);
+        const attributions = attrRes.results || [];
+        const orders: MarketplaceOrder[] = (ordRes.results || []).map((o) => ({
+          ...o,
+          items: o.items_json ? (JSON.parse(o.items_json) as MarketplaceOrder['items']) : [],
+        }));
+        const redeemed = attributions.filter((a) => a.status === 'REDEEMED_AND_PAID');
+        const attributedGmv = Math.round(redeemed.reduce((s, a) => s + Number(a.order_total_kes || 0), 0) * 100) / 100;
+        const totalComm = Math.round(redeemed.reduce((s, a) => s + Number(a.commission_amount_kes || 0), 0) * 100) / 100;
+        const unbilled = Math.round(redeemed.filter((a) => !a.billed_invoice_id).reduce((s, a) => s + Number(a.commission_amount_kes || 0), 0) * 100) / 100;
+        return json({
+          ok: true,
+          affiliate_opt_in: Boolean(prof?.affiliate_opt_in),
+          affiliate_commission_rate: Math.max(0, Number(prof?.affiliate_commission_rate ?? (prof?.affiliate_opt_in ? 5 : 0))),
+          store_slug: prof?.store_slug || normalizeStoreSlug(undefined, prof?.shop_name || user.username, user.uid),
+          summary: {
+            total_claims_and_orders: attributions.length,
+            redeemed_and_paid_count: redeemed.length,
+            attributed_gmv_kes: attributedGmv,
+            total_commission_owed_kes: totalComm,
+            unbilled_commission_kes: unbilled,
+            estimated_roi_multiple: totalComm > 0 ? Math.round((attributedGmv / totalComm) * 10) / 10 : 0,
+          },
+          attributions,
+          orders,
+        });
+      }
+
+      // ---------- Multi-Vendor E-Commerce Mall, Store Mini-Pages & Affiliate Claims ----------
+      if (pathname === '/api/marketplace/storefront' && request.method === 'GET') {
+        await ensureExtendedTables(env.DB);
+        const [vendorRowsRes, listingsRes, ads] = await Promise.all([
+          env.DB
+            .prepare("SELECT uid, username, vendor_profile FROM users WHERE pending = 0 AND approved != 0 AND role = 'vendor'")
+            .all<{ uid: string; username: string; vendor_profile: string | null }>(),
+          env.DB
+            .prepare('SELECT * FROM vendor_listings ORDER BY updated DESC LIMIT 400')
+            .all<VendorListingRow>(),
+          listAllAdsEdge(env.DB),
+        ]);
+        const vendors = (vendorRowsRes.results || []).map((v) => ({
+          uid: v.uid,
+          username: v.username,
+          profile: parseVendorProfile(v.vendor_profile),
+          hasDarajaStk: false,
+        }));
+        const listings: VendorListing[] = (listingsRes.results || []).map((r) => {
+          let customFields: Record<string, string> | undefined;
+          try {
+            customFields = r.custom_fields ? (JSON.parse(r.custom_fields) as Record<string, string>) : undefined;
+          } catch {
+            customFields = undefined;
+          }
+          return {
+            id: r.id,
+            vendor_uid: r.vendor_uid,
+            vendor_username: r.vendor_username,
+            vendor_icon: r.vendor_icon || undefined,
+            business_type: r.business_type || undefined,
+            shop_name: r.shop_name,
+            county: r.county,
+            town: r.town,
+            exact_location: r.exact_location,
+            contact_info: r.contact_info || undefined,
+            allow_message: Boolean(r.allow_message),
+            product: r.product,
+            brand: r.brand || undefined,
+            barcode: r.barcode || undefined,
+            canonical_key: r.canonical_key || undefined,
+            specs: r.specs || undefined,
+            item_mode: r.item_mode || undefined,
+            custom_fields: customFields,
+            image_url: r.image_url || undefined,
+            category: r.category,
+            unit: r.unit,
+            price: Number(r.price || 0),
+            units_remaining: Number(r.units_remaining || 0),
+            initial_stock: r.initial_stock ?? undefined,
+            stock_display_mode: r.stock_display_mode === 'relative' ? 'relative' : 'exact',
+            updated: r.updated,
+          };
+        });
+        const liveAds = sortLiveAds(ads.filter((a) => isAdLive(a)));
+        const directory = buildStorefrontDirectoryAndDeals({
+          vendors,
+          listings,
+          ads: liveAds,
+          q: url.searchParams.get('q') || undefined,
+          category: url.searchParams.get('category') || undefined,
+          county: url.searchParams.get('county') || undefined,
+          town: url.searchParams.get('town') || undefined,
+          dealsOnly: url.searchParams.get('deals_only') === '1',
+        });
+        return json({ ok: true, ...directory });
+      }
+
+      if (pathname.startsWith('/api/marketplace/store/') && request.method === 'GET') {
+        await ensureExtendedTables(env.DB);
+        const slug = decodeURIComponent(pathname.slice('/api/marketplace/store/'.length)).trim().toLowerCase();
+        const [vendorRowsRes, listingsRes, ads] = await Promise.all([
+          env.DB
+            .prepare("SELECT uid, username, vendor_profile FROM users WHERE pending = 0 AND approved != 0 AND role = 'vendor'")
+            .all<{ uid: string; username: string; vendor_profile: string | null }>(),
+          env.DB.prepare('SELECT * FROM vendor_listings ORDER BY updated DESC LIMIT 500').all<VendorListingRow>(),
+          listAllAdsEdge(env.DB),
+        ]);
+        const vendors = (vendorRowsRes.results || []).map((v) => ({
+          uid: v.uid,
+          username: v.username,
+          profile: parseVendorProfile(v.vendor_profile),
+        }));
+        const listings: VendorListing[] = (listingsRes.results || []).map((r) => ({
+          id: r.id,
+          vendor_uid: r.vendor_uid,
+          vendor_username: r.vendor_username,
+          vendor_icon: r.vendor_icon || undefined,
+          business_type: r.business_type || undefined,
+          shop_name: r.shop_name,
+          county: r.county,
+          town: r.town,
+          exact_location: r.exact_location,
+          contact_info: r.contact_info || undefined,
+          allow_message: Boolean(r.allow_message),
+          product: r.product,
+          brand: r.brand || undefined,
+          specs: r.specs || undefined,
+          image_url: r.image_url || undefined,
+          category: r.category,
+          unit: r.unit,
+          price: Number(r.price || 0),
+          units_remaining: Number(r.units_remaining || 0),
+          stock_display_mode: r.stock_display_mode === 'relative' ? 'relative' : 'exact',
+          updated: r.updated,
+        }));
+        const dir = buildStorefrontDirectoryAndDeals({
+          vendors,
+          listings,
+          ads: sortLiveAds(ads.filter((a) => isAdLive(a))),
+        });
+        const store =
+          dir.stores.find((s) => s.store_slug.toLowerCase() === slug) ||
+          dir.stores.find((s) => s.business_id.toLowerCase() === slug) ||
+          null;
+        if (!store) return json({ error: 'Store mini-page not found' }, 404);
+        const storeListings = dir.listings.filter((l) => l.vendor_uid === store.business_id);
+        const storeAds = dir.ads.filter((a) => a.owner_uid === store.business_id);
+        return json({ ok: true, store, listings: storeListings, ads: storeAds });
+      }
+
+      if (pathname === '/api/marketplace/orders' && request.method === 'POST') {
+        await ensureExtendedTables(env.DB);
+        const shopperName = String(body.shopper_name || 'Walk-in Shopper').trim().slice(0, 60);
+        const shopperPhone = String(body.shopper_phone || '').trim().slice(0, 24);
+        if (!shopperPhone) return json({ error: 'Shopper phone number is required for pickup/delivery notifications.' }, 400);
+        const fulfillmentMode: MarketplaceFulfillmentMode =
+          body.fulfillment_mode === 'LOCAL_DELIVERY' ? 'LOCAL_DELIVERY' : 'CLICK_COLLECT';
+        const paymentMethod: MarketplaceOrderPaymentMethod =
+          body.payment_method === 'VENDOR_MPESA_STK' ? 'VENDOR_MPESA_STK' : 'CASH_ON_PICKUP_DELIVERY';
+        const deliveryAddress = String(body.delivery_address || '').trim().slice(0, 160) || undefined;
+        const sourceSurface = String(body.source_surface || 'shop_subdomain').trim().slice(0, 40);
+        const referralTag = String(body.referral_tag || '').trim().slice(0, 60) || undefined;
+        const groups = Array.isArray(body.groups)
+          ? (body.groups as Array<{ business_id: string; items: Array<{ sku_id: string; qty: number }> }>)
+          : [];
+        if (!groups.length) return json({ error: 'Cart is empty.' }, 400);
+
+        const parentCheckoutId = `chk_${Date.now().toString(36)}_${randomHex(4)}`;
+        const stamp = nowUtcIso();
+        const createdOrders: MarketplaceOrder[] = [];
+        const darajaKek = await resolveWorkerDarajaKekSecret(env);
+
+        for (const grp of groups) {
+          const bizUid = String(grp.business_id || '').trim();
+          if (!bizUid || !Array.isArray(grp.items) || !grp.items.length) continue;
+          const [vUser, vState] = await Promise.all([
+            env.DB.prepare('SELECT uid, username, vendor_profile FROM users WHERE uid = ? AND pending = 0').bind(bizUid).first<DbUserRow>(),
+            loadVendorState(env.DB, bizUid),
+          ]);
+          if (!vUser) continue;
+          const vProf = parseVendorProfile(vUser.vendor_profile);
+          const slug = vProf?.store_slug || normalizeStoreSlug(undefined, vProf?.shop_name || vUser.username, vUser.uid);
+
+          const { order, attribution } = buildVendorOrderFromCatalog({
+            businessId: vUser.uid,
+            shopName: vProf?.shop_name || vUser.username,
+            storeSlug: slug,
+            vendorProfile: vProf,
+            skus: vState.skus || [],
+            requestedItems: grp.items,
+            shopperName,
+            shopperPhone,
+            fulfillmentMode,
+            deliveryAddress,
+            paymentMethod,
+            sourceSurface,
+            referralTag,
+            parentCheckoutId,
+            nowIso: stamp,
+          });
+
+          // Zero-Custody Direct Vendor STK Push if vendor Daraja is enabled & buyer picked VENDOR_MPESA_STK
+          if (paymentMethod === 'VENDOR_MPESA_STK' && vState.daraja_config?.enabled && vState.daraja_secrets_enc) {
+            const secrets = decryptDarajaSecrets(vState.daraja_secrets_enc, darajaKek);
+            const stkPhone = normalizeDarajaPhone(shopperPhone);
+            if (stkPhone && secrets?.consumer_key && secrets?.consumer_secret && secrets?.passkey) {
+              const stk = await initiateTenantStkPush({
+                uid: vUser.uid,
+                env: vState.daraja_config.env,
+                shortcode: vState.daraja_config.shortcode,
+                storeShortcode: vState.daraja_config.store_shortcode,
+                shortcodeType: vState.daraja_config.shortcode_type,
+                consumerKey: secrets.consumer_key,
+                consumerSecret: secrets.consumer_secret,
+                passkey: secrets.passkey,
+                phone: stkPhone,
+                amount: Math.max(1, Math.round(order.total_kes)),
+                callbackUrl: `${resolveWorkerBaseUrl(request)}/api/business/mpesa/c2b/${vUser.uid}`,
+                accountReference: order.order_code,
+                transactionDesc: `Order ${order.order_code}`,
+              }).catch(() => null);
+              if (stk?.checkoutRequestId) {
+                order.vendor_mpesa_ref = stk.checkoutRequestId;
+              }
+            }
+          }
+
+          await env.DB
+            .prepare(
+              'INSERT INTO marketplace_orders (id, order_code, parent_checkout_id, business_id, shop_name, store_slug, shopper_hash, shopper_name, shopper_phone, fulfillment_mode, delivery_address, payment_method, payment_status, vendor_mpesa_ref, subtotal_kes, discount_kes, total_kes, items_json, status, source_surface, referral_tag, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+            )
+            .bind(
+              order.id,
+              order.order_code,
+              order.parent_checkout_id || null,
+              order.business_id,
+              order.shop_name,
+              order.store_slug,
+              order.shopper_hash,
+              order.shopper_name,
+              order.shopper_phone,
+              order.fulfillment_mode,
+              order.delivery_address || null,
+              order.payment_method,
+              order.payment_status,
+              order.vendor_mpesa_ref || null,
+              order.subtotal_kes,
+              order.discount_kes,
+              order.total_kes,
+              JSON.stringify(order.items),
+              order.status,
+              order.source_surface,
+              order.referral_tag || null,
+              stamp,
+              stamp
+            )
+            .run();
+
+          await env.DB
+            .prepare(
+              'INSERT INTO affiliate_attributions (id, code, code_type, shopper_hash, business_id, shop_name, sku_id, sku_name, discovery_timestamp, source_surface, referral_tag, discount_pct, discount_kes, order_total_kes, status, commission_rate_pct, commission_amount_kes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)'
+            )
+            .bind(
+              attribution.id,
+              attribution.code,
+              attribution.code_type,
+              attribution.shopper_hash,
+              attribution.business_id,
+              attribution.shop_name || null,
+              attribution.sku_id || null,
+              attribution.sku_name || null,
+              attribution.discovery_timestamp,
+              attribution.source_surface,
+              attribution.referral_tag || null,
+              attribution.discount_pct,
+              attribution.discount_kes,
+              attribution.order_total_kes,
+              attribution.status,
+              attribution.commission_rate_pct,
+              stamp
+            )
+            .run();
+
+          createdOrders.push(order);
+        }
+
+        if (!createdOrders.length) {
+          return json({ error: 'Could not place order for selected store items.' }, 400);
+        }
+        return json({ ok: true, parent_checkout_id: parentCheckoutId, orders: createdOrders });
+      }
+
+      if (pathname === '/api/marketplace/claims' && request.method === 'POST') {
+        await ensureExtendedTables(env.DB);
+        const businessId = String(body.business_id || '').trim();
+        if (!businessId) return json({ error: 'business_id is required' }, 400);
+        const vUser = await env.DB
+          .prepare('SELECT uid, username, vendor_profile FROM users WHERE uid = ?')
+          .bind(businessId)
+          .first<DbUserRow>();
+        if (!vUser) return json({ error: 'Vendor store not found' }, 404);
+        const vProf = parseVendorProfile(vUser.vendor_profile);
+        const code = generateShortCode('CLM');
+        const stamp = nowUtcIso();
+        const shopperHash = hashShopperIdentifier(String(body.shopper_phone || body.shopper_name || randomHex(4)));
+        const discPct = Math.max(0, Math.min(80, Number(body.discount_pct || 10)));
+        const rate = vProf?.affiliate_opt_in
+          ? Math.max(0, Math.min(35, Number(vProf.affiliate_commission_rate ?? 5)))
+          : 0;
+        const attr: AffiliateAttributionRecord = {
+          id: `attr_${Date.now().toString(36)}_${randomHex(4)}`,
+          code,
+          code_type: 'VOUCHER_CLAIM',
+          shopper_hash: shopperHash,
+          business_id: vUser.uid,
+          shop_name: vProf?.shop_name || vUser.username,
+          sku_id: String(body.sku_id || '').trim() || undefined,
+          sku_name: String(body.sku_name || '').trim() || undefined,
+          promo_id: String(body.promo_id || '').trim() || undefined,
+          promo_title: String(body.promo_title || 'In-Store Promo Voucher').trim().slice(0, 80),
+          discovery_timestamp: stamp,
+          source_surface: String(body.source_surface || 'shop_subdomain').slice(0, 40),
+          referral_tag: String(body.referral_tag || '').trim().slice(0, 60) || undefined,
+          discount_pct: discPct,
+          discount_kes: Math.max(0, Number(body.discount_kes || 0)),
+          order_total_kes: Math.max(0, Number(body.est_total_kes || 0)),
+          status: 'CLAIMED',
+          commission_rate_pct: rate,
+          commission_amount_kes: 0,
+          created_at: stamp,
+        };
+        await env.DB
+          .prepare(
+            'INSERT INTO affiliate_attributions (id, code, code_type, shopper_hash, business_id, shop_name, sku_id, sku_name, promo_id, promo_title, discovery_timestamp, source_surface, referral_tag, discount_pct, discount_kes, order_total_kes, status, commission_rate_pct, commission_amount_kes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)'
+          )
+          .bind(
+            attr.id,
+            attr.code,
+            attr.code_type,
+            attr.shopper_hash,
+            attr.business_id,
+            attr.shop_name || null,
+            attr.sku_id || null,
+            attr.sku_name || null,
+            attr.promo_id || null,
+            attr.promo_title || null,
+            attr.discovery_timestamp,
+            attr.source_surface,
+            attr.referral_tag || null,
+            attr.discount_pct,
+            attr.discount_kes,
+            attr.order_total_kes,
+            attr.status,
+            attr.commission_rate_pct,
+            stamp
+          )
+          .run();
+        return json({ ok: true, claim: attr });
+      }
+
+      if (pathname === '/api/business/orders' && request.method === 'GET') {
+        await ensureExtendedTables(env.DB);
+        const { user } = await requireSession(request, env);
+        const [ordRes, attrRes] = await Promise.all([
+          env.DB
+            .prepare('SELECT * FROM marketplace_orders WHERE business_id = ? ORDER BY created_at DESC LIMIT 120')
+            .bind(user.uid)
+            .all<MarketplaceOrder & { items_json?: string }>(),
+          env.DB
+            .prepare('SELECT * FROM affiliate_attributions WHERE business_id = ? ORDER BY created_at DESC LIMIT 120')
+            .bind(user.uid)
+            .all<AffiliateAttributionRecord>(),
+        ]);
+        const orders: MarketplaceOrder[] = (ordRes.results || []).map((o) => ({
+          ...o,
+          items: o.items_json ? (JSON.parse(o.items_json) as MarketplaceOrder['items']) : [],
+        }));
+        const unreadNewCount = orders.filter((o) => o.status === 'NEW').length;
+        return json({
+          ok: true,
+          orders,
+          unread_new_count: unreadNewCount,
+          attributions: attrRes.results || [],
+        });
+      }
+
+      if (pathname === '/api/business/orders/status' && request.method === 'POST') {
+        await ensureExtendedTables(env.DB);
+        const { user } = await requireSession(request, env, body);
+        assertNotReadOnlyStaffEdge(request);
+        const orderCode = String(body.order_code || body.code || '').trim().toUpperCase();
+        const status = ['NEW', 'CONFIRMED', 'READY', 'REDEEMED_AND_PAID', 'CANCELLED'].includes(String(body.status || ''))
+          ? String(body.status)
+          : 'CONFIRMED';
+        await env.DB
+          .prepare('UPDATE marketplace_orders SET status = ?, updated_at = ? WHERE order_code = ? AND business_id = ?')
+          .bind(status, nowUtcIso(), orderCode, user.uid)
+          .run();
+        return json({ ok: true, order_code: orderCode, status });
+      }
+
+      if (pathname === '/api/business/pos/redeem-code' && request.method === 'POST') {
+        await ensureExtendedTables(env.DB);
+        const { user } = await requireSession(request, env, body);
+        const code = String(body.code || '').trim().toUpperCase();
+        if (!code) return json({ error: 'Enter ORD-XXXX or CLM-XXXX code' }, 400);
+        const [ord, attr] = await Promise.all([
+          env.DB
+            .prepare('SELECT * FROM marketplace_orders WHERE order_code = ? AND business_id = ? LIMIT 1')
+            .bind(code, user.uid)
+            .first<MarketplaceOrder & { items_json?: string }>(),
+          env.DB
+            .prepare('SELECT * FROM affiliate_attributions WHERE code = ? AND business_id = ? LIMIT 1')
+            .bind(code, user.uid)
+            .first<AffiliateAttributionRecord>(),
+        ]);
+        if (!ord && !attr) return json({ error: `Code "${code}" not found for this shop.` }, 404);
+        if ((ord && ord.status === 'REDEEMED_AND_PAID') || (attr && attr.status === 'REDEEMED_AND_PAID')) {
+          return json({ error: `Code "${code}" has already been redeemed and fiscalized.` }, 409);
+        }
+        const parsedOrd = ord
+          ? { ...ord, items: ord.items_json ? (JSON.parse(ord.items_json) as MarketplaceOrder['items']) : [] }
+          : null;
+        return json({
+          ok: true,
+          code,
+          type: parsedOrd ? 'ORDER' : 'VOUCHER_CLAIM',
+          order: parsedOrd,
+          claim: attr || null,
+          items_for_cart: parsedOrd ? parsedOrd.items : [],
+          discount_pct: attr?.discount_pct || 0,
+          discount_kes: attr?.discount_kes || 0,
+        });
+      }
+
+      // ---------- Super-Admin Double-Entry SaaS Platform ERP ----------
+      if (pathname === '/api/admin/erp/summary' && request.method === 'GET') {
+        await ensureExtendedTables(env.DB);
+        const { user } = await requireSession(request, env);
+        if (!user.admin) return json({ error: 'Not allowed' }, 403);
+        const periodYm = /^\d{4}-\d{2}$/.test(String(url.searchParams.get('period_ym') || ''))
+          ? String(url.searchParams.get('period_ym'))
+          : todayIso(env).slice(0, 7);
+
+        const [subPayRes, mpesaRes, attrRes, expRes, vendorRowsRes, ovRes, snapRes, licRes, policies] = await Promise.all([
+          env.DB.prepare('SELECT * FROM subscription_payments ORDER BY created_at DESC LIMIT 1000').all<SubscriptionPaymentRow>(),
+          env.DB.prepare('SELECT * FROM mpesa_payments ORDER BY created DESC LIMIT 1000').all<MpesaPaymentRow>(),
+          env.DB.prepare('SELECT * FROM affiliate_attributions ORDER BY created_at DESC LIMIT 1000').all<AffiliateAttributionRecord>(),
+          env.DB.prepare('SELECT * FROM admin_saas_expenses ORDER BY expense_date DESC LIMIT 500').all<AdminSaasExpense>(),
+          env.DB.prepare("SELECT uid, username, admin, approved, created, vendor_profile FROM users WHERE pending = 0 AND role = 'vendor'").all<Pick<DbUserRow, 'uid' | 'username' | 'admin' | 'approved' | 'created' | 'vendor_profile'>>(),
+          env.DB.prepare('SELECT * FROM vendor_subscription_overrides').all<OverrideDbRow>(),
+          env.DB.prepare('SELECT uid, sku_count, staff_count, manager_count, paid_until FROM vendor_quota_snapshot').all<{ uid: string; sku_count: number; staff_count: number; manager_count: number; paid_until: string | null }>(),
+          env.DB.prepare('SELECT uid, tier_id, billing, expires_at_ms FROM business_licenses').all<{ uid: string; tier_id: string; billing: string; expires_at_ms: number }>(),
+          getPolicies(env.DB),
+        ]);
+
+        const pricing = normalizePlatformPricing(policies.pricing, policies.updated);
+        const ovByUid = new Map<string, VendorSubscriptionOverride>();
+        for (const r of ovRes.results || []) ovByUid.set(r.uid, mapOverrideRow(r));
+        const snapByUid = new Map<string, { sku_count: number; staff_count: number; manager_count: number; paid_until: string | null }>();
+        for (const r of snapRes.results || []) snapByUid.set(r.uid, r);
+        const licByUid = new Map<string, { tier_id: string; billing: string; expires_at_ms: number }>();
+        for (const r of licRes.results || []) licByUid.set(r.uid, r);
+
+        const vendorsInput: VendorUsageSummaryInput[] = (vendorRowsRes.results || []).map((u) => {
+          const prof = parseVendorProfile(u.vendor_profile);
+          const lic = licByUid.get(u.uid);
+          const snap = snapByUid.get(u.uid);
+          return {
+            uid: u.uid,
+            username: u.username,
+            admin: Boolean(u.admin),
+            approved: u.approved !== 0,
+            created: u.created,
+            vendorProfile: prof,
+            storedTier: lic ? normalizeSubscriptionTierId(lic.tier_id) : 'free',
+            billing: lic?.billing === 'annual' ? 'annual' : 'monthly',
+            paidUntil: snap?.paid_until || (lic && lic.tier_id !== 'free' ? new Date(lic.expires_at_ms).toISOString() : null),
+            skuCount: snap?.sku_count || 0,
+            staffCount: snap?.staff_count || 0,
+            managerCount: snap?.manager_count || 0,
+            override: ovByUid.get(u.uid) || null,
+          };
+        });
+
+        const mpesaPayments: MpesaPaymentRecord[] = (mpesaRes.results || []).map((p) => ({
+          checkout_request_id: p.checkout_request_id,
+          merchant_request_id: p.merchant_request_id || undefined,
+          ad_id: p.ad_id,
+          owner_uid: p.owner_uid,
+          phone: p.phone,
+          amount: Number(p.amount || 0),
+          payment_purpose: (p.payment_purpose as StkPaymentPurpose) || 'AD_PROMOTION',
+          status: p.status === 'completed' || p.status === 'failed' ? p.status : 'pending',
+          mpesa_receipt: p.mpesa_receipt || undefined,
+          created: p.created,
+          updated: p.updated,
+        }));
+
+        const saasErp = buildAdminSaasErpSummary({
+          periodYm,
+          subscriptionPayments: (subPayRes.results || []).map(mapSubscriptionPaymentRow),
+          mpesaPayments,
+          attributions: attrRes.results || [],
+          expenses: expRes.results || [],
+          vendorsInput,
+          pricing,
+          nowIso: nowUtcIso(),
+        });
+        return json(saasErp);
+      }
+
+      if (pathname === '/api/admin/erp/expenses' && request.method === 'POST') {
+        await ensureExtendedTables(env.DB);
+        const { user } = await requireSession(request, env, body);
+        if (!user.admin) return json({ error: 'Not allowed' }, 403);
+        const categoryCode = body.category_code === '5210' || body.category_code === '5220' ? body.category_code : '5230';
+        const title = String(body.title || '').trim().slice(0, 120);
+        const amountKes = Math.max(0, Number(body.amount_kes || 0));
+        if (!title || amountKes <= 0) return json({ error: 'Title and positive amount are required.' }, 400);
+        const stamp = nowUtcIso();
+        const expense: AdminSaasExpense = {
+          id: `admexp_${Date.now().toString(36)}_${randomHex(4)}`,
+          category_code: categoryCode,
+          title,
+          vendor_name: String(body.vendor_name || '').trim().slice(0, 80) || undefined,
+          amount_kes: amountKes,
+          expense_date: /^\d{4}-\d{2}-\d{2}$/.test(String(body.expense_date || ''))
+            ? String(body.expense_date)
+            : todayIso(env),
+          payment_method: String(body.payment_method || 'mpesa').trim().slice(0, 24),
+          reference: String(body.reference || '').trim().slice(0, 60) || undefined,
+          notes: String(body.notes || '').trim().slice(0, 200) || undefined,
+          created_by: user.username,
+          created_at: stamp,
+        };
+        await env.DB
+          .prepare(
+            'INSERT INTO admin_saas_expenses (id, category_code, title, vendor_name, amount_kes, expense_date, payment_method, reference, notes, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+          )
+          .bind(
+            expense.id,
+            expense.category_code,
+            expense.title,
+            expense.vendor_name || null,
+            expense.amount_kes,
+            expense.expense_date,
+            expense.payment_method,
+            expense.reference || null,
+            expense.notes || null,
+            expense.created_by,
+            expense.created_at
+          )
+          .run();
+        return json({ ok: true, expense });
       }
 
       return json({ error: 'Not found' }, 404);

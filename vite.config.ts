@@ -123,6 +123,40 @@ export default defineConfig(() => {
               }
             }
           }
+
+          const referencedAistudio = new Set<string>();
+          for (const filePath of [path.resolve(ROOT_DIR, 'index.html')]) {
+            if (!fs.existsSync(filePath)) continue;
+            const c = fs.readFileSync(filePath, 'utf8');
+            for (const m of c.matchAll(/\/assets\/aistudio\/([A-Za-z0-9_.-]+)/g)) {
+              referencedAistudio.add(m[1]);
+            }
+          }
+          const scanAistudioRefs = (dir: string) => {
+            if (!fs.existsSync(dir)) return;
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+              const full = path.join(dir, entry.name);
+              if (entry.isDirectory()) scanAistudioRefs(full);
+              else if (/\.(ts|tsx|js|jsx|html|css|json)$/i.test(entry.name)) {
+                const c = fs.readFileSync(full, 'utf8');
+                for (const m of c.matchAll(/\/assets\/aistudio\/([A-Za-z0-9_.-]+)/g)) {
+                  referencedAistudio.add(m[1]);
+                }
+              }
+            }
+          };
+          scanAistudioRefs(path.resolve(ROOT_DIR, 'src'));
+          const distAistudioAssets = path.resolve(distDir, 'assets/aistudio');
+          if (fs.existsSync(distAistudioAssets)) {
+            for (const entry of fs.readdirSync(distAistudioAssets, { withFileTypes: true })) {
+              const target = path.join(distAistudioAssets, entry.name);
+              if (entry.isDirectory()) {
+                fs.rmSync(target, { recursive: true, force: true });
+              } else if (!referencedAistudio.has(entry.name)) {
+                fs.rmSync(target, { force: true });
+              }
+            }
+          }
         },
       },
     ],

@@ -367,6 +367,12 @@ export interface VendorProfile {
   trial_plan?: VendorTrialPlan;
   growth_trial_started_at?: string | null;
   growth_trial_ends_at?: string | null;
+  affiliate_opt_in?: boolean;
+  affiliate_commission_rate?: number;
+  store_slug?: string;
+  banner_image_url?: string;
+  local_delivery_enabled?: boolean;
+  local_delivery_fee_kes?: number;
   lat?: number;
   lng?: number;
 }
@@ -404,7 +410,7 @@ export interface VendorSku {
   updated: string;
 }
 
-export type VendorStaffRole = 'owner' | 'manager' | 'cashier';
+export type VendorStaffRole = 'owner' | 'manager' | 'cashier' | 'accountant' | 'auditor';
 
 export interface VendorStaffMember {
   id: string;
@@ -714,7 +720,11 @@ export interface VendorListing {
   image_url?: string;
   price: number;
   promo_price?: number;
+  promo_discount_pct?: number;
   promo_label?: string;
+  promo_ends_at?: string;
+  store_slug?: string;
+  affiliate_opt_in?: boolean;
   units_remaining: number;
   initial_stock?: number;
   stock_display_mode?: StockDisplayMode;
@@ -1209,6 +1219,10 @@ export interface BusinessFeatureGates {
   wholesale_tiered_pricing: boolean;
   multi_branch_transfers: boolean;
   erp_connectors: boolean;
+  erp_tier_access?: 'preview' | 'starter_taste' | 'growth_statements' | 'enterprise_actuarial';
+  erp_csv_reconcile?: boolean;
+  erp_loan_dossier?: boolean;
+  erp_readonly_staff?: boolean;
 }
 
 export interface BusinessEntitlementSummary {
@@ -1840,6 +1854,398 @@ export interface BasketOptimizeResponse {
   total_requested: number;
   options: BasketStoreOption[];
 }
+
+// ---------- Double-Entry IFRS-for-SMEs ERP, Actuarial Suite & Multi-Currency ----------
+
+export type ErpAccountType = 'ASSET' | 'LIABILITY' | 'EQUITY' | 'REVENUE' | 'EXPENSE';
+export type ErpNormalSide = 'DEBIT' | 'CREDIT';
+export type ErpCurrencyCode = 'KES' | 'USD' | 'EUR' | 'UGX' | 'TZS';
+
+export interface CoaAccount {
+  business_id: string;
+  account_code: string;
+  name: string;
+  account_type: ErpAccountType;
+  normal_side: ErpNormalSide;
+  subtype?: string;
+  vertical_tag?: string;
+  is_system: boolean;
+  active: boolean;
+}
+
+export interface JournalLineInput {
+  account_code: string;
+  debit_kes: number;
+  credit_kes: number;
+  line_memo?: string;
+  dimension_tag?: string;
+}
+
+export type ErpJournalSourceType =
+  | 'POS_SALE'
+  | 'CREDIT_NOTE'
+  | 'DENI_PAYMENT'
+  | 'RESTOCK'
+  | 'EXPENSE'
+  | 'PAYROLL'
+  | 'DEPRECIATION'
+  | 'FX_REVAL'
+  | 'AFFILIATE'
+  | 'SAAS_BILLING'
+  | 'MANUAL';
+
+export interface JournalEntryRecord {
+  id: string;
+  business_id: string;
+  entry_date: string;
+  period_ym: string;
+  source_type: ErpJournalSourceType;
+  source_id?: string;
+  memo: string;
+  currency: ErpCurrencyCode;
+  fx_rate: number;
+  total_debit_kes: number;
+  total_credit_kes: number;
+  created_by?: string;
+  created_at: string;
+  lines?: JournalLineInput[];
+}
+
+export interface AccountBalanceRollup {
+  business_id: string;
+  account_code: string;
+  period_ym: string;
+  debit_total: number;
+  credit_total: number;
+  net_balance: number;
+  updated_at?: string;
+}
+
+export interface FixedAssetRecord {
+  id: string;
+  business_id: string;
+  name: string;
+  asset_category: string;
+  purchase_date: string;
+  cost_kes: number;
+  salvage_value_kes: number;
+  useful_life_months: number;
+  accumulated_dep_kes: number;
+  last_depreciated_ym?: string | null;
+  status: 'ACTIVE' | 'DISPOSED' | 'FULLY_DEPRECIATED';
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ErpStatementAccountLine {
+  account_code: string;
+  name: string;
+  account_type: ErpAccountType;
+  normal_side: ErpNormalSide;
+  subtype?: string;
+  debit_total: number;
+  credit_total: number;
+  balance: number;
+}
+
+export interface ErpStarterTasteSummary {
+  rolling_7d_revenue_kes: number;
+  rolling_7d_cogs_and_expenses_kes: number;
+  rolling_7d_net_profit_kes: number;
+  rolling_7d_cash_in_kes: number;
+  rolling_7d_cash_out_kes: number;
+  rolling_7d_net_cash_flow_kes: number;
+  live_net_worth_kes: number;
+  monthly_fixed_overhead_kes: number;
+  monthly_gross_margin_pct: number;
+  monthly_break_even_revenue_kes: number;
+  monthly_current_revenue_kes: number;
+  monthly_break_even_progress_pct: number;
+}
+
+export interface ErpFullStatements {
+  period_ym: string;
+  profit_and_loss: {
+    revenue_lines: ErpStatementAccountLine[];
+    cogs_lines: ErpStatementAccountLine[];
+    expense_lines: ErpStatementAccountLine[];
+    total_revenue_kes: number;
+    total_cogs_kes: number;
+    gross_profit_kes: number;
+    total_operating_expenses_kes: number;
+    net_profit_kes: number;
+  };
+  balance_sheet: {
+    asset_lines: ErpStatementAccountLine[];
+    liability_lines: ErpStatementAccountLine[];
+    equity_lines: ErpStatementAccountLine[];
+    total_assets_kes: number;
+    total_liabilities_kes: number;
+    total_equity_kes: number;
+    retained_current_earnings_kes: number;
+    balanced: boolean;
+    imbalance_kes: number;
+  };
+  cash_flow: {
+    operating_inflows_kes: number;
+    operating_outflows_kes: number;
+    net_operating_cash_kes: number;
+    investing_cash_kes: number;
+    financing_cash_kes: number;
+    net_cash_change_kes: number;
+    closing_cash_and_mpesa_kes: number;
+  };
+  trial_balance: {
+    lines: ErpStatementAccountLine[];
+    total_debits_kes: number;
+    total_credits_kes: number;
+    balanced: boolean;
+  };
+  kra_tax_jar: {
+    tax_regime: string;
+    output_vat_kes: number;
+    input_vat_kes: number;
+    net_vat_payable_kes: number;
+    tot_15_pct_payable_kes: number;
+    due_date_label: string;
+  };
+}
+
+export interface DeniEclAgingBucket {
+  bucket: '0-30' | '31-60' | '61-90' | '90+';
+  ecl_rate_pct: number;
+  invoice_count: number;
+  gross_receivable_kes: number;
+  ecl_allowance_kes: number;
+  net_realizable_kes: number;
+}
+
+export interface ErpVerticalKpiCard {
+  id: string;
+  label: string;
+  value: string;
+  subtitle: string;
+  account_code?: string;
+  tone?: 'good' | 'warn' | 'bad' | 'neutral';
+}
+
+export interface ErpRunwayForecastDay {
+  day: number;
+  date: string;
+  projected_cash_kes: number;
+  projected_cum_revenue_kes: number;
+  projected_cum_cost_kes: number;
+}
+
+export interface BusinessErpSummaryResponse {
+  ok: boolean;
+  period_ym: string;
+  business_type: string;
+  access_level: 'preview' | 'starter_taste' | 'growth_statements' | 'enterprise_actuarial';
+  coa: CoaAccount[];
+  balances: AccountBalanceRollup[];
+  starter_taste: ErpStarterTasteSummary;
+  statements: ErpFullStatements;
+  vertical_kpis: ErpVerticalKpiCard[];
+  ecl_aging: {
+    buckets: DeniEclAgingBucket[];
+    total_gross_kes: number;
+    total_ecl_kes: number;
+    total_net_kes: number;
+  };
+  fixed_assets: FixedAssetRecord[];
+  runway_90d: {
+    starting_cash_kes: number;
+    avg_daily_inflow_kes: number;
+    avg_daily_outflow_kes: number;
+    runway_days: number | null;
+    break_even_days_to_target: number | null;
+    series: ErpRunwayForecastDay[];
+  };
+  recent_journals: JournalEntryRecord[];
+}
+
+export interface MpesaCsvRow {
+  receipt_no: string;
+  completion_time: string;
+  details: string;
+  paid_in: number;
+  withdrawn: number;
+  balance?: number;
+  matched_sale_id?: string;
+  matched_receipt_no?: string;
+  status: 'MATCHED' | 'UNMATCHED_POS' | 'BANK_WITHDRAWAL' | 'DISCREPANCY';
+  discrepancy_kes?: number;
+}
+
+// ---------- Admin SaaS Double-Entry ERP ----------
+
+export interface AdminSaasExpense {
+  id: string;
+  category_code: '5210' | '5220' | '5230';
+  title: string;
+  vendor_name?: string;
+  amount_kes: number;
+  expense_date: string;
+  payment_method: string;
+  reference?: string;
+  notes?: string;
+  created_by: string;
+  created_at: string;
+}
+
+export interface AdminSaasErpResponse {
+  ok: boolean;
+  period_ym: string;
+  coa: CoaAccount[];
+  balances: AccountBalanceRollup[];
+  statements: ErpFullStatements;
+  revenue_streams: {
+    pos_subscription_mrr_kes: number;
+    marketplace_sync_revenue_kes: number;
+    etims_addon_revenue_kes: number;
+    ad_event_promo_revenue_kes: number;
+    affiliate_commission_revenue_4045_kes: number;
+    deferred_subscription_liability_kes: number;
+  };
+  expenses: AdminSaasExpense[];
+  expense_totals: {
+    infra_api_5210_kes: number;
+    agent_commissions_5220_kes: number;
+    admin_opex_5230_kes: number;
+  };
+  saas_unit_economics: {
+    overall_churn_rate_pct: number;
+    avg_ltv_kes: number;
+    platform_cash_balance_kes: number;
+    monthly_burn_kes: number;
+    platform_runway_months: number | null;
+    churn_by_business_type: Array<{
+      business_type: string;
+      total_vendors: number;
+      active_paid: number;
+      churned_or_downgraded: number;
+      churn_pct: number;
+      ltv_kes: number;
+    }>;
+  };
+  recent_journals: JournalEntryRecord[];
+}
+
+// ---------- Multi-Vendor Marketplace, Store Mini-Pages & Affiliate Engine ----------
+
+export type MarketplaceFulfillmentMode = 'CLICK_COLLECT' | 'LOCAL_DELIVERY';
+export type MarketplaceOrderPaymentMethod = 'VENDOR_MPESA_STK' | 'CASH_ON_PICKUP_DELIVERY';
+export type MarketplaceOrderStatus = 'NEW' | 'CONFIRMED' | 'READY' | 'REDEEMED_AND_PAID' | 'CANCELLED';
+
+export interface MarketplaceOrderItem {
+  sku_id: string;
+  listing_id?: string;
+  product_name: string;
+  unit: string;
+  qty: number;
+  unit_price_kes: number;
+  promo_price_kes?: number;
+  line_total_kes: number;
+  image_url?: string;
+}
+
+export interface MarketplaceOrder {
+  id: string;
+  order_code: string;
+  parent_checkout_id?: string;
+  business_id: string;
+  shop_name: string;
+  store_slug: string;
+  shopper_hash: string;
+  shopper_name: string;
+  shopper_phone: string;
+  fulfillment_mode: MarketplaceFulfillmentMode;
+  delivery_address?: string;
+  payment_method: MarketplaceOrderPaymentMethod;
+  payment_status: string;
+  vendor_mpesa_ref?: string;
+  subtotal_kes: number;
+  discount_kes: number;
+  total_kes: number;
+  items: MarketplaceOrderItem[];
+  status: MarketplaceOrderStatus;
+  redeemed_sale_id?: string;
+  kra_rcpt_no?: string;
+  source_surface: string;
+  referral_tag?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export type AffiliateAttributionStatus = 'CLAIMED' | 'REDEEMED_AND_PAID' | 'EXPIRED' | 'VOID';
+
+export interface AffiliateAttributionRecord {
+  id: string;
+  code: string;
+  code_type: 'ORDER' | 'VOUCHER_CLAIM';
+  shopper_hash: string;
+  business_id: string;
+  shop_name?: string;
+  sku_id?: string;
+  sku_name?: string;
+  promo_id?: string;
+  promo_title?: string;
+  discovery_timestamp: string;
+  source_surface: string;
+  referral_tag?: string;
+  discount_pct: number;
+  discount_kes: number;
+  order_total_kes: number;
+  status: AffiliateAttributionStatus;
+  sale_id?: string;
+  kra_rcpt_no?: string;
+  commission_rate_pct: number;
+  commission_amount_kes: number;
+  billed_cycle_ym?: string;
+  billed_invoice_id?: string;
+  redeemed_at?: string;
+  created_at: string;
+}
+
+export interface MarketplaceStoreDirectoryEntry {
+  business_id: string;
+  shop_name: string;
+  store_slug: string;
+  business_type: string;
+  county: string;
+  town: string;
+  exact_location: string;
+  contact_info?: string;
+  icon?: string;
+  banner_image_url?: string;
+  affiliate_opt_in: boolean;
+  affiliate_commission_rate: number;
+  local_delivery_enabled: boolean;
+  local_delivery_fee_kes: number;
+  has_daraja_stk: boolean;
+  mpesa_till_or_paybill?: string;
+  listing_count: number;
+  flash_deal_count: number;
+}
+
+export interface BusinessAffiliateRoiResponse {
+  ok: boolean;
+  affiliate_opt_in: boolean;
+  affiliate_commission_rate: number;
+  store_slug: string;
+  summary: {
+    total_claims_and_orders: number;
+    redeemed_and_paid_count: number;
+    attributed_gmv_kes: number;
+    total_commission_owed_kes: number;
+    unbilled_commission_kes: number;
+    estimated_roi_multiple: number;
+  };
+  attributions: AffiliateAttributionRecord[];
+  orders: MarketplaceOrder[];
+}
+
 
 
 

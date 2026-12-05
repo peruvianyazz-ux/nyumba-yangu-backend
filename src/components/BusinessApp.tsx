@@ -229,6 +229,7 @@ import type {
   VendorSale,
   VendorSku,
   VendorStaffMember,
+  VendorStaffRole,
   VendorSubscriptionOverride,
   VerticalQuickAction,
 } from '../shared/types.ts';
@@ -4955,7 +4956,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     action: 'save' | 'delete';
     id?: string;
     name?: string;
-    role?: 'owner' | 'manager' | 'cashier';
+    role?: VendorStaffRole;
     pin?: string;
     active?: boolean;
   }) => {
