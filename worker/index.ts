@@ -261,6 +261,8 @@ export interface Env {
   FIREBASE_API_KEY?: string;
   FIREBASE_AUTH_DOMAIN?: string;
   FIREBASE_PROJECT_ID?: string;
+  FIREBASE_APP_ID?: string;
+  FIREBASE_FIRESTORE_DB_ID?: string;
   CARD_ECR_KEK_SECRET?: string;
   DARAJA_KEK_SECRET?: string;
   ETIMS_KEK_SECRET?: string;
@@ -3419,11 +3421,15 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/firebase-config' && request.method === 'GET') {
+        const appId = (env.FIREBASE_APP_ID || '').trim();
+        const firestoreDatabaseId = (env.FIREBASE_FIRESTORE_DB_ID || '').trim();
         return json(
           {
             apiKey: (env.FIREBASE_API_KEY || '').trim(),
             authDomain: (env.FIREBASE_AUTH_DOMAIN || '').trim(),
             projectId: (env.FIREBASE_PROJECT_ID || '').trim(),
+            ...(appId ? { appId } : {}),
+            ...(firestoreDatabaseId ? { firestoreDatabaseId } : {}),
           },
           200,
           { 'Cache-Control': 'no-store' }

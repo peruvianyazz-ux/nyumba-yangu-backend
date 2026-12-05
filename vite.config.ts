@@ -2,7 +2,10 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
-import {defineConfig} from 'vite';
+import { fileURLToPath } from 'url';
+import { defineConfig } from 'vite';
+
+const ROOT_DIR = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig(() => {
   const rawFlavor = String(process.env.VITE_APP_FLAVOR || 'unified')
@@ -47,9 +50,8 @@ export default defineConfig(() => {
             .replace('href="/apple-touch-icon.png"', 'href="/business-apple-touch-icon.png"');
         },
       },
-      // Copies src/assets into dist/ so root-relative URLs like
-      // "/src/assets/images/..." (e.g. generate_image output) still resolve
-      // in production builds. Do not remove.
+      // Copies only explicitly referenced unbundled /src/assets/... files into dist/
+      // without bloating Cloudflare static assets with already-bundled or unused images.
       {
         name: 'copy-unbundled-src-assets',
         apply: 'build',
@@ -57,8 +59,8 @@ export default defineConfig(() => {
           if (error) {
             return;
           }
-          const distDir = path.resolve(import.meta.dirname, 'dist');
-          const srcAssets = path.resolve(import.meta.dirname, 'src/assets');
+          const distDir = path.resolve(ROOT_DIR, 'dist');
+          const srcAssets = path.resolve(ROOT_DIR, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir)) {
             fs.writeFileSync(
@@ -67,38 +69,57 @@ export default defineConfig(() => {
               'utf8'
             );
           }
-          if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
-            fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
+
+          const referencedMedia = new Set<string>();
+          const referencedSrcAssets = new Set<string>();
+          const collectRefsFromFile = (filePath: string) => {
+            if (!fs.existsSync(filePath)) return;
+            const content = fs.readFileSync(filePath, 'utf8');
+            for (const match of content.matchAll(/\/assets\/media\/([A-Za-z0-9_.-]+)/g)) {
+              referencedMedia.add(match[1]);
+            }
+            for (const match of content.matchAll(/\/src\/assets\/([A-Za-z0-9_./-]+)/g)) {
+              referencedSrcAssets.add(match[1]);
+            }
+          };
+          const walkDir = (dir: string) => {
+            if (!fs.existsSync(dir)) return;
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+              const full = path.join(dir, entry.name);
+              if (entry.isDirectory()) {
+                walkDir(full);
+              } else if (/\.(ts|tsx|js|jsx|html|css|json)$/i.test(entry.name)) {
+                collectRefsFromFile(full);
+              }
+            }
+          };
+          walkDir(path.resolve(ROOT_DIR, 'src'));
+          collectRefsFromFile(path.resolve(ROOT_DIR, 'index.html'));
+
+          if (fs.existsSync(distDir) && fs.existsSync(srcAssets) && referencedSrcAssets.size > 0) {
+            for (const rel of referencedSrcAssets) {
+              const srcFile = path.resolve(srcAssets, rel);
+              const destFile = path.resolve(distAssets, rel);
+              if (
+                srcFile.startsWith(srcAssets + path.sep) &&
+                destFile.startsWith(distAssets + path.sep) &&
+                fs.existsSync(srcFile) &&
+                fs.statSync(srcFile).isFile()
+              ) {
+                fs.mkdirSync(path.dirname(destFile), { recursive: true });
+                fs.copyFileSync(srcFile, destFile);
+              }
+            }
           }
+
           const distMediaAssets = path.resolve(distDir, 'assets/media');
           if (fs.existsSync(distMediaAssets)) {
-            const referenced = new Set<string>();
-            const collectRefsFromFile = (filePath: string) => {
-              if (!fs.existsSync(filePath)) return;
-              const content = fs.readFileSync(filePath, 'utf8');
-              for (const match of content.matchAll(/\/assets\/media\/([A-Za-z0-9_.-]+)/g)) {
-                referenced.add(match[1]);
-              }
-            };
-            const walkSrc = (dir: string) => {
-              if (!fs.existsSync(dir)) return;
-              for (const entry of fs.readdirSync(dir, {withFileTypes: true})) {
-                const full = path.join(dir, entry.name);
-                if (entry.isDirectory()) {
-                  walkSrc(full);
-                } else if (/\.(ts|tsx|js|jsx|html|css|json)$/i.test(entry.name)) {
-                  collectRefsFromFile(full);
-                }
-              }
-            };
-            walkSrc(path.resolve(import.meta.dirname, 'src'));
-            collectRefsFromFile(path.resolve(import.meta.dirname, 'index.html'));
-            for (const entry of fs.readdirSync(distMediaAssets, {withFileTypes: true})) {
+            for (const entry of fs.readdirSync(distMediaAssets, { withFileTypes: true })) {
               const target = path.join(distMediaAssets, entry.name);
               if (entry.isDirectory()) {
-                fs.rmSync(target, {recursive: true, force: true});
-              } else if (!referenced.has(entry.name)) {
-                fs.rmSync(target, {force: true});
+                fs.rmSync(target, { recursive: true, force: true });
+              } else if (!referencedMedia.has(entry.name)) {
+                fs.rmSync(target, { force: true });
               }
             }
           }
@@ -107,7 +128,7 @@ export default defineConfig(() => {
     ],
     resolve: {
       alias: {
-        '@': path.resolve(import.meta.dirname, '.'),
+        '@': ROOT_DIR,
       },
     },
     server: {
