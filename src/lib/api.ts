@@ -78,6 +78,20 @@ import type {
   VendorTrialPlan,
   VerifiedCatalogRecord,
   VaultEnvelope,
+  AdminSaasErpResponse,
+  AdminSaasExpense,
+  AffiliateAttributionRecord,
+  BusinessAffiliateRoiResponse,
+  BusinessErpSummaryResponse,
+  ErpCurrencyCode,
+  FixedAssetRecord,
+  JournalEntryRecord,
+  JournalLineInput,
+  MarketplaceFulfillmentMode,
+  MarketplaceOrder,
+  MarketplaceOrderPaymentMethod,
+  MarketplaceStoreDirectoryEntry,
+  MediaStorageMode,
 } from '../shared/types.ts';
 import type { summarizeBusiness } from '../shared/summaryCore.ts';
 import type { TestAccountsStatusResponse } from '../shared/testAccounts.ts';
@@ -1163,7 +1177,8 @@ export const api = {
     }>,
     date?: string,
     auditEvents?: Partial<PosAuditEvent>[],
-    timeoutMs?: number
+    timeoutMs?: number,
+    redeemCode?: string
   ) =>
     requestJson<{
       skus: VendorSku[];
@@ -1178,7 +1193,12 @@ export const api = {
     }>(
       'POST',
       '/api/business/sales',
-      { items, date, ...(auditEvents && auditEvents.length > 0 ? { audit_events: auditEvents } : {}) },
+      {
+        items,
+        date,
+        ...(auditEvents && auditEvents.length > 0 ? { audit_events: auditEvents } : {}),
+        ...(redeemCode && redeemCode.trim() ? { redeem_code: redeemCode.trim().toUpperCase() } : {}),
+      },
       token,
       undefined,
       timeoutMs
@@ -2150,6 +2170,233 @@ export const api = {
     requestJson<BasketOptimizeResponse>(
       'POST',
       '/api/consumer/basket-optimize',
+      payload,
+      token
+    ),
+
+  uploadMedia: (
+    token: string | null,
+    payload: {
+      kind?: 'product' | 'banner' | 'avatar' | 'event';
+      data_url: string;
+      canonical_id?: string;
+      width?: number;
+      height?: number;
+    }
+  ) =>
+    requestJson<{
+      ok: boolean;
+      deduplicated: boolean;
+      storage_adapter?: MediaStorageMode;
+      media_id: string;
+      canonical_id: string;
+      url: string;
+      size_bytes: number;
+    }>('POST', '/api/media/upload', payload, token),
+
+  getBusinessErpSummary: (token: string | null, periodYm?: string) => {
+    const qs = periodYm ? `?period_ym=${encodeURIComponent(periodYm)}` : '';
+    return requestJson<BusinessErpSummaryResponse>(
+      'GET',
+      `/api/business/erp/summary${qs}`,
+      undefined,
+      token
+    );
+  },
+
+  postManualErpJournal: (
+    token: string | null,
+    payload: {
+      entry_date?: string;
+      source_type?: 'MANUAL' | 'PAYROLL' | 'EXPENSE' | 'FX_REVAL';
+      memo: string;
+      currency?: ErpCurrencyCode;
+      fx_rate?: number;
+      lines: JournalLineInput[];
+    }
+  ) =>
+    requestJson<{ ok: boolean; entry: JournalEntryRecord }>(
+      'POST',
+      '/api/business/erp/manual-journal',
+      payload,
+      token
+    ),
+
+  listFixedAssets: (token: string | null) =>
+    requestJson<{ ok: boolean; assets: FixedAssetRecord[] }>(
+      'GET',
+      '/api/business/erp/assets',
+      undefined,
+      token
+    ),
+
+  createFixedAsset: (
+    token: string | null,
+    payload: {
+      name: string;
+      asset_category?: string;
+      purchase_date?: string;
+      cost_kes: number;
+      salvage_value_kes?: number;
+      useful_life_months?: number;
+      funding_account?: '1010' | '1030' | '3010';
+    }
+  ) =>
+    requestJson<{ ok: boolean; asset: FixedAssetRecord }>(
+      'POST',
+      '/api/business/erp/assets',
+      payload,
+      token
+    ),
+
+  runMonthlyDepreciation: (token: string | null, periodYm?: string) =>
+    requestJson<{
+      ok: boolean;
+      period_ym: string;
+      posted_count: number;
+      total_depreciation_kes: number;
+    }>('POST', '/api/business/erp/depreciate', periodYm ? { period_ym: periodYm } : {}, token),
+
+  getBusinessAffiliateRoi: (token: string | null) =>
+    requestJson<BusinessAffiliateRoiResponse>(
+      'GET',
+      '/api/business/erp/affiliate-roi',
+      undefined,
+      token
+    ),
+
+  fetchMarketplaceStorefront: (filters?: {
+    q?: string;
+    category?: string;
+    county?: string;
+    town?: string;
+    dealsOnly?: boolean;
+  }) => {
+    const qs = new URLSearchParams();
+    if (filters?.q) qs.set('q', filters.q);
+    if (filters?.category) qs.set('category', filters.category);
+    if (filters?.county) qs.set('county', filters.county);
+    if (filters?.town) qs.set('town', filters.town);
+    if (filters?.dealsOnly) qs.set('deals_only', '1');
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return requestJson<{
+      ok: boolean;
+      stores: MarketplaceStoreDirectoryEntry[];
+      listings: VendorListing[];
+      flash_deals: VendorListing[];
+      ads: SponsoredAd[];
+      categories: string[];
+      counties: string[];
+    }>('GET', `/api/marketplace/storefront${suffix}`);
+  },
+
+  fetchMarketplaceStore: (slug: string) =>
+    requestJson<{
+      ok: boolean;
+      store: MarketplaceStoreDirectoryEntry;
+      listings: VendorListing[];
+      ads: SponsoredAd[];
+    }>('GET', `/api/marketplace/store/${encodeURIComponent(slug)}`),
+
+  createMarketplaceOrders: (payload: {
+    shopper_name?: string;
+    shopper_phone: string;
+    fulfillment_mode: MarketplaceFulfillmentMode;
+    payment_method: MarketplaceOrderPaymentMethod;
+    delivery_address?: string;
+    source_surface?: string;
+    referral_tag?: string;
+    groups: Array<{
+      business_id: string;
+      items: Array<{ sku_id: string; qty: number }>;
+    }>;
+  }) =>
+    requestJson<{
+      ok: boolean;
+      parent_checkout_id: string;
+      orders: MarketplaceOrder[];
+    }>('POST', '/api/marketplace/orders', payload),
+
+  claimMarketplaceVoucher: (payload: {
+    business_id: string;
+    sku_id?: string;
+    sku_name?: string;
+    promo_id?: string;
+    promo_title?: string;
+    shopper_name?: string;
+    shopper_phone?: string;
+    discount_pct?: number;
+    discount_kes?: number;
+    est_total_kes?: number;
+    source_surface?: string;
+    referral_tag?: string;
+  }) =>
+    requestJson<{ ok: boolean; claim: AffiliateAttributionRecord }>(
+      'POST',
+      '/api/marketplace/claims',
+      payload
+    ),
+
+  listBusinessOrders: (token: string | null) =>
+    requestJson<{
+      ok: boolean;
+      orders: MarketplaceOrder[];
+      unread_new_count: number;
+      attributions: AffiliateAttributionRecord[];
+    }>('GET', '/api/business/orders', undefined, token),
+
+  updateBusinessOrderStatus: (
+    token: string | null,
+    payload: {
+      order_code: string;
+      status: 'NEW' | 'CONFIRMED' | 'READY' | 'REDEEMED_AND_PAID' | 'CANCELLED';
+    }
+  ) =>
+    requestJson<{ ok: boolean; order_code: string; status: string }>(
+      'POST',
+      '/api/business/orders/status',
+      payload,
+      token
+    ),
+
+  redeemPosCode: (token: string | null, code: string) =>
+    requestJson<{
+      ok: boolean;
+      code: string;
+      type: 'ORDER' | 'VOUCHER_CLAIM';
+      order: MarketplaceOrder | null;
+      claim: AffiliateAttributionRecord | null;
+      items_for_cart: MarketplaceOrder['items'];
+      discount_pct: number;
+      discount_kes: number;
+    }>('POST', '/api/business/pos/redeem-code', { code }, token),
+
+  adminGetSaasErpSummary: (token: string | null, periodYm?: string) => {
+    const qs = periodYm ? `?period_ym=${encodeURIComponent(periodYm)}` : '';
+    return requestJson<AdminSaasErpResponse>(
+      'GET',
+      `/api/admin/erp/summary${qs}`,
+      undefined,
+      token
+    );
+  },
+
+  adminCreateSaasExpense: (
+    token: string | null,
+    payload: {
+      category_code: '5210' | '5220' | '5230';
+      title: string;
+      vendor_name?: string;
+      amount_kes: number;
+      expense_date?: string;
+      payment_method?: string;
+      reference?: string;
+      notes?: string;
+    }
+  ) =>
+    requestJson<{ ok: boolean; expense: AdminSaasExpense }>(
+      'POST',
+      '/api/admin/erp/expenses',
       payload,
       token
     ),

@@ -167,13 +167,16 @@ export async function sha256HexOfBlob(blob: Blob): Promise<string> {
 }
 
 export const MAX_R2_MEDIA_WEBP_BYTES = 80 * 1024;
+export const MAX_INLINE_PRODUCT_WEBP_BYTES = 15 * 1024;
+export const MAX_INLINE_BANNER_WEBP_BYTES = 35 * 1024;
 
 /**
- * Client-side WebP compression (<80KB, max 800x800 product / 1200x400 banner) prior to R2 upload.
+ * Client-side WebP compression (<80KB, max 800x800 product / 1200x400 banner,
+ * or strict <=15KB 300x300 / <=35KB 600x200 for no-card D1_INLINE_WEBP default).
  */
 export async function compressToWebpUnderLimit(
   file: Blob,
-  opts?: { kind?: 'product' | 'banner'; maxBytes?: number }
+  opts?: { kind?: 'product' | 'banner'; maxBytes?: number; maxWidth?: number; maxHeight?: number }
 ): Promise<{
   blob: Blob;
   dataUrl: string;
@@ -185,8 +188,8 @@ export async function compressToWebpUnderLimit(
 }> {
   const kind = opts?.kind || 'product';
   const maxBytes = opts?.maxBytes ?? MAX_R2_MEDIA_WEBP_BYTES;
-  const maxW = kind === 'banner' ? 1200 : 800;
-  const maxH = kind === 'banner' ? 400 : 800;
+  const maxW = opts?.maxWidth ?? (kind === 'banner' ? 1200 : 800);
+  const maxH = opts?.maxHeight ?? (kind === 'banner' ? 400 : 800);
 
   const objectUrl = URL.createObjectURL(file);
   try {
@@ -203,8 +206,8 @@ export async function compressToWebpUnderLimit(
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('Image compression context unavailable.');
 
-    const scaleSteps = [1, 0.82, 0.68, 0.52];
-    const qualitySteps = [0.82, 0.72, 0.6, 0.48, 0.36];
+    const scaleSteps = [1, 0.85, 0.72, 0.58, 0.45];
+    const qualitySteps = [0.82, 0.72, 0.6, 0.48, 0.36, 0.28];
     let bestUrl = '';
     let bestBytes = Number.POSITIVE_INFINITY;
     let bestW = maxW;
@@ -253,7 +256,7 @@ export async function compressToWebpUnderLimit(
     }
 
     if (!bestUrl || bestBytes > maxBytes + 4096) {
-      throw new Error('Image could not be compressed under 80KB WebP target.');
+      throw new Error(`Image could not be compressed under ${Math.round(maxBytes / 1024)}KB WebP target.`);
     }
     const resp = await fetch(bestUrl);
     const blob = await resp.blob();
@@ -270,4 +273,38 @@ export async function compressToWebpUnderLimit(
   } finally {
     URL.revokeObjectURL(objectUrl);
   }
+}
+
+export async function compressInlineWebpProduct(file: Blob) {
+  return compressToWebpUnderLimit(file, {
+    kind: 'product',
+    maxWidth: 300,
+    maxHeight: 300,
+    maxBytes: MAX_INLINE_PRODUCT_WEBP_BYTES,
+  });
+}
+
+export async function compressInlineWebpBanner(file: Blob) {
+  return compressToWebpUnderLimit(file, {
+    kind: 'banner',
+    maxWidth: 600,
+    maxHeight: 200,
+    maxBytes: MAX_INLINE_BANNER_WEBP_BYTES,
+  });
+}
+
+export async function compressMediaForStorageMode(
+  file: Blob,
+  kind: 'product' | 'banner',
+  storageMode?: 'd1_inline_webp' | 'cloudflare_r2'
+) {
+  if (storageMode === 'cloudflare_r2') {
+    return compressToWebpUnderLimit(file, {
+      kind,
+      maxBytes: MAX_R2_MEDIA_WEBP_BYTES,
+    });
+  }
+  return kind === 'banner'
+    ? compressInlineWebpBanner(file)
+    : compressInlineWebpProduct(file);
 }

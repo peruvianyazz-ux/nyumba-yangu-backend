@@ -402,31 +402,81 @@ export function exportErpExcelWorkbook(opts: {
 export function exportAdminSaasErpExcel(erp: AdminSaasErpResponse): void {
   const wb = XLSX.utils.book_new();
   const st = erp.statements;
+
+  const revRows = [
+    { Code: '4010', Stream: 'POS Subscription MRR', Amount_KES: erp.revenue_streams.pos_subscription_mrr_kes },
+    { Code: '4020', Stream: 'Marketplace Sync Revenue', Amount_KES: erp.revenue_streams.marketplace_sync_revenue_kes },
+    { Code: '4030', Stream: 'KRA eTIMS Add-On Revenue', Amount_KES: erp.revenue_streams.etims_addon_revenue_kes },
+    { Code: '4040', Stream: 'Ad & Event Promo Revenue', Amount_KES: erp.revenue_streams.ad_event_promo_revenue_kes },
+    { Code: '4045', Stream: 'Affiliate Commission Revenue', Amount_KES: erp.revenue_streams.affiliate_commission_revenue_4045_kes },
+    { Code: '2310', Stream: 'Deferred Subscription Liability', Amount_KES: erp.revenue_streams.deferred_subscription_liability_kes },
+  ];
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(revRows), 'SaaS_Streams');
+
+  const pnlRows = [
+    ...st.profit_and_loss.revenue_lines.map((l) => ({ Section: 'REVENUE', Code: l.account_code, Account: l.name, Amount_KES: l.balance })),
+    { Section: 'TOTAL', Code: '', Account: 'Total SaaS Revenue', Amount_KES: st.profit_and_loss.total_revenue_kes },
+    ...st.profit_and_loss.expense_lines.map((l) => ({ Section: 'OPEX', Code: l.account_code, Account: l.name, Amount_KES: l.balance })),
+    { Section: 'TOTAL', Code: '', Account: 'Net SaaS Profit', Amount_KES: st.profit_and_loss.net_profit_kes },
+  ];
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(pnlRows), 'SaaS_PnL');
+
+  const bsRows = [
+    ...st.balance_sheet.asset_lines.map((l) => ({ Section: 'ASSET', Code: l.account_code, Account: l.name, Balance_KES: l.balance })),
+    { Section: 'TOTAL', Code: '', Account: 'Total Assets', Balance_KES: st.balance_sheet.total_assets_kes },
+    ...st.balance_sheet.liability_lines.map((l) => ({ Section: 'LIABILITY', Code: l.account_code, Account: l.name, Balance_KES: l.balance })),
+    { Section: 'TOTAL', Code: '', Account: 'Total Liabilities', Balance_KES: st.balance_sheet.total_liabilities_kes },
+    ...st.balance_sheet.equity_lines.map((l) => ({ Section: 'EQUITY', Code: l.account_code, Account: l.name, Balance_KES: l.balance })),
+    { Section: 'EQUITY', Code: '3099', Account: 'Retained & Current Earnings', Balance_KES: st.balance_sheet.retained_current_earnings_kes },
+    { Section: 'TOTAL', Code: '', Account: 'Total Equity', Balance_KES: st.balance_sheet.total_equity_kes },
+  ];
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(bsRows), 'SaaS_Balance_Sheet');
+
   XLSX.utils.book_append_sheet(
     wb,
-    XLSX.utils.json_to_sheet([
-      { Stream: 'POS Subscription MRR (4010)', Amount_KES: erp.revenue_streams.pos_subscription_mrr_kes },
-      { Stream: 'Marketplace Sync Revenue (4020)', Amount_KES: erp.revenue_streams.marketplace_sync_revenue_kes },
-      { Stream: 'eTIMS Add-On Revenue (4030)', Amount_KES: erp.revenue_streams.etims_addon_revenue_kes },
-      { Stream: 'Ad & Event Promo Revenue (4040)', Amount_KES: erp.revenue_streams.ad_event_promo_revenue_kes },
-      { Stream: 'Affiliate Commission Revenue (4045)', Amount_KES: erp.revenue_streams.affiliate_commission_revenue_4045_kes },
-      { Stream: 'Deferred Subscription Liability (2310)', Amount_KES: erp.revenue_streams.deferred_subscription_liability_kes },
-      { Stream: 'Infra & API Costs (5210)', Amount_KES: erp.expense_totals.infra_api_5210_kes },
-      { Stream: 'Agent Commissions (5220)', Amount_KES: erp.expense_totals.agent_commissions_5220_kes },
-      { Stream: 'Admin Operating Expenses (5230)', Amount_KES: erp.expense_totals.admin_opex_5230_kes },
-      { Stream: 'Net SaaS Profit', Amount_KES: st.profit_and_loss.net_profit_kes },
-    ]),
-    'SaaS_Summary'
+    XLSX.utils.json_to_sheet(
+      erp.expenses.map((e) => ({
+        Date: e.expense_date,
+        Code: e.category_code,
+        Title: e.title,
+        Vendor: e.vendor_name || '',
+        Amount_KES: e.amount_kes,
+        Method: e.payment_method,
+        Reference: e.reference || '',
+      }))
+    ),
+    'Platform_Expenses'
   );
+
   XLSX.utils.book_append_sheet(
     wb,
-    XLSX.utils.json_to_sheet(erp.saas_unit_economics.churn_by_business_type),
-    'Churn_LTV_By_Vertical'
+    XLSX.utils.json_to_sheet(
+      erp.saas_unit_economics.churn_by_business_type.map((c) => ({
+        Business_Type: c.business_type,
+        Total_Vendors: c.total_vendors,
+        Active_Paid: c.active_paid,
+        Churned_Or_Downgraded: c.churned_or_downgraded,
+        Churn_Pct: c.churn_pct,
+        Avg_LTV_KES: c.ltv_kes,
+      }))
+    ),
+    'Vertical_Unit_Economics'
   );
+
   XLSX.utils.book_append_sheet(
     wb,
-    XLSX.utils.json_to_sheet(st.trial_balance.lines),
+    XLSX.utils.json_to_sheet(
+      st.trial_balance.lines.map((l) => ({
+        Code: l.account_code,
+        Account: l.name,
+        Type: l.account_type,
+        Debit_KES: l.debit_total,
+        Credit_KES: l.credit_total,
+        Net_Balance_KES: l.balance,
+      }))
+    ),
     'Trial_Balance'
   );
+
   XLSX.writeFile(wb, `maze-admin-saas-erp-${erp.period_ym}.xlsx`);
 }

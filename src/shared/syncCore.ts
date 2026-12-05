@@ -1203,6 +1203,38 @@ export const DEFAULT_AD_POLICY =
   '- Zero Surveillance & Consumer Firewall: Promotions never read, profile, or target private household purchases, pantry inventories, habits, or budgets.\n' +
   '- Prohibited Content & Moderation: Fraudulent discounts, counterfeit goods, illegal prescriptions, unlicensed financial/pyramid schemes, gambling, tobacco/alcohol, adult content, unauthorized personal photos/numbers, and false medical claims are prohibited and subject to removal.';
 
+function sanitizeDownloadUrlOverride(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim().slice(0, 512);
+  if (!trimmed) return undefined;
+  if (/^https:\/\//i.test(trimmed)) return trimmed;
+  return undefined;
+}
+
+function normalizeDownloadUrls(raw: unknown): Policies['download_urls'] | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const clean = {
+    ...(sanitizeDownloadUrlOverride(obj.android_consumer)
+      ? { android_consumer: sanitizeDownloadUrlOverride(obj.android_consumer) }
+      : {}),
+    ...(sanitizeDownloadUrlOverride(obj.android_business)
+      ? { android_business: sanitizeDownloadUrlOverride(obj.android_business) }
+      : {}),
+    ...(sanitizeDownloadUrlOverride(obj.windows_consumer)
+      ? { windows_consumer: sanitizeDownloadUrlOverride(obj.windows_consumer) }
+      : {}),
+    ...(sanitizeDownloadUrlOverride(obj.windows_business)
+      ? { windows_business: sanitizeDownloadUrlOverride(obj.windows_business) }
+      : {}),
+  };
+  return Object.keys(clean).length > 0 ? clean : undefined;
+}
+
+export function normalizeMediaStorageMode(raw: unknown): 'd1_inline_webp' | 'cloudflare_r2' {
+  return raw === 'cloudflare_r2' ? 'cloudflare_r2' : 'd1_inline_webp';
+}
+
 export function defaultPolicies(): Policies {
   return {
     setup_guide: DEFAULT_SETUP_GUIDE,
@@ -1214,6 +1246,7 @@ export function defaultPolicies(): Policies {
     updated: '',
     policy_revision: POLICIES_SCHEMA_REVISION,
     pricing: defaultPricingConfig(),
+    storage_mode: 'd1_inline_webp',
   };
 }
 
@@ -1242,6 +1275,10 @@ export function mergeStoredPolicies(stored?: Partial<Policies> | null): Policies
     }
   }
   base.pricing = normalizePlatformPricing(stored.pricing || base.pricing);
+  base.storage_mode = normalizeMediaStorageMode(stored.storage_mode ?? base.storage_mode);
+  const cleanDl = normalizeDownloadUrls(stored.download_urls ?? base.download_urls);
+  if (cleanDl) base.download_urls = cleanDl;
+  else delete base.download_urls;
   base.policy_revision = POLICIES_SCHEMA_REVISION;
   base.android_download_url = resolveLiveDownloadUrl(base.android_download_url);
   return base;
@@ -1281,6 +1318,7 @@ export function normalizePolicies(payload: Record<string, unknown>, nowIso: stri
   if (!url) {
     throw new Error('Enter a valid release portal URL starting with https://');
   }
+  const downloadUrls = normalizeDownloadUrls(payload.download_urls);
   return {
     setup_guide: String(payload.setup_guide || base.setup_guide).trim().slice(0, 16000),
     privacy_policy: String(payload.privacy_policy || base.privacy_policy).trim().slice(0, 16000),
@@ -1291,5 +1329,7 @@ export function normalizePolicies(payload: Record<string, unknown>, nowIso: stri
     updated: nowIso,
     policy_revision: POLICIES_SCHEMA_REVISION,
     pricing: normalizePlatformPricing(payload.pricing, nowIso),
+    storage_mode: normalizeMediaStorageMode(payload.storage_mode),
+    ...(downloadUrls ? { download_urls: downloadUrls } : {}),
   };
 }

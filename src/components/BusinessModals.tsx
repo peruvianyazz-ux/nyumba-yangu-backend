@@ -1510,6 +1510,8 @@ export const StaffManagerModal: React.FC<{
                 >
                   <option value="cashier">Cashier (Quick POS Only)</option>
                   <option value="manager">Manager (Full Access)</option>
+                  <option value="accountant">Accountant (Read-Only ERP &amp; Summary)</option>
+                  <option value="auditor">Auditor (Read-Only Statements &amp; Audit)</option>
                 </select>
               </div>
               <div>

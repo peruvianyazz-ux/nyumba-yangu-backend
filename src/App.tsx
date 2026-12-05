@@ -57,6 +57,11 @@ const BusinessAccountGate = React.lazy(() =>
     default: m.BusinessAccountGate,
   }))
 );
+const MarketplaceMallView = React.lazy(() =>
+  import('./components/MarketplaceMallView.tsx').then((m) => ({
+    default: m.MarketplaceMallView,
+  }))
+);
 import {
   clearAccountCache,
   emptyAccountCache,
@@ -120,6 +125,22 @@ function isBusinessPath(pathname: string): boolean {
   return clean === '/business' || clean.startsWith('/business/');
 }
 
+function parseMarketplaceRoute(): { open: boolean; storeSlug: string | null } {
+  if (typeof window === 'undefined') return { open: false, storeSlug: null };
+  const host = window.location.hostname.toLowerCase();
+  const pathname = window.location.pathname;
+  const clean = pathname.replace(/\/+$/, '');
+  const storeMatch = clean.match(/^\/store\/([a-z0-9_-]+)/i);
+  if (storeMatch) {
+    return { open: true, storeSlug: storeMatch[1].toLowerCase() };
+  }
+  const lower = clean.toLowerCase();
+  if (lower === '/marketplace' || lower === '/mall' || host.startsWith('shop.')) {
+    return { open: true, storeSlug: null };
+  }
+  return { open: false, storeSlug: null };
+}
+
 function canonicalPeerThreadId(uidA: string, uidB: string): string {
   return uidA < uidB ? `peer:${uidA}:${uidB}` : `peer:${uidB}:${uidA}`;
 }
@@ -128,6 +149,9 @@ export default function App() {
   const [booting, setBooting] = useState(true);
   const [showDownloads, setShowDownloads] = useState(() =>
     typeof window !== 'undefined' ? isDownloadPath(window.location.pathname) : false
+  );
+  const [mallRoute, setMallRoute] = useState<{ open: boolean; storeSlug: string | null }>(() =>
+    parseMarketplaceRoute()
   );
   const [portal, setPortal] = useState<PortalKind>(() => {
     if (IS_BUSINESS_FLAVOR) return 'vendor';
@@ -232,6 +256,7 @@ export default function App() {
   useEffect(() => {
     const onPopState = () => {
       setShowDownloads(isDownloadPath(window.location.pathname));
+      setMallRoute(parseMarketplaceRoute());
       if (IS_BUSINESS_FLAVOR) {
         setPortal('vendor');
       } else if (IS_CONSUMER_FLAVOR) {
@@ -245,12 +270,16 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const isVendor = portal === 'vendor' && !showDownloads;
+    const isVendor = portal === 'vendor' && !showDownloads && !mallRoute.open;
     document.title = showDownloads
       ? 'Downloads — Maze® (Nyumba Yangu & Business)'
-      : isVendor
-        ? 'Maze® Business — Vendor Stock, Quick POS & Store Prices'
-        : 'Maze® — Nyumba Yangu | Household & Market Manager';
+      : mallRoute.open
+        ? mallRoute.storeSlug
+          ? `Storefront — Maze® Mall`
+          : 'Maze® Mall — Kenya Multi-Vendor Marketplace'
+        : isVendor
+          ? 'Maze® Business — Vendor Stock, Quick POS & Store Prices'
+          : 'Maze® — Nyumba Yangu | Household & Market Manager';
 
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
@@ -281,6 +310,7 @@ export default function App() {
         : next;
     setPortal(resolved);
     setShowDownloads(false);
+    setMallRoute({ open: false, storeSlug: null });
     if (typeof window !== 'undefined' && IS_UNIFIED_FLAVOR) {
       const targetPath = resolved === 'vendor' ? '/business' : '/';
       if (window.location.pathname !== targetPath) {
@@ -291,6 +321,7 @@ export default function App() {
 
   const openDownloads = useCallback(() => {
     setShowDownloads(true);
+    setMallRoute({ open: false, storeSlug: null });
     if (typeof window !== 'undefined' && !isDownloadPath(window.location.pathname)) {
       window.history.pushState({}, '', '/downloads');
     }
@@ -300,6 +331,25 @@ export default function App() {
     setShowDownloads(false);
     if (typeof window !== 'undefined' && isDownloadPath(window.location.pathname)) {
       window.history.pushState({}, '', portal === 'vendor' ? '/business' : '/');
+    }
+  }, [portal]);
+
+  const openMarketplaceMall = useCallback((slug: string | null = null) => {
+    setShowDownloads(false);
+    setMallRoute({ open: true, storeSlug: slug || null });
+    if (typeof window !== 'undefined') {
+      const targetPath = slug ? `/store/${encodeURIComponent(slug)}` : '/marketplace';
+      if (window.location.pathname !== targetPath) {
+        window.history.pushState({}, '', targetPath);
+      }
+    }
+  }, []);
+
+  const closeMarketplaceMall = useCallback(() => {
+    setMallRoute({ open: false, storeSlug: null });
+    if (typeof window !== 'undefined') {
+      const target = portal === 'vendor' ? '/business' : '/';
+      window.history.pushState({}, '', target);
     }
   }, [portal]);
 
@@ -1071,6 +1121,27 @@ export default function App() {
     );
   }
 
+  if (mallRoute.open) {
+    return (
+      <React.Suspense
+        fallback={
+          <div className="min-h-screen flex items-center justify-center bg-[#F8FAFC] text-sm font-medium text-slate-600">
+            Loading Maze® Mall...
+          </div>
+        }
+      >
+        <MarketplaceMallView
+          initialStoreSlug={mallRoute.storeSlug}
+          defaultShopperName={session?.username || ''}
+          defaultShopperPhone={session?.phone_number || ''}
+          onNavigateStore={(slug) => openMarketplaceMall(slug)}
+          onBack={closeMarketplaceMall}
+          onNotify={notify}
+        />
+      </React.Suspense>
+    );
+  }
+
   if (booting) {
     const isVendorBoot = portal === 'vendor';
     return (
@@ -1104,6 +1175,7 @@ export default function App() {
         onAuthenticated={handleAuthenticated}
         initialPolicies={policies}
         onOpenDownloads={openDownloads}
+        onOpenMall={!IS_BUSINESS_FLAVOR ? () => openMarketplaceMall(null) : undefined}
       />
     );
   }
@@ -1175,6 +1247,7 @@ export default function App() {
               ads={cache.marketAds}
               unreadChat={hasUnreadChat}
               isOnline={isOnline}
+              mediaStorageMode={policies.storage_mode || 'd1_inline_webp'}
               onSwitchToHousehold={IS_UNIFIED_FLAVOR ? () => navigatePortal('consumer') : undefined}
               onUpdateSessionProfile={(next) =>
                 setSession((cur) => (cur ? { ...cur, ...next } : cur))
@@ -1262,6 +1335,18 @@ export default function App() {
                     <WifiOff className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
                     <span className="hidden xl:inline">Offline</span>
                   </span>
+                )}
+
+                {!IS_BUSINESS_FLAVOR && (
+                  <button
+                    type="button"
+                    onClick={() => openMarketplaceMall(null)}
+                    title="Browse Maze® Multi-Vendor Mall"
+                    className="hidden sm:inline-flex maze-action-pill items-center rounded-full border border-sky-300/70 bg-sky-50/80 backdrop-blur-md font-semibold text-[#1F5FCF] hover:bg-sky-100/85 hover:-translate-y-px min-h-[36px] transition-all shadow-xs"
+                  >
+                    <Store className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+                    <span>Mall</span>
+                  </button>
                 )}
 
                 {IS_UNIFIED_FLAVOR && (
@@ -1719,6 +1804,27 @@ export default function App() {
                         <ChevronRight className="w-4 h-4 text-[#2EAB48] shrink-0" />
                       </button>
                     )}
+
+                    <button
+                      type="button"
+                      onClick={() => openMarketplaceMall(null)}
+                      className="text-left bento-glass border-sky-200 hover:border-[#1F5FCF] p-4 sm:p-5 flex items-center justify-between gap-3 hover:shadow-md transition-all"
+                    >
+                      <div className="flex items-center gap-3.5 min-w-0">
+                        <div className="w-11 h-11 rounded-xl bg-sky-50 border border-sky-200 text-[#1F5FCF] flex items-center justify-center shrink-0">
+                          <Store className="w-5 h-5" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold text-slate-900">
+                            Maze® Multi-Vendor Mall
+                          </p>
+                          <p className="text-xs text-slate-500 mt-0.5">
+                            Shop store mini-pages, flash deals &amp; Click &amp; Collect
+                          </p>
+                        </div>
+                      </div>
+                      <ChevronRight className="w-4 h-4 text-[#1F5FCF] shrink-0" />
+                    </button>
 
                     <button
                       type="button"

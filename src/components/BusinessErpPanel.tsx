@@ -1,0 +1,1797 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Building2,
+  Check,
+  Copy,
+  Download,
+  FileSpreadsheet,
+  FileText,
+  Landmark,
+  Lock,
+  Plus,
+  RefreshCw,
+  Store,
+  Upload,
+  X,
+} from 'lucide-react';
+import { api } from '../lib/api.ts';
+import {
+  exportBankLoanReadinessDossierPdf,
+  exportErpExcelWorkbook,
+  exportErpPdfStatement,
+} from '../lib/erpExports.ts';
+import { compressMediaForStorageMode } from '../lib/imageCompression.ts';
+import { loadClosedErpPeriodCache, saveClosedErpPeriodCache } from '../lib/localCache.ts';
+import {
+  computeCashRunwayForecast,
+  DEFAULT_FX_RATES_TO_KES,
+  parseAndReconcileMpesaCsv,
+  periodYmFromDate,
+} from '../shared/erpAccounting.ts';
+import { normalizeStoreSlug } from '../shared/marketplaceErpCore.ts';
+import type {
+  BusinessAffiliateRoiResponse,
+  BusinessErpSummaryResponse,
+  ErpCurrencyCode,
+  ErpJournalSourceType,
+  JournalLineInput,
+  MediaStorageMode,
+  MpesaCsvRow,
+  VendorProfile,
+  VendorSale,
+} from '../shared/types.ts';
+
+interface BusinessErpPanelProps {
+  sessionToken: string;
+  businessUid: string;
+  shopName: string;
+  kraPin?: string;
+  county?: string;
+  town?: string;
+  businessType?: string;
+  sales: VendorSale[];
+  profile: VendorProfile;
+  isStoreApp: boolean;
+  isReadOnlyRole?: boolean;
+  mediaStorageMode?: MediaStorageMode;
+  onUpdateProfile: (patch: Partial<VendorProfile>) => Promise<void>;
+  onNotify: (msg: string, tone?: 'ok' | 'err') => void;
+  onOpenUpgradeTab?: () => void;
+}
+
+type StatementTab = 'pnl' | 'balance_sheet' | 'cash_flow' | 'trial_balance';
+
+const CURRENCIES: ErpCurrencyCode[] = ['KES', 'USD', 'EUR', 'UGX', 'TZS'];
+
+function fmtMoneyCur(amountKes: number, currency: ErpCurrencyCode): string {
+  const rate = DEFAULT_FX_RATES_TO_KES[currency] || 1;
+  const converted = rate > 0 ? Number(amountKes || 0) / rate : Number(amountKes || 0);
+  return `${currency} ${converted.toLocaleString(undefined, {
+    minimumFractionDigits: currency === 'KES' ? 0 : 2,
+    maximumFractionDigits: currency === 'KES' ? 0 : 2,
+  })}`;
+}
+
+export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
+  sessionToken,
+  businessUid,
+  shopName,
+  kraPin,
+  county,
+  town,
+  businessType,
+  sales,
+  profile,
+  isStoreApp,
+  isReadOnlyRole = false,
+  mediaStorageMode = 'd1_inline_webp',
+  onUpdateProfile,
+  onNotify,
+  onOpenUpgradeTab,
+}) => {
+  const [periodYm, setPeriodYm] = useState<string>(() => periodYmFromDate());
+  const [currency, setCurrency] = useState<ErpCurrencyCode>('KES');
+  const [statementTab, setStatementTab] = useState<StatementTab>('pnl');
+
+  const [erp, setErp] = useState<BusinessErpSummaryResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [cachedLabel, setCachedLabel] = useState('');
+
+  // Client M-Pesa CSV Reconciliation
+  const [csvResult, setCsvResult] = useState<{
+    rows: MpesaCsvRow[];
+    matched_count: number;
+    unmatched_count: number;
+    discrepancy_count: number;
+    total_paid_in_kes: number;
+    total_withdrawn_kes: number;
+  } | null>(null);
+
+  // Runway stress-test slider (%)
+  const [stressInflowPct, setStressInflowPct] = useState(0);
+
+  // Manual / Payroll / FX Journal Modal
+  const [journalModalOpen, setJournalModalOpen] = useState(false);
+  const [jDate, setJDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [jSource, setJSource] = useState<'MANUAL' | 'PAYROLL' | 'EXPENSE' | 'FX_REVAL'>('MANUAL');
+  const [jMemo, setJMemo] = useState('');
+  const [jCurrency, setJCurrency] = useState<ErpCurrencyCode>('KES');
+  const [jLines, setJLines] = useState<Array<{ account_code: string; debit: string; credit: string; memo: string }>>([
+    { account_code: '5230', debit: '', credit: '', memo: '' },
+    { account_code: '1010', debit: '', credit: '', memo: '' },
+  ]);
+  const [jSaving, setJSaving] = useState(false);
+
+  // Fixed Asset Modal
+  const [assetModalOpen, setAssetModalOpen] = useState(false);
+  const [aName, setAName] = useState('');
+  const [aCategory, setACategory] = useState('Equipment & Machinery');
+  const [aDate, setADate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [aCost, setACost] = useState('');
+  const [aSalvage, setASalvage] = useState('0');
+  const [aMonths, setAMonths] = useState('48');
+  const [aFunding, setAFunding] = useState<'1010' | '1030' | '3010'>('1030');
+  const [aSaving, setASaving] = useState(false);
+  const [depBusy, setDepBusy] = useState(false);
+
+  // Affiliate & Storefront Profile
+  const [roi, setRoi] = useState<BusinessAffiliateRoiResponse | null>(null);
+  const [affOptIn, setAffOptIn] = useState(Boolean(profile.affiliate_opt_in));
+  const [affRate, setAffRate] = useState(String(profile.affiliate_commission_rate ?? 5));
+  const [storeSlug, setStoreSlug] = useState(
+    profile.store_slug || normalizeStoreSlug(profile.shop_name || shopName, businessUid)
+  );
+  const [localDelivery, setLocalDelivery] = useState(Boolean(profile.local_delivery_enabled));
+  const [deliveryFee, setDeliveryFee] = useState(String(profile.local_delivery_fee_kes ?? 150));
+  const [bannerUrl, setBannerUrl] = useState(profile.banner_image_url || '');
+  const [affSaving, setAffSaving] = useState(false);
+  const [copiedSlug, setCopiedSlug] = useState(false);
+
+  useEffect(() => {
+    setAffOptIn(Boolean(profile.affiliate_opt_in));
+    setAffRate(String(profile.affiliate_commission_rate ?? 5));
+    setStoreSlug(
+      profile.store_slug || normalizeStoreSlug(profile.shop_name || shopName, businessUid)
+    );
+    setLocalDelivery(Boolean(profile.local_delivery_enabled));
+    setDeliveryFee(String(profile.local_delivery_fee_kes ?? 150));
+    setBannerUrl(profile.banner_image_url || '');
+  }, [profile, shopName, businessUid]);
+
+  const loadErp = useCallback(
+    async (forceNetwork = false) => {
+      setLoading(true);
+      setError('');
+      setCachedLabel('');
+      try {
+        const currentYm = periodYmFromDate();
+        if (!forceNetwork && periodYm < currentYm) {
+          const cached = await loadClosedErpPeriodCache<BusinessErpSummaryResponse>(
+            businessUid,
+            periodYm
+          );
+          if (cached?.isClosed && cached.payload) {
+            setErp(cached.payload);
+            setCachedLabel(`Closed period cached offline (${cached.cachedAt.slice(0, 10)})`);
+            setLoading(false);
+            return;
+          }
+        }
+        const data = await api.getBusinessErpSummary(sessionToken, periodYm);
+        setErp(data);
+        await saveClosedErpPeriodCache(businessUid, periodYm, data).catch(() => undefined);
+      } catch (err) {
+        const cached = await loadClosedErpPeriodCache<BusinessErpSummaryResponse>(
+          businessUid,
+          periodYm
+        );
+        if (cached?.payload) {
+          setErp(cached.payload);
+          setCachedLabel('Loaded from IndexedDB offline cache');
+        } else {
+          setError(err instanceof Error ? err.message : 'Unable to load ERP statements.');
+        }
+      } finally {
+        setLoading(false);
+      }
+    },
+    [businessUid, periodYm, sessionToken]
+  );
+
+  const loadAffiliateRoi = useCallback(async () => {
+    try {
+      const res = await api.getBusinessAffiliateRoi(sessionToken);
+      setRoi(res);
+    } catch {
+      // Optional non-blocking section
+    }
+  }, [sessionToken]);
+
+  useEffect(() => {
+    void loadErp(false);
+    void loadAffiliateRoi();
+  }, [loadErp, loadAffiliateRoi]);
+
+  const handleMpesaCsvFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const result = parseAndReconcileMpesaCsv(text, sales);
+      setCsvResult(result);
+      onNotify(
+        `Reconciled ${result.rows.length} M-Pesa statement rows (${result.matched_count} matched)`,
+        'ok'
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not parse M-Pesa CSV', 'err');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const journalTotals = useMemo(() => {
+    const dr = jLines.reduce((s, l) => s + Math.max(0, Number(l.debit || 0)), 0);
+    const cr = jLines.reduce((s, l) => s + Math.max(0, Number(l.credit || 0)), 0);
+    const fx = DEFAULT_FX_RATES_TO_KES[jCurrency] || 1;
+    return {
+      debit: Math.round(dr * 100) / 100,
+      credit: Math.round(cr * 100) / 100,
+      balanced: dr > 0 && Math.abs(dr - cr) <= 0.05,
+      fxRate: fx,
+    };
+  }, [jLines, jCurrency]);
+
+  const handleSubmitJournal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isReadOnlyRole) return;
+    if (!journalTotals.balanced) {
+      onNotify('Debits must equal Credits before posting a journal entry.', 'err');
+      return;
+    }
+    setJSaving(true);
+    try {
+      const lines: JournalLineInput[] = jLines
+        .filter((l) => Number(l.debit || 0) > 0 || Number(l.credit || 0) > 0)
+        .map((l) => ({
+          account_code: l.account_code,
+          debit_kes: Math.round(Math.max(0, Number(l.debit || 0)) * journalTotals.fxRate * 100) / 100,
+          credit_kes: Math.round(Math.max(0, Number(l.credit || 0)) * journalTotals.fxRate * 100) / 100,
+          ...(l.memo.trim() ? { line_memo: l.memo.trim() } : {}),
+        }));
+      await api.postManualErpJournal(sessionToken, {
+        entry_date: jDate,
+        source_type: jSource as Extract<ErpJournalSourceType, 'MANUAL' | 'PAYROLL' | 'EXPENSE' | 'FX_REVAL'>,
+        memo: jMemo.trim() || `${jSource} adjustment`,
+        currency: jCurrency,
+        fx_rate: journalTotals.fxRate,
+        lines,
+      });
+      setJournalModalOpen(false);
+      setJMemo('');
+      onNotify('Balanced journal entry posted to ledger', 'ok');
+      await loadErp(true);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to post journal entry', 'err');
+    } finally {
+      setJSaving(false);
+    }
+  };
+
+  const handleCreateAsset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isReadOnlyRole) return;
+    setASaving(true);
+    try {
+      await api.createFixedAsset(sessionToken, {
+        name: aName.trim(),
+        asset_category: aCategory,
+        purchase_date: aDate,
+        cost_kes: Math.max(1, Number(aCost || 0)),
+        salvage_value_kes: Math.max(0, Number(aSalvage || 0)),
+        useful_life_months: Math.max(1, Math.round(Number(aMonths || 48))),
+        funding_account: aFunding,
+      });
+      setAssetModalOpen(false);
+      setAName('');
+      setACost('');
+      onNotify('Fixed asset capitalized onto Balance Sheet', 'ok');
+      await loadErp(true);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to save fixed asset', 'err');
+    } finally {
+      setASaving(false);
+    }
+  };
+
+  const handleRunDepreciation = async () => {
+    if (isReadOnlyRole) return;
+    setDepBusy(true);
+    try {
+      const res = await api.runMonthlyDepreciation(sessionToken, periodYm);
+      onNotify(
+        res.posted_count > 0
+          ? `Posted depreciation for ${res.posted_count} asset(s): ${fmtMoneyCur(res.total_depreciation_kes, currency)}`
+          : 'All eligible assets are already depreciated for this period',
+        'ok'
+      );
+      await loadErp(true);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Depreciation run failed', 'err');
+    } finally {
+      setDepBusy(false);
+    }
+  };
+
+  const handleUploadStoreBanner = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const compressed = await compressMediaForStorageMode(file, 'banner', mediaStorageMode);
+      const uploaded = await api.uploadMedia(sessionToken, {
+        kind: 'banner',
+        data_url: compressed.dataUrl,
+        canonical_id: `store_banner_${businessUid}`,
+        width: compressed.width,
+        height: compressed.height,
+      });
+      setBannerUrl(uploaded.url || compressed.dataUrl);
+      onNotify(
+        `Store banner compressed (${Math.max(1, Math.round(compressed.bytes / 1024))} KB) — click Save Storefront Settings`,
+        'ok'
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Banner upload failed', 'err');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleSaveAffiliateStorefront = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isReadOnlyRole) return;
+    setAffSaving(true);
+    try {
+      const cleanSlug = normalizeStoreSlug(storeSlug, shopName, businessUid);
+      await onUpdateProfile({
+        affiliate_opt_in: affOptIn,
+        affiliate_commission_rate: Math.max(0, Math.min(35, Number(affRate || 5))),
+        store_slug: cleanSlug,
+        local_delivery_enabled: localDelivery,
+        local_delivery_fee_kes: Math.max(0, Number(deliveryFee || 0)),
+        ...(bannerUrl ? { banner_image_url: bannerUrl } : {}),
+      });
+      setStoreSlug(cleanSlug);
+      onNotify('Storefront & Affiliate settings saved', 'ok');
+      await loadAffiliateRoi();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not update settings', 'err');
+    } finally {
+      setAffSaving(false);
+    }
+  };
+
+  const projectedRunway = useMemo(() => {
+    if (!erp) return null;
+    const adjInflow = Math.max(
+      0,
+      erp.runway_90d.avg_daily_inflow_kes * (1 + stressInflowPct / 100)
+    );
+    return computeCashRunwayForecast({
+      startingCashKes: erp.runway_90d.starting_cash_kes,
+      avgDailyRevenueKes: adjInflow,
+      avgDailyOutflowKes: erp.runway_90d.avg_daily_outflow_kes,
+      monthlyBreakEvenTargetKes: erp.starter_taste.monthly_break_even_revenue_kes,
+    });
+  }, [erp, stressInflowPct]);
+
+  const runwayChartPoints = useMemo(() => {
+    if (!projectedRunway?.series.length) return '';
+    const vals = projectedRunway.series.map((d) => d.projected_cash_kes);
+    const min = Math.min(0, ...vals);
+    const max = Math.max(100, ...vals);
+    const span = Math.max(1, max - min);
+    return projectedRunway.series
+      .map((d, idx) => {
+        const x = (idx / Math.max(1, projectedRunway.series.length - 1)) * 560;
+        const y = 110 - ((d.projected_cash_kes - min) / span) * 95;
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      })
+      .join(' ');
+  }, [projectedRunway]);
+
+  const accessLevel = erp?.access_level || 'preview';
+  const showGrowthFeatures =
+    accessLevel === 'growth_statements' || accessLevel === 'enterprise_actuarial';
+  const showEnterpriseFeatures = accessLevel === 'enterprise_actuarial';
+  const storeShareUrl =
+    typeof window !== 'undefined' ? `${window.location.origin}/store/${storeSlug}` : `/store/${storeSlug}`;
+
+  return (
+    <div className="max-w-6xl w-full mx-auto space-y-6">
+      {/* Header Control Bar */}
+      <div className="rounded-xl border border-slate-200 bg-white p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div>
+          <p className="text-xs font-medium text-slate-500">
+            IFRS for SMEs Double-Entry Ledger
+            {isReadOnlyRole ? ' · Read-Only Auditor/Accountant Access' : ''}
+            {cachedLabel ? ` · ${cachedLabel}` : ''}
+          </p>
+          <h2 className="text-xl font-bold text-slate-900 mt-0.5">
+            Accounting, KRA Tax Jar &amp; Actuarial Suite
+          </h2>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <input
+            type="month"
+            aria-label="Accounting Period"
+            value={periodYm}
+            onChange={(e) => setPeriodYm(e.target.value)}
+            className="px-3 py-2 rounded-lg border border-slate-200 text-xs font-mono bg-white min-h-[38px]"
+          />
+          <select
+            aria-label="Display Currency"
+            value={currency}
+            onChange={(e) => setCurrency(e.target.value as ErpCurrencyCode)}
+            className="px-3 py-2 rounded-lg border border-slate-200 text-xs font-semibold bg-white min-h-[38px]"
+          >
+            {CURRENCIES.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={() => void loadErp(true)}
+            className="px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 min-h-[38px]"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            Refresh
+          </button>
+          {showGrowthFeatures && !isReadOnlyRole && (
+            <button
+              type="button"
+              onClick={() => setJournalModalOpen(true)}
+              className="px-3.5 py-2 rounded-lg bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-semibold inline-flex items-center gap-1.5 min-h-[38px]"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Post Journal
+            </button>
+          )}
+        </div>
+      </div>
+
+      {loading ? (
+        <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
+          Computing double-entry balances and statements...
+        </div>
+      ) : error || !erp ? (
+        <div className="rounded-xl border border-red-200 bg-white p-8 text-center space-y-3">
+          <p className="text-sm font-medium text-red-700">{error || 'Unable to load ERP data'}</p>
+          <button
+            type="button"
+            onClick={() => void loadErp(true)}
+            className="px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold"
+          >
+            Retry
+          </button>
+        </div>
+      ) : (
+        <>
+          {/* ---------------- FREE TIER PREVIEW GATE ---------------- */}
+          {accessLevel === 'preview' && (
+            <section className="rounded-xl border border-slate-200 bg-white p-6 space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-slate-600">
+                    <Lock className="w-3.5 h-3.5" />
+                    <span>Starter Plan &amp; Higher</span>
+                  </div>
+                  <h3 className="text-lg font-bold text-slate-900">
+                    Unlock Live IFRS Double-Entry Accounting &amp; Cash Flow
+                  </h3>
+                  <p className="text-sm text-slate-600 max-w-2xl">
+                    Every POS sale, restock, Deni repayment, and KRA eTIMS credit note is already
+                    posting automatically to your ledger. Upgrade to Starter for 7-day rolling P&amp;L
+                    and break-even tracking, or Growth/Business for full statutory statements, M-Pesa
+                    CSV auto-reconciliation, and Bank Loan Dossiers.
+                  </p>
+                </div>
+                {isStoreApp ? (
+                  <p className="text-xs font-medium text-slate-600 max-w-xs">
+                    Manage your Maze® Business plan on your Maze® Web dashboard to unlock live ERP
+                    statements.
+                  </p>
+                ) : (
+                  onOpenUpgradeTab && (
+                    <button
+                      type="button"
+                      onClick={onOpenUpgradeTab}
+                      className="px-4 py-2.5 rounded-lg bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-semibold shrink-0"
+                    >
+                      Compare Business Plans
+                    </button>
+                  )
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 select-none opacity-65 blur-[2px] pointer-events-none">
+                <div className="rounded-lg border border-slate-200 p-4">
+                  <p className="text-xs text-slate-500">Period Net Profit</p>
+                  <p className="text-lg font-mono font-bold text-slate-900 mt-1">
+                    {fmtMoneyCur(erp.statements.profit_and_loss.net_profit_kes, currency)}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-slate-200 p-4">
+                  <p className="text-xs text-slate-500">Closing Cash &amp; M-Pesa</p>
+                  <p className="text-lg font-mono font-bold text-slate-900 mt-1">
+                    {fmtMoneyCur(erp.statements.cash_flow.closing_cash_and_mpesa_kes, currency)}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-slate-200 p-4">
+                  <p className="text-xs text-slate-500">Owner Net Worth</p>
+                  <p className="text-lg font-mono font-bold text-slate-900 mt-1">
+                    {fmtMoneyCur(erp.statements.balance_sheet.total_equity_kes, currency)}
+                  </p>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {/* ---------------- STARTER TASTE & KPI SUMMARY ---------------- */}
+          {accessLevel !== 'preview' && (
+            <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">
+                    {accessLevel === 'starter_taste'
+                      ? '7-Day Rolling P&L & Monthly Break-Even'
+                      : 'Executive Financial Snapshot'}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    7-day rolling liquidity, live net worth, and break-even pace
+                  </p>
+                </div>
+                {accessLevel === 'starter_taste' && (
+                  <span className="text-xs text-slate-500">
+                    {isStoreApp
+                      ? 'Full statements available via Maze® Web Growth plan'
+                      : 'Upgrade to Growth for full P&L, Balance Sheet & KRA Tax Jar'}
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="rounded-lg border border-slate-200 p-4">
+                  <p className="text-xs text-slate-500">7-Day Rolling Revenue</p>
+                  <p className="text-xl font-mono font-bold text-slate-900 mt-1 tabular-nums">
+                    {fmtMoneyCur(erp.starter_taste.rolling_7d_revenue_kes, currency)}
+                  </p>
+                  <p className="text-xs text-slate-500 mt-1 tabular-nums">
+                    Costs: {fmtMoneyCur(erp.starter_taste.rolling_7d_cogs_and_expenses_kes, currency)}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-slate-200 p-4">
+                  <p className="text-xs text-slate-500">7-Day Net Profit</p>
+                  <p className="text-xl font-mono font-bold text-slate-900 mt-1 tabular-nums">
+                    {fmtMoneyCur(erp.starter_taste.rolling_7d_net_profit_kes, currency)}
+                  </p>
+                  <p className="text-xs text-slate-500 mt-1 tabular-nums">
+                    Gross Margin {erp.starter_taste.monthly_gross_margin_pct}%
+                  </p>
+                </div>
+                <div className="rounded-lg border border-slate-200 p-4">
+                  <p className="text-xs text-slate-500">7-Day Net Cash Flow</p>
+                  <p className="text-xl font-mono font-bold text-slate-900 mt-1 tabular-nums">
+                    {fmtMoneyCur(erp.starter_taste.rolling_7d_net_cash_flow_kes, currency)}
+                  </p>
+                  <p className="text-xs text-slate-500 mt-1 tabular-nums">
+                    In {fmtMoneyCur(erp.starter_taste.rolling_7d_cash_in_kes, currency)} · Out{' '}
+                    {fmtMoneyCur(erp.starter_taste.rolling_7d_cash_out_kes, currency)}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-slate-200 p-4">
+                  <p className="text-xs text-slate-500">Live Net Worth</p>
+                  <p className="text-xl font-mono font-bold text-slate-900 mt-1 tabular-nums">
+                    {fmtMoneyCur(erp.starter_taste.live_net_worth_kes, currency)}
+                  </p>
+                  <p className="text-xs text-slate-500 mt-1 tabular-nums">
+                    Assets minus Liabilities
+                  </p>
+                </div>
+              </div>
+
+              {/* Monthly Break-Even Gauge */}
+              <div className="space-y-2 pt-2 border-t border-slate-100">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-semibold text-slate-700">
+                    Monthly Break-Even Progress ({erp.starter_taste.monthly_break_even_progress_pct}%)
+                  </span>
+                  <span className="font-mono text-slate-600 tabular-nums">
+                    {fmtMoneyCur(erp.starter_taste.monthly_current_revenue_kes, currency)} / Target{' '}
+                    {fmtMoneyCur(erp.starter_taste.monthly_break_even_revenue_kes, currency)}
+                  </span>
+                </div>
+                <div className="h-2.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                  <div
+                    className="h-full bg-[#2EAB48] transition-all"
+                    style={{
+                      width: `${Math.min(
+                        100,
+                        Math.max(2, erp.starter_taste.monthly_break_even_progress_pct)
+                      )}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            </section>
+          )}
+
+          {/* ---------------- GROWTH+ STATEMENTS, KRA TAX JAR & CSV RECONCILER ---------------- */}
+          {showGrowthFeatures && (
+            <>
+              {/* KRA Tax Jar + Vertical Specific KPIs */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                <section className="lg:col-span-5 rounded-xl border border-slate-200 bg-white p-5 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-bold text-slate-900">KRA Tax Jar</h3>
+                    <span className="text-xs font-mono text-slate-500">
+                      Due {erp.statements.kra_tax_jar.due_date_label}
+                    </span>
+                  </div>
+                  <div className="space-y-2 text-xs tabular-nums">
+                    <div className="flex justify-between py-1 border-b border-slate-100">
+                      <span className="text-slate-600">Tax Regime</span>
+                      <span className="font-semibold text-slate-900 uppercase">
+                        {erp.statements.kra_tax_jar.tax_regime.replace(/_/g, ' ')}
+                      </span>
+                    </div>
+                    <div className="flex justify-between py-1 border-b border-slate-100">
+                      <span className="text-slate-600">Output VAT Collected (2100)</span>
+                      <span className="font-mono text-slate-900">
+                        {fmtMoneyCur(erp.statements.kra_tax_jar.output_vat_kes, currency)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between py-1 border-b border-slate-100">
+                      <span className="text-slate-600">Claimable Input VAT (1300)</span>
+                      <span className="font-mono text-slate-900">
+                        {fmtMoneyCur(erp.statements.kra_tax_jar.input_vat_kes, currency)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between py-1.5 font-bold text-slate-900 text-sm">
+                      <span>
+                        {erp.statements.kra_tax_jar.tax_regime === 'turnover_tax'
+                          ? 'TOT 1.5% Payable'
+                          : 'Net VAT Payable'}
+                      </span>
+                      <span className="font-mono">
+                        {fmtMoneyCur(
+                          erp.statements.kra_tax_jar.tax_regime === 'turnover_tax'
+                            ? erp.statements.kra_tax_jar.tot_15_pct_payable_kes
+                            : erp.statements.kra_tax_jar.net_vat_payable_kes,
+                          currency
+                        )}
+                      </span>
+                    </div>
+                  </div>
+                </section>
+
+                <section className="lg:col-span-7 rounded-xl border border-slate-200 bg-white p-5 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-bold text-slate-900">
+                      Industry KPIs · {erp.business_type}
+                    </h3>
+                    <span className="text-xs text-slate-500">Live sub-account metrics</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {erp.vertical_kpis.map((kpi) => (
+                      <div key={kpi.id} className="rounded-lg border border-slate-200 p-3.5">
+                        <p className="text-xs text-slate-500">{kpi.label}</p>
+                        <p className="text-lg font-mono font-bold text-slate-900 mt-1 tabular-nums">
+                          {kpi.value}
+                        </p>
+                        <p className="text-[11px] text-slate-500 mt-0.5">{kpi.subtitle}</p>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              </div>
+
+              {/* Financial Statements Tabs & Tables */}
+              <section className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+                <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg overflow-x-auto">
+                    {(
+                      [
+                        { id: 'pnl', label: 'Profit & Loss' },
+                        { id: 'balance_sheet', label: 'Balance Sheet' },
+                        { id: 'cash_flow', label: 'Cash Flow' },
+                        { id: 'trial_balance', label: 'Trial Balance' },
+                      ] as const
+                    ).map((t) => (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => setStatementTab(t.id)}
+                        className={`px-3 py-1.5 rounded-md text-xs font-semibold whitespace-nowrap transition-colors ${
+                          statementTab === t.id
+                            ? 'bg-white text-slate-900 shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {t.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        exportErpPdfStatement({
+                          shopName,
+                          kraPin,
+                          businessType,
+                          statementType: statementTab,
+                          erp,
+                          currency,
+                        })
+                      }
+                      className="px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5"
+                    >
+                      <FileText className="w-3.5 h-3.5" />
+                      Export PDF
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => exportErpExcelWorkbook({ shopName, erp })}
+                      className="px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5"
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5" />
+                      Export .xlsx
+                    </button>
+                  </div>
+                </div>
+
+                <div className="p-5 overflow-x-auto">
+                  {statementTab === 'pnl' && (
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-200 text-slate-500">
+                          <th className="py-2 text-left font-semibold">Account</th>
+                          <th className="py-2 text-right font-semibold">Amount ({currency})</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {erp.statements.profit_and_loss.revenue_lines.map((l) => (
+                          <tr key={l.account_code}>
+                            <td className="py-2 text-slate-800">
+                              <span className="font-mono text-slate-500 mr-2">{l.account_code}</span>
+                              {l.name}
+                            </td>
+                            <td className="py-2 text-right font-mono tabular-nums text-slate-900">
+                              {fmtMoneyCur(l.balance, currency)}
+                            </td>
+                          </tr>
+                        ))}
+                        <tr className="bg-slate-50 font-semibold">
+                          <td className="py-2 text-slate-900">Total Revenue</td>
+                          <td className="py-2 text-right font-mono tabular-nums text-slate-900">
+                            {fmtMoneyCur(erp.statements.profit_and_loss.total_revenue_kes, currency)}
+                          </td>
+                        </tr>
+                        {erp.statements.profit_and_loss.cogs_lines.map((l) => (
+                          <tr key={l.account_code}>
+                            <td className="py-2 text-slate-800">
+                              <span className="font-mono text-slate-500 mr-2">{l.account_code}</span>
+                              {l.name}
+                            </td>
+                            <td className="py-2 text-right font-mono tabular-nums text-slate-700">
+                              -{fmtMoneyCur(l.balance, currency)}
+                            </td>
+                          </tr>
+                        ))}
+                        <tr className="bg-slate-50 font-semibold">
+                          <td className="py-2 text-slate-900">Gross Profit</td>
+                          <td className="py-2 text-right font-mono tabular-nums text-slate-900">
+                            {fmtMoneyCur(erp.statements.profit_and_loss.gross_profit_kes, currency)}
+                          </td>
+                        </tr>
+                        {erp.statements.profit_and_loss.expense_lines.map((l) => (
+                          <tr key={l.account_code}>
+                            <td className="py-2 text-slate-800">
+                              <span className="font-mono text-slate-500 mr-2">{l.account_code}</span>
+                              {l.name}
+                            </td>
+                            <td className="py-2 text-right font-mono tabular-nums text-slate-700">
+                              -{fmtMoneyCur(l.balance, currency)}
+                            </td>
+                          </tr>
+                        ))}
+                        <tr className="bg-emerald-50 font-bold text-sm">
+                          <td className="py-2.5 text-emerald-950">Net Profit / (Loss)</td>
+                          <td className="py-2.5 text-right font-mono tabular-nums text-emerald-950">
+                            {fmtMoneyCur(erp.statements.profit_and_loss.net_profit_kes, currency)}
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  )}
+
+                  {statementTab === 'balance_sheet' && (
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-200 text-slate-500">
+                          <th className="py-2 text-left font-semibold">Account</th>
+                          <th className="py-2 text-right font-semibold">Balance ({currency})</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {erp.statements.balance_sheet.asset_lines.map((l) => (
+                          <tr key={l.account_code}>
+                            <td className="py-2 text-slate-800">
+                              <span className="font-mono text-slate-500 mr-2">{l.account_code}</span>
+                              {l.name}
+                            </td>
+                            <td className="py-2 text-right font-mono tabular-nums">
+                              {fmtMoneyCur(l.balance, currency)}
+                            </td>
+                          </tr>
+                        ))}
+                        <tr className="bg-slate-50 font-bold">
+                          <td className="py-2">Total Assets</td>
+                          <td className="py-2 text-right font-mono tabular-nums">
+                            {fmtMoneyCur(erp.statements.balance_sheet.total_assets_kes, currency)}
+                          </td>
+                        </tr>
+                        {erp.statements.balance_sheet.liability_lines.map((l) => (
+                          <tr key={l.account_code}>
+                            <td className="py-2 text-slate-800">
+                              <span className="font-mono text-slate-500 mr-2">{l.account_code}</span>
+                              {l.name}
+                            </td>
+                            <td className="py-2 text-right font-mono tabular-nums">
+                              {fmtMoneyCur(l.balance, currency)}
+                            </td>
+                          </tr>
+                        ))}
+                        <tr className="bg-slate-50 font-semibold">
+                          <td className="py-2">Total Liabilities</td>
+                          <td className="py-2 text-right font-mono tabular-nums">
+                            {fmtMoneyCur(
+                              erp.statements.balance_sheet.total_liabilities_kes,
+                              currency
+                            )}
+                          </td>
+                        </tr>
+                        {erp.statements.balance_sheet.equity_lines.map((l) => (
+                          <tr key={l.account_code}>
+                            <td className="py-2 text-slate-800">
+                              <span className="font-mono text-slate-500 mr-2">{l.account_code}</span>
+                              {l.name}
+                            </td>
+                            <td className="py-2 text-right font-mono tabular-nums">
+                              {fmtMoneyCur(l.balance, currency)}
+                            </td>
+                          </tr>
+                        ))}
+                        <tr>
+                          <td className="py-2 text-slate-800">
+                            <span className="font-mono text-slate-500 mr-2">3099</span>
+                            Current &amp; Retained Earnings
+                          </td>
+                          <td className="py-2 text-right font-mono tabular-nums">
+                            {fmtMoneyCur(
+                              erp.statements.balance_sheet.retained_current_earnings_kes,
+                              currency
+                            )}
+                          </td>
+                        </tr>
+                        <tr className="bg-slate-50 font-bold">
+                          <td className="py-2">
+                            Total Equity ·{' '}
+                            {erp.statements.balance_sheet.balanced ? 'Balanced' : 'Check Needed'}
+                          </td>
+                          <td className="py-2 text-right font-mono tabular-nums">
+                            {fmtMoneyCur(erp.statements.balance_sheet.total_equity_kes, currency)}
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  )}
+
+                  {statementTab === 'cash_flow' && (
+                    <table className="w-full text-xs">
+                      <tbody className="divide-y divide-slate-100">
+                        <tr>
+                          <td className="py-2.5 text-slate-700">Operating Cash Inflows</td>
+                          <td className="py-2.5 text-right font-mono tabular-nums text-emerald-700">
+                            {fmtMoneyCur(erp.statements.cash_flow.operating_inflows_kes, currency)}
+                          </td>
+                        </tr>
+                        <tr>
+                          <td className="py-2.5 text-slate-700">Operating Cash Outflows</td>
+                          <td className="py-2.5 text-right font-mono tabular-nums text-red-700">
+                            -{fmtMoneyCur(erp.statements.cash_flow.operating_outflows_kes, currency)}
+                          </td>
+                        </tr>
+                        <tr className="bg-slate-50 font-semibold">
+                          <td className="py-2.5">Net Operating Cash Flow</td>
+                          <td className="py-2.5 text-right font-mono tabular-nums">
+                            {fmtMoneyCur(erp.statements.cash_flow.net_operating_cash_kes, currency)}
+                          </td>
+                        </tr>
+                        <tr>
+                          <td className="py-2.5 text-slate-700">
+                            Investing Cash Flow (PPE / Fixed Assets)
+                          </td>
+                          <td className="py-2.5 text-right font-mono tabular-nums">
+                            {fmtMoneyCur(erp.statements.cash_flow.investing_cash_kes, currency)}
+                          </td>
+                        </tr>
+                        <tr>
+                          <td className="py-2.5 text-slate-700">
+                            Financing Cash Flow (Owner Capital / Drawings)
+                          </td>
+                          <td className="py-2.5 text-right font-mono tabular-nums">
+                            {fmtMoneyCur(erp.statements.cash_flow.financing_cash_kes, currency)}
+                          </td>
+                        </tr>
+                        <tr className="bg-emerald-50 font-bold text-sm">
+                          <td className="py-2.5 text-emerald-950">
+                            Closing Cash, Till &amp; M-Pesa Wallet Balance
+                          </td>
+                          <td className="py-2.5 text-right font-mono tabular-nums text-emerald-950">
+                            {fmtMoneyCur(
+                              erp.statements.cash_flow.closing_cash_and_mpesa_kes,
+                              currency
+                            )}
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  )}
+
+                  {statementTab === 'trial_balance' && (
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-200 text-slate-500">
+                          <th className="py-2 text-left font-semibold">Code</th>
+                          <th className="py-2 text-left font-semibold">Account</th>
+                          <th className="py-2 text-right font-semibold">Debit</th>
+                          <th className="py-2 text-right font-semibold">Credit</th>
+                          <th className="py-2 text-right font-semibold">Net Balance</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {erp.statements.trial_balance.lines.map((l) => (
+                          <tr key={l.account_code}>
+                            <td className="py-2 font-mono text-slate-500">{l.account_code}</td>
+                            <td className="py-2 text-slate-800">{l.name}</td>
+                            <td className="py-2 text-right font-mono tabular-nums">
+                              {fmtMoneyCur(l.debit_total, currency)}
+                            </td>
+                            <td className="py-2 text-right font-mono tabular-nums">
+                              {fmtMoneyCur(l.credit_total, currency)}
+                            </td>
+                            <td className="py-2 text-right font-mono tabular-nums font-semibold">
+                              {fmtMoneyCur(l.balance, currency)}
+                            </td>
+                          </tr>
+                        ))}
+                        <tr className="bg-slate-50 font-bold">
+                          <td colSpan={2} className="py-2.5 text-slate-900">
+                            Totals ({erp.statements.trial_balance.balanced ? 'Balanced' : 'Out of Balance'})
+                          </td>
+                          <td className="py-2.5 text-right font-mono tabular-nums">
+                            {fmtMoneyCur(erp.statements.trial_balance.total_debits_kes, currency)}
+                          </td>
+                          <td className="py-2.5 text-right font-mono tabular-nums">
+                            {fmtMoneyCur(erp.statements.trial_balance.total_credits_kes, currency)}
+                          </td>
+                          <td className="py-2.5 text-right font-mono tabular-nums">—</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+              </section>
+
+              {/* Client-Side M-Pesa CSV Statement Reconciler */}
+              <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">
+                      M-Pesa Till / Paybill CSV Auto-Reconciler
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      Runs 100% locally in your browser against your POS receipts (0 server cost)
+                    </p>
+                  </div>
+                  <label className="px-3.5 py-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5 cursor-pointer">
+                    <Upload className="w-3.5 h-3.5" />
+                    Upload M-Pesa Statement (.csv)
+                    <input
+                      type="file"
+                      accept=".csv,text/csv"
+                      onChange={handleMpesaCsvFile}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+
+                {csvResult && (
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs tabular-nums">
+                      <div className="rounded-lg border border-slate-200 p-3">
+                        <p className="text-slate-500">Matched Receipts</p>
+                        <p className="text-base font-mono font-bold text-emerald-700">
+                          {csvResult.matched_count}
+                        </p>
+                      </div>
+                      <div className="rounded-lg border border-slate-200 p-3">
+                        <p className="text-slate-500">Unmatched POS</p>
+                        <p className="text-base font-mono font-bold text-amber-700">
+                          {csvResult.unmatched_count}
+                        </p>
+                      </div>
+                      <div className="rounded-lg border border-slate-200 p-3">
+                        <p className="text-slate-500">Amount Discrepancies</p>
+                        <p className="text-base font-mono font-bold text-red-700">
+                          {csvResult.discrepancy_count}
+                        </p>
+                      </div>
+                      <div className="rounded-lg border border-slate-200 p-3">
+                        <p className="text-slate-500">Total Paid In</p>
+                        <p className="text-base font-mono font-bold text-slate-900">
+                          {fmtMoneyCur(csvResult.total_paid_in_kes, currency)}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="overflow-x-auto border border-slate-200 rounded-lg">
+                      <table className="w-full text-xs">
+                        <thead>
+                          <tr className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                            <th className="py-2 px-3 text-left font-semibold">Receipt No</th>
+                            <th className="py-2 px-3 text-left font-semibold">Details</th>
+                            <th className="py-2 px-3 text-right font-semibold">Paid In</th>
+                            <th className="py-2 px-3 text-left font-semibold">Reconcile Status</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {csvResult.rows.slice(0, 25).map((r, i) => (
+                            <tr key={`${r.receipt_no}_${i}`}>
+                              <td className="py-2 px-3 font-mono font-semibold text-slate-900">
+                                {r.receipt_no}
+                              </td>
+                              <td className="py-2 px-3 text-slate-600 truncate max-w-[240px]">
+                                {r.details || r.completion_time || '—'}
+                              </td>
+                              <td className="py-2 px-3 text-right font-mono tabular-nums">
+                                {fmtMoneyCur(r.paid_in || r.withdrawn, currency)}
+                              </td>
+                              <td className="py-2 px-3 font-medium">
+                                <span
+                                  className={
+                                    r.status === 'MATCHED'
+                                      ? 'text-emerald-700'
+                                      : r.status === 'DISCREPANCY'
+                                        ? 'text-red-700'
+                                        : 'text-amber-700'
+                                  }
+                                >
+                                  {r.status.replace(/_/g, ' ')}
+                                  {r.discrepancy_kes
+                                    ? ` (${r.discrepancy_kes > 0 ? '+' : ''}${r.discrepancy_kes})`
+                                    : ''}
+                                </span>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+              </section>
+            </>
+          )}
+
+          {/* ---------------- ENTERPRISE ACTUARIAL SUITE ---------------- */}
+          {showEnterpriseFeatures && projectedRunway && (
+            <>
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                {/* 90-Day Cash Runway Projection */}
+                <section className="lg:col-span-7 rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-900">
+                        90-Day Cash Runway Projection
+                      </h3>
+                      <p className="text-xs text-slate-500">
+                        {projectedRunway.runway_days === null
+                          ? 'Cash-flow positive at current trajectory'
+                          : `Estimated ${projectedRunway.runway_days} days runway`}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        exportBankLoanReadinessDossierPdf({
+                          shopName,
+                          kraPin,
+                          county,
+                          town,
+                          businessType,
+                          erp,
+                        })
+                      }
+                      className="px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                    >
+                      <Landmark className="w-3.5 h-3.5" />
+                      Bank / SACCO Loan Dossier PDF
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-3 text-xs">
+                    <label className="text-slate-600 whitespace-nowrap">
+                      Revenue Sensitivity ({stressInflowPct >= 0 ? '+' : ''}
+                      {stressInflowPct}%):
+                    </label>
+                    <input
+                      type="range"
+                      min={-50}
+                      max={50}
+                      step={5}
+                      value={stressInflowPct}
+                      onChange={(e) => setStressInflowPct(Number(e.target.value))}
+                      className="flex-1"
+                    />
+                  </div>
+
+                  {runwayChartPoints && (
+                    <div className="border border-slate-200 rounded-lg p-3 bg-slate-50">
+                      <svg
+                        viewBox="0 0 560 120"
+                        className="w-full h-32"
+                        role="img"
+                        aria-label="90-Day Cash Runway Curve"
+                      >
+                        <polyline
+                          fill="none"
+                          stroke="#2EAB48"
+                          strokeWidth="2.5"
+                          points={runwayChartPoints}
+                        />
+                      </svg>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-3 gap-3 text-xs tabular-nums">
+                    <div>
+                      <p className="text-slate-500">Starting Cash</p>
+                      <p className="font-mono font-bold text-slate-900">
+                        {fmtMoneyCur(projectedRunway.starting_cash_kes, currency)}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-slate-500">Avg Daily Inflow</p>
+                      <p className="font-mono font-bold text-emerald-700">
+                        {fmtMoneyCur(projectedRunway.avg_daily_inflow_kes, currency)}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-slate-500">Avg Daily Outflow</p>
+                      <p className="font-mono font-bold text-slate-900">
+                        {fmtMoneyCur(projectedRunway.avg_daily_outflow_kes, currency)}
+                      </p>
+                    </div>
+                  </div>
+                </section>
+
+                {/* Deni ECL Aging Table */}
+                <section className="lg:col-span-5 rounded-xl border border-slate-200 bg-white p-5 space-y-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">
+                      Deni Expected Credit Loss (ECL Aging)
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      Net realizable receivables:{' '}
+                      <span className="font-mono font-semibold text-slate-900">
+                        {fmtMoneyCur(erp.ecl_aging.total_net_kes, currency)}
+                      </span>
+                    </p>
+                  </div>
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 text-slate-500">
+                        <th className="py-1.5 text-left font-semibold">Bucket</th>
+                        <th className="py-1.5 text-right font-semibold">Inv</th>
+                        <th className="py-1.5 text-right font-semibold">Gross</th>
+                        <th className="py-1.5 text-right font-semibold">ECL</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {erp.ecl_aging.buckets.map((b) => (
+                        <tr key={b.bucket}>
+                          <td className="py-2 font-mono text-slate-700">
+                            {b.bucket}d ({b.ecl_rate_pct}%)
+                          </td>
+                          <td className="py-2 text-right font-mono tabular-nums">
+                            {b.invoice_count}
+                          </td>
+                          <td className="py-2 text-right font-mono tabular-nums">
+                            {fmtMoneyCur(b.gross_receivable_kes, currency)}
+                          </td>
+                          <td className="py-2 text-right font-mono tabular-nums text-amber-700">
+                            {fmtMoneyCur(b.ecl_allowance_kes, currency)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </section>
+              </div>
+
+              {/* Fixed Asset Register & Straight-Line Depreciation */}
+              <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">
+                      Fixed Asset Register &amp; Monthly Depreciation
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      Tracks PPE cost, accumulated depreciation (1510), and net book value
+                    </p>
+                  </div>
+                  {!isReadOnlyRole && (
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={depBusy}
+                        onClick={() => void handleRunDepreciation()}
+                        className="px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700"
+                      >
+                        {depBusy ? 'Posting...' : `Run ${periodYm} Depreciation`}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAssetModalOpen(true)}
+                        className="px-3.5 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold inline-flex items-center gap-1"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        Capitalize Asset
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {erp.fixed_assets.length === 0 ? (
+                  <p className="text-xs text-slate-500 py-4">
+                    No fixed assets capitalized yet. Add equipment, vehicles, or computers to
+                    automate monthly depreciation entries.
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-200 text-slate-500">
+                          <th className="py-2 text-left font-semibold">Asset</th>
+                          <th className="py-2 text-left font-semibold">Category</th>
+                          <th className="py-2 text-right font-semibold">Cost</th>
+                          <th className="py-2 text-right font-semibold">Accum Dep</th>
+                          <th className="py-2 text-right font-semibold">Net Book Value</th>
+                          <th className="py-2 text-left font-semibold pl-4">Last Period</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {erp.fixed_assets.map((asset) => (
+                          <tr key={asset.id}>
+                            <td className="py-2 font-medium text-slate-900">{asset.name}</td>
+                            <td className="py-2 text-slate-500">{asset.asset_category}</td>
+                            <td className="py-2 text-right font-mono tabular-nums">
+                              {fmtMoneyCur(asset.cost_kes, currency)}
+                            </td>
+                            <td className="py-2 text-right font-mono tabular-nums text-amber-700">
+                              {fmtMoneyCur(asset.accumulated_dep_kes, currency)}
+                            </td>
+                            <td className="py-2 text-right font-mono tabular-nums font-semibold">
+                              {fmtMoneyCur(
+                                Math.max(0, asset.cost_kes - asset.accumulated_dep_kes),
+                                currency
+                              )}
+                            </td>
+                            <td className="py-2 font-mono text-slate-500 pl-4">
+                              {asset.last_depreciated_ym || 'Pending'}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+            </>
+          )}
+
+          {/* ---------------- STOREFRONT & AFFILIATE ROI ATTRIBUTION ---------------- */}
+          <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  Maze® Mall Storefront &amp; Affiliate ROI Proof
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Configure your public `/store/:slug` mini-page, local rider delivery, and
+                  pay-per-verified-sale affiliate commission
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard?.writeText(storeShareUrl).catch(() => {});
+                  setCopiedSlug(true);
+                  onNotify('Shareable storefront URL copied', 'ok');
+                  window.setTimeout(() => setCopiedSlug(false), 2000);
+                }}
+                className="px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5"
+              >
+                {copiedSlug ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                {copiedSlug ? 'Copied URL' : `/store/${storeSlug}`}
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveAffiliateStorefront} className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
+              <div className="md:col-span-3">
+                <label className="block text-xs font-medium text-slate-600 mb-1">Store Slug</label>
+                <input
+                  type="text"
+                  disabled={isReadOnlyRole}
+                  value={storeSlug}
+                  onChange={(e) => setStoreSlug(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-mono"
+                />
+              </div>
+              <div className="md:col-span-3">
+                <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer mb-2">
+                  <input
+                    type="checkbox"
+                    disabled={isReadOnlyRole}
+                    checked={affOptIn}
+                    onChange={(e) => setAffOptIn(e.target.checked)}
+                    className="rounded border-slate-300 text-[#2EAB48]"
+                  />
+                  Enable Affiliate Promos
+                </label>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-slate-500">Commission %</span>
+                  <input
+                    type="number"
+                    min="0"
+                    max="35"
+                    step="0.5"
+                    disabled={isReadOnlyRole || !affOptIn}
+                    value={affRate}
+                    onChange={(e) => setAffRate(e.target.value)}
+                    className="w-20 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-mono"
+                  />
+                </div>
+              </div>
+              <div className="md:col-span-3">
+                <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer mb-2">
+                  <input
+                    type="checkbox"
+                    disabled={isReadOnlyRole}
+                    checked={localDelivery}
+                    onChange={(e) => setLocalDelivery(e.target.checked)}
+                    className="rounded border-slate-300 text-[#2EAB48]"
+                  />
+                  Offer Local Rider Delivery
+                </label>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-slate-500">Flat Fee KES</span>
+                  <input
+                    type="number"
+                    min="0"
+                    step="10"
+                    disabled={isReadOnlyRole || !localDelivery}
+                    value={deliveryFee}
+                    onChange={(e) => setDeliveryFee(e.target.value)}
+                    className="w-24 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-mono"
+                  />
+                </div>
+              </div>
+              <div className="md:col-span-3 flex flex-wrap items-center gap-2">
+                {!isReadOnlyRole && (
+                  <>
+                    <label className="px-3 py-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-medium text-slate-700 cursor-pointer inline-flex items-center gap-1">
+                      <Upload className="w-3.5 h-3.5" />
+                      Banner
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handleUploadStoreBanner}
+                        className="hidden"
+                      />
+                    </label>
+                    <button
+                      type="submit"
+                      disabled={affSaving}
+                      className="flex-1 px-4 py-2 rounded-lg bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-semibold min-h-[38px]"
+                    >
+                      {affSaving ? 'Saving...' : 'Save Settings'}
+                    </button>
+                  </>
+                )}
+              </div>
+            </form>
+
+            {roi && (
+              <div className="space-y-3 pt-3 border-t border-slate-100">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs tabular-nums">
+                  <div className="rounded-lg border border-slate-200 p-3">
+                    <p className="text-slate-500">Claims &amp; Orders</p>
+                    <p className="text-base font-mono font-bold text-slate-900">
+                      {roi.summary.total_claims_and_orders} ({roi.summary.redeemed_and_paid_count} paid)
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-slate-200 p-3">
+                    <p className="text-slate-500">Verified Attributed GMV</p>
+                    <p className="text-base font-mono font-bold text-emerald-700">
+                      {fmtMoneyCur(roi.summary.attributed_gmv_kes, currency)}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-slate-200 p-3">
+                    <p className="text-slate-500">Affiliate Commission</p>
+                    <p className="text-base font-mono font-bold text-slate-900">
+                      {fmtMoneyCur(roi.summary.total_commission_owed_kes, currency)}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-slate-200 p-3">
+                    <p className="text-slate-500">Verified ROI Multiple</p>
+                    <p className="text-base font-mono font-bold text-slate-900">
+                      {roi.summary.estimated_roi_multiple}x
+                    </p>
+                  </div>
+                </div>
+
+                {roi.attributions.length > 0 && (
+                  <div className="overflow-x-auto border border-slate-200 rounded-lg">
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                          <th className="py-2 px-3 text-left font-semibold">Code</th>
+                          <th className="py-2 px-3 text-left font-semibold">Item / Promo</th>
+                          <th className="py-2 px-3 text-left font-semibold">Status</th>
+                          <th className="py-2 px-3 text-right font-semibold">Order Total</th>
+                          <th className="py-2 px-3 text-right font-semibold">Commission</th>
+                          <th className="py-2 px-3 text-left font-semibold pl-3">KRA Rcpt</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {roi.attributions.slice(0, 15).map((att) => (
+                          <tr key={att.id}>
+                            <td className="py-2 px-3 font-mono font-semibold text-slate-900">
+                              {att.code}
+                            </td>
+                            <td className="py-2 px-3 text-slate-700 truncate max-w-[200px]">
+                              {att.sku_name || att.promo_title || att.code_type}
+                            </td>
+                            <td className="py-2 px-3 font-medium">
+                              <span
+                                className={
+                                  att.status === 'REDEEMED_AND_PAID'
+                                    ? 'text-emerald-700'
+                                    : 'text-amber-700'
+                                }
+                              >
+                                {att.status}
+                              </span>
+                            </td>
+                            <td className="py-2 px-3 text-right font-mono tabular-nums">
+                              {fmtMoneyCur(att.order_total_kes, currency)}
+                            </td>
+                            <td className="py-2 px-3 text-right font-mono tabular-nums">
+                              {fmtMoneyCur(att.commission_amount_kes, currency)}
+                            </td>
+                            <td className="py-2 px-3 font-mono text-slate-500 pl-3">
+                              {att.kra_rcpt_no || '—'}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+        </>
+      )}
+
+      {/* ---------------- MANUAL JOURNAL MODAL ---------------- */}
+      {journalModalOpen && erp && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="w-full max-w-2xl rounded-xl border border-slate-200 bg-white overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+              <h3 className="text-sm font-bold text-slate-900">
+                Post Balanced Double-Entry Journal
+              </h3>
+              <button
+                type="button"
+                onClick={() => setJournalModalOpen(false)}
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmitJournal} className="p-5 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">Date</label>
+                  <input
+                    type="date"
+                    value={jDate}
+                    onChange={(e) => setJDate(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">Type</label>
+                  <select
+                    value={jSource}
+                    onChange={(e) =>
+                      setJSource(e.target.value as 'MANUAL' | 'PAYROLL' | 'EXPENSE' | 'FX_REVAL')
+                    }
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs bg-white"
+                  >
+                    <option value="MANUAL">Manual Adjustment</option>
+                    <option value="PAYROLL">Payroll &amp; Staff Wages</option>
+                    <option value="EXPENSE">Operating Expense (Rent / Utilities)</option>
+                    <option value="FX_REVAL">FX Revaluation</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">Currency</label>
+                  <select
+                    value={jCurrency}
+                    onChange={(e) => setJCurrency(e.target.value as ErpCurrencyCode)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs bg-white"
+                  >
+                    {CURRENCIES.map((c) => (
+                      <option key={c} value={c}>
+                        {c} (1 = {DEFAULT_FX_RATES_TO_KES[c]} KES)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Memo *</label>
+                <input
+                  type="text"
+                  required
+                  value={jMemo}
+                  onChange={(e) => setJMemo(e.target.value)}
+                  placeholder="e.g. Monthly shop rent & Kenya Power bill"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs"
+                />
+              </div>
+
+              <div className="space-y-2 max-h-60 overflow-y-auto">
+                {jLines.map((line, idx) => (
+                  <div key={idx} className="grid grid-cols-12 gap-2 items-center">
+                    <select
+                      value={line.account_code}
+                      onChange={(e) =>
+                        setJLines((prev) =>
+                          prev.map((row, rIdx) =>
+                            rIdx === idx ? { ...row, account_code: e.target.value } : row
+                          )
+                        )
+                      }
+                      className="col-span-6 px-2.5 py-2 rounded-lg border border-slate-200 text-xs bg-white"
+                    >
+                      {erp.coa.map((acct) => (
+                        <option key={acct.account_code} value={acct.account_code}>
+                          {acct.account_code} · {acct.name}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      placeholder="Debit"
+                      value={line.debit}
+                      onChange={(e) =>
+                        setJLines((prev) =>
+                          prev.map((row, rIdx) =>
+                            rIdx === idx ? { ...row, debit: e.target.value, credit: '' } : row
+                          )
+                        )
+                      }
+                      className="col-span-3 px-2.5 py-2 rounded-lg border border-slate-200 text-xs font-mono text-right"
+                    />
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      placeholder="Credit"
+                      value={line.credit}
+                      onChange={(e) =>
+                        setJLines((prev) =>
+                          prev.map((row, rIdx) =>
+                            rIdx === idx ? { ...row, credit: e.target.value, debit: '' } : row
+                          )
+                        )
+                      }
+                      className="col-span-3 px-2.5 py-2 rounded-lg border border-slate-200 text-xs font-mono text-right"
+                    />
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-xs">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setJLines((prev) => [
+                      ...prev,
+                      { account_code: '1010', debit: '', credit: '', memo: '' },
+                    ])
+                  }
+                  className="text-slate-700 font-semibold hover:underline"
+                >
+                  + Add Line
+                </button>
+                <span className="font-mono tabular-nums">
+                  Debits: {journalTotals.debit.toLocaleString()} · Credits:{' '}
+                  {journalTotals.credit.toLocaleString()} ·{' '}
+                  <strong className={journalTotals.balanced ? 'text-emerald-700' : 'text-red-700'}>
+                    {journalTotals.balanced ? 'Balanced' : 'Unbalanced'}
+                  </strong>
+                </span>
+              </div>
+
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setJournalModalOpen(false)}
+                  className="px-4 py-2 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={!journalTotals.balanced || jSaving}
+                  className="px-4 py-2 rounded-lg bg-[#2EAB48] hover:bg-[#248F3B] disabled:opacity-50 text-white text-xs font-semibold"
+                >
+                  {jSaving ? 'Posting...' : 'Post Balanced Entry'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ---------------- CAPITALIZE FIXED ASSET MODAL ---------------- */}
+      {assetModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+              <h3 className="text-sm font-bold text-slate-900">Capitalize Fixed Asset (PPE)</h3>
+              <button
+                type="button"
+                onClick={() => setAssetModalOpen(false)}
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleCreateAsset} className="p-5 space-y-3.5 text-xs">
+              <div>
+                <label className="block font-medium text-slate-600 mb-1">Asset Name *</label>
+                <input
+                  type="text"
+                  required
+                  value={aName}
+                  onChange={(e) => setAName(e.target.value)}
+                  placeholder="e.g. Cold Room Freezer / Delivery Van"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-medium text-slate-600 mb-1">Category</label>
+                  <input
+                    type="text"
+                    value={aCategory}
+                    onChange={(e) => setACategory(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-600 mb-1">Purchase Date</label>
+                  <input
+                    type="date"
+                    value={aDate}
+                    onChange={(e) => setADate(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 font-mono"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="block font-medium text-slate-600 mb-1">Cost (KES) *</label>
+                  <input
+                    type="number"
+                    required
+                    min="1"
+                    value={aCost}
+                    onChange={(e) => setACost(e.target.value)}
+                    className="w-full px-2.5 py-2 rounded-lg border border-slate-200 font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-600 mb-1">Salvage (KES)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={aSalvage}
+                    onChange={(e) => setASalvage(e.target.value)}
+                    className="w-full px-2.5 py-2 rounded-lg border border-slate-200 font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-600 mb-1">Life (Months)</label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={aMonths}
+                    onChange={(e) => setAMonths(e.target.value)}
+                    className="w-full px-2.5 py-2 rounded-lg border border-slate-200 font-mono"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block font-medium text-slate-600 mb-1">Funding Source</label>
+                <select
+                  value={aFunding}
+                  onChange={(e) => setAFunding(e.target.value as '1010' | '1030' | '3010')}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white"
+                >
+                  <option value="1030">Bank / PDQ Settlement (1030)</option>
+                  <option value="1010">Cash in Till (1010)</option>
+                  <option value="3010">Owner Capital Contribution (3010)</option>
+                </select>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setAssetModalOpen(false)}
+                  className="px-4 py-2 rounded-lg border border-slate-200 font-semibold text-slate-700"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={aSaving}
+                  className="px-4 py-2 rounded-lg bg-slate-900 text-white font-semibold"
+                >
+                  {aSaving ? 'Saving...' : 'Capitalize Asset'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

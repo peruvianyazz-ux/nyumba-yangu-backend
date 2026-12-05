@@ -73,6 +73,7 @@ interface AuthScreenProps {
   onAuthenticated: (session: SessionInfo, remember: boolean, vaultDek?: Uint8Array | null) => void;
   initialPolicies?: Policies;
   onOpenDownloads?: () => void;
+  onOpenMall?: () => void;
 }
 
 export const AuthScreen: React.FC<AuthScreenProps> = ({
@@ -81,6 +82,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   onAuthenticated,
   initialPolicies,
   onOpenDownloads,
+  onOpenMall,
 }) => {
   const isBusiness = portal === 'vendor';
   const accentBg = isBusiness ? 'bg-[#2EAB48] hover:bg-[#248F3B]' : 'bg-[#1F5FCF] hover:bg-[#194EB0]';
@@ -1717,6 +1719,19 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   >
                     <Smartphone className="w-3 h-3" />
                     .apk / .exe
+                  </button>
+                </>
+              )}
+              {onOpenMall && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <button
+                    type="button"
+                    onClick={onOpenMall}
+                    className={`inline-flex items-center gap-1 ${accentText} font-semibold hover:underline min-h-[30px]`}
+                  >
+                    <Store className="w-3 h-3" />
+                    Maze® Mall
                   </button>
                 </>
               )}

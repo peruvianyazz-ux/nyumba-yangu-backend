@@ -117,6 +117,18 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
   const winZip = releases?.windowsZip;
   const githubAllUrl = releases?.githubReleasesUrl || GITHUB_RELEASES_URL;
   const mirrorPortalUrl = releases?.portalUrl || DEFAULT_DOWNLOAD_URL;
+  const consumerApkUrl =
+    policies.download_urls?.android_consumer || androidAsset?.url || githubAllUrl;
+  const businessApkUrl =
+    policies.download_urls?.android_business ||
+    businessAndroidAsset?.url ||
+    `${githubAllUrl}/latest/download/maze-business.apk`;
+  const consumerExeUrl =
+    policies.download_urls?.windows_consumer || winExe?.url || githubAllUrl;
+  const businessExeUrl =
+    policies.download_urls?.windows_business ||
+    businessWinExe?.url ||
+    `${githubAllUrl}/latest/download/Maze-Business-Setup.exe`;
 
   return (
     <div className="min-h-screen warm-bento-canvas text-[#0F172A] px-4 py-6 sm:py-10">
@@ -280,7 +292,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
                   </div>
                 </div>
                 <a
-                  href={androidAsset?.url || githubAllUrl}
+                  href={consumerApkUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#1F5FCF] text-white text-xs sm:text-sm font-semibold hover:bg-[#194EB0] min-h-[44px]"
@@ -309,10 +321,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
                   </div>
                 </div>
                 <a
-                  href={
-                    businessAndroidAsset?.url ||
-                    `${githubAllUrl}/latest/download/maze-business.apk`
-                  }
+                  href={businessApkUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#2EAB48] text-white text-xs sm:text-sm font-semibold hover:bg-[#248F3B] min-h-[44px]"
@@ -381,7 +390,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
                   </div>
                 </div>
                 <a
-                  href={winExe?.url || githubAllUrl}
+                  href={consumerExeUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#1F5FCF] text-white text-xs sm:text-sm font-semibold hover:bg-[#194EB0] min-h-[44px]"
@@ -408,10 +417,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
                   </div>
                 </div>
                 <a
-                  href={
-                    businessWinExe?.url ||
-                    `${githubAllUrl}/latest/download/Maze-Business-Setup.exe`
-                  }
+                  href={businessExeUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#2EAB48] text-white text-xs sm:text-sm font-semibold hover:bg-[#248F3B] min-h-[44px]"

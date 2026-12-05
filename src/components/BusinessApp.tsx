@@ -23,6 +23,7 @@ import {
   Flame,
   Home,
   KeyRound,
+  Landmark,
   LayoutGrid,
   LocateFixed,
   Lock,
@@ -69,7 +70,7 @@ import {
 import { getAppPlatform } from '../lib/appPlatform.ts';
 import { IS_UNIFIED_FLAVOR } from '../lib/appFlavor.ts';
 import { useExtraKenyanCatalog } from '../lib/extraCatalog.ts';
-import { compressProductPhotoHd } from '../lib/imageCompression.ts';
+import { compressMediaForStorageMode } from '../lib/imageCompression.ts';
 import {
   computeOfflineBackoffMs,
   generateSaleUuid,
@@ -199,6 +200,9 @@ import type {
   KraTaxTypeCode,
   LocalEvent,
   MarketPriceEntry,
+  MarketplaceOrder,
+  MarketplaceOrderStatus,
+  MediaStorageMode,
   MerchantCardEcrConfig,
   MerchantDarajaConfig,
   MerchantQrResult,
@@ -288,10 +292,11 @@ import { LocationSearchSelect } from './LocationSearchSelect.tsx';
 import { SponsoredAdBanner } from './SponsoredAdBanner.tsx';
 import { SummaryView } from './SummaryView.tsx';
 import { WholesaleDeskPanel, type WholesaleDeskTab } from './WholesaleDeskPanel.tsx';
+import { BusinessErpPanel } from './BusinessErpPanel.tsx';
 import { summarizeWholesaleExposure } from '../shared/wholesaleDesk.ts';
 import { VISUAL_BANNERS } from '../lib/visualAssets.ts';
 
-type BizTab = 'purchases' | 'inventory' | 'sales' | 'market' | 'summary' | 'more';
+type BizTab = 'purchases' | 'inventory' | 'sales' | 'market' | 'summary' | 'erp' | 'more';
 
 interface BusinessAppProps {
   session: SessionInfo;
@@ -301,6 +306,7 @@ interface BusinessAppProps {
   ads: SponsoredAd[];
   unreadChat: boolean;
   isOnline: boolean;
+  mediaStorageMode?: MediaStorageMode;
   onSwitchToHousehold?: () => void;
   onUpdateSessionProfile: (next: Partial<SessionInfo>) => void;
   onRefreshVendorMarket: () => Promise<void>;
@@ -449,40 +455,16 @@ function emptySaleRow(): SaleDraftRow {
   };
 }
 
-function compressImageToDataUrl(file: File, maxDim = 800, quality = 0.75): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Failed to read image file'));
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = () => reject(new Error('Unsupported image format'));
-      img.onload = () => {
-        const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
-        const width = Math.max(1, Math.round(img.width * scale));
-        const height = Math.max(1, Math.round(img.height * scale));
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          resolve(String(reader.result || ''));
-          return;
-        }
-        ctx.drawImage(img, 0, 0, width, height);
-        resolve(canvas.toDataURL('image/jpeg', quality));
-      };
-      img.src = String(reader.result || '');
-    };
-    reader.readAsDataURL(file);
-  });
-}
-
 function readStoredCashier(uid: string): VendorStaffMember | null {
   try {
     const raw = sessionStorage.getItem(`maze_cashier_${uid}`);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as VendorStaffMember;
-    return parsed && parsed.id && parsed.role === 'cashier' ? parsed : null;
+    return parsed &&
+      parsed.id &&
+      (parsed.role === 'cashier' || parsed.role === 'accountant' || parsed.role === 'auditor')
+      ? parsed
+      : null;
   } catch {
     return null;
   }
@@ -496,6 +478,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   ads,
   unreadChat,
   isOnline,
+  mediaStorageMode = 'd1_inline_webp',
   onSwitchToHousehold,
   onUpdateSessionProfile,
   onRefreshVendorMarket,
@@ -784,10 +767,95 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const [pinModalOpen, setPinModalOpen] = useState(false);
 
   const isCashierLocked = Boolean(activeCashier && activeCashier.role === 'cashier');
+  const isReadOnlyFinanceRole = Boolean(
+    activeCashier && (activeCashier.role === 'accountant' || activeCashier.role === 'auditor')
+  );
+
+  // Online Mall Orders, Vouchers (ORD-XXXX / CLM-XXXX) & POS Chime Polling
+  const [posOrders, setPosOrders] = useState<MarketplaceOrder[]>([]);
+  const [posOrdersUnread, setPosOrdersUnread] = useState(0);
+  const [posOrdersExpanded, setPosOrdersExpanded] = useState(false);
+  const [posOrdersLoading, setPosOrdersLoading] = useState(false);
+  const [redeemCodeInput, setRedeemCodeInput] = useState('');
+  const [redeemCodeBusy, setRedeemCodeBusy] = useState(false);
+  const [activeRedeemInfo, setActiveRedeemInfo] = useState<{
+    code: string;
+    type: 'ORDER' | 'VOUCHER_CLAIM';
+    discount_pct: number;
+    discount_kes: number;
+    label: string;
+  } | null>(null);
+  const prevUnreadOrdersRef = useRef<number>(0);
+
+  const playNewOrderChime = useCallback(() => {
+    try {
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const now = ctx.currentTime;
+      const playNote = (freq: number, start: number, dur: number) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, start);
+        gain.gain.setValueAtTime(0.06, start);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + dur);
+      };
+      playNote(587.33, now, 0.14);
+      playNote(880, now + 0.14, 0.22);
+    } catch {
+      // Ignore autoplay restrictions
+    }
+  }, []);
+
+  const refreshPosOrders = useCallback(
+    async (silent = true) => {
+      if (!isOnline || isReadOnlyFinanceRole) return;
+      if (!silent) setPosOrdersLoading(true);
+      try {
+        const res = await api.listBusinessOrders(session.token);
+        const list = res.orders || [];
+        const unread = Number(res.unread_new_count || 0);
+        if (unread > prevUnreadOrdersRef.current && prevUnreadOrdersRef.current >= 0 && list.length > 0) {
+          if (unread > prevUnreadOrdersRef.current) {
+            playNewOrderChime();
+          }
+        }
+        prevUnreadOrdersRef.current = unread;
+        setPosOrders(list);
+        setPosOrdersUnread(unread);
+      } catch {
+        // Non-blocking polling
+      } finally {
+        if (!silent) setPosOrdersLoading(false);
+      }
+    },
+    [isOnline, isReadOnlyFinanceRole, playNewOrderChime, session.token]
+  );
+
+  useEffect(() => {
+    if (tab !== 'sales' || !isOnline || isReadOnlyFinanceRole) return;
+    void refreshPosOrders(true);
+    const id = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void refreshPosOrders(true);
+      }
+    }, 15_000);
+    return () => window.clearInterval(id);
+  }, [isOnline, isReadOnlyFinanceRole, refreshPosOrders, tab]);
 
   useEffect(() => {
     try {
-      if (activeCashier && activeCashier.role === 'cashier') {
+      if (
+        activeCashier &&
+        (activeCashier.role === 'cashier' ||
+          activeCashier.role === 'accountant' ||
+          activeCashier.role === 'auditor')
+      ) {
         sessionStorage.setItem(`maze_cashier_${session.uid}`, JSON.stringify(activeCashier));
       } else {
         sessionStorage.removeItem(`maze_cashier_${session.uid}`);
@@ -800,8 +868,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   useEffect(() => {
     if (isCashierLocked && tab !== 'sales') {
       setTab('sales');
+    } else if (isReadOnlyFinanceRole && tab !== 'erp' && tab !== 'summary') {
+      setTab('erp');
     }
-  }, [isCashierLocked, tab]);
+  }, [isCashierLocked, isReadOnlyFinanceRole, tab]);
 
   const [vendorAds, setVendorAds] = useState<SponsoredAd[]>([]);
   const [pos, setPos] = useState<PosConnectorStatus>({
@@ -1556,12 +1626,31 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const handleUploadSkuPhoto = async (rowId: string, file: File) => {
     if (!vertical.allowPhotoUpload) return;
     try {
-      const result = await compressProductPhotoHd(file);
+      const result = await compressMediaForStorageMode(file, 'product', mediaStorageMode);
+      let finalUrl = result.dataUrl;
+      if (isOnline) {
+        const draftRow = skuDrafts.find((d) => d.id === rowId);
+        const canonKey = draftRow
+          ? `${draftRow.sku_code || draftRow.name || rowId}_${session.uid}`.slice(0, 48)
+          : `sku_${rowId}`;
+        try {
+          const uploaded = await api.uploadMedia(session.token, {
+            kind: 'product',
+            data_url: result.dataUrl,
+            canonical_id: canonKey,
+            width: result.width,
+            height: result.height,
+          });
+          if (uploaded?.url) finalUrl = uploaded.url;
+        } catch {
+          // Retain compressed dataUrl fallback when upload route is temporarily unreachable
+        }
+      }
       setSkuDrafts((prev) =>
-        prev.map((d) => (d.id === rowId ? { ...d, image_url: result.dataUrl } : d))
+        prev.map((d) => (d.id === rowId ? { ...d, image_url: finalUrl } : d))
       );
       onNotify(
-        `HD product photo compressed (${result.width}×${result.height}, ${Math.max(
+        `Product photo compressed (${result.width}×${result.height}, ${Math.max(
           1,
           Math.round(result.bytes / 1024)
         )} KB) — click Save All Changes to sync`
@@ -4315,6 +4404,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       setCardEcrModeOverride(null);
       setC2bVerifiedLock(null);
       setQrDisplayModalOpen(false);
+      setActiveRedeemInfo(null);
+      setRedeemCodeInput('');
     };
 
     const showLocalReceipt = (etimsMeta?: VendorSale['etims']) => {
@@ -4433,7 +4524,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         cleaned,
         saleDate,
         pendingAudit.length > 0 ? pendingAudit : undefined,
-        3000
+        3000,
+        activeRedeemInfo?.code || undefined
       );
       if (pendingAudit.length > 0) {
         posAuditBufferRef.current = [];
@@ -4483,6 +4575,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       setStkAttempt(null);
       setPosQrResult(null);
       await onRefreshVendorMarket();
+      void refreshPosOrders(true);
       api.fetchEvents().then((ev) => setEvents(ev.events || [])).catch(() => {});
       onNotify(`Checked out ${cleaned.length} line(s) on 1 receipt (${receiptNo})`);
     } catch (err) {
@@ -4971,6 +5064,121 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     }
   };
 
+  const handleRedeemCode = async (overrideCode?: string) => {
+    const clean = (overrideCode ?? redeemCodeInput).trim().toUpperCase();
+    if (!clean) {
+      onNotify('Enter an Order code (ORD-XXXX) or Promo Voucher code (CLM-XXXX).', 'err');
+      return;
+    }
+    setRedeemCodeBusy(true);
+    try {
+      const res = await api.redeemPosCode(session.token, clean);
+      playPosScanBeep();
+      if (res.type === 'ORDER' && res.items_for_cart.length > 0) {
+        const nextRows: SaleDraftRow[] = [];
+        for (const item of res.items_for_cart) {
+          const matchedSku = skus.find((s) => s.id === item.sku_id);
+          if (!matchedSku) continue;
+          const effPrice =
+            typeof item.promo_price_kes === 'number' && item.promo_price_kes > 0
+              ? item.promo_price_kes
+              : item.unit_price_kes || matchedSku.sell_price;
+          nextRows.push({
+            localId: makeLocalId(),
+            sku_id: matchedSku.id,
+            qty: String(Math.max(1, Number(item.qty || 1))),
+            unit_price: String(effPrice),
+            note: `Mall Order ${res.code}`,
+          });
+        }
+        if (nextRows.length === 0) {
+          onNotify('Order items did not match active SKUs in inventory.', 'err');
+          return;
+        }
+        setSaleRows(nextRows);
+        setActiveRedeemInfo({
+          code: res.code,
+          type: 'ORDER',
+          discount_pct: res.discount_pct || 0,
+          discount_kes: res.discount_kes || 0,
+          label: `Loaded Order ${res.code}${res.order?.shopper_name ? ` · ${res.order.shopper_name}` : ''}`,
+        });
+        setRedeemCodeInput(res.code);
+        onNotify(`Loaded Order ${res.code} (${nextRows.length} SKU line(s)) into POS cart`);
+      } else if (res.type === 'VOUCHER_CLAIM' && res.claim) {
+        const pct = Number(res.discount_pct || 0);
+        const flatKes = Number(res.discount_kes || 0);
+        const targetSkuId = res.claim.sku_id;
+        setSaleRows((prev) => {
+          const hasAnySku = prev.some((r) => Boolean(r.sku_id));
+          let updated = [...prev];
+          if (!hasAnySku && targetSkuId) {
+            const skuMatch = skus.find((s) => s.id === targetSkuId);
+            if (skuMatch) {
+              updated = [
+                {
+                  localId: makeLocalId(),
+                  sku_id: skuMatch.id,
+                  qty: '1',
+                  unit_price: String(skuMatch.sell_price || 0),
+                  note: `Voucher ${res.code}`,
+                },
+              ];
+            }
+          }
+          let appliedOnce = false;
+          return updated.map((r) => {
+            if (!r.sku_id) return r;
+            const shouldDiscount = targetSkuId ? r.sku_id === targetSkuId : !appliedOnce;
+            if (!shouldDiscount) return r;
+            appliedOnce = true;
+            const base = Math.max(0, Number(r.unit_price || 0));
+            const nextPrice =
+              pct > 0
+                ? Math.max(0, Math.round(base * (1 - pct / 100) * 100) / 100)
+                : flatKes > 0
+                  ? Math.max(0, Math.round((base - flatKes) * 100) / 100)
+                  : base;
+            return {
+              ...r,
+              unit_price: String(nextPrice),
+              note: r.note || `Voucher ${res.code}`,
+            };
+          });
+        });
+        setActiveRedeemInfo({
+          code: res.code,
+          type: 'VOUCHER_CLAIM',
+          discount_pct: pct,
+          discount_kes: flatKes,
+          label: `Voucher ${res.code}${pct > 0 ? ` · ${pct}% off` : flatKes > 0 ? ` · KES ${flatKes} off` : ''}`,
+        });
+        setRedeemCodeInput(res.code);
+        onNotify(`Applied promo voucher ${res.code} to POS cart`);
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to redeem code', 'err');
+    } finally {
+      setRedeemCodeBusy(false);
+    }
+  };
+
+  const handleUpdateOrderStatus = async (
+    orderCode: string,
+    status: MarketplaceOrderStatus
+  ) => {
+    try {
+      await api.updateBusinessOrderStatus(session.token, { order_code: orderCode, status });
+      setPosOrders((prev) =>
+        prev.map((o) => (o.order_code === orderCode ? { ...o, status } : o))
+      );
+      onNotify(`Order ${orderCode} marked ${status}`);
+      void refreshPosOrders(true);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to update order status', 'err');
+    }
+  };
+
   const handleVerifyPin = async (payload: { pin?: string; password?: string }) => {
     const res = await api.verifyStaffPin(session.token, payload);
     if (res.unlocked_owner || res.staff?.role === 'manager') {
@@ -4984,6 +5192,15 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       setActiveCashier(res.staff);
       setTab('sales');
       onNotify(`Counter locked to Cashier: ${res.staff.name}`);
+      return;
+    }
+    if (
+      res.staff &&
+      (res.staff.role === 'accountant' || res.staff.role === 'auditor')
+    ) {
+      setActiveCashier(res.staff);
+      setTab('erp');
+      onNotify(`Switched to Read-Only ${res.staff.role.toUpperCase()} view (${res.staff.name})`);
     }
   };
 
@@ -5260,8 +5477,23 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const compressed = await compressImageToDataUrl(file, 800, 0.75);
-      setAdImage(compressed);
+      const compressed = await compressMediaForStorageMode(file, 'banner', mediaStorageMode);
+      let finalUrl = compressed.dataUrl;
+      if (isOnline) {
+        try {
+          const uploaded = await api.uploadMedia(session.token, {
+            kind: 'banner',
+            data_url: compressed.dataUrl,
+            canonical_id: `ad_${session.uid}_${Date.now().toString(36)}`,
+            width: compressed.width,
+            height: compressed.height,
+          });
+          if (uploaded?.url) finalUrl = uploaded.url;
+        } catch {
+          // Retain compressed dataUrl fallback offline
+        }
+      }
+      setAdImage(finalUrl);
       onNotify('Banner image attached & compressed');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Unable to attach banner image', 'err');
@@ -5663,22 +5895,33 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     }
   }, [vertical.id]);
 
-  const DESKTOP_NAV_ITEMS: Array<{ id: BizTab; label: string; icon: React.ReactNode }> = [
-    { id: 'purchases', label: navLabels.purchases, icon: <Receipt className="w-4 h-4" /> },
-    { id: 'inventory', label: navLabels.inventory, icon: <Package className="w-4 h-4" /> },
-    { id: 'sales', label: navLabels.sales, icon: <ShoppingBag className="w-4 h-4" /> },
-    { id: 'market', label: navLabels.market, icon: <Store className="w-4 h-4" /> },
-    { id: 'summary', label: 'Summary', icon: <BarChart3 className="w-4 h-4" /> },
-    { id: 'more', label: 'More', icon: <LayoutGrid className="w-4 h-4" /> },
-  ];
+  const DESKTOP_NAV_ITEMS: Array<{ id: BizTab; label: string; icon: React.ReactNode }> = isReadOnlyFinanceRole
+    ? [
+        { id: 'erp', label: 'Accounting & ERP', icon: <Landmark className="w-4 h-4" /> },
+        { id: 'summary', label: 'Summary', icon: <BarChart3 className="w-4 h-4" /> },
+      ]
+    : [
+        { id: 'purchases', label: navLabels.purchases, icon: <Receipt className="w-4 h-4" /> },
+        { id: 'inventory', label: navLabels.inventory, icon: <Package className="w-4 h-4" /> },
+        { id: 'sales', label: navLabels.sales, icon: <ShoppingBag className="w-4 h-4" /> },
+        { id: 'market', label: navLabels.market, icon: <Store className="w-4 h-4" /> },
+        { id: 'summary', label: 'Summary', icon: <BarChart3 className="w-4 h-4" /> },
+        { id: 'erp', label: 'ERP', icon: <Landmark className="w-4 h-4" /> },
+        { id: 'more', label: 'More', icon: <LayoutGrid className="w-4 h-4" /> },
+      ];
 
-  const MOBILE_NAV_ITEMS: Array<{ id: BizTab; label: string; icon: React.ReactNode }> = [
-    { id: 'purchases', label: navLabels.purchases, icon: <Receipt className="w-4 h-4" /> },
-    { id: 'inventory', label: navLabels.inventory, icon: <Package className="w-4 h-4" /> },
-    { id: 'sales', label: navLabels.sales, icon: <ShoppingBag className="w-4 h-4" /> },
-    { id: 'market', label: 'Market', icon: <Store className="w-4 h-4" /> },
-    { id: 'more', label: 'More', icon: <LayoutGrid className="w-4 h-4" /> },
-  ];
+  const MOBILE_NAV_ITEMS: Array<{ id: BizTab; label: string; icon: React.ReactNode }> = isReadOnlyFinanceRole
+    ? [
+        { id: 'erp', label: 'ERP', icon: <Landmark className="w-4 h-4" /> },
+        { id: 'summary', label: 'Summary', icon: <BarChart3 className="w-4 h-4" /> },
+      ]
+    : [
+        { id: 'purchases', label: navLabels.purchases, icon: <Receipt className="w-4 h-4" /> },
+        { id: 'inventory', label: navLabels.inventory, icon: <Package className="w-4 h-4" /> },
+        { id: 'sales', label: navLabels.sales, icon: <ShoppingBag className="w-4 h-4" /> },
+        { id: 'erp', label: 'ERP', icon: <Landmark className="w-4 h-4" /> },
+        { id: 'more', label: 'More', icon: <LayoutGrid className="w-4 h-4" /> },
+      ];
 
   const cashChangeDue =
     salePaymentMethod === 'cash' &&
@@ -5775,14 +6018,17 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
               </span>
             )}
 
-            {isCashierLocked ? (
+            {isCashierLocked || isReadOnlyFinanceRole ? (
               <button
                 type="button"
                 onClick={() => setPinModalOpen(true)}
                 className="maze-action-pill shrink-0 inline-flex items-center rounded-full bg-emerald-50/85 backdrop-blur-md border border-[#BCE6C6] text-[#248F3B] hover:bg-emerald-100/90 font-bold min-h-[36px] transition-all shadow-xs"
               >
                 <Lock className="w-3.5 h-3.5 shrink-0" />
-                <span>Till: {activeCashier?.name} · Unlock / Switch</span>
+                <span>
+                  {isReadOnlyFinanceRole ? `${activeCashier?.role.toUpperCase()}: ` : 'Till: '}
+                  {activeCashier?.name} · Unlock / Switch
+                </span>
               </button>
             ) : (
               <>
@@ -9510,6 +9756,102 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     </div>
                   </div>
 
+                  {/* Online Orders & Mall Claims Queue */}
+                  <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+                    <div className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 bg-slate-50/80">
+                      <button
+                        type="button"
+                        onClick={() => setPosOrdersExpanded((v) => !v)}
+                        className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800"
+                      >
+                        <ShoppingBag className="w-3.5 h-3.5 text-[#2EAB48]" />
+                        <span>Online Orders &amp; Claims</span>
+                        {posOrdersUnread > 0 && (
+                          <span className="px-1.5 py-0.5 rounded bg-[#2EAB48] text-white font-mono text-[10px]">
+                            {posOrdersUnread} New
+                          </span>
+                        )}
+                        {posOrdersExpanded ? (
+                          <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
+                        ) : (
+                          <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPosOrdersExpanded(true);
+                          void refreshPosOrders(false);
+                        }}
+                        className="text-xs font-medium text-slate-600 hover:text-slate-900 inline-flex items-center gap-1"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${posOrdersLoading ? 'animate-spin' : ''}`} />
+                        Refresh
+                      </button>
+                    </div>
+                    {posOrdersExpanded && (
+                      <div className="p-3 border-t border-slate-200 space-y-2 max-h-60 overflow-y-auto">
+                        {posOrders.length === 0 ? (
+                          <p className="text-xs text-slate-500">
+                            No pending Mall click-and-collect or local delivery orders yet.
+                          </p>
+                        ) : (
+                          posOrders.slice(0, 12).map((ord) => (
+                            <div
+                              key={ord.order_code}
+                              className="rounded-lg border border-slate-200 p-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                            >
+                              <div className="min-w-0">
+                                <p className="font-semibold text-slate-900">
+                                  <span className="font-mono">{ord.order_code}</span> · {ord.shopper_name} ({ord.shopper_phone})
+                                </p>
+                                <p className="text-[11px] text-slate-500">
+                                  {ord.fulfillment_mode === 'LOCAL_DELIVERY' ? 'Local Delivery' : 'Click & Collect'} ·{' '}
+                                  {ord.items.length} item(s) ·{' '}
+                                  <span className="font-mono font-semibold text-slate-800">
+                                    KES {formatMoney(ord.total_kes)}
+                                  </span>{' '}
+                                  · {ord.status}
+                                </p>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                                {ord.status !== 'REDEEMED_AND_PAID' && ord.status !== 'CANCELLED' && (
+                                  <>
+                                    {ord.status === 'NEW' && (
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleUpdateOrderStatus(ord.order_code, 'CONFIRMED')}
+                                        className="px-2 py-1 rounded border border-slate-200 bg-white hover:bg-slate-50 font-medium"
+                                      >
+                                        Confirm
+                                      </button>
+                                    )}
+                                    {(ord.status === 'NEW' || ord.status === 'CONFIRMED') && (
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleUpdateOrderStatus(ord.order_code, 'READY')}
+                                        className="px-2 py-1 rounded border border-slate-200 bg-white hover:bg-slate-50 font-medium"
+                                      >
+                                        Ready
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleRedeemCode(ord.order_code)}
+                                      className="px-2.5 py-1 rounded bg-[#2EAB48] hover:bg-[#248F3B] text-white font-semibold"
+                                    >
+                                      Load into Cart
+                                    </button>
+                                  </>
+                                )}
+                              </div>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    )}
+                  </div>
+
                   {skus.length === 0 ? (
                     <p className="text-sm text-slate-500">
                       Add at least one item in Inventory or Purchases before ringing up sales.
@@ -9650,8 +9992,42 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         </div>
                       </div>
 
-                      {/* Cart Lines + 7 Kenya POS Payment Channels */}
+                      {/* Cart Lines + Redeem ORD / CLM Code + 7 Kenya POS Payment Channels */}
                       <form onSubmit={handleSubmitSales} className="space-y-3 pt-1 border-t border-slate-200">
+                        <div className="rounded-xl border border-slate-200 bg-white p-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 flex-1 min-w-0">
+                            <Ticket className="w-4 h-4 text-slate-500 shrink-0" />
+                            <input
+                              type="text"
+                              value={redeemCodeInput}
+                              onChange={(e) => setRedeemCodeInput(e.target.value.toUpperCase())}
+                              placeholder="Redeem ORD-XXXX order or CLM-XXXX promo voucher code..."
+                              aria-label="Redeem ORD or CLM Code"
+                              className="w-full min-w-0 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-mono uppercase"
+                            />
+                            <button
+                              type="button"
+                              disabled={redeemCodeBusy || !redeemCodeInput.trim()}
+                              onClick={() => void handleRedeemCode()}
+                              className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-50 shrink-0"
+                            >
+                              {redeemCodeBusy ? 'Checking...' : 'Apply'}
+                            </button>
+                          </div>
+                          {activeRedeemInfo && (
+                            <div className="flex items-center gap-2 text-xs text-[#248F3B] font-semibold">
+                              <span>{activeRedeemInfo.label}</span>
+                              <button
+                                type="button"
+                                onClick={() => setActiveRedeemInfo(null)}
+                                className="text-slate-400 hover:text-slate-700"
+                                aria-label="Clear redeemed code"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          )}
+                        </div>
                         {saleRows.map((row) => {
                           const rowSku = skus.find((s) => s.id === row.sku_id);
                           const rowTaxBand = effectiveTaxTypeForSku(
@@ -13480,6 +13856,29 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
               </div>
             )}
 
+            {/* ACCOUNTING, IFRS DOUBLE-ENTRY ERP, KRA TAX JAR & AFFILIATE STOREFRONT */}
+            {tab === 'erp' && !isCashierLocked && (
+              <BusinessErpPanel
+                sessionToken={session.token}
+                businessUid={session.uid}
+                shopName={profile.shop_name || session.username}
+                kraPin={etimsConfig.tin || profile.kra_pin}
+                county={profile.county}
+                town={profile.town}
+                businessType={activeVerticalId}
+                sales={sales}
+                profile={profile}
+                isStoreApp={isStoreApp}
+                isReadOnlyRole={isReadOnlyFinanceRole}
+                mediaStorageMode={mediaStorageMode}
+                onUpdateProfile={(patch) =>
+                  handleSaveProfileControls(patch, 'Storefront & Affiliate settings updated')
+                }
+                onNotify={(msg, tone) => onNotify(msg, tone)}
+                onOpenUpgradeTab={!isStoreApp ? () => selectTab('more') : undefined}
+              />
+            )}
+
             {/* APPLE-STYLE "MORE" BENTO HUB WITH BUSINESS TYPE MINI-APP GRID */}
             {tab === 'more' && !isCashierLocked && (
               <div className="max-w-5xl w-full mx-auto space-y-5">
@@ -14323,6 +14722,25 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   <div className="maze-bento-grid">
                     <button
                       type="button"
+                      onClick={() => selectTab('erp')}
+                      className="bento-glass p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
+                    >
+                      <div
+                        className="w-9 h-9 rounded-xl border flex items-center justify-center"
+                        style={{
+                          background: vertical.theme.tintBgCss,
+                          borderColor: vertical.theme.tintBorderCss,
+                        }}
+                      >
+                        <Landmark className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
+                      </div>
+                      <span className="text-xs font-bold text-slate-900">
+                        IFRS ERP, KRA Tax Jar &amp; Storefront
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={() => selectTab('summary')}
                       className="bento-glass p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
                     >
@@ -14554,7 +14972,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       {!isCashierLocked && (
         <nav
           aria-label="Business mobile navigation"
-          className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/92 backdrop-blur-md border-t border-slate-200/80 px-2 pt-1.5 safe-bottom grid grid-cols-5 gap-1 shadow-lg shadow-slate-900/5"
+          className={`lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/92 backdrop-blur-md border-t border-slate-200/80 px-2 pt-1.5 safe-bottom grid ${
+            isReadOnlyFinanceRole ? 'grid-cols-2' : 'grid-cols-5'
+          } gap-1 shadow-lg shadow-slate-900/5`}
         >
           {MOBILE_NAV_ITEMS.map((item) => {
             const active = tab === item.id;

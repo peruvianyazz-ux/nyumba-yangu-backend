@@ -4241,7 +4241,11 @@ test('30-day Growth Trial, 3-stage non-destructive downgrade, staff auto-pause/r
     amount: 100,
     method: 'cash',
   });
-  assert.equal(repayRes.sales.find((s) => s.id === creditSaleId)?.credit_paid_amount, 100);
+  assert.equal(
+    repayRes.sales.find((s: { id: string; credit_paid_amount?: number }) => s.id === creditSaleId)
+      ?.credit_paid_amount,
+    100
+  );
 
   // Shop Daraja STK Push & KRA eTIMS are gated (402) on Free plan
   await assert.rejects(
@@ -5140,5 +5144,350 @@ test('OSCU device init / test helpers, AndroidManifest permissions, Electron har
   };
   assert.equal(metaJson.majorCapabilities?.includes('MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API'), true);
 });
+
+test('Double-Entry IFRS ERP automatic journals stay balanced across restock, cash/credit sale, Deni repayment, eTIMS credit note, and fixed asset depreciation', async () => {
+  const kv = new MemoryKvClient();
+  const store = new HouseholdStore(kv);
+  const admin = makeTestUser({ uid: 'adm_erp_1', username: 'admin', admin: true, role: 'admin' });
+  const biz = makeTestUser({
+    uid: 'usr_erp_biz',
+    username: 'erp_pharmacy',
+    role: 'vendor',
+    vendor_profile: {
+      shop_name: 'Nairobi Care Pharmacy',
+      county: 'Nairobi',
+      town: 'Kilimani',
+      exact_location: 'Argwings Kodhek Rd',
+      contact_info: '+254711000222',
+      business_type: 'Pharmacy',
+    },
+  });
+  await kv.set(USER_RECORD_PREFIX + admin.uid, JSON.stringify(admin));
+  await kv.set(USER_RECORD_PREFIX + biz.uid, JSON.stringify(biz));
+  await store.adminResolveSubscriptionPayment(admin, {
+    action: 'record_direct',
+    uid: biz.uid,
+    tier: 'business',
+    billing: 'monthly',
+    method: 'cash',
+    reference: 'ERP-BIZ-1',
+    reason: 'ERP full suite test',
+  });
+
+  await store.saveEtimsConfig(biz, {
+    mode: 'vscu',
+    tax_regime: 'vat_registered',
+    tin: 'P051234568B',
+    bhf_id: '00',
+    auto_fiscalize_pos: true,
+  });
+
+  const periodYm = new Date().toISOString().slice(0, 7);
+  const todayStr = new Date().toISOString().slice(0, 10);
+
+  // 1. Restock inventory
+  const restock = await store.recordVendorRestocks(biz, [
+    {
+      item_name: 'Amoxicillin 500mg Pack',
+      brand: 'BetaHealth',
+      category: 'Pharmacy',
+      unit: 'pack',
+      qty: 30,
+      unit_cost: 250,
+      sell_price: 450,
+      add_to_skus: true,
+      tax_ty_cd: 'B',
+      batch_no: 'BATCH-2026-A',
+      expiry_date: '2027-06-30',
+    },
+  ]);
+  const medSku = restock.skus.find((s) => s.name === 'Amoxicillin 500mg Pack')!;
+  assert.ok(medSku);
+
+  // 2. Cash POS sale (fiscalized)
+  const cashSale = await store.recordVendorSales(
+    biz,
+    [{ sku_id: medSku.id, qty: 4, unit_price: 450, payment_method: 'cash' }],
+    todayStr
+  );
+
+  // 3. Unpaid Credit (Deni) sale + partial/full Deni repayment
+  const dueDate = new Date(Date.now() + 14 * 86_400_000).toISOString().slice(0, 10);
+  const creditSaleRes = await store.recordVendorSales(
+    biz,
+    [
+      {
+        sku_id: medSku.id,
+        qty: 2,
+        unit_price: 450,
+        payment_method: 'credit',
+        customer_name: 'Jane Wanjiku',
+        credit_due_date: dueDate,
+      },
+    ],
+    todayStr
+  );
+  const creditLine = creditSaleRes.sales.find(
+    (s) => s.receipt_id === creditSaleRes.receipt_id
+  )!;
+  await store.manageVendorSale(biz, {
+    action: 'record_credit_payment',
+    id: creditLine.id,
+    amount: 900,
+    method: 'mpesa',
+    reference: 'MPESA-DENI-900',
+    date: todayStr,
+  });
+
+  // 4. Sign cash invoice & issue partial Credit Note (damaged, 1 unit)
+  const qItem = cashSale.etims_queue[0];
+  await store.syncEtimsQueue(biz, {
+    vscu_acks: [
+      {
+        queue_id: qItem.id,
+        receipt_id: cashSale.receipt_id,
+        cur_rcpt_no: 401,
+        tot_rcpt_no: 401,
+        sdc_id: 'KRACU0300009999',
+        intrl_data: 'INTRL-ERP-1',
+        rcpt_sign: 'SIGN-ERP-401',
+        sdc_date_time: `${todayStr.replace(/-/g, '')}120000`,
+      },
+    ],
+  });
+  const cashLine = cashSale.sales.find((s) => s.receipt_id === cashSale.receipt_id)!;
+  await store.issueEtimsCreditNote(biz, {
+    receipt_id: cashSale.receipt_id,
+    rfd_rsn_cd: '03',
+    reason: 'Damaged blister pack',
+    items: [{ sale_id: cashLine.id, sku_id: medSku.id, qty: 1 }],
+  });
+
+  // 5. Fixed asset purchase & monthly depreciation
+  const assetRes = await store.createFixedAsset(biz, {
+    name: 'Cold-Chain Medical Fridge',
+    asset_category: 'Medical Equipment',
+    purchase_date: todayStr,
+    cost_kes: 72000,
+    salvage_value_kes: 0,
+    useful_life_months: 36,
+    funding_account: '1030',
+  });
+  assert.equal(assetRes.asset.cost_kes, 72000);
+
+  const depRes = await store.runMonthlyDepreciation(biz, periodYm);
+  assert.equal(depRes.posted_count, 1);
+  assert.equal(depRes.total_depreciation_kes, 2000);
+
+  // 6. Verify Double-Entry Trial Balance & Balance Sheet balance cleanly
+  const summary = await store.getBusinessErpSummary(biz, periodYm);
+  assert.equal(summary.access_level, 'enterprise_actuarial');
+  assert.equal(summary.statements.trial_balance.balanced, true);
+  assert.equal(summary.statements.balance_sheet.balanced, true);
+  assert.ok(summary.statements.trial_balance.total_debits_kes > 0);
+  assert.equal(
+    summary.statements.trial_balance.total_debits_kes,
+    summary.statements.trial_balance.total_credits_kes
+  );
+  assert.equal(summary.fixed_assets[0]?.accumulated_dep_kes, 2000);
+  assert.ok(summary.vertical_kpis.length > 0);
+});
+
+test('Zero-Custody Marketplace Click & Collect, promo claim redemption in POS, vendor affiliate 5260 expense, and Admin SaaS ERP 4045 revenue', async () => {
+  const kv = new MemoryKvClient();
+  const store = new HouseholdStore(kv);
+  const admin = makeTestUser({ uid: 'adm_mkt_1', username: 'admin', admin: true, role: 'admin' });
+  const shop = makeTestUser({
+    uid: 'usr_mkt_shop',
+    username: 'fresh_mart',
+    role: 'vendor',
+    vendor_profile: {
+      shop_name: 'Nairobi Fresh Mart',
+      store_slug: 'nairobi-fresh-mart',
+      county: 'Nairobi',
+      town: 'Westlands',
+      exact_location: 'Westgate Rd',
+      contact_info: '+254722111222',
+      business_type: 'Shopping',
+      affiliate_opt_in: true,
+      affiliate_commission_rate: 5,
+    },
+  });
+  await kv.set(USER_RECORD_PREFIX + admin.uid, JSON.stringify(admin));
+  await kv.set(USER_RECORD_PREFIX + shop.uid, JSON.stringify(shop));
+  await kv.set(USERS_KEY, JSON.stringify([admin.uid, shop.uid]));
+
+  await store.adminResolveSubscriptionPayment(admin, {
+    action: 'record_direct',
+    uid: shop.uid,
+    tier: 'growth',
+    billing: 'monthly',
+    method: 'mpesa_stk',
+    reference: 'SAAS-MRR-1500',
+    reason: 'Growth subscription test',
+  });
+
+  const restock = await store.recordVendorRestocks(shop, [
+    {
+      item_name: 'Pishori Rice 2kg',
+      brand: 'Mwea Gold',
+      category: 'Shopping',
+      unit: '2kg',
+      qty: 50,
+      unit_cost: 300,
+      sell_price: 420,
+      add_to_skus: true,
+    },
+  ]);
+  const riceSku = restock.skus.find((s) => s.name === 'Pishori Rice 2kg')!;
+
+  // Consumer storefront & mini-page resolution
+  const storefront = await store.getMarketplaceStorefront({ q: 'Pishori' });
+  assert.equal(storefront.stores.some((s) => s.store_slug === 'nairobi-fresh-mart'), true);
+  const miniStore = await store.getMarketplaceStoreBySlug('nairobi-fresh-mart');
+  assert.equal(miniStore.store.business_id, shop.uid);
+
+  // Consumer Click & Collect multi-store order (ORD-XXXX) + Promo Voucher Claim (CLM-XXXX)
+  const orderRes = await store.createMarketplaceOrders({
+    shopper_name: 'Amina Hassan',
+    shopper_phone: '0722334455',
+    fulfillment_mode: 'CLICK_COLLECT',
+    payment_method: 'CASH_ON_PICKUP_DELIVERY',
+    source_surface: 'shop_subdomain',
+    groups: [{ business_id: shop.uid, items: [{ sku_id: riceSku.id, qty: 5 }] }],
+  });
+  assert.equal(orderRes.orders.length, 1);
+  const ord = orderRes.orders[0];
+  assert.match(ord.order_code, /^ORD-/);
+  assert.equal(ord.total_kes, 2100);
+
+  const claimRes = await store.claimMarketplaceVoucher({
+    business_id: shop.uid,
+    sku_id: riceSku.id,
+    sku_name: riceSku.name,
+    shopper_name: 'Brian Ochieng',
+    shopper_phone: '0733445566',
+    discount_pct: 10,
+    discount_kes: 42,
+    est_total_kes: 420,
+  });
+  assert.match(claimRes.claim.code, /^CLM-/);
+
+  // Cashier loads code at POS & checks out
+  const redeemedLookup = await store.redeemPosCode(shop, { code: ord.order_code });
+  assert.equal(redeemedLookup.type, 'ORDER');
+  assert.equal(redeemedLookup.items_for_cart.length, 1);
+
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const saleCommit = await store.recordVendorSales(
+    shop,
+    [{ sku_id: riceSku.id, qty: 5, unit_price: 420, payment_method: 'cash' }],
+    todayStr,
+    undefined,
+    ord.order_code
+  );
+  assert.ok(saleCommit.receipt_id);
+
+  // Re-redeeming same ORD code must reject with 409
+  await assert.rejects(
+    () => store.redeemPosCode(shop, { code: ord.order_code }),
+    (err: unknown) => (err as { status?: number })?.status === 409
+  );
+
+  // Vendor affiliate ROI reflects GMV 2100 & 5% commission = 105 KES, plus 5260 expense journal
+  const roi = await store.getBusinessAffiliateRoi(shop);
+  assert.equal(roi.affiliate_opt_in, true);
+  assert.equal(roi.summary.redeemed_and_paid_count, 1);
+  assert.equal(roi.summary.attributed_gmv_kes, 2100);
+  assert.equal(roi.summary.total_commission_owed_kes, 105);
+
+  const bizErp = await store.getBusinessErpSummary(shop, todayStr.slice(0, 7));
+  assert.equal(bizErp.statements.trial_balance.balanced, true);
+  assert.ok(bizErp.recent_journals.some((j) => j.source_type === 'AFFILIATE'));
+
+  // Admin SaaS ERP captures subscription revenue, platform expenses, 4045 affiliate commission, and balances cleanly
+  await store.adminCreateSaasExpense(admin, {
+    category_code: '5210',
+    title: 'Domain & DNS Renewal',
+    vendor_name: 'Cloudflare',
+    amount_kes: 500,
+    expense_date: todayStr,
+    payment_method: 'card',
+  });
+  const adminErp = await store.adminGetSaasErpSummary(admin, todayStr.slice(0, 7));
+  assert.equal(adminErp.revenue_streams.affiliate_commission_revenue_4045_kes, 105);
+  assert.equal(adminErp.expense_totals.infra_api_5210_kes, 500);
+  assert.equal(adminErp.statements.trial_balance.balanced, true);
+  assert.equal(adminErp.statements.balance_sheet.balanced, true);
+});
+
+test('Zero-Card D1 Inline WebP uploadCanonicalMedia deduplicates identical bytes and rejects >105KB payloads', async () => {
+  const kv = new MemoryKvClient();
+  const store = new HouseholdStore(kv);
+  const vendor = makeTestUser({ uid: 'usr_med_1', username: 'media_shop', role: 'vendor' });
+
+  const tinyWebpBase64 = Buffer.from('RIFF\x1a\x00\x00\x00WEBPVP8 \x0e\x00\x00\x00\x30\x01\x00\x9d\x01\x2a\x01\x00\x01\x00').toString('base64');
+  const dataUrl = `data:image/webp;base64,${tinyWebpBase64}`;
+
+  const first = await store.uploadCanonicalMedia(vendor, {
+    kind: 'product',
+    data_url: dataUrl,
+    canonical_id: 'canon_milk_500ml',
+    width: 400,
+    height: 400,
+  });
+  assert.equal(first.ok, true);
+  assert.equal(first.deduplicated, false);
+  assert.equal(first.storage_adapter, 'd1_inline_webp');
+  assert.equal(first.url, '/api/media/canon_milk_500ml');
+
+  // Re-uploading same bytes (even with different canonical_id) deduplicates cleanly
+  const second = await store.uploadCanonicalMedia(vendor, {
+    kind: 'product',
+    data_url: dataUrl,
+    canonical_id: 'different_id_ignored_by_hash',
+  });
+  assert.equal(second.deduplicated, true);
+  assert.equal(second.canonical_id, 'canon_milk_500ml');
+
+  const fetched = await store.getCanonicalMedia('canon_milk_500ml');
+  assert.ok(fetched);
+  assert.equal(fetched.mime_type, 'image/webp');
+  assert.ok(fetched.bytes.length > 0);
+
+  // Oversize payload (>105KB) must reject with 413
+  const hugeBase64 = Buffer.alloc(110 * 1024, 0x41).toString('base64');
+  await assert.rejects(
+    () =>
+      store.uploadCanonicalMedia(vendor, {
+        kind: 'product',
+        data_url: `data:image/webp;base64,${hugeBase64}`,
+      }),
+    (err: unknown) => (err as { status?: number })?.status === 413
+  );
+});
+
+test('Play Store & Microsoft Store billing compliance guards plus Admin SaaS ERP wiring', () => {
+  const bizAppSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/BusinessApp.tsx'), 'utf8');
+  const erpPanelSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/BusinessErpPanel.tsx'), 'utf8');
+  const adminConsoleSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/AdminFullConsole.tsx'), 'utf8');
+  const adminErpPanelSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/AdminSaasErpPanel.tsx'), 'utf8');
+
+  // Store compliance: STK / external checkout handlers must guard on isStoreApp
+  assert.equal(bizAppSrc.includes("appPlatform === 'android_twa' || appPlatform === 'windows'"), true);
+  assert.equal(bizAppSrc.includes('!isStoreApp && etimsAddonOpen'), true);
+  assert.equal(bizAppSrc.includes('!isStoreApp ? () => selectTab(\'more\') : undefined'), true);
+  assert.equal(erpPanelSrc.includes('{isStoreApp ? ('), true);
+  assert.equal(erpPanelSrc.includes('Manage your Maze® Business plan on your Maze® Web dashboard'), true);
+  assert.equal(erpPanelSrc.includes('window.open'), false);
+
+  // Admin SaaS ERP & No-Card Policy UI wired cleanly
+  assert.equal(adminConsoleSrc.includes("id: 'saas_erp'"), true);
+  assert.equal(adminConsoleSrc.includes('d1_inline_webp'), true);
+  assert.equal(adminConsoleSrc.includes('download_urls'), true);
+  assert.equal(adminErpPanelSrc.includes('exportAdminSaasErpExcel'), true);
+  assert.equal(adminErpPanelSrc.includes('4045 · Affiliate Commission Revenue'), true);
+});
+
 
 

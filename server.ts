@@ -1188,7 +1188,8 @@ app.post(
         user,
         body.items,
         typeof body.date === 'string' ? body.date : undefined,
-        body.audit_events
+        body.audit_events,
+        typeof body.redeem_code === 'string' ? body.redeem_code : undefined
       )
     );
   })
@@ -2075,6 +2076,177 @@ app.get(
   '/api/releases',
   wrap(async (_req, res) => {
     res.json(await fetchLiveReleases());
+  })
+);
+
+// ---------- Canonical WebP Media Upload & Serving ----------
+app.post(
+  '/api/media/upload',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json(await store.uploadCanonicalMedia(user, body));
+  })
+);
+
+app.get(
+  '/api/media/:id',
+  wrap(async (req, res) => {
+    const store = getStore();
+    const media = await store.getCanonicalMedia(String(req.params.id || ''));
+    if (!media) {
+      res.status(404).json({ error: 'Media not found' });
+      return;
+    }
+    res.setHeader('Content-Type', media.mime_type);
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.send(media.bytes);
+  })
+);
+
+function assertNotReadOnlyStaffNode(req: express.Request): void {
+  const role = String(req.header('x-staff-role') || '').trim().toLowerCase();
+  if (role === 'accountant' || role === 'auditor') {
+    throw new ApiError(403, 'Read-only Accountant/Auditor role cannot modify ledgers or sales.');
+  }
+}
+
+// ---------- Business Double-Entry ERP, Fixed Assets & Affiliate ROI ----------
+app.get(
+  '/api/business/erp/summary',
+  wrap(async (req, res) => {
+    const { store, user } = await requireSession(req);
+    const periodYm = typeof req.query.period_ym === 'string' ? req.query.period_ym : undefined;
+    res.json(await store.getBusinessErpSummary(user, periodYm));
+  })
+);
+
+app.post(
+  '/api/business/erp/manual-journal',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    assertNotReadOnlyStaffNode(req);
+    res.json(await store.postManualErpJournal(user, body));
+  })
+);
+
+app.get(
+  '/api/business/erp/assets',
+  wrap(async (req, res) => {
+    const { store, user } = await requireSession(req);
+    res.json(await store.listFixedAssets(user));
+  })
+);
+
+app.post(
+  '/api/business/erp/assets',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    assertNotReadOnlyStaffNode(req);
+    res.json(await store.createFixedAsset(user, body));
+  })
+);
+
+app.post(
+  '/api/business/erp/depreciate',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    assertNotReadOnlyStaffNode(req);
+    const periodYm = typeof body.period_ym === 'string' ? body.period_ym : undefined;
+    res.json(await store.runMonthlyDepreciation(user, periodYm));
+  })
+);
+
+app.get(
+  '/api/business/erp/affiliate-roi',
+  wrap(async (req, res) => {
+    const { store, user } = await requireSession(req);
+    res.json(await store.getBusinessAffiliateRoi(user));
+  })
+);
+
+// ---------- Multi-Vendor E-Commerce Mall, Store Mini-Pages & POS Code Redemption ----------
+app.get(
+  '/api/marketplace/storefront',
+  wrap(async (req, res) => {
+    const store = getStore();
+    res.json(
+      await store.getMarketplaceStorefront({
+        q: typeof req.query.q === 'string' ? req.query.q : undefined,
+        category: typeof req.query.category === 'string' ? req.query.category : undefined,
+        county: typeof req.query.county === 'string' ? req.query.county : undefined,
+        town: typeof req.query.town === 'string' ? req.query.town : undefined,
+        dealsOnly: req.query.deals_only === '1',
+      })
+    );
+  })
+);
+
+app.get(
+  '/api/marketplace/store/:slug',
+  wrap(async (req, res) => {
+    const store = getStore();
+    res.json(await store.getMarketplaceStoreBySlug(String(req.params.slug || '')));
+  })
+);
+
+app.post(
+  '/api/marketplace/orders',
+  wrap(async (req, res) => {
+    const store = getStore();
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    res.json(await store.createMarketplaceOrders(body, resolveRequestBaseUrl(req)));
+  })
+);
+
+app.post(
+  '/api/marketplace/claims',
+  wrap(async (req, res) => {
+    const store = getStore();
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    res.json(await store.claimMarketplaceVoucher(body));
+  })
+);
+
+app.get(
+  '/api/business/orders',
+  wrap(async (req, res) => {
+    const { store, user } = await requireSession(req);
+    res.json(await store.listBusinessOrders(user));
+  })
+);
+
+app.post(
+  '/api/business/orders/status',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    assertNotReadOnlyStaffNode(req);
+    res.json(await store.updateBusinessOrderStatus(user, body));
+  })
+);
+
+app.post(
+  '/api/business/pos/redeem-code',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json(await store.redeemPosCode(user, body));
+  })
+);
+
+// ---------- Super-Admin Double-Entry SaaS Platform ERP ----------
+app.get(
+  '/api/admin/erp/summary',
+  wrap(async (req, res) => {
+    const { store, user } = await requireSession(req);
+    const periodYm = typeof req.query.period_ym === 'string' ? req.query.period_ym : undefined;
+    res.json(await store.adminGetSaasErpSummary(user, periodYm));
+  })
+);
+
+app.post(
+  '/api/admin/erp/expenses',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    res.json(await store.adminCreateSaasExpense(user, body));
   })
 );
 

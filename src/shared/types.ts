@@ -1266,6 +1266,15 @@ export interface BusinessEntitlementSummary {
   feature_gates: BusinessFeatureGates;
 }
 
+export type MediaStorageMode = 'd1_inline_webp' | 'cloudflare_r2';
+
+export interface PolicyDownloadUrls {
+  android_consumer?: string;
+  android_business?: string;
+  windows_consumer?: string;
+  windows_business?: string;
+}
+
 export interface Policies {
   setup_guide: string;
   privacy_policy: string;
@@ -1276,6 +1285,8 @@ export interface Policies {
   updated: string;
   policy_revision?: number;
   pricing?: PlatformPricingConfig;
+  storage_mode?: MediaStorageMode;
+  download_urls?: PolicyDownloadUrls;
 }
 
 export interface ChatMessage {

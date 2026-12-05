@@ -13207,10 +13207,13 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           .prepare('SELECT media_id, canonical_id, content_hash, r2_key, mime_type, size_bytes FROM canonical_media WHERE canonical_id = ? OR content_hash = ? LIMIT 1')
           .bind(canonicalId, contentHash)
           .first<{ media_id: string; canonical_id: string; content_hash: string; r2_key: string; mime_type: string; size_bytes: number }>();
+        const activePolicies = await getPolicies(env.DB);
+        const preferredMode = activePolicies.storage_mode === 'cloudflare_r2' ? 'cloudflare_r2' : 'd1_inline_webp';
         if (existingByCanon) {
           return json({
             ok: true,
             deduplicated: true,
+            storage_adapter: preferredMode,
             media_id: existingByCanon.media_id,
             canonical_id: existingByCanon.canonical_id,
             url: `/api/media/${encodeURIComponent(existingByCanon.canonical_id)}`,
@@ -13221,10 +13224,13 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const mediaId = `med_${randomHex(6)}`;
         const r2Key = `media/${canonicalId}.webp`;
         let inlineFallback: string | null = null;
-        if (env.VAULT_R2 && typeof env.VAULT_R2.put === 'function') {
+        let usedAdapter: 'd1_inline_webp' | 'cloudflare_r2' = 'd1_inline_webp';
+        if (preferredMode === 'cloudflare_r2' && env.VAULT_R2 && typeof env.VAULT_R2.put === 'function') {
           await env.VAULT_R2.put(r2Key, bytes, { httpMetadata: { contentType: mimeType } });
+          usedAdapter = 'cloudflare_r2';
         } else {
           inlineFallback = m[2];
+          usedAdapter = 'd1_inline_webp';
         }
         await env.DB
           .prepare(
@@ -13248,6 +13254,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         return json({
           ok: true,
           deduplicated: false,
+          storage_adapter: usedAdapter,
           media_id: mediaId,
           canonical_id: canonicalId,
           url: `/api/media/${encodeURIComponent(canonicalId)}`,

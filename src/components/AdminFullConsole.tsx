@@ -11,6 +11,7 @@ import {
   Download,
   FileSpreadsheet,
   KeyRound,
+  Landmark,
   Layers,
   Megaphone,
   Plus,
@@ -31,6 +32,7 @@ import {
 } from 'lucide-react';
 import { api } from '../lib/api.ts';
 import { downloadTextPdf } from '../lib/pdfGenerator.ts';
+import { AdminSaasErpPanel } from './AdminSaasErpPanel.tsx';
 import { ProductThumbnail } from './ProductThumbnail.tsx';
 import {
   SUBSCRIPTION_TIER_ORDER,
@@ -60,6 +62,7 @@ import {
 
 export type AdminConsoleSection =
   | 'summary'
+  | 'saas_erp'
   | 'payments'
   | 'plans'
   | 'stk'
@@ -1122,6 +1125,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
     badge?: number;
   }> = [
     { id: 'summary', label: 'Summary & P&L', icon: BarChart3 },
+    { id: 'saas_erp', label: 'SaaS ERP', icon: Landmark },
     { id: 'payments', label: 'Payments & Approvals', icon: CreditCard, badge: pendingCount },
     { id: 'plans', label: 'Plans & 21 Verticals', icon: Layers },
     { id: 'stk', label: 'M-Pesa STK Vault', icon: KeyRound },
@@ -1274,6 +1278,15 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
+          )}
+
+          {section === 'saas_erp' && (
+            <AdminSaasErpPanel
+              sessionToken={session.token}
+              onNotify={(msg, tone) =>
+                setFeedback({ type: tone === 'err' ? 'err' : 'ok', text: msg })
+              }
+            />
           )}
 
           {/* 1. SUMMARY & P&L */}
@@ -3778,6 +3791,120 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                       onChange={(e) => setPolicyDraft((s) => ({ ...s, android_download_url: e.target.value }))}
                       className="w-full min-h-[38px] rounded-xl border border-slate-300 px-3 py-1.5 text-sm"
                     />
+                  </div>
+                </div>
+
+                {/* No-Card Media Storage Adapter & /downloads Direct Artifact Overrides */}
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Media Storage Adapter
+                      </label>
+                      <select
+                        value={policyDraft.storage_mode || 'd1_inline_webp'}
+                        onChange={(e) =>
+                          setPolicyDraft((s) => ({
+                            ...s,
+                            storage_mode: e.target.value as 'd1_inline_webp' | 'cloudflare_r2',
+                          }))
+                        }
+                        className="w-full min-h-[38px] rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-900"
+                      >
+                        <option value="d1_inline_webp">
+                          Zero-Card D1 Inline WebP (&lt;80KB) — Default
+                        </option>
+                        <option value="cloudflare_r2">
+                          Cloudflare R2 Bucket Storage
+                        </option>
+                      </select>
+                      <p className="text-[11px] text-slate-500 mt-1">
+                        Zero-Card mode stores deduplicated WebP images inside D1/KV with zero R2 billing card required.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 border-t border-slate-200/80">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Consumer Android APK URL (/downloads)
+                      </label>
+                      <input
+                        type="url"
+                        value={policyDraft.download_urls?.android_consumer || ''}
+                        onChange={(e) =>
+                          setPolicyDraft((s) => ({
+                            ...s,
+                            download_urls: {
+                              ...s.download_urls,
+                              android_consumer: e.target.value || undefined,
+                            },
+                          }))
+                        }
+                        placeholder="https://.../maze-consumer.apk (blank = GitHub release)"
+                        className="w-full min-h-[36px] rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Business POS Android APK URL (/downloads)
+                      </label>
+                      <input
+                        type="url"
+                        value={policyDraft.download_urls?.android_business || ''}
+                        onChange={(e) =>
+                          setPolicyDraft((s) => ({
+                            ...s,
+                            download_urls: {
+                              ...s.download_urls,
+                              android_business: e.target.value || undefined,
+                            },
+                          }))
+                        }
+                        placeholder="https://.../maze-business.apk (blank = GitHub release)"
+                        className="w-full min-h-[36px] rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Consumer Windows EXE URL (/downloads)
+                      </label>
+                      <input
+                        type="url"
+                        value={policyDraft.download_urls?.windows_consumer || ''}
+                        onChange={(e) =>
+                          setPolicyDraft((s) => ({
+                            ...s,
+                            download_urls: {
+                              ...s.download_urls,
+                              windows_consumer: e.target.value || undefined,
+                            },
+                          }))
+                        }
+                        placeholder="https://.../Maze-Consumer-Setup.exe (blank = GitHub release)"
+                        className="w-full min-h-[36px] rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Business POS Windows EXE URL (/downloads)
+                      </label>
+                      <input
+                        type="url"
+                        value={policyDraft.download_urls?.windows_business || ''}
+                        onChange={(e) =>
+                          setPolicyDraft((s) => ({
+                            ...s,
+                            download_urls: {
+                              ...s.download_urls,
+                              windows_business: e.target.value || undefined,
+                            },
+                          }))
+                        }
+                        placeholder="https://.../Maze-Business-Setup.exe (blank = GitHub release)"
+                        className="w-full min-h-[36px] rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                      />
+                    </div>
                   </div>
                 </div>
 

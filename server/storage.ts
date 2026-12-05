@@ -149,6 +149,29 @@ import {
   transmitOscuSalesReceipt,
 } from '../src/shared/etimsCrypto.ts';
 import {
+  buildBalancedJournalEntry,
+  buildJournalForCreditNote,
+  buildJournalForDeniPayment,
+  buildJournalForDepreciation,
+  buildJournalForPosSalesBatch,
+  buildJournalForRestocksAndExpenses,
+  buildStatementsFromBalances,
+  computeCashRunwayForecast,
+  computeDeniEclAging,
+  computeStarterTasteSummary,
+  computeVerticalSpecificKpis,
+  DEFAULT_FX_RATES_TO_KES,
+  seedChartOfAccountsForBusiness,
+} from '../src/shared/erpAccounting.ts';
+import {
+  buildAdminSaasErpSummary,
+  buildStorefrontDirectoryAndDeals,
+  buildVendorOrderFromCatalog,
+  generateShortCode,
+  hashShopperIdentifier,
+  normalizeStoreSlug,
+} from '../src/shared/marketplaceErpCore.ts';
+import {
   ANNOUNCEMENTS_THREAD_ID,
   type ActiveSessionInfo,
   type AdminAccountSummary,
@@ -223,6 +246,20 @@ import {
   type VaultEnvelope,
   type EncryptedVaultRecord,
   type EncryptedFileMeta,
+  type AccountBalanceRollup,
+  type AdminSaasErpResponse,
+  type AdminSaasExpense,
+  type AffiliateAttributionRecord,
+  type BusinessAffiliateRoiResponse,
+  type BusinessErpSummaryResponse,
+  type CoaAccount,
+  type ErpCurrencyCode,
+  type FixedAssetRecord,
+  type JournalEntryRecord,
+  type JournalLineInput,
+  type MarketplaceFulfillmentMode,
+  type MarketplaceOrder,
+  type MarketplaceOrderPaymentMethod,
 } from '../src/shared/types.ts';
 import { mailerMode, sendPasswordResetCode, sendVerificationCode } from './mailer.ts';
 
@@ -276,6 +313,11 @@ export const PLATFORM_STK_PROFILES_KEY = `${KEY_PREFIX}sys:platform_stk_profiles
 export const ADMIN_AUDIT_LOGS_KEY = `${KEY_PREFIX}sys:admin_audit_logs`;
 export const FAILED_STK_LOGS_KEY = `${KEY_PREFIX}sys:failed_stk_logs`;
 export const LEGACY_PITCH_PURGE_KEY = `${KEY_PREFIX}migration:purge_legacy_pitch_v1`;
+export const ERP_STATE_PREFIX = `${KEY_PREFIX}vendor:erp:`;
+export const CANONICAL_MEDIA_KEY = `${KEY_PREFIX}sys:canonical_media`;
+export const MARKETPLACE_ORDERS_KEY = `${KEY_PREFIX}market:orders`;
+export const AFFILIATE_ATTRS_KEY = `${KEY_PREFIX}market:attributions`;
+export const ADMIN_SAAS_EXPENSES_KEY = `${KEY_PREFIX}sys:admin_saas_expenses`;
 export const MAX_ENCRYPTED_BLOB_WIRE_BYTES = 2 * 1024 * 1024 + 4096;
 const FILE_ID_RE = /^[A-Za-z0-9_-]{12,64}$/;
 const ACCOUNT_SHARD_COUNT = 32;
@@ -1006,6 +1048,26 @@ function normalizeVendorProfile(raw: unknown, requireFields = false): VendorProf
     typeof rec.growth_trial_ends_at === 'string' && rec.growth_trial_ends_at.trim()
       ? rec.growth_trial_ends_at.trim().slice(0, 40)
       : undefined;
+  const affiliate_opt_in =
+    rec.affiliate_opt_in !== undefined ? Boolean(rec.affiliate_opt_in) : undefined;
+  const rawAffRate = Number(rec.affiliate_commission_rate);
+  const affiliate_commission_rate =
+    Number.isFinite(rawAffRate) && rawAffRate >= 0
+      ? Math.round(Math.min(35, Math.max(0, rawAffRate)) * 10) / 10
+      : undefined;
+  const store_slug =
+    typeof rec.store_slug === 'string' && rec.store_slug.trim()
+      ? normalizeStoreSlug(rec.store_slug, shop_name)
+      : shop_name
+        ? normalizeStoreSlug(undefined, shop_name)
+        : undefined;
+  const banner_image_url =
+    rec.banner_image_url !== undefined ? sanitizeProductPhotoDataUrl(rec.banner_image_url) : undefined;
+  const local_delivery_enabled =
+    rec.local_delivery_enabled !== undefined ? Boolean(rec.local_delivery_enabled) : undefined;
+  const rawDelFee = Number(rec.local_delivery_fee_kes);
+  const local_delivery_fee_kes =
+    Number.isFinite(rawDelFee) && rawDelFee >= 0 ? Math.min(10000, Math.round(rawDelFee)) : undefined;
 
   if (requireFields) {
     if (!county || !isValidKenyanCounty(county)) {
@@ -1058,6 +1120,12 @@ function normalizeVendorProfile(raw: unknown, requireFields = false): VendorProf
     ...(trial_plan ? { trial_plan } : {}),
     ...(growth_trial_started_at ? { growth_trial_started_at } : {}),
     ...(growth_trial_ends_at ? { growth_trial_ends_at } : {}),
+    ...(affiliate_opt_in !== undefined ? { affiliate_opt_in } : {}),
+    ...(affiliate_commission_rate !== undefined ? { affiliate_commission_rate } : {}),
+    ...(store_slug ? { store_slug } : {}),
+    ...(banner_image_url ? { banner_image_url } : {}),
+    ...(local_delivery_enabled !== undefined ? { local_delivery_enabled } : {}),
+    ...(local_delivery_fee_kes !== undefined ? { local_delivery_fee_kes } : {}),
     ...(resolvedGeo ? { lat: resolvedGeo.lat, lng: resolvedGeo.lng } : {}),
   };
 }
@@ -4368,6 +4436,8 @@ export class HouseholdStore {
         {
           ...payload,
           pricing: payload.pricing ?? existing.pricing,
+          storage_mode: payload.storage_mode ?? existing.storage_mode,
+          download_urls: payload.download_urls !== undefined ? payload.download_urls : existing.download_urls,
         },
         nowUtcIso().slice(0, 19)
       );
@@ -5640,11 +5710,22 @@ export class HouseholdStore {
         added.push(entry);
       }
       doc.restocks = [...added, ...doc.restocks];
-      return { changed: true, result: { skus: doc.skus, restocks: doc.restocks } };
+      return { changed: true, result: { skus: doc.skus, restocks: doc.restocks, added } };
     });
 
     await this.rebuildPublicVendorListings(user, result.skus);
     await this.stampVendorActivity(user.uid, { last_stock_update_at: stamp }).catch(() => undefined);
+    if (Array.isArray(result.added) && result.added.length > 0) {
+      const coa = await this.ensureBusinessCoaSeededNode(user.uid, user.vendor_profile?.business_type);
+      const rj = buildJournalForRestocksAndExpenses({
+        journalId: `j_rst_${result.added[0]?.id || Date.now().toString(36)}`,
+        businessId: user.uid,
+        entryDate: cleanDate,
+        restocks: result.added,
+        createdBy: user.username,
+      });
+      await this.postBalancedJournalNode(user.uid, rj, coa).catch(() => undefined);
+    }
     const vp = user.vendor_profile;
     if (vp) {
       const pubSkus = result.skus.filter((s) => s.published && s.sell_price > 0).slice(0, 60);
@@ -5666,7 +5747,7 @@ export class HouseholdStore {
         ).catch(() => undefined);
       }
     }
-    return result;
+    return { skus: result.skus, restocks: result.restocks };
   }
 
   async manageVendorRestock(user: StoredUserRecord, payload: Record<string, unknown>) {
@@ -5740,7 +5821,8 @@ export class HouseholdStore {
     user: StoredUserRecord,
     itemsRaw: unknown,
     dateIso?: string,
-    auditEventsRaw?: unknown
+    auditEventsRaw?: unknown,
+    redeemCode?: string
   ) {
     if (!Array.isArray(itemsRaw) || itemsRaw.length === 0) {
       throw new ApiError(400, 'Select at least one SKU sale');
@@ -5798,6 +5880,7 @@ export class HouseholdStore {
             etimsCmcEnc: doc.etims_cmc_enc || null,
             eventTicketDeltas: [] as Array<{ eventId: string; soldDelta: number }>,
             needsPublicListingWrite: false,
+            addedSales: [] as VendorSale[],
           },
         };
       }
@@ -6239,6 +6322,7 @@ export class HouseholdStore {
           etimsCmcEnc: doc.etims_cmc_enc || null,
           eventTicketDeltas,
           needsPublicListingWrite,
+          addedSales: added,
         },
       };
     });
@@ -6326,6 +6410,37 @@ export class HouseholdStore {
     if (commit.needsPublicListingWrite) {
       await this.rebuildPublicVendorListings(user, commit.skus);
     }
+    if (Array.isArray(commit.addedSales) && commit.addedSales.length > 0) {
+      const coa = await this.ensureBusinessCoaSeededNode(user.uid, user.vendor_profile?.business_type);
+      const posJournal = buildJournalForPosSalesBatch({
+        journalId: `j_pos_${commit.receipt_id}`,
+        businessId: user.uid,
+        businessType: user.vendor_profile?.business_type,
+        entryDate: cleanDate,
+        receiptId: commit.receipt_id,
+        receiptNo: commit.receipt_no,
+        sales: commit.addedSales,
+        createdBy: commit.addedSales[0]?.cashier_name || user.username,
+      });
+      await this.postBalancedJournalNode(user.uid, posJournal, coa).catch(() => undefined);
+      const cleanRedeemCode = typeof redeemCode === 'string' ? redeemCode.trim() : '';
+      if (cleanRedeemCode) {
+        const totalOrderKes = commit.addedSales.reduce((acc, row) => acc + Number(row.total || 0), 0);
+        const kraNo =
+          commit.addedSales[0]?.etims?.receipt_no ||
+          (commit.addedSales[0]?.etims?.cur_rcpt_no
+            ? String(commit.addedSales[0]?.etims?.cur_rcpt_no)
+            : commit.receipt_no);
+        await this.redeemAffiliateCodeOnSaleNode({
+          user,
+          redeemCode: cleanRedeemCode,
+          saleId: commit.addedSales[0]?.id || commit.receipt_id,
+          kraRcptNo: kraNo,
+          actualOrderTotalKes: totalOrderKes,
+          coa,
+        }).catch(() => undefined);
+      }
+    }
     return {
       skus: commit.skus,
       sales: commit.sales,
@@ -6350,7 +6465,15 @@ export class HouseholdStore {
     if (!id) throw new ApiError(400, 'Missing sale id');
     const stamp = nowUtcIso();
 
-    const result = await this.mutateVendorState(user.uid, (doc) => {
+    const result = await this.mutateVendorState<{
+      skus: VendorSku[];
+      sales: VendorSale[];
+      pos_audit_events?: PosAuditEvent[];
+      eventDelta: { eventId: string; soldDelta: number } | null;
+      deniRepayment?: CreditRepaymentRecord;
+      deniTargetReceiptId?: string;
+      deniCustomerName?: string;
+    }>(user.uid, (doc) => {
       const idx = doc.sales.findIndex((s) => s.id === id);
       if (idx < 0) throw new ApiError(404, 'Sale record not found');
       const existing = doc.sales[idx];
@@ -6375,8 +6498,8 @@ export class HouseholdStore {
           result: {
             skus: doc.skus,
             sales: doc.sales,
-            pos_audit_events: undefined as PosAuditEvent[] | undefined,
-            eventDelta: null as { eventId: string; soldDelta: number } | null,
+            pos_audit_events: undefined,
+            eventDelta: null,
           },
         };
       }
@@ -6458,8 +6581,11 @@ export class HouseholdStore {
           result: {
             skus: doc.skus,
             sales: doc.sales,
-            pos_audit_events: undefined as PosAuditEvent[] | undefined,
-            eventDelta: null as { eventId: string; soldDelta: number } | null,
+            pos_audit_events: undefined,
+            eventDelta: null,
+            deniRepayment: repayment,
+            deniTargetReceiptId: targetReceiptKey,
+            deniCustomerName: receiptLines[0]?.customer_name,
           },
         };
       }
@@ -6628,6 +6754,20 @@ export class HouseholdStore {
     }
 
     await this.rebuildPublicVendorListings(user, result.skus);
+    if (result.deniRepayment && result.deniTargetReceiptId) {
+      const coa = await this.ensureBusinessCoaSeededNode(user.uid, user.vendor_profile?.business_type);
+      const dj = buildJournalForDeniPayment({
+        journalId: `j_deni_${result.deniRepayment.id}`,
+        businessId: user.uid,
+        entryDate: result.deniRepayment.date,
+        saleId: result.deniTargetReceiptId,
+        amountKes: result.deniRepayment.amount,
+        method: result.deniRepayment.method,
+        customerName: result.deniCustomerName,
+        createdBy: user.username,
+      });
+      await this.postBalancedJournalNode(user.uid, dj, coa).catch(() => undefined);
+    }
     return {
       skus: result.skus,
       sales: result.sales,
@@ -9148,6 +9288,7 @@ export class HouseholdStore {
           pendingQueueItem,
           cmcEnc: doc.etims_cmc_enc || null,
           eventTicketDeltas,
+          cnSales,
         },
       };
     });
@@ -9217,6 +9358,20 @@ export class HouseholdStore {
     }
 
     await this.rebuildPublicVendorListings(user, commit.skus);
+    if (Array.isArray(commit.cnSales) && commit.cnSales.length > 0) {
+      const coa = await this.ensureBusinessCoaSeededNode(user.uid, user.vendor_profile?.business_type);
+      const cnJournal = buildJournalForCreditNote({
+        journalId: `j_cn_${commit.credit_note_receipt_id}`,
+        businessId: user.uid,
+        entryDate: (commit.cnSales[0]?.date || todayIso()).slice(0, 10),
+        cnReceiptId: commit.credit_note_receipt_id,
+        cnReceiptNo: commit.credit_note_receipt_no,
+        cnSales: commit.cnSales,
+        restockInventory: Boolean(commit.refund_restocked),
+        createdBy: user.username,
+      });
+      await this.postBalancedJournalNode(user.uid, cnJournal, coa).catch(() => undefined);
+    }
     return {
       skus: commit.skus,
       sales: commit.sales,
@@ -12580,5 +12735,1115 @@ export class HouseholdStore {
       maxDistanceKm,
       limit,
     });
+  }
+
+  // ---------- Canonical WebP Media Storage (D1/KV Inline WebP Default + R2 Toggle) ----------
+
+  async uploadCanonicalMedia(
+    user: StoredUserRecord,
+    payload: Record<string, unknown>
+  ): Promise<{
+    ok: boolean;
+    deduplicated: boolean;
+    storage_adapter: 'd1_inline_webp' | 'cloudflare_r2';
+    media_id: string;
+    canonical_id: string;
+    url: string;
+    size_bytes: number;
+  }> {
+    const dataUrl = String(payload.data_url || '').trim();
+    const m = dataUrl.match(/^data:(image\/(?:webp|jpeg|png));base64,([A-Za-z0-9+/=]+)$/i);
+    if (!m) {
+      throw new ApiError(400, 'Upload a compressed WebP or JPEG data URL (under 80KB).');
+    }
+    const mimeType = m[1].toLowerCase();
+    const bin = Buffer.from(m[2], 'base64');
+    if (bin.length > 105 * 1024) {
+      throw new ApiError(413, 'Media exceeds WebP target. Please compress before upload.');
+    }
+    const contentHash = crypto.createHash('sha256').update(bin).digest('hex');
+    const requestedCanon = String(payload.canonical_id || '').trim().slice(0, 120);
+    const canonicalId = requestedCanon || `hash_${contentHash.slice(0, 24)}`;
+    const policies = await this.getPolicies();
+    const preferredMode = policies.storage_mode === 'cloudflare_r2' ? 'cloudflare_r2' : 'd1_inline_webp';
+
+    interface CanonicalMediaDocEntry {
+      media_id: string;
+      canonical_id: string;
+      content_hash: string;
+      mime_type: string;
+      width: number;
+      height: number;
+      size_bytes: number;
+      base64: string;
+      uploaded_by: string;
+      created_at: string;
+    }
+
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const raw = await this.kv.get(CANONICAL_MEDIA_KEY);
+      const map = decodePayload<Record<string, CanonicalMediaDocEntry>>(raw) || {};
+      const existing = Object.values(map).find(
+        (entry) => entry.canonical_id === canonicalId || entry.content_hash === contentHash
+      );
+      if (existing) {
+        return {
+          ok: true,
+          deduplicated: true,
+          storage_adapter: preferredMode,
+          media_id: existing.media_id,
+          canonical_id: existing.canonical_id,
+          url: `/api/media/${encodeURIComponent(existing.canonical_id)}`,
+          size_bytes: existing.size_bytes,
+        };
+      }
+      const mediaId = `med_${crypto.randomBytes(6).toString('hex')}`;
+      map[canonicalId] = {
+        media_id: mediaId,
+        canonical_id: canonicalId,
+        content_hash: contentHash,
+        mime_type: mimeType,
+        width: Math.max(0, Math.round(Number(payload.width || 0))),
+        height: Math.max(0, Math.round(Number(payload.height || 0))),
+        size_bytes: bin.length,
+        base64: m[2],
+        uploaded_by: user.uid,
+        created_at: nowUtcIso(),
+      };
+      try {
+        await this.kv.saveIfUnchanged(CANONICAL_MEDIA_KEY, fingerprint(raw), encodePayload(map, true));
+        return {
+          ok: true,
+          deduplicated: false,
+          storage_adapter: 'd1_inline_webp',
+          media_id: mediaId,
+          canonical_id: canonicalId,
+          url: `/api/media/${encodeURIComponent(canonicalId)}`,
+          size_bytes: bin.length,
+        };
+      } catch (err) {
+        if (err instanceof ConflictError && attempt < 3) continue;
+        throw err;
+      }
+    }
+    throw new ApiError(409, 'Media storage is busy. Try again.');
+  }
+
+  async getCanonicalMedia(rawParam: string): Promise<{ bytes: Buffer; mime_type: string } | null> {
+    const needle = String(rawParam || '').trim();
+    if (!needle) return null;
+    const raw = await this.kv.get(CANONICAL_MEDIA_KEY);
+    const map = decodePayload<
+      Record<
+        string,
+        { media_id: string; canonical_id: string; mime_type: string; base64: string }
+      >
+    >(raw);
+    if (!map) return null;
+    const hit =
+      map[needle] ||
+      Object.values(map).find((e) => e.canonical_id === needle || e.media_id === needle) ||
+      null;
+    if (!hit?.base64) return null;
+    return {
+      bytes: Buffer.from(hit.base64, 'base64'),
+      mime_type: hit.mime_type || 'image/webp',
+    };
+  }
+
+  // ---------- Business Double-Entry ERP, Fixed Assets & Affiliate ROI ----------
+
+  private async loadBusinessErpDoc(uid: string): Promise<{
+    coa: CoaAccount[];
+    balances: AccountBalanceRollup[];
+    journals: JournalEntryRecord[];
+    fixed_assets: FixedAssetRecord[];
+  }> {
+    const raw = await this.kv.get(ERP_STATE_PREFIX + uid);
+    const parsed = decodePayload<{
+      coa?: CoaAccount[];
+      balances?: AccountBalanceRollup[];
+      journals?: JournalEntryRecord[];
+      fixed_assets?: FixedAssetRecord[];
+    }>(raw);
+    return {
+      coa: Array.isArray(parsed?.coa) ? parsed.coa : [],
+      balances: Array.isArray(parsed?.balances) ? parsed.balances : [],
+      journals: Array.isArray(parsed?.journals) ? parsed.journals : [],
+      fixed_assets: Array.isArray(parsed?.fixed_assets) ? parsed.fixed_assets : [],
+    };
+  }
+
+  private async mutateBusinessErpDoc<T>(
+    uid: string,
+    fn: (doc: {
+      coa: CoaAccount[];
+      balances: AccountBalanceRollup[];
+      journals: JournalEntryRecord[];
+      fixed_assets: FixedAssetRecord[];
+    }) => { changed: boolean; result: T }
+  ): Promise<T> {
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const raw = await this.kv.get(ERP_STATE_PREFIX + uid);
+      const doc = decodePayload<{
+        coa?: CoaAccount[];
+        balances?: AccountBalanceRollup[];
+        journals?: JournalEntryRecord[];
+        fixed_assets?: FixedAssetRecord[];
+      }>(raw);
+      const next = {
+        coa: Array.isArray(doc?.coa) ? doc.coa : [],
+        balances: Array.isArray(doc?.balances) ? doc.balances : [],
+        journals: Array.isArray(doc?.journals) ? doc.journals : [],
+        fixed_assets: Array.isArray(doc?.fixed_assets) ? doc.fixed_assets : [],
+      };
+      const out = fn(next);
+      if (!out.changed) return out.result;
+      try {
+        await this.kv.saveIfUnchanged(
+          ERP_STATE_PREFIX + uid,
+          fingerprint(raw),
+          encodePayload(next, true)
+        );
+        return out.result;
+      } catch (err) {
+        if (err instanceof ConflictError && attempt < 4) continue;
+        throw err;
+      }
+    }
+    throw new ApiError(409, 'Accounting ledger is busy. Try again.');
+  }
+
+  private async ensureBusinessCoaSeededNode(uid: string, businessType?: string): Promise<CoaAccount[]> {
+    const seeded = seedChartOfAccountsForBusiness(uid, businessType);
+    return this.mutateBusinessErpDoc(uid, (doc) => {
+      const existingByCode = new Map(doc.coa.map((c) => [c.account_code, c]));
+      let changed = false;
+      for (const s of seeded) {
+        if (!existingByCode.has(s.account_code)) {
+          doc.coa.push(s);
+          changed = true;
+        }
+      }
+      doc.coa.sort((a, b) => a.account_code.localeCompare(b.account_code));
+      return { changed, result: doc.coa };
+    });
+  }
+
+  private async postBalancedJournalNode(
+    uid: string,
+    entry: JournalEntryRecord | null,
+    coa: CoaAccount[]
+  ): Promise<void> {
+    if (!entry || !entry.lines || entry.lines.length < 2) return;
+    await this.mutateBusinessErpDoc(uid, (doc) => {
+      if (
+        entry.source_id &&
+        entry.source_type !== 'MANUAL' &&
+        doc.journals.some(
+          (j) => j.source_type === entry.source_type && j.source_id === entry.source_id
+        )
+      ) {
+        return { changed: false, result: null };
+      }
+      const activeCoa = doc.coa.length ? doc.coa : coa;
+      const coaByCode = new Map(activeCoa.map((c) => [c.account_code, c]));
+      doc.journals = [entry, ...doc.journals].slice(0, 1500);
+      for (const ln of entry.lines || []) {
+        const acct = coaByCode.get(ln.account_code);
+        const debitNormal = acct ? acct.normal_side === 'DEBIT' : true;
+        const netDelta = debitNormal ? ln.debit_kes - ln.credit_kes : ln.credit_kes - ln.debit_kes;
+        const existingBal = doc.balances.find(
+          (b) => b.account_code === ln.account_code && b.period_ym === entry.period_ym
+        );
+        if (existingBal) {
+          existingBal.debit_total = roundHalfUp2(existingBal.debit_total + ln.debit_kes);
+          existingBal.credit_total = roundHalfUp2(existingBal.credit_total + ln.credit_kes);
+          existingBal.net_balance = roundHalfUp2(existingBal.net_balance + netDelta);
+          existingBal.updated_at = entry.created_at;
+        } else {
+          doc.balances.push({
+            business_id: uid,
+            account_code: ln.account_code,
+            period_ym: entry.period_ym,
+            debit_total: roundHalfUp2(ln.debit_kes),
+            credit_total: roundHalfUp2(ln.credit_kes),
+            net_balance: roundHalfUp2(netDelta),
+            updated_at: entry.created_at,
+          });
+        }
+      }
+      return { changed: true, result: null };
+    });
+  }
+
+  private async backfillBusinessErpIfEmptyNode(
+    user: StoredUserRecord,
+    state: VendorStateDocument
+  ): Promise<CoaAccount[]> {
+    const coa = await this.ensureBusinessCoaSeededNode(user.uid, user.vendor_profile?.business_type);
+    const cur = await this.loadBusinessErpDoc(user.uid);
+    if (cur.journals.length > 0) return cur.coa.length ? cur.coa : coa;
+
+    const groupedSales = new Map<string, VendorSale[]>();
+    for (const s of (state.sales || []).slice(0, 300)) {
+      const key = s.receipt_id || s.id;
+      const arr = groupedSales.get(key) || [];
+      arr.push(s);
+      groupedSales.set(key, arr);
+    }
+    for (const [rcptId, lines] of groupedSales.entries()) {
+      const hasCn = lines.some((l) => l.rcpt_ty_cd === 'R');
+      if (hasCn) {
+        const cn = buildJournalForCreditNote({
+          journalId: `j_bf_cn_${rcptId.slice(0, 18)}`,
+          businessId: user.uid,
+          entryDate: (lines[0]?.date || nowUtcIso()).slice(0, 10),
+          cnReceiptId: rcptId,
+          cnReceiptNo: lines[0]?.receipt_no || rcptId,
+          cnSales: lines,
+          restockInventory: Boolean(lines[0]?.refund_restocked),
+          createdBy: user.username,
+        });
+        await this.postBalancedJournalNode(user.uid, cn, coa).catch(() => undefined);
+      } else {
+        const j = buildJournalForPosSalesBatch({
+          journalId: `j_bf_pos_${rcptId.slice(0, 18)}`,
+          businessId: user.uid,
+          businessType: user.vendor_profile?.business_type,
+          entryDate: (lines[0]?.date || nowUtcIso()).slice(0, 10),
+          receiptId: rcptId,
+          receiptNo: lines[0]?.receipt_no || rcptId,
+          sales: lines,
+          createdBy: user.username,
+        });
+        await this.postBalancedJournalNode(user.uid, j, coa).catch(() => undefined);
+      }
+    }
+    const restocksSlice = (state.restocks || []).slice(0, 100);
+    if (restocksSlice.length > 0) {
+      const rj = buildJournalForRestocksAndExpenses({
+        journalId: `j_bf_rst_${user.uid.slice(0, 10)}`,
+        businessId: user.uid,
+        entryDate: (restocksSlice[0]?.date || nowUtcIso()).slice(0, 10),
+        restocks: restocksSlice,
+        createdBy: user.username,
+      });
+      await this.postBalancedJournalNode(user.uid, rj, coa).catch(() => undefined);
+    }
+    return coa;
+  }
+
+  private async redeemAffiliateCodeOnSaleNode(opts: {
+    user: StoredUserRecord;
+    redeemCode: string;
+    saleId: string;
+    kraRcptNo: string;
+    actualOrderTotalKes: number;
+    coa: CoaAccount[];
+  }) {
+    const code = String(opts.redeemCode || '').trim().toUpperCase();
+    if (!code) return null;
+    const stamp = nowUtcIso();
+    const cycleYm = stamp.slice(0, 7);
+    let redeemedAttr: AffiliateAttributionRecord | null = null;
+
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const raw = await this.kv.get(AFFILIATE_ATTRS_KEY);
+      const list = decodePayload<AffiliateAttributionRecord[]>(raw) || [];
+      const idx = list.findIndex((a) => a.code === code && a.business_id === opts.user.uid);
+      if (idx < 0) return null;
+      const cur = list[idx];
+      const prof = opts.user.vendor_profile;
+      const rate = prof?.affiliate_opt_in
+        ? Math.max(0, Math.min(35, Number(cur.commission_rate_pct || prof.affiliate_commission_rate || 5)))
+        : 0;
+      const gmv = Math.max(0, Number(opts.actualOrderTotalKes || cur.order_total_kes || 0));
+      const commissionKes = Math.round(((gmv * rate) / 100) * 100) / 100;
+      const updated: AffiliateAttributionRecord = {
+        ...cur,
+        status: 'REDEEMED_AND_PAID',
+        sale_id: opts.saleId,
+        kra_rcpt_no: opts.kraRcptNo,
+        order_total_kes: gmv,
+        commission_rate_pct: rate,
+        commission_amount_kes: commissionKes,
+        billed_cycle_ym: cycleYm,
+        redeemed_at: stamp,
+      };
+      list[idx] = updated;
+      try {
+        await this.kv.saveIfUnchanged(AFFILIATE_ATTRS_KEY, fingerprint(raw), encodePayload(list, true));
+        redeemedAttr = updated;
+        break;
+      } catch (err) {
+        if (err instanceof ConflictError && attempt < 3) continue;
+        throw err;
+      }
+    }
+
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const raw = await this.kv.get(MARKETPLACE_ORDERS_KEY);
+      const orders = decodePayload<MarketplaceOrder[]>(raw) || [];
+      const idx = orders.findIndex((o) => o.order_code === code && o.business_id === opts.user.uid);
+      if (idx < 0) break;
+      orders[idx] = {
+        ...orders[idx],
+        status: 'REDEEMED_AND_PAID',
+        payment_status: 'PAID_TO_VENDOR',
+        redeemed_sale_id: opts.saleId,
+        kra_rcpt_no: opts.kraRcptNo,
+        updated_at: stamp,
+      };
+      try {
+        await this.kv.saveIfUnchanged(MARKETPLACE_ORDERS_KEY, fingerprint(raw), encodePayload(orders, true));
+        break;
+      } catch (err) {
+        if (err instanceof ConflictError && attempt < 3) continue;
+        break;
+      }
+    }
+
+    if (redeemedAttr && redeemedAttr.commission_amount_kes > 0) {
+      const bizExp = buildBalancedJournalEntry({
+        id: `j_aff_exp_${code}`,
+        business_id: opts.user.uid,
+        entry_date: stamp.slice(0, 10),
+        source_type: 'AFFILIATE',
+        source_id: code,
+        memo: `Maze Affiliate Commission (${redeemedAttr.commission_rate_pct}%) · ${code}`,
+        created_by: opts.user.username,
+        lines: [
+          {
+            account_code: '5260',
+            debit_kes: redeemedAttr.commission_amount_kes,
+            credit_kes: 0,
+            line_memo: `Attributed GMV KES ${redeemedAttr.order_total_kes}`,
+          },
+          {
+            account_code: '2010',
+            debit_kes: 0,
+            credit_kes: redeemedAttr.commission_amount_kes,
+            line_memo: 'Payable to Maze Platform',
+          },
+        ],
+      });
+      await this.postBalancedJournalNode(opts.user.uid, bizExp, opts.coa).catch(() => undefined);
+    }
+
+    return redeemedAttr ? { code, commission_kes: redeemedAttr.commission_amount_kes } : null;
+  }
+
+  async getBusinessErpSummary(
+    user: StoredUserRecord,
+    rawPeriodYm?: string
+  ): Promise<BusinessErpSummaryResponse> {
+    const periodYm = /^\d{4}-\d{2}$/.test(String(rawPeriodYm || ''))
+      ? String(rawPeriodYm)
+      : todayIso().slice(0, 7);
+    const [state, entitlements] = await Promise.all([
+      this.loadVendorState(user.uid),
+      this.computeUserEntitlements(user),
+    ]);
+    await this.backfillBusinessErpIfEmptyNode(user, state);
+    const erpDoc = await this.loadBusinessErpDoc(user.uid);
+    const taxRegime = state.etims_config?.tax_regime || user.vendor_profile?.tax_regime || 'vat_registered';
+    const statements = buildStatementsFromBalances({
+      coa: erpDoc.coa,
+      balances: erpDoc.balances,
+      periodYm,
+      taxRegime,
+    });
+    const starterTaste = computeStarterTasteSummary({
+      sales: state.sales || [],
+      restocks: state.restocks || [],
+      statements,
+      nowIso: nowUtcIso(),
+    });
+    const verticalKpis = computeVerticalSpecificKpis({
+      businessType: user.vendor_profile?.business_type,
+      skus: state.skus || [],
+      sales: state.sales || [],
+      restocks: state.restocks || [],
+      dispatches: state.dispatches || [],
+      statements,
+    });
+    const eclAging = computeDeniEclAging(state.sales || [], nowUtcIso());
+    const avgDailyRev = starterTaste.rolling_7d_revenue_kes / 7;
+    const avgDailyOut = Math.max(
+      starterTaste.rolling_7d_cash_out_kes / 7,
+      starterTaste.monthly_fixed_overhead_kes / 30
+    );
+    const runway90d = computeCashRunwayForecast({
+      startingCashKes: statements.cash_flow.closing_cash_and_mpesa_kes,
+      avgDailyRevenueKes: avgDailyRev,
+      avgDailyOutflowKes: avgDailyOut,
+      monthlyBreakEvenTargetKes: starterTaste.monthly_break_even_revenue_kes,
+    });
+    return {
+      ok: true,
+      period_ym: periodYm,
+      business_type: normalizeBusinessVerticalId(user.vendor_profile?.business_type),
+      access_level: entitlements.feature_gates.erp_tier_access || 'preview',
+      coa: erpDoc.coa,
+      balances: erpDoc.balances,
+      starter_taste: starterTaste,
+      statements,
+      vertical_kpis: verticalKpis,
+      ecl_aging: eclAging,
+      fixed_assets: erpDoc.fixed_assets,
+      runway_90d: runway90d,
+      recent_journals: erpDoc.journals.slice(0, 40),
+    };
+  }
+
+  async postManualErpJournal(user: StoredUserRecord, payload: Record<string, unknown>) {
+    const entitlements = await this.computeUserEntitlements(user);
+    const level = entitlements.feature_gates.erp_tier_access || 'preview';
+    if (level === 'preview' || level === 'starter_taste') {
+      throw new ApiError(
+        402,
+        'Upgrade to Growth or Business to post double-entry journals.',
+        'quota_exceeded'
+      );
+    }
+    const coa = await this.ensureBusinessCoaSeededNode(user.uid, user.vendor_profile?.business_type);
+    const entryDate = /^\d{4}-\d{2}-\d{2}$/.test(String(payload.entry_date || ''))
+      ? String(payload.entry_date)
+      : todayIso();
+    const sourceType =
+      payload.source_type === 'PAYROLL' ||
+      payload.source_type === 'EXPENSE' ||
+      payload.source_type === 'FX_REVAL'
+        ? payload.source_type
+        : 'MANUAL';
+    const memo = String(payload.memo || 'Manual accounting journal').trim().slice(0, 200);
+    const currency = (['KES', 'USD', 'EUR', 'UGX', 'TZS'].includes(String(payload.currency || 'KES'))
+      ? String(payload.currency)
+      : 'KES') as ErpCurrencyCode;
+    const fxRate = Number(payload.fx_rate || DEFAULT_FX_RATES_TO_KES[currency] || 1);
+    const linesRaw = Array.isArray(payload.lines) ? (payload.lines as JournalLineInput[]) : [];
+
+    let entry: JournalEntryRecord;
+    try {
+      entry = buildBalancedJournalEntry({
+        id: `j_man_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`,
+        business_id: user.uid,
+        entry_date: entryDate,
+        source_type: sourceType,
+        memo,
+        currency,
+        fx_rate: fxRate,
+        created_by: user.username,
+        lines: linesRaw,
+      });
+    } catch (err) {
+      throw new ApiError(400, err instanceof Error ? err.message : 'Journal entry is not balanced.');
+    }
+    await this.postBalancedJournalNode(user.uid, entry, coa);
+    return { ok: true, entry };
+  }
+
+  async listFixedAssets(user: StoredUserRecord) {
+    const doc = await this.loadBusinessErpDoc(user.uid);
+    return { ok: true, assets: doc.fixed_assets };
+  }
+
+  async createFixedAsset(user: StoredUserRecord, payload: Record<string, unknown>) {
+    const entitlements = await this.computeUserEntitlements(user);
+    if (entitlements.feature_gates.erp_tier_access !== 'enterprise_actuarial') {
+      throw new ApiError(
+        402,
+        'Fixed Asset Register requires Business or Enterprise tier.',
+        'quota_exceeded'
+      );
+    }
+    const name = String(payload.name || '').trim().slice(0, 80);
+    const assetCat = String(payload.asset_category || 'Equipment').trim().slice(0, 48);
+    const purchaseDate = /^\d{4}-\d{2}-\d{2}$/.test(String(payload.purchase_date || ''))
+      ? String(payload.purchase_date)
+      : todayIso();
+    const costKes = Math.max(0, Number(payload.cost_kes || 0));
+    const salvageKes = Math.max(0, Math.min(costKes, Number(payload.salvage_value_kes || 0)));
+    const lifeMonths = Math.max(1, Math.min(360, Math.round(Number(payload.useful_life_months || 36))));
+    if (!name || costKes <= 0) {
+      throw new ApiError(400, 'Asset name and positive cost are required');
+    }
+
+    const stamp = nowUtcIso();
+    const asset: FixedAssetRecord = {
+      id: `ast_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`,
+      business_id: user.uid,
+      name,
+      asset_category: assetCat,
+      purchase_date: purchaseDate,
+      cost_kes: costKes,
+      salvage_value_kes: salvageKes,
+      useful_life_months: lifeMonths,
+      accumulated_dep_kes: 0,
+      status: 'ACTIVE',
+      created_at: stamp,
+      updated_at: stamp,
+    };
+
+    const coa = await this.ensureBusinessCoaSeededNode(user.uid, user.vendor_profile?.business_type);
+    await this.mutateBusinessErpDoc(user.uid, (doc) => {
+      doc.fixed_assets = [asset, ...doc.fixed_assets];
+      return { changed: true, result: null };
+    });
+
+    const fundingAcct =
+      payload.funding_account === '1010'
+        ? '1010'
+        : payload.funding_account === '3010'
+          ? '3010'
+          : '1030';
+    const capJournal = buildBalancedJournalEntry({
+      id: `j_cap_${asset.id}`,
+      business_id: user.uid,
+      entry_date: purchaseDate,
+      source_type: 'MANUAL',
+      source_id: asset.id,
+      memo: `Fixed Asset Acquired · ${name}`,
+      created_by: user.username,
+      lines: [
+        { account_code: '1500', debit_kes: costKes, credit_kes: 0, line_memo: assetCat },
+        {
+          account_code: fundingAcct,
+          debit_kes: 0,
+          credit_kes: costKes,
+          line_memo: 'Asset purchase funding',
+        },
+      ],
+    });
+    await this.postBalancedJournalNode(user.uid, capJournal, coa).catch(() => undefined);
+    return { ok: true, asset };
+  }
+
+  async runMonthlyDepreciation(user: StoredUserRecord, rawPeriodYm?: string) {
+    const entitlements = await this.computeUserEntitlements(user);
+    if (entitlements.feature_gates.erp_tier_access !== 'enterprise_actuarial') {
+      throw new ApiError(
+        402,
+        'Fixed Asset Depreciation runs require Business or Enterprise tier.',
+        'quota_exceeded'
+      );
+    }
+    const periodYm = /^\d{4}-\d{2}$/.test(String(rawPeriodYm || ''))
+      ? String(rawPeriodYm)
+      : todayIso().slice(0, 7);
+    const coa = await this.ensureBusinessCoaSeededNode(user.uid, user.vendor_profile?.business_type);
+    const doc = await this.loadBusinessErpDoc(user.uid);
+    const stamp = nowUtcIso();
+    let postedCount = 0;
+    let totalDepKes = 0;
+    const updates = new Map<
+      string,
+      { acc: number; status: FixedAssetRecord['status'] }
+    >();
+
+    for (const asset of doc.fixed_assets) {
+      if (asset.status !== 'ACTIVE' || asset.last_depreciated_ym === periodYm) continue;
+      const { entry, monthlyDepKes } = buildJournalForDepreciation({
+        journalId: `j_dep_${asset.id}_${periodYm}`,
+        businessId: user.uid,
+        entryDate: `${periodYm}-28`,
+        asset,
+        createdBy: user.username,
+      });
+      if (!entry || monthlyDepKes <= 0) continue;
+      await this.postBalancedJournalNode(user.uid, entry, coa);
+      const nextAcc = Math.round((asset.accumulated_dep_kes + monthlyDepKes) * 100) / 100;
+      const fullyDep = nextAcc >= asset.cost_kes - asset.salvage_value_kes - 0.05;
+      updates.set(asset.id, { acc: nextAcc, status: fullyDep ? 'FULLY_DEPRECIATED' : 'ACTIVE' });
+      postedCount += 1;
+      totalDepKes += monthlyDepKes;
+    }
+
+    if (updates.size > 0) {
+      await this.mutateBusinessErpDoc(user.uid, (d) => {
+        for (const ast of d.fixed_assets) {
+          const u = updates.get(ast.id);
+          if (u) {
+            ast.accumulated_dep_kes = u.acc;
+            ast.last_depreciated_ym = periodYm;
+            ast.status = u.status;
+            ast.updated_at = stamp;
+          }
+        }
+        return { changed: true, result: null };
+      });
+    }
+
+    return {
+      ok: true,
+      period_ym: periodYm,
+      posted_count: postedCount,
+      total_depreciation_kes: Math.round(totalDepKes * 100) / 100,
+    };
+  }
+
+  async getBusinessAffiliateRoi(user: StoredUserRecord): Promise<BusinessAffiliateRoiResponse> {
+    const [attrRaw, ordRaw] = await Promise.all([
+      this.kv.get(AFFILIATE_ATTRS_KEY),
+      this.kv.get(MARKETPLACE_ORDERS_KEY),
+    ]);
+    const attributions = (decodePayload<AffiliateAttributionRecord[]>(attrRaw) || [])
+      .filter((a) => a.business_id === user.uid)
+      .slice(0, 200);
+    const orders = (decodePayload<MarketplaceOrder[]>(ordRaw) || [])
+      .filter((o) => o.business_id === user.uid)
+      .slice(0, 100);
+
+    const redeemed = attributions.filter((a) => a.status === 'REDEEMED_AND_PAID');
+    const attributedGmv =
+      Math.round(redeemed.reduce((s, a) => s + Number(a.order_total_kes || 0), 0) * 100) / 100;
+    const totalComm =
+      Math.round(redeemed.reduce((s, a) => s + Number(a.commission_amount_kes || 0), 0) * 100) /
+      100;
+    const unbilled =
+      Math.round(
+        redeemed
+          .filter((a) => !a.billed_invoice_id)
+          .reduce((s, a) => s + Number(a.commission_amount_kes || 0), 0) * 100
+      ) / 100;
+    const prof = user.vendor_profile;
+
+    return {
+      ok: true,
+      affiliate_opt_in: Boolean(prof?.affiliate_opt_in),
+      affiliate_commission_rate: Math.max(
+        0,
+        Number(prof?.affiliate_commission_rate ?? (prof?.affiliate_opt_in ? 5 : 0))
+      ),
+      store_slug: prof?.store_slug || normalizeStoreSlug(undefined, prof?.shop_name || user.username, user.uid),
+      summary: {
+        total_claims_and_orders: attributions.length,
+        redeemed_and_paid_count: redeemed.length,
+        attributed_gmv_kes: attributedGmv,
+        total_commission_owed_kes: totalComm,
+        unbilled_commission_kes: unbilled,
+        estimated_roi_multiple:
+          totalComm > 0 ? Math.round((attributedGmv / totalComm) * 10) / 10 : 0,
+      },
+      attributions,
+      orders,
+    };
+  }
+
+  // ---------- Multi-Vendor E-Commerce Mall, Store Mini-Pages & Affiliate Engine ----------
+
+  async getMarketplaceStorefront(filters: {
+    q?: string;
+    category?: string;
+    county?: string;
+    town?: string;
+    dealsOnly?: boolean;
+  }) {
+    const [allUsers, feed, adsRaw] = await Promise.all([
+      this.listAllActiveUsers(),
+      this.getVendorFeed(null, { limit: 500 }),
+      this.kv.get(MARKET_ADS_KEY),
+    ]);
+    const vendorUsers = allUsers.filter(
+      (u) => !u.pending && u.approved !== false && u.role === 'vendor'
+    );
+    const vendorStates = await Promise.all(
+      vendorUsers.map((u) => this.loadVendorState(u.uid).catch(() => this.emptyVendorState()))
+    );
+    const vendors = vendorUsers.map((v, idx) => ({
+      uid: v.uid,
+      username: v.username,
+      profile: v.vendor_profile || null,
+      hasDarajaStk: Boolean(
+        vendorStates[idx]?.daraja_config?.enabled && vendorStates[idx]?.daraja_secrets_enc
+      ),
+    }));
+    const listings = feed.changed ? feed.listings : [];
+    const ads = sortLiveAds(
+      (decodePayload<{ ads?: SponsoredAd[] }>(adsRaw)?.ads || []).filter((a) => isAdLive(a))
+    );
+    const directory = buildStorefrontDirectoryAndDeals({
+      vendors,
+      listings,
+      ads,
+      q: filters.q,
+      category: filters.category,
+      county: filters.county,
+      town: filters.town,
+      dealsOnly: filters.dealsOnly,
+    });
+    return { ok: true, ...directory };
+  }
+
+  async getMarketplaceStoreBySlug(rawSlug: string) {
+    const slug = decodeURIComponent(String(rawSlug || '')).trim().toLowerCase();
+    const dir = await this.getMarketplaceStorefront({});
+    const store =
+      dir.stores.find((s) => s.store_slug.toLowerCase() === slug) ||
+      dir.stores.find((s) => s.business_id.toLowerCase() === slug) ||
+      null;
+    if (!store) throw new ApiError(404, 'Store mini-page not found');
+    const storeListings = dir.listings.filter((l) => l.vendor_uid === store.business_id);
+    const storeAds = dir.ads.filter((a) => a.owner_uid === store.business_id);
+    return { ok: true, store, listings: storeListings, ads: storeAds };
+  }
+
+  async createMarketplaceOrders(payload: Record<string, unknown>, baseUrl?: string) {
+    const shopperName = String(payload.shopper_name || 'Walk-in Shopper').trim().slice(0, 60);
+    const shopperPhone = String(payload.shopper_phone || '').trim().slice(0, 24);
+    if (!shopperPhone) {
+      throw new ApiError(400, 'Shopper phone number is required for pickup/delivery notifications.');
+    }
+    const fulfillmentMode: MarketplaceFulfillmentMode =
+      payload.fulfillment_mode === 'LOCAL_DELIVERY' ? 'LOCAL_DELIVERY' : 'CLICK_COLLECT';
+    const paymentMethod: MarketplaceOrderPaymentMethod =
+      payload.payment_method === 'VENDOR_MPESA_STK'
+        ? 'VENDOR_MPESA_STK'
+        : 'CASH_ON_PICKUP_DELIVERY';
+    const deliveryAddress = String(payload.delivery_address || '').trim().slice(0, 160) || undefined;
+    const sourceSurface = String(payload.source_surface || 'shop_subdomain').trim().slice(0, 40);
+    const referralTag = String(payload.referral_tag || '').trim().slice(0, 60) || undefined;
+    const groups = Array.isArray(payload.groups)
+      ? (payload.groups as Array<{ business_id: string; items: Array<{ sku_id: string; qty: number }> }>)
+      : [];
+    if (!groups.length) throw new ApiError(400, 'Cart is empty.');
+
+    const parentCheckoutId = `chk_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
+    const stamp = nowUtcIso();
+    const createdOrders: MarketplaceOrder[] = [];
+    const createdAttrs: AffiliateAttributionRecord[] = [];
+    const darajaKek = await this.darajaKekSecret();
+
+    for (const grp of groups) {
+      const bizUid = String(grp.business_id || '').trim();
+      if (!bizUid || !Array.isArray(grp.items) || !grp.items.length) continue;
+      const vUser = await this.userByUid(bizUid);
+      if (!vUser || vUser.pending) continue;
+      const vState = await this.loadVendorState(bizUid);
+      const vProf = vUser.vendor_profile || null;
+      const slug =
+        vProf?.store_slug || normalizeStoreSlug(undefined, vProf?.shop_name || vUser.username, vUser.uid);
+
+      const { order, attribution } = buildVendorOrderFromCatalog({
+        businessId: vUser.uid,
+        shopName: vProf?.shop_name || vUser.username,
+        storeSlug: slug,
+        vendorProfile: vProf,
+        skus: vState.skus || [],
+        requestedItems: grp.items,
+        shopperName,
+        shopperPhone,
+        fulfillmentMode,
+        deliveryAddress,
+        paymentMethod,
+        sourceSurface,
+        referralTag,
+        parentCheckoutId,
+        nowIso: stamp,
+      });
+
+      if (
+        paymentMethod === 'VENDOR_MPESA_STK' &&
+        vState.daraja_config?.enabled &&
+        vState.daraja_secrets_enc &&
+        baseUrl
+      ) {
+        const secrets = decryptDarajaSecrets(vState.daraja_secrets_enc, darajaKek);
+        const stkPhone = normalizeKenyaPhone(shopperPhone);
+        if (stkPhone && secrets?.consumer_key && secrets?.consumer_secret && secrets?.passkey) {
+          const stk = await initiateTenantStkPush({
+            uid: vUser.uid,
+            env: vState.daraja_config.env,
+            shortcode: vState.daraja_config.shortcode,
+            storeShortcode: vState.daraja_config.store_shortcode,
+            shortcodeType: vState.daraja_config.shortcode_type,
+            consumerKey: secrets.consumer_key,
+            consumerSecret: secrets.consumer_secret,
+            passkey: secrets.passkey,
+            phone: stkPhone,
+            amount: Math.max(1, Math.round(order.total_kes)),
+            callbackUrl: `${baseUrl}/api/mpesa/shop-callback/${encodeURIComponent(
+              vState.daraja_config.webhook_token || vUser.uid
+            )}`,
+            accountReference: order.order_code,
+            transactionDesc: `Order ${order.order_code}`,
+          }).catch(() => null);
+          if (stk?.checkoutRequestId) {
+            order.vendor_mpesa_ref = stk.checkoutRequestId;
+          }
+        }
+      }
+
+      createdOrders.push(order);
+      createdAttrs.push(attribution);
+    }
+
+    if (!createdOrders.length) {
+      throw new ApiError(400, 'Could not place order for selected store items.');
+    }
+
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const raw = await this.kv.get(MARKETPLACE_ORDERS_KEY);
+      const list = decodePayload<MarketplaceOrder[]>(raw) || [];
+      const next = [...createdOrders, ...list].slice(0, 1500);
+      try {
+        await this.kv.saveIfUnchanged(MARKETPLACE_ORDERS_KEY, fingerprint(raw), encodePayload(next, true));
+        break;
+      } catch (err) {
+        if (err instanceof ConflictError && attempt < 3) continue;
+        throw err;
+      }
+    }
+
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const raw = await this.kv.get(AFFILIATE_ATTRS_KEY);
+      const list = decodePayload<AffiliateAttributionRecord[]>(raw) || [];
+      const next = [...createdAttrs, ...list].slice(0, 2000);
+      try {
+        await this.kv.saveIfUnchanged(AFFILIATE_ATTRS_KEY, fingerprint(raw), encodePayload(next, true));
+        break;
+      } catch (err) {
+        if (err instanceof ConflictError && attempt < 3) continue;
+        throw err;
+      }
+    }
+
+    return { ok: true, parent_checkout_id: parentCheckoutId, orders: createdOrders };
+  }
+
+  async claimMarketplaceVoucher(payload: Record<string, unknown>) {
+    const businessId = String(payload.business_id || '').trim();
+    if (!businessId) throw new ApiError(400, 'business_id is required');
+    const vUser = await this.userByUid(businessId);
+    if (!vUser) throw new ApiError(404, 'Vendor store not found');
+    const vProf = vUser.vendor_profile || null;
+    const code = generateShortCode('CLM');
+    const stamp = nowUtcIso();
+    const shopperHash = hashShopperIdentifier(
+      String(payload.shopper_phone || payload.shopper_name || crypto.randomBytes(4).toString('hex'))
+    );
+    const discPct = Math.max(0, Math.min(80, Number(payload.discount_pct || 10)));
+    const rate = vProf?.affiliate_opt_in
+      ? Math.max(0, Math.min(35, Number(vProf.affiliate_commission_rate ?? 5)))
+      : 0;
+    const attr: AffiliateAttributionRecord = {
+      id: `attr_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`,
+      code,
+      code_type: 'VOUCHER_CLAIM',
+      shopper_hash: shopperHash,
+      business_id: vUser.uid,
+      shop_name: vProf?.shop_name || vUser.username,
+      sku_id: String(payload.sku_id || '').trim() || undefined,
+      sku_name: String(payload.sku_name || '').trim() || undefined,
+      promo_id: String(payload.promo_id || '').trim() || undefined,
+      promo_title: String(payload.promo_title || 'In-Store Promo Voucher').trim().slice(0, 80),
+      discovery_timestamp: stamp,
+      source_surface: String(payload.source_surface || 'shop_subdomain').slice(0, 40),
+      referral_tag: String(payload.referral_tag || '').trim().slice(0, 60) || undefined,
+      discount_pct: discPct,
+      discount_kes: Math.max(0, Number(payload.discount_kes || 0)),
+      order_total_kes: Math.max(0, Number(payload.est_total_kes || 0)),
+      status: 'CLAIMED',
+      commission_rate_pct: rate,
+      commission_amount_kes: 0,
+      created_at: stamp,
+    };
+
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const raw = await this.kv.get(AFFILIATE_ATTRS_KEY);
+      const list = decodePayload<AffiliateAttributionRecord[]>(raw) || [];
+      const next = [attr, ...list].slice(0, 2000);
+      try {
+        await this.kv.saveIfUnchanged(AFFILIATE_ATTRS_KEY, fingerprint(raw), encodePayload(next, true));
+        break;
+      } catch (err) {
+        if (err instanceof ConflictError && attempt < 3) continue;
+        throw err;
+      }
+    }
+    return { ok: true, claim: attr };
+  }
+
+  async listBusinessOrders(user: StoredUserRecord) {
+    const [ordRaw, attrRaw] = await Promise.all([
+      this.kv.get(MARKETPLACE_ORDERS_KEY),
+      this.kv.get(AFFILIATE_ATTRS_KEY),
+    ]);
+    const orders = (decodePayload<MarketplaceOrder[]>(ordRaw) || [])
+      .filter((o) => o.business_id === user.uid)
+      .slice(0, 120);
+    const attributions = (decodePayload<AffiliateAttributionRecord[]>(attrRaw) || [])
+      .filter((a) => a.business_id === user.uid)
+      .slice(0, 120);
+    const unreadNewCount = orders.filter((o) => o.status === 'NEW').length;
+    return { ok: true, orders, unread_new_count: unreadNewCount, attributions };
+  }
+
+  async updateBusinessOrderStatus(user: StoredUserRecord, payload: Record<string, unknown>) {
+    const orderCode = String(payload.order_code || payload.code || '').trim().toUpperCase();
+    const status = (
+      ['NEW', 'CONFIRMED', 'READY', 'REDEEMED_AND_PAID', 'CANCELLED'].includes(
+        String(payload.status || '')
+      )
+        ? String(payload.status)
+        : 'CONFIRMED'
+    ) as MarketplaceOrder['status'];
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const raw = await this.kv.get(MARKETPLACE_ORDERS_KEY);
+      const list = decodePayload<MarketplaceOrder[]>(raw) || [];
+      const idx = list.findIndex((o) => o.order_code === orderCode && o.business_id === user.uid);
+      if (idx < 0) throw new ApiError(404, `Order ${orderCode} not found.`);
+      list[idx] = { ...list[idx], status, updated_at: nowUtcIso() };
+      try {
+        await this.kv.saveIfUnchanged(MARKETPLACE_ORDERS_KEY, fingerprint(raw), encodePayload(list, true));
+        return { ok: true, order_code: orderCode, status };
+      } catch (err) {
+        if (err instanceof ConflictError && attempt < 3) continue;
+        throw err;
+      }
+    }
+    return { ok: true, order_code: orderCode, status };
+  }
+
+  async redeemPosCode(user: StoredUserRecord, payload: Record<string, unknown>) {
+    const code = String(payload.code || '').trim().toUpperCase();
+    if (!code) throw new ApiError(400, 'Enter ORD-XXXX or CLM-XXXX code');
+    const [ordRaw, attrRaw] = await Promise.all([
+      this.kv.get(MARKETPLACE_ORDERS_KEY),
+      this.kv.get(AFFILIATE_ATTRS_KEY),
+    ]);
+    const ord = (decodePayload<MarketplaceOrder[]>(ordRaw) || []).find(
+      (o) => o.order_code === code && o.business_id === user.uid
+    );
+    const attr = (decodePayload<AffiliateAttributionRecord[]>(attrRaw) || []).find(
+      (a) => a.code === code && a.business_id === user.uid
+    );
+    if (!ord && !attr) {
+      throw new ApiError(404, `Code "${code}" not found for this shop.`);
+    }
+    if ((ord && ord.status === 'REDEEMED_AND_PAID') || (attr && attr.status === 'REDEEMED_AND_PAID')) {
+      throw new ApiError(409, `Code "${code}" has already been redeemed and fiscalized.`);
+    }
+    return {
+      ok: true,
+      code,
+      type: ord ? ('ORDER' as const) : ('VOUCHER_CLAIM' as const),
+      order: ord || null,
+      claim: attr || null,
+      items_for_cart: ord ? ord.items : [],
+      discount_pct: attr?.discount_pct || 0,
+      discount_kes: attr?.discount_kes || 0,
+    };
+  }
+
+  // ---------- Super-Admin Double-Entry SaaS Platform ERP ----------
+
+  async adminGetSaasErpSummary(
+    admin: StoredUserRecord,
+    rawPeriodYm?: string
+  ): Promise<AdminSaasErpResponse> {
+    this.requireAdmin(admin);
+    const periodYm = /^\d{4}-\d{2}$/.test(String(rawPeriodYm || ''))
+      ? String(rawPeriodYm)
+      : todayIso().slice(0, 7);
+
+    const [subPayments, overridesMap, pricing, mpesaRaw, attrRaw, expRaw] = await Promise.all([
+      this.loadSubscriptionPaymentsList(),
+      this.loadVendorOverridesMap(),
+      this.getPricingConfig(),
+      this.kv.get(MPESA_PAYMENTS_KEY),
+      this.kv.get(AFFILIATE_ATTRS_KEY),
+      this.kv.get(ADMIN_SAAS_EXPENSES_KEY),
+    ]);
+
+    const extraUids = [...subPayments.map((p) => p.uid), ...Object.keys(overridesMap)];
+    const allUsers = await this.listAllActiveUsers(extraUids);
+    const vendorUsers = allUsers.filter((u) => u.role === 'vendor' || u.admin);
+    const vendorStates = await Promise.all(
+      vendorUsers.map((u) => this.loadVendorState(u.uid).catch(() => this.emptyVendorState()))
+    );
+
+    const vendorsInput: VendorUsageSummaryInput[] = vendorUsers.map((u, idx) => {
+      const st = vendorStates[idx];
+      const staff = st.staff || [];
+      return {
+        uid: u.uid,
+        username: u.username,
+        admin: Boolean(u.admin),
+        approved: u.approved !== false,
+        created: u.created,
+        vendorProfile: u.vendor_profile || null,
+        storedTier: st.subscription_tier || 'free',
+        billing: st.subscription_billing || 'monthly',
+        paidUntil: this.resolveVendorPaidUntil(u, st),
+        growthTrialStartedAt: u.vendor_profile?.growth_trial_started_at || null,
+        growthTrialEndsAt: u.vendor_profile?.growth_trial_ends_at || null,
+        skuCount: st.skus.length,
+        staffCount: staff.filter((s) => s.active !== false).length,
+        managerCount: staff.filter((s) => s.active !== false && s.role === 'manager').length,
+        override: overridesMap[u.uid] || st.subscription_override || null,
+      };
+    });
+
+    const mpesaPayments = decodePayload<MpesaPaymentRecord[]>(mpesaRaw) || [];
+    const attributions = decodePayload<AffiliateAttributionRecord[]>(attrRaw) || [];
+    const expenses = decodePayload<AdminSaasExpense[]>(expRaw) || [];
+
+    return buildAdminSaasErpSummary({
+      periodYm,
+      subscriptionPayments: subPayments,
+      mpesaPayments,
+      attributions,
+      expenses,
+      vendorsInput,
+      pricing,
+      nowIso: nowUtcIso(),
+    });
+  }
+
+  async adminCreateSaasExpense(admin: StoredUserRecord, payload: Record<string, unknown>) {
+    this.requireAdmin(admin);
+    const categoryCode =
+      payload.category_code === '5210' || payload.category_code === '5220'
+        ? payload.category_code
+        : '5230';
+    const title = String(payload.title || '').trim().slice(0, 120);
+    const amountKes = Math.max(0, Number(payload.amount_kes || 0));
+    if (!title || amountKes <= 0) {
+      throw new ApiError(400, 'Title and positive amount are required.');
+    }
+    const expense: AdminSaasExpense = {
+      id: `admexp_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`,
+      category_code: categoryCode,
+      title,
+      vendor_name: String(payload.vendor_name || '').trim().slice(0, 80) || undefined,
+      amount_kes: amountKes,
+      expense_date: /^\d{4}-\d{2}-\d{2}$/.test(String(payload.expense_date || ''))
+        ? String(payload.expense_date)
+        : todayIso(),
+      payment_method: String(payload.payment_method || 'mpesa').trim().slice(0, 24),
+      reference: String(payload.reference || '').trim().slice(0, 60) || undefined,
+      notes: String(payload.notes || '').trim().slice(0, 200) || undefined,
+      created_by: admin.username,
+      created_at: nowUtcIso(),
+    };
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const raw = await this.kv.get(ADMIN_SAAS_EXPENSES_KEY);
+      const list = decodePayload<AdminSaasExpense[]>(raw) || [];
+      const next = [expense, ...list].slice(0, 500);
+      try {
+        await this.kv.saveIfUnchanged(
+          ADMIN_SAAS_EXPENSES_KEY,
+          fingerprint(raw),
+          encodePayload(next, true)
+        );
+        return { ok: true, expense };
+      } catch (err) {
+        if (err instanceof ConflictError && attempt < 3) continue;
+        throw err;
+      }
+    }
+    return { ok: true, expense };
   }
 }
