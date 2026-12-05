@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { formatDisplayDate, formatKes, isAdLive } from '../shared/summaryCore.ts';
+import { computePromoSavings } from '../shared/syncCore.ts';
 import { KENYA_COUNTIES, type ConsumerLocationPreference } from '../shared/kenyaLocations.ts';
 import { BUSINESS_VERTICALS, getBusinessVertical } from '../shared/businessVerticals.ts';
 import type { ShoppingTrip, SponsoredAd } from '../shared/types.ts';
@@ -417,19 +418,27 @@ export const PromotionsOffersPanel: React.FC<PromotionsOffersPanelProps> = ({
                       </p>
                     </div>
 
-                    {(typeof ad.promo_price_kes === 'number' && ad.promo_price_kes > 0) && (
-                      <div className="flex items-baseline gap-2 pt-0.5">
-                        <span className="text-base font-extrabold text-emerald-700 font-mono tabular-nums">
-                          {formatKes(ad.promo_price_kes)}
-                        </span>
-                        {typeof ad.original_price_kes === 'number' &&
-                          ad.original_price_kes > ad.promo_price_kes && (
-                            <span className="text-xs text-slate-400 line-through font-mono tabular-nums">
-                              {formatKes(ad.original_price_kes)}
-                            </span>
+                    {(() => {
+                      const sav = computePromoSavings(ad.original_price_kes, ad.promo_price_kes);
+                      if (!sav.hasPromo) return null;
+                      return (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5 tabular-nums">
+                          <span className="px-2 py-0.5 rounded-md bg-gradient-to-r from-[#DC2626] via-[#EA580C] to-[#F97316] text-white text-sm font-black font-mono shadow-xs">
+                            {formatKes(sav.current)}
+                          </span>
+                          {sav.hasDiscount && (
+                            <>
+                              <span className="text-xs text-slate-400 line-through font-mono">
+                                {formatKes(sav.original)}
+                              </span>
+                              <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-[#059669] text-[10px] font-extrabold">
+                                Save {formatKes(sav.savedAmount)} (-{sav.discountPct}%)
+                              </span>
+                            </>
                           )}
-                      </div>
-                    )}
+                        </div>
+                      );
+                    })()}
 
                     <div className="pt-1 space-y-1 text-xs">
                       <div className="flex items-center gap-1.5 font-semibold text-[#2EAB48]">
@@ -547,29 +556,40 @@ export const PromotionsOffersPanel: React.FC<PromotionsOffersPanelProps> = ({
                 />
               )}
 
-              {typeof detailAd.promo_price_kes === 'number' && detailAd.promo_price_kes > 0 && (
-                <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 px-4 py-3 flex items-center justify-between gap-2">
-                  <div>
-                    <p className="text-[11px] font-semibold text-emerald-800">Offer Price</p>
-                    <div className="flex items-baseline gap-2">
-                      <span className="text-lg font-extrabold text-emerald-800 font-mono tabular-nums">
-                        {formatKes(detailAd.promo_price_kes)}
-                      </span>
-                      {typeof detailAd.original_price_kes === 'number' &&
-                        detailAd.original_price_kes > detailAd.promo_price_kes && (
-                          <span className="text-xs text-slate-500 line-through font-mono tabular-nums">
-                            {formatKes(detailAd.original_price_kes)}
-                          </span>
+              {(() => {
+                const detailSav = computePromoSavings(
+                  detailAd.original_price_kes,
+                  detailAd.promo_price_kes
+                );
+                if (!detailSav.hasPromo) return null;
+                return (
+                  <div className="rounded-xl border border-orange-200 bg-orange-50/70 px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-[11px] font-semibold text-[#DC2626]">Flash Promo Price</p>
+                      <div className="flex flex-wrap items-center gap-2 mt-0.5 tabular-nums">
+                        <span className="px-2.5 py-0.5 rounded-lg bg-gradient-to-r from-[#DC2626] to-[#F97316] text-white text-base font-black font-mono shadow-xs">
+                          {formatKes(detailSav.current)}
+                        </span>
+                        {detailSav.hasDiscount && (
+                          <>
+                            <span className="text-xs text-slate-400 line-through font-mono">
+                              {formatKes(detailSav.original)}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-[#059669] text-[11px] font-extrabold">
+                              Save {formatKes(detailSav.savedAmount)} (-{detailSav.discountPct}%)
+                            </span>
+                          </>
                         )}
+                      </div>
                     </div>
+                    {detailAd.valid_until && (
+                      <span className="text-[11px] font-semibold text-emerald-900">
+                        Valid until {formatDisplayDate(detailAd.valid_until)}
+                      </span>
+                    )}
                   </div>
-                  {detailAd.valid_until && (
-                    <span className="text-[11px] font-semibold text-emerald-900">
-                      Valid until {formatDisplayDate(detailAd.valid_until)}
-                    </span>
-                  )}
-                </div>
-              )}
+                );
+              })()}
 
               <p className="text-sm text-slate-800 leading-relaxed whitespace-pre-wrap">
                 {detailAd.description}

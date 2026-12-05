@@ -136,6 +136,7 @@ import {
   CATEGORIES,
   SUBSCRIPTION_TIER_ORDER,
   UNITS,
+  computePromoSavings,
   defaultPricingConfig,
   normalizePlatformPricing,
   resolveAdTierSpec,
@@ -997,6 +998,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const [adPayMethod, setAdPayMethod] = useState('');
   const [adLink, setAdLink] = useState('');
   const [adImage, setAdImage] = useState('');
+  const [adPromoSkuId, setAdPromoSkuId] = useState('');
+  const [adOriginalPrice, setAdOriginalPrice] = useState('');
+  const [adPromoPrice, setAdPromoPrice] = useState('');
   const [mpesaPhone, setMpesaPhone] = useState('');
   const [adTier, setAdTier] = useState<AdTierId>('starter');
   const [editingAdId, setEditingAdId] = useState<string | null>(null);
@@ -5964,12 +5968,23 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
   const handleStartEditAd = (ad: SponsoredAd) => {
     setEditingAdId(ad.id);
+    setAdPromoSkuId('');
     setAdTitle(ad.title || '');
     setAdDesc(ad.description || '');
     setAdPolicy(ad.offer_policy || '');
     setAdPayMethod(ad.payment_method || '');
     setAdLink(ad.link_url || '');
     setAdImage(ad.image_url || '');
+    setAdOriginalPrice(
+      typeof ad.original_price_kes === 'number' && ad.original_price_kes > 0
+        ? String(ad.original_price_kes)
+        : ''
+    );
+    setAdPromoPrice(
+      typeof ad.promo_price_kes === 'number' && ad.promo_price_kes > 0
+        ? String(ad.promo_price_kes)
+        : ''
+    );
     setAdStatusNotice({
       tone: 'warn',
       text: `Editing promotion "${ad.title}". Save your updates below without re-paying.`,
@@ -5978,13 +5993,47 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
   const handleCancelEditAd = () => {
     setEditingAdId(null);
+    setAdPromoSkuId('');
     setAdTitle('');
     setAdDesc('');
     setAdPolicy('');
     setAdPayMethod('');
     setAdLink('');
     setAdImage('');
+    setAdOriginalPrice('');
+    setAdPromoPrice('');
     setAdStatusNotice(null);
+  };
+
+  const handleAutofillAdFromSku = (skuId: string) => {
+    setAdPromoSkuId(skuId);
+    if (!skuId) return;
+    const draftMatch = skuDrafts.find((d) => d.id === skuId);
+    const savedMatch = skus.find((s) => s.id === skuId);
+    const productName = (draftMatch?.name || savedMatch?.name || '').trim();
+    const unitLabel = (draftMatch?.unit || savedMatch?.unit || 'unit').trim();
+    const regularPrice = Number(draftMatch?.sell_price || savedMatch?.sell_price || 0);
+    const skuPromo = Number(draftMatch?.promo_price || savedMatch?.promo_price || 0);
+    const promoLabel = (draftMatch?.promo_label || savedMatch?.promo_label || '').trim();
+    const imgUrl = (draftMatch?.image_url || savedMatch?.image_url || '').trim();
+
+    if (regularPrice > 0) {
+      setAdOriginalPrice(String(regularPrice));
+    }
+    if (skuPromo > 0 && (regularPrice <= 0 || skuPromo < regularPrice)) {
+      setAdPromoPrice(String(skuPromo));
+    }
+    if (!adTitle.trim() && productName) {
+      setAdTitle(promoLabel ? `${productName} — ${promoLabel}` : `${productName} Special Promo`);
+    }
+    if (!adDesc.trim() && productName) {
+      setAdDesc(
+        `Grab ${productName} (${unitLabel}) at our special promo rate while stocks last!`
+      );
+    }
+    if (!adImage.trim() && imgUrl) {
+      setAdImage(imgUrl);
+    }
   };
 
   const handleRefreshAdStatus = async (adId: string) => {
@@ -6045,6 +6094,26 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       return;
     }
 
+    const parsedFormOriginal = Number(adOriginalPrice);
+    const parsedFormPromo = Number(adPromoPrice);
+    const formOriginalKes =
+      Number.isFinite(parsedFormOriginal) && parsedFormOriginal > 0 ? parsedFormOriginal : null;
+    const formPromoKes =
+      Number.isFinite(parsedFormPromo) && parsedFormPromo > 0 ? parsedFormPromo : null;
+
+    const effectiveOrigKes = existingDraft
+      ? existingDraft.original_price_kes ?? null
+      : formOriginalKes;
+    const effectivePromoKes = existingDraft
+      ? existingDraft.promo_price_kes ?? null
+      : formPromoKes;
+    const savingsInfo = computePromoSavings(effectiveOrigKes, effectivePromoKes);
+    const derivedPromoBadge = existingDraft
+      ? existingDraft.promo_badge
+      : savingsInfo.hasDiscount
+      ? `Save KES ${Math.round(savingsInfo.savedAmount).toLocaleString()}`
+      : undefined;
+
     if (editingAdId && !existingDraft) {
       setSaving(true);
       setAdStatusNotice(null);
@@ -6058,6 +6127,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           payment_method: adPayMethod.trim(),
           link_url: adLink.trim(),
           image_url: adImage.trim(),
+          original_price_kes: formOriginalKes,
+          promo_price_kes: formPromoKes,
+          ...(derivedPromoBadge ? { promo_badge: derivedPromoBadge } : {}),
         });
         const updatedAd = res.ad;
         if (updatedAd) {
@@ -6094,17 +6166,23 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           payment_method: existingDraft ? existingDraft.payment_method : adPayMethod.trim(),
           link_url: existingDraft ? existingDraft.link_url : adLink.trim(),
           image_url: existingDraft ? existingDraft.image_url : adImage.trim(),
+          original_price_kes: effectiveOrigKes,
+          promo_price_kes: effectivePromoKes,
+          ...(derivedPromoBadge ? { promo_badge: derivedPromoBadge } : {}),
           ad_tier: existingDraft?.ad_tier || adTier,
           amount_kes: selectedTierSpec.amount_kes,
         });
         setVendorAds((prev) => [res.ad, ...prev.filter((a) => a.id !== res.ad.id)]);
         if (!existingDraft) {
+          setAdPromoSkuId('');
           setAdTitle('');
           setAdDesc('');
           setAdPolicy('');
           setAdPayMethod('');
           setAdLink('');
           setAdImage('');
+          setAdOriginalPrice('');
+          setAdPromoPrice('');
         }
         setAdStatusNotice({
           tone: 'ok',
@@ -6140,17 +6218,23 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         payment_method: existingDraft ? existingDraft.payment_method : adPayMethod.trim(),
         link_url: existingDraft ? existingDraft.link_url : adLink.trim(),
         image_url: existingDraft ? existingDraft.image_url : adImage.trim(),
+        original_price_kes: effectiveOrigKes,
+        promo_price_kes: effectivePromoKes,
+        ...(derivedPromoBadge ? { promo_badge: derivedPromoBadge } : {}),
         ad_tier: existingDraft?.ad_tier || adTier,
         phone: cleanPhone,
       });
       setVendorAds((prev) => [res.ad, ...prev.filter((a) => a.id !== res.ad.id)]);
       if (!existingDraft) {
+        setAdPromoSkuId('');
         setAdTitle('');
         setAdDesc('');
         setAdPolicy('');
         setAdPayMethod('');
         setAdLink('');
         setAdImage('');
+        setAdOriginalPrice('');
+        setAdPromoPrice('');
       }
       setAdStatusNotice({
         tone: 'ok',
@@ -10505,9 +10589,37 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   </select>
                                 </div>
                                 <div>
-                                  <label className="block text-[10px] font-semibold text-amber-700 mb-0.5">
-                                    Promo Price (Optional)
-                                  </label>
+                                  <div className="flex items-center justify-between gap-1 mb-0.5">
+                                    <label className="block text-[10px] font-semibold text-amber-700">
+                                      Promo Price (Optional)
+                                    </label>
+                                    {Number(row.sell_price || 0) > 0 && (
+                                      <div className="flex items-center gap-1">
+                                        {[10, 15, 20].map((pct) => (
+                                          <button
+                                            key={pct}
+                                            type="button"
+                                            onClick={() => {
+                                              const base = Number(row.sell_price || 0);
+                                              if (base <= 0) return;
+                                              const discounted = Math.max(1, Math.round(base * (1 - pct / 100)));
+                                              setSkuDrafts((prev) =>
+                                                prev.map((d) =>
+                                                  d.id === row.id
+                                                    ? { ...d, promo_price: String(discounted) }
+                                                    : d
+                                                )
+                                              );
+                                            }}
+                                            className="px-1 py-0.5 rounded bg-orange-100 hover:bg-orange-200 text-[#DC2626] text-[9px] font-extrabold tabular-nums"
+                                            title={`Auto-fill -${pct}% off ${row.sell_price}`}
+                                          >
+                                            -{pct}%
+                                          </button>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </div>
                                   <input
                                     type="number"
                                     min="0"
@@ -10523,6 +10635,23 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     }
                                     className="w-full rounded-lg border border-amber-300 bg-amber-50/40 px-2.5 py-1.5 tabular-nums"
                                   />
+                                  {(() => {
+                                    const s = computePromoSavings(row.sell_price, row.promo_price);
+                                    if (!s.hasDiscount) return null;
+                                    return (
+                                      <div className="mt-1 flex flex-wrap items-center gap-1 text-[10px] tabular-nums">
+                                        <span className="text-slate-400 line-through">
+                                          {formatMoney(s.original)}
+                                        </span>
+                                        <span className="px-1.5 py-0.5 rounded bg-gradient-to-r from-[#DC2626] to-[#F97316] text-white font-black">
+                                          {formatMoney(s.current)}
+                                        </span>
+                                        <span className="font-bold text-[#059669]">
+                                          Save {formatMoney(s.savedAmount)} (-{s.discountPct}%)
+                                        </span>
+                                      </div>
+                                    );
+                                  })()}
                                 </div>
                                 <div>
                                   <label className="block text-[10px] font-semibold text-amber-700 mb-0.5">
@@ -11203,9 +11332,37 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                             </select>
                                           </div>
                                           <div>
-                                            <label className="block text-[10px] font-semibold text-amber-700 mb-0.5">
-                                              Promo Price (KES · Optional)
-                                            </label>
+                                            <div className="flex items-center justify-between gap-1 mb-0.5">
+                                              <label className="block text-[10px] font-semibold text-amber-700">
+                                                Promo Price (KES · Optional)
+                                              </label>
+                                              {Number(row.sell_price || 0) > 0 && (
+                                                <div className="flex items-center gap-1">
+                                                  {[10, 15, 20].map((pct) => (
+                                                    <button
+                                                      key={pct}
+                                                      type="button"
+                                                      onClick={() => {
+                                                        const base = Number(row.sell_price || 0);
+                                                        if (base <= 0) return;
+                                                        const discounted = Math.max(1, Math.round(base * (1 - pct / 100)));
+                                                        setSkuDrafts((prev) =>
+                                                          prev.map((d) =>
+                                                            d.id === row.id
+                                                              ? { ...d, promo_price: String(discounted) }
+                                                              : d
+                                                          )
+                                                        );
+                                                      }}
+                                                      className="px-1.5 py-0.5 rounded bg-orange-100 hover:bg-orange-200 text-[#DC2626] text-[9px] font-extrabold tabular-nums"
+                                                      title={`Auto-fill -${pct}% off regular price ${row.sell_price}`}
+                                                    >
+                                                      -{pct}%
+                                                    </button>
+                                                  ))}
+                                                </div>
+                                              )}
+                                            </div>
                                             <input
                                               type="number"
                                               min="0"
@@ -11221,6 +11378,23 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                               }
                                               className="w-full rounded-lg border border-amber-300 bg-amber-50/40 px-2.5 py-1.5 tabular-nums"
                                             />
+                                            {(() => {
+                                              const s = computePromoSavings(row.sell_price, row.promo_price);
+                                              if (!s.hasDiscount) return null;
+                                              return (
+                                                <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] tabular-nums">
+                                                  <span className="text-slate-400 line-through">
+                                                    {formatMoney(s.original)}
+                                                  </span>
+                                                  <span className="px-1.5 py-0.5 rounded bg-gradient-to-r from-[#DC2626] to-[#F97316] text-white font-black shadow-2xs">
+                                                    {formatMoney(s.current)}
+                                                  </span>
+                                                  <span className="font-extrabold text-[#059669]">
+                                                    Save {formatMoney(s.savedAmount)} (-{s.discountPct}%)
+                                                  </span>
+                                                </div>
+                                              );
+                                            })()}
                                           </div>
                                           <div>
                                             <label className="block text-[10px] font-semibold text-amber-700 mb-0.5">
@@ -14277,6 +14451,28 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                             </div>
                           </div>
                         )}
+                        {skus.length > 0 && (
+                          <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-2.5 space-y-1">
+                            <label className="block text-[11px] font-bold text-[#059669]">
+                              Auto-fill Price &amp; Product from Inventory SKU (Optional)
+                            </label>
+                            <select
+                              value={adPromoSkuId}
+                              onChange={(e) => handleAutofillAdFromSku(e.target.value)}
+                              className="w-full rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5 text-xs text-slate-800"
+                            >
+                              <option value="">-- Pick an inventory product to auto-fill --</option>
+                              {skus.map((s) => (
+                                <option key={s.id} value={s.id}>
+                                  {s.name} · Was KES {Math.round(Number(s.sell_price || 0)).toLocaleString()}
+                                  {s.promo_price && s.promo_price > 0
+                                    ? ` -> Now KES ${Math.round(Number(s.promo_price)).toLocaleString()}`
+                                    : ''}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
                         <input
                           type="text"
                           placeholder="Offer Headline (e.g. Weekend Sugar & Flour Offer)"
@@ -14285,6 +14481,85 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs min-h-[40px]"
                           required
                         />
+                        <div className="rounded-xl border border-orange-200 bg-orange-50/50 p-2.5 space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-1">
+                            <span className="text-[11px] font-bold text-slate-800">
+                              Promo Pricing (Initial Price Cancelled in Grey + Flashy Deal)
+                            </span>
+                            {Number(adOriginalPrice || 0) > 0 && (
+                              <div className="flex items-center gap-1">
+                                {[10, 15, 20, 25].map((pct) => (
+                                  <button
+                                    key={pct}
+                                    type="button"
+                                    onClick={() => {
+                                      const base = Number(adOriginalPrice || 0);
+                                      if (base <= 0) return;
+                                      setAdPromoPrice(String(Math.max(1, Math.round(base * (1 - pct / 100)))));
+                                    }}
+                                    className="px-1.5 py-0.5 rounded bg-white border border-orange-200 hover:bg-orange-100 text-[#DC2626] text-[10px] font-extrabold tabular-nums"
+                                  >
+                                    -{pct}%
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                          <div className="grid grid-cols-2 gap-2">
+                            <div>
+                              <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                                Initial / Was Price (KES)
+                              </label>
+                              <input
+                                type="number"
+                                min="0"
+                                step="any"
+                                placeholder="e.g. 1500"
+                                value={adOriginalPrice}
+                                onChange={(e) => setAdOriginalPrice(e.target.value)}
+                                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs tabular-nums"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] font-semibold text-[#DC2626] mb-0.5">
+                                Current Promo Price (KES)
+                              </label>
+                              <input
+                                type="number"
+                                min="0"
+                                step="any"
+                                placeholder="e.g. 1190"
+                                value={adPromoPrice}
+                                onChange={(e) => setAdPromoPrice(e.target.value)}
+                                className="w-full rounded-lg border border-orange-300 bg-white px-2.5 py-1.5 text-xs font-bold text-[#DC2626] tabular-nums"
+                              />
+                            </div>
+                          </div>
+                          {(() => {
+                            const s = computePromoSavings(adOriginalPrice, adPromoPrice);
+                            if (!s.hasPromo) return null;
+                            return (
+                              <div className="rounded-lg bg-white border border-slate-200 px-2.5 py-1.5 flex flex-wrap items-center gap-2 text-xs tabular-nums">
+                                <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                                  Shopper Preview:
+                                </span>
+                                {s.hasDiscount && (
+                                  <span className="text-xs text-slate-400 line-through">
+                                    {formatMoney(s.original)}
+                                  </span>
+                                )}
+                                <span className="px-2 py-0.5 rounded-md bg-gradient-to-r from-[#DC2626] to-[#F97316] text-white font-black text-xs shadow-xs">
+                                  {formatMoney(s.current)}
+                                </span>
+                                {s.hasDiscount && (
+                                  <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-[#059669] text-[10px] font-extrabold">
+                                    Save {formatMoney(s.savedAmount)} (-{s.discountPct}%)
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          })()}
+                        </div>
                         <textarea
                           rows={3}
                           placeholder="Offer description, prices & availability"
@@ -14386,7 +14661,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         <h4 className="text-xs font-bold text-slate-700 uppercase">
                           Your Store Promotions ({vendorAds.length})
                         </h4>
-                        {vendorAds.map((ad) => (
+                        {vendorAds.map((ad) => {
+                          const adPriceInfo = computePromoSavings(ad.original_price_kes, ad.promo_price_kes);
+                          return (
                           <div key={ad.id} className="rounded-xl border border-slate-200 p-3 text-xs space-y-2 bg-slate-50/50">
                             <div className="flex items-center justify-between gap-2">
                               <span className="font-semibold text-slate-900 truncate">{ad.title}</span>
@@ -14413,6 +14690,23 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                 </span>
                               </div>
                             </div>
+                            {adPriceInfo.hasPromo && (
+                              <div className="flex flex-wrap items-center gap-1.5 tabular-nums">
+                                {adPriceInfo.hasDiscount && (
+                                  <span className="text-[11px] text-slate-400 line-through">
+                                    {formatMoney(adPriceInfo.original)}
+                                  </span>
+                                )}
+                                <span className="px-2 py-0.5 rounded bg-gradient-to-r from-[#DC2626] to-[#F97316] text-white font-black text-[11px]">
+                                  {formatMoney(adPriceInfo.current)}
+                                </span>
+                                {adPriceInfo.hasDiscount && (
+                                  <span className="px-1.5 py-0.5 rounded-full bg-emerald-100 text-[#059669] text-[10px] font-extrabold">
+                                    Save {formatMoney(adPriceInfo.savedAmount)} (-{adPriceInfo.discountPct}%)
+                                  </span>
+                                )}
+                              </div>
+                            )}
                             <p className="text-slate-600 line-clamp-2">{ad.description}</p>
                             {(ad.mpesa_receipt || ad.expires_at) && (
                               <p className="text-[10px] font-mono text-[#248F3B]">
@@ -14465,7 +14759,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                               </button>
                             </div>
                           </div>
-                        ))}
+                        );
+                        })}
                       </div>
                     )}
                   </section>

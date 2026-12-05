@@ -8,8 +8,8 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
-import { isAdLive, sortLiveAds } from '../shared/summaryCore.ts';
-import { getAdTierSpec } from '../shared/syncCore.ts';
+import { formatKes, isAdLive, sortLiveAds } from '../shared/summaryCore.ts';
+import { computePromoSavings, getAdTierSpec } from '../shared/syncCore.ts';
 import type { SponsoredAd } from '../shared/types.ts';
 import { isCustomVendorUploadUrl, ProductThumbnail } from './ProductThumbnail.tsx';
 
@@ -102,6 +102,27 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
                     )}
                   </div>
                   <p className="mt-0.5 text-sm font-bold text-slate-900 truncate">{ad.title}</p>
+                  {(() => {
+                    const sav = computePromoSavings(ad.original_price_kes, ad.promo_price_kes);
+                    if (!sav.hasPromo) return null;
+                    return (
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5 tabular-nums">
+                        <span className="px-2 py-0.5 rounded-md bg-gradient-to-r from-[#DC2626] to-[#F97316] text-white text-xs font-black shadow-xs">
+                          {formatKes(sav.current)}
+                        </span>
+                        {sav.hasDiscount && (
+                          <>
+                            <span className="text-[11px] text-slate-400 line-through">
+                              {formatKes(sav.original)}
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded-full bg-emerald-100 text-[#059669] text-[10px] font-extrabold">
+                              Save {formatKes(sav.savedAmount)} (-{sav.discountPct}%)
+                            </span>
+                          </>
+                        )}
+                      </div>
+                    );
+                  })()}
                   <p className="mt-0.5 text-xs text-slate-600 truncate">
                     {ad.offer_policy || ad.description}
                   </p>
@@ -171,6 +192,31 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
                   />
                 </div>
               )}
+
+              {(() => {
+                const modalSav = computePromoSavings(
+                  selectedAd.original_price_kes,
+                  selectedAd.promo_price_kes
+                );
+                if (!modalSav.hasPromo) return null;
+                return (
+                  <div className="rounded-xl border border-orange-200 bg-orange-50/70 px-3.5 py-2.5 flex flex-wrap items-center gap-2 tabular-nums">
+                    <span className="px-2.5 py-0.5 rounded-md bg-gradient-to-r from-[#DC2626] to-[#F97316] text-white text-sm font-black shadow-xs">
+                      {formatKes(modalSav.current)}
+                    </span>
+                    {modalSav.hasDiscount && (
+                      <>
+                        <span className="text-xs text-slate-400 line-through">
+                          {formatKes(modalSav.original)}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-[#059669] text-[11px] font-extrabold">
+                          Save {formatKes(modalSav.savedAmount)} (-{modalSav.discountPct}%)
+                        </span>
+                      </>
+                    )}
+                  </div>
+                );
+              })()}
 
               <p className="text-sm text-slate-700 leading-relaxed whitespace-pre-wrap">
                 {selectedAd.description}

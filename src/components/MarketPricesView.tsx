@@ -1984,23 +1984,34 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                             title={v.product}
                             department={vertical.id}
                             imageUrl={vendorThumb}
-                            svgPx={72}
-                            className="h-40 w-full p-3 bg-white rounded-xl"
+                            svgPx={64}
+                            className="h-28 sm:h-40 w-full p-2 sm:p-3 bg-white rounded-xl"
                           />
 
-                          {/* Bold Price + Strikethrough Original Price */}
-                          <div className="mt-1.5 flex items-baseline gap-1.5 flex-wrap tabular-nums">
+                          {/* Bold / Flashy Promo Price + Cancelled Grey Initial Price + Amount Saved */}
+                          <div className="mt-1.5 space-y-1 tabular-nums">
                             {priceVis.visible || hasPromoPrice ? (
-                              <>
-                                <span className="text-base font-extrabold text-slate-900">
-                                  {formatMoney(effectivePrice)}
-                                </span>
-                                {hasDiscount && (
-                                  <span className="text-[11px] text-slate-400 line-through">
-                                    {formatMoney(v.price)}
+                              hasDiscount ? (
+                                <>
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span className="px-1.5 sm:px-2 py-0.5 rounded-md bg-gradient-to-r from-[#DC2626] via-[#EA580C] to-[#F97316] text-white text-xs sm:text-sm font-black shadow-xs">
+                                      {formatMoney(effectivePrice)}
+                                    </span>
+                                    <span className="text-[11px] text-slate-400 line-through font-medium">
+                                      {formatMoney(v.price)}
+                                    </span>
+                                  </div>
+                                  <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[#059669] text-[10px] font-extrabold">
+                                    Save {formatMoney(Math.max(0, v.price - effectivePrice))}
                                   </span>
-                                )}
-                              </>
+                                </>
+                              ) : (
+                                <div className="flex items-baseline gap-1.5 flex-wrap">
+                                  <span className="text-sm sm:text-base font-extrabold text-slate-900">
+                                    {formatMoney(effectivePrice)}
+                                  </span>
+                                </div>
+                              )
                             ) : (
                               <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-700">
                                 <Lock className="w-3 h-3" />
@@ -4054,14 +4065,25 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                   <Flame className="w-3 h-3" />
                                   {v.promo_label || 'Special Offer'}
                                 </span>
-                                <div className="text-right shrink-0">
-                                  <span className="font-mono text-sm font-extrabold text-[#248F3B] tabular-nums">
-                                    {formatMoney(dealPrice)}
-                                    <span className="text-[11px] font-normal text-slate-500">/{v.unit}</span>
-                                  </span>
-                                  {v.promo_price && v.promo_price > 0 && v.price > v.promo_price && (
-                                    <span className="block font-mono text-[10px] text-slate-400 line-through">
-                                      Was {formatMoney(v.price)}
+                                <div className="text-right shrink-0 space-y-0.5 tabular-nums">
+                                  {v.promo_price && v.promo_price > 0 && v.price > v.promo_price ? (
+                                    <>
+                                      <div className="flex items-center justify-end gap-1.5">
+                                        <span className="font-mono text-[10px] text-slate-400 line-through">
+                                          {formatMoney(v.price)}
+                                        </span>
+                                        <span className="px-2 py-0.5 rounded-md bg-gradient-to-r from-[#DC2626] to-[#F97316] text-white font-mono text-xs sm:text-sm font-black shadow-xs">
+                                          {formatMoney(dealPrice)}
+                                        </span>
+                                      </div>
+                                      <span className="inline-block text-[10px] font-extrabold text-[#059669]">
+                                        Save {formatMoney(Math.max(0, v.price - dealPrice))}
+                                      </span>
+                                    </>
+                                  ) : (
+                                    <span className="font-mono text-sm font-extrabold text-[#248F3B]">
+                                      {formatMoney(dealPrice)}
+                                      <span className="text-[11px] font-normal text-slate-500">/{v.unit}</span>
                                     </span>
                                   )}
                                 </div>
@@ -5162,19 +5184,31 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                     </div>
 
                     {/* Price Display */}
-                    <div className="flex items-baseline gap-2 flex-wrap tabular-nums">
+                    <div className="space-y-1.5 tabular-nums">
                       {priceVis.visible || hasPromoPrice ? (
-                        <>
-                          <span className="text-2xl font-extrabold text-slate-900">
-                            {formatMoney(effectivePrice)}
-                          </span>
-                          <span className="text-xs font-medium text-slate-500">/{qv.unit}</span>
-                          {hasDiscount && (
-                            <span className="text-sm text-slate-400 line-through">
-                              {formatMoney(qv.price)}
+                        hasDiscount ? (
+                          <>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="px-2.5 py-0.5 rounded-lg bg-gradient-to-r from-[#DC2626] via-[#EA580C] to-[#F97316] text-white text-xl font-black shadow-xs">
+                                {formatMoney(effectivePrice)}
+                              </span>
+                              <span className="text-xs font-medium text-slate-500">/{qv.unit}</span>
+                              <span className="text-sm text-slate-400 line-through">
+                                {formatMoney(qv.price)}
+                              </span>
+                            </div>
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-100 text-[#059669] text-xs font-extrabold">
+                              Save {formatMoney(Math.max(0, qv.price - effectivePrice))} (-{discountPct}%)
                             </span>
-                          )}
-                        </>
+                          </>
+                        ) : (
+                          <div className="flex items-baseline gap-2 flex-wrap">
+                            <span className="text-2xl font-extrabold text-slate-900">
+                              {formatMoney(effectivePrice)}
+                            </span>
+                            <span className="text-xs font-medium text-slate-500">/{qv.unit}</span>
+                          </div>
+                        )
                       ) : (
                         <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-xs font-bold text-amber-800">
                           <Lock className="w-3.5 h-3.5" />

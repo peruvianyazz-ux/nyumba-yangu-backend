@@ -1667,6 +1667,9 @@ export const api = {
       payment_method?: string;
       link_url?: string;
       image_url?: string;
+      promo_price_kes?: number | null;
+      original_price_kes?: number | null;
+      promo_badge?: string;
       ad_tier?: AdTierId;
       amount_kes?: number;
     }
@@ -1684,6 +1687,9 @@ export const api = {
       payment_method?: string;
       link_url?: string;
       image_url?: string;
+      promo_price_kes?: number | null;
+      original_price_kes?: number | null;
+      promo_badge?: string;
     }
   ) =>
     requestJson<{ ok?: boolean; deleted?: string; ad?: SponsoredAd; rev: number }>(
@@ -1703,6 +1709,9 @@ export const api = {
       payment_method?: string;
       link_url?: string;
       image_url?: string;
+      promo_price_kes?: number | null;
+      original_price_kes?: number | null;
+      promo_badge?: string;
       ad_tier?: AdTierId;
       phone: string;
     }

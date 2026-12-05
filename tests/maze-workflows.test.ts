@@ -47,6 +47,7 @@ import {
   DEFAULT_TERMS_OF_SERVICE,
   POLICIES_SCHEMA_REVISION,
   cleanHttpUrl,
+  computePromoSavings,
   emptyHouseholdData,
   getAdTierSpec,
   mergeStoredPolicies,
@@ -6116,5 +6117,113 @@ test('Zero-Custody Direct B2B Restock Order Inbox: submit -> modify & accept -> 
   assert.equal(bizSrc.includes('Load into My POS Checkout'), true);
   assert.equal(bizSrc.includes('Confirm Stock Received'), true);
   assert.equal(bizSrc.includes('https://wa.me/'), true);
+});
+
+test('Vendor promo initial price, promo price, savings math, and backend persistence work end-to-end', async () => {
+  const sav = computePromoSavings(1500, 1150);
+  assert.equal(sav.hasPromo, true);
+  assert.equal(sav.hasDiscount, true);
+  assert.equal(sav.original, 1500);
+  assert.equal(sav.current, 1150);
+  assert.equal(sav.savedAmount, 350);
+  assert.equal(sav.discountPct, 23);
+
+  const noDiscount = computePromoSavings(1000, 1200);
+  assert.equal(noDiscount.hasPromo, true);
+  assert.equal(noDiscount.hasDiscount, false);
+  assert.equal(noDiscount.savedAmount, 0);
+
+  const kv = new MemoryKvClient();
+  const store = new HouseholdStore(kv);
+  const vendor = makeTestUser({
+    uid: 'ven_promo_1',
+    username: 'kileleshwa_fresh',
+    role: 'vendor',
+    vendor_profile: {
+      shop_name: 'Kileleshwa Fresh Mart',
+      county: 'Nairobi',
+      town: 'Kilimani',
+      exact_location: 'Othaya Rd',
+      contact_info: '0712000111',
+      business_type: 'Retail Shop',
+    },
+  });
+  await kv.set(`${USER_RECORD_PREFIX}${vendor.uid}`, JSON.stringify(vendor));
+
+  const created = await store.vendorSubmitAd(vendor, {
+    title: '2L Cooking Oil Flash Promo',
+    description: 'Fresh stock from Kileleshwa Fresh Mart',
+    original_price_kes: 750,
+    promo_price_kes: 590,
+    promo_badge: 'Save KES 160',
+  });
+  assert.equal(created.ad.original_price_kes, 750);
+  assert.equal(created.ad.promo_price_kes, 590);
+  assert.equal(created.ad.promo_badge, 'Save KES 160');
+
+  // Updating prices and then clearing prices preserves exact state
+  const updated = await store.manageVendorAd(vendor, {
+    action: 'update',
+    id: created.ad.id,
+    title: '2L Cooking Oil Mega Drop',
+    description: 'Lower weekend promo rate',
+    original_price_kes: 750,
+    promo_price_kes: 550,
+  });
+  assert.equal(updated.ad?.original_price_kes, 750);
+  assert.equal(updated.ad?.promo_price_kes, 550);
+
+  const cleared = await store.manageVendorAd(vendor, {
+    action: 'update',
+    id: created.ad.id,
+    original_price_kes: null,
+    promo_price_kes: null,
+  });
+  assert.equal(cleared.ad?.original_price_kes, undefined);
+  assert.equal(cleared.ad?.promo_price_kes, undefined);
+});
+
+test('Maze Mall supports dense mobile multi-column shelf and flashy promo savings UI across storefronts', async () => {
+  const mallSrc = fs.readFileSync(
+    path.join(process.cwd(), 'src/components/MarketplaceMallView.tsx'),
+    'utf8'
+  );
+  const bizSrc = fs.readFileSync(
+    path.join(process.cwd(), 'src/components/BusinessApp.tsx'),
+    'utf8'
+  );
+  const offersSrc = fs.readFileSync(
+    path.join(process.cwd(), 'src/components/PromotionsOffersPanel.tsx'),
+    'utf8'
+  );
+  const bannerSrc = fs.readFileSync(
+    path.join(process.cwd(), 'src/components/SponsoredAdBanner.tsx'),
+    'utf8'
+  );
+  const marketSrc = fs.readFileSync(
+    path.join(process.cwd(), 'src/components/MarketPricesView.tsx'),
+    'utf8'
+  );
+
+  // Mobile density in Maze Mall (2-col on phones, up to 6-col on desktop + compact mobile aisle strip)
+  assert.equal(
+    mallSrc.includes('grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2 sm:gap-4'),
+    true
+  );
+  assert.equal(mallSrc.includes('h-28 sm:h-auto sm:aspect-square'), true);
+  assert.equal(mallSrc.includes('PromoPriceDisplay'), true);
+
+  // Cancelled grey initial price + flashy gradient promo price + Save KES amount
+  for (const src of [mallSrc, bizSrc, offersSrc, bannerSrc, marketSrc]) {
+    assert.equal(src.includes('line-through'), true);
+    assert.equal(src.includes('text-slate-400'), true);
+    assert.equal(src.includes('from-[#DC2626]'), true);
+    assert.equal(src.includes('Save '), true);
+  }
+
+  // Vendor manual initial price & SKU auto-fill controls
+  assert.equal(bizSrc.includes('Auto-fill Price &amp; Product from Inventory SKU'), true);
+  assert.equal(bizSrc.includes('Initial / Was Price (KES)'), true);
+  assert.equal(bizSrc.includes('Current Promo Price (KES)'), true);
 });
 

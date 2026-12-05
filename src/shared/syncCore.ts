@@ -1049,6 +1049,40 @@ export function getAdTierSpec(rawTier?: unknown): AdTierSpec {
   return resolveAdTierSpec(rawTier, null);
 }
 
+export interface PromoSavingsBreakdown {
+  hasDiscount: boolean;
+  hasPromo: boolean;
+  original: number;
+  current: number;
+  savedAmount: number;
+  discountPct: number;
+}
+
+export function computePromoSavings(
+  originalPrice?: number | string | null,
+  promoPrice?: number | string | null
+): PromoSavingsBreakdown {
+  const origNum = Number(originalPrice ?? 0);
+  const promoNum = Number(promoPrice ?? 0);
+  const original = Number.isFinite(origNum) && origNum > 0 ? origNum : 0;
+  const promo = Number.isFinite(promoNum) && promoNum > 0 ? promoNum : 0;
+  const hasPromo = promo > 0;
+  const hasDiscount = hasPromo && original > promo;
+  const current = hasPromo ? promo : original;
+  const savedAmount = hasDiscount ? Math.max(0, Math.round((original - promo) * 100) / 100) : 0;
+  const discountPct = hasDiscount
+    ? Math.max(1, Math.round(((original - promo) / original) * 100))
+    : 0;
+  return {
+    hasDiscount,
+    hasPromo,
+    original,
+    current,
+    savedAmount,
+    discountPct,
+  };
+}
+
 export function normalizeAd(
   payload: Record<string, unknown>,
   adId: string,
@@ -1076,6 +1110,21 @@ export function normalizeAd(
   const durationDays = Number.isFinite(Number(payload.duration_days))
     ? Math.max(1, Math.round(Number(payload.duration_days)))
     : tierSpec.duration_days;
+
+  const parsedPromoKes =
+    payload.promo_price_kes !== null &&
+    payload.promo_price_kes !== '' &&
+    Number.isFinite(Number(payload.promo_price_kes)) &&
+    Number(payload.promo_price_kes) > 0
+      ? Number(payload.promo_price_kes)
+      : undefined;
+  const parsedOriginalKes =
+    payload.original_price_kes !== null &&
+    payload.original_price_kes !== '' &&
+    Number.isFinite(Number(payload.original_price_kes)) &&
+    Number(payload.original_price_kes) > 0
+      ? Number(payload.original_price_kes)
+      : undefined;
 
   return {
     id: adId,
@@ -1124,14 +1173,8 @@ export function normalizeAd(
       typeof payload.promo_badge === 'string' && payload.promo_badge.trim()
         ? payload.promo_badge.trim().slice(0, 40)
         : undefined,
-    promo_price_kes:
-      Number.isFinite(Number(payload.promo_price_kes)) && Number(payload.promo_price_kes) > 0
-        ? Number(payload.promo_price_kes)
-        : undefined,
-    original_price_kes:
-      Number.isFinite(Number(payload.original_price_kes)) && Number(payload.original_price_kes) > 0
-        ? Number(payload.original_price_kes)
-        : undefined,
+    promo_price_kes: parsedPromoKes,
+    original_price_kes: parsedOriginalKes,
     valid_until:
       typeof payload.valid_until === 'string' && payload.valid_until.trim()
         ? payload.valid_until.trim().slice(0, 20)

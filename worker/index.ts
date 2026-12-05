@@ -482,6 +482,15 @@ interface ExtendedAdRow {
   mpesa_receipt: string | null;
   owner_business_type?: string | null;
   verified_b2b_supplier?: number | null;
+  ad_tier?: string | null;
+  tier_label?: string | null;
+  duration_days?: number | null;
+  priority_rank?: number | null;
+  expires_at?: string | null;
+  promo_badge?: string | null;
+  promo_price_kes?: number | null;
+  original_price_kes?: number | null;
+  valid_until?: string | null;
   updated: string;
 }
 
@@ -2147,6 +2156,15 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
     'ALTER TABLE vendor_listings ADD COLUMN verified_b2b_supplier INTEGER NOT NULL DEFAULT 0',
     'ALTER TABLE ads ADD COLUMN owner_business_type TEXT',
     'ALTER TABLE ads ADD COLUMN verified_b2b_supplier INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE ads ADD COLUMN ad_tier TEXT',
+    'ALTER TABLE ads ADD COLUMN tier_label TEXT',
+    'ALTER TABLE ads ADD COLUMN duration_days INTEGER',
+    'ALTER TABLE ads ADD COLUMN priority_rank INTEGER',
+    'ALTER TABLE ads ADD COLUMN expires_at TEXT',
+    'ALTER TABLE ads ADD COLUMN promo_badge TEXT',
+    'ALTER TABLE ads ADD COLUMN promo_price_kes REAL',
+    'ALTER TABLE ads ADD COLUMN original_price_kes REAL',
+    'ALTER TABLE ads ADD COLUMN valid_until TEXT',
     'ALTER TABLE market_prices ADD COLUMN image_url TEXT',
     "ALTER TABLE shop_staff ADD COLUMN status TEXT NOT NULL DEFAULT 'active'",
     "ALTER TABLE mpesa_payments ADD COLUMN payment_purpose TEXT NOT NULL DEFAULT 'AD_PROMOTION'",
@@ -3493,6 +3511,19 @@ function mapExtendedAdRow(row: ExtendedAdRow): SponsoredAd {
     status: mapAdStatus(row.status, active),
     amount_kes: row.amount_kes || 100,
     mpesa_receipt: row.mpesa_receipt || undefined,
+    ...(row.ad_tier ? { ad_tier: getAdTierSpec(row.ad_tier).id } : {}),
+    ...(row.tier_label ? { tier_label: row.tier_label } : {}),
+    ...(row.duration_days ? { duration_days: row.duration_days } : {}),
+    ...(row.priority_rank ? { priority_rank: row.priority_rank } : {}),
+    ...(row.expires_at ? { expires_at: row.expires_at } : {}),
+    ...(row.promo_badge ? { promo_badge: row.promo_badge } : {}),
+    ...(typeof row.promo_price_kes === 'number' && row.promo_price_kes > 0
+      ? { promo_price_kes: row.promo_price_kes }
+      : {}),
+    ...(typeof row.original_price_kes === 'number' && row.original_price_kes > 0
+      ? { original_price_kes: row.original_price_kes }
+      : {}),
+    ...(row.valid_until ? { valid_until: row.valid_until } : {}),
     updated: row.updated,
   };
 }
@@ -3557,7 +3588,7 @@ async function upsertExtendedAdEdge(db: D1Database, ad: SponsoredAd): Promise<vo
   const activeFlag = status === 'published' && ad.active ? 1 : 0;
   await db
     .prepare(
-      'INSERT OR REPLACE INTO ads (id, owner_uid, owner_username, owner_business_type, verified_b2b_supplier, shop_name, county, town, exact_location, contact_info, title, description, offer_policy, payment_method, link_url, image_url, status, active, amount_kes, mpesa_receipt, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      'INSERT OR REPLACE INTO ads (id, owner_uid, owner_username, owner_business_type, verified_b2b_supplier, shop_name, county, town, exact_location, contact_info, title, description, offer_policy, payment_method, link_url, image_url, status, active, amount_kes, mpesa_receipt, ad_tier, tier_label, duration_days, priority_rank, expires_at, promo_badge, promo_price_kes, original_price_kes, valid_until, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
     )
     .bind(
       ad.id,
@@ -3580,6 +3611,15 @@ async function upsertExtendedAdEdge(db: D1Database, ad: SponsoredAd): Promise<vo
       activeFlag,
       ad.amount_kes || 100,
       ad.mpesa_receipt || null,
+      ad.ad_tier || null,
+      ad.tier_label || null,
+      ad.duration_days ?? null,
+      ad.priority_rank ?? null,
+      ad.expires_at || null,
+      ad.promo_badge || null,
+      typeof ad.promo_price_kes === 'number' && ad.promo_price_kes > 0 ? ad.promo_price_kes : null,
+      typeof ad.original_price_kes === 'number' && ad.original_price_kes > 0 ? ad.original_price_kes : null,
+      ad.valid_until || null,
       ad.updated
     )
     .run();

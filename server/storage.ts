@@ -4446,7 +4446,7 @@ export class HouseholdStore {
     if (action === 'delete') {
       return { ok: true, deleted: id, rev: res.rev };
     }
-    return { ad: savedAd, rev: res.rev };
+    return { ad: savedAd as SponsoredAd | null, rev: res.rev };
   }
 
   async adminToggleAd(user: StoredUserRecord, adId: string) {
