@@ -10,5 +10,3 @@ coverage/
 .maze-local-kv/
 android/
 release-desktop/
-bun.lock
-bun.lockb
