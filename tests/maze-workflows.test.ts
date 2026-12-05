@@ -5690,6 +5690,35 @@ test('Maze Mall 4K storefront & crisp WebP compression constants are properly co
   assert.equal(mallSrc.includes('crisp-studio-img'), true);
 });
 
+test('Consumer Vendor Prices uses Crisp Red & White supermarket header, 6-col/2-col grid, and Quick-View Modal', async () => {
+  const viewSrc = fs.readFileSync(
+    path.join(process.cwd(), 'src/components/MarketPricesView.tsx'),
+    'utf8'
+  );
+  const thumbSrc = fs.readFileSync(
+    path.join(process.cwd(), 'src/components/ProductThumbnail.tsx'),
+    'utf8'
+  );
 
+  // Red & White Supermarket Header + Sub-bar
+  assert.equal(viewSrc.includes('bg-[#DC2626]'), true);
+  assert.equal(viewSrc.includes('Search products, promos, stores, or towns...'), true);
+  assert.equal(viewSrc.includes('Active Deals Only'), true);
+  assert.equal(viewSrc.includes('bg-[#F97316]'), true);
 
+  // 6-col desktop / 2-col mobile uncluttered product card grid
+  assert.equal(
+    viewSrc.includes('grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6'),
+    true
+  );
+  assert.equal(viewSrc.includes('border-[#F1F5F9]'), true);
+  assert.equal(viewSrc.includes('ProductStudioImage'), true);
+  assert.equal(thumbSrc.includes('export const ProductStudioImage'), true);
+  assert.equal(thumbSrc.includes('crisp-studio-img'), true);
 
+  // Product & Store Quick-View Modal
+  assert.equal(viewSrc.includes('Product quick view:'), true);
+  assert.equal(viewSrc.includes('Specifications'), true);
+  assert.equal(viewSrc.includes('Add to Trip'), true);
+  assert.equal(viewSrc.includes('Message Vendor'), true);
+});

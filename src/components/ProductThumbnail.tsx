@@ -975,6 +975,57 @@ export const ProductThumbnail: React.FC<ProductThumbnailProps> = ({
   );
 };
 
+export const ProductStudioImage: React.FC<{
+  title: string;
+  department?: string | null;
+  imageUrl?: string | null;
+  svgPx?: number;
+  className?: string;
+  imgClassName?: string;
+}> = ({
+  title,
+  department,
+  imageUrl,
+  svgPx = 76,
+  className = 'h-40 w-full p-3 bg-white',
+  imgClassName = 'h-full w-full object-contain crisp-studio-img transition-transform duration-200 group-hover:scale-[1.03]',
+}) => {
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [imageUrl]);
+
+  const visual = getProductVisual(title, department);
+  const validImageUrl =
+    imageUrl && !imgFailed && isCustomVendorUploadUrl(imageUrl) ? imageUrl.trim() : null;
+
+  return (
+    <div
+      className={`relative flex items-center justify-center overflow-hidden bg-white ${className}`}
+    >
+      {validImageUrl ? (
+        <img
+          src={validImageUrl}
+          alt={title}
+          loading="lazy"
+          decoding="async"
+          referrerPolicy="no-referrer"
+          onError={() => setImgFailed(true)}
+          className={imgClassName}
+        />
+      ) : (
+        <div
+          className="flex items-center justify-center w-24 h-24 rounded-2xl bg-slate-50/85 border border-slate-100"
+          aria-label={visual.label || title}
+        >
+          {renderInlineProductSvg(visual.iconKey, svgPx)}
+        </div>
+      )}
+    </div>
+  );
+};
+
 export const ProductPhotoField: React.FC<{
   title: string;
   department?: string | null;

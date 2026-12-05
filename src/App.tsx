@@ -1613,6 +1613,7 @@ export default function App() {
                 isAdmin={session.admin}
                 consumerLocation={consumerLocation}
                 onChangeConsumerLocation={handleChangeConsumerLocation}
+                onOpenPlanner={() => setActiveTab('planner')}
                 onEventsUpdated={setEvents}
                 onAddToTrip={(tripId, item) => {
                   const currentTrips = cacheRef.current.local.trips;
