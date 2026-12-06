@@ -16,6 +16,7 @@ import {
   PREPAID_EXPENSE_CODE,
   prepareJournalPosting,
   PROVISIONS_LIABILITY_CODE,
+  PURCHASE_DISCOUNT_RECEIVED_CODE,
   seedExtendedAccountingCoa,
   SUSPENSE_CLEARING_CODE,
   type AccountingPeriodRecord,
@@ -44,6 +45,7 @@ import {
 } from '../_shared/guards.ts';
 import { D1JobBus } from '../jobs/d1JobBus.ts';
 import { resolveArSourceDocument } from '../customerLedger/routes.ts';
+import { resolveApSourceDocument } from '../supplierLedger/routes.ts';
 import type { WorkerModule } from '../registry.ts';
 
 type D1Statement = ReturnType<Env['DB']['prepare']>;
@@ -213,7 +215,8 @@ export async function ensureBusinessCoa(
         a.account_code === PREPAID_EXPENSE_CODE ||
         a.account_code === ACCRUED_EXPENSE_CODE ||
         a.account_code === PROVISIONS_LIABILITY_CODE ||
-        a.account_code === CAPITAL_RESERVES_CODE) &&
+        a.account_code === CAPITAL_RESERVES_CODE ||
+        a.account_code === PURCHASE_DISCOUNT_RECEIVED_CODE) &&
       !existingCodes.has(a.account_code)
   );
   if (missingSystem.length > 0) {
@@ -1025,6 +1028,15 @@ async function resolveSourceDocument(
   ) {
     const arDoc = await resolveArSourceDocument(db, businessId, sourceType, sourceId);
     if (arDoc) return arDoc;
+  }
+
+  if (
+    sourceType === 'AP_BILL' ||
+    sourceType === 'AP_PAYMENT' ||
+    sourceType === 'AP_CREDIT_NOTE'
+  ) {
+    const apDoc = await resolveApSourceDocument(db, businessId, sourceType, sourceId);
+    if (apDoc) return apDoc;
   }
 
   if (sourceType === 'POS_SALE' || sourceType === 'CREDIT_NOTE' || sourceType === 'DENI_PAYMENT') {

@@ -11,7 +11,8 @@ export type RuleFlow =
   | 'supplier_invoice_payment'
   | 'expense'
   | 'ar_write_off'
-  | 'pos_credit_limit';
+  | 'pos_credit_limit'
+  | 'ap_bill_payment';
 
 export interface BusinessRuleRow {
   id: string;
@@ -384,6 +385,26 @@ export function buildDefaultSeedBusinessRules(
       verification_status: 'NEEDS_VERIFICATION',
       active: 1,
       note: 'Editable policy: blocks POS credit sale if open exposure + sale exceeds customer limit',
+      created_by: businessId,
+      created_at: nowIso,
+      updated_at: nowIso,
+    },
+    {
+      id: `rule_appay_${businessId}`,
+      business_id: businessId,
+      branch_id: '*',
+      flow: 'ap_bill_payment',
+      name: 'Supplier bill payment requires rules-engine approval',
+      metric: 'payment_amount_minor',
+      op: 'gt',
+      threshold: 0,
+      action: 'require_approval',
+      required_approvals: 1,
+      effective_from: '2026-01-01',
+      effective_to: null,
+      verification_status: 'NEEDS_VERIFICATION',
+      active: 1,
+      note: 'Editable policy: all AP supplier bill payments (single & batch) require approval before settlement.',
       created_by: businessId,
       created_at: nowIso,
       updated_at: nowIso,

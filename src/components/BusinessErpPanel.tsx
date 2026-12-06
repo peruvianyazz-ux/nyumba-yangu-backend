@@ -17,6 +17,7 @@ import {
 import { api } from '../lib/api.ts';
 import { AccountingCloseConsole } from './accountingClose/AccountingCloseConsole.tsx';
 import { CustomerLedgerConsole } from './customerLedger/CustomerLedgerConsole.tsx';
+import { SupplierLedgerConsole } from './supplierLedger/SupplierLedgerConsole.tsx';
 import {
   exportBankLoanReadinessDossierPdf,
   exportErpExcelWorkbook,
@@ -1331,6 +1332,14 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
                 sessionToken={sessionToken}
                 shopName={shopName}
                 kraPin={kraPin}
+                coa={erp.coa}
+                isReadOnlyRole={isReadOnlyRole}
+                onNotify={onNotify}
+                onRefreshErp={() => void loadErp(true)}
+              />
+
+              <SupplierLedgerConsole
+                sessionToken={sessionToken}
                 coa={erp.coa}
                 isReadOnlyRole={isReadOnlyRole}
                 onNotify={onNotify}

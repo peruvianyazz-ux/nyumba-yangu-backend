@@ -83,6 +83,10 @@ const FLOW_METRIC_SUGGESTIONS: Record<RuleFlow, Array<{ metric: string; label: s
     { metric: 'credit_excess_minor', label: 'Credit limit excess (minor units)' },
     { metric: 'projected_open_minor', label: 'Projected open AR (minor units)' },
   ],
+  ap_bill_payment: [
+    { metric: 'payment_amount_minor', label: 'AP payment total (minor units)' },
+    { metric: 'is_batch', label: 'Batch payment flag (1 = batch)' },
+  ],
 };
 
 function formatKesMinor(minor: number): string {
@@ -905,6 +909,7 @@ export const GovernanceCenterModal: React.FC<GovernanceCenterModalProps> = ({
                     <option value="expense">expense (Expense Approval)</option>
                     <option value="ar_write_off">ar_write_off (AR Write-Off Approval)</option>
                     <option value="pos_credit_limit">pos_credit_limit (POS Credit Limit)</option>
+                    <option value="ap_bill_payment">ap_bill_payment (AP Bill Payment Approval)</option>
                   </select>
                 </div>
 

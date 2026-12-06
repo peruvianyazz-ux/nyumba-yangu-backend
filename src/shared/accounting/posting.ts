@@ -23,6 +23,7 @@ export const OWNER_CAPITAL_CODE = '3010';
 export const RETAINED_EARNINGS_CODE = '3020';
 export const CAPITAL_RESERVES_CODE = '3030';
 export const OWNER_DRAWINGS_CODE = '3100';
+export const PURCHASE_DISCOUNT_RECEIVED_CODE = '4110';
 
 export type AccountingPeriodStatus = 'OPEN' | 'SOFT_LOCKED' | 'LOCKED';
 
@@ -341,6 +342,18 @@ export function seedExtendedAccountingCoa(
       account_type: 'EQUITY',
       normal_side: 'CREDIT',
       subtype: 'reserve',
+      vertical_tag: 'core',
+      is_system: true,
+      active: true,
+      is_postable: true,
+    },
+    {
+      business_id: businessId,
+      account_code: PURCHASE_DISCOUNT_RECEIVED_CODE,
+      name: 'Early-Payment Discounts Received',
+      account_type: 'REVENUE',
+      normal_side: 'CREDIT',
+      subtype: 'other_income',
       vertical_tag: 'core',
       is_system: true,
       active: true,
