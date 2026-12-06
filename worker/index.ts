@@ -248,6 +248,7 @@ import {
   hashShopperIdentifier,
   normalizeStoreSlug,
 } from '../src/shared/marketplaceErpCore.ts';
+import { createModuleRouter, mountModules } from './modules/registry.ts';
 
 interface D1PreparedStatement {
   bind(...values: unknown[]): D1PreparedStatement;
@@ -3837,6 +3838,11 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
   }
 
   try {
+    const moduleRouter = createModuleRouter();
+    mountModules(moduleRouter, env);
+    const moduleResponse = await moduleRouter.handle(request, env);
+    if (moduleResponse) return moduleResponse;
+
     // ---------- Health & Public Runtime Config (no D1 dependency) ----------
       if (pathname === '/api/ping' && request.method === 'GET') {
         return json({ ok: true, edge: 'cloudflare-d1' });

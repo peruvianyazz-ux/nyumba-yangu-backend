@@ -1,0 +1,134 @@
+import type { Env } from '../index.ts';
+import { GuardError, errorResponse } from './_shared/guards.ts';
+import { healthModule } from './health.ts';
+
+// Architecture rule: pure logic lives in src/shared, I/O lives only in worker modules.
+
+export interface RouteContext {
+  request: Request;
+  env: Env;
+  url: URL;
+  params: Record<string, string>;
+}
+
+export type ModuleRouteHandler = (
+  ctx: RouteContext
+) => Response | Promise<Response>;
+
+interface CompiledRoute {
+  method: string;
+  path: string;
+  segments: string[];
+  handler: ModuleRouteHandler;
+}
+
+export class ModuleRouter {
+  private readonly staticRoutes = new Map<string, ModuleRouteHandler>();
+  private readonly paramRoutes: CompiledRoute[] = [];
+
+  on(method: string, path: string, handler: ModuleRouteHandler): void {
+    const upperMethod = method.toUpperCase();
+    if (!path.includes(':')) {
+      this.staticRoutes.set(`${upperMethod}:${path}`, handler);
+      return;
+    }
+    this.paramRoutes.push({
+      method: upperMethod,
+      path,
+      segments: path.split('/'),
+      handler,
+    });
+  }
+
+  get(path: string, handler: ModuleRouteHandler): void {
+    this.on('GET', path, handler);
+  }
+
+  post(path: string, handler: ModuleRouteHandler): void {
+    this.on('POST', path, handler);
+  }
+
+  put(path: string, handler: ModuleRouteHandler): void {
+    this.on('PUT', path, handler);
+  }
+
+  patch(path: string, handler: ModuleRouteHandler): void {
+    this.on('PATCH', path, handler);
+  }
+
+  delete(path: string, handler: ModuleRouteHandler): void {
+    this.on('DELETE', path, handler);
+  }
+
+  async handle(request: Request, env: Env): Promise<Response | null> {
+    const url = new URL(request.url);
+    const method = request.method.toUpperCase();
+    const staticHandler = this.staticRoutes.get(`${method}:${url.pathname}`);
+
+    let matchedHandler: ModuleRouteHandler | null = staticHandler ?? null;
+    let params: Record<string, string> = {};
+
+    if (!matchedHandler && this.paramRoutes.length > 0) {
+      const reqSegments = url.pathname.split('/');
+      for (const route of this.paramRoutes) {
+        if (route.method !== method || route.segments.length !== reqSegments.length) {
+          continue;
+        }
+        const candidate: Record<string, string> = {};
+        let isMatch = true;
+        for (let i = 0; i < route.segments.length; i += 1) {
+          const seg = route.segments[i];
+          const val = reqSegments[i];
+          if (seg.startsWith(':')) {
+            candidate[seg.slice(1)] = decodeURIComponent(val);
+          } else if (seg !== val) {
+            isMatch = false;
+            break;
+          }
+        }
+        if (isMatch) {
+          matchedHandler = route.handler;
+          params = candidate;
+          break;
+        }
+      }
+    }
+
+    if (!matchedHandler) {
+      return null;
+    }
+
+    try {
+      return await matchedHandler({ request, env, url, params });
+    } catch (err) {
+      if (err instanceof GuardError) {
+        return err.toResponse();
+      }
+      console.error('[worker/module]', err);
+      return errorResponse(500, 'INTERNAL_ERROR', 'Something went wrong. Please try again.');
+    }
+  }
+}
+
+export interface WorkerModule {
+  name: string;
+  register(router: ModuleRouter, env: Env): void;
+}
+
+const registeredModules = new Map<string, WorkerModule>();
+
+export function registerModule(mod: WorkerModule): void {
+  registeredModules.set(mod.name, mod);
+}
+
+export function createModuleRouter(): ModuleRouter {
+  return new ModuleRouter();
+}
+
+export function mountModules(router: ModuleRouter, env: Env): void {
+  for (const mod of registeredModules.values()) {
+    mod.register(router, env);
+  }
+}
+
+registerModule(healthModule);
