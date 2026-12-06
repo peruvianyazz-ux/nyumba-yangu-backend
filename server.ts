@@ -2363,7 +2363,7 @@ async function bootstrapLocalServer(): Promise<void> {
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
-        hmr: disableHmr ? false : { server: httpServer },
+        hmr: !disableHmr,
         ws: disableHmr ? false : { server: httpServer },
         watch: disableHmr
           ? null
