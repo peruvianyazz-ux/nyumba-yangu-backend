@@ -11,13 +11,106 @@ export interface ScheduledJobsRunSummary {
   dead_lettered: number;
 }
 
+async function enqueueNightlyAccountingJobs(
+  env: Env,
+  nowIso: string,
+  forceNightly?: boolean
+): Promise<void> {
+  const todayDate = nowIso.slice(0, 10);
+  const eatHour = (new Date(nowIso).getUTCHours() + 3) % 24;
+  const inNightlyWindow = forceNightly || (eatHour >= 0 && eatHour < 5);
+
+  try {
+    const dueTemplates = await env.DB.prepare(
+      `SELECT id, business_id, branch_id, next_run_date
+       FROM recurring_journal_templates
+       WHERE active = 1 AND next_run_date <= ?
+       ORDER BY next_run_date ASC
+       LIMIT 10`
+    )
+      .bind(todayDate)
+      .all<{ id: string; business_id: string; branch_id: string; next_run_date: string }>();
+
+    const stmts = [];
+    for (const tpl of dueTemplates.results || []) {
+      const idempotencyKey = `rec:${tpl.id}:${tpl.next_run_date}`;
+      stmts.push(
+        env.DB.prepare(
+          `INSERT OR IGNORE INTO jobs (
+            id, business_id, branch_id, type, payload, status, attempts, max_attempts,
+            next_run_at, idempotency_key, last_error, created_at, updated_at
+          ) VALUES (?, ?, ?, 'recurring_journal', ?, 'pending', 0, 5, ?, ?, NULL, ?, ?)`
+        ).bind(
+          `job_rec_${tpl.id}_${tpl.next_run_date}`.slice(0, 96),
+          tpl.business_id,
+          tpl.branch_id || 'main',
+          JSON.stringify({ template_id: tpl.id, run_date: tpl.next_run_date }),
+          nowIso,
+          idempotencyKey,
+          nowIso,
+          nowIso
+        )
+      );
+    }
+
+    if (inNightlyWindow) {
+      const bizRes = await env.DB.prepare(
+        `SELECT b.id AS business_id, b.default_branch_id
+         FROM businesses b
+         WHERE b.status = 'ACTIVE'
+           AND NOT EXISTS (
+             SELECT 1 FROM jobs j
+             WHERE j.business_id = b.id
+               AND j.type = 'gl_integrity_check'
+               AND j.idempotency_key = ?
+           )
+         LIMIT 10`
+      )
+        .bind(`nightly_gl:${todayDate}`)
+        .all<{ business_id: string; default_branch_id: string }>();
+
+      for (const biz of bizRes.results || []) {
+        stmts.push(
+          env.DB.prepare(
+            `INSERT OR IGNORE INTO jobs (
+              id, business_id, branch_id, type, payload, status, attempts, max_attempts,
+              next_run_at, idempotency_key, last_error, created_at, updated_at
+            ) VALUES (?, ?, ?, 'gl_integrity_check', ?, 'pending', 0, 5, ?, ?, NULL, ?, ?)`
+          ).bind(
+            `job_gl_${biz.business_id}_${todayDate}`.slice(0, 96),
+            biz.business_id,
+            biz.default_branch_id || 'main',
+            JSON.stringify({ period_ym: todayDate.slice(0, 7), repair: false }),
+            nowIso,
+            `nightly_gl:${todayDate}`,
+            nowIso,
+            nowIso
+          )
+        );
+      }
+    }
+
+    if (stmts.length > 0) {
+      if (typeof env.DB.batch === 'function') {
+        await env.DB.batch(stmts);
+      } else {
+        for (const s of stmts) await s.run();
+      }
+    }
+  } catch (err) {
+    console.error('[jobs/scheduled] failed to enqueue accounting schedules', err);
+  }
+}
+
 export async function runScheduledJobsBatch(
   env: Env,
-  opts?: { maxJobs?: number; workerId?: string; nowIso?: string }
+  opts?: { maxJobs?: number; workerId?: string; nowIso?: string; forceNightlyIntegrity?: boolean }
 ): Promise<ScheduledJobsRunSummary> {
   const bus = new D1JobBus(env.DB);
   const handlers = createDefaultJobHandlers();
   const nowIso = opts?.nowIso || new Date().toISOString();
+  await enqueueNightlyAccountingJobs(env, nowIso, opts?.forceNightlyIntegrity);
+
   const maxJobs = Math.max(
     1,
     Math.min(10, Math.trunc(Number(opts?.maxJobs || DEFAULT_SCHEDULED_CLAIM_LIMIT)))

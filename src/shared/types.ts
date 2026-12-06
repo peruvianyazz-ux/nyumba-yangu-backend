@@ -1981,6 +1981,7 @@ export interface CoaAccount {
   vertical_tag?: string;
   is_system: boolean;
   active: boolean;
+  is_postable?: boolean;
 }
 
 export interface JournalLineInput {
@@ -2002,7 +2003,12 @@ export type ErpJournalSourceType =
   | 'FX_REVAL'
   | 'AFFILIATE'
   | 'SAAS_BILLING'
-  | 'MANUAL';
+  | 'MANUAL'
+  | 'REVERSAL'
+  | 'ADJUSTMENT'
+  | 'RECURRING'
+  | 'INTER_BRANCH'
+  | 'SUSPENSE_CLEAR';
 
 export interface JournalEntryRecord {
   id: string;

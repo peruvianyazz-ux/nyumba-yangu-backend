@@ -8,6 +8,10 @@ import type { JobRecord, JobType } from '../../../src/shared/jobs/types.ts';
 import type { TaxRateRuleRow } from '../../../src/shared/migration/normalizeVendorState.ts';
 import type { CoaAccount, JournalEntryRecord } from '../../../src/shared/types.ts';
 import type { Env } from '../../index.ts';
+import {
+  runGlIntegrityCheck,
+  runRecurringTemplatePosting,
+} from '../accounting/posting.ts';
 import { WorkerStorageService } from '../storage/service.ts';
 
 type D1Statement = ReturnType<Env['DB']['prepare']>;
@@ -380,6 +384,82 @@ const forecastIngestStub: JobHandler = async ({ job, payload, nowIso }) => {
   };
 };
 
+const recurringJournalHandler: JobHandler = async ({ env, job, payload, nowIso }) => {
+  const templateId = strOrNull(payload.template_id, 64);
+  if (!templateId) {
+    throw new Error('recurring_journal requires payload.template_id');
+  }
+  const runDate = strOrNull(payload.run_date, 10) || nowIso.slice(0, 10);
+  const posted = await runRecurringTemplatePosting(env.DB, {
+    businessId: job.business_id,
+    templateId,
+    runDate,
+    idempotencyKey: `job_${job.idempotency_key}`,
+    actorUid: 'job:recurring_journal',
+    nowIso,
+  });
+
+  const nextJobId = `job_rec_${templateId}_${posted.next_run_date}`.slice(0, 96);
+  const nextIdem = `rec:${templateId}:${posted.next_run_date}`;
+  const nextStmt = env.DB.prepare(
+    `INSERT OR IGNORE INTO jobs (
+      id, business_id, branch_id, type, payload, status, attempts, max_attempts,
+      next_run_at, idempotency_key, last_error, created_at, updated_at
+    ) VALUES (?, ?, ?, 'recurring_journal', ?, 'pending', 0, 5, ?, ?, NULL, ?, ?)`
+  ).bind(
+    nextJobId,
+    job.business_id,
+    job.branch_id || 'main',
+    JSON.stringify({ template_id: templateId, run_date: posted.next_run_date }),
+    `${posted.next_run_date}T06:00:00.000Z`,
+    nextIdem,
+    nowIso,
+    nowIso
+  );
+
+  return {
+    output: {
+      handler: 'recurring_journal',
+      business_id: job.business_id,
+      template_id: templateId,
+      run_date: runDate,
+      journal_id: posted.journal.entry.id,
+      next_run_date: posted.next_run_date,
+      status: 'POSTED',
+      processed_at: nowIso,
+    },
+    statements: [nextStmt],
+  };
+};
+
+const glIntegrityCheckHandler: JobHandler = async ({ env, job, payload, nowIso }) => {
+  const periodYm = strOrNull(payload.period_ym, 7);
+  const repair = Boolean(payload.repair);
+  const res = await runGlIntegrityCheck(env.DB, {
+    businessId: job.business_id,
+    periodYm,
+    repair,
+    actorUid: 'job:gl_integrity_check',
+    nowIso,
+  });
+
+  return {
+    output: {
+      handler: 'gl_integrity_check',
+      business_id: job.business_id,
+      run_id: res.run_id,
+      period_ym: res.period_ym,
+      status: res.status,
+      checked_accounts: res.report.checked_accounts,
+      drift_count: res.report.drift_count,
+      unbalanced_journals_count: res.report.unbalanced_journals_count,
+      total_drift_minor: res.report.total_drift_minor,
+      repaired: res.repaired,
+      processed_at: nowIso,
+    },
+  };
+};
+
 export function createDefaultJobHandlers(): Map<JobType, JobHandler> {
   return new Map<JobType, JobHandler>([
     ['etims_submit', etimsSubmitStub],
@@ -389,6 +469,8 @@ export function createDefaultJobHandlers(): Map<JobType, JobHandler> {
     ['stock_sync', stockSyncStub],
     ['affiliate_reconcile', affiliateReconcileStub],
     ['forecast_ingest', forecastIngestStub],
+    ['recurring_journal', recurringJournalHandler],
+    ['gl_integrity_check', glIntegrityCheckHandler],
   ]);
 }
 
