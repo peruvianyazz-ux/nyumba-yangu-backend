@@ -3,12 +3,10 @@ import {
   CalendarClock,
   Check,
   ExternalLink,
-  Flame,
   MapPin,
   MessageCircle,
   Plus,
   Search,
-  Sparkles,
   Store,
   Tag,
   X,
@@ -161,14 +159,13 @@ export const PromotionsOffersPanel: React.FC<PromotionsOffersPanelProps> = ({
   return (
     <div className="mt-4 space-y-4">
       {/* Header Strip & Filters */}
-      <div className="rounded-2xl border border-amber-200/80 bg-gradient-to-r from-amber-50/90 via-white/85 to-emerald-50/80 p-3.5 sm:p-4 space-y-3 shadow-xs">
+      <div className="rounded-[8px] border border-[#E5E7EB] bg-[#F6F6F4] p-3.5 sm:p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
-              <Flame className="w-4 h-4 text-amber-600 shrink-0" />
-              Live Store Promotions &amp; Weekly Circulars ({filteredPromos.length})
+            <h3 className="text-sm font-semibold text-[#111827] font-mono tabular-nums">
+              Live Store Promotions &amp; Circulars ({filteredPromos.length})
             </h3>
-            <p className="text-xs text-slate-600 mt-0.5">
+            <p className="text-xs text-[#6B7280] mt-0.5">
               Verified offers published by Maze® Business shops — add straight to your Shopping Trip or message the store.
             </p>
           </div>
@@ -179,13 +176,12 @@ export const PromotionsOffersPanel: React.FC<PromotionsOffersPanelProps> = ({
                 setDekutCorridorOnly((v) => !v);
                 if (!dekutCorridorOnly) setCountyFilter('All');
               }}
-              className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-full border text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
+              className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-[6px] border text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
                 dekutCorridorOnly
-                  ? 'bg-emerald-600 border-emerald-600 text-white shadow-xs'
-                  : 'bg-white border-emerald-200 text-emerald-800 hover:bg-emerald-50'
+                  ? 'bg-[#0F5132] border-[#0F5132] text-white'
+                  : 'bg-[#FFFFFF] border-[#E5E7EB] text-[#0F5132] hover:bg-[#ECFDF5]'
               }`}
             >
-              <Sparkles className="w-3 h-3" />
               DeKUT / Nyeri Corridor
             </button>
             {consumerLocation?.county && (
@@ -197,10 +193,10 @@ export const PromotionsOffersPanel: React.FC<PromotionsOffersPanelProps> = ({
                     cur === consumerLocation.county ? 'All' : consumerLocation.county
                   );
                 }}
-                className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-full border text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-[6px] border text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
                   countyFilter === consumerLocation.county && !dekutCorridorOnly
-                    ? 'bg-[#1F5FCF] border-[#1F5FCF] text-white shadow-xs'
-                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                    ? 'bg-[#0F5132] border-[#0F5132] text-white'
+                    : 'bg-[#FFFFFF] border-[#E5E7EB] text-[#111827] hover:bg-[#F6F6F4]'
                 }`}
               >
                 <MapPin className="w-3 h-3" />
@@ -212,20 +208,20 @@ export const PromotionsOffersPanel: React.FC<PromotionsOffersPanelProps> = ({
 
         <div className="flex flex-col sm:flex-row gap-2">
           <div className="relative flex-1">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <Search className="w-4 h-4 text-[#6B7280] absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search offers, supermarkets, brands, or town..."
-              className="w-full min-h-[40px] rounded-full border border-white/90 bg-white/95 pl-10 pr-8 text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:border-amber-500 focus:outline-none shadow-xs"
+              className="w-full min-h-[40px] rounded-[6px] border border-[#E5E7EB] bg-[#FFFFFF] pl-9 pr-8 text-xs sm:text-sm text-[#111827] placeholder:text-[#6B7280] focus:border-[#0F5132] focus:outline-none"
             />
             {query && (
               <button
                 type="button"
                 onClick={() => setQuery('')}
                 aria-label="Clear promo search"
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#6B7280] hover:text-[#111827]"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -236,7 +232,7 @@ export const PromotionsOffersPanel: React.FC<PromotionsOffersPanelProps> = ({
             value={deptFilter}
             onChange={(e) => setDeptFilter(e.target.value)}
             aria-label="Filter promotions by category"
-            className="min-h-[40px] rounded-full border border-white/90 bg-white/95 px-3.5 text-xs font-semibold text-slate-700 shadow-xs"
+            className="min-h-[40px] rounded-[6px] border border-[#E5E7EB] bg-[#FFFFFF] px-3 text-xs font-semibold text-[#111827]"
           >
             <option value="All">All Categories</option>
             {BUSINESS_VERTICALS.map((v) => (
@@ -253,7 +249,7 @@ export const PromotionsOffersPanel: React.FC<PromotionsOffersPanelProps> = ({
               if (e.target.value !== 'All') setDekutCorridorOnly(false);
             }}
             aria-label="Filter promotions by county"
-            className="min-h-[40px] rounded-full border border-white/90 bg-white/95 px-3.5 text-xs font-semibold text-slate-700 shadow-xs"
+            className="min-h-[40px] rounded-[6px] border border-[#E5E7EB] bg-[#FFFFFF] px-3 text-xs font-semibold text-[#111827]"
           >
             <option value="All">All Kenya Counties</option>
             {KENYA_COUNTIES.map((c) => (
@@ -275,10 +271,10 @@ export const PromotionsOffersPanel: React.FC<PromotionsOffersPanelProps> = ({
             role="tab"
             aria-selected={deptFilter === 'All'}
             onClick={() => setDeptFilter('All')}
-            className={`px-3 py-1.5 rounded-xl border text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
+            className={`px-3 py-1.5 rounded-[6px] border text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
               deptFilter === 'All'
-                ? 'bg-slate-900 border-slate-900 text-white shadow-xs'
-                : 'bg-white/90 border-slate-200 text-slate-700 hover:bg-slate-50'
+                ? 'bg-[#0F5132] border-[#0F5132] text-white'
+                : 'bg-[#FFFFFF] border-[#E5E7EB] text-[#111827] hover:bg-[#F6F6F4]'
             }`}
           >
             All Business Types
@@ -292,10 +288,10 @@ export const PromotionsOffersPanel: React.FC<PromotionsOffersPanelProps> = ({
                 role="tab"
                 aria-selected={active}
                 onClick={() => setDeptFilter(v.id)}
-                className={`px-3 py-1.5 rounded-xl border text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                className={`px-3 py-1.5 rounded-[6px] border text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
                   active
-                    ? 'bg-amber-600 border-amber-600 text-white shadow-xs'
-                    : 'bg-white/90 border-slate-200 text-slate-700 hover:bg-amber-50/70'
+                    ? 'bg-[#0F5132] border-[#0F5132] text-white'
+                    : 'bg-[#FFFFFF] border-[#E5E7EB] text-[#111827] hover:bg-[#F6F6F4]'
                 }`}
               >
                 {v.shortLabel}
@@ -307,12 +303,12 @@ export const PromotionsOffersPanel: React.FC<PromotionsOffersPanelProps> = ({
 
       {/* Promotions Grid */}
       {filteredPromos.length === 0 ? (
-        <div className="rounded-2xl border border-white/75 bg-white/75 backdrop-blur-md p-8 text-center space-y-2.5 shadow-xs">
-          <Tag className="w-8 h-8 text-amber-500 mx-auto" />
-          <p className="text-sm font-semibold text-slate-900">
+        <div className="rounded-[8px] border border-[#E5E7EB] bg-[#FFFFFF] p-8 text-center space-y-2.5">
+          <Tag className="w-8 h-8 text-[#E85D04] mx-auto" />
+          <p className="text-sm font-semibold text-[#111827]">
             No live promotions match your current filter yet.
           </p>
-          <p className="text-xs text-slate-600 max-w-md mx-auto">
+          <p className="text-xs text-[#6B7280] max-w-md mx-auto">
             Registered shops publish weekly deals and Founding Partner offers from their Business Market tab.
           </p>
           <div className="flex items-center justify-center gap-2 pt-1">
@@ -325,7 +321,7 @@ export const PromotionsOffersPanel: React.FC<PromotionsOffersPanelProps> = ({
                   setCountyFilter('All');
                   setDekutCorridorOnly(false);
                 }}
-                className="px-4 py-2 rounded-full border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                className="px-4 py-2 rounded-[6px] border border-[#E5E7EB] bg-[#FFFFFF] text-xs font-semibold text-[#111827] hover:bg-[#F6F6F4] whitespace-nowrap"
               >
                 Reset Filters
               </button>
@@ -334,7 +330,7 @@ export const PromotionsOffersPanel: React.FC<PromotionsOffersPanelProps> = ({
               <button
                 type="button"
                 onClick={onBrowseVendors}
-                className="px-4 py-2 rounded-full bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-semibold whitespace-nowrap"
+                className="px-4 py-2 rounded-[6px] bg-[#0F5132] hover:bg-[#0B3D26] text-white text-xs font-semibold whitespace-nowrap"
               >
                 Browse Vendor Shelves
               </button>
@@ -354,26 +350,19 @@ export const PromotionsOffersPanel: React.FC<PromotionsOffersPanelProps> = ({
             return (
               <article
                 key={ad.id}
-                style={{
-                  background: 'rgba(255, 255, 255, 0.84)',
-                  backdropFilter: 'blur(14px)',
-                  WebkitBackdropFilter: 'blur(14px)',
-                  border: '1px solid rgba(255, 255, 255, 0.72)',
-                }}
-                className="rounded-2xl overflow-hidden shadow-xs hover:shadow-md hover:bg-white/95 transition-all flex flex-col justify-between min-w-0"
+                className="rounded-[8px] border border-[#E5E7EB] bg-[#FFFFFF] overflow-hidden hover:border-[#0F5132]/40 transition-colors flex flex-col justify-between min-w-0"
               >
                 <div>
                   {ad.image_url && (
-                    <div className="relative h-36 w-full overflow-hidden bg-slate-100">
+                    <div className="relative h-36 w-full overflow-hidden bg-[#F6F6F4] border-b border-[#E5E7EB]">
                       <img
                         src={ad.image_url}
                         alt={ad.title}
                         className="w-full h-full object-cover"
                         referrerPolicy="no-referrer"
                       />
-                      <div className="absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-slate-900/55 to-transparent" />
                       {(ad.promo_badge || savingsPct) && (
-                        <span className="absolute top-2.5 left-2.5 px-2.5 py-0.5 rounded-full bg-amber-500 text-white text-[10px] font-extrabold uppercase tracking-wide shadow-sm">
+                        <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-[4px] bg-[#DC2626] text-white font-mono text-[10px] font-bold">
                           {ad.promo_badge || `Save ${savingsPct}%`}
                         </span>
                       )}
@@ -384,13 +373,13 @@ export const PromotionsOffersPanel: React.FC<PromotionsOffersPanelProps> = ({
                     <div className="flex flex-wrap items-center justify-between gap-1.5">
                       <div className="flex flex-wrap items-center gap-1.5">
                         {!ad.image_url && (ad.promo_badge || savingsPct) && (
-                          <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 border border-amber-200 text-[10px] font-bold uppercase">
+                          <span className="px-2 py-0.5 rounded-[4px] bg-[#DC2626] text-white font-mono text-[10px] font-bold">
                             {ad.promo_badge || `Save ${savingsPct}%`}
                           </span>
                         )}
                         {vertical && (
                           <span
-                            className="px-2 py-0.5 rounded-md border text-[10px] font-semibold"
+                            className="px-2 py-0.5 rounded-[4px] border text-[10px] font-semibold"
                             style={{
                               backgroundColor: vertical.theme.tintBgCss,
                               borderColor: vertical.theme.tintBorderCss,
@@ -402,18 +391,18 @@ export const PromotionsOffersPanel: React.FC<PromotionsOffersPanelProps> = ({
                         )}
                       </div>
                       {ad.valid_until && (
-                        <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-500">
-                          <CalendarClock className="w-3 h-3 text-amber-600" />
+                        <span className="inline-flex items-center gap-1 text-[10px] font-mono font-semibold text-[#6B7280]">
+                          <CalendarClock className="w-3 h-3 text-[#E85D04]" />
                           Until {formatDisplayDate(ad.valid_until)}
                         </span>
                       )}
                     </div>
 
                     <div>
-                      <h4 className="text-sm font-bold text-slate-900 leading-snug break-words">
+                      <h4 className="text-sm font-semibold text-[#111827] leading-snug break-words">
                         {ad.title}
                       </h4>
-                      <p className="text-xs text-slate-600 mt-1 line-clamp-2 leading-relaxed">
+                      <p className="text-xs text-[#6B7280] mt-1 line-clamp-2 leading-relaxed">
                         {ad.description}
                       </p>
                     </div>
@@ -422,16 +411,16 @@ export const PromotionsOffersPanel: React.FC<PromotionsOffersPanelProps> = ({
                       const sav = computePromoSavings(ad.original_price_kes, ad.promo_price_kes);
                       if (!sav.hasPromo) return null;
                       return (
-                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5 tabular-nums">
-                          <span className="px-2 py-0.5 rounded-md bg-gradient-to-r from-[#DC2626] via-[#EA580C] to-[#F97316] text-white text-sm font-black font-mono shadow-xs">
+                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5 font-mono tabular-nums">
+                          <span className="px-2 py-0.5 rounded-[4px] bg-[#DC2626] text-white text-sm font-bold">
                             {formatKes(sav.current)}
                           </span>
                           {sav.hasDiscount && (
                             <>
-                              <span className="text-xs text-slate-400 line-through font-mono">
+                              <span className="text-xs text-[#6B7280] line-through">
                                 {formatKes(sav.original)}
                               </span>
-                              <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-[#059669] text-[10px] font-extrabold">
+                              <span className="px-2 py-0.5 rounded-[4px] bg-[#ECFDF5] border border-[#A7F3D0] text-[#0F5132] text-[10px] font-bold">
                                 Save {formatKes(sav.savedAmount)} (-{sav.discountPct}%)
                               </span>
                             </>
@@ -441,7 +430,7 @@ export const PromotionsOffersPanel: React.FC<PromotionsOffersPanelProps> = ({
                     })()}
 
                     <div className="pt-1 space-y-1 text-xs">
-                      <div className="flex items-center gap-1.5 font-semibold text-[#2EAB48]">
+                      <div className="flex items-center gap-1.5 font-semibold text-[#0F5132]">
                         <StoreAvatar
                           name={shopLabel}
                           size="xs"
@@ -451,13 +440,13 @@ export const PromotionsOffersPanel: React.FC<PromotionsOffersPanelProps> = ({
                         <span className="truncate">{shopLabel}</span>
                       </div>
                       {locationLabel && (
-                        <p className="text-[11px] text-slate-600 flex items-start gap-1">
-                          <MapPin className="w-3 h-3 text-slate-400 shrink-0 mt-0.5" />
+                        <p className="text-[11px] text-[#6B7280] flex items-start gap-1">
+                          <MapPin className="w-3 h-3 text-[#6B7280] shrink-0 mt-0.5" />
                           <span className="line-clamp-1">{locationLabel}</span>
                         </p>
                       )}
                       {ad.offer_policy && (
-                        <p className="text-[11px] text-slate-500 line-clamp-1">
+                        <p className="text-[11px] text-[#6B7280] line-clamp-1">
                           Policy: {ad.offer_policy}
                         </p>
                       )}
@@ -465,13 +454,13 @@ export const PromotionsOffersPanel: React.FC<PromotionsOffersPanelProps> = ({
                   </div>
                 </div>
 
-                <div className="px-4 pb-4 pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-1.5">
+                <div className="px-4 pb-4 pt-2 border-t border-[#E5E7EB] flex flex-wrap items-center justify-between gap-1.5">
                   <div className="flex flex-wrap items-center gap-1.5">
                     {onAddToTrip && (
                       <button
                         type="button"
                         onClick={() => handleAddPromoToTrip(ad)}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#1F5FCF] hover:bg-[#194EB0] text-white text-[11px] font-semibold whitespace-nowrap shrink-0 shadow-xs"
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[6px] bg-[#E85D04] hover:bg-[#C2410C] text-white text-[11px] font-semibold whitespace-nowrap shrink-0"
                       >
                         {justAddedId === ad.id ? (
                           <>
@@ -497,7 +486,7 @@ export const PromotionsOffersPanel: React.FC<PromotionsOffersPanelProps> = ({
                             { shop_name: shopLabel, role: 'vendor' }
                           )
                         }
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[#2EAB48] hover:bg-[#248F3B] text-white text-[11px] font-semibold whitespace-nowrap shrink-0"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[6px] bg-[#0F5132] hover:bg-[#0B3D26] text-white text-[11px] font-semibold whitespace-nowrap shrink-0"
                       >
                         <MessageCircle className="w-3 h-3" />
                         Message Store
@@ -507,7 +496,7 @@ export const PromotionsOffersPanel: React.FC<PromotionsOffersPanelProps> = ({
                   <button
                     type="button"
                     onClick={() => setDetailAd(ad)}
-                    className="px-2.5 py-1.5 rounded-full border border-slate-200 bg-white text-[11px] font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                    className="px-2.5 py-1.5 rounded-[6px] border border-[#E5E7EB] bg-[#FFFFFF] text-[11px] font-semibold text-[#111827] hover:bg-[#F6F6F4] whitespace-nowrap shrink-0"
                   >
                     Details
                   </button>
@@ -521,18 +510,18 @@ export const PromotionsOffersPanel: React.FC<PromotionsOffersPanelProps> = ({
       {/* Offer Detail Modal */}
       {detailAd && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 backdrop-blur-sm p-3 sm:p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#111827]/60 p-3 sm:p-4"
           role="dialog"
           aria-modal="true"
           aria-label={`Promotion details for ${detailAd.title}`}
         >
-          <div className="bento-glass w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden shadow-2xl border border-white/90">
-            <div className="px-5 py-4 border-b border-slate-200/80 flex items-start justify-between gap-3 bg-white/90 shrink-0">
+          <div className="bg-[#FFFFFF] rounded-[8px] border border-[#E5E7EB] w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="px-5 py-4 border-b border-[#E5E7EB] flex items-start justify-between gap-3 bg-[#FFFFFF] shrink-0">
               <div className="min-w-0">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-amber-700">
+                <span className="inline-block px-2 py-0.5 rounded-[4px] bg-[#FFF7ED] border border-[#FED7AA] text-[10px] font-semibold text-[#C2410C]">
                   {detailAd.promo_badge || 'Verified Store Offer'}
-                </p>
-                <h3 className="text-base font-bold text-slate-900 mt-0.5 break-words">
+                </span>
+                <h3 className="text-base font-semibold text-[#111827] mt-1 break-words">
                   {detailAd.title}
                 </h3>
               </div>
@@ -540,18 +529,18 @@ export const PromotionsOffersPanel: React.FC<PromotionsOffersPanelProps> = ({
                 type="button"
                 onClick={() => setDetailAd(null)}
                 aria-label="Close offer details"
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 shrink-0"
+                className="p-1.5 rounded-[6px] text-[#6B7280] hover:text-[#111827] hover:bg-[#F6F6F4] shrink-0"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="p-5 overflow-y-auto space-y-4 text-xs text-slate-700">
+            <div className="p-5 overflow-y-auto space-y-4 text-xs text-[#111827]">
               {detailAd.image_url && (
                 <img
                   src={detailAd.image_url}
                   alt={detailAd.title}
-                  className="w-full h-44 object-cover rounded-2xl border border-slate-200"
+                  className="w-full h-44 object-cover rounded-[8px] border border-[#E5E7EB]"
                   referrerPolicy="no-referrer"
                 />
               )}
@@ -563,19 +552,19 @@ export const PromotionsOffersPanel: React.FC<PromotionsOffersPanelProps> = ({
                 );
                 if (!detailSav.hasPromo) return null;
                 return (
-                  <div className="rounded-xl border border-orange-200 bg-orange-50/70 px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+                  <div className="rounded-[8px] border border-[#FED7AA] bg-[#FFF7ED] px-4 py-3 flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <p className="text-[11px] font-semibold text-[#DC2626]">Flash Promo Price</p>
-                      <div className="flex flex-wrap items-center gap-2 mt-0.5 tabular-nums">
-                        <span className="px-2.5 py-0.5 rounded-lg bg-gradient-to-r from-[#DC2626] to-[#F97316] text-white text-base font-black font-mono shadow-xs">
+                      <div className="flex flex-wrap items-center gap-2 mt-0.5 font-mono tabular-nums">
+                        <span className="px-2.5 py-0.5 rounded-[4px] bg-[#DC2626] text-white text-base font-bold">
                           {formatKes(detailSav.current)}
                         </span>
                         {detailSav.hasDiscount && (
                           <>
-                            <span className="text-xs text-slate-400 line-through font-mono">
+                            <span className="text-xs text-[#6B7280] line-through">
                               {formatKes(detailSav.original)}
                             </span>
-                            <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-[#059669] text-[11px] font-extrabold">
+                            <span className="px-2 py-0.5 rounded-[4px] bg-[#ECFDF5] border border-[#A7F3D0] text-[#0F5132] text-[11px] font-bold">
                               Save {formatKes(detailSav.savedAmount)} (-{detailSav.discountPct}%)
                             </span>
                           </>
@@ -583,7 +572,7 @@ export const PromotionsOffersPanel: React.FC<PromotionsOffersPanelProps> = ({
                       </div>
                     </div>
                     {detailAd.valid_until && (
-                      <span className="text-[11px] font-semibold text-emerald-900">
+                      <span className="text-[11px] font-mono font-semibold text-[#0F5132]">
                         Valid until {formatDisplayDate(detailAd.valid_until)}
                       </span>
                     )}
@@ -591,17 +580,17 @@ export const PromotionsOffersPanel: React.FC<PromotionsOffersPanelProps> = ({
                 );
               })()}
 
-              <p className="text-sm text-slate-800 leading-relaxed whitespace-pre-wrap">
+              <p className="text-sm text-[#111827] leading-relaxed whitespace-pre-wrap">
                 {detailAd.description}
               </p>
 
-              <div className="rounded-xl border border-slate-200 bg-slate-50/90 p-3.5 space-y-1.5">
-                <p className="font-bold text-slate-900 flex items-center gap-1.5">
-                  <Store className="w-3.5 h-3.5 text-[#2EAB48]" />
+              <div className="rounded-[8px] border border-[#E5E7EB] bg-[#F6F6F4] p-3.5 space-y-1.5">
+                <p className="font-semibold text-[#111827] flex items-center gap-1.5">
+                  <Store className="w-3.5 h-3.5 text-[#0F5132]" />
                   {detailAd.shop_name || detailAd.sponsor}
                 </p>
                 {(detailAd.exact_location || detailAd.town || detailAd.county) && (
-                  <p className="text-slate-600">
+                  <p className="text-[#6B7280]">
                     Location:{' '}
                     {[detailAd.exact_location, detailAd.town, detailAd.county]
                       .filter(Boolean)
@@ -614,7 +603,7 @@ export const PromotionsOffersPanel: React.FC<PromotionsOffersPanelProps> = ({
               </div>
             </div>
 
-            <div className="px-5 py-3.5 border-t border-slate-200 bg-white/95 flex flex-wrap items-center justify-between gap-2 shrink-0">
+            <div className="px-5 py-3.5 border-t border-[#E5E7EB] bg-[#FFFFFF] flex flex-wrap items-center justify-between gap-2 shrink-0">
               <div className="flex flex-wrap items-center gap-2">
                 {onAddToTrip && (
                   <button
@@ -623,7 +612,7 @@ export const PromotionsOffersPanel: React.FC<PromotionsOffersPanelProps> = ({
                       handleAddPromoToTrip(detailAd);
                       setDetailAd(null);
                     }}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#1F5FCF] hover:bg-[#194EB0] text-white text-xs font-semibold whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[6px] bg-[#E85D04] hover:bg-[#C2410C] text-white text-xs font-semibold whitespace-nowrap"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     Add Deal to Trip
@@ -642,7 +631,7 @@ export const PromotionsOffersPanel: React.FC<PromotionsOffersPanelProps> = ({
                         { shop_name: target.shop_name || target.sponsor, role: 'vendor' }
                       );
                     }}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-semibold whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[6px] bg-[#0F5132] hover:bg-[#0B3D26] text-white text-xs font-semibold whitespace-nowrap"
                   >
                     <MessageCircle className="w-3.5 h-3.5" />
                     Message Store
@@ -654,7 +643,7 @@ export const PromotionsOffersPanel: React.FC<PromotionsOffersPanelProps> = ({
                   href={detailAd.link_url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 px-3 py-2 rounded-full border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                  className="inline-flex items-center gap-1 px-3 py-2 rounded-[6px] border border-[#E5E7EB] text-xs font-semibold text-[#111827] hover:bg-[#F6F6F4] whitespace-nowrap"
                 >
                   Open Link
                   <ExternalLink className="w-3.5 h-3.5" />

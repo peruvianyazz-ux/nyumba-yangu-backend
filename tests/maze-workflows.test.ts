@@ -5680,18 +5680,18 @@ test('Maze Mall 4K storefront & crisp WebP compression constants are properly co
   assert.equal(cssSrc.includes('.crisp-studio-img'), true);
 
   assert.equal(mallSrc.includes('bg-[#FFFFFF]'), true);
-  assert.equal(mallSrc.includes('#059669'), true);
-  assert.equal(mallSrc.includes('#F97316'), true);
+  assert.equal(mallSrc.includes('#0F5132'), true);
+  assert.equal(mallSrc.includes('#E85D04'), true);
   assert.equal(mallSrc.includes('#DC2626'), true);
-  assert.equal(mallSrc.includes('#1F5FCF'), true);
+  assert.equal(mallSrc.includes('#E5E7EB'), true);
   assert.equal(mallSrc.includes('All Offers in One Place'), true);
   assert.equal(mallSrc.includes('Campus & Weekend Bundles'), true);
   assert.equal(mallSrc.includes('Flash Deals'), true);
-  assert.equal(mallSrc.includes('Claim Voucher / Message Store'), true);
+  assert.equal(mallSrc.includes('Message'), true);
   assert.equal(mallSrc.includes('crisp-studio-img'), true);
 });
 
-test('Consumer Vendor Prices uses Crisp Red & White supermarket header, 6-col/2-col grid, and Quick-View Modal', async () => {
+test('Consumer Vendor Prices uses Crisp Supermarket header, 6-col/2-col grid, and Quick-View Modal', async () => {
   const viewSrc = fs.readFileSync(
     path.join(process.cwd(), 'src/components/MarketPricesView.tsx'),
     'utf8'
@@ -5701,18 +5701,18 @@ test('Consumer Vendor Prices uses Crisp Red & White supermarket header, 6-col/2-
     'utf8'
   );
 
-  // Red & White Supermarket Header + Sub-bar
+  // Flat Supermarket Header + Sub-bar (DESIGN.md)
   assert.equal(viewSrc.includes('bg-[#DC2626]'), true);
   assert.equal(viewSrc.includes('Search products, promos, stores, or towns...'), true);
   assert.equal(viewSrc.includes('Active Deals Only'), true);
-  assert.equal(viewSrc.includes('bg-[#F97316]'), true);
+  assert.equal(viewSrc.includes('bg-[#E85D04]'), true);
 
   // 6-col desktop / 2-col mobile uncluttered product card grid
   assert.equal(
     viewSrc.includes('grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6'),
     true
   );
-  assert.equal(viewSrc.includes('border-[#F1F5F9]'), true);
+  assert.equal(viewSrc.includes('border-[#E5E7EB]'), true);
   assert.equal(viewSrc.includes('ProductStudioImage'), true);
   assert.equal(thumbSrc.includes('export const ProductStudioImage'), true);
   assert.equal(thumbSrc.includes('crisp-studio-img'), true);
@@ -6213,11 +6213,11 @@ test('Maze Mall supports dense mobile multi-column shelf and flashy promo saving
   assert.equal(mallSrc.includes('h-28 sm:h-auto sm:aspect-square'), true);
   assert.equal(mallSrc.includes('PromoPriceDisplay'), true);
 
-  // Cancelled grey initial price + flashy gradient promo price + Save KES amount
+  // Cancelled secondary ink initial price + flat red promo badge + Save KES amount
   for (const src of [mallSrc, bizSrc, offersSrc, bannerSrc, marketSrc]) {
     assert.equal(src.includes('line-through'), true);
-    assert.equal(src.includes('text-slate-400'), true);
-    assert.equal(src.includes('from-[#DC2626]'), true);
+    assert.equal(src.includes('text-[#6B7280]'), true);
+    assert.equal(src.includes('bg-[#DC2626]'), true);
     assert.equal(src.includes('Save '), true);
   }
 

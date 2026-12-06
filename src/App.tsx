@@ -32,7 +32,6 @@ import { VaultUnlockModal } from './components/VaultUnlockModal.tsx';
 import { PermissionsHardwareModal } from './components/PermissionsHardwareModal.tsx';
 import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall.ts';
 import { ApiHttpError, api } from './lib/api.ts';
-import { CONSUMER_GALLERY_BANNERS } from './lib/visualAssets.ts';
 import {
   clearDecryptedFileCacheForUser,
   createClientVaultBundle,
@@ -1174,21 +1173,15 @@ export default function App() {
   if (booting) {
     const isVendorBoot = portal === 'vendor';
     return (
-      <div
-        className={`min-h-screen flex items-center justify-center ${
-          isVendorBoot
-            ? 'bg-gradient-to-br from-[#D5F2DF] via-[#E8F7EE] to-[#E1F3E8]'
-            : 'bg-gradient-to-br from-[#D7E6FB] via-[#EAF1FB] to-[#E3ECFA]'
-        }`}
-      >
+      <div className="min-h-screen flex items-center justify-center bg-[#F6F6F4]">
         <div className="text-center space-y-2.5">
           <img
             src={isVendorBoot ? '/business-icon.png' : '/icon.png'}
             alt={isVendorBoot ? 'Maze® Business' : 'Maze®'}
-            className="w-14 h-14 rounded-2xl mx-auto border border-slate-200 shadow-sm object-cover bg-white"
+            className="w-14 h-14 rounded-[8px] mx-auto border border-[#E5E7EB] object-cover bg-[#FFFFFF]"
             referrerPolicy="no-referrer"
           />
-          <p className="text-sm font-semibold text-slate-700">
+          <p className="text-sm font-semibold text-[#111827]">
             {isVendorBoot ? 'Loading Maze® Business...' : 'Loading Maze®...'}
           </p>
         </div>
@@ -1234,15 +1227,15 @@ export default function App() {
       {portal === 'vendor' ? (
         <React.Suspense
           fallback={
-            <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-[#D5F2DF] via-[#E8F7EE] to-[#E1F3E8]">
+            <div className="min-h-screen flex items-center justify-center bg-[#F6F6F4]">
               <div className="text-center space-y-2">
                 <img
                   src="/business-icon.png"
                   alt="Maze® Business"
-                  className="w-12 h-12 rounded-2xl mx-auto border border-emerald-200 object-cover bg-white"
+                  className="w-12 h-12 rounded-[8px] mx-auto border border-[#E5E7EB] object-cover bg-[#FFFFFF]"
                   referrerPolicy="no-referrer"
                 />
-                <p className="text-sm font-semibold text-slate-700">Loading Maze® Business...</p>
+                <p className="text-sm font-semibold text-[#111827]">Loading Maze® Business...</p>
               </div>
             </div>
           }
@@ -1297,39 +1290,33 @@ export default function App() {
           )}
         </React.Suspense>
       ) : (
-        <div className="warm-bento-canvas min-h-screen text-[#0F172A] flex flex-col pb-[calc(5.75rem+env(safe-area-inset-bottom,0px))] lg:pb-8">
-          {/* Top Bar with Translucent Glass 3-Zone Adaptive Navigation Dock */}
-          <header className="sticky top-0 z-30 safe-top maze-header-shell bg-white/55 backdrop-blur-xl border-b border-white/50 shadow-[0_4px_24px_rgba(15,23,42,0.05)]">
+        <div className="warm-bento-canvas min-h-screen text-[#111827] flex flex-col pb-[calc(5.75rem+env(safe-area-inset-bottom,0px))] lg:pb-8">
+          {/* Top Bar */}
+          <header className="sticky top-0 z-30 safe-top maze-header-shell bg-[#FFFFFF] border-b border-[#E5E7EB]">
             <div className="maze-header-inner">
               {/* Zone 1: Brand Left */}
               <div className="flex items-center gap-2 shrink-0">
                 <img
                   src="/icon.png"
                   alt="Maze®"
-                  className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl border border-white/70 object-cover shadow-xs shrink-0"
+                  className="w-8 h-8 sm:w-9 sm:h-9 rounded-[8px] border border-[#E5E7EB] object-cover shrink-0"
                   referrerPolicy="no-referrer"
                 />
                 <div className="min-w-0">
-                  <span className="text-sm sm:text-base font-bold tracking-tight text-slate-900 whitespace-nowrap block leading-tight">
+                  <span className="text-sm sm:text-base font-semibold tracking-tight text-[#111827] whitespace-nowrap block leading-tight">
                     Maze®
                   </span>
-                  <span className="hidden xl:block text-[11px] text-slate-500 leading-none whitespace-nowrap">
+                  <span className="hidden xl:block text-[11px] text-[#6B7280] leading-none whitespace-nowrap">
                     Nyumba Yangu
                   </span>
                 </div>
               </div>
 
-              {/* Zone 2: Flexible / Scrollable Center Nav */}
+              {/* Zone 2: Flexible Center Nav */}
               <div className="hidden lg:flex maze-header-center">
                 <nav
-                  className="mx-auto flex items-center gap-1 rounded-[18px] p-[4px] w-max shadow-[0_6px_24px_rgba(15,23,42,0.06)]"
+                  className="mx-auto flex items-center gap-1 rounded-[8px] p-1 w-max bg-[#F6F6F4] border border-[#E5E7EB]"
                   aria-label="Primary navigation"
-                  style={{
-                    background: 'rgba(255, 255, 255, 0.68)',
-                    backdropFilter: 'blur(18px)',
-                    WebkitBackdropFilter: 'blur(18px)',
-                    border: '1px solid rgba(255, 255, 255, 0.45)',
-                  }}
                 >
                   {DESKTOP_NAV_ITEMS.map((item) => {
                     const active = activeTab === item.id;
@@ -1338,15 +1325,10 @@ export default function App() {
                         key={item.id}
                         type="button"
                         onClick={() => selectMainTab(item.id)}
-                        style={
+                        className={`maze-nav-pill inline-flex items-center rounded-[6px] font-semibold transition-colors min-h-[36px] ${
                           active
-                            ? { background: 'linear-gradient(135deg, #0284c7 0%, #2563eb 100%)' }
-                            : undefined
-                        }
-                        className={`maze-nav-pill inline-flex items-center rounded-[13px] font-semibold transition-all duration-150 min-h-[36px] ${
-                          active
-                            ? 'text-white shadow-[0_4px_14px_rgba(37,99,235,0.35)]'
-                            : 'text-[#334155] hover:bg-white/90 hover:-translate-y-px hover:text-slate-950 hover:shadow-xs'
+                            ? 'bg-[#0F5132] text-white'
+                            : 'text-[#111827] hover:bg-[#FFFFFF]'
                         }`}
                       >
                         {item.icon}
@@ -1357,10 +1339,10 @@ export default function App() {
                 </nav>
               </div>
 
-              {/* Zone 3: Compact Utility Pills + Pinned Right Account/Admin Pill */}
+              {/* Zone 3: Compact Utility Buttons */}
               <div className="maze-header-right">
                 {!isOnline && (
-                  <span className="maze-action-pill inline-flex items-center font-semibold text-[#D97706] bg-amber-50/85 border border-amber-200/70 rounded-full backdrop-blur-md">
+                  <span className="maze-action-pill inline-flex items-center font-semibold text-[#C2410C] bg-[#FFF7ED] border border-[#FED7AA] rounded-[6px]">
                     <WifiOff className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
                     <span className="hidden xl:inline">Offline</span>
                   </span>
@@ -1371,9 +1353,9 @@ export default function App() {
                     type="button"
                     onClick={() => openMarketplaceMall(null)}
                     title="Browse Maze® Multi-Vendor Mall"
-                    className="hidden sm:inline-flex maze-action-pill items-center rounded-full border border-sky-300/70 bg-sky-50/80 backdrop-blur-md font-semibold text-[#1F5FCF] hover:bg-sky-100/85 hover:-translate-y-px min-h-[36px] transition-all shadow-xs"
+                    className="hidden sm:inline-flex maze-action-pill items-center rounded-[6px] border border-[#E5E7EB] bg-[#FFFFFF] font-semibold text-[#111827] hover:bg-[#F6F6F4] min-h-[36px] transition-colors"
                   >
-                    <Store className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+                    <Store className="w-3.5 h-3.5 shrink-0 text-[#E85D04]" strokeWidth={1.75} />
                     <span>Mall</span>
                   </button>
                 )}
@@ -1383,7 +1365,7 @@ export default function App() {
                     type="button"
                     onClick={() => navigatePortal('vendor')}
                     title="Switch to Maze® Business"
-                    className="hidden sm:inline-flex maze-action-pill items-center rounded-full border border-emerald-300/70 bg-emerald-50/75 backdrop-blur-md font-semibold text-[#248F3B] hover:bg-emerald-100/85 hover:-translate-y-px min-h-[36px] transition-all shadow-xs"
+                    className="hidden sm:inline-flex maze-action-pill items-center rounded-[6px] border border-[#A7F3D0] bg-[#ECFDF5] font-semibold text-[#0F5132] hover:bg-[#D1FAE5] min-h-[36px] transition-colors"
                   >
                     <Briefcase className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
                     <span>Business</span>
@@ -1399,26 +1381,18 @@ export default function App() {
                   disabled={syncing || !isOnline}
                   aria-label={syncing ? 'Syncing' : pendingCount > 0 ? `Sync (${pendingCount})` : 'Synced'}
                   title={syncing ? 'Syncing...' : pendingCount > 0 ? `Sync (${pendingCount} pending)` : 'Cloud Synced — Click to refresh'}
-                  className={`maze-action-pill inline-flex items-center rounded-full border backdrop-blur-md font-semibold disabled:opacity-50 min-h-[36px] transition-all hover:-translate-y-px shadow-xs ${
+                  className={`maze-action-pill inline-flex items-center rounded-[6px] border font-semibold disabled:opacity-50 min-h-[36px] transition-colors font-mono tabular-nums ${
                     pendingCount > 0
-                      ? 'border-amber-300/70 bg-amber-50/80 text-amber-800 hover:bg-amber-100/85'
-                      : 'border-emerald-300/60 bg-emerald-500/10 text-emerald-800 hover:bg-emerald-500/18'
+                      ? 'border-[#FED7AA] bg-[#FFF7ED] text-[#C2410C] hover:bg-[#FFEDD5]'
+                      : 'border-[#A7F3D0] bg-[#ECFDF5] text-[#0F5132] hover:bg-[#D1FAE5]'
                   }`}
                 >
                   {syncing ? (
-                    <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#0284c7] shrink-0" strokeWidth={1.75} />
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#0F5132] shrink-0" strokeWidth={1.75} />
                   ) : (
-                    <span
-                      className={`w-2 h-2 rounded-full shrink-0 ${
-                        !isOnline
-                          ? 'bg-slate-400'
-                          : pendingCount > 0
-                            ? 'bg-amber-500 animate-pulse'
-                            : 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.7)]'
-                      }`}
-                    />
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
                   )}
-                  <span className="hidden xl:inline">
+                  <span className="hidden xl:inline font-sans">
                     {syncing ? 'Syncing' : pendingCount > 0 ? `Sync (${pendingCount})` : 'Synced'}
                   </span>
                 </button>
@@ -1432,12 +1406,14 @@ export default function App() {
                   }}
                   aria-label="Messages"
                   title="Messages & Support"
-                  className="relative maze-action-pill inline-flex items-center rounded-full border border-white/70 bg-white/72 backdrop-blur-md font-semibold text-[#334155] hover:bg-white/95 hover:-translate-y-px min-h-[36px] transition-all shadow-xs"
+                  className="relative maze-action-pill inline-flex items-center rounded-[6px] border border-[#E5E7EB] bg-[#FFFFFF] font-semibold text-[#111827] hover:bg-[#F6F6F4] min-h-[36px] transition-colors"
                 >
-                  <MessageSquare className="w-4 h-4 text-[#0284c7] shrink-0" strokeWidth={1.75} />
+                  <MessageSquare className="w-4 h-4 text-[#0F5132] shrink-0" strokeWidth={1.75} />
                   <span className="hidden xl:inline">Messages</span>
                   {hasUnreadChat && (
-                    <span className="w-2 h-2 rounded-full bg-[#D92B2B] shrink-0" aria-label="Unread messages" />
+                    <span className="px-1.5 py-0.5 rounded-[4px] bg-[#DC2626] text-white text-[10px] font-bold leading-none" aria-label="Unread messages">
+                      New
+                    </span>
                   )}
                 </button>
 
@@ -1447,9 +1423,9 @@ export default function App() {
                     onClick={install}
                     aria-label="Install App"
                     title="Install Maze® App"
-                    className="hidden sm:inline-flex maze-action-pill items-center rounded-full border border-sky-400/55 bg-white/60 backdrop-blur-md font-semibold text-[#0284c7] hover:bg-white/90 hover:-translate-y-px min-h-[36px] transition-all shadow-xs"
+                    className="hidden sm:inline-flex maze-action-pill items-center rounded-[6px] border border-[#E5E7EB] bg-[#FFFFFF] font-semibold text-[#111827] hover:bg-[#F6F6F4] min-h-[36px] transition-colors"
                   >
-                    <Download className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+                    <Download className="w-3.5 h-3.5 shrink-0 text-[#0F5132]" strokeWidth={1.75} />
                     <span className="hidden 2xl:inline">Install App</span>
                   </button>
                 )}
@@ -1458,10 +1434,10 @@ export default function App() {
                   type="button"
                   onClick={() => setAccountModal({ open: true, tab: 'account' })}
                   title={session.admin ? 'Admin & Account Settings' : 'Account Settings'}
-                  className="maze-action-pill shrink-0 inline-flex items-center rounded-full bg-slate-900/90 backdrop-blur-md border border-slate-700/60 text-white font-semibold hover:bg-slate-800 hover:-translate-y-px min-h-[36px] transition-all shadow-xs"
+                  className="maze-action-pill shrink-0 inline-flex items-center rounded-[6px] bg-[#111827] border border-[#111827] text-white font-semibold hover:bg-[#1F2937] min-h-[36px] transition-colors"
                 >
                   {session.admin ? (
-                    <Shield className="w-3.5 h-3.5 text-emerald-400 shrink-0" strokeWidth={1.75} />
+                    <Shield className="w-3.5 h-3.5 text-[#A7F3D0] shrink-0" strokeWidth={1.75} />
                   ) : (
                     <User className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
                   )}
@@ -1750,71 +1726,56 @@ export default function App() {
 
             {activeTab === 'more' && (
               <div className="space-y-6">
-                {/* Profile Hero Banner */}
-                <div className="relative rounded-3xl overflow-hidden shadow-md min-h-[154px] flex items-center">
-                  <img
-                    src={CONSUMER_GALLERY_BANNERS.sunlitPromenade}
-                    alt="Household hub and account overview"
-                    className="absolute inset-0 w-full h-full object-cover object-center"
-                    referrerPolicy="no-referrer"
-                  />
-                  <div
-                    aria-hidden="true"
-                    className="absolute inset-0 bg-gradient-to-r from-[#0F172A]/95 via-[#152B56]/85 to-[#1E3A8A]/45"
-                  />
-                  <div className="relative z-10 w-full p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-white">
-                    <div className="flex items-center gap-4 min-w-0">
-                      <div className="w-13 h-13 rounded-2xl bg-white/15 backdrop-blur-md border border-white/30 text-white flex items-center justify-center text-base font-bold shrink-0 shadow-inner">
-                        {session.username.slice(0, 2).toUpperCase()}
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-sky-300">
-                          Household Profile &amp; Controls
-                        </p>
-                        <h2 className="text-base sm:text-lg font-bold text-white truncate mt-0.5">
-                          {session.username}
-                        </h2>
-                        <p className="text-xs text-blue-100/90 mt-0.5 truncate">
-                          {session.admin
-                            ? 'Administrator'
-                            : session.role === 'vendor'
-                              ? 'Household & Business Account'
-                              : 'Household Member'}{' '}
-                          · {session.email || 'Verified account'}
-                        </p>
-                        <p className="text-xs text-blue-200/90 mt-1 tabular-nums">
-                          {pendingCount > 0
-                            ? `${pendingCount} pending change(s)`
-                            : 'Cloud ledger synced'}
-                          {cache.lastSynced
-                            ? ` · ${new Date(cache.lastSynced).toLocaleTimeString()}`
-                            : ''}
-                        </p>
-                      </div>
+                {/* Flat Profile Summary Bar */}
+                <div className="bg-[#FFFFFF] border border-[#E5E7EB] rounded-[8px] p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="flex items-center gap-4 min-w-0">
+                    <div className="w-12 h-12 rounded-[8px] bg-[#ECFDF5] border border-[#A7F3D0] text-[#0F5132] flex items-center justify-center text-base font-mono font-bold shrink-0">
+                      {session.username.slice(0, 2).toUpperCase()}
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setAccountModal({ open: true, tab: 'account' })}
-                      className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full bg-white/95 hover:bg-white text-slate-900 text-xs font-bold min-h-[44px] self-start sm:self-center shrink-0 shadow-md transition-colors"
-                    >
-                      Account Settings
-                      <ChevronRight className="w-4 h-4" />
-                    </button>
+                    <div className="min-w-0">
+                      <h2 className="text-base sm:text-lg font-semibold text-[#111827] truncate">
+                        {session.username}
+                      </h2>
+                      <p className="text-xs text-[#6B7280] mt-0.5 truncate">
+                        {session.admin
+                          ? 'Administrator'
+                          : session.role === 'vendor'
+                            ? 'Household & Business Account'
+                            : 'Household Member'}{' '}
+                        · {session.email || 'Verified account'}
+                      </p>
+                      <p className="text-xs text-[#6B7280] mt-1 font-mono tabular-nums">
+                        {pendingCount > 0
+                          ? `${pendingCount} pending change(s)`
+                          : 'Cloud ledger synced'}
+                        {cache.lastSynced
+                          ? ` · ${new Date(cache.lastSynced).toLocaleTimeString()}`
+                          : ''}
+                      </p>
+                    </div>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => setAccountModal({ open: true, tab: 'account' })}
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-[6px] bg-[#0F5132] hover:bg-[#0B3D26] text-white text-xs font-semibold min-h-[42px] self-start sm:self-center shrink-0 transition-colors"
+                  >
+                    Account Settings
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
                 </div>
 
-                {/* Quick Actions (Fluid Bento) */}
+                {/* Quick Actions */}
                 <section className="space-y-3">
-                  <h3 className="text-sm font-bold text-slate-900">Quick Actions</h3>
+                  <h3 className="text-sm font-semibold text-[#111827]">Quick Actions</h3>
                   <div className="maze-bento-grid">
                     {IS_UNIFIED_FLAVOR && (
                       <button
                         type="button"
                         onClick={() => navigatePortal('vendor')}
-                        className="text-left bento-glass border-[#BCE6C6] hover:border-[#2EAB48] p-4 sm:p-5 flex items-center justify-between gap-3 hover:shadow-md transition-all"
+                        className="text-left rounded-[8px] bg-[#FFFFFF] border border-[#A7F3D0] hover:border-[#0F5132] p-4 sm:p-5 flex items-center justify-between gap-3 transition-colors"
                       >
                         <div className="flex items-center gap-3.5 min-w-0">
-                          <div className="w-11 h-11 rounded-xl bg-[#ECF9F0] border border-[#BCE6C6] flex items-center justify-center shrink-0">
+                          <div className="w-11 h-11 rounded-[6px] bg-[#ECFDF5] border border-[#A7F3D0] flex items-center justify-center shrink-0">
                             <img
                               src="/business-icon.png"
                               alt="Maze Business"
@@ -1823,65 +1784,65 @@ export default function App() {
                             />
                           </div>
                           <div className="min-w-0">
-                            <p className="text-sm font-bold text-slate-900">
+                            <p className="text-sm font-semibold text-[#111827]">
                               Switch to Maze® Business
                             </p>
-                            <p className="text-xs text-slate-500 mt-0.5">
+                            <p className="text-xs text-[#6B7280] mt-0.5">
                               Open Quick POS, cashier PINs, stock &amp; M-Pesa ads
                             </p>
                           </div>
                         </div>
-                        <ChevronRight className="w-4 h-4 text-[#2EAB48] shrink-0" />
+                        <ChevronRight className="w-4 h-4 text-[#0F5132] shrink-0" />
                       </button>
                     )}
 
                     <button
                       type="button"
                       onClick={() => openMarketplaceMall(null)}
-                      className="text-left bento-glass border-sky-200 hover:border-[#1F5FCF] p-4 sm:p-5 flex items-center justify-between gap-3 hover:shadow-md transition-all"
+                      className="text-left rounded-[8px] bg-[#FFFFFF] border border-[#E5E7EB] hover:border-[#E85D04] p-4 sm:p-5 flex items-center justify-between gap-3 transition-colors"
                     >
                       <div className="flex items-center gap-3.5 min-w-0">
-                        <div className="w-11 h-11 rounded-xl bg-sky-50 border border-sky-200 text-[#1F5FCF] flex items-center justify-center shrink-0">
+                        <div className="w-11 h-11 rounded-[6px] bg-[#FFF7ED] border border-[#FED7AA] text-[#E85D04] flex items-center justify-center shrink-0">
                           <Store className="w-5 h-5" />
                         </div>
                         <div className="min-w-0">
-                          <p className="text-sm font-bold text-slate-900">
+                          <p className="text-sm font-semibold text-[#111827]">
                             Maze® Multi-Vendor Mall
                           </p>
-                          <p className="text-xs text-slate-500 mt-0.5">
+                          <p className="text-xs text-[#6B7280] mt-0.5">
                             Shop store mini-pages, flash deals &amp; Click &amp; Collect
                           </p>
                         </div>
                       </div>
-                      <ChevronRight className="w-4 h-4 text-[#1F5FCF] shrink-0" />
+                      <ChevronRight className="w-4 h-4 text-[#E85D04] shrink-0" />
                     </button>
 
                     <button
                       type="button"
                       onClick={() => setActiveTab('summary')}
-                      className="text-left bento-glass hover:border-[#1F5FCF] p-4 sm:p-5 flex items-center justify-between gap-3 hover:shadow-md transition-all"
+                      className="text-left rounded-[8px] bg-[#FFFFFF] border border-[#E5E7EB] hover:border-[#0F5132] p-4 sm:p-5 flex items-center justify-between gap-3 transition-colors"
                     >
                       <div className="flex items-center gap-3.5 min-w-0">
-                        <div className="w-11 h-11 rounded-xl bg-blue-50 border border-blue-200 text-[#1F5FCF] flex items-center justify-center shrink-0">
+                        <div className="w-11 h-11 rounded-[6px] bg-[#F6F6F4] border border-[#E5E7EB] text-[#111827] flex items-center justify-center shrink-0">
                           <BarChart3 className="w-5 h-5" />
                         </div>
                         <div className="min-w-0">
-                          <p className="text-sm font-bold text-slate-900">
+                          <p className="text-sm font-semibold text-[#111827]">
                             Financial Summary &amp; A4 PDFs
                           </p>
-                          <p className="text-xs text-slate-500 mt-0.5">
+                          <p className="text-xs text-[#6B7280] mt-0.5">
                             Monthly totals, daily activity &amp; printable statements
                           </p>
                         </div>
                       </div>
-                      <ChevronRight className="w-4 h-4 text-[#1F5FCF] shrink-0" />
+                      <ChevronRight className="w-4 h-4 text-[#0F5132] shrink-0" />
                     </button>
                   </div>
                 </section>
 
-                {/* Quick Care (Fluid Auto-Fit Bento) */}
+                {/* Account Tools */}
                 <section className="space-y-3">
-                  <h3 className="text-sm font-bold text-slate-900">Quick Care</h3>
+                  <h3 className="text-sm font-semibold text-[#111827]">Workspace &amp; Support</h3>
                   <div className="maze-bento-grid">
                     <button
                       type="button"
@@ -1889,14 +1850,14 @@ export default function App() {
                         syncNow(false);
                         refreshMarket(true);
                       }}
-                      className="bento-glass hover:border-blue-300 p-4 flex flex-col items-start gap-2.5 text-left min-h-[108px] hover:shadow-md transition-all"
+                      className="rounded-[8px] bg-[#FFFFFF] border border-[#E5E7EB] hover:border-[#0F5132] p-4 flex flex-col items-start gap-2.5 text-left min-h-[108px] transition-colors"
                     >
-                      <div className="w-9 h-9 rounded-xl bg-blue-50 text-[#1F5FCF] flex items-center justify-center">
+                      <div className="w-9 h-9 rounded-[6px] bg-[#ECFDF5] border border-[#A7F3D0] text-[#0F5132] flex items-center justify-center">
                         <RefreshCw className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`} />
                       </div>
                       <div>
-                        <p className="text-xs font-bold text-slate-900">Sync Ledger Now</p>
-                        <p className="text-[11px] text-slate-500 mt-0.5">Refresh cloud data</p>
+                        <p className="text-xs font-semibold text-[#111827]">Sync Ledger Now</p>
+                        <p className="text-[11px] text-[#6B7280] mt-0.5">Refresh cloud data</p>
                       </div>
                     </button>
 
@@ -1907,72 +1868,72 @@ export default function App() {
                         setChatOpen(true);
                         refreshChat();
                       }}
-                      className="relative bento-glass hover:border-blue-300 p-4 flex flex-col items-start gap-2.5 text-left min-h-[108px] hover:shadow-md transition-all"
+                      className="relative rounded-[8px] bg-[#FFFFFF] border border-[#E5E7EB] hover:border-[#0F5132] p-4 flex flex-col items-start gap-2.5 text-left min-h-[108px] transition-colors"
                     >
-                      <div className="w-9 h-9 rounded-xl bg-blue-50 text-[#1F5FCF] flex items-center justify-center">
+                      <div className="w-9 h-9 rounded-[6px] bg-[#F6F6F4] border border-[#E5E7EB] text-[#111827] flex items-center justify-center">
                         <MessageSquare className="w-4 h-4" />
                       </div>
                       <div>
-                        <p className="text-xs font-bold text-slate-900">
+                        <p className="text-xs font-semibold text-[#111827]">
                           Messages {hasUnreadChat ? '(New)' : ''}
                         </p>
-                        <p className="text-[11px] text-slate-500 mt-0.5">Support &amp; direct chat</p>
+                        <p className="text-[11px] text-[#6B7280] mt-0.5">Support &amp; direct chat</p>
                       </div>
                     </button>
 
                     <button
                       type="button"
                       onClick={() => setAccountModal({ open: true, tab: 'account' })}
-                      className="bento-glass hover:border-slate-300 p-4 flex flex-col items-start gap-2.5 text-left min-h-[108px] hover:shadow-md transition-all"
+                      className="rounded-[8px] bg-[#FFFFFF] border border-[#E5E7EB] hover:border-[#0F5132] p-4 flex flex-col items-start gap-2.5 text-left min-h-[108px] transition-colors"
                     >
-                      <div className="w-9 h-9 rounded-xl bg-slate-100 text-slate-800 flex items-center justify-center">
+                      <div className="w-9 h-9 rounded-[6px] bg-[#F6F6F4] border border-[#E5E7EB] text-[#111827] flex items-center justify-center">
                         <User className="w-4 h-4" />
                       </div>
                       <div>
-                        <p className="text-xs font-bold text-slate-900">Account &amp; Security</p>
-                        <p className="text-[11px] text-slate-500 mt-0.5">Devices, password &amp; privacy</p>
+                        <p className="text-xs font-semibold text-[#111827]">Account &amp; Security</p>
+                        <p className="text-[11px] text-[#6B7280] mt-0.5">Devices, password &amp; privacy</p>
                       </div>
                     </button>
 
                     <button
                       type="button"
                       onClick={openDownloads}
-                      className="bento-glass hover:border-[#2EAB48]/60 p-4 flex flex-col items-start gap-2.5 text-left min-h-[108px] hover:shadow-md transition-all"
+                      className="rounded-[8px] bg-[#FFFFFF] border border-[#E5E7EB] hover:border-[#0F5132] p-4 flex flex-col items-start gap-2.5 text-left min-h-[108px] transition-colors"
                     >
-                      <div className="w-9 h-9 rounded-xl bg-[#ECF9F0] text-[#2EAB48] flex items-center justify-center">
+                      <div className="w-9 h-9 rounded-[6px] bg-[#ECFDF5] border border-[#A7F3D0] text-[#0F5132] flex items-center justify-center">
                         <Download className="w-4 h-4" />
                       </div>
                       <div>
-                        <p className="text-xs font-bold text-slate-900">Android &amp; Windows Apps</p>
-                        <p className="text-[11px] text-slate-500 mt-0.5">Download .apk / .exe</p>
+                        <p className="text-xs font-semibold text-[#111827]">Android &amp; Windows Apps</p>
+                        <p className="text-[11px] text-[#6B7280] mt-0.5">Download .apk / .exe</p>
                       </div>
                     </button>
 
                     <button
                       type="button"
                       onClick={() => setPermissionsModalOpen(true)}
-                      className="bento-glass hover:border-blue-300 p-4 flex flex-col items-start gap-2.5 text-left min-h-[108px] hover:shadow-md transition-all"
+                      className="rounded-[8px] bg-[#FFFFFF] border border-[#E5E7EB] hover:border-[#0F5132] p-4 flex flex-col items-start gap-2.5 text-left min-h-[108px] transition-colors"
                     >
-                      <div className="w-9 h-9 rounded-xl bg-blue-50 text-[#1F5FCF] flex items-center justify-center">
+                      <div className="w-9 h-9 rounded-[6px] bg-[#F6F6F4] border border-[#E5E7EB] text-[#111827] flex items-center justify-center">
                         <Shield className="w-4 h-4" />
                       </div>
                       <div>
-                        <p className="text-xs font-bold text-slate-900">Permissions &amp; Sensors</p>
-                        <p className="text-[11px] text-slate-500 mt-0.5">Camera, GPS &amp; Bluetooth</p>
+                        <p className="text-xs font-semibold text-[#111827]">Permissions &amp; Sensors</p>
+                        <p className="text-[11px] text-[#6B7280] mt-0.5">Camera, GPS &amp; Bluetooth</p>
                       </div>
                     </button>
 
                     <button
                       type="button"
                       onClick={() => setAccountModal({ open: true, tab: 'help' })}
-                      className="bento-glass hover:border-amber-300 p-4 flex flex-col items-start gap-2.5 text-left min-h-[108px] hover:shadow-md transition-all"
+                      className="rounded-[8px] bg-[#FFFFFF] border border-[#E5E7EB] hover:border-[#E85D04] p-4 flex flex-col items-start gap-2.5 text-left min-h-[108px] transition-colors"
                     >
-                      <div className="w-9 h-9 rounded-xl bg-amber-50 text-[#D97706] flex items-center justify-center">
+                      <div className="w-9 h-9 rounded-[6px] bg-[#FFF7ED] border border-[#FED7AA] text-[#E85D04] flex items-center justify-center">
                         <HelpCircle className="w-4 h-4" />
                       </div>
                       <div>
-                        <p className="text-xs font-bold text-slate-900">Help, Privacy &amp; PDFs</p>
-                        <p className="text-[11px] text-slate-500 mt-0.5">Guides, DPA &amp; Terms</p>
+                        <p className="text-xs font-semibold text-[#111827]">Help, Privacy &amp; PDFs</p>
+                        <p className="text-[11px] text-[#6B7280] mt-0.5">Guides, DPA &amp; Terms</p>
                       </div>
                     </button>
 
@@ -1980,14 +1941,14 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => setAccountModal({ open: true, tab: 'admin' })}
-                        className="bento-glass border-[#BCE6C6] hover:border-[#2EAB48] p-4 flex flex-col items-start gap-2.5 text-left min-h-[108px] hover:shadow-md transition-all"
+                        className="rounded-[8px] bg-[#FFFFFF] border border-[#A7F3D0] hover:border-[#0F5132] p-4 flex flex-col items-start gap-2.5 text-left min-h-[108px] transition-colors"
                       >
-                        <div className="w-9 h-9 rounded-xl bg-[#ECF9F0] text-[#2EAB48] flex items-center justify-center">
+                        <div className="w-9 h-9 rounded-[6px] bg-[#ECFDF5] border border-[#A7F3D0] text-[#0F5132] flex items-center justify-center">
                           <Shield className="w-4 h-4" />
                         </div>
                         <div>
-                          <p className="text-xs font-bold text-slate-900">Admin Console</p>
-                          <p className="text-[11px] text-slate-500 mt-0.5">Governance, moderation &amp; policies</p>
+                          <p className="text-xs font-semibold text-[#111827]">Admin Console</p>
+                          <p className="text-[11px] text-[#6B7280] mt-0.5">Governance, moderation &amp; policies</p>
                         </div>
                       </button>
                     )}
@@ -2000,7 +1961,7 @@ export default function App() {
           {/* Mobile Bottom Navigation */}
           <nav
             aria-label="Mobile navigation"
-            className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/92 backdrop-blur-md border-t border-slate-200/80 px-2 pt-1.5 safe-bottom grid grid-cols-5 gap-1 shadow-lg shadow-slate-900/5"
+            className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-[#FFFFFF] border-t border-[#E5E7EB] px-2 pt-1.5 safe-bottom grid grid-cols-5 gap-1"
           >
             {MOBILE_NAV_ITEMS.map((item) => {
               const active = activeTab === item.id;
@@ -2009,8 +1970,8 @@ export default function App() {
                   key={item.id}
                   type="button"
                   onClick={() => selectMainTab(item.id)}
-                  className={`min-h-[48px] rounded-xl flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors ${
-                    active ? 'text-[#1F5FCF] bg-blue-50/90' : 'text-slate-500'
+                  className={`min-h-[48px] rounded-[6px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors ${
+                    active ? 'text-[#0F5132] bg-[#ECFDF5]' : 'text-[#6B7280]'
                   }`}
                 >
                   {item.icon}
@@ -2275,18 +2236,18 @@ export default function App() {
         <div className="fixed bottom-20 lg:bottom-6 right-4 sm:right-6 z-50 max-w-sm">
           <div
             role="status"
-            className={`rounded-xl border px-4 py-3 text-xs sm:text-sm font-medium bg-white flex items-center gap-2.5 ${
+            className={`rounded-[8px] border px-4 py-3 text-xs sm:text-sm font-medium bg-[#FFFFFF] flex items-center gap-2.5 ${
               toast.tone === 'err'
-                ? 'border-red-300 text-[#D92B2B]'
-                : 'border-emerald-300 text-[#16A34A]'
+                ? 'border-[#FECACA] text-[#DC2626]'
+                : 'border-[#A7F3D0] text-[#0F5132]'
             }`}
           >
             <CheckCircle2 className="w-4 h-4 shrink-0" />
-            <span className="flex-1 text-slate-800">{toast.text}</span>
+            <span className="flex-1 text-[#111827]">{toast.text}</span>
             <button
               type="button"
               onClick={() => setToast(null)}
-              className="text-slate-400 hover:text-slate-700 p-0.5"
+              className="text-[#6B7280] hover:text-[#111827] p-0.5"
             >
               <X className="w-4 h-4" />
             </button>

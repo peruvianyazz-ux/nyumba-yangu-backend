@@ -1,9 +1,9 @@
 @import "tailwindcss";
 
 @theme {
-  --font-display: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-sans: "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-display: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 @layer base {
@@ -19,9 +19,8 @@
     overflow-x: hidden;
     -webkit-overflow-scrolling: touch;
     font-family: var(--font-sans);
-    background: linear-gradient(135deg, #fef3c7 0%, #f8fafc 45%, #e0f2fe 100%);
-    background-attachment: fixed;
-    color: #0F172A;
+    background: #F6F6F4;
+    color: #111827;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     -webkit-tap-highlight-color: transparent;
@@ -38,6 +37,12 @@
   h3,
   h4 {
     font-family: var(--font-display);
+  }
+
+  table,
+  th,
+  td {
+    font-variant-numeric: tabular-nums;
   }
 
   button,
@@ -145,17 +150,17 @@
 }
 
 .warm-bento-canvas {
-  background: linear-gradient(135deg, #fef3c7 0%, #f8fafc 45%, #e0f2fe 100%);
-  color: #0f172a;
+  background: #F6F6F4;
+  color: #111827;
 }
 
 .bento-glass {
-  background: rgba(255, 255, 255, 0.88);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid rgba(255, 255, 255, 0.95);
-  border-radius: 22px;
-  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.05);
+  background: #FFFFFF;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border: 1px solid #E5E7EB;
+  border-radius: 8px;
+  box-shadow: none;
 }
 
 .no-scrollbar {

@@ -123,17 +123,17 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
       { id: 'shop_add', label: 'Add Shelf Product', subtitle: 'Publish new pack & aisle', kind: 'quick_sku', accent: 'slate', prefill: { category: 'Shopping', unit: 'unit(s)' } },
     ],
     theme: {
-      primaryHex: '#2EAB48',
-      primaryHoverHex: '#248F3B',
-      gradientCss: 'linear-gradient(135deg, #16a34a 0%, #10b981 100%)',
-      activeShadowCss: '0 4px 14px rgba(16, 185, 129, 0.34)',
-      tintBgCss: 'rgba(236, 249, 240, 0.90)',
-      tintBorderCss: '#BCE6C6',
-      tintTextHex: '#248F3B',
-      heroDarkHex: '#0B2315',
+      primaryHex: '#0F5132',
+      primaryHoverHex: '#0B3D26',
+      gradientCss: '#0F5132',
+      activeShadowCss: 'none',
+      tintBgCss: '#ECFDF5',
+      tintBorderCss: '#A7F3D0',
+      tintTextHex: '#0F5132',
+      heroDarkHex: '#0F5132',
       heroOverlayGradient:
-        'linear-gradient(90deg, rgba(11,35,21,0.94) 0%, rgba(18,56,34,0.84) 55%, rgba(18,56,34,0.30) 100%)',
-      heroTaglineColorHex: '#6EE7B7',
+        'linear-gradient(90deg, rgba(15,81,50,0.96) 0%, rgba(15,81,50,0.88) 60%, rgba(15,81,50,0.65) 100%)',
+      heroTaglineColorHex: '#D1FAE5',
     },
     fields: {
       codeLabel: 'SKU / Barcode',
@@ -152,7 +152,7 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
       publishLabel: 'Publish on Market',
       addButtonLabel: 'Add SKU Row',
       emptyStateCopy: 'No SKUs yet. Click "Add SKU Row" above or record a stock purchase to populate your inventory.',
-      inventoryHeading: 'Fast Bulk SKU Editor & Margin Intelligence',
+      inventoryHeading: 'Bulk SKU & Margin Editor',
       inventorySubheading:
         'Live margin %, 30-day sales velocity, cover days, and benchmark comparison against community Vendor Prices.',
       posHeading: 'Quick POS Counter & Receipt Checkout',
@@ -641,7 +641,7 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
       addButtonLabel: 'Add Device SKU',
       emptyStateCopy:
         'No electronics listed yet. Add phones, laptops, TVs, or accessories with RAM, storage, refurbished/new status, and warranty.',
-      inventoryHeading: 'Device Inventory, Specs, New/Refurb & Margin Intel',
+      inventoryHeading: 'Device Inventory, Specs, Condition & Margins',
       inventorySubheading:
         'Log condition (Brand New vs Refurbished), RAM/storage specs, warranty cover, and competitor prices.',
       posHeading: 'Tech Showroom POS & Warranty Receipt',
