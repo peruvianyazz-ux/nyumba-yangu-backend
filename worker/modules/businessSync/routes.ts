@@ -1,0 +1,1778 @@
+import { deflate, inflate } from 'pako';
+import {
+  applyNormalizedMutationToBlob,
+  buildRestockPostingFromNormalizedRows,
+  buildSalePostingFromNormalizedRows,
+  checkMutationConflict,
+  cursorKeyFromDbRow,
+  decodeSyncCursor,
+  DEFAULT_SYNC_PAGE_LIMIT,
+  encodeSyncCursor,
+  isSyncTableName,
+  MAX_PUSH_MUTATIONS,
+  MAX_SYNC_PAGE_LIMIT,
+  normalizePushRow,
+  parseRequestedTables,
+  rowKeyForTable,
+  type AnyNormalizedRow,
+  type PushAppliedDetail,
+  type PushConflictDetail,
+  type PushMutationInput,
+  type SyncCursor,
+  type SyncTableName,
+} from '../../../src/shared/businessSync/syncEngine.ts';
+import { seedChartOfAccountsForBusiness } from '../../../src/shared/erpAccounting.ts';
+import type {
+  NormalizedB2bOrderLineRow,
+  NormalizedB2bOrderRow,
+  NormalizedRestockLineRow,
+  NormalizedRestockRow,
+  NormalizedSaleLineRow,
+  NormalizedSaleRow,
+  NormalizedSkuRow,
+  NormalizedStockLevelRow,
+  VendorStateBlobInput,
+  VendorStateMode,
+} from '../../../src/shared/migration/normalizeVendorState.ts';
+import type { CoaAccount, JournalEntryRecord } from '../../../src/shared/types.ts';
+import type { Env } from '../../index.ts';
+import {
+  GuardError,
+  jsonResponse,
+  requireBusiness,
+  requirePermission,
+  type BusinessContext,
+} from '../_shared/guards.ts';
+import type { WorkerModule } from '../registry.ts';
+
+const MAX_D1_BATCH_STATEMENTS = 100;
+const IDEMPOTENCY_TTL_SEC = 86_400;
+
+type D1Statement = ReturnType<Env['DB']['prepare']>;
+
+interface VendorStateMetaRow {
+  uid: string;
+  state_mode: VendorStateMode;
+  sync_rev: number;
+  updated: string;
+}
+
+interface IdempotencyRow {
+  idempotency_key: string;
+  result_json: string;
+  expires_at: number;
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+function base64ToBytes(b64: string): Uint8Array {
+  const binary = atob(b64);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+function encodeVendorPayload(state: VendorStateBlobInput): string {
+  const utf8 = new TextEncoder().encode(JSON.stringify(state));
+  const deflated = deflate(utf8, { level: 6 });
+  return `Z:${bytesToBase64(deflated)}`;
+}
+
+function decodeVendorPayload(raw: string): VendorStateBlobInput {
+  if (!raw) return {};
+  if (!raw.startsWith('Z:')) {
+    return JSON.parse(raw) as VendorStateBlobInput;
+  }
+  const bytes = base64ToBytes(raw.slice(2));
+  const inflated = inflate(bytes);
+  return JSON.parse(new TextDecoder().decode(inflated)) as VendorStateBlobInput;
+}
+
+async function readJsonBody(request: Request): Promise<Record<string, unknown>> {
+  const text = await request.text();
+  if (!text.trim()) return {};
+  try {
+    const parsed = JSON.parse(text);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    throw new GuardError(400, 'INVALID_JSON', 'Request body must be valid JSON.');
+  }
+  throw new GuardError(400, 'INVALID_JSON', 'Request body must be a JSON object.');
+}
+
+function resolveBusinessId(
+  ctx: BusinessContext,
+  requested: unknown
+): string {
+  const clean = typeof requested === 'string' ? requested.trim() : '';
+  if (ctx.role !== 'admin') {
+    if (clean && clean !== ctx.business_id) {
+      throw new GuardError(
+        403,
+        'FORBIDDEN',
+        'Tenancy violation: cannot access another business.'
+      );
+    }
+    return ctx.business_id;
+  }
+  return clean || ctx.business_id;
+}
+
+function assertMutationAllowed(
+  ctx: BusinessContext,
+  table: SyncTableName,
+  op: 'upsert' | 'delete',
+  row: Record<string, unknown>
+): void {
+  const rawBranch =
+    typeof row.branch_id === 'string' && row.branch_id.trim()
+      ? row.branch_id.trim()
+      : ctx.branch_ids[0] || 'main';
+  if (
+    ctx.role !== 'admin' &&
+    rawBranch !== 'main' &&
+    ctx.branch_ids.length > 0 &&
+    !ctx.branch_ids.includes(rawBranch)
+  ) {
+    throw new GuardError(
+      403,
+      'FORBIDDEN',
+      `Branch '${rawBranch}' does not belong to this business.`
+    );
+  }
+  if (op === 'delete') {
+    requirePermission(ctx, 'sync:write', rawBranch);
+    return;
+  }
+  if (
+    table === 'vendor_sales' ||
+    table === 'vendor_sale_lines' ||
+    table === 'vendor_stock_levels'
+  ) {
+    requirePermission(ctx, 'sales:write', rawBranch);
+    return;
+  }
+  requirePermission(ctx, 'sync:write', rawBranch);
+}
+
+async function executeD1Batches(
+  db: Env['DB'],
+  statements: D1Statement[]
+): Promise<void> {
+  if (statements.length === 0) return;
+  for (let i = 0; i < statements.length; i += MAX_D1_BATCH_STATEMENTS) {
+    const chunk = statements.slice(i, i + MAX_D1_BATCH_STATEMENTS);
+    if (typeof db.batch === 'function') {
+      await db.batch(chunk);
+    } else {
+      for (const s of chunk) await s.run();
+    }
+  }
+}
+
+async function queryTableDelta(opts: {
+  db: Env['DB'];
+  businessId: string;
+  table: SyncTableName;
+  sinceRev: number;
+  cursor: SyncCursor | null;
+  useCursor: boolean;
+  limit: number;
+}): Promise<Record<string, unknown>[]> {
+  const { db, businessId, table, sinceRev, cursor, useCursor, limit } = opts;
+  const effectiveCursor =
+    useCursor && cursor && cursor.rev >= sinceRev ? cursor : null;
+
+  if (table === 'vendor_stock_levels') {
+    if (effectiveCursor) {
+      const parts = effectiveCursor.key.split('\u0000');
+      const skuId = parts[0] || '';
+      const branchId = parts[1] || 'main';
+      const warehouseId = parts[2] || 'default';
+      const res = await db
+        .prepare(
+          `SELECT * FROM vendor_stock_levels
+           WHERE business_id = ?
+             AND (
+               rev > ?
+               OR (
+                 rev = ?
+                 AND (
+                   sku_id > ?
+                   OR (sku_id = ? AND (branch_id > ? OR (branch_id = ? AND warehouse_id > ?)))
+                 )
+               )
+             )
+           ORDER BY rev ASC, sku_id ASC, branch_id ASC, warehouse_id ASC
+           LIMIT ?`
+        )
+        .bind(
+          businessId,
+          effectiveCursor.rev,
+          effectiveCursor.rev,
+          skuId,
+          skuId,
+          branchId,
+          branchId,
+          warehouseId,
+          limit
+        )
+        .all<Record<string, unknown>>();
+      return res.results || [];
+    }
+    const res = await db
+      .prepare(
+        `SELECT * FROM vendor_stock_levels
+         WHERE business_id = ? AND rev > ?
+         ORDER BY rev ASC, sku_id ASC, branch_id ASC, warehouse_id ASC
+         LIMIT ?`
+      )
+      .bind(businessId, sinceRev, limit)
+      .all<Record<string, unknown>>();
+    return res.results || [];
+  }
+
+  if (table === 'b2b_orders') {
+    if (effectiveCursor) {
+      const parts = effectiveCursor.key.split('\u0000');
+      const id = parts[0] || '';
+      const direction = parts[1] || 'OUTGOING';
+      const res = await db
+        .prepare(
+          `SELECT * FROM b2b_orders
+           WHERE business_id = ?
+             AND (
+               rev > ?
+               OR (rev = ? AND (id > ? OR (id = ? AND direction > ?)))
+             )
+           ORDER BY rev ASC, id ASC, direction ASC
+           LIMIT ?`
+        )
+        .bind(
+          businessId,
+          effectiveCursor.rev,
+          effectiveCursor.rev,
+          id,
+          id,
+          direction,
+          limit
+        )
+        .all<Record<string, unknown>>();
+      return res.results || [];
+    }
+    const res = await db
+      .prepare(
+        `SELECT * FROM b2b_orders
+         WHERE business_id = ? AND rev > ?
+         ORDER BY rev ASC, id ASC, direction ASC
+         LIMIT ?`
+      )
+      .bind(businessId, sinceRev, limit)
+      .all<Record<string, unknown>>();
+    return res.results || [];
+  }
+
+  // Remaining tables all share PRIMARY KEY (business_id, id) and index (business_id, rev, id)
+  if (effectiveCursor) {
+    const res = await db
+      .prepare(
+        `SELECT * FROM ${table}
+         WHERE business_id = ? AND (rev > ? OR (rev = ? AND id > ?))
+         ORDER BY rev ASC, id ASC
+         LIMIT ?`
+      )
+      .bind(businessId, effectiveCursor.rev, effectiveCursor.rev, effectiveCursor.key, limit)
+      .all<Record<string, unknown>>();
+    return res.results || [];
+  }
+
+  const res = await db
+    .prepare(
+      `SELECT * FROM ${table}
+       WHERE business_id = ? AND rev > ?
+       ORDER BY rev ASC, id ASC
+       LIMIT ?`
+    )
+    .bind(businessId, sinceRev, limit)
+    .all<Record<string, unknown>>();
+  return res.results || [];
+}
+
+async function fetchExistingServerRowsForTable(
+  db: Env['DB'],
+  businessId: string,
+  table: SyncTableName,
+  rawRows: Record<string, unknown>[]
+): Promise<Map<string, Record<string, unknown>>> {
+  const out = new Map<string, Record<string, unknown>>();
+  if (rawRows.length === 0) return out;
+
+  if (table === 'vendor_stock_levels') {
+    const skuIds = Array.from(
+      new Set(
+        rawRows
+          .map((r) => (typeof r.sku_id === 'string' ? r.sku_id.trim() : ''))
+          .filter(Boolean)
+      )
+    );
+    if (skuIds.length === 0) return out;
+    const placeholders = skuIds.map(() => '?').join(', ');
+    const res = await db
+      .prepare(
+        `SELECT * FROM vendor_stock_levels
+         WHERE business_id = ? AND sku_id IN (${placeholders})
+         LIMIT 100`
+      )
+      .bind(businessId, ...skuIds)
+      .all<Record<string, unknown>>();
+    for (const row of res.results || []) {
+      out.set(rowKeyForTable('vendor_stock_levels', row), row);
+    }
+    return out;
+  }
+
+  const ids = Array.from(
+    new Set(
+      rawRows
+        .map((r) => (typeof r.id === 'string' ? r.id.trim() : ''))
+        .filter(Boolean)
+    )
+  );
+  if (ids.length === 0) return out;
+  const placeholders = ids.map(() => '?').join(', ');
+  const rowCap = table === 'b2b_orders' ? 100 : MAX_PUSH_MUTATIONS;
+  const res = await db
+    .prepare(
+      `SELECT * FROM ${table}
+       WHERE business_id = ? AND id IN (${placeholders})
+       LIMIT ${rowCap}`
+    )
+    .bind(businessId, ...ids)
+    .all<Record<string, unknown>>();
+  for (const row of res.results || []) {
+    out.set(rowKeyForTable(table, row), row);
+  }
+  return out;
+}
+
+function buildNormalizedUpsertStatement(
+  db: Env['DB'],
+  table: SyncTableName,
+  normRow: AnyNormalizedRow
+): D1Statement {
+  if (table === 'vendor_skus') {
+    const r = normRow as NormalizedSkuRow;
+    return db
+      .prepare(
+        `INSERT INTO vendor_skus (
+          business_id, id, branch_id, sku_code, barcode, name, brand, category, unit,
+          canonical_key, specs, item_mode, custom_fields_json, image_url,
+          cost_price_minor, sell_price_minor, promo_price_minor, promo_label,
+          reorder_level, published, contact_info, linked_event_id,
+          tax_ty_cd, tax_override, item_cls_cd, kra_item_cd, pkg_unit_cd, qty_unit_cd,
+          rev, updated_at, deleted_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(business_id, id) DO UPDATE SET
+          branch_id = excluded.branch_id,
+          sku_code = excluded.sku_code,
+          barcode = excluded.barcode,
+          name = excluded.name,
+          brand = excluded.brand,
+          category = excluded.category,
+          unit = excluded.unit,
+          canonical_key = excluded.canonical_key,
+          specs = excluded.specs,
+          item_mode = excluded.item_mode,
+          custom_fields_json = excluded.custom_fields_json,
+          image_url = excluded.image_url,
+          cost_price_minor = excluded.cost_price_minor,
+          sell_price_minor = excluded.sell_price_minor,
+          promo_price_minor = excluded.promo_price_minor,
+          promo_label = excluded.promo_label,
+          reorder_level = excluded.reorder_level,
+          published = excluded.published,
+          contact_info = excluded.contact_info,
+          linked_event_id = excluded.linked_event_id,
+          tax_ty_cd = excluded.tax_ty_cd,
+          tax_override = excluded.tax_override,
+          item_cls_cd = excluded.item_cls_cd,
+          kra_item_cd = excluded.kra_item_cd,
+          pkg_unit_cd = excluded.pkg_unit_cd,
+          qty_unit_cd = excluded.qty_unit_cd,
+          rev = excluded.rev,
+          updated_at = excluded.updated_at,
+          deleted_at = excluded.deleted_at`
+      )
+      .bind(
+        r.business_id,
+        r.id,
+        r.branch_id,
+        r.sku_code,
+        r.barcode,
+        r.name,
+        r.brand,
+        r.category,
+        r.unit,
+        r.canonical_key,
+        r.specs,
+        r.item_mode,
+        r.custom_fields_json,
+        r.image_url,
+        r.cost_price_minor,
+        r.sell_price_minor,
+        r.promo_price_minor,
+        r.promo_label,
+        r.reorder_level,
+        r.published,
+        r.contact_info,
+        r.linked_event_id,
+        r.tax_ty_cd,
+        r.tax_override,
+        r.item_cls_cd,
+        r.kra_item_cd,
+        r.pkg_unit_cd,
+        r.qty_unit_cd,
+        r.rev,
+        r.updated_at,
+        r.deleted_at
+      );
+  }
+
+  if (table === 'vendor_stock_levels') {
+    const r = normRow as NormalizedStockLevelRow;
+    return db
+      .prepare(
+        `INSERT INTO vendor_stock_levels (
+          business_id, sku_id, branch_id, warehouse_id, qty, initial_qty,
+          safety_buffer, reorder_level, rev, updated_at, deleted_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(business_id, sku_id, branch_id, warehouse_id) DO UPDATE SET
+          qty = excluded.qty,
+          initial_qty = excluded.initial_qty,
+          safety_buffer = excluded.safety_buffer,
+          reorder_level = excluded.reorder_level,
+          rev = excluded.rev,
+          updated_at = excluded.updated_at,
+          deleted_at = excluded.deleted_at`
+      )
+      .bind(
+        r.business_id,
+        r.sku_id,
+        r.branch_id,
+        r.warehouse_id,
+        r.qty,
+        r.initial_qty,
+        r.safety_buffer,
+        r.reorder_level,
+        r.rev,
+        r.updated_at,
+        r.deleted_at
+      );
+  }
+
+  if (table === 'vendor_sales') {
+    const r = normRow as NormalizedSaleRow;
+    return db
+      .prepare(
+        `INSERT INTO vendor_sales (
+          business_id, id, branch_id, receipt_no, sale_uuid, channel, sale_date,
+          created_at, shift_id, rcpt_ty_cd, rfd_rsn_cd, refund_restocked,
+          credit_note_of_receipt_id, payment_method, capture_mode, c2b_trans_id,
+          payment_provider, payment_reference, bank_rail, bank_account_id, settlement_status,
+          cash_amount_minor, mpesa_amount_minor, card_amount_minor, wallet_amount_minor, bank_amount_minor,
+          discount_amount_minor, taxable_amount_minor, tax_amount_minor, total_minor, profit_minor,
+          customer_name, customer_phone, customer_kra_pin, paid, credit_due_date,
+          credit_paid_amount_minor, credit_settled_at, credit_payments_json,
+          cashier_id, cashier_name, note, etims_json, rev, updated_at, deleted_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(business_id, id) DO UPDATE SET
+          branch_id = excluded.branch_id,
+          receipt_no = excluded.receipt_no,
+          sale_uuid = excluded.sale_uuid,
+          channel = excluded.channel,
+          sale_date = excluded.sale_date,
+          created_at = excluded.created_at,
+          shift_id = excluded.shift_id,
+          rcpt_ty_cd = excluded.rcpt_ty_cd,
+          rfd_rsn_cd = excluded.rfd_rsn_cd,
+          refund_restocked = excluded.refund_restocked,
+          credit_note_of_receipt_id = excluded.credit_note_of_receipt_id,
+          payment_method = excluded.payment_method,
+          capture_mode = excluded.capture_mode,
+          c2b_trans_id = excluded.c2b_trans_id,
+          payment_provider = excluded.payment_provider,
+          payment_reference = excluded.payment_reference,
+          bank_rail = excluded.bank_rail,
+          bank_account_id = excluded.bank_account_id,
+          settlement_status = excluded.settlement_status,
+          cash_amount_minor = excluded.cash_amount_minor,
+          mpesa_amount_minor = excluded.mpesa_amount_minor,
+          card_amount_minor = excluded.card_amount_minor,
+          wallet_amount_minor = excluded.wallet_amount_minor,
+          bank_amount_minor = excluded.bank_amount_minor,
+          discount_amount_minor = excluded.discount_amount_minor,
+          taxable_amount_minor = excluded.taxable_amount_minor,
+          tax_amount_minor = excluded.tax_amount_minor,
+          total_minor = excluded.total_minor,
+          profit_minor = excluded.profit_minor,
+          customer_name = excluded.customer_name,
+          customer_phone = excluded.customer_phone,
+          customer_kra_pin = excluded.customer_kra_pin,
+          paid = excluded.paid,
+          credit_due_date = excluded.credit_due_date,
+          credit_paid_amount_minor = excluded.credit_paid_amount_minor,
+          credit_settled_at = excluded.credit_settled_at,
+          credit_payments_json = excluded.credit_payments_json,
+          cashier_id = excluded.cashier_id,
+          cashier_name = excluded.cashier_name,
+          note = excluded.note,
+          etims_json = excluded.etims_json,
+          rev = excluded.rev,
+          updated_at = excluded.updated_at,
+          deleted_at = excluded.deleted_at`
+      )
+      .bind(
+        r.business_id,
+        r.id,
+        r.branch_id,
+        r.receipt_no,
+        r.sale_uuid,
+        r.channel,
+        r.sale_date,
+        r.created_at,
+        r.shift_id,
+        r.rcpt_ty_cd,
+        r.rfd_rsn_cd,
+        r.refund_restocked,
+        r.credit_note_of_receipt_id,
+        r.payment_method,
+        r.capture_mode,
+        r.c2b_trans_id,
+        r.payment_provider,
+        r.payment_reference,
+        r.bank_rail,
+        r.bank_account_id,
+        r.settlement_status,
+        r.cash_amount_minor,
+        r.mpesa_amount_minor,
+        r.card_amount_minor,
+        r.wallet_amount_minor,
+        r.bank_amount_minor,
+        r.discount_amount_minor,
+        r.taxable_amount_minor,
+        r.tax_amount_minor,
+        r.total_minor,
+        r.profit_minor,
+        r.customer_name,
+        r.customer_phone,
+        r.customer_kra_pin,
+        r.paid,
+        r.credit_due_date,
+        r.credit_paid_amount_minor,
+        r.credit_settled_at,
+        r.credit_payments_json,
+        r.cashier_id,
+        r.cashier_name,
+        r.note,
+        r.etims_json,
+        r.rev,
+        r.updated_at,
+        r.deleted_at
+      );
+  }
+
+  if (table === 'vendor_sale_lines') {
+    const r = normRow as NormalizedSaleLineRow;
+    return db
+      .prepare(
+        `INSERT INTO vendor_sale_lines (
+          business_id, id, sale_id, branch_id, sku_id, sku_name, image_url, qty,
+          unit_price_minor, catalog_unit_price_minor, discount_amount_minor, cost_price_minor,
+          tax_ty_cd, taxable_amount_minor, tax_amount_minor, total_minor, profit_minor,
+          credit_note_of_sale_id, rev, updated_at, deleted_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(business_id, id) DO UPDATE SET
+          sale_id = excluded.sale_id,
+          branch_id = excluded.branch_id,
+          sku_id = excluded.sku_id,
+          sku_name = excluded.sku_name,
+          image_url = excluded.image_url,
+          qty = excluded.qty,
+          unit_price_minor = excluded.unit_price_minor,
+          catalog_unit_price_minor = excluded.catalog_unit_price_minor,
+          discount_amount_minor = excluded.discount_amount_minor,
+          cost_price_minor = excluded.cost_price_minor,
+          tax_ty_cd = excluded.tax_ty_cd,
+          taxable_amount_minor = excluded.taxable_amount_minor,
+          tax_amount_minor = excluded.tax_amount_minor,
+          total_minor = excluded.total_minor,
+          profit_minor = excluded.profit_minor,
+          credit_note_of_sale_id = excluded.credit_note_of_sale_id,
+          rev = excluded.rev,
+          updated_at = excluded.updated_at,
+          deleted_at = excluded.deleted_at`
+      )
+      .bind(
+        r.business_id,
+        r.id,
+        r.sale_id,
+        r.branch_id,
+        r.sku_id,
+        r.sku_name,
+        r.image_url,
+        r.qty,
+        r.unit_price_minor,
+        r.catalog_unit_price_minor,
+        r.discount_amount_minor,
+        r.cost_price_minor,
+        r.tax_ty_cd,
+        r.taxable_amount_minor,
+        r.tax_amount_minor,
+        r.total_minor,
+        r.profit_minor,
+        r.credit_note_of_sale_id,
+        r.rev,
+        r.updated_at,
+        r.deleted_at
+      );
+  }
+
+  if (table === 'vendor_restocks') {
+    const r = normRow as NormalizedRestockRow;
+    return db
+      .prepare(
+        `INSERT INTO vendor_restocks (
+          business_id, id, branch_id, supplier, supplier_kra_pin, etims_cu_invc_no,
+          b2b_order_id, po_number, expense_mode, payment_status, paid, vat_eligible,
+          input_vat_amount_minor, total_cost_minor, restock_date, note,
+          verified_by, verified_at, rev, updated_at, deleted_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(business_id, id) DO UPDATE SET
+          branch_id = excluded.branch_id,
+          supplier = excluded.supplier,
+          supplier_kra_pin = excluded.supplier_kra_pin,
+          etims_cu_invc_no = excluded.etims_cu_invc_no,
+          b2b_order_id = excluded.b2b_order_id,
+          po_number = excluded.po_number,
+          expense_mode = excluded.expense_mode,
+          payment_status = excluded.payment_status,
+          paid = excluded.paid,
+          vat_eligible = excluded.vat_eligible,
+          input_vat_amount_minor = excluded.input_vat_amount_minor,
+          total_cost_minor = excluded.total_cost_minor,
+          restock_date = excluded.restock_date,
+          note = excluded.note,
+          verified_by = excluded.verified_by,
+          verified_at = excluded.verified_at,
+          rev = excluded.rev,
+          updated_at = excluded.updated_at,
+          deleted_at = excluded.deleted_at`
+      )
+      .bind(
+        r.business_id,
+        r.id,
+        r.branch_id,
+        r.supplier,
+        r.supplier_kra_pin,
+        r.etims_cu_invc_no,
+        r.b2b_order_id,
+        r.po_number,
+        r.expense_mode,
+        r.payment_status,
+        r.paid,
+        r.vat_eligible,
+        r.input_vat_amount_minor,
+        r.total_cost_minor,
+        r.restock_date,
+        r.note,
+        r.verified_by,
+        r.verified_at,
+        r.rev,
+        r.updated_at,
+        r.deleted_at
+      );
+  }
+
+  if (table === 'vendor_restock_lines') {
+    const r = normRow as NormalizedRestockLineRow;
+    return db
+      .prepare(
+        `INSERT INTO vendor_restock_lines (
+          business_id, id, restock_id, branch_id, sku_id, item_name, category,
+          qty, ordered_qty, actual_qty_received, damaged_short_qty,
+          unit_cost_minor, total_cost_minor, tax_ty_cd, vat_eligible,
+          input_vat_amount_minor, batch_no, expiry_date, wac_before_minor,
+          wac_after_minor, short_delivery_flagged, short_delivery_resolved,
+          short_delivery_note, custom_fields_json, rev, updated_at, deleted_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(business_id, id) DO UPDATE SET
+          restock_id = excluded.restock_id,
+          branch_id = excluded.branch_id,
+          sku_id = excluded.sku_id,
+          item_name = excluded.item_name,
+          category = excluded.category,
+          qty = excluded.qty,
+          ordered_qty = excluded.ordered_qty,
+          actual_qty_received = excluded.actual_qty_received,
+          damaged_short_qty = excluded.damaged_short_qty,
+          unit_cost_minor = excluded.unit_cost_minor,
+          total_cost_minor = excluded.total_cost_minor,
+          tax_ty_cd = excluded.tax_ty_cd,
+          vat_eligible = excluded.vat_eligible,
+          input_vat_amount_minor = excluded.input_vat_amount_minor,
+          batch_no = excluded.batch_no,
+          expiry_date = excluded.expiry_date,
+          wac_before_minor = excluded.wac_before_minor,
+          wac_after_minor = excluded.wac_after_minor,
+          short_delivery_flagged = excluded.short_delivery_flagged,
+          short_delivery_resolved = excluded.short_delivery_resolved,
+          short_delivery_note = excluded.short_delivery_note,
+          custom_fields_json = excluded.custom_fields_json,
+          rev = excluded.rev,
+          updated_at = excluded.updated_at,
+          deleted_at = excluded.deleted_at`
+      )
+      .bind(
+        r.business_id,
+        r.id,
+        r.restock_id,
+        r.branch_id,
+        r.sku_id,
+        r.item_name,
+        r.category,
+        r.qty,
+        r.ordered_qty,
+        r.actual_qty_received,
+        r.damaged_short_qty,
+        r.unit_cost_minor,
+        r.total_cost_minor,
+        r.tax_ty_cd,
+        r.vat_eligible,
+        r.input_vat_amount_minor,
+        r.batch_no,
+        r.expiry_date,
+        r.wac_before_minor,
+        r.wac_after_minor,
+        r.short_delivery_flagged,
+        r.short_delivery_resolved,
+        r.short_delivery_note,
+        r.custom_fields_json,
+        r.rev,
+        r.updated_at,
+        r.deleted_at
+      );
+  }
+
+  if (table === 'b2b_orders') {
+    const r = normRow as NormalizedB2bOrderRow;
+    return db
+      .prepare(
+        `INSERT INTO b2b_orders (
+          business_id, id, direction, branch_id, order_code, po_number,
+          buyer_business_id, buyer_business_name, buyer_location, buyer_phone,
+          supplier_business_id, supplier_name, supplier_contact, supplier_kra_pin,
+          supplier_payment_instructions, fulfillment_type, notes, linked_marketplace_order_code,
+          status, payment_status, vat_eligible, etims_cu_invc_no, expected_date,
+          accepted_at, supplier_modified_at, declined_at, decline_reason, completed_at,
+          pos_receipt_id, pos_receipt_no, delivered_by_wholesaler_at,
+          received_verified_at, received_verified_by, short_delivery_flagged,
+          short_delivery_resolved, short_delivery_note, supplier_followup_status,
+          supplier_followup_note, total_ordered_minor, total_received_minor,
+          journal_id, created_at, rev, updated_at, deleted_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(business_id, id, direction) DO UPDATE SET
+          branch_id = excluded.branch_id,
+          order_code = excluded.order_code,
+          po_number = excluded.po_number,
+          buyer_business_id = excluded.buyer_business_id,
+          buyer_business_name = excluded.buyer_business_name,
+          buyer_location = excluded.buyer_location,
+          buyer_phone = excluded.buyer_phone,
+          supplier_business_id = excluded.supplier_business_id,
+          supplier_name = excluded.supplier_name,
+          supplier_contact = excluded.supplier_contact,
+          supplier_kra_pin = excluded.supplier_kra_pin,
+          supplier_payment_instructions = excluded.supplier_payment_instructions,
+          fulfillment_type = excluded.fulfillment_type,
+          notes = excluded.notes,
+          linked_marketplace_order_code = excluded.linked_marketplace_order_code,
+          status = excluded.status,
+          payment_status = excluded.payment_status,
+          vat_eligible = excluded.vat_eligible,
+          etims_cu_invc_no = excluded.etims_cu_invc_no,
+          expected_date = excluded.expected_date,
+          accepted_at = excluded.accepted_at,
+          supplier_modified_at = excluded.supplier_modified_at,
+          declined_at = excluded.declined_at,
+          decline_reason = excluded.decline_reason,
+          completed_at = excluded.completed_at,
+          pos_receipt_id = excluded.pos_receipt_id,
+          pos_receipt_no = excluded.pos_receipt_no,
+          delivered_by_wholesaler_at = excluded.delivered_by_wholesaler_at,
+          received_verified_at = excluded.received_verified_at,
+          received_verified_by = excluded.received_verified_by,
+          short_delivery_flagged = excluded.short_delivery_flagged,
+          short_delivery_resolved = excluded.short_delivery_resolved,
+          short_delivery_note = excluded.short_delivery_note,
+          supplier_followup_status = excluded.supplier_followup_status,
+          supplier_followup_note = excluded.supplier_followup_note,
+          total_ordered_minor = excluded.total_ordered_minor,
+          total_received_minor = excluded.total_received_minor,
+          journal_id = excluded.journal_id,
+          rev = excluded.rev,
+          updated_at = excluded.updated_at,
+          deleted_at = excluded.deleted_at`
+      )
+      .bind(
+        r.business_id,
+        r.id,
+        r.direction,
+        r.branch_id,
+        r.order_code,
+        r.po_number,
+        r.buyer_business_id,
+        r.buyer_business_name,
+        r.buyer_location,
+        r.buyer_phone,
+        r.supplier_business_id,
+        r.supplier_name,
+        r.supplier_contact,
+        r.supplier_kra_pin,
+        r.supplier_payment_instructions,
+        r.fulfillment_type,
+        r.notes,
+        r.linked_marketplace_order_code,
+        r.status,
+        r.payment_status,
+        r.vat_eligible,
+        r.etims_cu_invc_no,
+        r.expected_date,
+        r.accepted_at,
+        r.supplier_modified_at,
+        r.declined_at,
+        r.decline_reason,
+        r.completed_at,
+        r.pos_receipt_id,
+        r.pos_receipt_no,
+        r.delivered_by_wholesaler_at,
+        r.received_verified_at,
+        r.received_verified_by,
+        r.short_delivery_flagged,
+        r.short_delivery_resolved,
+        r.short_delivery_note,
+        r.supplier_followup_status,
+        r.supplier_followup_note,
+        r.total_ordered_minor,
+        r.total_received_minor,
+        r.journal_id,
+        r.created_at,
+        r.rev,
+        r.updated_at,
+        r.deleted_at
+      );
+  }
+
+  const r = normRow as NormalizedB2bOrderLineRow;
+  return db
+    .prepare(
+      `INSERT INTO b2b_order_lines (
+        business_id, id, order_id, direction, line_id, branch_id, sku_id, listing_id,
+        item_name, brand, category, unit, units_per_case, moq, ordered_qty,
+        unit_cost_minor, sell_price_minor, actual_qty_received, damaged_short_qty,
+        verified_unit_cost_minor, batch_no, expiry_date, short_delivery_flagged,
+        short_delivery_note, wac_before_minor, wac_after_minor, rev, updated_at, deleted_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(business_id, id) DO UPDATE SET
+        order_id = excluded.order_id,
+        direction = excluded.direction,
+        line_id = excluded.line_id,
+        branch_id = excluded.branch_id,
+        sku_id = excluded.sku_id,
+        listing_id = excluded.listing_id,
+        item_name = excluded.item_name,
+        brand = excluded.brand,
+        category = excluded.category,
+        unit = excluded.unit,
+        units_per_case = excluded.units_per_case,
+        moq = excluded.moq,
+        ordered_qty = excluded.ordered_qty,
+        unit_cost_minor = excluded.unit_cost_minor,
+        sell_price_minor = excluded.sell_price_minor,
+        actual_qty_received = excluded.actual_qty_received,
+        damaged_short_qty = excluded.damaged_short_qty,
+        verified_unit_cost_minor = excluded.verified_unit_cost_minor,
+        batch_no = excluded.batch_no,
+        expiry_date = excluded.expiry_date,
+        short_delivery_flagged = excluded.short_delivery_flagged,
+        short_delivery_note = excluded.short_delivery_note,
+        wac_before_minor = excluded.wac_before_minor,
+        wac_after_minor = excluded.wac_after_minor,
+        rev = excluded.rev,
+        updated_at = excluded.updated_at,
+        deleted_at = excluded.deleted_at`
+    )
+    .bind(
+      r.business_id,
+      r.id,
+      r.order_id,
+      r.direction,
+      r.line_id,
+      r.branch_id,
+      r.sku_id,
+      r.listing_id,
+      r.item_name,
+      r.brand,
+      r.category,
+      r.unit,
+      r.units_per_case,
+      r.moq,
+      r.ordered_qty,
+      r.unit_cost_minor,
+      r.sell_price_minor,
+      r.actual_qty_received,
+      r.damaged_short_qty,
+      r.verified_unit_cost_minor,
+      r.batch_no,
+      r.expiry_date,
+      r.short_delivery_flagged,
+      r.short_delivery_note,
+      r.wac_before_minor,
+      r.wac_after_minor,
+      r.rev,
+      r.updated_at,
+      r.deleted_at
+    );
+}
+
+async function ensureBusinessCoa(
+  db: Env['DB'],
+  businessId: string
+): Promise<{ coaByCode: Map<string, CoaAccount>; businessType: string | null }> {
+  const [userRow, existingCoaRes] = await Promise.all([
+    db
+      .prepare('SELECT vendor_profile FROM users WHERE uid = ? LIMIT 1')
+      .bind(businessId)
+      .first<{ vendor_profile: string | null }>(),
+    db
+      .prepare('SELECT account_code, normal_side FROM coa_accounts WHERE business_id = ? LIMIT 200')
+      .bind(businessId)
+      .all<CoaAccount>(),
+  ]);
+
+  let businessType: string | null = null;
+  if (userRow?.vendor_profile) {
+    try {
+      const parsed = JSON.parse(userRow.vendor_profile) as { business_type?: unknown };
+      if (typeof parsed?.business_type === 'string' && parsed.business_type.trim()) {
+        businessType = parsed.business_type.trim();
+      }
+    } catch {
+      // ignore malformed vendor_profile JSON
+    }
+  }
+
+  const existing = existingCoaRes.results || [];
+  if (existing.length > 0) {
+    return {
+      coaByCode: new Map(existing.map((c) => [c.account_code, c])),
+      businessType,
+    };
+  }
+
+  const seeded = seedChartOfAccountsForBusiness(businessId, businessType);
+  const stamp = new Date().toISOString();
+  const stmts = seeded.map((a) =>
+    db
+      .prepare(
+        'INSERT OR IGNORE INTO coa_accounts (business_id, account_code, name, account_type, normal_side, subtype, vertical_tag, is_system, active, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      )
+      .bind(
+        a.business_id,
+        a.account_code,
+        a.name,
+        a.account_type,
+        a.normal_side,
+        a.subtype || null,
+        a.vertical_tag || null,
+        1,
+        1,
+        stamp
+      )
+  );
+  await executeD1Batches(db, stmts);
+  return {
+    coaByCode: new Map(seeded.map((c) => [c.account_code, c])),
+    businessType,
+  };
+}
+
+function appendJournalStatements(
+  db: Env['DB'],
+  entry: JournalEntryRecord,
+  coaByCode: Map<string, CoaAccount>,
+  stmts: D1Statement[]
+): void {
+  stmts.push(
+    db
+      .prepare(
+        'INSERT OR IGNORE INTO journal_entries (id, business_id, entry_date, period_ym, source_type, source_id, memo, currency, fx_rate, total_debit_kes, total_credit_kes, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      )
+      .bind(
+        entry.id,
+        entry.business_id,
+        entry.entry_date,
+        entry.period_ym,
+        entry.source_type,
+        entry.source_id || null,
+        entry.memo,
+        entry.currency || 'KES',
+        entry.fx_rate || 1,
+        entry.total_debit_kes,
+        entry.total_credit_kes,
+        entry.created_by || null,
+        entry.created_at
+      )
+  );
+
+  const lines = entry.lines || [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const ln = lines[i];
+    const acct = coaByCode.get(ln.account_code);
+    const debitNormal = acct ? acct.normal_side === 'DEBIT' : true;
+    const netDelta = debitNormal ? ln.debit_kes - ln.credit_kes : ln.credit_kes - ln.debit_kes;
+    stmts.push(
+      db
+        .prepare(
+          'INSERT OR IGNORE INTO journal_lines (id, journal_id, business_id, period_ym, account_code, debit_kes, credit_kes, line_memo, dimension_tag) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        )
+        .bind(
+          `${entry.id}_l${i + 1}`,
+          entry.id,
+          entry.business_id,
+          entry.period_ym,
+          ln.account_code,
+          ln.debit_kes,
+          ln.credit_kes,
+          ln.line_memo || null,
+          ln.dimension_tag || null
+        )
+    );
+    stmts.push(
+      db
+        .prepare(
+          `INSERT INTO account_balances (business_id, account_code, period_ym, debit_total, credit_total, net_balance, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(business_id, account_code, period_ym) DO UPDATE SET
+             debit_total = debit_total + excluded.debit_total,
+             credit_total = credit_total + excluded.credit_total,
+             net_balance = net_balance + excluded.net_balance,
+             updated_at = excluded.updated_at`
+        )
+        .bind(
+          entry.business_id,
+          ln.account_code,
+          entry.period_ym,
+          ln.debit_kes,
+          ln.credit_kes,
+          netDelta,
+          entry.created_at
+        )
+    );
+  }
+}
+
+async function postFinancialJournalsForPush(opts: {
+  db: Env['DB'];
+  businessId: string;
+  createdBy: string;
+  writes: Array<{
+    table: SyncTableName;
+    op: 'upsert' | 'delete';
+    normRow: AnyNormalizedRow;
+  }>;
+}): Promise<string[]> {
+  const saleIds = new Set<string>();
+  const restockIds = new Set<string>();
+
+  for (const w of opts.writes) {
+    if (w.op !== 'upsert') continue;
+    if (w.table === 'vendor_sales') {
+      saleIds.add((w.normRow as NormalizedSaleRow).id);
+    } else if (w.table === 'vendor_sale_lines') {
+      saleIds.add((w.normRow as NormalizedSaleLineRow).sale_id);
+    } else if (w.table === 'vendor_restocks') {
+      restockIds.add((w.normRow as NormalizedRestockRow).id);
+    } else if (w.table === 'vendor_restock_lines') {
+      restockIds.add((w.normRow as NormalizedRestockLineRow).restock_id);
+    }
+  }
+
+  if (saleIds.size === 0 && restockIds.size === 0) {
+    return [];
+  }
+
+  const { coaByCode, businessType } = await ensureBusinessCoa(opts.db, opts.businessId);
+  const stmts: D1Statement[] = [];
+  const postedIds: string[] = [];
+
+  for (const saleId of saleIds) {
+    const [header, linesRes, dup] = await Promise.all([
+      opts.db
+        .prepare(
+          'SELECT * FROM vendor_sales WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1'
+        )
+        .bind(opts.businessId, saleId)
+        .first<NormalizedSaleRow>(),
+      opts.db
+        .prepare(
+          'SELECT * FROM vendor_sale_lines WHERE business_id = ? AND sale_id = ? AND deleted_at IS NULL LIMIT 100'
+        )
+        .bind(opts.businessId, saleId)
+        .all<NormalizedSaleLineRow>(),
+      opts.db
+        .prepare(
+          "SELECT id FROM journal_entries WHERE business_id = ? AND source_type = 'POS_SALE' AND source_id = ? LIMIT 1"
+        )
+        .bind(opts.businessId, saleId)
+        .first<{ id: string }>(),
+    ]);
+    if (dup || !header || !linesRes.results?.length) continue;
+
+    const { entry } = buildSalePostingFromNormalizedRows({
+      journalId: `j_sync_sale_${saleId}`,
+      businessId: opts.businessId,
+      businessType,
+      saleHeader: header,
+      saleLines: linesRes.results,
+      createdBy: opts.createdBy,
+    });
+    if (!entry) continue;
+    appendJournalStatements(opts.db, entry, coaByCode, stmts);
+    postedIds.push(entry.id);
+  }
+
+  for (const restockId of restockIds) {
+    const [header, linesRes] = await Promise.all([
+      opts.db
+        .prepare(
+          'SELECT * FROM vendor_restocks WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1'
+        )
+        .bind(opts.businessId, restockId)
+        .first<NormalizedRestockRow>(),
+      opts.db
+        .prepare(
+          'SELECT * FROM vendor_restock_lines WHERE business_id = ? AND restock_id = ? AND deleted_at IS NULL LIMIT 100'
+        )
+        .bind(opts.businessId, restockId)
+        .all<NormalizedRestockLineRow>(),
+    ]);
+    if (!header || !linesRes.results?.length) continue;
+
+    const { entry } = buildRestockPostingFromNormalizedRows({
+      journalId: `j_sync_rst_${restockId}`,
+      businessId: opts.businessId,
+      restockHeader: header,
+      restockLines: linesRes.results,
+      createdBy: opts.createdBy,
+    });
+    if (!entry) continue;
+
+    const dup = await opts.db
+      .prepare(
+        'SELECT id FROM journal_entries WHERE business_id = ? AND source_type = ? AND source_id = ? LIMIT 1'
+      )
+      .bind(opts.businessId, entry.source_type, entry.source_id || restockId)
+      .first<{ id: string }>();
+    if (dup) continue;
+
+    appendJournalStatements(opts.db, entry, coaByCode, stmts);
+    postedIds.push(entry.id);
+  }
+
+  await executeD1Batches(opts.db, stmts);
+  return postedIds;
+}
+
+export const businessSyncModule: WorkerModule = {
+  name: 'business_sync',
+  register(router) {
+    router.get('/api/v2/business/sync', async ({ request, env, url }) => {
+      const ctx = await requireBusiness(request, env);
+      requirePermission(ctx, 'sync:read');
+      const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+
+      const sinceRevRaw = url.searchParams.get('since_rev');
+      const sinceRevParsed =
+        sinceRevRaw === null || sinceRevRaw.trim() === ''
+          ? 0
+          : Number(sinceRevRaw);
+      if (!Number.isInteger(sinceRevParsed) || sinceRevParsed < 0) {
+        throw new GuardError(
+          400,
+          'INVALID_SINCE_REV',
+          'since_rev must be a non-negative integer.'
+        );
+      }
+
+      let requestedTables: SyncTableName[];
+      try {
+        requestedTables = parseRequestedTables(url.searchParams.get('tables'));
+      } catch (err) {
+        throw new GuardError(
+          400,
+          'INVALID_TABLES',
+          err instanceof Error ? err.message : 'Invalid tables parameter.'
+        );
+      }
+
+      const limitRaw = url.searchParams.get('limit');
+      const parsedLimit =
+        limitRaw === null || limitRaw.trim() === ''
+          ? DEFAULT_SYNC_PAGE_LIMIT
+          : Number(limitRaw);
+      if (!Number.isInteger(parsedLimit) || parsedLimit < 1) {
+        throw new GuardError(
+          400,
+          'INVALID_LIMIT',
+          'limit must be a positive integer.'
+        );
+      }
+      const pageLimit = Math.min(MAX_SYNC_PAGE_LIMIT, parsedLimit);
+
+      const cursorRaw = url.searchParams.get('cursor');
+      const cursor = decodeSyncCursor(cursorRaw);
+      if (cursorRaw && cursorRaw.trim() && !cursor) {
+        throw new GuardError(400, 'INVALID_CURSOR', 'Malformed sync cursor.');
+      }
+
+      const vsMeta = await env.DB.prepare(
+        'SELECT uid, state_mode, sync_rev, updated FROM vendor_states WHERE uid = ? LIMIT 1'
+      )
+        .bind(businessId)
+        .first<VendorStateMetaRow>();
+
+      const changes: Partial<Record<SyncTableName, Record<string, unknown>[]>> = {};
+      for (const tbl of requestedTables) {
+        changes[tbl] = [];
+      }
+
+      if (!vsMeta) {
+        return jsonResponse({
+          ok: true,
+          business_id: businessId,
+          state_mode: 'json',
+          since_rev: sinceRevParsed,
+          sync_rev: 0,
+          limit: pageLimit,
+          count: 0,
+          has_more: false,
+          next_cursor: null,
+          changes,
+        });
+      }
+
+      const startIdx =
+        cursor && cursor.tableIndex < requestedTables.length
+          ? cursor.tableIndex
+          : 0;
+      let remaining = pageLimit;
+      let totalCount = 0;
+      let hasMore = false;
+      let nextCursor: string | null = null;
+
+      for (let i = startIdx; i < requestedTables.length; i += 1) {
+        if (remaining <= 0) break;
+        const table = requestedTables[i];
+        const rows = await queryTableDelta({
+          db: env.DB,
+          businessId,
+          table,
+          sinceRev: sinceRevParsed,
+          cursor,
+          useCursor: Boolean(cursor && i === cursor.tableIndex),
+          limit: remaining,
+        });
+        changes[table] = rows;
+        totalCount += rows.length;
+        remaining -= rows.length;
+
+        if (remaining === 0 && rows.length > 0) {
+          const lastRow = rows[rows.length - 1];
+          hasMore = true;
+          nextCursor = encodeSyncCursor({
+            tableIndex: i,
+            rev: Number(lastRow.rev || sinceRevParsed),
+            key: cursorKeyFromDbRow(table, lastRow),
+          });
+          break;
+        }
+      }
+
+      return jsonResponse({
+        ok: true,
+        business_id: businessId,
+        state_mode: vsMeta.state_mode || 'json',
+        since_rev: sinceRevParsed,
+        sync_rev: Number(vsMeta.sync_rev || 1),
+        limit: pageLimit,
+        count: totalCount,
+        has_more: hasMore,
+        next_cursor: nextCursor,
+        changes,
+      });
+    });
+
+    router.post('/api/v2/business/push', async ({ request, env }) => {
+      const ctx = await requireBusiness(request, env);
+      const body = await readJsonBody(request);
+      const businessId = resolveBusinessId(ctx, body.business_id);
+
+      if (!Array.isArray(body.mutations)) {
+        throw new GuardError(
+          400,
+          'INVALID_MUTATIONS',
+          'mutations must be an array.'
+        );
+      }
+      if (body.mutations.length > MAX_PUSH_MUTATIONS) {
+        throw new GuardError(
+          400,
+          'BATCH_TOO_LARGE',
+          `Push batch exceeds maximum of ${MAX_PUSH_MUTATIONS} mutations.`
+        );
+      }
+
+      const vsMeta = await env.DB.prepare(
+        'SELECT uid, state_mode, sync_rev, updated FROM vendor_states WHERE uid = ? LIMIT 1'
+      )
+        .bind(businessId)
+        .first<VendorStateMetaRow>();
+
+      if (!vsMeta) {
+        throw new GuardError(
+          404,
+          'BUSINESS_NOT_FOUND',
+          'Business vendor_states record not found.'
+        );
+      }
+
+      const stateMode: VendorStateMode = vsMeta.state_mode || 'json';
+      if (stateMode === 'json') {
+        throw new GuardError(
+          409,
+          'STATE_MODE_JSON',
+          "Business state_mode is 'json'; switch to 'dual' or 'tables' before pushing normalized mutations."
+        );
+      }
+
+      if (body.mutations.length === 0) {
+        return jsonResponse({
+          ok: true,
+          business_id: businessId,
+          state_mode: stateMode,
+          sync_rev: Number(vsMeta.sync_rev || 1),
+          applied: [],
+          conflicts: [],
+          journal_ids: [],
+        });
+      }
+
+      const mutations: PushMutationInput[] = [];
+      for (let i = 0; i < body.mutations.length; i += 1) {
+        const rawMut = body.mutations[i];
+        if (!rawMut || typeof rawMut !== 'object' || Array.isArray(rawMut)) {
+          throw new GuardError(
+            400,
+            'INVALID_MUTATION',
+            `Mutation at index ${i} must be an object.`
+          );
+        }
+        const m = rawMut as Record<string, unknown>;
+        const idempotencyKey =
+          typeof m.idempotency_key === 'string'
+            ? m.idempotency_key.trim().slice(0, 128)
+            : '';
+        if (!idempotencyKey) {
+          throw new GuardError(
+            400,
+            'MISSING_IDEMPOTENCY_KEY',
+            `Mutation at index ${i} requires idempotency_key.`
+          );
+        }
+        const tableRaw = typeof m.table === 'string' ? m.table.trim() : '';
+        if (!isSyncTableName(tableRaw)) {
+          throw new GuardError(
+            400,
+            'INVALID_TABLE',
+            `Mutation at index ${i} has invalid table '${tableRaw}'.`
+          );
+        }
+        const opRaw = typeof m.op === 'string' ? m.op.trim() : 'upsert';
+        if (opRaw !== 'upsert' && opRaw !== 'delete') {
+          throw new GuardError(
+            400,
+            'INVALID_OP',
+            `Mutation at index ${i} has invalid op '${opRaw}'.`
+          );
+        }
+        if (!m.row || typeof m.row !== 'object' || Array.isArray(m.row)) {
+          throw new GuardError(
+            400,
+            'INVALID_ROW',
+            `Mutation at index ${i} requires a row object.`
+          );
+        }
+        const rowObj = m.row as Record<string, unknown>;
+        assertMutationAllowed(ctx, tableRaw, opRaw, rowObj);
+
+        const revVal =
+          m.rev === null || m.rev === undefined || m.rev === ''
+            ? null
+            : Math.trunc(Number(m.rev));
+        if (revVal !== null && (!Number.isFinite(revVal) || revVal < 0)) {
+          throw new GuardError(
+            400,
+            'INVALID_REV',
+            `Mutation at index ${i} has invalid rev.`
+          );
+        }
+
+        mutations.push({
+          idempotency_key: idempotencyKey,
+          table: tableRaw,
+          op: opRaw,
+          rev: revVal,
+          row: rowObj,
+        });
+      }
+
+      const nowSec = Math.floor(Date.now() / 1000);
+      const uniqueKeys = Array.from(new Set(mutations.map((m) => m.idempotency_key)));
+      const keyPlaceholders = uniqueKeys.map(() => '?').join(', ');
+      const existingIdemRes = await env.DB.prepare(
+        `SELECT idempotency_key, result_json, expires_at
+         FROM sync_idempotency
+         WHERE business_id = ? AND idempotency_key IN (${keyPlaceholders}) AND expires_at > ?
+         LIMIT ${MAX_PUSH_MUTATIONS}`
+      )
+        .bind(businessId, ...uniqueKeys, nowSec)
+        .all<IdempotencyRow>();
+
+      const idemMap = new Map<string, PushAppliedDetail>();
+      for (const row of existingIdemRes.results || []) {
+        try {
+          const parsed = JSON.parse(row.result_json) as PushAppliedDetail;
+          idemMap.set(row.idempotency_key, parsed);
+        } catch {
+          // ignore malformed cached entry
+        }
+      }
+
+      const applied: PushAppliedDetail[] = [];
+      const conflicts: PushConflictDetail[] = [];
+      const pendingEntries: Array<{ index: number; mut: PushMutationInput; key: string }> = [];
+      const seenIdemInBatch = new Set<string>();
+
+      for (let i = 0; i < mutations.length; i += 1) {
+        const mut = mutations[i];
+        const key = rowKeyForTable(mut.table, mut.row);
+        if (seenIdemInBatch.has(mut.idempotency_key)) {
+          conflicts.push({
+            index: i,
+            idempotency_key: mut.idempotency_key,
+            table: mut.table,
+            key,
+            reason: 'DUPLICATE_IN_BATCH',
+            expected_rev: mut.rev,
+            server_rev: null,
+            server_row: null,
+          });
+          continue;
+        }
+        seenIdemInBatch.add(mut.idempotency_key);
+
+        const replay = idemMap.get(mut.idempotency_key);
+        if (replay) {
+          applied.push({
+            ...replay,
+            index: i,
+            idempotent_replay: true,
+          });
+          continue;
+        }
+        pendingEntries.push({ index: i, mut, key });
+      }
+
+      const serverRowsByTable = new Map<
+        SyncTableName,
+        Map<string, Record<string, unknown>>
+      >();
+      const rowsByTable = new Map<SyncTableName, Record<string, unknown>[]>();
+      for (const entry of pendingEntries) {
+        const list = rowsByTable.get(entry.mut.table) || [];
+        list.push(entry.mut.row);
+        rowsByTable.set(entry.mut.table, list);
+      }
+
+      await Promise.all(
+        Array.from(rowsByTable.entries()).map(async ([table, rawRows]) => {
+          const map = await fetchExistingServerRowsForTable(
+            env.DB,
+            businessId,
+            table,
+            rawRows
+          );
+          serverRowsByTable.set(table, map);
+        })
+      );
+
+      const currentSyncRev = Number(vsMeta.sync_rev || 1);
+      const nextRev = currentSyncRev + 1;
+      const nowIso = new Date().toISOString();
+      const expiresAt = nowSec + IDEMPOTENCY_TTL_SEC;
+
+      const writesToApply: Array<{
+        index: number;
+        mut: PushMutationInput;
+        key: string;
+        normRow: AnyNormalizedRow;
+        appliedDetail: PushAppliedDetail;
+      }> = [];
+      const seenTargetKeysInBatch = new Set<string>();
+
+      for (const entry of pendingEntries) {
+        const { index, mut, key } = entry;
+        const tableServerMap = serverRowsByTable.get(mut.table);
+        const serverRow = tableServerMap?.get(key) || null;
+        const targetCompositeKey = `${mut.table}:${key}`;
+
+        if (!key) {
+          conflicts.push({
+            index,
+            idempotency_key: mut.idempotency_key,
+            table: mut.table,
+            key: '',
+            reason: 'INVALID_ROW',
+            expected_rev: mut.rev,
+            server_rev: serverRow ? Number(serverRow.rev || 0) : null,
+            server_row: serverRow,
+          });
+          continue;
+        }
+
+        if (seenTargetKeysInBatch.has(targetCompositeKey)) {
+          conflicts.push({
+            index,
+            idempotency_key: mut.idempotency_key,
+            table: mut.table,
+            key,
+            reason: 'DUPLICATE_IN_BATCH',
+            expected_rev: mut.rev,
+            server_rev: serverRow ? Number(serverRow.rev || 0) : null,
+            server_row: serverRow,
+          });
+          continue;
+        }
+
+        const revConflict = checkMutationConflict({
+          index,
+          mutation: mut,
+          key,
+          serverRow,
+        });
+        if (revConflict) {
+          conflicts.push(revConflict);
+          continue;
+        }
+
+        let normRow: AnyNormalizedRow;
+        try {
+          normRow = normalizePushRow({
+            table: mut.table,
+            businessId,
+            allowedBranchIds: ctx.branch_ids,
+            rawRow: mut.row,
+            nextRev,
+            nowIso,
+            isDelete: mut.op === 'delete',
+            existingServerRow: serverRow,
+          }).row;
+        } catch {
+          conflicts.push({
+            index,
+            idempotency_key: mut.idempotency_key,
+            table: mut.table,
+            key,
+            reason: 'INVALID_ROW',
+            expected_rev: mut.rev,
+            server_rev: serverRow ? Number(serverRow.rev || 0) : null,
+            server_row: serverRow,
+          });
+          continue;
+        }
+
+        seenTargetKeysInBatch.add(targetCompositeKey);
+        const detail: PushAppliedDetail = {
+          index,
+          idempotency_key: mut.idempotency_key,
+          table: mut.table,
+          key,
+          op: mut.op,
+          rev: nextRev,
+          updated_at: nowIso,
+        };
+        writesToApply.push({
+          index,
+          mut,
+          key,
+          normRow,
+          appliedDetail: detail,
+        });
+      }
+
+      let finalSyncRev = currentSyncRev;
+      let journalIds: string[] = [];
+
+      if (writesToApply.length > 0) {
+        if (stateMode === 'dual') {
+          const blobRow = await env.DB.prepare(
+            'SELECT payload, sync_rev FROM vendor_states WHERE uid = ? LIMIT 1'
+          )
+            .bind(businessId)
+            .first<{ payload: string; sync_rev: number }>();
+          if (!blobRow || Number(blobRow.sync_rev || 1) !== currentSyncRev) {
+            throw new GuardError(
+              409,
+              'CONCURRENT_WRITE',
+              'Concurrent business state update detected; please retry push.'
+            );
+          }
+
+          let decodedState: VendorStateBlobInput;
+          try {
+            decodedState = decodeVendorPayload(blobRow.payload);
+          } catch {
+            throw new GuardError(
+              422,
+              'CORRUPT_VENDOR_STATE',
+              'Failed to decode vendor_states payload during dual write.'
+            );
+          }
+
+          for (const w of writesToApply) {
+            applyNormalizedMutationToBlob(
+              decodedState,
+              w.mut.table,
+              w.mut.op,
+              w.normRow
+            );
+          }
+          (decodedState as VendorStateBlobInput & { updated?: string }).updated = nowIso;
+          const nextPayload = encodeVendorPayload(decodedState);
+
+          const casRow = await env.DB.prepare(
+            `UPDATE vendor_states
+             SET payload = ?, updated = ?, sync_rev = ?
+             WHERE uid = ? AND sync_rev = ?
+             RETURNING sync_rev`
+          )
+            .bind(nextPayload, nowIso, nextRev, businessId, currentSyncRev)
+            .first<{ sync_rev: number }>();
+          if (!casRow) {
+            throw new GuardError(
+              409,
+              'CONCURRENT_WRITE',
+              'Concurrent business state update detected; please retry push.'
+            );
+          }
+        } else {
+          const casRow = await env.DB.prepare(
+            `UPDATE vendor_states
+             SET updated = ?, sync_rev = ?
+             WHERE uid = ? AND sync_rev = ?
+             RETURNING sync_rev`
+          )
+            .bind(nowIso, nextRev, businessId, currentSyncRev)
+            .first<{ sync_rev: number }>();
+          if (!casRow) {
+            throw new GuardError(
+              409,
+              'CONCURRENT_WRITE',
+              'Concurrent business state update detected; please retry push.'
+            );
+          }
+        }
+
+        finalSyncRev = nextRev;
+        const batchStatements: D1Statement[] = [];
+        for (const w of writesToApply) {
+          batchStatements.push(
+            buildNormalizedUpsertStatement(env.DB, w.mut.table, w.normRow)
+          );
+          batchStatements.push(
+            env.DB.prepare(
+              `INSERT INTO sync_idempotency (
+                business_id, idempotency_key, table_name, row_key, status, result_json, created_at, expires_at
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+              ON CONFLICT(business_id, idempotency_key) DO UPDATE SET
+                status = excluded.status,
+                result_json = excluded.result_json,
+                expires_at = excluded.expires_at`
+            ).bind(
+              businessId,
+              w.mut.idempotency_key,
+              w.mut.table,
+              w.key,
+              'applied',
+              JSON.stringify(w.appliedDetail),
+              nowIso,
+              expiresAt
+            )
+          );
+          applied.push(w.appliedDetail);
+        }
+
+        await executeD1Batches(env.DB, batchStatements);
+
+        journalIds = await postFinancialJournalsForPush({
+          db: env.DB,
+          businessId,
+          createdBy: ctx.username || ctx.uid,
+          writes: writesToApply.map((w) => ({
+            table: w.mut.table,
+            op: w.mut.op,
+            normRow: w.normRow,
+          })),
+        });
+      }
+
+      applied.sort((a, b) => a.index - b.index);
+      conflicts.sort((a, b) => a.index - b.index);
+
+      const statusCode = conflicts.length > 0 && applied.length === 0 ? 409 : 200;
+      return jsonResponse(
+        {
+          ok: conflicts.length === 0,
+          business_id: businessId,
+          state_mode: stateMode,
+          sync_rev: finalSyncRev,
+          applied,
+          conflicts,
+          journal_ids: journalIds,
+        },
+        statusCode
+      );
+    });
+  },
+};

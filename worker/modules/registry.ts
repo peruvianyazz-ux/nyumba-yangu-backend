@@ -1,5 +1,6 @@
 import type { Env } from '../index.ts';
 import { GuardError, errorResponse } from './_shared/guards.ts';
+import { businessSyncModule } from './businessSync/routes.ts';
 import { healthModule } from './health.ts';
 import { migrationBackfillModule } from './migration/backfill.ts';
 
@@ -134,3 +135,4 @@ export function mountModules(router: ModuleRouter, env: Env): void {
 
 registerModule(healthModule);
 registerModule(migrationBackfillModule);
+registerModule(businessSyncModule);
