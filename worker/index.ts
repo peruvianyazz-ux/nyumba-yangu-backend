@@ -251,6 +251,7 @@ import {
 import { kesToMinor } from '../src/shared/migration/normalizeVendorState.ts';
 import { createModuleRouter, mountModules } from './modules/registry.ts';
 import { appendAuditEventD1, enforceRules } from './modules/governance/enforce.ts';
+import { runScheduledJobsBatch } from './modules/jobs/scheduled.ts';
 
 interface D1PreparedStatement {
   bind(...values: unknown[]): D1PreparedStatement;
@@ -3823,6 +3824,13 @@ export default {
       return withCors(request, resp);
     }
     return resp;
+  },
+  async scheduled(
+    _controller: { scheduledTime: number; cron: string },
+    env: Env,
+    ctx: { waitUntil(promise: Promise<unknown>): void }
+  ): Promise<void> {
+    ctx.waitUntil(runScheduledJobsBatch(env));
   },
 };
 

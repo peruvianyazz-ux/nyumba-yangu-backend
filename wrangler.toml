@@ -25,3 +25,6 @@ FIREBASE_PROJECT_ID = "maze-nyumba-yangu"
 # Configure secret vars in Cloudflare Dashboard or via:
 # wrangler secret put BREVO_API_KEY
 # wrangler secret put SMTP_FROM
+
+[triggers]
+crons = ["*/5 * * * *"]

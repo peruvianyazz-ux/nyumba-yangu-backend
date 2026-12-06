@@ -4,6 +4,7 @@ import { businessSyncModule } from './businessSync/routes.ts';
 import { devicesSyncModule } from './devices/routes.ts';
 import { governanceModule } from './governance/routes.ts';
 import { healthModule } from './health.ts';
+import { jobsModule } from './jobs/routes.ts';
 import { migrationBackfillModule } from './migration/backfill.ts';
 import { orgRbacModule } from './orgRbac/routes.ts';
 
@@ -142,3 +143,4 @@ registerModule(businessSyncModule);
 registerModule(devicesSyncModule);
 registerModule(orgRbacModule);
 registerModule(governanceModule);
+registerModule(jobsModule);

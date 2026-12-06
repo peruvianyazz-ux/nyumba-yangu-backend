@@ -33,6 +33,7 @@ import {
 import { api } from '../lib/api.ts';
 import { downloadTextPdf } from '../lib/pdfGenerator.ts';
 import { AdminSaasErpPanel } from './AdminSaasErpPanel.tsx';
+import { AdminFailedJobsPanel } from './jobs/AdminFailedJobsPanel.tsx';
 import { ProductThumbnail } from './ProductThumbnail.tsx';
 import {
   SUBSCRIPTION_TIER_ORDER,
@@ -69,6 +70,7 @@ export type AdminConsoleSection =
   | 'vendors'
   | 'accounts'
   | 'moderation'
+  | 'jobs'
   | 'policies';
 
 interface AdminFullConsoleProps {
@@ -1132,6 +1134,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
     { id: 'vendors', label: 'Businesses & Overrides', icon: Building2 },
     { id: 'accounts', label: 'Accounts & Broadcast', icon: UserCheck },
     { id: 'moderation', label: 'Moderation & Ads', icon: Sparkles },
+    { id: 'jobs', label: 'Jobs & DLQ', icon: RotateCcw },
     { id: 'policies', label: 'Policies & Test Lab', icon: Scale },
   ];
 
@@ -1282,6 +1285,15 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
 
           {section === 'saas_erp' && (
             <AdminSaasErpPanel
+              sessionToken={session.token}
+              onNotify={(msg, tone) =>
+                setFeedback({ type: tone === 'err' ? 'err' : 'ok', text: msg })
+              }
+            />
+          )}
+
+          {section === 'jobs' && (
+            <AdminFailedJobsPanel
               sessionToken={session.token}
               onNotify={(msg, tone) =>
                 setFeedback({ type: tone === 'err' ? 'err' : 'ok', text: msg })
