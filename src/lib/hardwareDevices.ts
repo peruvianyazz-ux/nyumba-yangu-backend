@@ -1,3 +1,8 @@
+import {
+  loadPosHardwarePeripherals,
+  savePosHardwarePeripherals,
+} from './localCache.ts';
+
 export type PosPeripheralKind = 'barcode_scanner' | 'thermal_printer' | 'scale_display';
 export type PosPeripheralTransport = 'bluetooth' | 'usb' | 'serial' | 'hid_wedge';
 
@@ -10,8 +15,6 @@ export interface PairedPosPeripheral {
   productId?: number;
   lastConnectedAt: string;
 }
-
-const HARDWARE_STORAGE_PREFIX = 'maze_pos_hardware_v1:';
 
 interface NavigatorBluetoothLike {
   requestDevice(opts: {
@@ -43,24 +46,11 @@ interface NavigatorUsbLike {
 }
 
 export function loadPairedPosPeripherals(uid: string): PairedPosPeripheral[] {
-  if (!uid || typeof window === 'undefined') return [];
-  try {
-    const raw = window.localStorage.getItem(HARDWARE_STORAGE_PREFIX + uid);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as PairedPosPeripheral[]) : [];
-  } catch {
-    return [];
-  }
+  return loadPosHardwarePeripherals<PairedPosPeripheral>(uid);
 }
 
 export function savePairedPosPeripherals(uid: string, items: PairedPosPeripheral[]): void {
-  if (!uid || typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(HARDWARE_STORAGE_PREFIX + uid, JSON.stringify(items.slice(0, 20)));
-  } catch {
-    // ignore storage quota errors
-  }
+  savePosHardwarePeripherals<PairedPosPeripheral>(uid, items);
 }
 
 export function upsertPairedPosPeripheral(

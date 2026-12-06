@@ -2549,6 +2549,57 @@ export const api = {
       payload,
       token
     ),
+
+  registerPosDevice: (
+    token: string | null,
+    payload: {
+      device_id: string;
+      label: string;
+      branch_id?: string;
+      platform?: string;
+      last_sync_at?: string | null;
+      idempotency_key?: string;
+    }
+  ) =>
+    requestJson<{
+      ok: boolean;
+      business_id: string;
+      device: {
+        business_id: string;
+        device_id: string;
+        branch_id: string;
+        label: string;
+        platform: string;
+        last_seen: string;
+        last_sync_at: string | null;
+      };
+    }>('POST', '/api/v2/devices/register', payload, token),
+
+  heartbeatPosDevice: (
+    token: string | null,
+    payload: { device_id: string; last_sync_at?: string | null }
+  ) =>
+    requestJson<{ ok: boolean; business_id: string; device_id: string; last_seen: string }>(
+      'POST',
+      '/api/v2/devices/heartbeat',
+      payload,
+      token
+    ),
+
+  listPosDevices: (token: string | null) =>
+    requestJson<{
+      ok: boolean;
+      business_id: string;
+      devices: Array<{
+        business_id: string;
+        device_id: string;
+        branch_id: string;
+        label: string;
+        platform: string;
+        last_seen: string;
+        last_sync_at: string | null;
+      }>;
+    }>('GET', '/api/v2/devices', undefined, token),
 };
 
 export interface ReleaseAssetInfo {

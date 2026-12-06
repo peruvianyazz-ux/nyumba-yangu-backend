@@ -73,14 +73,30 @@ import { useExtraKenyanCatalog } from '../lib/extraCatalog.ts';
 import { compressMediaForStorageMode } from '../lib/imageCompression.ts';
 import {
   computeOfflineBackoffMs,
+  enqueueOfflineReceipt,
+  enqueueOfflineSale,
+  enforceCacheEvictionPolicy,
+  estimateCacheStorageQuota,
   generateSaleUuid,
+  getOfflineSyncStatus,
+  getOrCreatePosDeviceRegistration,
+  hydrateLocalCacheForUser,
   loadCachedPosCatalogAsync,
   loadOfflinePosSalesQueue,
   loadOfflinePosSalesQueueAsync,
+  markOfflineReceiptSynced,
+  recordOfflineSyncSuccess,
   saveCachedPosCatalog,
   saveOfflinePosSalesQueue,
+  savePosDeviceRegistration,
+  subscribeLocalCacheChange,
   type OfflinePosBatch,
+  type OfflineSyncStatus,
 } from '../lib/localCache.ts';
+import {
+  computeNextRetryAtIso,
+  isRetryDue,
+} from '../shared/offlineSync/syncQueue.ts';
 import {
   playPosScanBeep,
   useHardwareBarcodeScanner,
@@ -91,6 +107,7 @@ import {
   printZReportThermal,
 } from '../lib/pdfGenerator.ts';
 import { StoreAvatar, StoreIconPicker } from './StoreIconPicker.tsx';
+import { SyncBadge } from './SyncBadge.tsx';
 import {
   KENYA_COUNTIES,
   detectBrowserKenyanLocation,
@@ -798,6 +815,20 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const [offlinePosBatches, setOfflinePosBatches] = useState<OfflinePosBatch[]>(() =>
     loadOfflinePosSalesQueue(session.uid)
   );
+  const [syncStatus, setSyncStatus] = useState<OfflineSyncStatus>(() =>
+    getOfflineSyncStatus(session.uid)
+  );
+  const [storageQuotaRatio, setStorageQuotaRatio] = useState<number | undefined>(undefined);
+  const registeredDevice = useMemo(
+    () =>
+      getOrCreatePosDeviceRegistration(
+        session.uid,
+        `${profile.shop_name || session.username || 'Maze'} Till`,
+        'main',
+        getAppPlatform()
+      ),
+    [profile.shop_name, session.uid, session.username]
+  );
   const [platformPricing, setPlatformPricing] = useState<PlatformPricingConfig>(() =>
     defaultPricingConfig()
   );
@@ -1324,6 +1355,17 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
   useEffect(() => {
     let active = true;
+    const unsubscribe = subscribeLocalCacheChange(() => {
+      if (!active) return;
+      setSyncStatus(getOfflineSyncStatus(session.uid));
+    });
+    void hydrateLocalCacheForUser(session.uid).then(async () => {
+      if (!active) return;
+      setSyncStatus(getOfflineSyncStatus(session.uid));
+      const est = await estimateCacheStorageQuota();
+      if (active) setStorageQuotaRatio(est.usageRatio);
+      void enforceCacheEvictionPolicy();
+    });
     void loadCachedPosCatalogAsync(session.uid).then((cached) => {
       if (!active || !cached) return;
       setSkus((prev) => {
@@ -1352,8 +1394,28 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     });
     return () => {
       active = false;
+      unsubscribe();
     };
   }, [session.uid]);
+
+  useEffect(() => {
+    if (!isOnline || !session.token) return;
+    void api
+      .registerPosDevice(session.token, {
+        device_id: registeredDevice.device_id,
+        label: registeredDevice.label,
+        branch_id: registeredDevice.branch_id || 'main',
+        platform: registeredDevice.platform,
+        last_sync_at: syncStatus.lastSyncAt,
+        idempotency_key: `devreg_${registeredDevice.device_id}_${new Date().toISOString().slice(0, 13)}`,
+      })
+      .then((res) => {
+        if (res?.device) {
+          savePosDeviceRegistration(session.uid, res.device);
+        }
+      })
+      .catch(() => undefined);
+  }, [isOnline, registeredDevice.branch_id, registeredDevice.device_id, registeredDevice.label, registeredDevice.platform, session.token, session.uid]);
 
   useEffect(() => {
     if (!initialLoadDoneRef.current && skus.length === 0) return;
@@ -4642,7 +4704,12 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       try {
         // Chronological FIFO order (oldest offline receipt first) for KRA invoice sequencing
         const orderedBatches = [...currentBatches].reverse();
+        const nowMs = Date.now();
         for (const batch of orderedBatches) {
+          if (silent && !isRetryDue(batch, nowMs)) {
+            remaining.unshift(batch);
+            continue;
+          }
           try {
             const batchUuid = batch.sale_uuid || batch.id || generateSaleUuid();
             const stampedItems = batch.items.map((item) => ({
@@ -4661,21 +4728,32 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
             setSales(res.sales || []);
             if (res.etims_config) setEtimsConfig(res.etims_config);
             if (res.etims_queue) setEtimsQueue(res.etims_queue);
+            markOfflineReceiptSynced(session.uid, batch.id);
             syncedCount += 1;
           } catch (err) {
             const nextAttempts = (batch.attempts || 0) + 1;
             maxAttempts = Math.max(maxAttempts, nextAttempts);
             remaining.unshift({
               ...batch,
+              status: 'failed',
               attempts: nextAttempts,
+              next_retry_at: computeNextRetryAtIso(Date.now(), nextAttempts),
               last_error: err instanceof Error ? err.message : 'Sync pending',
             });
           }
         }
         if (syncedCount > 0) {
           lastOfflineSyncFailRef.current = 0;
+          const syncedAt = new Date().toISOString();
+          recordOfflineSyncSuccess(session.uid, syncedAt);
           setOfflinePosBatches(remaining);
           saveOfflinePosSalesQueue(session.uid, remaining);
+          void api
+            .heartbeatPosDevice(session.token, {
+              device_id: registeredDevice.device_id,
+              last_sync_at: syncedAt,
+            })
+            .catch(() => undefined);
           await onRefreshVendorMarket();
           onNotify(`Synced ${syncedCount} offline POS checkout(s) to server`);
         } else {
@@ -4690,7 +4768,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         if (!silent) setSaving(false);
       }
     },
-    [onNotify, onRefreshVendorMarket, session.token, session.uid]
+    [onNotify, onRefreshVendorMarket, registeredDevice.device_id, session.token, session.uid]
   );
 
   // Background C2B pool polling when QR / M-Pesa checkout is active
@@ -5177,9 +5255,12 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         ...item,
         capture_mode: 'OFFLINE_MANUAL' as SaleCaptureMode,
       }));
+      const nowIso = new Date().toISOString();
       const queuedBatch: OfflinePosBatch = {
         id: receiptId,
+        uid: session.uid,
         sale_uuid: saleUuid,
+        device_id: registeredDevice.device_id,
         date: saleDate,
         items: offlineCleaned as Array<Record<string, unknown>>,
         payment_method: salePaymentMethod,
@@ -5189,12 +5270,31 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         ...(cleanBuyerPin ? { customer_kra_pin: cleanBuyerPin } : {}),
         provisional_receipt_no: receiptNo,
         total_kes: totalCart,
+        status: 'pending',
         attempts: 0,
-        created_at: new Date().toISOString(),
+        next_retry_at: null,
+        created_at: nowIso,
+        updated_at: nowIso,
       };
-      const nextQueue = [queuedBatch, ...offlinePosBatches];
+      const { queue: nextQueue } = enqueueOfflineSale(session.uid, queuedBatch);
       setOfflinePosBatches(nextQueue);
-      saveOfflinePosSalesQueue(session.uid, nextQueue);
+      enqueueOfflineReceipt(session.uid, {
+        receipt_id: receiptId,
+        uid: session.uid,
+        sale_uuid: saleUuid,
+        receipt_no: receiptNo,
+        status: 'pending',
+        attempts: 0,
+        next_retry_at: null,
+        payload: {
+          date: saleDate,
+          total_kes: totalCart,
+          payment_method: salePaymentMethod,
+          device_id: registeredDevice.device_id,
+        },
+        created_at: nowIso,
+        updated_at: nowIso,
+      });
       showLocalReceipt({
         receipt_id: receiptId,
         receipt_no: receiptNo,
@@ -6810,6 +6910,18 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
           {/* Zone 3: Crisp Action Buttons */}
           <div className="maze-header-right">
+            <SyncBadge
+              status={syncStatus}
+              isOnline={isOnline}
+              syncing={saving || batchSyncBusy}
+              quotaRatio={storageQuotaRatio}
+              deviceLabel={registeredDevice.label}
+              onSyncNow={
+                offlinePosBatches.length > 0
+                  ? () => void handleSyncOfflinePosBatches()
+                  : undefined
+              }
+            />
             {!isOnline && (
               <span className="maze-action-pill inline-flex items-center font-medium text-[#9A3412] bg-[#FFF7ED] border border-[#FED7AA] rounded-[6px]">
                 <WifiOff className="w-3.5 h-3.5 shrink-0" />
