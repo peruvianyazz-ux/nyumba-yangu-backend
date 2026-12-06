@@ -2008,7 +2008,14 @@ export type ErpJournalSourceType =
   | 'ADJUSTMENT'
   | 'RECURRING'
   | 'INTER_BRANCH'
-  | 'SUSPENSE_CLEAR';
+  | 'SUSPENSE_CLEAR'
+  | 'YEAR_END_CLOSE'
+  | 'PRIOR_PERIOD_ADJ'
+  | 'ACCRUAL'
+  | 'PREPAYMENT'
+  | 'DEFERRED_REVENUE'
+  | 'PROVISION'
+  | 'EQUITY';
 
 export interface JournalEntryRecord {
   id: string;

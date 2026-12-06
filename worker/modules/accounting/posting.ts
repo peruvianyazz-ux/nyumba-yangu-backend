@@ -7,11 +7,15 @@ import {
   buildSuspenseJournalInput,
   computeAccountBalanceDrift,
   computeNextRecurringRunDate,
+  ACCRUED_EXPENSE_CODE,
+  CAPITAL_RESERVES_CODE,
   INTER_BRANCH_DUE_FROM_CODE,
   INTER_BRANCH_DUE_TO_CODE,
   JournalPostingError,
   makeJournalId,
+  PREPAID_EXPENSE_CODE,
   prepareJournalPosting,
+  PROVISIONS_LIABILITY_CODE,
   seedExtendedAccountingCoa,
   SUSPENSE_CLEARING_CODE,
   type AccountingPeriodRecord,
@@ -204,7 +208,11 @@ export async function ensureBusinessCoa(
     (a) =>
       (a.account_code === INTER_BRANCH_DUE_FROM_CODE ||
         a.account_code === INTER_BRANCH_DUE_TO_CODE ||
-        a.account_code === SUSPENSE_CLEARING_CODE) &&
+        a.account_code === SUSPENSE_CLEARING_CODE ||
+        a.account_code === PREPAID_EXPENSE_CODE ||
+        a.account_code === ACCRUED_EXPENSE_CODE ||
+        a.account_code === PROVISIONS_LIABILITY_CODE ||
+        a.account_code === CAPITAL_RESERVES_CODE) &&
       !existingCodes.has(a.account_code)
   );
   if (missingSystem.length > 0) {

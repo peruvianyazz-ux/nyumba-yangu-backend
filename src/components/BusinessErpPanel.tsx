@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../lib/api.ts';
+import { AccountingCloseConsole } from './accountingClose/AccountingCloseConsole.tsx';
 import {
   exportBankLoanReadinessDossierPdf,
   exportErpExcelWorkbook,
@@ -1315,6 +1316,15 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
                   </div>
                 )}
               </section>
+
+              <AccountingCloseConsole
+                sessionToken={sessionToken}
+                periodYm={periodYm}
+                coa={erp.coa}
+                isReadOnlyRole={isReadOnlyRole}
+                onNotify={onNotify}
+                onRefreshErp={() => void loadErp(true)}
+              />
             </>
           )}
 

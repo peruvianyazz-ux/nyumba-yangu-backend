@@ -15,6 +15,14 @@ import type {
 export const INTER_BRANCH_DUE_FROM_CODE = '1190';
 export const INTER_BRANCH_DUE_TO_CODE = '2190';
 export const SUSPENSE_CLEARING_CODE = '2990';
+export const PREPAID_EXPENSE_CODE = '1360';
+export const ACCRUED_EXPENSE_CODE = '2250';
+export const PROVISIONS_LIABILITY_CODE = '2450';
+export const DEFERRED_REVENUE_CODE = '2300';
+export const OWNER_CAPITAL_CODE = '3010';
+export const RETAINED_EARNINGS_CODE = '3020';
+export const CAPITAL_RESERVES_CODE = '3030';
+export const OWNER_DRAWINGS_CODE = '3100';
 
 export type AccountingPeriodStatus = 'OPEN' | 'SOFT_LOCKED' | 'LOCKED';
 
@@ -285,6 +293,54 @@ export function seedExtendedAccountingCoa(
       account_type: 'LIABILITY',
       normal_side: 'CREDIT',
       subtype: 'suspense',
+      vertical_tag: 'core',
+      is_system: true,
+      active: true,
+      is_postable: true,
+    },
+    {
+      business_id: businessId,
+      account_code: PREPAID_EXPENSE_CODE,
+      name: 'Prepaid Expenses Asset',
+      account_type: 'ASSET',
+      normal_side: 'DEBIT',
+      subtype: 'prepayment',
+      vertical_tag: 'core',
+      is_system: true,
+      active: true,
+      is_postable: true,
+    },
+    {
+      business_id: businessId,
+      account_code: ACCRUED_EXPENSE_CODE,
+      name: 'Accrued Expenses Payable',
+      account_type: 'LIABILITY',
+      normal_side: 'CREDIT',
+      subtype: 'accrual',
+      vertical_tag: 'core',
+      is_system: true,
+      active: true,
+      is_postable: true,
+    },
+    {
+      business_id: businessId,
+      account_code: PROVISIONS_LIABILITY_CODE,
+      name: 'Provisions & Contingencies Liability',
+      account_type: 'LIABILITY',
+      normal_side: 'CREDIT',
+      subtype: 'provision',
+      vertical_tag: 'core',
+      is_system: true,
+      active: true,
+      is_postable: true,
+    },
+    {
+      business_id: businessId,
+      account_code: CAPITAL_RESERVES_CODE,
+      name: 'Capital & Statutory Reserves',
+      account_type: 'EQUITY',
+      normal_side: 'CREDIT',
+      subtype: 'reserve',
       vertical_tag: 'core',
       is_system: true,
       active: true,

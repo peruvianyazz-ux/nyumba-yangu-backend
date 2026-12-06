@@ -53,6 +53,50 @@ async function enqueueNightlyAccountingJobs(
       );
     }
 
+    const dueSchedLines = await env.DB.prepare(
+      `SELECT l.id AS line_id, l.schedule_id, l.business_id, l.release_date, s.branch_id
+       FROM accounting_schedule_lines l
+       JOIN accounting_schedules s
+         ON s.id = l.schedule_id AND s.business_id = l.business_id
+       WHERE s.status = 'ACTIVE' AND l.status = 'PENDING' AND l.release_date <= ?
+       ORDER BY l.release_date ASC
+       LIMIT 10`
+    )
+      .bind(todayDate)
+      .all<{
+        line_id: string;
+        schedule_id: string;
+        business_id: string;
+        release_date: string;
+        branch_id: string;
+      }>()
+      .catch(() => ({ results: [] }));
+
+    for (const sl of dueSchedLines.results || []) {
+      const idemKey = `srel:${sl.schedule_id}:${sl.line_id}`;
+      stmts.push(
+        env.DB.prepare(
+          `INSERT OR IGNORE INTO jobs (
+            id, business_id, branch_id, type, payload, status, attempts, max_attempts,
+            next_run_at, idempotency_key, last_error, created_at, updated_at
+          ) VALUES (?, ?, ?, 'schedule_release', ?, 'pending', 0, 5, ?, ?, NULL, ?, ?)`
+        ).bind(
+          `job_srel_${sl.line_id}`.slice(0, 96),
+          sl.business_id,
+          sl.branch_id || 'main',
+          JSON.stringify({
+            schedule_id: sl.schedule_id,
+            line_id: sl.line_id,
+            as_of_date: sl.release_date,
+          }),
+          nowIso,
+          idemKey,
+          nowIso,
+          nowIso
+        )
+      );
+    }
+
     if (inNightlyWindow) {
       const bizRes = await env.DB.prepare(
         `SELECT b.id AS business_id, b.default_branch_id

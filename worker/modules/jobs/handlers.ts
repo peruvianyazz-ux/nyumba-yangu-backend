@@ -12,6 +12,7 @@ import {
   runGlIntegrityCheck,
   runRecurringTemplatePosting,
 } from '../accounting/posting.ts';
+import { releaseDueAccountingSchedules } from '../accountingClose/routes.ts';
 import { WorkerStorageService } from '../storage/service.ts';
 
 type D1Statement = ReturnType<Env['DB']['prepare']>;
@@ -460,6 +461,34 @@ const glIntegrityCheckHandler: JobHandler = async ({ env, job, payload, nowIso }
   };
 };
 
+const scheduleReleaseHandler: JobHandler = async ({ env, job, payload, nowIso }) => {
+  const asOfDate = strOrNull(payload.as_of_date, 10) || nowIso.slice(0, 10);
+  const scheduleId = strOrNull(payload.schedule_id, 64) || undefined;
+  const lineId = strOrNull(payload.line_id, 64) || undefined;
+  const res = await releaseDueAccountingSchedules(env.DB, {
+    businessId: job.business_id,
+    asOfDate,
+    scheduleId,
+    lineId,
+    actorUid: 'job:schedule_release',
+    allowAdjustingInSoftLock: true,
+    nowIso,
+  });
+
+  return {
+    output: {
+      handler: 'schedule_release',
+      business_id: job.business_id,
+      as_of_date: asOfDate,
+      released_count: res.released_count,
+      skipped_locked_count: res.skipped_locked_count,
+      results: res.results,
+      status: 'PROCESSED',
+      processed_at: nowIso,
+    },
+  };
+};
+
 export function createDefaultJobHandlers(): Map<JobType, JobHandler> {
   return new Map<JobType, JobHandler>([
     ['etims_submit', etimsSubmitStub],
@@ -471,6 +500,7 @@ export function createDefaultJobHandlers(): Map<JobType, JobHandler> {
     ['forecast_ingest', forecastIngestStub],
     ['recurring_journal', recurringJournalHandler],
     ['gl_integrity_check', glIntegrityCheckHandler],
+    ['schedule_release', scheduleReleaseHandler],
   ]);
 }
 
