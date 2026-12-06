@@ -20,6 +20,7 @@ import {
   Download,
   FileDown,
   FileText,
+  HardDrive,
   Home,
   Inbox,
   KeyRound,
@@ -322,6 +323,7 @@ import {
   GovernanceCenterModal,
   type GovernanceTab,
 } from './governance/GovernanceCenterModal.tsx';
+import { TenantStorageModal } from './storage/TenantStoragePanel.tsx';
 import type { ApprovalRecord } from '../shared/governance/approvals.ts';
 import { summarizeWholesaleExposure } from '../shared/wholesaleDesk.ts';
 import { VISUAL_BANNERS } from '../lib/visualAssets.ts';
@@ -912,6 +914,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const [govModalTab, setGovModalTab] = useState<GovernanceTab>('approvals');
   const [pendingApprovalCount, setPendingApprovalCount] = useState(0);
   const [activeApprovalId, setActiveApprovalId] = useState<string | null>(null);
+  const [storageModalOpen, setStorageModalOpen] = useState(false);
   const [pinModalOpen, setPinModalOpen] = useState(false);
 
   const staffActorHeaders = useMemo(
@@ -17498,6 +17501,25 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
                     <button
                       type="button"
+                      onClick={() => setStorageModalOpen(true)}
+                      className="bento-glass p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
+                    >
+                      <div
+                        className="w-9 h-9 rounded-xl border flex items-center justify-center"
+                        style={{
+                          background: vertical.theme.tintBgCss,
+                          borderColor: vertical.theme.tintBorderCss,
+                        }}
+                      >
+                        <HardDrive className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
+                      </div>
+                      <span className="text-xs font-bold text-slate-900">
+                        Documents &amp; R2 Quota
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={() => setShowEtimsModal(true)}
                       className="bento-glass p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
                     >
@@ -17850,6 +17872,19 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           setGovModalOpen(false);
           onNotify(`Attached approval ${apr.id} — retry your ${apr.entity_type} submission now.`);
         }}
+      />
+
+      <TenantStorageModal
+        open={storageModalOpen}
+        sessionToken={session.token}
+        businessId={session.uid}
+        staffHeaders={
+          activeCashier
+            ? { staffId: activeCashier.id, staffRole: activeCashier.role }
+            : undefined
+        }
+        onClose={() => setStorageModalOpen(false)}
+        onNotify={onNotify}
       />
 
       <PinSwitchModal

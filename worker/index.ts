@@ -313,6 +313,7 @@ export interface Env {
   DARAJA_KEK_SECRET?: string;
   ETIMS_KEK_SECRET?: string;
   MAZE_LICENSE_SECRET?: string;
+  R2_SIGNING_SECRET?: string;
   KRA_ETIMS_ENV?: string;
   KRA_ETIMS_OSCU_BASE_URL?: string;
 }

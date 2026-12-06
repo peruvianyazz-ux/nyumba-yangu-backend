@@ -8,6 +8,7 @@ import type { JobRecord, JobType } from '../../../src/shared/jobs/types.ts';
 import type { TaxRateRuleRow } from '../../../src/shared/migration/normalizeVendorState.ts';
 import type { CoaAccount, JournalEntryRecord } from '../../../src/shared/types.ts';
 import type { Env } from '../../index.ts';
+import { WorkerStorageService } from '../storage/service.ts';
 
 type D1Statement = ReturnType<Env['DB']['prepare']>;
 
@@ -190,19 +191,71 @@ const notifySmsStub: JobHandler = async ({ job, payload, nowIso }) => {
   };
 };
 
-const reportGenerateStub: JobHandler = async ({ job, payload, nowIso }) => {
+const reportGenerateStub: JobHandler = async ({ env, job, payload, nowIso }) => {
   const reportType = strOrNull(payload.report_type, 64) || 'daily_summary';
   const periodYm = strOrNull(payload.period_ym, 16) || nowIso.slice(0, 7);
+
+  const [dailyRes, balanceRes] = await Promise.all([
+    env.DB.prepare(
+      `SELECT branch_id, business_date, receipt_count, revenue_kes, cost_kes, profit_kes,
+              cash_kes, mpesa_kes, card_kes, credit_kes, tax_kes
+       FROM daily_branch_summary
+       WHERE uid = ? AND business_date LIKE ?
+       ORDER BY business_date DESC
+       LIMIT 100`
+    )
+      .bind(job.business_id, `${periodYm}%`)
+      .all<Record<string, unknown>>()
+      .catch(() => ({ results: [] as Record<string, unknown>[] })),
+    env.DB.prepare(
+      `SELECT account_code, period_ym, debit_total, credit_total, net_balance
+       FROM account_balances
+       WHERE business_id = ? AND period_ym = ?
+       ORDER BY account_code ASC
+       LIMIT 100`
+    )
+      .bind(job.business_id, periodYm)
+      .all<Record<string, unknown>>()
+      .catch(() => ({ results: [] as Record<string, unknown>[] })),
+  ]);
+
+  const exportPayload = {
+    report_type: reportType,
+    period_ym: periodYm,
+    business_id: job.business_id,
+    branch_id: job.branch_id,
+    generated_at: nowIso,
+    daily_summaries: dailyRes.results || [],
+    account_balances: balanceRes.results || [],
+  };
+
+  const storage = new WorkerStorageService(env);
+  const stored = await storage.put({
+    businessId: job.business_id,
+    branchId: job.branch_id,
+    kind: 'report_export',
+    bytes: new TextEncoder().encode(JSON.stringify(exportPayload)),
+    mimeType: 'application/json',
+    uploadedBy: 'job:report_generate',
+    linkedEntity: `report:${reportType}:${periodYm}`,
+    filename: `${reportType}_${periodYm}.json`,
+    nowIso,
+  });
+
   return {
     output: {
-      stub: true,
       handler: 'report_generate',
       business_id: job.business_id,
       branch_id: job.branch_id,
       report_type: reportType,
       period_ym: periodYm,
+      document_id: stored.document.id,
+      r2_key: stored.document.r2_key,
+      storage_backend: stored.storage_backend,
+      size: stored.document.size,
+      deduplicated: stored.deduplicated,
       idempotency_key: job.idempotency_key,
-      status: 'STUB_GENERATED',
+      status: 'GENERATED',
       processed_at: nowIso,
     },
   };
