@@ -248,7 +248,9 @@ import {
   hashShopperIdentifier,
   normalizeStoreSlug,
 } from '../src/shared/marketplaceErpCore.ts';
+import { kesToMinor } from '../src/shared/migration/normalizeVendorState.ts';
 import { createModuleRouter, mountModules } from './modules/registry.ts';
+import { appendAuditEventD1, enforceRules } from './modules/governance/enforce.ts';
 
 interface D1PreparedStatement {
   bind(...values: unknown[]): D1PreparedStatement;
@@ -6931,6 +6933,53 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           created_at: stamp,
           updated_at: stamp,
         };
+        const poTotalMinor = kesToMinor(totalOrderedKes);
+        const poBranchId =
+          typeof body.branch_id === 'string' && body.branch_id.trim()
+            ? body.branch_id.trim().slice(0, 48)
+            : 'main';
+        const poActorUid =
+          String(request.headers.get('x-staff-id') || '').trim().slice(0, 64) || user.uid;
+        const poActorRole =
+          String(request.headers.get('x-staff-role') || '').trim().toLowerCase() ||
+          (user.admin ? 'admin' : 'owner');
+        const poRuleRes = await enforceRules({
+          db: env.DB,
+          businessId: user.uid,
+          branchId: poBranchId,
+          flow: 'purchase_order',
+          asOfDate: todayIso(env),
+          actorUid: poActorUid,
+          actorName: user.username,
+          actorRole: poActorRole,
+          metrics: {
+            po_total_minor: poTotalMinor,
+            item_count: cleanItems.length,
+          },
+          entityType: 'purchase_order',
+          entityId: poNumber,
+          summary: `Purchase Order ${poNumber} to ${supplierName} (KES ${totalOrderedKes.toFixed(2)})`,
+          amountMinor: poTotalMinor,
+          payload: {
+            po_number: poNumber,
+            supplier_name: supplierName,
+            total_ordered_kes: totalOrderedKes,
+            item_count: cleanItems.length,
+          },
+          approvalId: typeof body.approval_id === 'string' ? body.approval_id : undefined,
+        });
+        if (!poRuleRes.allowed) {
+          return json(
+            {
+              error: poRuleRes.message || 'Purchase order requires governance approval.',
+              code: poRuleRes.code || 'APPROVAL_REQUIRED',
+              approval: poRuleRes.approval || null,
+              outcome: poRuleRes.outcome,
+            },
+            poRuleRes.status || 409
+          );
+        }
+
         const { state } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
           s.b2b_restock_orders = [order, ...(s.b2b_restock_orders || [])].slice(0, 300);
           return { changed: true, result: order };
@@ -6941,6 +6990,21 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             return { changed: true, result: null };
           }).catch(() => undefined);
         }
+        await appendAuditEventD1(env.DB, {
+          businessId: user.uid,
+          branchId: poBranchId,
+          eventType: 'PURCHASE_ORDER_CREATED',
+          entityType: 'purchase_order',
+          entityId: order.id,
+          actorUid: poActorUid,
+          actorRole: poActorRole,
+          payload: {
+            po_number: order.po_number,
+            supplier_name: order.supplier_name,
+            total_ordered_kes: order.total_ordered_kes,
+          },
+          createdAt: stamp,
+        });
         return json({ ok: true, order, b2b_restock_orders: state.b2b_restock_orders || [], skus: state.skus });
       }
 
@@ -7426,6 +7490,129 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             idempotent_replay: true,
           });
         }
+        let preCatalogTotalMinor = 0;
+        let preSaleTotalMinor = 0;
+        let preDiscountMinor = 0;
+        let firstCashierId = '';
+        for (const raw of itemsRaw) {
+          if (!raw || typeof raw !== 'object') continue;
+          const r = raw as Record<string, unknown>;
+          const sku = preState.skus.find((k) => k.id === String(r.sku_id || '').trim());
+          if (!sku) continue;
+          const qty = Math.max(0, Number(r.qty ?? 0));
+          const unitPrice =
+            r.unit_price !== undefined && Number(r.unit_price) >= 0
+              ? Number(r.unit_price)
+              : sku.sell_price;
+          const catalogUnitPrice =
+            r.catalog_unit_price !== undefined && Number(r.catalog_unit_price) >= 0
+              ? Number(r.catalog_unit_price)
+              : sku.sell_price;
+          const lineTotalMinor = kesToMinor(roundHalfUp2(qty * unitPrice));
+          const lineCatalogMinor = kesToMinor(roundHalfUp2(qty * catalogUnitPrice));
+          const lineDiscMinor =
+            r.discount_amount !== undefined && Number(r.discount_amount) >= 0
+              ? kesToMinor(Number(r.discount_amount))
+              : Math.max(0, lineCatalogMinor - lineTotalMinor);
+          preSaleTotalMinor += lineTotalMinor;
+          preCatalogTotalMinor += Math.max(lineTotalMinor, lineCatalogMinor);
+          preDiscountMinor += lineDiscMinor;
+          if (!firstCashierId && typeof r.cashier_id === 'string' && r.cashier_id.trim()) {
+            firstCashierId = r.cashier_id.trim().slice(0, 64);
+          }
+        }
+        const preDiscountBps =
+          preCatalogTotalMinor > 0
+            ? Math.round((preDiscountMinor * 10000) / preCatalogTotalMinor)
+            : 0;
+        const saleBranchId =
+          typeof body.branch_id === 'string' && body.branch_id.trim()
+            ? body.branch_id.trim().slice(0, 48)
+            : 'main';
+        const saleActorUid =
+          String(request.headers.get('x-staff-id') || '').trim().slice(0, 64) ||
+          firstCashierId ||
+          user.uid;
+        const saleActorRole =
+          String(request.headers.get('x-staff-role') || '').trim().toLowerCase() ||
+          (user.admin ? 'admin' : 'owner');
+        const saleApprovalId =
+          typeof body.approval_id === 'string' ? body.approval_id : undefined;
+
+        if (preDiscountMinor > 0) {
+          const discRule = await enforceRules({
+            db: env.DB,
+            businessId: user.uid,
+            branchId: saleBranchId,
+            flow: 'pos_discount',
+            asOfDate: cleanDate,
+            actorUid: saleActorUid,
+            actorName: user.username,
+            actorRole: saleActorRole,
+            metrics: {
+              discount_pct_bps: preDiscountBps,
+              discount_amount_minor: preDiscountMinor,
+              sale_total_minor: preSaleTotalMinor,
+            },
+            entityType: 'pos_discount',
+            entityId: requestedReceiptId || requestedSaleUuid || 'pos_cart',
+            summary: `POS discount ${(preDiscountBps / 100).toFixed(1)}% (KES ${(preDiscountMinor / 100).toFixed(2)})`,
+            amountMinor: preDiscountMinor,
+            payload: {
+              receipt_id: requestedReceiptId || null,
+              sale_uuid: requestedSaleUuid || null,
+              discount_pct_bps: preDiscountBps,
+            },
+            approvalId: saleApprovalId,
+          });
+          if (!discRule.allowed) {
+            return json(
+              {
+                error: discRule.message || 'POS discount blocked or requires approval.',
+                code: discRule.code || 'APPROVAL_REQUIRED',
+                approval: discRule.approval || null,
+                outcome: discRule.outcome,
+              },
+              discRule.status || 409
+            );
+          }
+        }
+
+        const saleRule = await enforceRules({
+          db: env.DB,
+          businessId: user.uid,
+          branchId: saleBranchId,
+          flow: 'pos_sale',
+          asOfDate: cleanDate,
+          actorUid: saleActorUid,
+          actorName: user.username,
+          actorRole: saleActorRole,
+          metrics: {
+            sale_total_minor: preSaleTotalMinor,
+            discount_pct_bps: preDiscountBps,
+          },
+          entityType: 'pos_sale',
+          entityId: requestedReceiptId || requestedSaleUuid || 'pos_cart',
+          summary: `POS sale KES ${(preSaleTotalMinor / 100).toFixed(2)}`,
+          amountMinor: preSaleTotalMinor,
+          payload: {
+            receipt_id: requestedReceiptId || null,
+            item_count: itemsRaw.length,
+          },
+          approvalId: saleApprovalId,
+        });
+        if (!saleRule.allowed) {
+          return json(
+            {
+              error: saleRule.message || 'POS sale blocked or requires approval.',
+              code: saleRule.code || 'APPROVAL_REQUIRED',
+              approval: saleRule.approval || null,
+              outcome: saleRule.outcome,
+            },
+            saleRule.status || 409
+          );
+        }
+
         const wantsAutoFiscalize =
           preCfg.mode !== 'disabled' &&
           Boolean(preCfg.auto_fiscalize_pos) &&
@@ -7915,6 +8102,23 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             .run()
             .catch(() => undefined);
         }
+        await appendAuditEventD1(env.DB, {
+          businessId: user.uid,
+          branchId: saleBranchId,
+          eventType: 'POS_SALE_RECORDED',
+          entityType: 'pos_sale',
+          entityId: commitMeta.batchReceiptId,
+          actorUid: saleActorUid,
+          actorRole: saleActorRole,
+          payload: {
+            receipt_id: commitMeta.batchReceiptId,
+            receipt_no: commitMeta.batchReceiptNo,
+            line_count: commitMeta.addedSales.length,
+            sale_total_minor: preSaleTotalMinor,
+            discount_minor: preDiscountMinor,
+          },
+          createdAt: stamp,
+        });
 
         if (commitMeta.pendingQueueItem && commitMeta.pendingQueueItem.mode === 'oscu') {
           const etimsKek = await resolveWorkerEtimsKekSecret(env);
@@ -8068,6 +8272,64 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                 : 'update';
         if (!id) return json({ error: 'Missing sale id' }, 400);
         const stamp = nowUtcIso();
+        const voidBranchId =
+          typeof body.branch_id === 'string' && body.branch_id.trim()
+            ? body.branch_id.trim().slice(0, 48)
+            : 'main';
+        const voidActorUid =
+          String(request.headers.get('x-staff-id') || '').trim().slice(0, 64) ||
+          (typeof body.staff_id === 'string' && body.staff_id.trim()
+            ? body.staff_id.trim().slice(0, 64)
+            : '') ||
+          user.uid;
+        const voidActorRole =
+          String(request.headers.get('x-staff-role') || '').trim().toLowerCase() ||
+          (user.admin ? 'admin' : 'owner');
+        let voidedSaleTotalMinor = 0;
+        let voidedReceiptNo = '';
+        if (action === 'delete') {
+          const preVoidState = await loadVendorState(env.DB, user.uid);
+          const targetVoidSale = preVoidState.sales.find((row) => row.id === id);
+          if (targetVoidSale) {
+            voidedSaleTotalMinor = kesToMinor(Number(targetVoidSale.total || 0));
+            voidedReceiptNo = targetVoidSale.receipt_no || targetVoidSale.receipt_id || id;
+            const voidRule = await enforceRules({
+              db: env.DB,
+              businessId: user.uid,
+              branchId: voidBranchId,
+              flow: 'pos_void',
+              asOfDate: todayIso(env),
+              actorUid: voidActorUid,
+              actorName: String(body.staff_name || user.username),
+              actorRole: voidActorRole,
+              metrics: {
+                void_amount_minor: voidedSaleTotalMinor,
+                sale_total_minor: voidedSaleTotalMinor,
+              },
+              entityType: 'pos_void',
+              entityId: id,
+              summary: `Void POS sale ${targetVoidSale.sku_name} (${voidedReceiptNo})`,
+              amountMinor: voidedSaleTotalMinor,
+              payload: {
+                sale_id: id,
+                receipt_no: voidedReceiptNo,
+                reason: body.reason || null,
+              },
+              approvalId: typeof body.approval_id === 'string' ? body.approval_id : undefined,
+            });
+            if (!voidRule.allowed) {
+              return json(
+                {
+                  error: voidRule.message || 'POS void requires governance approval.',
+                  code: voidRule.code || 'APPROVAL_REQUIRED',
+                  approval: voidRule.approval || null,
+                  outcome: voidRule.outcome,
+                },
+                voidRule.status || 409
+              );
+            }
+          }
+        }
         const touchedSkuIds = new Set<string>();
         const { state, version, result: manageMeta } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
           touchedSkuIds.clear();
@@ -8316,6 +8578,24 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             createdBy: user.username,
           });
           await postBalancedJournalEdge(env.DB, deniJournal, coa).catch(() => undefined);
+        }
+        if (action === 'delete') {
+          await appendAuditEventD1(env.DB, {
+            businessId: user.uid,
+            branchId: voidBranchId,
+            eventType: 'POS_SALE_VOIDED',
+            entityType: 'pos_void',
+            entityId: id,
+            actorUid: voidActorUid,
+            actorRole: voidActorRole,
+            payload: {
+              sale_id: id,
+              receipt_no: voidedReceiptNo,
+              void_amount_minor: voidedSaleTotalMinor,
+              reason: body.reason || null,
+            },
+            createdAt: stamp,
+          });
         }
         return json({
           skus: state.skus,
@@ -11547,6 +11827,70 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           }
         }
 
+        const origLinesPreview = state.sales.filter((r) => (r.receipt_id || r.id) === origReceiptId);
+        let refundPreviewKes = 0;
+        if (requestedItemsRaw && requestedItemsRaw.length > 0) {
+          for (const reqRaw of requestedItemsRaw) {
+            if (!reqRaw || typeof reqRaw !== 'object') continue;
+            const reqObj = reqRaw as Record<string, unknown>;
+            const orig = origLinesPreview.find(
+              (l) =>
+                (reqObj.sale_id && l.id === String(reqObj.sale_id).trim()) ||
+                (reqObj.sku_id && l.sku_id === String(reqObj.sku_id).trim())
+            );
+            if (!orig) continue;
+            const reqQty = Math.max(0, Number(reqObj.qty ?? 0));
+            refundPreviewKes += roundHalfUp2(reqQty * Math.abs(orig.unit_price));
+          }
+        } else {
+          refundPreviewKes = origLinesPreview.reduce(
+            (acc, l) => acc + roundHalfUp2(Math.abs(l.qty) * Math.abs(l.unit_price)),
+            0
+          );
+        }
+        const refundAmountMinor = kesToMinor(refundPreviewKes);
+        const refundBranchId =
+          typeof body.branch_id === 'string' && body.branch_id.trim()
+            ? body.branch_id.trim().slice(0, 48)
+            : 'main';
+        const refundActorUid =
+          String(request.headers.get('x-staff-id') || '').trim().slice(0, 64) || user.uid;
+        const refundActorRole =
+          String(request.headers.get('x-staff-role') || '').trim().toLowerCase() ||
+          (user.admin ? 'admin' : 'owner');
+        const refundRuleRes = await enforceRules({
+          db: env.DB,
+          businessId: user.uid,
+          branchId: refundBranchId,
+          flow: 'pos_refund',
+          asOfDate: today,
+          actorUid: refundActorUid,
+          actorName: user.username,
+          actorRole: refundActorRole,
+          metrics: { refund_amount_minor: refundAmountMinor },
+          entityType: 'pos_refund',
+          entityId: origReceiptId,
+          summary: `Credit Note / Refund on ${targetSale.receipt_no || origReceiptId}: ${reasonNote}`,
+          amountMinor: refundAmountMinor,
+          payload: {
+            receipt_id: origReceiptId,
+            rfd_rsn_cd: rfdRsnCd,
+            reason: reasonNote,
+          },
+          approvalId: typeof body.approval_id === 'string' ? body.approval_id : undefined,
+        });
+        if (!refundRuleRes.allowed) {
+          return json(
+            {
+              error: refundRuleRes.message || 'POS refund requires governance approval.',
+              code: refundRuleRes.code || 'APPROVAL_REQUIRED',
+              approval: refundRuleRes.approval || null,
+              outcome: refundRuleRes.outcome,
+            },
+            refundRuleRes.status || 409
+          );
+        }
+
         let nextInvcNo: number | undefined;
         if (etimsRequired) {
           nextInvcNo = await nextEtimsInvcNoEdge(env.DB, user.uid, cfg.last_invc_no);
@@ -11816,6 +12160,23 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           });
           await postBalancedJournalEdge(env.DB, cnJournal, coa).catch(() => undefined);
         }
+        await appendAuditEventD1(env.DB, {
+          businessId: user.uid,
+          branchId: refundBranchId,
+          eventType: 'POS_REFUND_ISSUED',
+          entityType: 'pos_refund',
+          entityId: cnReceiptId,
+          actorUid: refundActorUid,
+          actorRole: refundActorRole,
+          payload: {
+            credit_note_receipt_id: cnReceiptId,
+            credit_note_receipt_no: cnReceiptNo,
+            original_receipt_id: origReceiptId,
+            refund_amount_minor: refundAmountMinor,
+            rfd_rsn_cd: rfdRsnCd,
+          },
+          createdAt: stamp,
+        });
         return json({
           skus: finalCnState.skus,
           sales: finalCnState.sales,

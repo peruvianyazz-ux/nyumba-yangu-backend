@@ -1,0 +1,420 @@
+import {
+  GENESIS_AUDIT_HASH,
+  buildChainedAuditEvent,
+  type AuditEventRecord,
+} from '../../../src/shared/governance/auditChain.ts';
+import type { ApprovalRecord } from '../../../src/shared/governance/approvals.ts';
+import {
+  buildDefaultSeedBusinessRules,
+  evaluateBusinessRules,
+  type BusinessRuleRow,
+  type RuleEvaluationOutcome,
+  type RuleFlow,
+} from '../../../src/shared/rules.ts';
+import type { Env } from '../../index.ts';
+
+export interface WorkerRuleEnforceContext {
+  db: Env['DB'];
+  businessId: string;
+  branchId?: string;
+  flow: RuleFlow | string;
+  asOfDate?: string;
+  actorUid: string;
+  actorName?: string | null;
+  actorRole?: string | null;
+  metrics: Record<string, number>;
+  entityType: string;
+  entityId: string;
+  summary: string;
+  amountMinor?: number;
+  payload?: Record<string, unknown>;
+  approvalId?: string | null;
+}
+
+export interface WorkerRuleEnforceResult {
+  allowed: boolean;
+  status?: number;
+  code?: string;
+  message?: string;
+  outcome: RuleEvaluationOutcome;
+  approval?: ApprovalRecord;
+  audit_event?: AuditEventRecord;
+}
+
+function nextGovId(prefix: string): string {
+  const rand =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID().replace(/-/g, '').slice(0, 12)
+      : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+  return `${prefix}_${rand}`;
+}
+
+export async function appendAuditEventD1(
+  db: Env['DB'],
+  opts: {
+    businessId: string;
+    branchId?: string;
+    eventType: string;
+    entityType: string;
+    entityId: string;
+    actorUid: string;
+    actorRole?: string | null;
+    payload: unknown;
+    createdAt?: string;
+  }
+): Promise<AuditEventRecord> {
+  const branchId = (opts.branchId || 'main').trim() || 'main';
+  const createdAt = opts.createdAt || new Date().toISOString();
+
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const tail = await db
+      .prepare(
+        `SELECT seq, event_hash
+         FROM audit_events
+         WHERE business_id = ?
+         ORDER BY seq DESC
+         LIMIT 1`
+      )
+      .bind(opts.businessId)
+      .first<{ seq: number; event_hash: string }>();
+
+    const nextSeq = Number(tail?.seq || 0) + 1;
+    const prevHash = tail?.event_hash || GENESIS_AUDIT_HASH;
+    const event = await buildChainedAuditEvent({
+      id: nextGovId('aud'),
+      business_id: opts.businessId,
+      branch_id: branchId,
+      seq: nextSeq,
+      event_type: opts.eventType,
+      entity_type: opts.entityType,
+      entity_id: opts.entityId,
+      actor_uid: opts.actorUid,
+      actor_role: opts.actorRole ?? null,
+      payload: opts.payload,
+      prev_hash: prevHash,
+      created_at: createdAt,
+    });
+
+    try {
+      await db
+        .prepare(
+          `INSERT INTO audit_events (
+            id, business_id, branch_id, seq, event_type, entity_type, entity_id,
+            actor_uid, actor_role, payload_json, prev_hash, event_hash, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .bind(
+          event.id,
+          event.business_id,
+          event.branch_id,
+          event.seq,
+          event.event_type,
+          event.entity_type,
+          event.entity_id,
+          event.actor_uid,
+          event.actor_role ?? null,
+          event.payload_json,
+          event.prev_hash,
+          event.event_hash,
+          event.created_at
+        )
+        .run();
+      return event;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (attempt < 2 && /UNIQUE constraint failed/i.test(msg)) {
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw new Error('Failed to append audit_events link after retry');
+}
+
+export async function ensureBusinessRulesSeeded(
+  db: Env['DB'],
+  businessId: string
+): Promise<BusinessRuleRow[]> {
+  const existingCount = await db
+    .prepare('SELECT COUNT(*) AS cnt FROM business_rules WHERE business_id = ?')
+    .bind(businessId)
+    .first<{ cnt: number }>();
+
+  if (Number(existingCount?.cnt || 0) === 0) {
+    const nowIso = new Date().toISOString();
+    const seeds = buildDefaultSeedBusinessRules(businessId, nowIso);
+    const stmts = seeds.map((r) =>
+      db
+        .prepare(
+          `INSERT OR IGNORE INTO business_rules (
+            id, business_id, branch_id, flow, name, metric, op, threshold, action,
+            required_approvals, effective_from, effective_to, verification_status, active,
+            note, created_by, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .bind(
+          r.id,
+          r.business_id,
+          r.branch_id,
+          r.flow,
+          r.name,
+          r.metric,
+          r.op,
+          r.threshold,
+          r.action,
+          r.required_approvals,
+          r.effective_from,
+          r.effective_to,
+          r.verification_status,
+          r.active ? 1 : 0,
+          r.note ?? null,
+          r.created_by ?? businessId,
+          r.created_at || nowIso,
+          r.updated_at || nowIso
+        )
+    );
+    if (typeof db.batch === 'function') {
+      await db.batch(stmts);
+    } else {
+      for (const s of stmts) await s.run();
+    }
+  }
+
+  const res = await db
+    .prepare(
+      `SELECT id, business_id, branch_id, flow, name, metric, op, threshold, action,
+              required_approvals, effective_from, effective_to, verification_status,
+              active, note, created_by, created_at, updated_at
+       FROM business_rules
+       WHERE business_id = ?
+       ORDER BY flow ASC, effective_from DESC, id ASC
+       LIMIT 100`
+    )
+    .bind(businessId)
+    .all<BusinessRuleRow>();
+
+  return res.results || [];
+}
+
+export async function enforceRules(
+  ctx: WorkerRuleEnforceContext
+): Promise<WorkerRuleEnforceResult> {
+  const branchId = (ctx.branchId || 'main').trim() || 'main';
+  const asOfDate = (ctx.asOfDate || new Date().toISOString().slice(0, 10)).slice(0, 10);
+  const rules = await ensureBusinessRulesSeeded(ctx.db, ctx.businessId);
+
+  const outcome = evaluateBusinessRules(rules, {
+    business_id: ctx.businessId,
+    branch_id: branchId,
+    flow: ctx.flow,
+    as_of_date: asOfDate,
+    actor_uid: ctx.actorUid,
+    metrics: ctx.metrics,
+    entity_type: ctx.entityType,
+    entity_id: ctx.entityId,
+    summary: ctx.summary,
+    amount_minor: ctx.amountMinor,
+  });
+
+  if (outcome.blocked) {
+    const auditEvent = await appendAuditEventD1(ctx.db, {
+      businessId: ctx.businessId,
+      branchId,
+      eventType: 'RULE_BLOCKED',
+      entityType: ctx.entityType,
+      entityId: ctx.entityId,
+      actorUid: ctx.actorUid,
+      actorRole: ctx.actorRole,
+      payload: {
+        flow: ctx.flow,
+        metrics: ctx.metrics,
+        rule: outcome.blocking_rule,
+        summary: ctx.summary,
+      },
+    });
+    return {
+      allowed: false,
+      status: 403,
+      code: 'RULE_BLOCKED',
+      message: outcome.reason || 'Blocked by business governance rule.',
+      outcome,
+      audit_event: auditEvent,
+    };
+  }
+
+  if (outcome.requires_approval) {
+    const cleanApprovalId = typeof ctx.approvalId === 'string' ? ctx.approvalId.trim() : '';
+    if (cleanApprovalId) {
+      const existing = await ctx.db
+        .prepare(
+          `SELECT * FROM approvals
+           WHERE business_id = ? AND id = ?
+           LIMIT 1`
+        )
+        .bind(ctx.businessId, cleanApprovalId)
+        .first<ApprovalRecord>();
+
+      if (existing && existing.entity_type === ctx.entityType) {
+        if (existing.status === 'APPROVED') {
+          const auditEvent = await appendAuditEventD1(ctx.db, {
+            businessId: ctx.businessId,
+            branchId,
+            eventType: 'RULE_APPROVAL_CONSUMED',
+            entityType: ctx.entityType,
+            entityId: ctx.entityId,
+            actorUid: ctx.actorUid,
+            actorRole: ctx.actorRole,
+            payload: {
+              approval_id: existing.id,
+              flow: ctx.flow,
+              metrics: ctx.metrics,
+            },
+          });
+          return {
+            allowed: true,
+            outcome,
+            approval: existing,
+            audit_event: auditEvent,
+          };
+        }
+        if (existing.status === 'PENDING') {
+          return {
+            allowed: false,
+            status: 409,
+            code: 'APPROVAL_PENDING',
+            message: `Approval ${existing.id} is pending (${existing.required_approvals} required).`,
+            outcome,
+            approval: existing,
+          };
+        }
+        if (existing.status === 'REJECTED') {
+          return {
+            allowed: false,
+            status: 403,
+            code: 'APPROVAL_REJECTED',
+            message: `Approval ${existing.id} was rejected and cannot proceed.`,
+            outcome,
+            approval: existing,
+          };
+        }
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    const approval: ApprovalRecord = {
+      id: nextGovId('apr'),
+      business_id: ctx.businessId,
+      branch_id: branchId,
+      entity_type: ctx.entityType,
+      entity_id: ctx.entityId,
+      action_type: String(ctx.flow).toUpperCase(),
+      rule_id: outcome.approval_rule?.rule_id || null,
+      summary: ctx.summary.slice(0, 200),
+      amount_minor: Math.max(0, Math.round(Number(ctx.amountMinor || 0))),
+      payload_json: JSON.stringify({
+        flow: ctx.flow,
+        metrics: ctx.metrics,
+        ...(ctx.payload || {}),
+      }),
+      requested_by_uid: ctx.actorUid,
+      requested_by_name: ctx.actorName || ctx.actorUid,
+      required_approvals: Math.max(1, outcome.required_approvals),
+      approvals_json: '[]',
+      status: 'PENDING',
+      decided_by_uid: null,
+      decided_at: null,
+      decision_note: null,
+      created_at: nowIso,
+      updated_at: nowIso,
+    };
+
+    await ctx.db
+      .prepare(
+        `INSERT INTO approvals (
+          id, business_id, branch_id, entity_type, entity_id, action_type, rule_id,
+          summary, amount_minor, payload_json, requested_by_uid, requested_by_name,
+          required_approvals, approvals_json, status, decided_by_uid, decided_at,
+          decision_note, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        approval.id,
+        approval.business_id,
+        approval.branch_id,
+        approval.entity_type,
+        approval.entity_id,
+        approval.action_type,
+        approval.rule_id ?? null,
+        approval.summary,
+        approval.amount_minor,
+        approval.payload_json,
+        approval.requested_by_uid,
+        approval.requested_by_name ?? null,
+        approval.required_approvals,
+        approval.approvals_json,
+        approval.status,
+        null,
+        null,
+        null,
+        approval.created_at,
+        approval.updated_at
+      )
+      .run();
+
+    const auditEvent = await appendAuditEventD1(ctx.db, {
+      businessId: ctx.businessId,
+      branchId,
+      eventType: 'APPROVAL_REQUESTED',
+      entityType: ctx.entityType,
+      entityId: ctx.entityId,
+      actorUid: ctx.actorUid,
+      actorRole: ctx.actorRole,
+      payload: {
+        approval_id: approval.id,
+        flow: ctx.flow,
+        required_approvals: approval.required_approvals,
+        rule_id: approval.rule_id,
+        amount_minor: approval.amount_minor,
+      },
+      createdAt: nowIso,
+    });
+
+    return {
+      allowed: false,
+      status: 409,
+      code: 'APPROVAL_REQUIRED',
+      message: `Sent to Approvals Inbox (${approval.id}): ${outcome.reason || 'Approval required'}`,
+      outcome,
+      approval,
+      audit_event: auditEvent,
+    };
+  }
+
+  if (outcome.flagged) {
+    const auditEvent = await appendAuditEventD1(ctx.db, {
+      businessId: ctx.businessId,
+      branchId,
+      eventType: 'RULE_FLAGGED',
+      entityType: ctx.entityType,
+      entityId: ctx.entityId,
+      actorUid: ctx.actorUid,
+      actorRole: ctx.actorRole,
+      payload: {
+        flow: ctx.flow,
+        metrics: ctx.metrics,
+        flagged_rules: outcome.flagged_rules,
+        summary: ctx.summary,
+      },
+    });
+    return {
+      allowed: true,
+      outcome,
+      audit_event: auditEvent,
+    };
+  }
+
+  return {
+    allowed: true,
+    outcome,
+  };
+}

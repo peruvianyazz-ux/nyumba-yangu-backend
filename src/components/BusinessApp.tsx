@@ -318,6 +318,11 @@ import { SummaryView } from './SummaryView.tsx';
 import { WholesaleDeskPanel, type WholesaleDeskTab } from './WholesaleDeskPanel.tsx';
 import { BusinessErpPanel } from './BusinessErpPanel.tsx';
 import { BranchStaffRoleManager } from './orgRbac/BranchStaffRoleManager.tsx';
+import {
+  GovernanceCenterModal,
+  type GovernanceTab,
+} from './governance/GovernanceCenterModal.tsx';
+import type { ApprovalRecord } from '../shared/governance/approvals.ts';
 import { summarizeWholesaleExposure } from '../shared/wholesaleDesk.ts';
 import { VISUAL_BANNERS } from '../lib/visualAssets.ts';
 
@@ -903,7 +908,19 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   );
   const [staffModalOpen, setStaffModalOpen] = useState(false);
   const [orgRbacModalOpen, setOrgRbacModalOpen] = useState(false);
+  const [govModalOpen, setGovModalOpen] = useState(false);
+  const [govModalTab, setGovModalTab] = useState<GovernanceTab>('approvals');
+  const [pendingApprovalCount, setPendingApprovalCount] = useState(0);
+  const [activeApprovalId, setActiveApprovalId] = useState<string | null>(null);
   const [pinModalOpen, setPinModalOpen] = useState(false);
+
+  const staffActorHeaders = useMemo(
+    () =>
+      activeCashier
+        ? { 'x-staff-id': activeCashier.id, 'x-staff-role': activeCashier.role }
+        : undefined,
+    [activeCashier]
+  );
 
   const isCashierLocked = Boolean(activeCashier && activeCashier.role === 'cashier');
   const isReadOnlyFinanceRole = Boolean(
@@ -2564,16 +2581,22 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     setSaving(true);
     try {
       const defTaxCd = getEtimsVerticalDefaults(vertical.id).defaultTaxTyCd;
-      const res = await api.createB2bRestockOrder(session.token, {
-        supplier_name: newPoSupplierName.trim(),
-        supplier_contact: newPoSupplierContact.trim() || undefined,
-        supplier_kra_pin: newPoSupplierKraPin.trim().toUpperCase() || undefined,
-        expected_date: newPoExpectedDate || todayIsoDate(),
-        status: newPoStatus,
-        payment_status: newPoPaymentStatus,
-        vat_eligible: defTaxCd === 'B' || defTaxCd === 'E',
-        items: cleanedItems,
-      });
+      const res = await api.createB2bRestockOrder(
+        session.token,
+        {
+          supplier_name: newPoSupplierName.trim(),
+          supplier_contact: newPoSupplierContact.trim() || undefined,
+          supplier_kra_pin: newPoSupplierKraPin.trim().toUpperCase() || undefined,
+          expected_date: newPoExpectedDate || todayIsoDate(),
+          status: newPoStatus,
+          payment_status: newPoPaymentStatus,
+          vat_eligible: defTaxCd === 'B' || defTaxCd === 'E',
+          items: cleanedItems,
+          ...(activeApprovalId ? { approval_id: activeApprovalId } : {}),
+        },
+        staffActorHeaders
+      );
+      setActiveApprovalId(null);
       setB2bRestockOrders(res.b2b_restock_orders || []);
       setNewPoOpen(false);
       setNewPoSupplierName('');
@@ -2598,6 +2621,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         `PO ${res.order.po_number} created (${res.order.status}). Stock remains unchanged until you submit Receive Stock verification.`
       );
     } catch (err) {
+      if (err instanceof ApiHttpError && err.code === 'APPROVAL_REQUIRED') {
+        setPendingApprovalCount((c) => c + 1);
+      }
       onNotify(err instanceof Error ? err.message : 'Unable to create B2B PO', 'err');
     } finally {
       setSaving(false);
@@ -4659,7 +4685,15 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   }) => {
     setSaving(true);
     try {
-      const res = await api.issueEtimsCreditNote(session.token, payload);
+      const res = await api.issueEtimsCreditNote(
+        session.token,
+        {
+          ...payload,
+          ...(activeApprovalId ? { approval_id: activeApprovalId } : {}),
+        },
+        staffActorHeaders
+      );
+      setActiveApprovalId(null);
       const updatedSkus = res.skus || [];
       setSkus(updatedSkus);
       setSkuDrafts(updatedSkus.map(toSkuDraft));
@@ -4680,6 +4714,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           : 'KRA Credit Note issued and stock restored'
       );
     } catch (err) {
+      if (err instanceof ApiHttpError && err.code === 'APPROVAL_REQUIRED') {
+        setPendingApprovalCount((c) => c + 1);
+      }
       onNotify(err instanceof Error ? err.message : 'Failed to issue credit note', 'err');
       throw err;
     } finally {
@@ -5326,8 +5363,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         pendingAudit.length > 0 ? pendingAudit : undefined,
         3000,
         activeRedeemInfo?.code || undefined,
-        loadedB2bOrder?.id || undefined
+        loadedB2bOrder?.id || undefined,
+        activeApprovalId || undefined,
+        staffActorHeaders
       );
+      setActiveApprovalId(null);
       if (pendingAudit.length > 0) {
         posAuditBufferRef.current = [];
       }
@@ -5390,6 +5430,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       );
     } catch (err) {
       if (err instanceof ApiHttpError && err.status >= 400) {
+        if (err.code === 'APPROVAL_REQUIRED') {
+          setPendingApprovalCount((c) => c + 1);
+        }
         onNotify(err.message, 'err');
       } else {
         queueSaleLocally(
@@ -5713,12 +5756,18 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     setSaving(true);
     try {
       const operatorName = activeCashier ? activeCashier.name : session.username;
-      const res = await api.manageVendorSale(session.token, {
-        action: 'delete',
-        id,
-        staff_id: activeCashier?.id,
-        staff_name: operatorName,
-      });
+      const res = await api.manageVendorSale(
+        session.token,
+        {
+          action: 'delete',
+          id,
+          staff_id: activeCashier?.id,
+          staff_name: operatorName,
+          ...(activeApprovalId ? { approval_id: activeApprovalId } : {}),
+        },
+        staffActorHeaders
+      );
+      setActiveApprovalId(null);
       if (res.state_version) stateVersionRef.current = res.state_version;
       setSkus(res.skus || []);
       setSkuDrafts((res.skus || []).map(toSkuDraft));
@@ -5728,6 +5777,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       api.fetchEvents().then((ev) => setEvents(ev.events || [])).catch(() => {});
       onNotify('Sale voided, audit logged, and stock returned to inventory');
     } catch (err) {
+      if (err instanceof ApiHttpError && err.code === 'APPROVAL_REQUIRED') {
+        setPendingApprovalCount((c) => c + 1);
+      }
       onNotify(err instanceof Error ? err.message : 'Failed to delete sale', 'err');
     } finally {
       setSaving(false);
@@ -17400,6 +17452,33 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
                     <button
                       type="button"
+                      onClick={() => {
+                        setGovModalTab('approvals');
+                        setGovModalOpen(true);
+                      }}
+                      className="relative bento-glass p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
+                    >
+                      <div
+                        className="w-9 h-9 rounded-xl border flex items-center justify-center"
+                        style={{
+                          background: vertical.theme.tintBgCss,
+                          borderColor: vertical.theme.tintBorderCss,
+                        }}
+                      >
+                        <ShieldAlert className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
+                      </div>
+                      <span className="text-xs font-bold text-slate-900">
+                        Approvals, Rules &amp; Audit
+                      </span>
+                      {pendingApprovalCount > 0 && (
+                        <span className="absolute top-3 right-3 px-1.5 py-0.5 rounded-[4px] bg-amber-600 text-white text-[10px] font-semibold">
+                          {pendingApprovalCount}
+                        </span>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={() => setPosModalOpen(true)}
                       className="bento-glass p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
                     >
@@ -17749,6 +17828,28 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         token={session.token}
         onClose={() => setOrgRbacModalOpen(false)}
         onNotify={onNotify}
+      />
+
+      <GovernanceCenterModal
+        open={govModalOpen}
+        initialTab={govModalTab}
+        businessId={session.uid}
+        actorUid={activeCashier?.id || session.uid}
+        actorName={activeCashier ? `${activeCashier.name} (${activeCashier.role})` : session.username}
+        staffHeaders={
+          activeCashier
+            ? { staffId: activeCashier.id, staffRole: activeCashier.role }
+            : undefined
+        }
+        token={session.token}
+        onClose={() => setGovModalOpen(false)}
+        onNotify={onNotify}
+        onApprovalsUpdated={setPendingApprovalCount}
+        onApplyApprovedAction={(apr: ApprovalRecord) => {
+          setActiveApprovalId(apr.id);
+          setGovModalOpen(false);
+          onNotify(`Attached approval ${apr.id} — retry your ${apr.entity_type} submission now.`);
+        }}
       />
 
       <PinSwitchModal

@@ -1195,14 +1195,17 @@ export const api = {
         unit_cost: number;
         sell_price?: number;
       }>;
-    }
+      approval_id?: string;
+      branch_id?: string;
+    },
+    extraHeaders?: Record<string, string>
   ) =>
     requestJson<{
       ok: boolean;
       order: B2bRestockOrder;
       b2b_restock_orders: B2bRestockOrder[];
       skus: VendorSku[];
-    }>('POST', '/api/business/b2b-restock-orders', payload, token),
+    }>('POST', '/api/business/b2b-restock-orders', payload, token, extraHeaders),
 
   supplierActionB2bRestockOrder: (
     token: string | null,
@@ -1317,7 +1320,9 @@ export const api = {
     auditEvents?: Partial<PosAuditEvent>[],
     timeoutMs?: number,
     redeemCode?: string,
-    b2bOrderId?: string
+    b2bOrderId?: string,
+    approvalId?: string,
+    extraHeaders?: Record<string, string>
   ) =>
     requestJson<{
       skus: VendorSku[];
@@ -1338,9 +1343,10 @@ export const api = {
         ...(auditEvents && auditEvents.length > 0 ? { audit_events: auditEvents } : {}),
         ...(redeemCode && redeemCode.trim() ? { redeem_code: redeemCode.trim().toUpperCase() } : {}),
         ...(b2bOrderId && b2bOrderId.trim() ? { b2b_order_id: b2bOrderId.trim() } : {}),
+        ...(approvalId ? { approval_id: approvalId } : {}),
       },
       token,
-      undefined,
+      extraHeaders,
       timeoutMs
     ),
 
@@ -1374,7 +1380,10 @@ export const api = {
       reason?: string;
       staff_id?: string;
       staff_name?: string;
-    }
+      approval_id?: string;
+      branch_id?: string;
+    },
+    extraHeaders?: Record<string, string>
   ) =>
     requestJson<{
       skus: VendorSku[];
@@ -1385,7 +1394,8 @@ export const api = {
       'POST',
       '/api/business/sales/manage',
       payload,
-      token
+      token,
+      extraHeaders
     ),
 
   openRegisterShift: (
@@ -1562,7 +1572,10 @@ export const api = {
       reason?: string;
       refund_payment_method?: SalePaymentMethod;
       items?: Array<{ sale_id?: string; sku_id?: string; qty: number }>;
-    }
+      approval_id?: string;
+      branch_id?: string;
+    },
+    extraHeaders?: Record<string, string>
   ) =>
     requestJson<{
       skus: VendorSku[];
@@ -1574,7 +1587,7 @@ export const api = {
       rfd_rsn_cd?: KraRefundReasonCode;
       refund_restocked?: boolean;
       state_version?: string | null;
-    }>('POST', '/api/business/etims/credit-note', payload, token),
+    }>('POST', '/api/business/etims/credit-note', payload, token, extraHeaders),
 
   syncEtimsQueue: (
     token: string | null,
