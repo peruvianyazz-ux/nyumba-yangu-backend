@@ -346,6 +346,19 @@ app.use((req, res, next) => {
   next();
 });
 
+app.use((req, res, next) => {
+  if (req.path === '/api/v2' || req.path.startsWith('/api/v2/')) {
+    res.status(501).json({
+      error: {
+        code: 'NOT_IMPLEMENTED',
+        message: 'v2 API routes are served only by Cloudflare Workers. Run `npm run dev:worker` (wrangler dev) instead.',
+      },
+    });
+    return;
+  }
+  next();
+});
+
 // ---------- Health & Session Restoration ----------
 app.get(
   '/api/ping',
