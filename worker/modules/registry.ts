@@ -1,6 +1,7 @@
 import type { Env } from '../index.ts';
 import { GuardError, errorResponse } from './_shared/guards.ts';
 import { healthModule } from './health.ts';
+import { migrationBackfillModule } from './migration/backfill.ts';
 
 // Architecture rule: pure logic lives in src/shared, I/O lives only in worker modules.
 
@@ -132,3 +133,4 @@ export function mountModules(router: ModuleRouter, env: Env): void {
 }
 
 registerModule(healthModule);
+registerModule(migrationBackfillModule);
