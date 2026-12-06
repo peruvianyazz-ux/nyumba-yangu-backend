@@ -317,6 +317,7 @@ import { SponsoredAdBanner } from './SponsoredAdBanner.tsx';
 import { SummaryView } from './SummaryView.tsx';
 import { WholesaleDeskPanel, type WholesaleDeskTab } from './WholesaleDeskPanel.tsx';
 import { BusinessErpPanel } from './BusinessErpPanel.tsx';
+import { BranchStaffRoleManager } from './orgRbac/BranchStaffRoleManager.tsx';
 import { summarizeWholesaleExposure } from '../shared/wholesaleDesk.ts';
 import { VISUAL_BANNERS } from '../lib/visualAssets.ts';
 
@@ -901,6 +902,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     readStoredCashier(session.uid)
   );
   const [staffModalOpen, setStaffModalOpen] = useState(false);
+  const [orgRbacModalOpen, setOrgRbacModalOpen] = useState(false);
   const [pinModalOpen, setPinModalOpen] = useState(false);
 
   const isCashierLocked = Boolean(activeCashier && activeCashier.role === 'cashier');
@@ -17379,6 +17381,25 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
                     <button
                       type="button"
+                      onClick={() => setOrgRbacModalOpen(true)}
+                      className="bento-glass p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
+                    >
+                      <div
+                        className="w-9 h-9 rounded-xl border flex items-center justify-center"
+                        style={{
+                          background: vertical.theme.tintBgCss,
+                          borderColor: vertical.theme.tintBorderCss,
+                        }}
+                      >
+                        <Building2 className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
+                      </div>
+                      <span className="text-xs font-bold text-slate-900">
+                        Branches &amp; Staff Roles
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={() => setPosModalOpen(true)}
                       className="bento-glass p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
                     >
@@ -17718,6 +17739,16 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
             onNotify(`Manager ${member.name} has full counter access`);
           }
         }}
+      />
+
+      <BranchStaffRoleManager
+        open={orgRbacModalOpen}
+        businessId={session.uid}
+        businessName={profile.shop_name || session.username}
+        staff={staff}
+        token={session.token}
+        onClose={() => setOrgRbacModalOpen(false)}
+        onNotify={onNotify}
       />
 
       <PinSwitchModal

@@ -1,3 +1,10 @@
+import {
+  CANONICAL_ROLE_PERMISSIONS,
+  evaluatePermission,
+  type CanonicalRoleCode,
+  type OrgScopeType,
+  type ScopedRoleAssignment,
+} from '../../../src/shared/orgRbac/permissions.ts';
 import type { Env } from '../../index.ts';
 
 const SESSION_COOKIE = 'maze_session';
@@ -18,8 +25,14 @@ export type BusinessRole =
 export interface BusinessContext {
   uid: string;
   business_id: string;
+  organisation_id: string;
+  legal_entity_id: string;
   role: BusinessRole;
   branch_ids: string[];
+  branch_legal_entity_map: Record<string, string>;
+  staff_id: string | null;
+  assignments: ScopedRoleAssignment[];
+  permissions_source: 'db' | 'legacy_fallback';
   username: string;
 }
 
@@ -184,6 +197,55 @@ interface SessionUserRow {
   vendor_profile: string | null;
 }
 
+interface BusinessMetaRow {
+  id: string;
+  organisation_id: string;
+  legal_entity_id: string;
+}
+
+interface BranchMetaRow {
+  id: string;
+  legal_entity_id: string;
+}
+
+interface AssignmentJoinedRow {
+  id: string;
+  business_id: string;
+  subject_uid: string;
+  subject_type: 'user' | 'staff';
+  staff_id: string | null;
+  role_id: string;
+  scope_type: OrgScopeType;
+  scope_id: string;
+  active: number;
+  permission_key: string | null;
+}
+
+function buildFallbackAssignment(
+  businessId: string,
+  subjectUid: string,
+  role: BusinessRole,
+  staffId: string | null,
+  permissions?: readonly string[]
+): ScopedRoleAssignment {
+  const perms =
+    permissions && permissions.length > 0
+      ? [...permissions]
+      : [...(CANONICAL_ROLE_PERMISSIONS[role as CanonicalRoleCode] || [])];
+  return {
+    id: `fallback_${role}_${subjectUid}`,
+    business_id: businessId,
+    subject_uid: subjectUid,
+    subject_type: staffId ? 'staff' : 'user',
+    staff_id: staffId,
+    role_id: role,
+    scope_type: 'business',
+    scope_id: businessId,
+    active: true,
+    permissions: perms,
+  };
+}
+
 export async function requireBusiness(
   request: Request,
   env: Env
@@ -212,87 +274,145 @@ export async function requireBusiness(
   }
 
   const role = resolveEffectiveRole(user.role, isAdmin, request);
-  const branch_ids = resolveBranchIds(user.vendor_profile);
+  const profileBranchIds = resolveBranchIds(user.vendor_profile);
+  const staffIdHdr = String(request.headers.get('x-staff-id') || '').trim().slice(0, 96);
+  const staffRoleHdr = String(request.headers.get('x-staff-role') || '').trim().toLowerCase();
+  const isStaffNarrowed =
+    Boolean(staffIdHdr) ||
+    staffRoleHdr === 'manager' ||
+    staffRoleHdr === 'cashier' ||
+    staffRoleHdr === 'accountant' ||
+    staffRoleHdr === 'auditor';
+
+  let organisationId = `org_${user.uid}`;
+  let legalEntityId = `ent_${user.uid}`;
+  let branchIds = [...profileBranchIds];
+  const branchLegalEntityMap: Record<string, string> = {};
+  let assignments: ScopedRoleAssignment[] = [];
+  let permissionsSource: 'db' | 'legacy_fallback' = 'legacy_fallback';
+
+  try {
+    const subjectUid = staffIdHdr || user.uid;
+    const [bizRow, branchRes, assignRes] = await Promise.all([
+      env.DB.prepare(
+        'SELECT id, organisation_id, legal_entity_id FROM businesses WHERE id = ? LIMIT 1'
+      )
+        .bind(user.uid)
+        .first<BusinessMetaRow>(),
+      env.DB.prepare(
+        'SELECT id, legal_entity_id FROM branches WHERE business_id = ? AND active = 1 ORDER BY is_default DESC, id ASC LIMIT 50'
+      )
+        .bind(user.uid)
+        .all<BranchMetaRow>(),
+      env.DB.prepare(
+        `SELECT ra.id, ra.business_id, ra.subject_uid, ra.subject_type, ra.staff_id,
+                ra.role_id, ra.scope_type, ra.scope_id, ra.active, rp.permission_key
+         FROM role_assignments ra
+         LEFT JOIN role_permissions rp ON rp.role_id = ra.role_id
+         WHERE ra.business_id = ? AND ra.subject_uid = ? AND ra.active = 1
+         LIMIT 200`
+      )
+        .bind(user.uid, subjectUid)
+        .all<AssignmentJoinedRow>(),
+    ]);
+
+    if (bizRow) {
+      organisationId = bizRow.organisation_id;
+      legalEntityId = bizRow.legal_entity_id;
+    }
+
+    const dbBranches = branchRes.results || [];
+    if (dbBranches.length > 0) {
+      const merged = new Set<string>(profileBranchIds);
+      for (const br of dbBranches) {
+        merged.add(br.id);
+        branchLegalEntityMap[br.id] = br.legal_entity_id || legalEntityId;
+      }
+      branchIds = Array.from(merged);
+    }
+
+    const grouped = new Map<string, ScopedRoleAssignment>();
+    for (const row of assignRes.results || []) {
+      let existing = grouped.get(row.id);
+      if (!existing) {
+        existing = {
+          id: row.id,
+          business_id: row.business_id,
+          subject_uid: row.subject_uid,
+          subject_type: row.subject_type,
+          staff_id: row.staff_id,
+          role_id: row.role_id,
+          scope_type: row.scope_type,
+          scope_id: row.scope_id,
+          active: Boolean(row.active),
+          permissions: [],
+        };
+        grouped.set(row.id, existing);
+      }
+      if (row.permission_key) {
+        existing.permissions.push(row.permission_key);
+      }
+    }
+
+    if (grouped.size > 0) {
+      assignments = Array.from(grouped.values());
+      permissionsSource = 'db';
+    } else if (isStaffNarrowed) {
+      // Staff header narrowed without an explicit staff role_assignment row:
+      // load permissions strictly for the requested non-escalating staff role.
+      const rpRes = await env.DB.prepare(
+        'SELECT permission_key FROM role_permissions WHERE role_id = ? LIMIT 100'
+      )
+        .bind(role)
+        .all<{ permission_key: string }>();
+      const dbPerms = (rpRes.results || []).map((r) => r.permission_key);
+      assignments = [
+        buildFallbackAssignment(user.uid, subjectUid, role, staffIdHdr || null, dbPerms),
+      ];
+      permissionsSource = dbPerms.length > 0 ? 'db' : 'legacy_fallback';
+    } else {
+      // Newly registered owner/admin before migration backfill ran for that user
+      const rpRes = await env.DB.prepare(
+        'SELECT permission_key FROM role_permissions WHERE role_id = ? LIMIT 100'
+      )
+        .bind(role)
+        .all<{ permission_key: string }>();
+      const dbPerms = (rpRes.results || []).map((r) => r.permission_key);
+      assignments = [buildFallbackAssignment(user.uid, user.uid, role, null, dbPerms)];
+      permissionsSource = dbPerms.length > 0 ? 'db' : 'legacy_fallback';
+    }
+  } catch {
+    // Graceful fallback if org/RBAC migration 0023 has not yet been applied in a test env
+    assignments = [buildFallbackAssignment(user.uid, staffIdHdr || user.uid, role, staffIdHdr || null)];
+    permissionsSource = 'legacy_fallback';
+  }
 
   return {
     uid: user.uid,
     business_id: user.uid,
+    organisation_id: organisationId,
+    legal_entity_id: legalEntityId,
     role,
-    branch_ids,
+    branch_ids: branchIds,
+    branch_legal_entity_map: branchLegalEntityMap,
+    staff_id: staffIdHdr || null,
+    assignments,
+    permissions_source: permissionsSource,
     username: user.username,
   };
 }
 
-function isReadOnlyPermissionKey(key: string): boolean {
-  const norm = key.trim().toLowerCase();
-  return (
-    norm === 'read' ||
-    norm.endsWith(':read') ||
-    norm.endsWith('.read') ||
-    norm.includes(':read:') ||
-    norm.startsWith('reports:')
-  );
-}
-
-/**
- * Permission stub: currently checks ctx.role only.
- * branchId is accepted for forward-compatibility with per-branch ACLs.
- */
 export function requirePermission(
   ctx: BusinessContext,
   key: string,
-  _branchId?: string
+  branchId?: string
 ): void {
-  const normKey = key.trim().toLowerCase();
-  if (!normKey) {
-    throw new GuardError(403, 'FORBIDDEN', 'Missing permission key');
+  const result = evaluatePermission(ctx, key, branchId);
+  if (!result.allowed) {
+    throw new GuardError(
+      403,
+      'FORBIDDEN',
+      result.reason || `Role '${ctx.role}' lacks permission '${key}'`
+    );
   }
-
-  if (ctx.role === 'admin') {
-    return;
-  }
-
-  if (ctx.role === 'owner') {
-    if (normKey.startsWith('admin:') || normKey.startsWith('platform:')) {
-      throw new GuardError(403, 'FORBIDDEN', `Role '${ctx.role}' lacks permission '${key}'`);
-    }
-    return;
-  }
-
-  if (ctx.role === 'manager') {
-    if (
-      normKey.startsWith('admin:') ||
-      normKey.startsWith('platform:') ||
-      normKey.startsWith('owner:') ||
-      normKey.startsWith('billing:')
-    ) {
-      throw new GuardError(403, 'FORBIDDEN', `Role '${ctx.role}' lacks permission '${key}'`);
-    }
-    return;
-  }
-
-  if (ctx.role === 'cashier') {
-    const allowed =
-      isReadOnlyPermissionKey(normKey) ||
-      normKey.startsWith('pos:') ||
-      normKey.startsWith('sales:') ||
-      normKey.startsWith('shifts:');
-    if (!allowed || normKey.includes(':void') || normKey.includes(':delete')) {
-      throw new GuardError(403, 'FORBIDDEN', `Role '${ctx.role}' lacks permission '${key}'`);
-    }
-    return;
-  }
-
-  if (ctx.role === 'accountant' || ctx.role === 'auditor') {
-    if (!isReadOnlyPermissionKey(normKey)) {
-      throw new GuardError(
-        403,
-        'FORBIDDEN',
-        `Read-only role '${ctx.role}' lacks permission '${key}'`
-      );
-    }
-    return;
-  }
-
-  throw new GuardError(403, 'FORBIDDEN', `Role '${ctx.role}' lacks permission '${key}'`);
 }

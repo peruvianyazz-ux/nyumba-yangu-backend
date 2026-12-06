@@ -383,6 +383,7 @@ export function normalizePushRow(opts: {
     const row: NormalizedSaleRow = {
       business_id: businessId,
       id,
+      legal_entity_id: cleanStr(merged.legal_entity_id),
       branch_id: rawBranch,
       receipt_no: cleanStr(merged.receipt_no),
       sale_uuid: cleanStr(merged.sale_uuid),
@@ -450,6 +451,7 @@ export function normalizePushRow(opts: {
       business_id: businessId,
       id,
       sale_id: saleId,
+      legal_entity_id: cleanStr(merged.legal_entity_id),
       branch_id: rawBranch,
       sku_id: cleanStr(merged.sku_id) || '',
       sku_name: cleanStr(merged.sku_name) || '',
@@ -933,6 +935,7 @@ export function buildSaleLineWithEffectiveTaxRule(opts: {
 export function buildSalePostingFromNormalizedRows(opts: {
   journalId: string;
   businessId: string;
+  legalEntityId?: string;
   businessType?: string | null;
   saleHeader: NormalizedSaleRow;
   saleLines: NormalizedSaleLineRow[];
@@ -971,6 +974,8 @@ export function buildSalePostingFromNormalizedRows(opts: {
   const entry = buildJournalForPosSalesBatch({
     journalId: opts.journalId,
     businessId: opts.businessId,
+    legalEntityId: opts.legalEntityId || opts.saleHeader.legal_entity_id || undefined,
+    branchId: opts.saleHeader.branch_id || undefined,
     businessType: opts.businessType,
     entryDate: opts.saleHeader.sale_date,
     receiptId: opts.saleHeader.id,
@@ -991,6 +996,7 @@ export function buildSalePostingFromNormalizedRows(opts: {
 export function buildRestockPostingFromNormalizedRows(opts: {
   journalId: string;
   businessId: string;
+  legalEntityId?: string;
   restockHeader: NormalizedRestockRow;
   restockLines: NormalizedRestockLineRow[];
   createdBy?: string;
@@ -1017,6 +1023,8 @@ export function buildRestockPostingFromNormalizedRows(opts: {
   const entry = buildJournalForRestocksAndExpenses({
     journalId: opts.journalId,
     businessId: opts.businessId,
+    legalEntityId: opts.legalEntityId,
+    branchId: opts.restockHeader.branch_id || undefined,
     entryDate: opts.restockHeader.restock_date,
     restocks: restocksForErp,
     createdBy: opts.createdBy,

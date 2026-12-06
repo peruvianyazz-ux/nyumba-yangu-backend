@@ -1,0 +1,816 @@
+import type {
+  BranchRecord,
+  BusinessRecord,
+  DepartmentRecord,
+  LegalEntityRecord,
+  OrgScopeType,
+  OrganisationRecord,
+  ScopedRoleAssignment,
+  TerminalRecord,
+  WarehouseRecord,
+} from '../../../src/shared/orgRbac/permissions.ts';
+import type { Env } from '../../index.ts';
+import {
+  GuardError,
+  jsonResponse,
+  requireBusiness,
+  requirePermission,
+  type BusinessContext,
+} from '../_shared/guards.ts';
+import type { WorkerModule } from '../registry.ts';
+
+const IDEMPOTENCY_TTL_SEC = 86_400;
+const VALID_SCOPES = new Set<OrgScopeType>(['organisation', 'entity', 'business', 'branch']);
+
+type D1Statement = ReturnType<Env['DB']['prepare']>;
+
+interface IdempotencyRow {
+  result_json: string;
+}
+
+interface RoleRow {
+  id: string;
+  business_id: string | null;
+  code: string;
+  name: string;
+  description: string | null;
+  is_system: number;
+}
+
+interface RolePermissionRow {
+  role_id: string;
+  permission_key: string;
+}
+
+interface AssignmentDbRow {
+  id: string;
+  business_id: string;
+  subject_uid: string;
+  subject_type: 'user' | 'staff';
+  staff_id: string | null;
+  role_id: string;
+  scope_type: OrgScopeType;
+  scope_id: string;
+  active: number;
+  created_at: string;
+  updated_at: string;
+}
+
+interface StaffDbRow {
+  id: string;
+  business_id: string;
+  name: string;
+  role: string;
+  active: number;
+  created: string;
+}
+
+function cleanId(val: unknown, maxLen = 48): string {
+  return String(val || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '_')
+    .slice(0, maxLen);
+}
+
+function cleanText(val: unknown, maxLen = 120): string | null {
+  if (typeof val !== 'string') return null;
+  const trimmed = val.trim().slice(0, maxLen);
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+async function readJsonBody(request: Request): Promise<Record<string, unknown>> {
+  const text = await request.text();
+  if (!text.trim()) return {};
+  try {
+    const parsed = JSON.parse(text);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    throw new GuardError(400, 'INVALID_JSON', 'Request body must be valid JSON.');
+  }
+  throw new GuardError(400, 'INVALID_JSON', 'Request body must be a JSON object.');
+}
+
+function resolveBusinessId(ctx: BusinessContext, requested: unknown): string {
+  const clean = typeof requested === 'string' ? requested.trim() : '';
+  if (ctx.role !== 'admin') {
+    if (clean && clean !== ctx.business_id) {
+      throw new GuardError(403, 'FORBIDDEN', 'Tenancy violation: cannot access another business.');
+    }
+    return ctx.business_id;
+  }
+  return clean || ctx.business_id;
+}
+
+function extractIdempotencyKey(request: Request, body: Record<string, unknown>): string | null {
+  const hdr = (request.headers.get('idempotency-key') || '').trim().slice(0, 128);
+  if (hdr) return hdr;
+  const bodyKey =
+    typeof body.idempotency_key === 'string' ? body.idempotency_key.trim().slice(0, 128) : '';
+  return bodyKey || null;
+}
+
+async function checkIdempotencyReplay(
+  db: Env['DB'],
+  businessId: string,
+  idempotencyKey: string | null
+): Promise<Record<string, unknown> | null> {
+  if (!idempotencyKey) return null;
+  const nowSec = Math.floor(Date.now() / 1000);
+  const row = await db
+    .prepare(
+      'SELECT result_json FROM sync_idempotency WHERE business_id = ? AND idempotency_key = ? AND expires_at > ? LIMIT 1'
+    )
+    .bind(businessId, idempotencyKey, nowSec)
+    .first<IdempotencyRow>();
+  if (!row) return null;
+  try {
+    return JSON.parse(row.result_json) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+function buildIdempotencyStatement(
+  db: Env['DB'],
+  businessId: string,
+  idempotencyKey: string,
+  tableName: string,
+  rowKey: string,
+  result: unknown,
+  nowIso: string
+): D1Statement {
+  const expiresAt = Math.floor(Date.now() / 1000) + IDEMPOTENCY_TTL_SEC;
+  return db
+    .prepare(
+      `INSERT INTO sync_idempotency (
+        business_id, idempotency_key, table_name, row_key, status, result_json, created_at, expires_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(business_id, idempotency_key) DO UPDATE SET
+        status = excluded.status,
+        result_json = excluded.result_json,
+        expires_at = excluded.expires_at`
+    )
+    .bind(
+      businessId,
+      idempotencyKey,
+      tableName,
+      rowKey,
+      'applied',
+      JSON.stringify(result),
+      nowIso,
+      expiresAt
+    );
+}
+
+async function runBatch(db: Env['DB'], statements: D1Statement[]): Promise<void> {
+  if (statements.length === 0) return;
+  if (typeof db.batch === 'function') {
+    await db.batch(statements);
+    return;
+  }
+  for (const s of statements) await s.run();
+}
+
+export const orgRbacModule: WorkerModule = {
+  name: 'org_rbac',
+  register(router) {
+    router.get('/api/v2/business/org/structure', async ({ request, env, url }) => {
+      const ctx = await requireBusiness(request, env);
+      requirePermission(ctx, 'reports.view');
+      const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+
+      const [orgRow, entitiesRes, bizRow, branchesRes, warehousesRes, departmentsRes, terminalsRes] =
+        await Promise.all([
+          env.DB.prepare(
+            `SELECT o.id, o.owner_uid, o.name, o.status, o.created_at, o.updated_at
+             FROM organisations o
+             JOIN businesses b ON b.organisation_id = o.id
+             WHERE b.id = ?
+             LIMIT 1`
+          )
+            .bind(businessId)
+            .first<OrganisationRecord>(),
+          env.DB.prepare(
+            `SELECT id, organisation_id, business_id, legal_name, kra_pin, registration_no,
+                    tax_regime, verification_status, is_default, created_at, updated_at
+             FROM legal_entities
+             WHERE business_id = ?
+             ORDER BY is_default DESC, legal_name ASC
+             LIMIT 25`
+          )
+            .bind(businessId)
+            .all<LegalEntityRecord>(),
+          env.DB.prepare(
+            `SELECT id, owner_uid, organisation_id, legal_entity_id, business_type,
+                    display_name, default_branch_id, status, created_at, updated_at
+             FROM businesses
+             WHERE id = ?
+             LIMIT 1`
+          )
+            .bind(businessId)
+            .first<BusinessRecord>(),
+          env.DB.prepare(
+            `SELECT business_id, id, legal_entity_id, code, name, county, town, address, phone,
+                    is_default, active, created_at, updated_at
+             FROM branches
+             WHERE business_id = ?
+             ORDER BY is_default DESC, name ASC
+             LIMIT 50`
+          )
+            .bind(businessId)
+            .all<BranchRecord>(),
+          env.DB.prepare(
+            `SELECT business_id, id, branch_id, code, name, is_default, active, created_at, updated_at
+             FROM warehouses
+             WHERE business_id = ?
+             ORDER BY is_default DESC, name ASC
+             LIMIT 50`
+          )
+            .bind(businessId)
+            .all<WarehouseRecord>(),
+          env.DB.prepare(
+            `SELECT business_id, id, branch_id, code, name, active, created_at, updated_at
+             FROM departments
+             WHERE business_id = ?
+             ORDER BY name ASC
+             LIMIT 50`
+          )
+            .bind(businessId)
+            .all<DepartmentRecord>(),
+          env.DB.prepare(
+            `SELECT business_id, id, branch_id, department_id, code, name, device_id,
+                    etims_scu_id, verification_status, active, created_at, updated_at
+             FROM terminals
+             WHERE business_id = ?
+             ORDER BY name ASC
+             LIMIT 50`
+          )
+            .bind(businessId)
+            .all<TerminalRecord>(),
+        ]);
+
+      return jsonResponse({
+        ok: true,
+        business_id: businessId,
+        organisation: orgRow || null,
+        legal_entities: entitiesRes.results || [],
+        business: bizRow || null,
+        branches: branchesRes.results || [],
+        warehouses: warehousesRes.results || [],
+        departments: departmentsRes.results || [],
+        terminals: terminalsRes.results || [],
+      });
+    });
+
+    router.post('/api/v2/business/org/branches', async ({ request, env }) => {
+      const ctx = await requireBusiness(request, env);
+      const body = await readJsonBody(request);
+      const businessId = resolveBusinessId(ctx, body.business_id);
+      const rawId = cleanId(body.id || body.code || body.name || '', 48).toLowerCase();
+      const branchId = rawId || `br_${Date.now().toString(36)}`;
+      requirePermission(ctx, 'branches.manage', branchId === 'main' ? 'main' : undefined);
+
+      const idempotencyKey = extractIdempotencyKey(request, body);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) {
+        return jsonResponse({ ...replay, idempotent_replay: true });
+      }
+
+      const name = cleanText(body.name, 120);
+      if (!name) {
+        throw new GuardError(400, 'MISSING_BRANCH_NAME', 'Branch name is required.');
+      }
+
+      const code =
+        (cleanText(body.code, 24) || branchId).toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+      const requestedEntityId = cleanText(body.legal_entity_id, 96) || ctx.legal_entity_id;
+
+      const entityCheck = await env.DB.prepare(
+        'SELECT id FROM legal_entities WHERE business_id = ? AND id = ? LIMIT 1'
+      )
+        .bind(businessId, requestedEntityId)
+        .first<{ id: string }>();
+      if (!entityCheck) {
+        throw new GuardError(
+          400,
+          'INVALID_LEGAL_ENTITY',
+          'legal_entity_id does not belong to this business.'
+        );
+      }
+
+      const nowIso = new Date().toISOString();
+      const county = cleanText(body.county, 64);
+      const town = cleanText(body.town, 64);
+      const address = cleanText(body.address, 160);
+      const phone = cleanText(body.phone, 40);
+      const isDefault = body.is_default === true || branchId === 'main' ? 1 : 0;
+      const active = body.active === false || body.active === 0 ? 0 : 1;
+
+      const branchRow: BranchRecord = {
+        business_id: businessId,
+        id: branchId,
+        legal_entity_id: entityCheck.id,
+        code: code || branchId.toUpperCase(),
+        name,
+        county,
+        town,
+        address,
+        phone,
+        is_default: isDefault,
+        active,
+        created_at: nowIso,
+        updated_at: nowIso,
+      };
+
+      const stmts: D1Statement[] = [
+        env.DB.prepare(
+          `INSERT INTO branches (
+            business_id, id, legal_entity_id, code, name, county, town, address, phone,
+            is_default, active, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(business_id, id) DO UPDATE SET
+            legal_entity_id = excluded.legal_entity_id,
+            code = excluded.code,
+            name = excluded.name,
+            county = excluded.county,
+            town = excluded.town,
+            address = excluded.address,
+            phone = excluded.phone,
+            is_default = excluded.is_default,
+            active = excluded.active,
+            updated_at = excluded.updated_at`
+        ).bind(
+          branchRow.business_id,
+          branchRow.id,
+          branchRow.legal_entity_id,
+          branchRow.code,
+          branchRow.name,
+          branchRow.county,
+          branchRow.town,
+          branchRow.address,
+          branchRow.phone,
+          branchRow.is_default,
+          branchRow.active,
+          branchRow.created_at,
+          branchRow.updated_at
+        ),
+        env.DB.prepare(
+          `INSERT OR IGNORE INTO warehouses (
+            business_id, id, branch_id, code, name, is_default, active, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).bind(
+          businessId,
+          branchId === 'main' ? 'default' : `wh_${branchId}`,
+          branchId,
+          `WH-${branchRow.code}`.slice(0, 24),
+          `${name} Warehouse`,
+          branchId === 'main' ? 1 : 0,
+          1,
+          nowIso,
+          nowIso
+        ),
+      ];
+
+      const responsePayload = {
+        ok: true,
+        business_id: businessId,
+        branch: branchRow,
+      };
+      if (idempotencyKey) {
+        stmts.push(
+          buildIdempotencyStatement(
+            env.DB,
+            businessId,
+            idempotencyKey,
+            'branches',
+            branchId,
+            responsePayload,
+            nowIso
+          )
+        );
+      }
+
+      await runBatch(env.DB, stmts);
+      return jsonResponse(responsePayload);
+    });
+
+    router.post('/api/v2/business/org/units', async ({ request, env }) => {
+      const ctx = await requireBusiness(request, env);
+      const body = await readJsonBody(request);
+      const businessId = resolveBusinessId(ctx, body.business_id);
+      const branchId = cleanId(body.branch_id || 'main', 48) || 'main';
+      requirePermission(ctx, 'branches.manage', branchId);
+
+      const idempotencyKey = extractIdempotencyKey(request, body);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) {
+        return jsonResponse({ ...replay, idempotent_replay: true });
+      }
+
+      const unitType = String(body.unit_type || '').trim().toLowerCase();
+      if (unitType !== 'warehouse' && unitType !== 'department' && unitType !== 'terminal') {
+        throw new GuardError(
+          400,
+          'INVALID_UNIT_TYPE',
+          "unit_type must be 'warehouse', 'department', or 'terminal'."
+        );
+      }
+      const name = cleanText(body.name, 120);
+      if (!name) {
+        throw new GuardError(400, 'MISSING_UNIT_NAME', 'Unit name is required.');
+      }
+
+      const branchExists = await env.DB.prepare(
+        'SELECT id FROM branches WHERE business_id = ? AND id = ? LIMIT 1'
+      )
+        .bind(businessId, branchId)
+        .first<{ id: string }>();
+      if (!branchExists) {
+        throw new GuardError(404, 'BRANCH_NOT_FOUND', `Branch '${branchId}' not found.`);
+      }
+
+      const unitId =
+        cleanId(body.id || body.code || name, 48).toLowerCase() ||
+        `${unitType.slice(0, 3)}_${Date.now().toString(36)}`;
+      const code =
+        (cleanText(body.code, 24) || unitId).toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+      const active = body.active === false || body.active === 0 ? 0 : 1;
+      const nowIso = new Date().toISOString();
+
+      let unitRow: Record<string, unknown>;
+      const stmts: D1Statement[] = [];
+
+      if (unitType === 'warehouse') {
+        const isDefault = body.is_default === true || unitId === 'default' ? 1 : 0;
+        unitRow = {
+          business_id: businessId,
+          id: unitId,
+          branch_id: branchId,
+          code,
+          name,
+          is_default: isDefault,
+          active,
+          created_at: nowIso,
+          updated_at: nowIso,
+        };
+        stmts.push(
+          env.DB.prepare(
+            `INSERT INTO warehouses (
+              business_id, id, branch_id, code, name, is_default, active, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(business_id, id) DO UPDATE SET
+              branch_id = excluded.branch_id,
+              code = excluded.code,
+              name = excluded.name,
+              is_default = excluded.is_default,
+              active = excluded.active,
+              updated_at = excluded.updated_at`
+          ).bind(businessId, unitId, branchId, code, name, isDefault, active, nowIso, nowIso)
+        );
+      } else if (unitType === 'department') {
+        unitRow = {
+          business_id: businessId,
+          id: unitId,
+          branch_id: branchId,
+          code,
+          name,
+          active,
+          created_at: nowIso,
+          updated_at: nowIso,
+        };
+        stmts.push(
+          env.DB.prepare(
+            `INSERT INTO departments (
+              business_id, id, branch_id, code, name, active, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(business_id, id) DO UPDATE SET
+              branch_id = excluded.branch_id,
+              code = excluded.code,
+              name = excluded.name,
+              active = excluded.active,
+              updated_at = excluded.updated_at`
+          ).bind(businessId, unitId, branchId, code, name, active, nowIso, nowIso)
+        );
+      } else {
+        const departmentId = cleanText(body.department_id, 48);
+        const deviceId = cleanText(body.device_id, 96);
+        unitRow = {
+          business_id: businessId,
+          id: unitId,
+          branch_id: branchId,
+          department_id: departmentId,
+          code,
+          name,
+          device_id: deviceId,
+          etims_scu_id: null,
+          verification_status: 'NEEDS_VERIFICATION',
+          active,
+          created_at: nowIso,
+          updated_at: nowIso,
+        };
+        stmts.push(
+          env.DB.prepare(
+            `INSERT INTO terminals (
+              business_id, id, branch_id, department_id, code, name, device_id,
+              etims_scu_id, verification_status, active, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 'NEEDS_VERIFICATION', ?, ?, ?)
+            ON CONFLICT(business_id, id) DO UPDATE SET
+              branch_id = excluded.branch_id,
+              department_id = excluded.department_id,
+              code = excluded.code,
+              name = excluded.name,
+              device_id = excluded.device_id,
+              active = excluded.active,
+              updated_at = excluded.updated_at`
+          ).bind(
+            businessId,
+            unitId,
+            branchId,
+            departmentId,
+            code,
+            name,
+            deviceId,
+            active,
+            nowIso,
+            nowIso
+          )
+        );
+      }
+
+      const responsePayload = {
+        ok: true,
+        business_id: businessId,
+        unit_type: unitType,
+        unit: unitRow,
+      };
+      if (idempotencyKey) {
+        stmts.push(
+          buildIdempotencyStatement(
+            env.DB,
+            businessId,
+            idempotencyKey,
+            `${unitType}s`,
+            unitId,
+            responsePayload,
+            nowIso
+          )
+        );
+      }
+
+      await runBatch(env.DB, stmts);
+      return jsonResponse(responsePayload);
+    });
+
+    router.get('/api/v2/business/rbac/roles', async ({ request, env, url }) => {
+      const ctx = await requireBusiness(request, env);
+      requirePermission(ctx, 'staff.manage');
+      const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+
+      const [rolesRes, permsRes, assignRes, staffRes] = await Promise.all([
+        env.DB.prepare(
+          `SELECT id, business_id, code, name, description, is_system
+           FROM roles
+           WHERE business_id IS NULL OR business_id = ?
+           ORDER BY is_system DESC, code ASC
+           LIMIT 50`
+        )
+          .bind(businessId)
+          .all<RoleRow>(),
+        env.DB.prepare(
+          `SELECT rp.role_id, rp.permission_key
+           FROM role_permissions rp
+           JOIN roles r ON r.id = rp.role_id
+           WHERE r.business_id IS NULL OR r.business_id = ?
+           LIMIT 300`
+        )
+          .bind(businessId)
+          .all<RolePermissionRow>(),
+        env.DB.prepare(
+          `SELECT id, business_id, subject_uid, subject_type, staff_id, role_id,
+                  scope_type, scope_id, active, created_at, updated_at
+           FROM role_assignments
+           WHERE business_id = ?
+           ORDER BY updated_at DESC
+           LIMIT 100`
+        )
+          .bind(businessId)
+          .all<AssignmentDbRow>(),
+        env.DB.prepare(
+          `SELECT id, shop_uid AS business_id, name, role, active, created
+           FROM shop_staff
+           WHERE shop_uid = ?
+           ORDER BY created DESC
+           LIMIT 100`
+        )
+          .bind(businessId)
+          .all<StaffDbRow>(),
+      ]);
+
+      const permsByRole = new Map<string, string[]>();
+      for (const p of permsRes.results || []) {
+        const list = permsByRole.get(p.role_id) || [];
+        list.push(p.permission_key);
+        permsByRole.set(p.role_id, list);
+      }
+
+      const roles = (rolesRes.results || []).map((r) => ({
+        ...r,
+        permissions: permsByRole.get(r.id) || [],
+      }));
+
+      const assignments: ScopedRoleAssignment[] = (assignRes.results || []).map((a) => ({
+        id: a.id,
+        business_id: a.business_id,
+        subject_uid: a.subject_uid,
+        subject_type: a.subject_type,
+        staff_id: a.staff_id,
+        role_id: a.role_id,
+        scope_type: a.scope_type,
+        scope_id: a.scope_id,
+        active: Boolean(a.active),
+        permissions: permsByRole.get(a.role_id) || [],
+      }));
+
+      return jsonResponse({
+        ok: true,
+        business_id: businessId,
+        roles,
+        assignments,
+        staff: staffRes.results || [],
+      });
+    });
+
+    router.post('/api/v2/business/rbac/assignments', async ({ request, env }) => {
+      const ctx = await requireBusiness(request, env);
+      const body = await readJsonBody(request);
+      const businessId = resolveBusinessId(ctx, body.business_id);
+
+      const scopeType = String(body.scope_type || 'business').trim().toLowerCase() as OrgScopeType;
+      if (!VALID_SCOPES.has(scopeType)) {
+        throw new GuardError(
+          400,
+          'INVALID_SCOPE_TYPE',
+          "scope_type must be 'organisation', 'entity', 'business', or 'branch'."
+        );
+      }
+      const scopeId = cleanText(body.scope_id, 96) || businessId;
+      requirePermission(ctx, 'staff.manage', scopeType === 'branch' ? scopeId : undefined);
+
+      const idempotencyKey = extractIdempotencyKey(request, body);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) {
+        return jsonResponse({ ...replay, idempotent_replay: true });
+      }
+
+      const subjectUid = cleanText(body.subject_uid, 96);
+      const roleId = cleanText(body.role_id, 48)?.toLowerCase() || '';
+      if (!subjectUid || !roleId) {
+        throw new GuardError(400, 'MISSING_FIELDS', 'subject_uid and role_id are required.');
+      }
+      if (roleId === 'admin' && ctx.role !== 'admin') {
+        throw new GuardError(403, 'FORBIDDEN', 'Only platform admins may assign admin role.');
+      }
+
+      const subjectType =
+        String(body.subject_type || 'staff').trim().toLowerCase() === 'user' ? 'user' : 'staff';
+      const staffId =
+        typeof body.staff_id === 'string' && body.staff_id.trim()
+          ? body.staff_id.trim().slice(0, 96)
+          : subjectType === 'staff'
+            ? subjectUid
+            : null;
+      const active = body.active === false || body.active === 0 ? 0 : 1;
+
+      const roleCheck = await env.DB.prepare(
+        'SELECT id FROM roles WHERE id = ? AND (business_id IS NULL OR business_id = ?) LIMIT 1'
+      )
+        .bind(roleId, businessId)
+        .first<{ id: string }>();
+      if (!roleCheck) {
+        throw new GuardError(400, 'INVALID_ROLE', `Role '${roleId}' not found.`);
+      }
+
+      // Enforce tenant scope ownership for scope_type + scope_id
+      if (scopeType === 'business') {
+        if (scopeId !== businessId) {
+          throw new GuardError(403, 'FORBIDDEN', 'Tenancy violation on business scope.');
+        }
+      } else if (scopeType === 'branch') {
+        const br = await env.DB.prepare(
+          'SELECT id FROM branches WHERE business_id = ? AND id = ? LIMIT 1'
+        )
+          .bind(businessId, scopeId)
+          .first<{ id: string }>();
+        if (!br) {
+          throw new GuardError(404, 'BRANCH_NOT_FOUND', `Branch '${scopeId}' not found.`);
+        }
+      } else if (scopeType === 'entity') {
+        const ent = await env.DB.prepare(
+          'SELECT id FROM legal_entities WHERE business_id = ? AND id = ? LIMIT 1'
+        )
+          .bind(businessId, scopeId)
+          .first<{ id: string }>();
+        if (!ent) {
+          throw new GuardError(404, 'ENTITY_NOT_FOUND', `Legal entity '${scopeId}' not found.`);
+        }
+      } else if (scopeType === 'organisation') {
+        const org = await env.DB.prepare(
+          `SELECT b.organisation_id
+           FROM businesses b
+           WHERE b.id = ? AND b.organisation_id = ?
+           LIMIT 1`
+        )
+          .bind(businessId, scopeId)
+          .first<{ organisation_id: string }>();
+        if (!org) {
+          throw new GuardError(403, 'FORBIDDEN', 'Tenancy violation on organisation scope.');
+        }
+      }
+
+      if (subjectType === 'staff') {
+        const staffRow = await env.DB.prepare(
+          'SELECT id FROM shop_staff WHERE shop_uid = ? AND id = ? LIMIT 1'
+        )
+          .bind(businessId, staffId || subjectUid)
+          .first<{ id: string }>();
+        if (!staffRow) {
+          throw new GuardError(404, 'STAFF_NOT_FOUND', 'Staff member not found for this business.');
+        }
+      }
+
+      const nowIso = new Date().toISOString();
+      const assignmentId =
+        cleanId(body.id, 64) ||
+        `ra_${cleanId(subjectUid, 24)}_${cleanId(roleId, 16)}_${cleanId(scopeType, 10)}_${cleanId(scopeId, 16)}`;
+
+      const permsRes = await env.DB.prepare(
+        'SELECT permission_key FROM role_permissions WHERE role_id = ? LIMIT 100'
+      )
+        .bind(roleId)
+        .all<{ permission_key: string }>();
+
+      const assignment: ScopedRoleAssignment = {
+        id: assignmentId,
+        business_id: businessId,
+        subject_uid: subjectUid,
+        subject_type: subjectType,
+        staff_id: staffId,
+        role_id: roleId,
+        scope_type: scopeType,
+        scope_id: scopeId,
+        active: Boolean(active),
+        permissions: (permsRes.results || []).map((p) => p.permission_key),
+      };
+
+      const stmts: D1Statement[] = [
+        env.DB.prepare(
+          `INSERT INTO role_assignments (
+            id, business_id, subject_uid, subject_type, staff_id, role_id,
+            scope_type, scope_id, active, created_by, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(business_id, subject_uid, role_id, scope_type, scope_id) DO UPDATE SET
+            staff_id = excluded.staff_id,
+            active = excluded.active,
+            updated_at = excluded.updated_at`
+        ).bind(
+          assignment.id,
+          businessId,
+          subjectUid,
+          subjectType,
+          staffId,
+          roleId,
+          scopeType,
+          scopeId,
+          active,
+          ctx.uid,
+          nowIso,
+          nowIso
+        ),
+      ];
+
+      const responsePayload = {
+        ok: true,
+        business_id: businessId,
+        assignment,
+      };
+      if (idempotencyKey) {
+        stmts.push(
+          buildIdempotencyStatement(
+            env.DB,
+            businessId,
+            idempotencyKey,
+            'role_assignments',
+            assignment.id,
+            responsePayload,
+            nowIso
+          )
+        );
+      }
+
+      await runBatch(env.DB, stmts);
+      return jsonResponse(responsePayload);
+    });
+  },
+};

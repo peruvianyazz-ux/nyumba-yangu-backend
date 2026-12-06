@@ -80,6 +80,7 @@ export interface NormalizedStockLevelRow {
 export interface NormalizedSaleRow {
   business_id: string;
   id: string;
+  legal_entity_id?: string | null;
   branch_id: string;
   receipt_no: string | null;
   sale_uuid: string | null;
@@ -130,6 +131,7 @@ export interface NormalizedSaleLineRow {
   business_id: string;
   id: string;
   sale_id: string;
+  legal_entity_id?: string | null;
   branch_id: string;
   sku_id: string;
   sku_name: string;

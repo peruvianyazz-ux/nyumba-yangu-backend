@@ -29,6 +29,7 @@ export interface OfflineQueuedSaleInput {
   sale_id: string;
   sale_uuid: string;
   business_id: string;
+  legal_entity_id?: string;
   branch_id?: string;
   receipt_no?: string;
   sale_date: string;
@@ -76,6 +77,10 @@ export function buildOfflineSaleWithEffectiveTaxAndPosting(opts: {
   const nowIso = opts.nowIso || new Date().toISOString();
   const rev = Math.max(1, Math.trunc(opts.rev ?? 1));
   const branchId = (opts.sale.branch_id || 'main').trim() || 'main';
+  const legalEntityId =
+    typeof opts.sale.legal_entity_id === 'string' && opts.sale.legal_entity_id.trim()
+      ? opts.sale.legal_entity_id.trim()
+      : null;
 
   let totalMinor = 0;
   let taxableMinor = 0;
@@ -117,6 +122,7 @@ export function buildOfflineSaleWithEffectiveTaxAndPosting(opts: {
       business_id: opts.sale.business_id,
       id: (ln.id || `${opts.sale.sale_id}_ln_${idx + 1}`).trim(),
       sale_id: opts.sale.sale_id,
+      legal_entity_id: legalEntityId,
       branch_id: branchId,
       sku_id: ln.sku_id,
       sku_name: ln.sku_name,
@@ -161,6 +167,7 @@ export function buildOfflineSaleWithEffectiveTaxAndPosting(opts: {
   const saleHeader: NormalizedSaleRow = {
     business_id: opts.sale.business_id,
     id: opts.sale.sale_id,
+    legal_entity_id: legalEntityId,
     branch_id: branchId,
     receipt_no: opts.sale.receipt_no || null,
     sale_uuid: opts.sale.sale_uuid,
@@ -210,6 +217,7 @@ export function buildOfflineSaleWithEffectiveTaxAndPosting(opts: {
   const { entry, debitMinor, creditMinor } = buildSalePostingFromNormalizedRows({
     journalId: opts.journalId,
     businessId: opts.sale.business_id,
+    legalEntityId: legalEntityId || undefined,
     businessType: opts.businessType,
     saleHeader,
     saleLines,

@@ -268,6 +268,8 @@ export function assertBalancedJournalLines(lines: JournalLineInput[]): {
 export function buildBalancedJournalEntry(opts: {
   id: string;
   business_id: string;
+  legal_entity_id?: string;
+  branch_id?: string;
   entry_date: string;
   source_type: ErpJournalSourceType;
   source_id?: string;
@@ -282,6 +284,8 @@ export function buildBalancedJournalEntry(opts: {
   return {
     id: opts.id,
     business_id: opts.business_id,
+    ...(opts.legal_entity_id ? { legal_entity_id: opts.legal_entity_id } : {}),
+    ...(opts.branch_id ? { branch_id: opts.branch_id } : {}),
     entry_date: opts.entry_date.slice(0, 10),
     period_ym: periodYmFromDate(opts.entry_date),
     source_type: opts.source_type,
@@ -342,6 +346,8 @@ export function applyJournalToBalances(
 export function buildJournalForPosSalesBatch(opts: {
   journalId: string;
   businessId: string;
+  legalEntityId?: string;
+  branchId?: string;
   businessType?: string | null;
   entryDate: string;
   receiptId: string;
@@ -468,6 +474,8 @@ export function buildJournalForPosSalesBatch(opts: {
   return buildBalancedJournalEntry({
     id: opts.journalId,
     business_id: opts.businessId,
+    legal_entity_id: opts.legalEntityId,
+    branch_id: opts.branchId,
     entry_date: opts.entryDate,
     source_type: 'POS_SALE',
     source_id: opts.receiptId,
@@ -480,6 +488,8 @@ export function buildJournalForPosSalesBatch(opts: {
 export function buildJournalForCreditNote(opts: {
   journalId: string;
   businessId: string;
+  legalEntityId?: string;
+  branchId?: string;
   entryDate: string;
   cnReceiptId: string;
   cnReceiptNo: string;
@@ -533,6 +543,8 @@ export function buildJournalForCreditNote(opts: {
   return buildBalancedJournalEntry({
     id: opts.journalId,
     business_id: opts.businessId,
+    legal_entity_id: opts.legalEntityId,
+    branch_id: opts.branchId,
     entry_date: opts.entryDate,
     source_type: 'CREDIT_NOTE',
     source_id: opts.cnReceiptId,
@@ -545,6 +557,8 @@ export function buildJournalForCreditNote(opts: {
 export function buildJournalForDeniPayment(opts: {
   journalId: string;
   businessId: string;
+  legalEntityId?: string;
+  branchId?: string;
   entryDate: string;
   saleId: string;
   amountKes: number;
@@ -563,6 +577,8 @@ export function buildJournalForDeniPayment(opts: {
   return buildBalancedJournalEntry({
     id: opts.journalId,
     business_id: opts.businessId,
+    legal_entity_id: opts.legalEntityId,
+    branch_id: opts.branchId,
     entry_date: opts.entryDate,
     source_type: 'DENI_PAYMENT',
     source_id: opts.saleId,
@@ -578,6 +594,8 @@ export function buildJournalForDeniPayment(opts: {
 export function buildJournalForRestocksAndExpenses(opts: {
   journalId: string;
   businessId: string;
+  legalEntityId?: string;
+  branchId?: string;
   entryDate: string;
   restocks: VendorRestockPurchase[];
   createdBy?: string;
@@ -628,6 +646,8 @@ export function buildJournalForRestocksAndExpenses(opts: {
   return buildBalancedJournalEntry({
     id: opts.journalId,
     business_id: opts.businessId,
+    legal_entity_id: opts.legalEntityId,
+    branch_id: opts.branchId,
     entry_date: opts.entryDate,
     source_type: invDebit > 0 ? 'RESTOCK' : 'EXPENSE',
     source_id: opts.restocks[0]?.id,

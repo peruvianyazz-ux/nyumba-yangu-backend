@@ -225,7 +225,7 @@ function appendSaleStatements(
     db
       .prepare(
         `INSERT OR IGNORE INTO vendor_sales (
-          business_id, id, branch_id, receipt_no, sale_uuid, channel, sale_date,
+          business_id, id, legal_entity_id, branch_id, receipt_no, sale_uuid, channel, sale_date,
           created_at, shift_id, rcpt_ty_cd, rfd_rsn_cd, refund_restocked,
           credit_note_of_receipt_id, payment_method, capture_mode, c2b_trans_id,
           payment_provider, payment_reference, bank_rail, bank_account_id, settlement_status,
@@ -234,11 +234,12 @@ function appendSaleStatements(
           customer_name, customer_phone, customer_kra_pin, paid, credit_due_date,
           credit_paid_amount_minor, credit_settled_at, credit_payments_json,
           cashier_id, cashier_name, note, etims_json, rev, updated_at, deleted_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .bind(
         header.business_id,
         header.id,
+        header.legal_entity_id ?? null,
         header.branch_id,
         header.receipt_no,
         header.sale_uuid,
@@ -291,16 +292,17 @@ function appendSaleStatements(
       db
         .prepare(
           `INSERT OR IGNORE INTO vendor_sale_lines (
-            business_id, id, sale_id, branch_id, sku_id, sku_name, image_url, qty,
+            business_id, id, sale_id, legal_entity_id, branch_id, sku_id, sku_name, image_url, qty,
             unit_price_minor, catalog_unit_price_minor, discount_amount_minor, cost_price_minor,
             tax_ty_cd, taxable_amount_minor, tax_amount_minor, total_minor, profit_minor,
             credit_note_of_sale_id, rev, updated_at, deleted_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .bind(
           ln.business_id,
           ln.id,
           ln.sale_id,
+          ln.legal_entity_id ?? null,
           ln.branch_id,
           ln.sku_id,
           ln.sku_name,
@@ -328,11 +330,13 @@ function appendSaleStatements(
   stmts.push(
     db
       .prepare(
-        'INSERT OR IGNORE INTO journal_entries (id, business_id, entry_date, period_ym, source_type, source_id, memo, currency, fx_rate, total_debit_kes, total_credit_kes, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        'INSERT OR IGNORE INTO journal_entries (id, business_id, legal_entity_id, branch_id, entry_date, period_ym, source_type, source_id, memo, currency, fx_rate, total_debit_kes, total_credit_kes, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
       )
       .bind(
         entry.id,
         entry.business_id,
+        entry.legal_entity_id || null,
+        entry.branch_id || null,
         entry.entry_date,
         entry.period_ym,
         entry.source_type,
@@ -421,10 +425,10 @@ export const devicesSyncModule: WorkerModule = {
 
     router.post('/api/v2/devices/register', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sync:write');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'sync:write', branchId);
       const idempotencyKey = extractIdempotencyKey(request, body);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -535,10 +539,10 @@ export const devicesSyncModule: WorkerModule = {
 
     router.post('/api/v2/business/offline-sales/sync', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales:write');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'sales:write', branchId);
       const idempotencyKey = extractIdempotencyKey(request, body);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -600,11 +604,15 @@ export const devicesSyncModule: WorkerModule = {
           typeof raw.payment_method === 'string' ? raw.payment_method.trim() : 'cash'
         ) as SalePaymentMethod;
 
+        const saleBranchId = resolveBranchId(ctx, raw.branch_id ?? branchId);
+        requirePermission(ctx, 'sales:write', saleBranchId);
         parsedSales.push({
           sale_id: saleId,
           sale_uuid: saleUuid,
           business_id: businessId,
-          branch_id: resolveBranchId(ctx, raw.branch_id ?? branchId),
+          legal_entity_id:
+            ctx.branch_legal_entity_map[saleBranchId] || ctx.legal_entity_id,
+          branch_id: saleBranchId,
           receipt_no:
             typeof raw.receipt_no === 'string' ? raw.receipt_no.trim().slice(0, 64) : undefined,
           sale_date: saleDate,

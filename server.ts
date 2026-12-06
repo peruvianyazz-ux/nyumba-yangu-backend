@@ -2320,17 +2320,64 @@ app.post(
 );
 
 // ---------- Dev & Production Static Hosting ----------
+function isTransientSocketError(err: unknown): boolean {
+  const code = (err as NodeJS.ErrnoException | null)?.code;
+  return (
+    code === 'ECONNRESET' ||
+    code === 'EPIPE' ||
+    code === 'ERR_STREAM_WRITE_AFTER_END' ||
+    code === 'ERR_STREAM_DESTROYED'
+  );
+}
+
 async function bootstrapLocalServer(): Promise<void> {
   const httpServer = http.createServer(app);
+  httpServer.on('clientError', (err, socket) => {
+    if (isTransientSocketError(err) || !socket.writable) {
+      socket.destroy();
+      return;
+    }
+    socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
+  });
+  httpServer.on('error', (err) => {
+    console.error('[server] HTTP server error:', err);
+  });
+
   if (process.env.NODE_ENV !== 'production') {
+    try {
+      const viteCacheDir = path.resolve(process.cwd(), 'node_modules/.vite');
+      if (fs.existsSync(viteCacheDir)) {
+        for (const entry of fs.readdirSync(viteCacheDir, { withFileTypes: true })) {
+          if (entry.name === 'lock' || entry.name.startsWith('deps_temp_')) {
+            fs.rmSync(path.join(viteCacheDir, entry.name), { recursive: true, force: true });
+          }
+        }
+      }
+    } catch {
+      // Ignore Vite cache cleanup failures
+    }
+
     const viteModule = 'vite';
     const { createServer: createViteServer } = await import(viteModule);
     const disableHmr = process.env.DISABLE_HMR === 'true';
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
-        hmr: !disableHmr,
+        hmr: disableHmr ? false : { server: httpServer },
         ws: disableHmr ? false : { server: httpServer },
+        watch: disableHmr
+          ? null
+          : {
+              ignored: [
+                '**/.git/**',
+                '**/.wrangler/**',
+                '**/dist/**',
+                '**/migrations/**',
+                '**/desktop/**',
+                '**/public/assets/**',
+                '**/scripts/**',
+              ],
+            },
       },
       appType: 'spa',
     });
@@ -2357,7 +2404,23 @@ async function bootstrapLocalServer(): Promise<void> {
 }
 
 if (!process.env.VERCEL) {
-  void bootstrapLocalServer();
+  process.on('uncaughtException', (err) => {
+    if (isTransientSocketError(err)) {
+      return;
+    }
+    console.error('[server] uncaughtException:', err);
+    process.exit(1);
+  });
+  process.on('unhandledRejection', (reason) => {
+    if (isTransientSocketError(reason)) {
+      return;
+    }
+    console.error('[server] unhandledRejection:', reason);
+  });
+  bootstrapLocalServer().catch((err) => {
+    console.error('[server] bootstrap failed:', err);
+    process.exit(1);
+  });
 }
 
 export default app;

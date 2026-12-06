@@ -486,7 +486,7 @@ function buildNormalizedUpsertStatement(
     return db
       .prepare(
         `INSERT INTO vendor_sales (
-          business_id, id, branch_id, receipt_no, sale_uuid, channel, sale_date,
+          business_id, id, legal_entity_id, branch_id, receipt_no, sale_uuid, channel, sale_date,
           created_at, shift_id, rcpt_ty_cd, rfd_rsn_cd, refund_restocked,
           credit_note_of_receipt_id, payment_method, capture_mode, c2b_trans_id,
           payment_provider, payment_reference, bank_rail, bank_account_id, settlement_status,
@@ -495,8 +495,9 @@ function buildNormalizedUpsertStatement(
           customer_name, customer_phone, customer_kra_pin, paid, credit_due_date,
           credit_paid_amount_minor, credit_settled_at, credit_payments_json,
           cashier_id, cashier_name, note, etims_json, rev, updated_at, deleted_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(business_id, id) DO UPDATE SET
+          legal_entity_id = COALESCE(excluded.legal_entity_id, vendor_sales.legal_entity_id),
           branch_id = excluded.branch_id,
           receipt_no = excluded.receipt_no,
           sale_uuid = excluded.sale_uuid,
@@ -545,6 +546,7 @@ function buildNormalizedUpsertStatement(
       .bind(
         r.business_id,
         r.id,
+        r.legal_entity_id ?? null,
         r.branch_id,
         r.receipt_no,
         r.sale_uuid,
@@ -597,13 +599,14 @@ function buildNormalizedUpsertStatement(
     return db
       .prepare(
         `INSERT INTO vendor_sale_lines (
-          business_id, id, sale_id, branch_id, sku_id, sku_name, image_url, qty,
+          business_id, id, sale_id, legal_entity_id, branch_id, sku_id, sku_name, image_url, qty,
           unit_price_minor, catalog_unit_price_minor, discount_amount_minor, cost_price_minor,
           tax_ty_cd, taxable_amount_minor, tax_amount_minor, total_minor, profit_minor,
           credit_note_of_sale_id, rev, updated_at, deleted_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(business_id, id) DO UPDATE SET
           sale_id = excluded.sale_id,
+          legal_entity_id = COALESCE(excluded.legal_entity_id, vendor_sale_lines.legal_entity_id),
           branch_id = excluded.branch_id,
           sku_id = excluded.sku_id,
           sku_name = excluded.sku_name,
@@ -627,6 +630,7 @@ function buildNormalizedUpsertStatement(
         r.business_id,
         r.id,
         r.sale_id,
+        r.legal_entity_id ?? null,
         r.branch_id,
         r.sku_id,
         r.sku_name,
@@ -1026,11 +1030,13 @@ function appendJournalStatements(
   stmts.push(
     db
       .prepare(
-        'INSERT OR IGNORE INTO journal_entries (id, business_id, entry_date, period_ym, source_type, source_id, memo, currency, fx_rate, total_debit_kes, total_credit_kes, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        'INSERT OR IGNORE INTO journal_entries (id, business_id, legal_entity_id, branch_id, entry_date, period_ym, source_type, source_id, memo, currency, fx_rate, total_debit_kes, total_credit_kes, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
       )
       .bind(
         entry.id,
         entry.business_id,
+        entry.legal_entity_id || null,
+        entry.branch_id || null,
         entry.entry_date,
         entry.period_ym,
         entry.source_type,
@@ -1095,6 +1101,8 @@ function appendJournalStatements(
 async function postFinancialJournalsForPush(opts: {
   db: Env['DB'];
   businessId: string;
+  legalEntityId?: string;
+  branchLegalEntityMap?: Record<string, string>;
   createdBy: string;
   writes: Array<{
     table: SyncTableName;
@@ -1152,6 +1160,10 @@ async function postFinancialJournalsForPush(opts: {
     const { entry } = buildSalePostingFromNormalizedRows({
       journalId: `j_sync_sale_${saleId}`,
       businessId: opts.businessId,
+      legalEntityId:
+        header.legal_entity_id ||
+        opts.branchLegalEntityMap?.[header.branch_id] ||
+        opts.legalEntityId,
       businessType,
       saleHeader: header,
       saleLines: linesRes.results,
@@ -1182,6 +1194,7 @@ async function postFinancialJournalsForPush(opts: {
     const { entry } = buildRestockPostingFromNormalizedRows({
       journalId: `j_sync_rst_${restockId}`,
       businessId: opts.businessId,
+      legalEntityId: opts.branchLegalEntityMap?.[header.branch_id] || opts.legalEntityId,
       restockHeader: header,
       restockLines: linesRes.results,
       createdBy: opts.createdBy,
@@ -1602,7 +1615,20 @@ export const businessSyncModule: WorkerModule = {
             table: mut.table,
             businessId,
             allowedBranchIds: ctx.branch_ids,
-            rawRow: mut.row,
+            rawRow:
+              mut.table === 'vendor_sales' || mut.table === 'vendor_sale_lines'
+                ? {
+                    ...mut.row,
+                    legal_entity_id:
+                      mut.row.legal_entity_id ||
+                      ctx.branch_legal_entity_map[
+                        typeof mut.row.branch_id === 'string' && mut.row.branch_id.trim()
+                          ? mut.row.branch_id.trim()
+                          : ctx.branch_ids[0] || 'main'
+                      ] ||
+                      ctx.legal_entity_id,
+                  }
+                : mut.row,
             nextRev,
             nowIso,
             isDelete: mut.op === 'delete',
@@ -1748,6 +1774,8 @@ export const businessSyncModule: WorkerModule = {
         journalIds = await postFinancialJournalsForPush({
           db: env.DB,
           businessId,
+          legalEntityId: ctx.legal_entity_id,
+          branchLegalEntityMap: ctx.branch_legal_entity_map,
           createdBy: ctx.username || ctx.uid,
           writes: writesToApply.map((w) => ({
             table: w.mut.table,

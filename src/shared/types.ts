@@ -2007,6 +2007,8 @@ export type ErpJournalSourceType =
 export interface JournalEntryRecord {
   id: string;
   business_id: string;
+  legal_entity_id?: string;
+  branch_id?: string;
   entry_date: string;
   period_ym: string;
   source_type: ErpJournalSourceType;

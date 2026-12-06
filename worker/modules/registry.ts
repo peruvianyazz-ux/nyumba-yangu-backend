@@ -4,6 +4,7 @@ import { businessSyncModule } from './businessSync/routes.ts';
 import { devicesSyncModule } from './devices/routes.ts';
 import { healthModule } from './health.ts';
 import { migrationBackfillModule } from './migration/backfill.ts';
+import { orgRbacModule } from './orgRbac/routes.ts';
 
 // Architecture rule: pure logic lives in src/shared, I/O lives only in worker modules.
 
@@ -138,3 +139,4 @@ registerModule(healthModule);
 registerModule(migrationBackfillModule);
 registerModule(businessSyncModule);
 registerModule(devicesSyncModule);
+registerModule(orgRbacModule);
