@@ -9,7 +9,9 @@ export type RuleFlow =
   | 'purchase_order'
   | 'stock_adjustment'
   | 'supplier_invoice_payment'
-  | 'expense';
+  | 'expense'
+  | 'ar_write_off'
+  | 'pos_credit_limit';
 
 export interface BusinessRuleRow {
   id: string;
@@ -342,6 +344,46 @@ export function buildDefaultSeedBusinessRules(
       verification_status: 'NEEDS_VERIFICATION',
       active: 1,
       note: 'Editable example: submitter cannot approve own expense',
+      created_by: businessId,
+      created_at: nowIso,
+      updated_at: nowIso,
+    },
+    {
+      id: `rule_arwo_${businessId}`,
+      business_id: businessId,
+      branch_id: '*',
+      flow: 'ar_write_off',
+      name: 'Customer write-off requires maker-checker approval',
+      metric: 'write_off_amount_minor',
+      op: 'gt',
+      threshold: 0,
+      action: 'require_approval',
+      required_approvals: 1,
+      effective_from: '2026-01-01',
+      effective_to: null,
+      verification_status: 'NEEDS_VERIFICATION',
+      active: 1,
+      note: 'Editable policy: every AR bad-debt write-off routes through maker-checker approvals',
+      created_by: businessId,
+      created_at: nowIso,
+      updated_at: nowIso,
+    },
+    {
+      id: `rule_arclim_${businessId}`,
+      business_id: businessId,
+      branch_id: '*',
+      flow: 'pos_credit_limit',
+      name: 'Block credit sale when customer credit limit exceeded',
+      metric: 'credit_excess_minor',
+      op: 'gt',
+      threshold: 0,
+      action: 'block',
+      required_approvals: 1,
+      effective_from: '2026-01-01',
+      effective_to: null,
+      verification_status: 'NEEDS_VERIFICATION',
+      active: 1,
+      note: 'Editable policy: blocks POS credit sale if open exposure + sale exceeds customer limit',
       created_by: businessId,
       created_at: nowIso,
       updated_at: nowIso,

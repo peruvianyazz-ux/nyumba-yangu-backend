@@ -250,6 +250,8 @@ import {
 } from '../src/shared/marketplaceErpCore.ts';
 import { kesToMinor } from '../src/shared/migration/normalizeVendorState.ts';
 import { createModuleRouter, mountModules } from './modules/registry.ts';
+import { GuardError } from './modules/_shared/guards.ts';
+import { assertPosCreditLimitAllowed } from './modules/customerLedger/routes.ts';
 import { appendAuditEventD1, enforceRules } from './modules/governance/enforce.ts';
 import { runScheduledJobsBatch } from './modules/jobs/scheduled.ts';
 
@@ -7620,6 +7622,51 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             },
             saleRule.status || 409
           );
+        }
+
+        const firstCreditItem = itemsRaw.find(
+          (raw) =>
+            raw &&
+            typeof raw === 'object' &&
+            sanitizeSalePaymentMethod((raw as Record<string, unknown>).payment_method, 'cash') === 'credit' &&
+            (raw as Record<string, unknown>).paid !== true
+        ) as Record<string, unknown> | undefined;
+        if (firstCreditItem && preSaleTotalMinor > 0) {
+          const creditCustId =
+            typeof firstCreditItem.customer_id === 'string'
+              ? firstCreditItem.customer_id.trim()
+              : undefined;
+          const creditCustName = String(firstCreditItem.customer_name || '').trim();
+          const creditCustPhone = String(firstCreditItem.customer_phone || '').trim();
+          const extraOpenMinor = (preState.sales || []).reduce((sum, sRow) => {
+            if (sRow.payment_method !== 'credit' || sRow.paid || sRow.rcpt_ty_cd === 'R') return sum;
+            const sameName =
+              creditCustName &&
+              String(sRow.customer_name || '').trim().toLowerCase() === creditCustName.toLowerCase();
+            if (!sameName) return sum;
+            const paidKes = Math.min(Number(sRow.total || 0), Math.max(0, Number(sRow.credit_paid_amount || 0)));
+            return sum + Math.max(0, kesToMinor(Number(sRow.total || 0) - paidKes));
+          }, 0);
+          try {
+            await assertPosCreditLimitAllowed(env.DB, {
+              businessId: user.uid,
+              branchId: saleBranchId,
+              customerId: creditCustId,
+              customerName: creditCustName || undefined,
+              customerPhone: creditCustPhone || undefined,
+              newCreditAmountMinor: preSaleTotalMinor,
+              extraOpenExposureMinor: extraOpenMinor,
+              asOfDate: cleanDate,
+              actorUid: saleActorUid,
+              actorName: user.username,
+              actorRole: saleActorRole,
+            });
+          } catch (err) {
+            if (err instanceof GuardError) {
+              return json({ error: err.message, code: err.code }, err.status);
+            }
+            throw err;
+          }
         }
 
         const wantsAutoFiscalize =

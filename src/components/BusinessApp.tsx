@@ -68,6 +68,7 @@ import {
   api,
   clearCatalogCache,
 } from '../lib/api.ts';
+import { checkArCustomerCreditLimit } from '../lib/customerLedgerApi.ts';
 import { getAppPlatform } from '../lib/appPlatform.ts';
 import { IS_UNIFIED_FLAVOR } from '../lib/appFlavor.ts';
 import { useExtraKenyanCatalog } from '../lib/extraCatalog.ts';
@@ -5118,6 +5119,44 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       if (!creditPaid && !creditDueDate) {
         onNotify('Select a Payment Due Date for unpaid Credit sales.', 'err');
         return;
+      }
+      if (!creditPaid && isOnline) {
+        const cleanCustName = creditCustomer.trim();
+        const extraOpenMinor = sales.reduce((sum, sRow) => {
+          if (sRow.payment_method !== 'credit' || sRow.paid || sRow.rcpt_ty_cd === 'R') return sum;
+          if (String(sRow.customer_name || '').trim().toLowerCase() !== cleanCustName.toLowerCase()) {
+            return sum;
+          }
+          const paidKes = Math.min(
+            Number(sRow.total || 0),
+            Math.max(0, Number(sRow.credit_paid_amount || 0))
+          );
+          return sum + Math.max(0, Math.round((Number(sRow.total || 0) - paidKes) * 100));
+        }, 0);
+        try {
+          const check = await checkArCustomerCreditLimit(
+            {
+              customer_name: cleanCustName,
+              customer_phone: creditCustomerPhone.trim() || undefined,
+              amount_minor: Math.max(0, Math.round(totalCart * 100)),
+              extra_open_exposure_minor: extraOpenMinor,
+              as_of_date: saleDate || todayIsoDate(),
+            },
+            session.token
+          );
+          if (check.matched && check.evaluation && !check.evaluation.allowed) {
+            onNotify(
+              check.evaluation.reason || 'Customer credit limit exceeded for unpaid credit sale.',
+              'err'
+            );
+            return;
+          }
+        } catch (err) {
+          if (err instanceof ApiHttpError && err.status >= 400 && err.status < 500) {
+            onNotify(err.message, 'err');
+            return;
+          }
+        }
       }
     }
 

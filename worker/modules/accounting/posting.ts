@@ -43,6 +43,7 @@ import {
   type BusinessContext,
 } from '../_shared/guards.ts';
 import { D1JobBus } from '../jobs/d1JobBus.ts';
+import { resolveArSourceDocument } from '../customerLedger/routes.ts';
 import type { WorkerModule } from '../registry.ts';
 
 type D1Statement = ReturnType<Env['DB']['prepare']>;
@@ -1013,6 +1014,17 @@ async function resolveSourceDocument(
       document_kind: 'none',
       document: null,
     };
+  }
+
+  if (
+    sourceType === 'AR_INVOICE' ||
+    sourceType === 'AR_RECEIPT' ||
+    sourceType === 'DEBIT_NOTE' ||
+    sourceType === 'AR_WRITE_OFF' ||
+    sourceType === 'CREDIT_NOTE'
+  ) {
+    const arDoc = await resolveArSourceDocument(db, businessId, sourceType, sourceId);
+    if (arDoc) return arDoc;
   }
 
   if (sourceType === 'POS_SALE' || sourceType === 'CREDIT_NOTE' || sourceType === 'DENI_PAYMENT') {
