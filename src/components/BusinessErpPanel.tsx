@@ -18,6 +18,7 @@ import { api } from '../lib/api.ts';
 import { ChartOfAccountsPanel } from './accounting/ChartOfAccountsPanel.tsx';
 import { AccountingCloseConsole } from './accountingClose/AccountingCloseConsole.tsx';
 import { BankReconciliationConsole } from './bankReconciliation/BankReconciliationConsole.tsx';
+import { BudgetsAndCapitalConsole } from './budgets/BudgetsAndCapitalConsole.tsx';
 import { CustomerLedgerConsole } from './customerLedger/CustomerLedgerConsole.tsx';
 import { FixedAssetsConsole } from './fixedAssets/FixedAssetsConsole.tsx';
 import { InventoryValuationConsole } from './inventory/InventoryValuationConsole.tsx';
@@ -86,11 +87,13 @@ type ErpWorkspaceTab =
   | 'tax'
   | 'payroll'
   | 'treasury_fx'
-  | 'reporting_ratios';
+  | 'reporting_ratios'
+  | 'budgets_capital';
 
 const WORKSPACE_TABS: ReadonlyArray<{ id: ErpWorkspaceTab; label: string }> = [
   { id: 'statements', label: 'Statements & COA' },
   { id: 'reporting_ratios', label: 'Policies, Statements & Ratios' },
+  { id: 'budgets_capital', label: 'Budgets & Capital Appraisal' },
   { id: 'close', label: 'Period Close & Provisions' },
   { id: 'receivables', label: 'Customer Ledger (AR)' },
   { id: 'payables', label: 'Supplier Ledger (AP)' },
@@ -642,6 +645,16 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
         <ReportingPolicyRatiosConsole
           sessionToken={sessionToken}
           shopName={shopName}
+          periodYm={periodYm}
+          isReadOnlyRole={isReadOnlyRole}
+          onNotify={onNotify}
+          onRefreshErp={() => void loadErp(true)}
+        />
+      )}
+
+      {workspaceTab === 'budgets_capital' && (
+        <BudgetsAndCapitalConsole
+          sessionToken={sessionToken}
           periodYm={periodYm}
           isReadOnlyRole={isReadOnlyRole}
           onNotify={onNotify}
