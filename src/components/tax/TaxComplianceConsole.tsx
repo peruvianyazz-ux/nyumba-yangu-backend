@@ -11,6 +11,7 @@ import {
   Tag,
 } from 'lucide-react';
 import { taxApi, type TaxOverviewResponse } from '../../lib/taxApi.ts';
+import { EtimsCompliancePanel } from '../etims/EtimsCompliancePanel.tsx';
 import type {
   TaxAdjustmentKind,
   TaxCalculationMethod,
@@ -36,6 +37,7 @@ type TaxTab =
   | 'products'
   | 'returns'
   | 'reconciliation'
+  | 'etims'
   | 'exceptions'
   | 'transactions';
 
@@ -352,6 +354,7 @@ export const TaxComplianceConsole: React.FC<TaxComplianceConsoleProps> = ({
     { id: 'products', label: 'Product Rules & Exemptions', icon: <CheckCircle2 className="w-3.5 h-3.5" /> },
     { id: 'returns', label: 'VAT Return & Estimates', icon: <FileCheck2 className="w-3.5 h-3.5" /> },
     { id: 'reconciliation', label: 'Ledger vs eTIMS', icon: <GitCompare className="w-3.5 h-3.5" /> },
+    { id: 'etims', label: 'eTIMS Tracker, Reverse Inv & Stock', icon: <FileCheck2 className="w-3.5 h-3.5" /> },
     { id: 'exceptions', label: `Exceptions (${exceptions?.total_count ?? 0})`, icon: <ShieldAlert className="w-3.5 h-3.5" /> },
     { id: 'transactions', label: 'Tax Calc & History', icon: <Calculator className="w-3.5 h-3.5" /> },
   ];
@@ -407,6 +410,16 @@ export const TaxComplianceConsole: React.FC<TaxComplianceConsoleProps> = ({
           </button>
         ))}
       </div>
+
+      {tab === 'etims' && (
+        <EtimsCompliancePanel
+          sessionToken={sessionToken}
+          periodYm={periodYm}
+          isReadOnlyRole={isReadOnlyRole}
+          onNotify={onNotify}
+          onRefreshErp={onRefreshErp}
+        />
+      )}
 
       {tab === 'registry' && overview && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">

@@ -34,6 +34,7 @@ import { api } from '../lib/api.ts';
 import { downloadTextPdf } from '../lib/pdfGenerator.ts';
 import { AdminSaasErpPanel } from './AdminSaasErpPanel.tsx';
 import { AdminFailedJobsPanel } from './jobs/AdminFailedJobsPanel.tsx';
+import { AdminEtimsRejectionsPanel } from './etims/AdminEtimsRejectionsPanel.tsx';
 import { TenantStoragePanel } from './storage/TenantStoragePanel.tsx';
 import { ProductThumbnail } from './ProductThumbnail.tsx';
 import {
@@ -72,6 +73,7 @@ export type AdminConsoleSection =
   | 'accounts'
   | 'moderation'
   | 'jobs'
+  | 'etims_rejections'
   | 'policies';
 
 interface AdminFullConsoleProps {
@@ -1136,6 +1138,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
     { id: 'accounts', label: 'Accounts & Broadcast', icon: UserCheck },
     { id: 'moderation', label: 'Moderation & Ads', icon: Sparkles },
     { id: 'jobs', label: 'Jobs & DLQ', icon: RotateCcw },
+    { id: 'etims_rejections', label: 'eTIMS Rejections', icon: AlertTriangle },
     { id: 'policies', label: 'Policies & Test Lab', icon: Scale },
   ];
 
@@ -1295,6 +1298,15 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
 
           {section === 'jobs' && (
             <AdminFailedJobsPanel
+              sessionToken={session.token}
+              onNotify={(msg, tone) =>
+                setFeedback({ type: tone === 'err' ? 'err' : 'ok', text: msg })
+              }
+            />
+          )}
+
+          {section === 'etims_rejections' && (
+            <AdminEtimsRejectionsPanel
               sessionToken={session.token}
               onNotify={(msg, tone) =>
                 setFeedback({ type: tone === 'err' ? 'err' : 'ok', text: msg })

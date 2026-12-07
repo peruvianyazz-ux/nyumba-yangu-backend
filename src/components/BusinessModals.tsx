@@ -32,6 +32,7 @@ import {
   KRA_REFUND_REASONS,
   normalizeKraRefundReasonCode,
 } from '../shared/etims.ts';
+import { getEtimsComplianceBadge } from '../shared/etims/compliance.ts';
 import { buildCbkKeQrPayload } from '../shared/darajaCrypto.ts';
 import {
   CARD_SCHEMES,
@@ -228,11 +229,16 @@ export const PosReceiptModal: React.FC<{
   if (!receipt) return null;
 
   const isCreditNote = receipt.rcptTyCd === 'R' || receipt.etims?.rcpt_ty_cd === 'R';
-  const isFiscalized =
-    receipt.etims?.status === 'fiscalized' || receipt.etims?.status === 'vscu_signed';
+  const complianceBadge = getEtimsComplianceBadge({
+    mode: receipt.etims?.mode,
+    status: receipt.etims?.status,
+    cuInvcNo: receipt.etims?.cu_invc_no,
+    rcptTyCd: isCreditNote ? 'R' : 'S',
+    queuedOffline: receipt.etims?.queued_offline,
+  });
+  const isFiscalized = complianceBadge.isCompliantTaxInvoice;
   const hasEtimsActive = Boolean(receipt.etims && receipt.etims.mode !== 'disabled');
-  const isProvisionalOffline =
-    Boolean(receipt.etims?.queued_offline) || (hasEtimsActive && !isFiscalized);
+  const isProvisionalOffline = complianceBadge.isProvisionalOffline;
   const canFiscalize =
     Boolean(onFiscalize) &&
     Boolean(receipt.receiptId) &&
@@ -312,6 +318,8 @@ export const PosReceiptModal: React.FC<{
       ...(receipt.shopPhone ? [`TEL: ${receipt.shopPhone}`] : []),
       ...(receipt.kraPin ? [`PIN: ${receipt.kraPin}`] : []),
       '--------------------------------',
+      `*** ${complianceBadge.documentTitle} ***`,
+      ...(!isFiscalized ? [complianceBadge.bannerText] : []),
       ...(isCreditNote
         ? [
             '*** CREDIT NOTE ***',
@@ -366,9 +374,10 @@ export const PosReceiptModal: React.FC<{
               : []),
             ...(receipt.etims.qr_url ? [`Verify: ${receipt.etims.qr_url}`] : []),
           ]
-        : hasEtimsActive
-          ? ['eTIMS Status: Pending Fiscal Sync (Queued)']
-          : []),
+        : [
+            `eTIMS Status: ${complianceBadge.badgeText}`,
+            complianceBadge.bannerText,
+          ]),
       'Thank you for shopping with us!',
     ];
     return lines.join('\n');
@@ -462,9 +471,7 @@ export const PosReceiptModal: React.FC<{
               ${receipt.etims.intrl_data ? `<div style="word-break:break-all">Internal Data: ${escapeReceiptHtml(formatKraHyphenatedCode(receipt.etims.intrl_data))}</div>` : ''}
               ${receipt.etims.rcpt_sign ? `<div style="word-break:break-all">Receipt Sign: ${escapeReceiptHtml(formatKraHyphenatedCode(receipt.etims.rcpt_sign))}</div>` : ''}
             </div>`
-          : hasEtimsActive
-            ? `<div style="border-bottom:1px dashed #334155;padding-bottom:5px;margin-bottom:5px;text-align:center;font-size:9px;font-weight:700">eTIMS Status: Pending Fiscal Sync (Queued)</div>`
-            : ''
+          : `<div style="border-bottom:1px dashed #334155;padding-bottom:5px;margin-bottom:5px;text-align:center;font-size:9px;font-weight:700">${escapeReceiptHtml(complianceBadge.documentTitle)}<div style="font-weight:500">${escapeReceiptHtml(complianceBadge.bannerText)}</div></div>`
       }
       ${
         qrDataUrl
@@ -499,21 +506,25 @@ export const PosReceiptModal: React.FC<{
           <div>
             <div className="flex items-center gap-2">
               <h3 className="text-base font-bold text-slate-900">
-                {isCreditNote ? 'KRA Credit Note' : 'Sale Receipt'}
+                {isFiscalized
+                  ? isCreditNote
+                    ? 'KRA Credit Note'
+                    : 'Compliant KRA Tax Invoice'
+                  : isCreditNote
+                    ? 'Provisional Credit Receipt'
+                    : 'Provisional Receipt'}
               </h3>
-              {receipt.etims && receipt.etims.mode !== 'disabled' && (
-                <span
-                  className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase ${
-                    isFiscalized
-                      ? 'bg-[#ECF9F0] text-[#248F3B]'
-                      : receipt.etims.status === 'failed'
-                        ? 'bg-red-50 text-[#D92B2B]'
-                        : 'bg-amber-50 text-[#D97706]'
-                  }`}
-                >
-                  {isFiscalized ? 'KRA SIGNED' : 'PENDING FISCAL SYNC'}
-                </span>
-              )}
+              <span
+                className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase ${
+                  isFiscalized
+                    ? 'bg-[#ECF9F0] text-[#248F3B]'
+                    : complianceBadge.canonicalStatus === 'rejected'
+                      ? 'bg-red-50 text-[#D92B2B]'
+                      : 'bg-amber-50 text-[#D97706]'
+                }`}
+              >
+                {complianceBadge.badgeText}
+              </span>
             </div>
             <p className="text-xs text-slate-500 font-mono">{receipt.receiptNo}</p>
           </div>
@@ -721,14 +732,15 @@ export const PosReceiptModal: React.FC<{
                       </p>
                     )}
                   </div>
-                ) : hasEtimsActive ? (
+                ) : (
                   <div className="rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-1.5 text-[10px] font-bold text-[#B45309] text-center">
-                    eTIMS Status: Pending Fiscal Sync (Queued)
+                    {complianceBadge.documentTitle}
+                    <span className="block font-normal mt-0.5">{complianceBadge.bannerText}</span>
                     {receipt.etims?.error_message ? (
-                      <span className="block font-normal mt-0.5">{receipt.etims.error_message}</span>
+                      <span className="block font-normal mt-0.5 text-[#D92B2B]">{receipt.etims.error_message}</span>
                     ) : null}
                   </div>
-                ) : null}
+                )}
 
                 {(qrDataUrl || receipt.etims?.qr_url || receipt.paymentQrPayload) && (
                   <div className="flex flex-col items-center gap-1 pt-1">

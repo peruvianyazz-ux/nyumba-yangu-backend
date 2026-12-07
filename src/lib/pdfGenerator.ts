@@ -8,6 +8,7 @@ import {
   summarizeShiftPayments,
 } from '../shared/summaryCore.ts';
 import { COPYRIGHT_NOTICE } from '../shared/syncCore.ts';
+import { getEtimsComplianceBadge } from '../shared/etims/compliance.ts';
 import type {
   C2bPoolTransaction,
   ElaborateZReportSummary,
@@ -807,7 +808,16 @@ export function downloadBusinessSummaryPdf(
   const recentSales = filteredSales.slice(0, 22);
   for (const s of recentSales) {
     const cnTag = s.rcpt_ty_cd === 'R' ? ' [CN]' : '';
-    const cuTag = s.etims?.cu_invc_no ? ` | CU:${s.etims.cu_invc_no}` : '';
+    const badge = getEtimsComplianceBadge({
+      mode: s.etims?.mode,
+      status: s.etims?.status,
+      cuInvcNo: s.etims?.cu_invc_no,
+      rcptTyCd: s.rcpt_ty_cd,
+      queuedOffline: s.etims?.queued_offline,
+    });
+    const cuTag = badge.isCompliantTaxInvoice && s.etims?.cu_invc_no
+      ? ` | TAX INV CU:${s.etims.cu_invc_no}`
+      : ` | ${badge.badgeText}`;
     writeLine(
       `${s.date}${cnTag} | ${s.sku_name} | Qty ${formatQty(s.qty)} | Rev ${formatMoney(s.total)} | Tax ${formatMoney(s.tax_amount || 0)}${cuTag}`
     );
@@ -860,16 +870,23 @@ export function printBusinessSheet(
 
   const rowsHtml = filteredSales
     .slice(0, 60)
-    .map(
-      (s) => `<tr>
+    .map((s) => {
+      const badge = getEtimsComplianceBadge({
+        mode: s.etims?.mode,
+        status: s.etims?.status,
+        cuInvcNo: s.etims?.cu_invc_no,
+        rcptTyCd: s.rcpt_ty_cd,
+        queuedOffline: s.etims?.queued_offline,
+      });
+      return `<tr>
         <td style="padding:6px;border-bottom:1px solid #e2e8f0">${escapeHtml(s.date)}${s.rcpt_ty_cd === 'R' ? ' <span style="color:#b91c1c;font-weight:700">[CN]</span>' : ''}</td>
-        <td style="padding:6px;border-bottom:1px solid #e2e8f0">${escapeHtml(s.sku_name)}${s.etims?.cu_invc_no ? `<div style="font-size:10px;color:#475569">CU: ${escapeHtml(s.etims.cu_invc_no)}</div>` : ''}</td>
+        <td style="padding:6px;border-bottom:1px solid #e2e8f0">${escapeHtml(s.sku_name)}${badge.isCompliantTaxInvoice && s.etims?.cu_invc_no ? `<div style="font-size:10px;color:#15803D">CU: ${escapeHtml(s.etims.cu_invc_no)}</div>` : `<div style="font-size:10px;color:#b45309">${escapeHtml(badge.badgeText)}</div>`}</td>
         <td style="padding:6px;border-bottom:1px solid #e2e8f0;text-align:right">${escapeHtml(formatQty(s.qty))}</td>
         <td style="padding:6px;border-bottom:1px solid #e2e8f0;text-align:right">${escapeHtml(formatMoney(s.total))}</td>
         <td style="padding:6px;border-bottom:1px solid #e2e8f0;text-align:right">${escapeHtml(formatMoney(s.tax_amount || 0))}</td>
         <td style="padding:6px;border-bottom:1px solid #e2e8f0;text-align:right;color:#15803D;font-weight:600">${escapeHtml(formatMoney(s.profit))}</td>
-      </tr>`
-    )
+      </tr>`;
+    })
     .join('');
 
   const manualAuditHtml = zReport.manual_audit_entries.length
