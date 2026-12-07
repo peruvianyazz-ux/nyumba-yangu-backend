@@ -22,6 +22,7 @@ import { CustomerLedgerConsole } from './customerLedger/CustomerLedgerConsole.ts
 import { FixedAssetsConsole } from './fixedAssets/FixedAssetsConsole.tsx';
 import { InventoryValuationConsole } from './inventory/InventoryValuationConsole.tsx';
 import { PayrollHrConsole } from './payroll/PayrollHrConsole.tsx';
+import { ReportingPolicyRatiosConsole } from './reporting/ReportingPolicyRatiosConsole.tsx';
 import { SupplierLedgerConsole } from './supplierLedger/SupplierLedgerConsole.tsx';
 import { TaxComplianceConsole } from './tax/TaxComplianceConsole.tsx';
 import { TreasuryFxConsole } from './treasuryFx/TreasuryFxConsole.tsx';
@@ -84,10 +85,12 @@ type ErpWorkspaceTab =
   | 'fixed_assets'
   | 'tax'
   | 'payroll'
-  | 'treasury_fx';
+  | 'treasury_fx'
+  | 'reporting_ratios';
 
 const WORKSPACE_TABS: ReadonlyArray<{ id: ErpWorkspaceTab; label: string }> = [
   { id: 'statements', label: 'Statements & COA' },
+  { id: 'reporting_ratios', label: 'Policies, Statements & Ratios' },
   { id: 'close', label: 'Period Close & Provisions' },
   { id: 'receivables', label: 'Customer Ledger (AR)' },
   { id: 'payables', label: 'Supplier Ledger (AP)' },
@@ -629,6 +632,17 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
           shopName={shopName}
           periodYm={periodYm}
           coa={erp?.coa || []}
+          isReadOnlyRole={isReadOnlyRole}
+          onNotify={onNotify}
+          onRefreshErp={() => void loadErp(true)}
+        />
+      )}
+
+      {workspaceTab === 'reporting_ratios' && (
+        <ReportingPolicyRatiosConsole
+          sessionToken={sessionToken}
+          shopName={shopName}
+          periodYm={periodYm}
           isReadOnlyRole={isReadOnlyRole}
           onNotify={onNotify}
           onRefreshErp={() => void loadErp(true)}
