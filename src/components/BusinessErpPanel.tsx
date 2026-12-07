@@ -22,6 +22,7 @@ import { CustomerLedgerConsole } from './customerLedger/CustomerLedgerConsole.ts
 import { FixedAssetsConsole } from './fixedAssets/FixedAssetsConsole.tsx';
 import { InventoryValuationConsole } from './inventory/InventoryValuationConsole.tsx';
 import { SupplierLedgerConsole } from './supplierLedger/SupplierLedgerConsole.tsx';
+import { TaxComplianceConsole } from './tax/TaxComplianceConsole.tsx';
 import { WarehouseOperationsConsole } from './warehouse/WarehouseOperationsConsole.tsx';
 import {
   exportBankLoanReadinessDossierPdf,
@@ -78,7 +79,8 @@ type ErpWorkspaceTab =
   | 'bank_recon'
   | 'inventory_valuation'
   | 'warehouse'
-  | 'fixed_assets';
+  | 'fixed_assets'
+  | 'tax';
 
 const WORKSPACE_TABS: ReadonlyArray<{ id: ErpWorkspaceTab; label: string }> = [
   { id: 'statements', label: 'Statements & COA' },
@@ -89,6 +91,7 @@ const WORKSPACE_TABS: ReadonlyArray<{ id: ErpWorkspaceTab; label: string }> = [
   { id: 'inventory_valuation', label: 'Inventory Valuation' },
   { id: 'warehouse', label: 'Warehouse & Stocktake' },
   { id: 'fixed_assets', label: 'Fixed Assets & Leases' },
+  { id: 'tax', label: 'Tax Registry & VAT' },
 ];
 
 const CURRENCIES: ErpCurrencyCode[] = ['KES', 'USD', 'EUR', 'UGX', 'TZS'];
@@ -583,6 +586,17 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
 
       {workspaceTab === 'fixed_assets' && (
         <FixedAssetsConsole
+          sessionToken={sessionToken}
+          shopName={shopName}
+          periodYm={periodYm}
+          isReadOnlyRole={isReadOnlyRole}
+          onNotify={onNotify}
+          onRefreshErp={() => void loadErp(true)}
+        />
+      )}
+
+      {workspaceTab === 'tax' && (
+        <TaxComplianceConsole
           sessionToken={sessionToken}
           shopName={shopName}
           periodYm={periodYm}

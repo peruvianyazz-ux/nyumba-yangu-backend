@@ -2045,7 +2045,12 @@ export type ErpJournalSourceType =
   | 'FIXED_ASSET_DISPOSAL'
   | 'LEASE_RECOGNITION'
   | 'LEASE_PAYMENT'
-  | 'DEFERRED_TAX';
+  | 'DEFERRED_TAX'
+  | 'TAX_SETTLEMENT'
+  | 'WHT_RECOGNITION'
+  | 'EXCISE_ADJUSTMENT'
+  | 'TAX_CREDIT_NOTE'
+  | 'TAX_DEBIT_NOTE';
 
 export interface JournalEntryRecord {
   id: string;
