@@ -18,6 +18,7 @@ import { api } from '../lib/api.ts';
 import { AccountingCloseConsole } from './accountingClose/AccountingCloseConsole.tsx';
 import { BankReconciliationConsole } from './bankReconciliation/BankReconciliationConsole.tsx';
 import { CustomerLedgerConsole } from './customerLedger/CustomerLedgerConsole.tsx';
+import { FixedAssetsConsole } from './fixedAssets/FixedAssetsConsole.tsx';
 import { SupplierLedgerConsole } from './supplierLedger/SupplierLedgerConsole.tsx';
 import { WarehouseOperationsConsole } from './warehouse/WarehouseOperationsConsole.tsx';
 import {
@@ -1320,6 +1321,15 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
                   </div>
                 )}
               </section>
+
+              <FixedAssetsConsole
+                sessionToken={sessionToken}
+                shopName={shopName}
+                periodYm={periodYm}
+                isReadOnlyRole={isReadOnlyRole}
+                onNotify={onNotify}
+                onRefreshErp={() => void loadErp(true)}
+              />
 
               <AccountingCloseConsole
                 sessionToken={sessionToken}

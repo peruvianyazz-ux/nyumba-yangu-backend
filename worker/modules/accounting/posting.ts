@@ -8,10 +8,16 @@ import {
   computeAccountBalanceDrift,
   computeNextRecurringRunDate,
   ACCRUED_EXPENSE_CODE,
+  ASSET_DISPOSAL_GAIN_CODE,
+  ASSET_DISPOSAL_LOSS_CODE,
+  ASSET_IMPAIRMENT_LOSS_CODE,
   BANK_CHARGES_FEE_CODE,
   CAPITAL_RESERVES_CODE,
   CONSIGNMENT_OUT_ASSET_CODE,
   CONSIGNOR_PAYABLE_CODE,
+  DEFERRED_TAX_ASSET_CODE,
+  DEFERRED_TAX_EXPENSE_CODE,
+  DEFERRED_TAX_LIABILITY_CODE,
   GOODS_IN_TRANSIT_CODE,
   INTEREST_INCOME_CODE,
   INTER_BRANCH_DUE_FROM_CODE,
@@ -21,12 +27,18 @@ import {
   INVENTORY_WRITEDOWN_EXPENSE_CODE,
   JournalPostingError,
   LANDED_COST_CLEARING_CODE,
+  LEASE_INTEREST_EXPENSE_CODE,
+  LEASE_LIABILITY_CODE,
   makeJournalId,
+  PPE_ACCUM_IMPAIRMENT_CODE,
   PREPAID_EXPENSE_CODE,
   prepareJournalPosting,
   PROVISIONS_LIABILITY_CODE,
   PURCHASE_DISCOUNT_RECEIVED_CODE,
   PURCHASE_PRICE_VARIANCE_CODE,
+  REVALUATION_RESERVE_CODE,
+  ROU_ACCUM_DEP_CODE,
+  ROU_LEASE_ASSET_CODE,
   seedExtendedAccountingCoa,
   SUSPENSE_CLEARING_CODE,
   type AccountingPeriodRecord,
@@ -236,7 +248,19 @@ export async function ensureBusinessCoa(
         a.account_code === INVENTORY_GAIN_RECOVERY_CODE ||
         a.account_code === PURCHASE_PRICE_VARIANCE_CODE ||
         a.account_code === INVENTORY_WRITEDOWN_EXPENSE_CODE ||
-        a.account_code === INVENTORY_IMPAIRMENT_EXPENSE_CODE) &&
+        a.account_code === INVENTORY_IMPAIRMENT_EXPENSE_CODE ||
+        a.account_code === ROU_LEASE_ASSET_CODE ||
+        a.account_code === ROU_ACCUM_DEP_CODE ||
+        a.account_code === PPE_ACCUM_IMPAIRMENT_CODE ||
+        a.account_code === DEFERRED_TAX_ASSET_CODE ||
+        a.account_code === LEASE_LIABILITY_CODE ||
+        a.account_code === DEFERRED_TAX_LIABILITY_CODE ||
+        a.account_code === REVALUATION_RESERVE_CODE ||
+        a.account_code === ASSET_DISPOSAL_GAIN_CODE ||
+        a.account_code === ASSET_IMPAIRMENT_LOSS_CODE ||
+        a.account_code === ASSET_DISPOSAL_LOSS_CODE ||
+        a.account_code === LEASE_INTEREST_EXPENSE_CODE ||
+        a.account_code === DEFERRED_TAX_EXPENSE_CODE) &&
       !existingCodes.has(a.account_code)
   );
   if (missingSystem.length > 0) {

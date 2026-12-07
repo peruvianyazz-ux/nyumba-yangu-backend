@@ -13,6 +13,7 @@ import {
   runRecurringTemplatePosting,
 } from '../accounting/posting.ts';
 import { releaseDueAccountingSchedules } from '../accountingClose/routes.ts';
+import { runFixedAssetMonthlyDepreciation } from '../fixedAssets/routes.ts';
 import { WorkerStorageService } from '../storage/service.ts';
 
 type D1Statement = ReturnType<Env['DB']['prepare']>;
@@ -489,6 +490,38 @@ const scheduleReleaseHandler: JobHandler = async ({ env, job, payload, nowIso })
   };
 };
 
+const fixedAssetDepreciationHandler: JobHandler = async ({ env, job, payload, nowIso }) => {
+  const periodYm = strOrNull(payload.period_ym, 7) || nowIso.slice(0, 7);
+  const unitsByAsset =
+    payload.units_by_asset && typeof payload.units_by_asset === 'object'
+      ? (payload.units_by_asset as Record<string, number>)
+      : undefined;
+  const res = await runFixedAssetMonthlyDepreciation(env.DB, {
+    businessId: job.business_id,
+    branchId: job.branch_id,
+    periodYm,
+    unitsByAsset,
+    triggeredBy: 'job:fixed_asset_depreciation',
+    actorUid: 'job:fixed_asset_depreciation',
+    idempotencyKey: `job_${job.idempotency_key}`,
+    nowIso,
+  });
+
+  return {
+    output: {
+      handler: 'fixed_asset_depreciation',
+      business_id: job.business_id,
+      period_ym: res.period_ym,
+      run_id: res.run_id,
+      posted_count: res.posted_count,
+      skipped_count: res.skipped_count,
+      total_depreciation_minor: res.total_depreciation_minor,
+      status: 'PROCESSED',
+      processed_at: nowIso,
+    },
+  };
+};
+
 export function createDefaultJobHandlers(): Map<JobType, JobHandler> {
   return new Map<JobType, JobHandler>([
     ['etims_submit', etimsSubmitStub],
@@ -501,6 +534,7 @@ export function createDefaultJobHandlers(): Map<JobType, JobHandler> {
     ['recurring_journal', recurringJournalHandler],
     ['gl_integrity_check', glIntegrityCheckHandler],
     ['schedule_release', scheduleReleaseHandler],
+    ['fixed_asset_depreciation', fixedAssetDepreciationHandler],
   ]);
 }
 

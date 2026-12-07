@@ -132,6 +132,44 @@ async function enqueueNightlyAccountingJobs(
           )
         );
       }
+
+      const periodYm = todayDate.slice(0, 7);
+      const depAutoRes = await env.DB.prepare(
+        `SELECT s.business_id, COALESCE(b.default_branch_id, 'main') AS default_branch_id
+         FROM fixed_asset_settings s
+         LEFT JOIN businesses b ON b.id = s.business_id
+         WHERE s.auto_monthly_dep_job = 1
+           AND NOT EXISTS (
+             SELECT 1 FROM jobs j
+             WHERE j.business_id = s.business_id
+               AND j.type = 'fixed_asset_depreciation'
+               AND j.idempotency_key = ?
+           )
+         LIMIT 10`
+      )
+        .bind(`monthly_fa_dep:${periodYm}`)
+        .all<{ business_id: string; default_branch_id: string }>()
+        .catch(() => ({ results: [] as { business_id: string; default_branch_id: string }[] }));
+
+      for (const faBiz of depAutoRes.results || []) {
+        stmts.push(
+          env.DB.prepare(
+            `INSERT OR IGNORE INTO jobs (
+              id, business_id, branch_id, type, payload, status, attempts, max_attempts,
+              next_run_at, idempotency_key, last_error, created_at, updated_at
+            ) VALUES (?, ?, ?, 'fixed_asset_depreciation', ?, 'pending', 0, 5, ?, ?, NULL, ?, ?)`
+          ).bind(
+            `job_fadep_${faBiz.business_id}_${periodYm}`.slice(0, 96),
+            faBiz.business_id,
+            faBiz.default_branch_id || 'main',
+            JSON.stringify({ period_ym: periodYm }),
+            nowIso,
+            `monthly_fa_dep:${periodYm}`,
+            nowIso,
+            nowIso
+          )
+        );
+      }
     }
 
     if (stmts.length > 0) {
