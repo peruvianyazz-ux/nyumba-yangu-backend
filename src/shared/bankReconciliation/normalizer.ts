@@ -273,7 +273,6 @@ function findColIndex(headers: readonly string[], patterns: RegExp[]): number {
 function normalizeMpesaRows(
   rows: string[][],
   headerIdx: number,
-  format: Extract<StatementFormat, 'MPESA_TILL_CSV' | 'MPESA_PAYBILL_CSV'>,
   accountCode: ReconAccountCode
 ): { lines: NormalizedStatementLineInput[]; skipped: number } {
   const headers = rows[headerIdx].map((h) => h.toLowerCase().trim());
@@ -520,7 +519,7 @@ export function normalizeStatementMatrix(opts: {
 
   const normalized =
     detectedFormat === 'MPESA_TILL_CSV' || detectedFormat === 'MPESA_PAYBILL_CSV'
-      ? normalizeMpesaRows(nonEmptyRows, headerIdx, detectedFormat, opts.accountCode)
+      ? normalizeMpesaRows(nonEmptyRows, headerIdx, opts.accountCode)
       : normalizeKenyaBankRows(nonEmptyRows, headerIdx, opts.accountCode);
 
   if (normalized.lines.length === 0) {
