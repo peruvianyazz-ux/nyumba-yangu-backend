@@ -30,9 +30,19 @@ function main(): void {
     byNumber.set(num, list);
   }
 
+  const LEGACY_ALLOWED_DUPLICATES = new Map<number, string>([
+    [11, '0011_c2b_pool_and_zreport.sql, 0011_promotions_buffers_connector.sql'],
+  ]);
+
   const duplicates: Array<{ num: number; files: string[] }> = [];
   for (const [num, files] of [...byNumber.entries()].sort((a, b) => a[0] - b[0])) {
     if (files.length > 1) {
+      if (LEGACY_ALLOWED_DUPLICATES.get(num) === files.join(', ')) {
+        console.warn(
+          `Legacy migration number ${String(num).padStart(4, '0')} preserved for D1 compatibility: ${files.join(', ')}`
+        );
+        continue;
+      }
       duplicates.push({ num, files });
     }
   }

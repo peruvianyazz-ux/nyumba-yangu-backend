@@ -12,10 +12,13 @@ binding = "DB"
 database_name = "maze-db"
 database_id = "05123ace-cc87-4b64-864a-cb6286bdc55b"
 
-# Cloudflare R2 binding for tenant-scoped documents, canonical media, receipts, exports, and E2EE vault attachments:
-[[r2_buckets]]
-binding = "VAULT_R2"
-bucket_name = "maze-e2ee-vaults"
+# Cloudflare R2 binding for tenant-scoped documents, canonical media, receipts, exports, and E2EE vault attachments.
+# Keep commented out until R2 is enabled on your Cloudflare account and the bucket is created
+# (`npx wrangler r2 bucket create maze-e2ee-vaults`), otherwise `wrangler deploy` will fail.
+# When absent, WorkerStorageService automatically uses the D1 inline fallback (`inline_d1`).
+# [[r2_buckets]]
+# binding = "VAULT_R2"
+# bucket_name = "maze-e2ee-vaults"
 
 [vars]
 APP_NAME = "Maze® — Nyumba Yangu"
