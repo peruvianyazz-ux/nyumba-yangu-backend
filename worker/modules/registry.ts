@@ -1,5 +1,7 @@
 import type { Env } from '../index.ts';
 import { GuardError, errorResponse } from './_shared/guards.ts';
+import { accountingCoaModule } from './accounting/coa.ts';
+import { accountingPostingModule } from './accounting/posting.ts';
 import { businessSyncModule } from './businessSync/routes.ts';
 import { devicesSyncModule } from './devices/routes.ts';
 import { governanceModule } from './governance/routes.ts';
@@ -146,3 +148,5 @@ registerModule(orgRbacModule);
 registerModule(governanceModule);
 registerModule(jobsModule);
 registerModule(storageModule);
+registerModule(accountingPostingModule);
+registerModule(accountingCoaModule);

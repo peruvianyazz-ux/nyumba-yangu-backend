@@ -85,6 +85,7 @@ import type {
   AffiliateAttributionRecord,
   BusinessAffiliateRoiResponse,
   BusinessErpSummaryResponse,
+  CoaAccount,
   ErpCurrencyCode,
   FixedAssetRecord,
   JournalEntryRecord,
@@ -95,6 +96,7 @@ import type {
   MarketplaceStoreDirectoryEntry,
   MediaStorageMode,
 } from '../shared/types.ts';
+import type { SystemRoleKey } from '../shared/accounting/coaTemplates.ts';
 import type { summarizeBusiness } from '../shared/summaryCore.ts';
 import type { TestAccountsStatusResponse } from '../shared/testAccounts.ts';
 import { decodeZ, encodeZ } from './compress.ts';
@@ -223,7 +225,7 @@ export class ApiHttpError extends Error {
 }
 
 async function requestJson<T>(
-  method: 'GET' | 'POST' | 'DELETE',
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   path: string,
   body?: unknown,
   token?: string | null,
@@ -273,6 +275,48 @@ async function requestJson<T>(
     );
   }
   return data as T;
+}
+
+function makeClientIdemKey(prefix: string): string {
+  const rand =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID().replace(/-/g, '').slice(0, 14)
+      : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+  return `${prefix}_${rand}`;
+}
+
+async function requestText(
+  method: 'GET',
+  path: string,
+  token?: string | null
+): Promise<string> {
+  const headers: Record<string, string> = {
+    Accept: 'text/csv, text/plain, */*',
+    'X-Requested-With': 'maze-web',
+  };
+  const effectiveToken = token || getStoredToken();
+  if (effectiveToken) {
+    headers.Authorization = `Bearer ${effectiveToken}`;
+  }
+  let response: Response;
+  try {
+    response = await fetch(resolveApiUrl(path), {
+      method,
+      headers,
+      credentials: 'include',
+    });
+  } catch {
+    throw new ApiHttpError(0, 'Unable to reach server — working with your cached copy.');
+  }
+  if (!response.ok) {
+    const errJson = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+    throw new ApiHttpError(
+      response.status,
+      String(errJson.error || 'Download failed. Please try again.'),
+      typeof errJson.code === 'string' ? errJson.code : undefined
+    );
+  }
+  return await response.text();
 }
 
 const inFlightPublicGets = new Map<string, Promise<unknown>>();
@@ -2613,6 +2657,116 @@ export const api = {
         last_sync_at: string | null;
       }>;
     }>('GET', '/api/v2/devices', undefined, token),
+
+  getAccountingCoaDetails: (token: string | null) =>
+    requestJson<{
+      ok: boolean;
+      business_id: string;
+      business_type: string;
+      coa: CoaAccount[];
+      system_roles: Record<SystemRoleKey, string>;
+      used_codes: string[];
+    }>('GET', '/api/v2/accounting/coa/details', undefined, token),
+
+  createAccountingCoaAccount: (
+    token: string | null,
+    payload: {
+      account_code: string;
+      name: string;
+      account_type: CoaAccount['account_type'];
+      normal_balance?: CoaAccount['normal_side'];
+      parent_code?: string | null;
+      is_postable?: boolean;
+      active?: boolean;
+      subtype?: string;
+      tags?: string[];
+      system_role?: SystemRoleKey | null;
+    }
+  ) =>
+    requestJson<{
+      ok: boolean;
+      account: CoaAccount;
+      system_roles: Record<SystemRoleKey, string>;
+    }>('POST', '/api/v2/accounting/coa/accounts', payload, token, {
+      'Idempotency-Key': makeClientIdemKey('coa_add'),
+    }),
+
+  updateAccountingCoaAccount: (
+    token: string | null,
+    accountCode: string,
+    payload: {
+      name?: string;
+      parent_code?: string | null;
+      is_postable?: boolean;
+      active?: boolean;
+      subtype?: string;
+      tags?: string[];
+      system_role?: SystemRoleKey | null;
+    }
+  ) =>
+    requestJson<{
+      ok: boolean;
+      account: CoaAccount;
+      system_roles: Record<SystemRoleKey, string>;
+    }>(
+      'PATCH',
+      `/api/v2/accounting/coa/accounts/${encodeURIComponent(accountCode)}`,
+      payload,
+      token,
+      { 'Idempotency-Key': makeClientIdemKey('coa_upd') }
+    ),
+
+  deleteAccountingCoaAccount: (token: string | null, accountCode: string) =>
+    requestJson<{ ok: boolean; deleted_account_code: string }>(
+      'DELETE',
+      `/api/v2/accounting/coa/accounts/${encodeURIComponent(accountCode)}`,
+      undefined,
+      token,
+      { 'Idempotency-Key': makeClientIdemKey('coa_del') }
+    ),
+
+  updateAccountingSystemRoles: (
+    token: string | null,
+    roles: Partial<Record<SystemRoleKey, string>>
+  ) =>
+    requestJson<{
+      ok: boolean;
+      system_roles: Record<SystemRoleKey, string>;
+    }>('PUT', '/api/v2/accounting/coa/system-roles', { roles }, token, {
+      'Idempotency-Key': makeClientIdemKey('coa_roles'),
+    }),
+
+  applyAccountingCoaTemplate: (
+    token: string | null,
+    payload: {
+      business_type: string;
+      overwrite_existing_names?: boolean;
+      overwrite_roles?: boolean;
+    }
+  ) =>
+    requestJson<{
+      ok: boolean;
+      business_type: string;
+      coa: CoaAccount[];
+      system_roles: Record<SystemRoleKey, string>;
+    }>('POST', '/api/v2/accounting/coa/apply-template', payload, token, {
+      'Idempotency-Key': makeClientIdemKey('coa_tpl'),
+    }),
+
+  downloadAccountingCoaCsv: (token: string | null) =>
+    requestText('GET', '/api/v2/accounting/coa/export.csv', token),
+
+  importAccountingCoaCsv: (token: string | null, csvText: string) =>
+    requestJson<{
+      ok: boolean;
+      imported_count: number;
+      inserted_count: number;
+      updated_count: number;
+      coa: CoaAccount[];
+      system_roles: Record<SystemRoleKey, string>;
+    }>('POST', '/api/v2/accounting/coa/import-csv', { csv_text: csvText }, token, {
+      'Idempotency-Key': makeClientIdemKey('coa_imp'),
+    }),
 };
 
 export interface ReleaseAssetInfo {

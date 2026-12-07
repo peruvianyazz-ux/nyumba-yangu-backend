@@ -21,6 +21,7 @@ import {
 import type {
   B2bRestockOrder,
   B2bRestockOrderItem,
+  CoaAccount,
   JournalEntryRecord,
   VendorRestockPurchase,
   VendorSale,
@@ -940,6 +941,8 @@ export function buildSalePostingFromNormalizedRows(opts: {
   saleHeader: NormalizedSaleRow;
   saleLines: NormalizedSaleLineRow[];
   createdBy?: string;
+  systemRoles?: Partial<Record<string, string>>;
+  coa?: readonly CoaAccount[];
 }): { entry: JournalEntryRecord | null; debitMinor: number; creditMinor: number } {
   const linesForErp: VendorSale[] = opts.saleLines.map((ln) => ({
     id: ln.id,
@@ -982,6 +985,8 @@ export function buildSalePostingFromNormalizedRows(opts: {
     receiptNo: opts.saleHeader.receipt_no || opts.saleHeader.id,
     sales: linesForErp,
     createdBy: opts.createdBy,
+    systemRoles: opts.systemRoles,
+    coa: opts.coa,
   });
 
   if (!entry) return { entry: null, debitMinor: 0, creditMinor: 0 };
@@ -1000,6 +1005,8 @@ export function buildRestockPostingFromNormalizedRows(opts: {
   restockHeader: NormalizedRestockRow;
   restockLines: NormalizedRestockLineRow[];
   createdBy?: string;
+  systemRoles?: Partial<Record<string, string>>;
+  coa?: readonly CoaAccount[];
 }): { entry: JournalEntryRecord | null; debitMinor: number; creditMinor: number } {
   const restocksForErp: VendorRestockPurchase[] = opts.restockLines.map((ln) => ({
     id: ln.id,
@@ -1028,6 +1035,8 @@ export function buildRestockPostingFromNormalizedRows(opts: {
     entryDate: opts.restockHeader.restock_date,
     restocks: restocksForErp,
     createdBy: opts.createdBy,
+    systemRoles: opts.systemRoles,
+    coa: opts.coa,
   });
 
   if (!entry) return { entry: null, debitMinor: 0, creditMinor: 0 };

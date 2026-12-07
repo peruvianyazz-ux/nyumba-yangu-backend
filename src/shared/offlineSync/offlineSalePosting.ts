@@ -8,7 +8,7 @@ import {
   type NormalizedSaleRow,
   type TaxRateRuleRow,
 } from '../migration/normalizeVendorState.ts';
-import type { JournalEntryRecord, SalePaymentMethod } from '../types.ts';
+import type { CoaAccount, JournalEntryRecord, SalePaymentMethod } from '../types.ts';
 
 export interface OfflineQueuedSaleLineInput {
   id?: string;
@@ -73,6 +73,8 @@ export function buildOfflineSaleWithEffectiveTaxAndPosting(opts: {
   createdBy?: string;
   nowIso?: string;
   rev?: number;
+  systemRoles?: Partial<Record<string, string>>;
+  coa?: readonly CoaAccount[];
 }): OfflineSalePostingResult {
   const nowIso = opts.nowIso || new Date().toISOString();
   const rev = Math.max(1, Math.trunc(opts.rev ?? 1));
@@ -222,6 +224,8 @@ export function buildOfflineSaleWithEffectiveTaxAndPosting(opts: {
     saleHeader,
     saleLines,
     createdBy: opts.createdBy,
+    systemRoles: opts.systemRoles,
+    coa: opts.coa,
   });
 
   return {

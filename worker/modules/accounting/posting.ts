@@ -7,38 +7,11 @@ import {
   buildSuspenseJournalInput,
   computeAccountBalanceDrift,
   computeNextRecurringRunDate,
-  ACCRUED_EXPENSE_CODE,
-  ASSET_DISPOSAL_GAIN_CODE,
-  ASSET_DISPOSAL_LOSS_CODE,
-  ASSET_IMPAIRMENT_LOSS_CODE,
-  BANK_CHARGES_FEE_CODE,
-  CAPITAL_RESERVES_CODE,
-  CONSIGNMENT_OUT_ASSET_CODE,
-  CONSIGNOR_PAYABLE_CODE,
-  DEFERRED_TAX_ASSET_CODE,
-  DEFERRED_TAX_EXPENSE_CODE,
-  DEFERRED_TAX_LIABILITY_CODE,
-  GOODS_IN_TRANSIT_CODE,
-  INTEREST_INCOME_CODE,
   INTER_BRANCH_DUE_FROM_CODE,
   INTER_BRANCH_DUE_TO_CODE,
-  INVENTORY_GAIN_RECOVERY_CODE,
-  INVENTORY_IMPAIRMENT_EXPENSE_CODE,
-  INVENTORY_WRITEDOWN_EXPENSE_CODE,
   JournalPostingError,
-  LANDED_COST_CLEARING_CODE,
-  LEASE_INTEREST_EXPENSE_CODE,
-  LEASE_LIABILITY_CODE,
   makeJournalId,
-  PPE_ACCUM_IMPAIRMENT_CODE,
-  PREPAID_EXPENSE_CODE,
   prepareJournalPosting,
-  PROVISIONS_LIABILITY_CODE,
-  PURCHASE_DISCOUNT_RECEIVED_CODE,
-  PURCHASE_PRICE_VARIANCE_CODE,
-  REVALUATION_RESERVE_CODE,
-  ROU_ACCUM_DEP_CODE,
-  ROU_LEASE_ASSET_CODE,
   seedExtendedAccountingCoa,
   SUSPENSE_CLEARING_CODE,
   type AccountingPeriodRecord,
@@ -65,9 +38,10 @@ import {
   requirePermission,
   type BusinessContext,
 } from '../_shared/guards.ts';
+import {
+  loadBusinessCoaWithRoles,
+} from './coa.ts';
 import { D1JobBus } from '../jobs/d1JobBus.ts';
-import { resolveArSourceDocument } from '../customerLedger/routes.ts';
-import { resolveApSourceDocument } from '../supplierLedger/routes.ts';
 import type { WorkerModule } from '../registry.ts';
 
 type D1Statement = ReturnType<Env['DB']['prepare']>;
@@ -166,131 +140,8 @@ export async function ensureBusinessCoa(
   db: Env['DB'],
   businessId: string
 ): Promise<CoaAccountPostable[]> {
-  const [userRow, existingRes] = await Promise.all([
-    db
-      .prepare('SELECT vendor_profile FROM users WHERE uid = ? LIMIT 1')
-      .bind(businessId)
-      .first<{ vendor_profile: string | null }>()
-      .catch(() => null),
-    db
-      .prepare(
-        `SELECT business_id, account_code, name, account_type, normal_side, subtype,
-                vertical_tag, is_system, active, COALESCE(is_postable, 1) AS is_postable
-         FROM coa_accounts
-         WHERE business_id = ?
-         ORDER BY account_code ASC
-         LIMIT 250`
-      )
-      .bind(businessId)
-      .all<CoaAccountPostable>(),
-  ]);
-
-  let businessType: string | null = null;
-  if (userRow?.vendor_profile) {
-    try {
-      const parsed = JSON.parse(userRow.vendor_profile) as { business_type?: unknown };
-      if (typeof parsed?.business_type === 'string' && parsed.business_type.trim()) {
-        businessType = parsed.business_type.trim();
-      }
-    } catch {
-      // Ignore malformed vendor_profile JSON
-    }
-  }
-
-  const existing = existingRes.results || [];
-  if (existing.length === 0) {
-    const seeded = seedExtendedAccountingCoa(businessId, businessType);
-    const nowIso = new Date().toISOString();
-    const stmts = seeded.map((a) =>
-      db
-        .prepare(
-          `INSERT OR IGNORE INTO coa_accounts (
-            business_id, account_code, name, account_type, normal_side, subtype,
-            vertical_tag, is_system, active, is_postable, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-        )
-        .bind(
-          a.business_id,
-          a.account_code,
-          a.name,
-          a.account_type,
-          a.normal_side,
-          a.subtype || null,
-          a.vertical_tag || null,
-          a.is_system ? 1 : 0,
-          a.active ? 1 : 0,
-          a.is_postable === false ? 0 : 1,
-          nowIso
-        )
-    );
-    await executeD1Batches(db, stmts);
-    return seeded;
-  }
-
-  // Ensure standard inter-branch & suspense system accounts exist if added post-seed
-  const existingCodes = new Set(existing.map((c) => c.account_code));
-  const missingSystem = seedExtendedAccountingCoa(businessId, businessType).filter(
-    (a) =>
-      (a.account_code === INTER_BRANCH_DUE_FROM_CODE ||
-        a.account_code === INTER_BRANCH_DUE_TO_CODE ||
-        a.account_code === SUSPENSE_CLEARING_CODE ||
-        a.account_code === PREPAID_EXPENSE_CODE ||
-        a.account_code === ACCRUED_EXPENSE_CODE ||
-        a.account_code === PROVISIONS_LIABILITY_CODE ||
-        a.account_code === CAPITAL_RESERVES_CODE ||
-        a.account_code === PURCHASE_DISCOUNT_RECEIVED_CODE ||
-        a.account_code === BANK_CHARGES_FEE_CODE ||
-        a.account_code === INTEREST_INCOME_CODE ||
-        a.account_code === GOODS_IN_TRANSIT_CODE ||
-        a.account_code === CONSIGNMENT_OUT_ASSET_CODE ||
-        a.account_code === CONSIGNOR_PAYABLE_CODE ||
-        a.account_code === LANDED_COST_CLEARING_CODE ||
-        a.account_code === INVENTORY_GAIN_RECOVERY_CODE ||
-        a.account_code === PURCHASE_PRICE_VARIANCE_CODE ||
-        a.account_code === INVENTORY_WRITEDOWN_EXPENSE_CODE ||
-        a.account_code === INVENTORY_IMPAIRMENT_EXPENSE_CODE ||
-        a.account_code === ROU_LEASE_ASSET_CODE ||
-        a.account_code === ROU_ACCUM_DEP_CODE ||
-        a.account_code === PPE_ACCUM_IMPAIRMENT_CODE ||
-        a.account_code === DEFERRED_TAX_ASSET_CODE ||
-        a.account_code === LEASE_LIABILITY_CODE ||
-        a.account_code === DEFERRED_TAX_LIABILITY_CODE ||
-        a.account_code === REVALUATION_RESERVE_CODE ||
-        a.account_code === ASSET_DISPOSAL_GAIN_CODE ||
-        a.account_code === ASSET_IMPAIRMENT_LOSS_CODE ||
-        a.account_code === ASSET_DISPOSAL_LOSS_CODE ||
-        a.account_code === LEASE_INTEREST_EXPENSE_CODE ||
-        a.account_code === DEFERRED_TAX_EXPENSE_CODE) &&
-      !existingCodes.has(a.account_code)
-  );
-  if (missingSystem.length > 0) {
-    const nowIso = new Date().toISOString();
-    const stmts = missingSystem.map((a) =>
-      db
-        .prepare(
-          `INSERT OR IGNORE INTO coa_accounts (
-            business_id, account_code, name, account_type, normal_side, subtype,
-            vertical_tag, is_system, active, is_postable, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, 1, 1, ?)`
-        )
-        .bind(
-          a.business_id,
-          a.account_code,
-          a.name,
-          a.account_type,
-          a.normal_side,
-          a.subtype || null,
-          a.vertical_tag || null,
-          nowIso
-        )
-    );
-    await executeD1Batches(db, stmts);
-    return [...existing, ...missingSystem].sort((a, b) =>
-      a.account_code.localeCompare(b.account_code)
-    );
-  }
-
-  return existing;
+  const { coa } = await loadBusinessCoaWithRoles(db, businessId);
+  return coa;
 }
 
 export function buildPostingD1Statements(
@@ -599,28 +450,12 @@ export async function postInterBranchJournal(
     );
   }
 
-  const { fromBranchEntry, toBranchEntry } = buildInterBranchJournalInputs({
-    business_id: opts.businessId,
-    legal_entity_id: opts.legalEntityId,
-    transfer_id: opts.transferId,
-    entry_date: opts.entryDate,
-    from_branch_id: opts.fromBranchId,
-    to_branch_id: opts.toBranchId,
-    from_account_code: opts.fromAccountCode,
-    to_account_code: opts.toAccountCode,
-    amount_minor: opts.amountMinor,
-    due_from_account_code: opts.dueFromAccountCode,
-    due_to_account_code: opts.dueToAccountCode,
-    memo: opts.memo,
-    created_by: opts.actorUid,
-  });
-
   const periodYm = periodYmFromDate(opts.entryDate);
   const fromKey = `${cleanKey}:from`;
   const toKey = `${cleanKey}:to`;
 
-  const [coa, periodRow, dupRow] = await Promise.all([
-    ensureBusinessCoa(db, opts.businessId),
+  const [{ coa, system_roles }, periodRow, dupRow] = await Promise.all([
+    loadBusinessCoaWithRoles(db, opts.businessId),
     db
       .prepare(
         `SELECT business_id, period_ym, status, locked_by, locked_at, lock_reason, updated_at
@@ -641,6 +476,24 @@ export async function postInterBranchJournal(
       .first<{ id: string }>()
       .catch(() => null),
   ]);
+
+  const { fromBranchEntry, toBranchEntry } = buildInterBranchJournalInputs({
+    business_id: opts.businessId,
+    legal_entity_id: opts.legalEntityId,
+    transfer_id: opts.transferId,
+    entry_date: opts.entryDate,
+    from_branch_id: opts.fromBranchId,
+    to_branch_id: opts.toBranchId,
+    from_account_code: opts.fromAccountCode,
+    to_account_code: opts.toAccountCode,
+    amount_minor: opts.amountMinor,
+    due_from_account_code: opts.dueFromAccountCode,
+    due_to_account_code: opts.dueToAccountCode,
+    memo: opts.memo,
+    created_by: opts.actorUid,
+    systemRoles: system_roles,
+    coa,
+  });
 
   if (dupRow) {
     throw new JournalPostingError(
@@ -728,7 +581,8 @@ export async function clearSuspenseJournal(
     );
   }
 
-  const [suspenseEntry, linesRes] = await Promise.all([
+  const [coaWithRoles, suspenseEntry, linesRes] = await Promise.all([
+    loadBusinessCoaWithRoles(db, opts.businessId),
     db
       .prepare(
         `SELECT * FROM journal_entries
@@ -764,6 +618,8 @@ export async function clearSuspenseJournal(
     memo: opts.memo,
     suspenseAccountCode: opts.suspenseAccountCode,
     createdBy: opts.actorUid,
+    systemRoles: coaWithRoles.system_roles,
+    coa: coaWithRoles.coa,
   });
 
   const markClearedStmt = db
@@ -1063,26 +919,6 @@ async function resolveSourceDocument(
     };
   }
 
-  if (
-    sourceType === 'AR_INVOICE' ||
-    sourceType === 'AR_RECEIPT' ||
-    sourceType === 'DEBIT_NOTE' ||
-    sourceType === 'AR_WRITE_OFF' ||
-    sourceType === 'CREDIT_NOTE'
-  ) {
-    const arDoc = await resolveArSourceDocument(db, businessId, sourceType, sourceId);
-    if (arDoc) return arDoc;
-  }
-
-  if (
-    sourceType === 'AP_BILL' ||
-    sourceType === 'AP_PAYMENT' ||
-    sourceType === 'AP_CREDIT_NOTE'
-  ) {
-    const apDoc = await resolveApSourceDocument(db, businessId, sourceType, sourceId);
-    if (apDoc) return apDoc;
-  }
-
   if (sourceType === 'POS_SALE' || sourceType === 'CREDIT_NOTE' || sourceType === 'DENI_PAYMENT') {
     const [sale, saleLines] = await Promise.all([
       db
@@ -1293,20 +1129,44 @@ export const accountingPostingModule: WorkerModule = {
 
       const active = body.active === false || body.active === 0 ? 0 : 1;
       const isPostable = body.is_postable === false || body.is_postable === 0 ? 0 : 1;
+      const parentCode =
+        typeof body.parent_code === 'string' && body.parent_code.trim()
+          ? body.parent_code.trim().slice(0, 16)
+          : null;
+      const level =
+        typeof body.level === 'number' && Number.isFinite(body.level)
+          ? Math.max(1, Math.min(5, Math.trunc(body.level)))
+          : isPostable
+            ? 3
+            : 2;
+      const tagsList = Array.isArray(body.tags)
+        ? body.tags.map((t) => String(t).trim()).filter(Boolean).slice(0, 12)
+        : [];
+      const systemRole =
+        typeof body.system_role === 'string' && body.system_role.trim()
+          ? body.system_role.trim().slice(0, 48)
+          : null;
       const nowIso = new Date().toISOString();
 
       await env.DB.prepare(
         `INSERT INTO coa_accounts (
-          business_id, account_code, name, account_type, normal_side, subtype,
-          vertical_tag, is_system, active, is_postable, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
+          business_id, account_code, name, account_type, normal_side, normal_balance,
+          parent_code, level, subtype, vertical_tag, tags, system_role,
+          is_system, active, is_postable, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
         ON CONFLICT(business_id, account_code) DO UPDATE SET
           name = excluded.name,
           account_type = excluded.account_type,
           normal_side = excluded.normal_side,
+          normal_balance = excluded.normal_balance,
+          parent_code = COALESCE(excluded.parent_code, coa_accounts.parent_code),
+          level = COALESCE(excluded.level, coa_accounts.level),
           subtype = excluded.subtype,
+          tags = excluded.tags,
+          system_role = COALESCE(excluded.system_role, coa_accounts.system_role),
           active = excluded.active,
-          is_postable = excluded.is_postable`
+          is_postable = excluded.is_postable,
+          updated_at = excluded.updated_at`
       )
         .bind(
           businessId,
@@ -1314,10 +1174,16 @@ export const accountingPostingModule: WorkerModule = {
           name,
           accountType,
           normalSide,
+          normalSide,
+          parentCode,
+          level,
           typeof body.subtype === 'string' ? body.subtype.trim().slice(0, 48) : null,
           typeof body.vertical_tag === 'string' ? body.vertical_tag.trim().slice(0, 48) : null,
+          JSON.stringify(tagsList),
+          systemRole,
           active,
           isPostable,
+          nowIso,
           nowIso
         )
         .run();
@@ -1331,6 +1197,11 @@ export const accountingPostingModule: WorkerModule = {
           name,
           account_type: accountType,
           normal_side: normalSide,
+          normal_balance: normalSide,
+          parent_code: parentCode,
+          level,
+          tags: tagsList,
+          system_role: systemRole,
           active: Boolean(active),
           is_postable: Boolean(isPostable),
         },
@@ -1438,6 +1309,7 @@ export const accountingPostingModule: WorkerModule = {
 
       try {
         if (entryKind === 'SUSPENSE' && !Array.isArray(body.lines)) {
+          const { coa, system_roles } = await loadBusinessCoaWithRoles(env.DB, businessId);
           input = buildSuspenseJournalInput({
             business_id: businessId,
             legal_entity_id: ctx.branch_legal_entity_map[branchId] || ctx.legal_entity_id,
@@ -1445,15 +1317,19 @@ export const accountingPostingModule: WorkerModule = {
             entry_date: entryDate,
             source_type: (body.source_type as ErpJournalSourceType) || 'MANUAL',
             source_id: String(body.source_id || ''),
-            cash_or_counterpart_account: String(body.counterpart_account_code || '1020'),
+            cash_or_counterpart_account: String(
+              body.counterpart_account_code || system_roles.mpesa || '1020'
+            ),
             suspense_account_code:
               typeof body.suspense_account_code === 'string'
                 ? body.suspense_account_code
-                : SUSPENSE_CLEARING_CODE,
+                : undefined,
             direction: body.direction === 'OUTFLOW' ? 'OUTFLOW' : 'INFLOW',
             amount_minor: Number(body.amount_minor || 0),
             memo: String(body.memo || 'Unclassified suspense entry'),
             created_by: actorUid,
+            systemRoles: system_roles,
+            coa,
           });
         } else if (entryKind === 'ADJUSTING') {
           input = buildAdjustingJournalInput({

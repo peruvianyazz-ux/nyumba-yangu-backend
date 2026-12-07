@@ -21,7 +21,6 @@ import {
   type SyncCursor,
   type SyncTableName,
 } from '../../../src/shared/businessSync/syncEngine.ts';
-import { seedChartOfAccountsForBusiness } from '../../../src/shared/erpAccounting.ts';
 import type {
   NormalizedB2bOrderLineRow,
   NormalizedB2bOrderRow,
@@ -36,6 +35,7 @@ import type {
 } from '../../../src/shared/migration/normalizeVendorState.ts';
 import type { CoaAccount, JournalEntryRecord } from '../../../src/shared/types.ts';
 import type { Env } from '../../index.ts';
+import { loadBusinessCoaWithRoles } from '../accounting/coa.ts';
 import {
   GuardError,
   jsonResponse,
@@ -962,62 +962,18 @@ function buildNormalizedUpsertStatement(
 async function ensureBusinessCoa(
   db: Env['DB'],
   businessId: string
-): Promise<{ coaByCode: Map<string, CoaAccount>; businessType: string | null }> {
-  const [userRow, existingCoaRes] = await Promise.all([
-    db
-      .prepare('SELECT vendor_profile FROM users WHERE uid = ? LIMIT 1')
-      .bind(businessId)
-      .first<{ vendor_profile: string | null }>(),
-    db
-      .prepare('SELECT account_code, normal_side FROM coa_accounts WHERE business_id = ? LIMIT 200')
-      .bind(businessId)
-      .all<CoaAccount>(),
-  ]);
-
-  let businessType: string | null = null;
-  if (userRow?.vendor_profile) {
-    try {
-      const parsed = JSON.parse(userRow.vendor_profile) as { business_type?: unknown };
-      if (typeof parsed?.business_type === 'string' && parsed.business_type.trim()) {
-        businessType = parsed.business_type.trim();
-      }
-    } catch {
-      // ignore malformed vendor_profile JSON
-    }
-  }
-
-  const existing = existingCoaRes.results || [];
-  if (existing.length > 0) {
-    return {
-      coaByCode: new Map(existing.map((c) => [c.account_code, c])),
-      businessType,
-    };
-  }
-
-  const seeded = seedChartOfAccountsForBusiness(businessId, businessType);
-  const stamp = new Date().toISOString();
-  const stmts = seeded.map((a) =>
-    db
-      .prepare(
-        'INSERT OR IGNORE INTO coa_accounts (business_id, account_code, name, account_type, normal_side, subtype, vertical_tag, is_system, active, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-      )
-      .bind(
-        a.business_id,
-        a.account_code,
-        a.name,
-        a.account_type,
-        a.normal_side,
-        a.subtype || null,
-        a.vertical_tag || null,
-        1,
-        1,
-        stamp
-      )
-  );
-  await executeD1Batches(db, stmts);
+): Promise<{
+  coaByCode: Map<string, CoaAccount>;
+  coa: CoaAccount[];
+  systemRoles: Record<string, string>;
+  businessType: string | null;
+}> {
+  const { business_type, coa, system_roles } = await loadBusinessCoaWithRoles(db, businessId);
   return {
-    coaByCode: new Map(seeded.map((c) => [c.account_code, c])),
-    businessType,
+    coaByCode: new Map((coa as CoaAccount[]).map((c) => [c.account_code, c])),
+    coa: coa as CoaAccount[],
+    systemRoles: system_roles,
+    businessType: business_type,
   };
 }
 
@@ -1130,7 +1086,10 @@ async function postFinancialJournalsForPush(opts: {
     return [];
   }
 
-  const { coaByCode, businessType } = await ensureBusinessCoa(opts.db, opts.businessId);
+  const { coaByCode, coa, systemRoles, businessType } = await ensureBusinessCoa(
+    opts.db,
+    opts.businessId
+  );
   const stmts: D1Statement[] = [];
   const postedIds: string[] = [];
 
@@ -1168,6 +1127,8 @@ async function postFinancialJournalsForPush(opts: {
       saleHeader: header,
       saleLines: linesRes.results,
       createdBy: opts.createdBy,
+      systemRoles,
+      coa,
     });
     if (!entry) continue;
     appendJournalStatements(opts.db, entry, coaByCode, stmts);
@@ -1198,6 +1159,8 @@ async function postFinancialJournalsForPush(opts: {
       restockHeader: header,
       restockLines: linesRes.results,
       createdBy: opts.createdBy,
+      systemRoles,
+      coa,
     });
     if (!entry) continue;
 

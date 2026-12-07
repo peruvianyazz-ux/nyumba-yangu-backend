@@ -1,4 +1,9 @@
-import { normalizeBusinessVerticalId, type BusinessVerticalId } from './businessVerticals.ts';
+import { normalizeBusinessVerticalId } from './businessVerticals.ts';
+import {
+  buildCoaFromTemplate,
+  resolveAccountCodeByRole,
+  resolveSystemRolesMap,
+} from './accounting/coaTemplates.ts';
 import type {
   AccountBalanceRollup,
   CoaAccount,
@@ -57,136 +62,11 @@ export function periodYmFromDate(isoDate?: string): string {
   return new Date().toISOString().slice(0, 7);
 }
 
-const CORE_IFRS_SME_ACCOUNTS: Array<{
-  account_code: string;
-  name: string;
-  account_type: ErpAccountType;
-  normal_side: ErpNormalSide;
-  subtype: string;
-}> = [
-  { account_code: '1010', name: 'Cash in Till & Drawer', account_type: 'ASSET', normal_side: 'DEBIT', subtype: 'cash' },
-  { account_code: '1020', name: 'M-Pesa Till / Paybill Wallet', account_type: 'ASSET', normal_side: 'DEBIT', subtype: 'cash' },
-  { account_code: '1030', name: 'Bank & PDQ Settlement Account', account_type: 'ASSET', normal_side: 'DEBIT', subtype: 'cash' },
-  { account_code: '1100', name: 'Accounts Receivable (Deni)', account_type: 'ASSET', normal_side: 'DEBIT', subtype: 'receivable' },
-  { account_code: '1150', name: 'Allowance for Expected Credit Loss (ECL)', account_type: 'ASSET', normal_side: 'CREDIT', subtype: 'contra_receivable' },
-  { account_code: '1300', name: 'Inventory Asset (WAC)', account_type: 'ASSET', normal_side: 'DEBIT', subtype: 'inventory' },
-  { account_code: '1350', name: 'Input VAT Receivable & Prepayments', account_type: 'ASSET', normal_side: 'DEBIT', subtype: 'tax_asset' },
-  { account_code: '1500', name: 'Property, Plant & Equipment', account_type: 'ASSET', normal_side: 'DEBIT', subtype: 'fixed_asset' },
-  { account_code: '1510', name: 'Accumulated Depreciation', account_type: 'ASSET', normal_side: 'CREDIT', subtype: 'contra_fixed_asset' },
-  { account_code: '2010', name: 'Accounts Payable (Suppliers)', account_type: 'LIABILITY', normal_side: 'CREDIT', subtype: 'payable' },
-  { account_code: '2100', name: 'KRA Output VAT & Tax Payable', account_type: 'LIABILITY', normal_side: 'CREDIT', subtype: 'tax_liability' },
-  { account_code: '2200', name: 'Staff Wages & Commission Liability', account_type: 'LIABILITY', normal_side: 'CREDIT', subtype: 'payroll_liability' },
-  { account_code: '2300', name: 'Unearned / Deferred Revenue', account_type: 'LIABILITY', normal_side: 'CREDIT', subtype: 'deferred_revenue' },
-  { account_code: '2400', name: 'Warranty & Service Reserves', account_type: 'LIABILITY', normal_side: 'CREDIT', subtype: 'reserve' },
-  { account_code: '3010', name: 'Owner Capital & Opening Equity', account_type: 'EQUITY', normal_side: 'CREDIT', subtype: 'capital' },
-  { account_code: '3020', name: 'Retained Earnings', account_type: 'EQUITY', normal_side: 'CREDIT', subtype: 'retained' },
-  { account_code: '3100', name: 'Owner Drawings', account_type: 'EQUITY', normal_side: 'DEBIT', subtype: 'drawings' },
-  { account_code: '4010', name: 'Sales & Merchandise Revenue', account_type: 'REVENUE', normal_side: 'CREDIT', subtype: 'operating_revenue' },
-  { account_code: '4020', name: 'Service, Route & Subscription Revenue', account_type: 'REVENUE', normal_side: 'CREDIT', subtype: 'operating_revenue' },
-  { account_code: '4030', name: 'Sales Returns & KRA Credit Notes', account_type: 'REVENUE', normal_side: 'DEBIT', subtype: 'contra_revenue' },
-  { account_code: '4100', name: 'Foreign Exchange Gain / (Loss)', account_type: 'REVENUE', normal_side: 'CREDIT', subtype: 'other_income' },
-  { account_code: '5010', name: 'Cost of Goods Sold (COGS)', account_type: 'EXPENSE', normal_side: 'DEBIT', subtype: 'cogs' },
-  { account_code: '5105', name: 'Batch Expiry, Spoilage & Shrinkage', account_type: 'EXPENSE', normal_side: 'DEBIT', subtype: 'cogs' },
-  { account_code: '5210', name: 'Payroll & Staff Commissions Expense', account_type: 'EXPENSE', normal_side: 'DEBIT', subtype: 'fixed_opex' },
-  { account_code: '5220', name: 'Fuel, Fleet & Delivery Logistics', account_type: 'EXPENSE', normal_side: 'DEBIT', subtype: 'operating_opex' },
-  { account_code: '5230', name: 'Rent, Utilities & Operating Expenses', account_type: 'EXPENSE', normal_side: 'DEBIT', subtype: 'fixed_opex' },
-  { account_code: '5240', name: 'Depreciation & Amortization Expense', account_type: 'EXPENSE', normal_side: 'DEBIT', subtype: 'non_cash_opex' },
-  { account_code: '5250', name: 'Bad Debt & ECL Provision Expense', account_type: 'EXPENSE', normal_side: 'DEBIT', subtype: 'provision_opex' },
-  { account_code: '5260', name: 'Maze Affiliate Commission Expense', account_type: 'EXPENSE', normal_side: 'DEBIT', subtype: 'selling_opex' },
-];
-
-const VERTICAL_SUBACCOUNT_ADDONS: Partial<
-  Record<
-    BusinessVerticalId,
-    Array<{
-      account_code: string;
-      name: string;
-      account_type: ErpAccountType;
-      normal_side: ErpNormalSide;
-      subtype: string;
-    }>
-  >
-> = {
-  'Pharmacy & Chemists': [
-    { account_code: '1210', name: 'Controlled & Batch-Tracked Drugs Inventory', account_type: 'ASSET', normal_side: 'DEBIT', subtype: 'inventory' },
-    { account_code: '5106', name: 'Near-Expiry Write-Off Reserve', account_type: 'EXPENSE', normal_side: 'DEBIT', subtype: 'cogs' },
-  ],
-  'Agrovet & Farm': [
-    { account_code: '1210', name: 'Agro-Chemicals & Seed Batch Inventory', account_type: 'ASSET', normal_side: 'DEBIT', subtype: 'inventory' },
-    { account_code: '5106', name: 'Cold-Chain & Agro Batch Shrinkage', account_type: 'EXPENSE', normal_side: 'DEBIT', subtype: 'cogs' },
-  ],
-  ISPs: [
-    { account_code: '1520', name: 'Fiber, CPE & Router Network Assets', account_type: 'ASSET', normal_side: 'DEBIT', subtype: 'fixed_asset' },
-    { account_code: '5235', name: 'Upstream Bandwidth & Backhaul Transit', account_type: 'EXPENSE', normal_side: 'DEBIT', subtype: 'fixed_opex' },
-  ],
-  'Real Estate': [
-    { account_code: '2310', name: 'Tenant Security Deposits Held', account_type: 'LIABILITY', normal_side: 'CREDIT', subtype: 'deposit' },
-    { account_code: '5235', name: 'Property Maintenance & Caretaker Fees', account_type: 'EXPENSE', normal_side: 'DEBIT', subtype: 'fixed_opex' },
-  ],
-  'Travelling & Transport': [
-    { account_code: '1520', name: 'PSV Fleet & Stage Equipment', account_type: 'ASSET', normal_side: 'DEBIT', subtype: 'fixed_asset' },
-    { account_code: '5225', name: 'SACCO Stage Levies & Route Tolls', account_type: 'EXPENSE', normal_side: 'DEBIT', subtype: 'operating_opex' },
-  ],
-  'Events & Planners': [
-    { account_code: '2310', name: 'Advance Event Deposits & Tickets Held', account_type: 'LIABILITY', normal_side: 'CREDIT', subtype: 'deferred_revenue' },
-    { account_code: '5225', name: 'Venue Hire, Sound & Production Costs', account_type: 'EXPENSE', normal_side: 'DEBIT', subtype: 'operating_opex' },
-  ],
-  Services: [
-    { account_code: '1210', name: 'Salon Consumables & Backbar Stock', account_type: 'ASSET', normal_side: 'DEBIT', subtype: 'inventory' },
-    { account_code: '5215', name: 'Stylist & Technician Commission Expense', account_type: 'EXPENSE', normal_side: 'DEBIT', subtype: 'operating_opex' },
-  ],
-  Food: [
-    { account_code: '1210', name: 'Kitchen Fresh Produce & Cold-Room Stock', account_type: 'ASSET', normal_side: 'DEBIT', subtype: 'inventory' },
-    { account_code: '5015', name: 'Kitchen Gas, Charcoal & Packaging', account_type: 'EXPENSE', normal_side: 'DEBIT', subtype: 'cogs' },
-  ],
-  Energy: [
-    { account_code: '1120', name: 'PAYG Solar Installment Receivables', account_type: 'ASSET', normal_side: 'DEBIT', subtype: 'receivable' },
-  ],
-  Furniture: [
-    { account_code: '1120', name: 'Hire-Purchase Furniture Receivables', account_type: 'ASSET', normal_side: 'DEBIT', subtype: 'receivable' },
-  ],
-  Electronics: [
-    { account_code: '1120', name: 'Device Lipa-Polepole Installment Receivables', account_type: 'ASSET', normal_side: 'DEBIT', subtype: 'receivable' },
-  ],
-  'Utilities & Tools': [
-    { account_code: '1120', name: 'Contractor Tool Installment Receivables', account_type: 'ASSET', normal_side: 'DEBIT', subtype: 'receivable' },
-  ],
-};
-
 export function seedChartOfAccountsForBusiness(
   businessId: string,
   businessType?: string | null
 ): CoaAccount[] {
-  const vertical = normalizeBusinessVerticalId(businessType);
-  const byCode = new Map<string, CoaAccount>();
-  for (const row of CORE_IFRS_SME_ACCOUNTS) {
-    byCode.set(row.account_code, {
-      business_id: businessId,
-      account_code: row.account_code,
-      name: row.name,
-      account_type: row.account_type,
-      normal_side: row.normal_side,
-      subtype: row.subtype,
-      vertical_tag: 'core',
-      is_system: true,
-      active: true,
-    });
-  }
-  const addons = VERTICAL_SUBACCOUNT_ADDONS[vertical] || [];
-  for (const add of addons) {
-    byCode.set(add.account_code, {
-      business_id: businessId,
-      account_code: add.account_code,
-      name: add.name,
-      account_type: add.account_type,
-      normal_side: add.normal_side,
-      subtype: add.subtype,
-      vertical_tag: vertical,
-      is_system: true,
-      active: true,
-    });
-  }
-  return Array.from(byCode.values()).sort((a, b) => a.account_code.localeCompare(b.account_code));
+  return buildCoaFromTemplate(businessId, businessType).coa;
 }
 
 export function seedAdminSaasChartOfAccounts(businessId = '__platform_admin__'): CoaAccount[] {
@@ -196,23 +76,24 @@ export function seedAdminSaasChartOfAccounts(businessId = '__platform_admin__'):
     account_type: ErpAccountType;
     normal_side: ErpNormalSide;
     subtype: string;
+    system_role?: string | null;
   }> = [
-    { account_code: '1010', name: 'Platform M-Pesa Paybill Clearing', account_type: 'ASSET', normal_side: 'DEBIT', subtype: 'cash' },
-    { account_code: '1020', name: 'Platform Bank Operating Account', account_type: 'ASSET', normal_side: 'DEBIT', subtype: 'cash' },
-    { account_code: '1100', name: 'Affiliate Commission Receivables (Vendors)', account_type: 'ASSET', normal_side: 'DEBIT', subtype: 'receivable' },
-    { account_code: '1500', name: 'Platform Equipment & Hardware', account_type: 'ASSET', normal_side: 'DEBIT', subtype: 'fixed_asset' },
-    { account_code: '2100', name: 'KRA Output VAT Payable (16%)', account_type: 'LIABILITY', normal_side: 'CREDIT', subtype: 'tax_liability' },
-    { account_code: '2200', name: 'Sales Agent Commissions Payable', account_type: 'LIABILITY', normal_side: 'CREDIT', subtype: 'payable' },
-    { account_code: '2310', name: 'Deferred Subscription Liability', account_type: 'LIABILITY', normal_side: 'CREDIT', subtype: 'deferred_revenue' },
-    { account_code: '3010', name: 'Platform Share Capital & Retained Surplus', account_type: 'EQUITY', normal_side: 'CREDIT', subtype: 'capital' },
-    { account_code: '4010', name: 'POS Subscription MRR Revenue', account_type: 'REVENUE', normal_side: 'CREDIT', subtype: 'saas_revenue' },
-    { account_code: '4020', name: 'Marketplace Sync Revenue', account_type: 'REVENUE', normal_side: 'CREDIT', subtype: 'saas_revenue' },
+    { account_code: '1010', name: 'Platform M-Pesa Paybill Clearing', account_type: 'ASSET', normal_side: 'DEBIT', subtype: 'cash', system_role: 'mpesa' },
+    { account_code: '1020', name: 'Platform Bank Operating Account', account_type: 'ASSET', normal_side: 'DEBIT', subtype: 'cash', system_role: 'bank' },
+    { account_code: '1100', name: 'Affiliate Commission Receivables (Vendors)', account_type: 'ASSET', normal_side: 'DEBIT', subtype: 'receivable', system_role: 'receivables' },
+    { account_code: '1500', name: 'Platform Equipment & Hardware', account_type: 'ASSET', normal_side: 'DEBIT', subtype: 'fixed_asset', system_role: 'fixed_assets' },
+    { account_code: '2100', name: 'KRA Output VAT Payable (16%)', account_type: 'LIABILITY', normal_side: 'CREDIT', subtype: 'tax_liability', system_role: 'vat_output' },
+    { account_code: '2200', name: 'Sales Agent Commissions Payable', account_type: 'LIABILITY', normal_side: 'CREDIT', subtype: 'payable', system_role: 'payables' },
+    { account_code: '2310', name: 'Deferred Subscription Liability', account_type: 'LIABILITY', normal_side: 'CREDIT', subtype: 'deferred_revenue', system_role: 'deferred_revenue' },
+    { account_code: '3010', name: 'Platform Share Capital & Retained Surplus', account_type: 'EQUITY', normal_side: 'CREDIT', subtype: 'capital', system_role: 'capital' },
+    { account_code: '4010', name: 'POS Subscription MRR Revenue', account_type: 'REVENUE', normal_side: 'CREDIT', subtype: 'saas_revenue', system_role: 'sales' },
+    { account_code: '4020', name: 'Marketplace Sync Revenue', account_type: 'REVENUE', normal_side: 'CREDIT', subtype: 'saas_revenue', system_role: 'service_revenue' },
     { account_code: '4030', name: 'eTIMS Add-On Revenue', account_type: 'REVENUE', normal_side: 'CREDIT', subtype: 'saas_revenue' },
     { account_code: '4040', name: 'Ad & Event Promo Revenue', account_type: 'REVENUE', normal_side: 'CREDIT', subtype: 'saas_revenue' },
     { account_code: '4045', name: 'Affiliate Commission Revenue', account_type: 'REVENUE', normal_side: 'CREDIT', subtype: 'affiliate_revenue' },
-    { account_code: '5210', name: 'Infra, Cloudflare, D1 & SMS API Costs', account_type: 'EXPENSE', normal_side: 'DEBIT', subtype: 'infra_cost' },
-    { account_code: '5220', name: 'Field Agent Commissions Expense', account_type: 'EXPENSE', normal_side: 'DEBIT', subtype: 'selling_opex' },
-    { account_code: '5230', name: 'Admin Operating Expenses', account_type: 'EXPENSE', normal_side: 'DEBIT', subtype: 'fixed_opex' },
+    { account_code: '5210', name: 'Infra, Cloudflare, D1 & SMS API Costs', account_type: 'EXPENSE', normal_side: 'DEBIT', subtype: 'infra_cost', system_role: 'cogs' },
+    { account_code: '5220', name: 'Field Agent Commissions Expense', account_type: 'EXPENSE', normal_side: 'DEBIT', subtype: 'selling_opex', system_role: 'commission_expense' },
+    { account_code: '5230', name: 'Admin Operating Expenses', account_type: 'EXPENSE', normal_side: 'DEBIT', subtype: 'fixed_opex', system_role: 'operating_expense' },
   ];
   return rows.map((r) => ({
     business_id: businessId,
@@ -220,10 +101,16 @@ export function seedAdminSaasChartOfAccounts(businessId = '__platform_admin__'):
     name: r.name,
     account_type: r.account_type,
     normal_side: r.normal_side,
+    normal_balance: r.normal_side,
+    parent_code: null,
+    level: 3,
     subtype: r.subtype,
     vertical_tag: 'admin_saas',
+    tags: ['admin_saas'],
+    system_role: r.system_role ?? null,
     is_system: true,
     active: true,
+    is_postable: true,
   }));
 }
 
@@ -354,11 +241,18 @@ export function buildJournalForPosSalesBatch(opts: {
   receiptNo: string;
   sales: VendorSale[];
   createdBy?: string;
+  systemRoles?: Partial<Record<string, string>>;
+  coa?: readonly CoaAccount[];
 }): JournalEntryRecord | null {
   const activeLines = opts.sales.filter((s) => s.rcpt_ty_cd !== 'R');
   if (activeLines.length === 0) return null;
 
   const vertical = normalizeBusinessVerticalId(opts.businessType);
+  const roles = resolveSystemRolesMap({
+    businessType: opts.businessType,
+    coa: opts.coa,
+    explicitRoles: opts.systemRoles,
+  });
   const lines: JournalLineInput[] = [];
 
   let cashDebit = 0;
@@ -404,20 +298,24 @@ export function buildJournalForPosSalesBatch(opts: {
 
   if (grossTotal <= 0) return null;
 
-  const installmentReceivableCode =
+  const isInstallmentVertical =
     vertical === 'Energy' ||
     vertical === 'Furniture' ||
     vertical === 'Electronics' ||
-    vertical === 'Utilities & Tools'
-      ? '1120'
-      : '1100';
+    vertical === 'Utilities & Tools';
+  const receivableCode = isInstallmentVertical
+    ? resolveAccountCodeByRole(roles, 'installment_receivables', opts.coa)
+    : resolveAccountCodeByRole(roles, 'receivables', opts.coa);
+  const cashCode = resolveAccountCodeByRole(roles, 'cash', opts.coa);
+  const mpesaCode = resolveAccountCodeByRole(roles, 'mpesa', opts.coa);
+  const bankCode = resolveAccountCodeByRole(roles, 'bank', opts.coa);
 
-  if (cashDebit > 0) lines.push({ account_code: '1010', debit_kes: cashDebit, credit_kes: 0, line_memo: 'POS Cash tender' });
-  if (mpesaDebit > 0) lines.push({ account_code: '1020', debit_kes: mpesaDebit, credit_kes: 0, line_memo: 'M-Pesa / QR tender' });
-  if (bankDebit > 0) lines.push({ account_code: '1030', debit_kes: bankDebit, credit_kes: 0, line_memo: 'Card PDQ / Bank tender' });
+  if (cashDebit > 0) lines.push({ account_code: cashCode, debit_kes: cashDebit, credit_kes: 0, line_memo: 'POS Cash tender' });
+  if (mpesaDebit > 0) lines.push({ account_code: mpesaCode, debit_kes: mpesaDebit, credit_kes: 0, line_memo: 'M-Pesa / QR tender' });
+  if (bankDebit > 0) lines.push({ account_code: bankCode, debit_kes: bankDebit, credit_kes: 0, line_memo: 'Card PDQ / Bank tender' });
   if (receivableDebit > 0) {
     lines.push({
-      account_code: installmentReceivableCode,
+      account_code: receivableCode,
       debit_kes: receivableDebit,
       credit_kes: 0,
       line_memo: 'Customer credit receivable (Deni)',
@@ -427,10 +325,10 @@ export function buildJournalForPosSalesBatch(opts: {
   const netRevenue = Math.max(0, round2(grossTotal - vatTotal));
   const revenueCode =
     vertical === 'Services' || vertical === 'Travelling & Transport' || vertical === 'Events & Planners'
-      ? '4020'
+      ? resolveAccountCodeByRole(roles, 'service_revenue', opts.coa)
       : vertical === 'ISPs' || vertical === 'Real Estate'
-        ? '2300' // Unearned revenue recognized on subscription/lease billing; recognizable monthly
-        : '4010';
+        ? resolveAccountCodeByRole(roles, 'deferred_revenue', opts.coa)
+        : resolveAccountCodeByRole(roles, 'sales', opts.coa);
 
   if (netRevenue > 0) {
     lines.push({
@@ -442,7 +340,7 @@ export function buildJournalForPosSalesBatch(opts: {
   }
   if (vatTotal > 0) {
     lines.push({
-      account_code: '2100',
+      account_code: resolveAccountCodeByRole(roles, 'vat_output', opts.coa),
       debit_kes: 0,
       credit_kes: vatTotal,
       line_memo: 'Output VAT (KRA eTIMS)',
@@ -451,14 +349,34 @@ export function buildJournalForPosSalesBatch(opts: {
 
   // Industry-specific automatic cost/reserve postings
   if (cogsTotal > 0) {
-    lines.push({ account_code: '5010', debit_kes: cogsTotal, credit_kes: 0, line_memo: 'COGS recognized' });
-    lines.push({ account_code: '1300', debit_kes: 0, credit_kes: cogsTotal, line_memo: 'Inventory relieved (WAC)' });
+    lines.push({
+      account_code: resolveAccountCodeByRole(roles, 'cogs', opts.coa),
+      debit_kes: cogsTotal,
+      credit_kes: 0,
+      line_memo: 'COGS recognized',
+    });
+    lines.push({
+      account_code: resolveAccountCodeByRole(roles, 'inventory', opts.coa),
+      debit_kes: 0,
+      credit_kes: cogsTotal,
+      line_memo: 'Inventory relieved (WAC)',
+    });
   }
   if (vertical === 'Services' && netRevenue > 0) {
     const commissionReserve = round2(netRevenue * 0.25);
     if (commissionReserve > 0) {
-      lines.push({ account_code: '5215', debit_kes: commissionReserve, credit_kes: 0, line_memo: 'Stylist commission accrual (25%)' });
-      lines.push({ account_code: '2200', debit_kes: 0, credit_kes: commissionReserve, line_memo: 'Staff commission liability' });
+      lines.push({
+        account_code: resolveAccountCodeByRole(roles, 'commission_expense', opts.coa),
+        debit_kes: commissionReserve,
+        credit_kes: 0,
+        line_memo: 'Stylist commission accrual (25%)',
+      });
+      lines.push({
+        account_code: resolveAccountCodeByRole(roles, 'payroll_liability', opts.coa),
+        debit_kes: 0,
+        credit_kes: commissionReserve,
+        line_memo: 'Staff commission liability',
+      });
     }
   } else if (
     (vertical === 'Energy' || vertical === 'Furniture' || vertical === 'Electronics' || vertical === 'Utilities & Tools') &&
@@ -466,8 +384,18 @@ export function buildJournalForPosSalesBatch(opts: {
   ) {
     const warrantyReserve = round2(netRevenue * 0.02);
     if (warrantyReserve > 0) {
-      lines.push({ account_code: '5230', debit_kes: warrantyReserve, credit_kes: 0, line_memo: 'Warranty provision (2%)' });
-      lines.push({ account_code: '2400', debit_kes: 0, credit_kes: warrantyReserve, line_memo: 'Warranty reserve liability' });
+      lines.push({
+        account_code: resolveAccountCodeByRole(roles, 'operating_expense', opts.coa),
+        debit_kes: warrantyReserve,
+        credit_kes: 0,
+        line_memo: 'Warranty provision (2%)',
+      });
+      lines.push({
+        account_code: resolveAccountCodeByRole(roles, 'warranty_reserve', opts.coa),
+        debit_kes: 0,
+        credit_kes: warrantyReserve,
+        line_memo: 'Warranty reserve liability',
+      });
     }
   }
 
@@ -496,8 +424,11 @@ export function buildJournalForCreditNote(opts: {
   cnSales: VendorSale[];
   restockInventory: boolean;
   createdBy?: string;
+  systemRoles?: Partial<Record<string, string>>;
+  coa?: readonly CoaAccount[];
 }): JournalEntryRecord | null {
   if (!opts.cnSales.length) return null;
+  const roles = resolveSystemRolesMap({ coa: opts.coa, explicitRoles: opts.systemRoles });
   let grossRefund = 0;
   let vatRefund = 0;
   let cogsRefund = 0;
@@ -523,20 +454,83 @@ export function buildJournalForCreditNote(opts: {
 
   const netReturn = Math.max(0, round2(grossRefund - vatRefund));
   const lines: JournalLineInput[] = [];
-  if (netReturn > 0) lines.push({ account_code: '4030', debit_kes: netReturn, credit_kes: 0, line_memo: `KRA Credit Note ${opts.cnReceiptNo}` });
-  if (vatRefund > 0) lines.push({ account_code: '2100', debit_kes: vatRefund, credit_kes: 0, line_memo: 'Output VAT reversed' });
-  if (cashOut > 0) lines.push({ account_code: '1010', debit_kes: 0, credit_kes: cashOut, line_memo: 'Cash refund' });
-  if (mpesaOut > 0) lines.push({ account_code: '1020', debit_kes: 0, credit_kes: mpesaOut, line_memo: 'M-Pesa refund' });
-  if (bankOut > 0) lines.push({ account_code: '1030', debit_kes: 0, credit_kes: bankOut, line_memo: 'Card/Bank refund' });
-  if (creditCancel > 0) lines.push({ account_code: '1100', debit_kes: 0, credit_kes: creditCancel, line_memo: 'Credit receivable reversed' });
+  if (netReturn > 0) {
+    lines.push({
+      account_code: resolveAccountCodeByRole(roles, 'sales_returns', opts.coa),
+      debit_kes: netReturn,
+      credit_kes: 0,
+      line_memo: `KRA Credit Note ${opts.cnReceiptNo}`,
+    });
+  }
+  if (vatRefund > 0) {
+    lines.push({
+      account_code: resolveAccountCodeByRole(roles, 'vat_output', opts.coa),
+      debit_kes: vatRefund,
+      credit_kes: 0,
+      line_memo: 'Output VAT reversed',
+    });
+  }
+  if (cashOut > 0) {
+    lines.push({
+      account_code: resolveAccountCodeByRole(roles, 'cash', opts.coa),
+      debit_kes: 0,
+      credit_kes: cashOut,
+      line_memo: 'Cash refund',
+    });
+  }
+  if (mpesaOut > 0) {
+    lines.push({
+      account_code: resolveAccountCodeByRole(roles, 'mpesa', opts.coa),
+      debit_kes: 0,
+      credit_kes: mpesaOut,
+      line_memo: 'M-Pesa refund',
+    });
+  }
+  if (bankOut > 0) {
+    lines.push({
+      account_code: resolveAccountCodeByRole(roles, 'bank', opts.coa),
+      debit_kes: 0,
+      credit_kes: bankOut,
+      line_memo: 'Card/Bank refund',
+    });
+  }
+  if (creditCancel > 0) {
+    lines.push({
+      account_code: resolveAccountCodeByRole(roles, 'receivables', opts.coa),
+      debit_kes: 0,
+      credit_kes: creditCancel,
+      line_memo: 'Credit receivable reversed',
+    });
+  }
 
   if (cogsRefund > 0) {
+    const cogsCode = resolveAccountCodeByRole(roles, 'cogs', opts.coa);
     if (opts.restockInventory) {
-      lines.push({ account_code: '1300', debit_kes: cogsRefund, credit_kes: 0, line_memo: 'Goods returned to inventory' });
-      lines.push({ account_code: '5010', debit_kes: 0, credit_kes: cogsRefund, line_memo: 'COGS reversed' });
+      lines.push({
+        account_code: resolveAccountCodeByRole(roles, 'inventory', opts.coa),
+        debit_kes: cogsRefund,
+        credit_kes: 0,
+        line_memo: 'Goods returned to inventory',
+      });
+      lines.push({
+        account_code: cogsCode,
+        debit_kes: 0,
+        credit_kes: cogsRefund,
+        line_memo: 'COGS reversed',
+      });
     } else {
-      lines.push({ account_code: '5105', debit_kes: cogsRefund, credit_kes: 0, line_memo: 'Damaged/expired return shrinkage' });
-      lines.push({ account_code: '5010', debit_kes: 0, credit_kes: cogsRefund, line_memo: 'Reclassify COGS to shrinkage' });
+      lines.push({
+        account_code: resolveAccountCodeByRole(roles, 'shrinkage', opts.coa),
+        debit_kes: cogsRefund,
+        credit_kes: 0,
+        line_memo: 'Damaged/expired return shrinkage',
+      });
+      lines.push({
+        account_code: cogsCode,
+        debit_kes: 0,
+        credit_kes: cogsRefund,
+        line_memo: 'Reclassify COGS to shrinkage',
+      });
     }
   }
 
@@ -565,15 +559,18 @@ export function buildJournalForDeniPayment(opts: {
   method: 'cash' | 'mpesa' | 'bank_transfer' | 'card' | 'wallet_qr';
   customerName?: string;
   createdBy?: string;
+  systemRoles?: Partial<Record<string, string>>;
+  coa?: readonly CoaAccount[];
 }): JournalEntryRecord | null {
   const amt = round2(opts.amountKes);
   if (amt <= 0) return null;
+  const roles = resolveSystemRolesMap({ coa: opts.coa, explicitRoles: opts.systemRoles });
   const cashAcct =
     opts.method === 'mpesa' || opts.method === 'wallet_qr'
-      ? '1020'
+      ? resolveAccountCodeByRole(roles, 'mpesa', opts.coa)
       : opts.method === 'bank_transfer' || opts.method === 'card'
-        ? '1030'
-        : '1010';
+        ? resolveAccountCodeByRole(roles, 'bank', opts.coa)
+        : resolveAccountCodeByRole(roles, 'cash', opts.coa);
   return buildBalancedJournalEntry({
     id: opts.journalId,
     business_id: opts.businessId,
@@ -586,7 +583,12 @@ export function buildJournalForDeniPayment(opts: {
     created_by: opts.createdBy,
     lines: [
       { account_code: cashAcct, debit_kes: amt, credit_kes: 0, line_memo: `Deni received via ${opts.method}` },
-      { account_code: '1100', debit_kes: 0, credit_kes: amt, line_memo: 'Reduce Accounts Receivable' },
+      {
+        account_code: resolveAccountCodeByRole(roles, 'receivables', opts.coa),
+        debit_kes: 0,
+        credit_kes: amt,
+        line_memo: 'Reduce Accounts Receivable',
+      },
     ],
   });
 }
@@ -599,8 +601,11 @@ export function buildJournalForRestocksAndExpenses(opts: {
   entryDate: string;
   restocks: VendorRestockPurchase[];
   createdBy?: string;
+  systemRoles?: Partial<Record<string, string>>;
+  coa?: readonly CoaAccount[];
 }): JournalEntryRecord | null {
   if (!opts.restocks.length) return null;
+  const roles = resolveSystemRolesMap({ coa: opts.coa, explicitRoles: opts.systemRoles });
   const lines: JournalLineInput[] = [];
   let invDebit = 0;
   let fleetDebit = 0;
@@ -634,12 +639,54 @@ export function buildJournalForRestocksAndExpenses(opts: {
     }
   }
 
-  if (invDebit > 0) lines.push({ account_code: '1300', debit_kes: invDebit, credit_kes: 0, line_memo: 'Inventory Asset (WAC Stock-In)' });
-  if (fleetDebit > 0) lines.push({ account_code: '5220', debit_kes: fleetDebit, credit_kes: 0, line_memo: 'Fuel & fleet expense' });
-  if (opexDebit > 0) lines.push({ account_code: '5230', debit_kes: opexDebit, credit_kes: 0, line_memo: 'Service / event operating cost' });
-  if (inputVatDebit > 0) lines.push({ account_code: '1350', debit_kes: inputVatDebit, credit_kes: 0, line_memo: 'Claimable eTIMS Input VAT' });
-  if (cashCredit > 0) lines.push({ account_code: '1010', debit_kes: 0, credit_kes: cashCredit, line_memo: 'Paid from cash / till' });
-  if (apCredit > 0) lines.push({ account_code: '2010', debit_kes: 0, credit_kes: apCredit, line_memo: 'Accounts Payable (Supplier Credit)' });
+  if (invDebit > 0) {
+    lines.push({
+      account_code: resolveAccountCodeByRole(roles, 'inventory', opts.coa),
+      debit_kes: invDebit,
+      credit_kes: 0,
+      line_memo: 'Inventory Asset (WAC Stock-In)',
+    });
+  }
+  if (fleetDebit > 0) {
+    lines.push({
+      account_code: resolveAccountCodeByRole(roles, 'fleet_expense', opts.coa),
+      debit_kes: fleetDebit,
+      credit_kes: 0,
+      line_memo: 'Fuel & fleet expense',
+    });
+  }
+  if (opexDebit > 0) {
+    lines.push({
+      account_code: resolveAccountCodeByRole(roles, 'operating_expense', opts.coa),
+      debit_kes: opexDebit,
+      credit_kes: 0,
+      line_memo: 'Service / event operating cost',
+    });
+  }
+  if (inputVatDebit > 0) {
+    lines.push({
+      account_code: resolveAccountCodeByRole(roles, 'vat_input', opts.coa),
+      debit_kes: inputVatDebit,
+      credit_kes: 0,
+      line_memo: 'Claimable eTIMS Input VAT',
+    });
+  }
+  if (cashCredit > 0) {
+    lines.push({
+      account_code: resolveAccountCodeByRole(roles, 'cash', opts.coa),
+      debit_kes: 0,
+      credit_kes: cashCredit,
+      line_memo: 'Paid from cash / till',
+    });
+  }
+  if (apCredit > 0) {
+    lines.push({
+      account_code: resolveAccountCodeByRole(roles, 'payables', opts.coa),
+      debit_kes: 0,
+      credit_kes: apCredit,
+      line_memo: 'Accounts Payable (Supplier Credit)',
+    });
+  }
   if (lines.length < 2) return null;
 
   const hasVerifiedB2b = opts.restocks.some((r) => Boolean(r.b2b_order_id || r.po_number));
@@ -665,6 +712,8 @@ export function buildJournalForDepreciation(opts: {
   entryDate: string;
   asset: FixedAssetRecord;
   createdBy?: string;
+  systemRoles?: Partial<Record<string, string>>;
+  coa?: readonly CoaAccount[];
 }): { entry: JournalEntryRecord | null; monthlyDepKes: number } {
   const depreciableBase = Math.max(0, round2(opts.asset.cost_kes - opts.asset.salvage_value_kes));
   const remainingDep = Math.max(0, round2(depreciableBase - opts.asset.accumulated_dep_kes));
@@ -675,6 +724,7 @@ export function buildJournalForDepreciation(opts: {
   const dep = Math.min(remainingDep, monthlyRaw);
   if (dep <= 0.01) return { entry: null, monthlyDepKes: 0 };
 
+  const roles = resolveSystemRolesMap({ coa: opts.coa, explicitRoles: opts.systemRoles });
   const entry = buildBalancedJournalEntry({
     id: opts.journalId,
     business_id: opts.businessId,
@@ -684,8 +734,18 @@ export function buildJournalForDepreciation(opts: {
     memo: `Straight-line depreciation · ${opts.asset.name}`,
     created_by: opts.createdBy,
     lines: [
-      { account_code: '5240', debit_kes: dep, credit_kes: 0, line_memo: `Monthly depreciation (${opts.asset.name})` },
-      { account_code: '1510', debit_kes: 0, credit_kes: dep, line_memo: 'Accumulated depreciation' },
+      {
+        account_code: resolveAccountCodeByRole(roles, 'depreciation_expense', opts.coa),
+        debit_kes: dep,
+        credit_kes: 0,
+        line_memo: `Monthly depreciation (${opts.asset.name})`,
+      },
+      {
+        account_code: resolveAccountCodeByRole(roles, 'accumulated_depreciation', opts.coa),
+        debit_kes: 0,
+        credit_kes: dep,
+        line_memo: 'Accumulated depreciation',
+      },
     ],
   });
   return { entry, monthlyDepKes: dep };
@@ -699,7 +759,16 @@ export function buildStatementsFromBalances(opts: {
   balances: AccountBalanceRollup[];
   periodYm: string;
   taxRegime?: string;
+  systemRoles?: Partial<Record<string, string>>;
 }): ErpFullStatements {
+  const roles = resolveSystemRolesMap({ coa: opts.coa, explicitRoles: opts.systemRoles });
+  const cashRoleCodes = new Set([
+    resolveAccountCodeByRole(roles, 'cash', opts.coa),
+    resolveAccountCodeByRole(roles, 'mpesa', opts.coa),
+    resolveAccountCodeByRole(roles, 'bank', opts.coa),
+  ]);
+  const vatOutputCode = resolveAccountCodeByRole(roles, 'vat_output', opts.coa);
+  const vatInputCode = resolveAccountCodeByRole(roles, 'vat_input', opts.coa);
   const periodBalances = opts.balances.filter((b) => b.period_ym === opts.periodYm);
   const cumulativeBalances = opts.balances.filter((b) => b.period_ym <= opts.periodYm);
 
@@ -745,6 +814,7 @@ export function buildStatementsFromBalances(opts: {
   let closingCash = 0;
 
   for (const acct of opts.coa) {
+    if (acct.is_postable === false) continue;
     const pAgg = periodAgg.get(acct.account_code) || { debit: 0, credit: 0 };
     const cAgg = cumAgg.get(acct.account_code) || { debit: 0, credit: 0 };
     const pSigned = round2(
@@ -769,7 +839,8 @@ export function buildStatementsFromBalances(opts: {
       });
     }
 
-    if (acct.subtype === 'cash') {
+    const isCashAcct = acct.subtype === 'cash' || cashRoleCodes.has(acct.account_code);
+    if (isCashAcct) {
       cashPeriodIn = round2(cashPeriodIn + pAgg.debit);
       cashPeriodOut = round2(cashPeriodOut + pAgg.credit);
       closingCash = round2(closingCash + cSigned);
@@ -824,7 +895,7 @@ export function buildStatementsFromBalances(opts: {
     } else if (acct.account_type === 'ASSET') {
       const assetNetEffect = round2(cAgg.debit - cAgg.credit);
       totalAssets = round2(totalAssets + assetNetEffect);
-      if (Math.abs(assetNetEffect) > 0.001 || acct.subtype === 'cash') {
+      if (Math.abs(assetNetEffect) > 0.001 || isCashAcct) {
         assetLines.push({
           account_code: acct.account_code,
           name: acct.name,
@@ -875,8 +946,8 @@ export function buildStatementsFromBalances(opts: {
   const grossProfit = round2(totalRevenue - totalCogs);
   const netProfit = round2(grossProfit - totalOpex);
 
-  const outputVatRow = cumAgg.get('2100') || { debit: 0, credit: 0 };
-  const inputVatRow = cumAgg.get('1350') || { debit: 0, credit: 0 };
+  const outputVatRow = cumAgg.get(vatOutputCode) || { debit: 0, credit: 0 };
+  const inputVatRow = cumAgg.get(vatInputCode) || { debit: 0, credit: 0 };
   const outputVatKes = Math.max(0, round2(outputVatRow.credit - outputVatRow.debit));
   const inputVatKes = Math.max(0, round2(inputVatRow.debit - inputVatRow.credit));
   const netVatPayable = Math.max(0, round2(outputVatKes - inputVatKes));

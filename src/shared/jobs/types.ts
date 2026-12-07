@@ -6,6 +6,8 @@ export const JOB_TYPES = [
   'stock_sync',
   'affiliate_reconcile',
   'forecast_ingest',
+  'recurring_journal',
+  'gl_integrity_check',
 ] as const;
 
 export type JobType = (typeof JOB_TYPES)[number];

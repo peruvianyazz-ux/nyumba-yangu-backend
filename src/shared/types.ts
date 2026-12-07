@@ -1977,10 +1977,17 @@ export interface CoaAccount {
   name: string;
   account_type: ErpAccountType;
   normal_side: ErpNormalSide;
+  normal_balance?: ErpNormalSide;
+  parent_code?: string | null;
+  level?: number;
   subtype?: string;
   vertical_tag?: string;
+  tags?: string[];
+  system_role?: string | null;
   is_system: boolean;
   active: boolean;
+  is_postable?: boolean;
+  updated_at?: string | null;
 }
 
 export interface JournalLineInput {
@@ -2002,7 +2009,12 @@ export type ErpJournalSourceType =
   | 'FX_REVAL'
   | 'AFFILIATE'
   | 'SAAS_BILLING'
-  | 'MANUAL';
+  | 'MANUAL'
+  | 'REVERSAL'
+  | 'ADJUSTMENT'
+  | 'RECURRING'
+  | 'INTER_BRANCH'
+  | 'SUSPENSE_CLEAR';
 
 export interface JournalEntryRecord {
   id: string;
@@ -2155,6 +2167,7 @@ export interface BusinessErpSummaryResponse {
   business_type: string;
   access_level: 'preview' | 'starter_taste' | 'growth_statements' | 'enterprise_actuarial';
   coa: CoaAccount[];
+  system_roles?: Record<string, string>;
   balances: AccountBalanceRollup[];
   starter_taste: ErpStarterTasteSummary;
   statements: ErpFullStatements;

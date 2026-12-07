@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../lib/api.ts';
+import { ChartOfAccountsPanel } from './accounting/ChartOfAccountsPanel.tsx';
 import {
   exportBankLoanReadinessDossierPdf,
   exportErpExcelWorkbook,
@@ -1318,6 +1319,15 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
             </>
           )}
 
+          {/* ---------------- CHART OF ACCOUNTS, HIERARCHY & SYSTEM ROLES ---------------- */}
+          <ChartOfAccountsPanel
+            sessionToken={sessionToken}
+            businessType={erp.business_type || businessType}
+            isReadOnlyRole={isReadOnlyRole}
+            onNotify={onNotify}
+            onCoaChanged={() => void loadErp(true)}
+          />
+
           {/* ---------------- STOREFRONT & AFFILIATE ROI ATTRIBUTION ---------------- */}
           <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1598,11 +1608,13 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
                       }
                       className="col-span-6 px-2.5 py-2 rounded-lg border border-slate-200 text-xs bg-white"
                     >
-                      {erp.coa.map((acct) => (
-                        <option key={acct.account_code} value={acct.account_code}>
-                          {acct.account_code} · {acct.name}
-                        </option>
-                      ))}
+                      {erp.coa
+                        .filter((acct) => acct.active && acct.is_postable !== false)
+                        .map((acct) => (
+                          <option key={acct.account_code} value={acct.account_code}>
+                            {acct.account_code} · {acct.name}
+                          </option>
+                        ))}
                     </select>
                     <input
                       type="number"

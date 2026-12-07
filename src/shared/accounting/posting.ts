@@ -3,6 +3,10 @@ import {
   periodYmFromDate,
   seedChartOfAccountsForBusiness,
 } from '../erpAccounting.ts';
+import {
+  resolveAccountCodeByRole,
+  resolveSystemRolesMap,
+} from './coaTemplates.ts';
 import { kesToMinor, minorToKes } from '../migration/normalizeVendorState.ts';
 import type {
   CoaAccount,
@@ -15,37 +19,6 @@ import type {
 export const INTER_BRANCH_DUE_FROM_CODE = '1190';
 export const INTER_BRANCH_DUE_TO_CODE = '2190';
 export const SUSPENSE_CLEARING_CODE = '2990';
-export const PREPAID_EXPENSE_CODE = '1360';
-export const ACCRUED_EXPENSE_CODE = '2250';
-export const PROVISIONS_LIABILITY_CODE = '2450';
-export const DEFERRED_REVENUE_CODE = '2300';
-export const OWNER_CAPITAL_CODE = '3010';
-export const RETAINED_EARNINGS_CODE = '3020';
-export const CAPITAL_RESERVES_CODE = '3030';
-export const OWNER_DRAWINGS_CODE = '3100';
-export const PURCHASE_DISCOUNT_RECEIVED_CODE = '4110';
-export const BANK_CHARGES_FEE_CODE = '5270';
-export const INTEREST_INCOME_CODE = '4120';
-export const GOODS_IN_TRANSIT_CODE = '1320';
-export const CONSIGNMENT_OUT_ASSET_CODE = '1330';
-export const CONSIGNOR_PAYABLE_CODE = '2020';
-export const LANDED_COST_CLEARING_CODE = '2260';
-export const INVENTORY_GAIN_RECOVERY_CODE = '4130';
-export const PURCHASE_PRICE_VARIANCE_CODE = '5110';
-export const INVENTORY_WRITEDOWN_EXPENSE_CODE = '5115';
-export const INVENTORY_IMPAIRMENT_EXPENSE_CODE = '5116';
-export const ROU_LEASE_ASSET_CODE = '1530';
-export const ROU_ACCUM_DEP_CODE = '1535';
-export const PPE_ACCUM_IMPAIRMENT_CODE = '1540';
-export const DEFERRED_TAX_ASSET_CODE = '1590';
-export const LEASE_LIABILITY_CODE = '2510';
-export const DEFERRED_TAX_LIABILITY_CODE = '2590';
-export const REVALUATION_RESERVE_CODE = '3040';
-export const ASSET_DISPOSAL_GAIN_CODE = '4140';
-export const ASSET_IMPAIRMENT_LOSS_CODE = '5245';
-export const ASSET_DISPOSAL_LOSS_CODE = '5246';
-export const LEASE_INTEREST_EXPENSE_CODE = '5280';
-export const DEFERRED_TAX_EXPENSE_CODE = '5290';
 
 export type AccountingPeriodStatus = 'OPEN' | 'SOFT_LOCKED' | 'LOCKED';
 
@@ -282,7 +255,13 @@ export function seedExtendedAccountingCoa(
   const base = seedChartOfAccountsForBusiness(businessId, businessType);
   const byCode = new Map<string, CoaAccountPostable>();
   for (const acct of base) {
-    byCode.set(acct.account_code, { ...acct, is_postable: true });
+    byCode.set(acct.account_code, {
+      ...acct,
+      normal_balance: acct.normal_balance || acct.normal_side,
+      level: acct.level ?? (acct.is_postable === false ? 2 : 3),
+      tags: acct.tags || [],
+      is_postable: acct.is_postable !== false,
+    });
   }
   const extras: CoaAccountPostable[] = [
     {
@@ -291,8 +270,13 @@ export function seedExtendedAccountingCoa(
       name: 'Inter-Branch Due-From (Receivable)',
       account_type: 'ASSET',
       normal_side: 'DEBIT',
+      normal_balance: 'DEBIT',
+      parent_code: '1105',
+      level: 3,
       subtype: 'inter_branch',
       vertical_tag: 'core',
+      tags: ['core', 'inter_branch'],
+      system_role: 'inter_branch_due_from',
       is_system: true,
       active: true,
       is_postable: true,
@@ -303,8 +287,13 @@ export function seedExtendedAccountingCoa(
       name: 'Inter-Branch Due-To (Payable)',
       account_type: 'LIABILITY',
       normal_side: 'CREDIT',
+      normal_balance: 'CREDIT',
+      parent_code: '2005',
+      level: 3,
       subtype: 'inter_branch',
       vertical_tag: 'core',
+      tags: ['core', 'inter_branch'],
+      system_role: 'inter_branch_due_to',
       is_system: true,
       active: true,
       is_postable: true,
@@ -315,332 +304,13 @@ export function seedExtendedAccountingCoa(
       name: 'Suspense & Unclassified Clearing',
       account_type: 'LIABILITY',
       normal_side: 'CREDIT',
+      normal_balance: 'CREDIT',
+      parent_code: '2005',
+      level: 3,
       subtype: 'suspense',
       vertical_tag: 'core',
-      is_system: true,
-      active: true,
-      is_postable: true,
-    },
-    {
-      business_id: businessId,
-      account_code: PREPAID_EXPENSE_CODE,
-      name: 'Prepaid Expenses Asset',
-      account_type: 'ASSET',
-      normal_side: 'DEBIT',
-      subtype: 'prepayment',
-      vertical_tag: 'core',
-      is_system: true,
-      active: true,
-      is_postable: true,
-    },
-    {
-      business_id: businessId,
-      account_code: ACCRUED_EXPENSE_CODE,
-      name: 'Accrued Expenses Payable',
-      account_type: 'LIABILITY',
-      normal_side: 'CREDIT',
-      subtype: 'accrual',
-      vertical_tag: 'core',
-      is_system: true,
-      active: true,
-      is_postable: true,
-    },
-    {
-      business_id: businessId,
-      account_code: PROVISIONS_LIABILITY_CODE,
-      name: 'Provisions & Contingencies Liability',
-      account_type: 'LIABILITY',
-      normal_side: 'CREDIT',
-      subtype: 'provision',
-      vertical_tag: 'core',
-      is_system: true,
-      active: true,
-      is_postable: true,
-    },
-    {
-      business_id: businessId,
-      account_code: CAPITAL_RESERVES_CODE,
-      name: 'Capital & Statutory Reserves',
-      account_type: 'EQUITY',
-      normal_side: 'CREDIT',
-      subtype: 'reserve',
-      vertical_tag: 'core',
-      is_system: true,
-      active: true,
-      is_postable: true,
-    },
-    {
-      business_id: businessId,
-      account_code: PURCHASE_DISCOUNT_RECEIVED_CODE,
-      name: 'Early-Payment Discounts Received',
-      account_type: 'REVENUE',
-      normal_side: 'CREDIT',
-      subtype: 'other_income',
-      vertical_tag: 'core',
-      is_system: true,
-      active: true,
-      is_postable: true,
-    },
-    {
-      business_id: businessId,
-      account_code: BANK_CHARGES_FEE_CODE,
-      name: 'Bank & M-Pesa Charges Expense',
-      account_type: 'EXPENSE',
-      normal_side: 'DEBIT',
-      subtype: 'bank_fee',
-      vertical_tag: 'core',
-      is_system: true,
-      active: true,
-      is_postable: true,
-    },
-    {
-      business_id: businessId,
-      account_code: INTEREST_INCOME_CODE,
-      name: 'Bank & M-Pesa Interest Income',
-      account_type: 'REVENUE',
-      normal_side: 'CREDIT',
-      subtype: 'interest_income',
-      vertical_tag: 'core',
-      is_system: true,
-      active: true,
-      is_postable: true,
-    },
-    {
-      business_id: businessId,
-      account_code: GOODS_IN_TRANSIT_CODE,
-      name: 'Goods in Transit',
-      account_type: 'ASSET',
-      normal_side: 'DEBIT',
-      subtype: 'inventory_transit',
-      vertical_tag: 'core',
-      is_system: true,
-      active: true,
-      is_postable: true,
-    },
-    {
-      business_id: businessId,
-      account_code: CONSIGNMENT_OUT_ASSET_CODE,
-      name: 'Consignment Stock Outbound',
-      account_type: 'ASSET',
-      normal_side: 'DEBIT',
-      subtype: 'inventory_consignment',
-      vertical_tag: 'core',
-      is_system: true,
-      active: true,
-      is_postable: true,
-    },
-    {
-      business_id: businessId,
-      account_code: CONSIGNOR_PAYABLE_CODE,
-      name: 'Consignor Payable (Consignment Sales)',
-      account_type: 'LIABILITY',
-      normal_side: 'CREDIT',
-      subtype: 'payable',
-      vertical_tag: 'core',
-      is_system: true,
-      active: true,
-      is_postable: true,
-    },
-    {
-      business_id: businessId,
-      account_code: LANDED_COST_CLEARING_CODE,
-      name: 'Landed Cost & Freight Clearing',
-      account_type: 'LIABILITY',
-      normal_side: 'CREDIT',
-      subtype: 'accrual',
-      vertical_tag: 'core',
-      is_system: true,
-      active: true,
-      is_postable: true,
-    },
-    {
-      business_id: businessId,
-      account_code: INVENTORY_GAIN_RECOVERY_CODE,
-      name: 'Inventory Count Gain & Valuation Recovery',
-      account_type: 'REVENUE',
-      normal_side: 'CREDIT',
-      subtype: 'other_income',
-      vertical_tag: 'core',
-      is_system: true,
-      active: true,
-      is_postable: true,
-    },
-    {
-      business_id: businessId,
-      account_code: PURCHASE_PRICE_VARIANCE_CODE,
-      name: 'Purchase Price Variance (PPV)',
-      account_type: 'EXPENSE',
-      normal_side: 'DEBIT',
-      subtype: 'cogs',
-      vertical_tag: 'core',
-      is_system: true,
-      active: true,
-      is_postable: true,
-    },
-    {
-      business_id: businessId,
-      account_code: INVENTORY_WRITEDOWN_EXPENSE_CODE,
-      name: 'Inventory Write-Down to NRV Expense',
-      account_type: 'EXPENSE',
-      normal_side: 'DEBIT',
-      subtype: 'cogs',
-      vertical_tag: 'core',
-      is_system: true,
-      active: true,
-      is_postable: true,
-    },
-    {
-      business_id: businessId,
-      account_code: INVENTORY_IMPAIRMENT_EXPENSE_CODE,
-      name: 'Inventory Impairment Loss',
-      account_type: 'EXPENSE',
-      normal_side: 'DEBIT',
-      subtype: 'cogs',
-      vertical_tag: 'core',
-      is_system: true,
-      active: true,
-      is_postable: true,
-    },
-    {
-      business_id: businessId,
-      account_code: ROU_LEASE_ASSET_CODE,
-      name: 'Right-of-Use (ROU) Lease Assets',
-      account_type: 'ASSET',
-      normal_side: 'DEBIT',
-      subtype: 'fixed_asset_rou',
-      vertical_tag: 'core',
-      is_system: true,
-      active: true,
-      is_postable: true,
-    },
-    {
-      business_id: businessId,
-      account_code: ROU_ACCUM_DEP_CODE,
-      name: 'Accumulated Depreciation - ROU Lease Assets',
-      account_type: 'ASSET',
-      normal_side: 'CREDIT',
-      subtype: 'contra_rou_asset',
-      vertical_tag: 'core',
-      is_system: true,
-      active: true,
-      is_postable: true,
-    },
-    {
-      business_id: businessId,
-      account_code: PPE_ACCUM_IMPAIRMENT_CODE,
-      name: 'Accumulated Impairment Loss - PPE',
-      account_type: 'ASSET',
-      normal_side: 'CREDIT',
-      subtype: 'contra_fixed_asset',
-      vertical_tag: 'core',
-      is_system: true,
-      active: true,
-      is_postable: true,
-    },
-    {
-      business_id: businessId,
-      account_code: DEFERRED_TAX_ASSET_CODE,
-      name: 'Deferred Tax Asset (Placeholder)',
-      account_type: 'ASSET',
-      normal_side: 'DEBIT',
-      subtype: 'deferred_tax_asset',
-      vertical_tag: 'core',
-      is_system: true,
-      active: true,
-      is_postable: true,
-    },
-    {
-      business_id: businessId,
-      account_code: LEASE_LIABILITY_CODE,
-      name: 'Lease Liability (IFRS 16)',
-      account_type: 'LIABILITY',
-      normal_side: 'CREDIT',
-      subtype: 'lease_liability',
-      vertical_tag: 'core',
-      is_system: true,
-      active: true,
-      is_postable: true,
-    },
-    {
-      business_id: businessId,
-      account_code: DEFERRED_TAX_LIABILITY_CODE,
-      name: 'Deferred Tax Liability (Placeholder)',
-      account_type: 'LIABILITY',
-      normal_side: 'CREDIT',
-      subtype: 'deferred_tax_liability',
-      vertical_tag: 'core',
-      is_system: true,
-      active: true,
-      is_postable: true,
-    },
-    {
-      business_id: businessId,
-      account_code: REVALUATION_RESERVE_CODE,
-      name: 'Revaluation Surplus Reserve (OCI)',
-      account_type: 'EQUITY',
-      normal_side: 'CREDIT',
-      subtype: 'revaluation_reserve',
-      vertical_tag: 'core',
-      is_system: true,
-      active: true,
-      is_postable: true,
-    },
-    {
-      business_id: businessId,
-      account_code: ASSET_DISPOSAL_GAIN_CODE,
-      name: 'Gain on Asset Disposal & Impairment Reversal',
-      account_type: 'REVENUE',
-      normal_side: 'CREDIT',
-      subtype: 'asset_disposal_gain',
-      vertical_tag: 'core',
-      is_system: true,
-      active: true,
-      is_postable: true,
-    },
-    {
-      business_id: businessId,
-      account_code: ASSET_IMPAIRMENT_LOSS_CODE,
-      name: 'Asset Impairment & Revaluation Loss',
-      account_type: 'EXPENSE',
-      normal_side: 'DEBIT',
-      subtype: 'non_cash_opex',
-      vertical_tag: 'core',
-      is_system: true,
-      active: true,
-      is_postable: true,
-    },
-    {
-      business_id: businessId,
-      account_code: ASSET_DISPOSAL_LOSS_CODE,
-      name: 'Loss on Fixed Asset Disposal',
-      account_type: 'EXPENSE',
-      normal_side: 'DEBIT',
-      subtype: 'asset_disposal_loss',
-      vertical_tag: 'core',
-      is_system: true,
-      active: true,
-      is_postable: true,
-    },
-    {
-      business_id: businessId,
-      account_code: LEASE_INTEREST_EXPENSE_CODE,
-      name: 'Lease Finance Interest Expense',
-      account_type: 'EXPENSE',
-      normal_side: 'DEBIT',
-      subtype: 'finance_cost',
-      vertical_tag: 'core',
-      is_system: true,
-      active: true,
-      is_postable: true,
-    },
-    {
-      business_id: businessId,
-      account_code: DEFERRED_TAX_EXPENSE_CODE,
-      name: 'Deferred Tax Expense / (Credit) Placeholder',
-      account_type: 'EXPENSE',
-      normal_side: 'DEBIT',
-      subtype: 'income_tax',
-      vertical_tag: 'core',
+      tags: ['core', 'suspense'],
+      system_role: 'suspense',
       is_system: true,
       active: true,
       is_postable: true,
@@ -1089,6 +759,8 @@ export function buildSuspenseJournalInput(opts: {
   memo: string;
   created_by?: string;
   created_at?: string;
+  systemRoles?: Partial<Record<string, string>>;
+  coa?: readonly CoaAccountPostable[];
 }): PostingJournalInput {
   const amt = Math.trunc(Number(opts.amount_minor || 0));
   if (!Number.isInteger(amt) || amt <= 0) {
@@ -1098,7 +770,11 @@ export function buildSuspenseJournalInput(opts: {
       400
     );
   }
-  const suspenseCode = (opts.suspense_account_code || SUSPENSE_CLEARING_CODE).trim();
+  const roles = resolveSystemRolesMap({ coa: opts.coa, explicitRoles: opts.systemRoles });
+  const suspenseCode = (
+    opts.suspense_account_code ||
+    resolveAccountCodeByRole(roles, 'suspense', opts.coa)
+  ).trim();
   const counterpart = opts.cash_or_counterpart_account.trim();
   const lines: PostingLineInput[] =
     opts.direction === 'INFLOW'
@@ -1163,6 +839,8 @@ export function buildSuspenseClearJournalInput(opts: {
   suspenseAccountCode?: string;
   createdBy?: string;
   createdAt?: string;
+  systemRoles?: Partial<Record<string, string>>;
+  coa?: readonly CoaAccountPostable[];
 }): PostingJournalInput {
   if (opts.suspenseEntry.suspense_cleared_by_journal_id) {
     throw new JournalPostingError(
@@ -1171,7 +849,11 @@ export function buildSuspenseClearJournalInput(opts: {
       409
     );
   }
-  const suspenseCode = (opts.suspenseAccountCode || SUSPENSE_CLEARING_CODE).trim();
+  const roles = resolveSystemRolesMap({ coa: opts.coa, explicitRoles: opts.systemRoles });
+  const suspenseCode = (
+    opts.suspenseAccountCode ||
+    resolveAccountCodeByRole(roles, 'suspense', opts.coa)
+  ).trim();
   const suspLines = opts.suspenseLines.filter((l) => l.account_code === suspenseCode);
   if (suspLines.length === 0) {
     throw new JournalPostingError(
@@ -1286,6 +968,8 @@ export function buildInterBranchJournalInputs(opts: {
   memo?: string;
   created_by?: string;
   created_at?: string;
+  systemRoles?: Partial<Record<string, string>>;
+  coa?: readonly CoaAccountPostable[];
 }): {
   fromBranchEntry: PostingJournalInput;
   toBranchEntry: PostingJournalInput;
@@ -1316,8 +1000,15 @@ export function buildInterBranchJournalInputs(opts: {
     );
   }
 
-  const dueFromCode = (opts.due_from_account_code || INTER_BRANCH_DUE_FROM_CODE).trim();
-  const dueToCode = (opts.due_to_account_code || INTER_BRANCH_DUE_TO_CODE).trim();
+  const roles = resolveSystemRolesMap({ coa: opts.coa, explicitRoles: opts.systemRoles });
+  const dueFromCode = (
+    opts.due_from_account_code ||
+    resolveAccountCodeByRole(roles, 'inter_branch_due_from', opts.coa)
+  ).trim();
+  const dueToCode = (
+    opts.due_to_account_code ||
+    resolveAccountCodeByRole(roles, 'inter_branch_due_to', opts.coa)
+  ).trim();
   const fromJournalId = makeJournalId('j_ibf');
   const toJournalId = makeJournalId('j_ibt');
   const baseMemo = (opts.memo || `Inter-branch transfer ${fromBranch} -> ${toBranch}`).trim();

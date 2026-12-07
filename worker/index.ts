@@ -248,6 +248,14 @@ import {
   hashShopperIdentifier,
   normalizeStoreSlug,
 } from '../src/shared/marketplaceErpCore.ts';
+import {
+  resolveAccountCodeByRole,
+  resolveSystemRolesMap,
+} from '../src/shared/accounting/coaTemplates.ts';
+import {
+  applyOnboardingCoaTemplate,
+  loadBusinessCoaWithRoles,
+} from './modules/accounting/coa.ts';
 import { kesToMinor } from '../src/shared/migration/normalizeVendorState.ts';
 import { createModuleRouter, mountModules } from './modules/registry.ts';
 import { appendAuditEventD1, enforceRules } from './modules/governance/enforce.ts';
@@ -313,6 +321,7 @@ export interface Env {
   DARAJA_KEK_SECRET?: string;
   ETIMS_KEK_SECRET?: string;
   MAZE_LICENSE_SECRET?: string;
+  R2_SIGNING_SECRET?: string;
   KRA_ETIMS_ENV?: string;
   KRA_ETIMS_OSCU_BASE_URL?: string;
 }
@@ -2127,6 +2136,7 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
     "CREATE TABLE IF NOT EXISTS canonical_media (media_id TEXT PRIMARY KEY, canonical_id TEXT NOT NULL, content_hash TEXT NOT NULL, r2_key TEXT NOT NULL, mime_type TEXT NOT NULL DEFAULT 'image/webp', width INTEGER NOT NULL DEFAULT 0, height INTEGER NOT NULL DEFAULT 0, size_bytes INTEGER NOT NULL DEFAULT 0, inline_fallback TEXT, uploaded_by TEXT NOT NULL, created_at TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS marketplace_orders (id TEXT PRIMARY KEY, order_code TEXT NOT NULL UNIQUE, parent_checkout_id TEXT, business_id TEXT NOT NULL, shop_name TEXT NOT NULL, store_slug TEXT NOT NULL, shopper_hash TEXT NOT NULL, shopper_name TEXT NOT NULL, shopper_phone TEXT NOT NULL, fulfillment_mode TEXT NOT NULL, delivery_address TEXT, payment_method TEXT NOT NULL, payment_status TEXT NOT NULL DEFAULT 'PENDING_VENDOR_DIRECT', vendor_mpesa_ref TEXT, subtotal_kes REAL NOT NULL DEFAULT 0, discount_kes REAL NOT NULL DEFAULT 0, total_kes REAL NOT NULL DEFAULT 0, items_json TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'NEW', redeemed_sale_id TEXT, kra_rcpt_no TEXT, source_surface TEXT NOT NULL DEFAULT 'shop_subdomain', referral_tag TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS affiliate_attributions (id TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE, code_type TEXT NOT NULL, shopper_hash TEXT NOT NULL, business_id TEXT NOT NULL, shop_name TEXT, sku_id TEXT, sku_name TEXT, promo_id TEXT, promo_title TEXT, discovery_timestamp TEXT NOT NULL, source_surface TEXT NOT NULL, referral_tag TEXT, discount_pct REAL NOT NULL DEFAULT 0, discount_kes REAL NOT NULL DEFAULT 0, order_total_kes REAL NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'CLAIMED', sale_id TEXT, kra_rcpt_no TEXT, commission_rate_pct REAL NOT NULL DEFAULT 0, commission_amount_kes REAL NOT NULL DEFAULT 0, billed_cycle_ym TEXT, billed_invoice_id TEXT, redeemed_at TEXT, created_at TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS coa_system_roles (business_id TEXT NOT NULL, role_key TEXT NOT NULL, account_code TEXT NOT NULL, verification_status TEXT NOT NULL DEFAULT 'VERIFIED', updated_at TEXT NOT NULL, PRIMARY KEY (business_id, role_key))",
   ];
   if (typeof db.batch === 'function') {
     await db.batch(createTableDdls.map((sql) => db.prepare(sql)));
@@ -2174,6 +2184,13 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
     "ALTER TABLE mpesa_payments ADD COLUMN payment_purpose TEXT NOT NULL DEFAULT 'AD_PROMOTION'",
     "ALTER TABLE subscription_payments ADD COLUMN payment_purpose TEXT NOT NULL DEFAULT 'SUBSCRIPTION'",
     'ALTER TABLE vendor_subscription_overrides ADD COLUMN lifetime_founding INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE coa_accounts ADD COLUMN normal_balance TEXT',
+    'ALTER TABLE coa_accounts ADD COLUMN parent_code TEXT',
+    'ALTER TABLE coa_accounts ADD COLUMN level INTEGER NOT NULL DEFAULT 3',
+    "ALTER TABLE coa_accounts ADD COLUMN tags TEXT DEFAULT '[]'",
+    'ALTER TABLE coa_accounts ADD COLUMN system_role TEXT',
+    'ALTER TABLE coa_accounts ADD COLUMN is_postable INTEGER NOT NULL DEFAULT 1',
+    'ALTER TABLE coa_accounts ADD COLUMN updated_at TEXT',
   ];
   for (const sql of alterColumns) {
     try {
@@ -2237,6 +2254,8 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
     'CREATE INDEX IF NOT EXISTS idx_marketplace_orders_code ON marketplace_orders (order_code)',
     'CREATE INDEX IF NOT EXISTS idx_affiliate_attr_biz ON affiliate_attributions (business_id, status, created_at DESC)',
     'CREATE INDEX IF NOT EXISTS idx_affiliate_attr_code ON affiliate_attributions (code)',
+    'CREATE INDEX IF NOT EXISTS idx_coa_accounts_biz_parent ON coa_accounts (business_id, parent_code)',
+    'CREATE INDEX IF NOT EXISTS idx_coa_system_roles_biz_acct ON coa_system_roles (business_id, account_code)',
   ];
   for (const sql of indexDdls) {
     try {
@@ -2292,6 +2311,10 @@ async function ensureBusinessCoaSeededEdge(
   businessType?: string | null
 ): Promise<CoaAccount[]> {
   await ensureExtendedTables(db);
+  if (businessId !== '__platform_admin__') {
+    const { coa } = await loadBusinessCoaWithRoles(db, businessId, businessType);
+    return coa as CoaAccount[];
+  }
   const existing = await db
     .prepare('SELECT business_id, account_code, name, account_type, normal_side, subtype, vertical_tag, is_system, active FROM coa_accounts WHERE business_id = ? ORDER BY account_code ASC')
     .bind(businessId)
@@ -2306,10 +2329,7 @@ async function ensureBusinessCoaSeededEdge(
       is_system: number;
       active: number;
     }>();
-  const seeded =
-    businessId === '__platform_admin__'
-      ? seedAdminSaasChartOfAccounts(businessId)
-      : seedChartOfAccountsForBusiness(businessId, businessType);
+  const seeded = seedAdminSaasChartOfAccounts(businessId);
 
   const have = new Map((existing.results || []).map((r) => [r.account_code, r]));
   const stamp = nowUtcIso();
@@ -2320,18 +2340,26 @@ async function ensureBusinessCoaSeededEdge(
       stmts.push(
         db
           .prepare(
-            'INSERT OR IGNORE INTO coa_accounts (business_id, account_code, name, account_type, normal_side, subtype, vertical_tag, is_system, active, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+            'INSERT OR IGNORE INTO coa_accounts (business_id, account_code, name, account_type, normal_side, normal_balance, parent_code, level, subtype, vertical_tag, tags, is_system, active, is_postable, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
           )
-          .bind(a.business_id, a.account_code, a.name, a.account_type, a.normal_side, a.subtype || null, a.vertical_tag || null, 1, 1, stamp)
-      );
-    } else if (
-      (a.account_code === '1300' || a.account_code === '1350') &&
-      (cur.name !== a.name || cur.subtype !== a.subtype)
-    ) {
-      stmts.push(
-        db
-          .prepare('UPDATE coa_accounts SET name = ?, subtype = ? WHERE business_id = ? AND account_code = ?')
-          .bind(a.name, a.subtype || null, businessId, a.account_code)
+          .bind(
+            a.business_id,
+            a.account_code,
+            a.name,
+            a.account_type,
+            a.normal_side,
+            a.normal_balance || a.normal_side,
+            a.parent_code ?? null,
+            a.level ?? 3,
+            a.subtype || null,
+            a.vertical_tag || null,
+            JSON.stringify(a.tags || []),
+            1,
+            1,
+            a.is_postable === false ? 0 : 1,
+            stamp,
+            stamp
+          )
       );
     }
   }
@@ -2456,6 +2484,7 @@ async function backfillBusinessErpIfEmptyEdge(
         cnSales: lines,
         restockInventory: Boolean(lines[0]?.refund_restocked),
         createdBy: user.username,
+        coa,
       });
       await postBalancedJournalEdge(db, cn, coa).catch(() => undefined);
     } else {
@@ -2468,6 +2497,7 @@ async function backfillBusinessErpIfEmptyEdge(
         receiptNo: lines[0]?.receipt_no || rcptId,
         sales: lines,
         createdBy: user.username,
+        coa,
       });
       await postBalancedJournalEdge(db, j, coa).catch(() => undefined);
     }
@@ -2480,6 +2510,7 @@ async function backfillBusinessErpIfEmptyEdge(
       entryDate: (restocksSlice[0]?.date || nowUtcIso()).slice(0, 10),
       restocks: restocksSlice,
       createdBy: user.username,
+      coa,
     });
     await postBalancedJournalEdge(db, rj, coa).catch(() => undefined);
   }
@@ -2529,6 +2560,9 @@ async function redeemAffiliateCodeOnSaleEdge(opts: {
     .catch(() => undefined);
 
   if (commissionKes > 0) {
+    const roleMap = resolveSystemRolesMap({ coa: opts.coa });
+    const affiliateExpAcct = resolveAccountCodeByRole(roleMap, 'affiliate_expense', opts.coa);
+    const payablesAcct = resolveAccountCodeByRole(roleMap, 'payables', opts.coa);
     const bizExp = buildBalancedJournalEntry({
       id: `j_aff_exp_${code}`,
       business_id: opts.user.uid,
@@ -2538,8 +2572,8 @@ async function redeemAffiliateCodeOnSaleEdge(opts: {
       memo: `Maze Affiliate Commission (${rate}%) · ${code}`,
       created_by: opts.user.username,
       lines: [
-        { account_code: '5260', debit_kes: commissionKes, credit_kes: 0, line_memo: `Attributed GMV KES ${gmv}` },
-        { account_code: '2010', debit_kes: 0, credit_kes: commissionKes, line_memo: 'Payable to Maze Platform' },
+        { account_code: affiliateExpAcct, debit_kes: commissionKes, credit_kes: 0, line_memo: `Attributed GMV KES ${gmv}` },
+        { account_code: payablesAcct, debit_kes: 0, credit_kes: commissionKes, line_memo: 'Payable to Maze Platform' },
       ],
     });
     await postBalancedJournalEdge(opts.db, bizExp, opts.coa).catch(() => undefined);
@@ -4182,6 +4216,12 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           )
           .run();
 
+        if (!isFirst && requestedRole === 'vendor') {
+          await applyOnboardingCoaTemplate(env.DB, uid, vendorProfile?.business_type).catch(
+            () => undefined
+          );
+        }
+
         const created = await env.DB.prepare('SELECT * FROM users WHERE uid = ?')
           .bind(uid)
           .first<DbUserRow>();
@@ -4373,10 +4413,15 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           )
           .run();
 
-        const token = await createSession(request, env.DB, user.uid);
         const refreshed = await env.DB.prepare('SELECT * FROM users WHERE uid = ?')
           .bind(user.uid)
           .first<DbUserRow>();
+        if (!promoteAdmin && (refreshed?.role || user.role) === 'vendor') {
+          await applyOnboardingCoaTemplate(env.DB, user.uid, nextProf?.business_type).catch(
+            () => undefined
+          );
+        }
+        const token = await createSession(request, env.DB, user.uid);
         const headers: Record<string, string> = {};
         if (body.web_cookie !== false) {
           headers['Set-Cookie'] = sessionCookieHeader(request, token, body.remember !== false);
@@ -4610,6 +4655,11 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           )
           .run();
 
+        if (nextRole === 'vendor') {
+          await applyOnboardingCoaTemplate(env.DB, user.uid, nextProfile?.business_type).catch(
+            () => undefined
+          );
+        }
         const refreshed = await env.DB.prepare('SELECT * FROM users WHERE uid = ?')
           .bind(user.uid)
           .first<DbUserRow>();
@@ -6595,6 +6645,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             entryDate: cleanDate,
             restocks: restockResult,
             createdBy: user.username,
+            coa,
           });
           await postBalancedJournalEdge(env.DB, rstJournal, coa).catch(() => undefined);
         }
@@ -7402,6 +7453,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             entryDate: receivedDate,
             restocks: receiveResult.addedRestocks,
             createdBy: verifiedBy,
+            coa,
           });
           await postBalancedJournalEdge(env.DB, postedJournal, coa).catch(() => undefined);
         }
@@ -8190,6 +8242,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             receiptNo: commitMeta.batchReceiptNo,
             sales: commitMeta.addedSales,
             createdBy: commitMeta.addedSales[0]?.cashier_name || user.username,
+            coa,
           });
           await postBalancedJournalEdge(env.DB, posJournal, coa).catch(() => undefined);
           const redeemCode = typeof body.redeem_code === 'string' ? body.redeem_code.trim() : '';
@@ -8584,6 +8637,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             method: manageMeta.method,
             customerName: manageMeta.customer,
             createdBy: user.username,
+            coa,
           });
           await postBalancedJournalEdge(env.DB, deniJournal, coa).catch(() => undefined);
         }
@@ -11061,6 +11115,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               receiptNo: batchId,
               sales: batchMeta.added_sales,
               createdBy: user.username,
+              coa,
             });
             await postBalancedJournalEdge(env.DB, bJournal, coa).catch(() => undefined);
           }
@@ -12165,6 +12220,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             cnSales: cnCommit.cnSales,
             restockInventory: shouldRestock,
             createdBy: user.username,
+            coa,
           });
           await postBalancedJournalEdge(env.DB, cnJournal, coa).catch(() => undefined);
         }
@@ -14572,8 +14628,14 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           loadVendorState(env.DB, user.uid),
           computeVendorEntitlementsEdge(env.DB, user),
         ]);
-        const coa = await backfillBusinessErpIfEmptyEdge(env.DB, user, state);
         const prof = parseVendorProfile(user.vendor_profile);
+        await backfillBusinessErpIfEmptyEdge(env.DB, user, state);
+        const { coa: loadedCoa, system_roles: systemRoles } = await loadBusinessCoaWithRoles(
+          env.DB,
+          user.uid,
+          prof?.business_type
+        );
+        const coa = loadedCoa as CoaAccount[];
 
         const [balRes, assetRes, jRes] = await Promise.all([
           env.DB
@@ -14597,6 +14659,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           balances,
           periodYm,
           taxRegime,
+          systemRoles,
         });
         const starterTaste = computeStarterTasteSummary({
           sales: state.sales || [],
@@ -14628,6 +14691,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           business_type: normalizeBusinessVerticalId(prof?.business_type),
           access_level: entitlements.feature_gates.erp_tier_access || 'preview',
           coa,
+          system_roles: systemRoles,
           balances,
           starter_taste: starterTaste,
           statements,
@@ -14737,8 +14801,19 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           .run();
 
         const prof = parseVendorProfile(user.vendor_profile);
-        const coa = await ensureBusinessCoaSeededEdge(env.DB, user.uid, prof?.business_type);
-        const fundingAcct = body.funding_account === '1010' ? '1010' : body.funding_account === '3010' ? '3010' : '1030';
+        const { coa: loadedCoa, system_roles: assetRoles } = await loadBusinessCoaWithRoles(
+          env.DB,
+          user.uid,
+          prof?.business_type
+        );
+        const coa = loadedCoa as CoaAccount[];
+        const fixedAssetsAcct = resolveAccountCodeByRole(assetRoles, 'fixed_assets', coa);
+        const fundingAcct =
+          body.funding_account === '1010'
+            ? resolveAccountCodeByRole(assetRoles, 'cash', coa)
+            : body.funding_account === '3010'
+              ? resolveAccountCodeByRole(assetRoles, 'capital', coa)
+              : resolveAccountCodeByRole(assetRoles, 'bank', coa);
         const capJournal = buildBalancedJournalEntry({
           id: `j_cap_${asset.id}`,
           business_id: user.uid,
@@ -14748,7 +14823,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           memo: `Fixed Asset Acquired · ${name}`,
           created_by: user.username,
           lines: [
-            { account_code: '1500', debit_kes: costKes, credit_kes: 0, line_memo: assetCat },
+            { account_code: fixedAssetsAcct, debit_kes: costKes, credit_kes: 0, line_memo: assetCat },
             { account_code: fundingAcct, debit_kes: 0, credit_kes: costKes, line_memo: 'Asset purchase funding' },
           ],
         });
@@ -14784,6 +14859,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             entryDate: `${periodYm}-28`,
             asset,
             createdBy: user.username,
+            coa,
           });
           if (!entry || monthlyDepKes <= 0) continue;
           await postBalancedJournalEdge(env.DB, entry, coa);

@@ -1,10 +1,14 @@
 import { buildBalancedJournalEntry } from '../erpAccounting.ts';
 import {
+  resolveAccountCodeByRole,
+  resolveSystemRolesMap,
+} from '../accounting/coaTemplates.ts';
+import {
   minorToKes,
   resolveEffectiveTaxRule,
   type TaxRateRuleRow,
 } from '../migration/normalizeVendorState.ts';
-import type { JournalEntryRecord, JournalLineInput } from '../types.ts';
+import type { CoaAccount, JournalEntryRecord, JournalLineInput } from '../types.ts';
 
 export interface AffiliateCommissionRuleRow {
   id: string;
@@ -109,15 +113,18 @@ export function buildJournalForAffiliateReconcile(opts: {
   taxMinor: number;
   createdBy: string;
   createdAt: string;
+  systemRoles?: Partial<Record<string, string>>;
+  coa?: readonly CoaAccount[];
 }): JournalEntryRecord | null {
   const commissionMinor = Math.max(0, Math.round(opts.commissionMinor));
   const taxMinor = Math.max(0, Math.round(opts.taxMinor));
   const totalPayableMinor = commissionMinor + taxMinor;
   if (totalPayableMinor <= 0) return null;
 
+  const roles = resolveSystemRolesMap({ coa: opts.coa, explicitRoles: opts.systemRoles });
   const lines: JournalLineInput[] = [
     {
-      account_code: '5260',
+      account_code: resolveAccountCodeByRole(roles, 'affiliate_expense', opts.coa),
       debit_kes: minorToKes(commissionMinor),
       credit_kes: 0,
       line_memo: `Affiliate commission (${opts.attributionId})`,
@@ -127,7 +134,7 @@ export function buildJournalForAffiliateReconcile(opts: {
 
   if (taxMinor > 0) {
     lines.push({
-      account_code: '1350',
+      account_code: resolveAccountCodeByRole(roles, 'vat_input', opts.coa),
       debit_kes: minorToKes(taxMinor),
       credit_kes: 0,
       line_memo: `Input VAT on affiliate commission (${opts.attributionId})`,
@@ -136,7 +143,7 @@ export function buildJournalForAffiliateReconcile(opts: {
   }
 
   lines.push({
-    account_code: '2010',
+    account_code: resolveAccountCodeByRole(roles, 'payables', opts.coa),
     debit_kes: 0,
     credit_kes: minorToKes(totalPayableMinor),
     line_memo: `Affiliate commission payable (${opts.attributionId})`,

@@ -34,6 +34,7 @@ import { api } from '../lib/api.ts';
 import { downloadTextPdf } from '../lib/pdfGenerator.ts';
 import { AdminSaasErpPanel } from './AdminSaasErpPanel.tsx';
 import { AdminFailedJobsPanel } from './jobs/AdminFailedJobsPanel.tsx';
+import { TenantStoragePanel } from './storage/TenantStoragePanel.tsx';
 import { ProductThumbnail } from './ProductThumbnail.tsx';
 import {
   SUBSCRIPTION_TIER_ORDER,
@@ -3979,6 +3980,14 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                   </button>
                 </div>
               </form>
+
+              <TenantStoragePanel
+                sessionToken={session.token}
+                allowBusinessOverride
+                onNotify={(msg, tone) =>
+                  setFeedback({ type: tone === 'err' ? 'err' : 'ok', text: msg })
+                }
+              />
 
               {/* Development Test Accounts (dev1-dev21, Exempt) */}
               <div className="bg-white rounded-2xl border border-indigo-200 p-4 space-y-3">
