@@ -282,3 +282,112 @@
   image-rendering: high-quality;
 }
 
+/* Reduce rounded corners on all buttons by 30% */
+button,
+[role="button"] {
+  --radius-xs: 0.0875rem;
+  --radius-sm: 0.175rem;
+  --radius-md: 0.2625rem;
+  --radius-lg: 0.35rem;
+  --radius-xl: 0.525rem;
+  --radius-2xl: 0.7rem;
+  --radius-3xl: 1.05rem;
+  --radius-4xl: 1.4rem;
+}
+
+button[class~="rounded"],
+[role="button"][class~="rounded"] {
+  border-radius: 0.175rem;
+}
+
+button[class~="rounded-t"],
+[role="button"][class~="rounded-t"] {
+  border-top-left-radius: 0.175rem;
+  border-top-right-radius: 0.175rem;
+}
+
+button[class~="rounded-b"],
+[role="button"][class~="rounded-b"] {
+  border-bottom-left-radius: 0.175rem;
+  border-bottom-right-radius: 0.175rem;
+}
+
+button[class~="rounded-bl"],
+[role="button"][class~="rounded-bl"] {
+  border-bottom-left-radius: 0.175rem;
+}
+
+button[class~="rounded-br"],
+[role="button"][class~="rounded-br"] {
+  border-bottom-right-radius: 0.175rem;
+}
+
+button[class~="rounded-[2px]"],
+[role="button"][class~="rounded-[2px]"] {
+  border-radius: 1.4px;
+}
+
+button[class~="rounded-[4px]"],
+[role="button"][class~="rounded-[4px]"] {
+  border-radius: 2.8px;
+}
+
+button[class~="rounded-[6px]"],
+[role="button"][class~="rounded-[6px]"] {
+  border-radius: 4.2px;
+}
+
+button[class~="rounded-[8px]"],
+[role="button"][class~="rounded-[8px]"] {
+  border-radius: 5.6px;
+}
+
+button[class~="rounded-[9px]"],
+[role="button"][class~="rounded-[9px]"] {
+  border-radius: 6.3px;
+}
+
+button[class~="rounded-[11px]"],
+[role="button"][class~="rounded-[11px]"] {
+  border-radius: 7.7px;
+}
+
+button[class~="rounded-[12px]"],
+[role="button"][class~="rounded-[12px]"] {
+  border-radius: 8.4px;
+}
+
+button[class~="rounded-[14px]"],
+[role="button"][class~="rounded-[14px]"] {
+  border-radius: 9.8px;
+}
+
+button[class~="rounded-[18px]"],
+[role="button"][class~="rounded-[18px]"] {
+  border-radius: 12.6px;
+}
+
+button[class~="rounded-[24px]"],
+[role="button"][class~="rounded-[24px]"] {
+  border-radius: 16.8px;
+}
+
+button[class~="rounded-[26px]"],
+[role="button"][class~="rounded-[26px]"] {
+  border-radius: 18.2px;
+}
+
+button[class~="rounded-[28px]"],
+[role="button"][class~="rounded-[28px]"] {
+  border-radius: 19.6px;
+}
+
+button[class~="rounded-full"],
+[role="button"][class~="rounded-full"] {
+  border-radius: 14px;
+}
+
+button[class~="rounded-full"]:is([class~="w-7"], [class~="w-8"], [class~="w-9"], [class~="p-1"]),
+[role="button"][class~="rounded-full"]:is([class~="w-7"], [class~="w-8"], [class~="w-9"], [class~="p-1"]) {
+  border-radius: 11px;
+}
