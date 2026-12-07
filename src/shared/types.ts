@@ -1996,6 +1996,10 @@ export interface JournalLineInput {
   credit_kes: number;
   line_memo?: string;
   dimension_tag?: string;
+  trans_currency?: string;
+  fx_rate_micros?: number;
+  trans_debit_minor?: number;
+  trans_credit_minor?: number;
 }
 
 export type ErpJournalSourceType =
@@ -2008,6 +2012,9 @@ export type ErpJournalSourceType =
   | 'PAYROLL'
   | 'DEPRECIATION'
   | 'FX_REVAL'
+  | 'FX_REALISED'
+  | 'INTERCOMPANY'
+  | 'CONSOLIDATION_ELIM'
   | 'AFFILIATE'
   | 'SAAS_BILLING'
   | 'MANUAL'
@@ -2064,6 +2071,10 @@ export interface JournalEntryRecord {
   memo: string;
   currency: ErpCurrencyCode;
   fx_rate: number;
+  trans_currency?: string;
+  functional_currency?: string;
+  fx_rate_micros?: number;
+  trans_total_minor?: number;
   total_debit_kes: number;
   total_credit_kes: number;
   created_by?: string;
