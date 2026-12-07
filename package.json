@@ -13,6 +13,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
+    "test": "tsx --test \"firestore.rules.test.ts\" \"src/**/*.test.ts\" \"tests/**/*.test.ts\"",
     "dev:worker": "npx --yes wrangler@4 dev --persist-to .wrangler/state",
     "migrate:local": "npx --yes wrangler@4 d1 migrations apply maze-db --local --persist-to .wrangler/state",
     "check:migrations": "tsx scripts/check-migrations.ts",

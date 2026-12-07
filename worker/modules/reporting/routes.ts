@@ -222,17 +222,53 @@ async function queryBalancesAggregated(
   if (canUseAccountBalances) {
     const sql = opts.fromPeriodYm
       ? `SELECT account_code,
-                SUM(debit_total_minor) AS debit_total_minor,
-                SUM(credit_total_minor) AS credit_total_minor,
-                SUM(net_balance_minor) AS net_balance_minor
+                COALESCE(SUM(
+                  CASE
+                    WHEN COALESCE(debit_total_minor, 0) != 0 OR COALESCE(credit_total_minor, 0) != 0 OR COALESCE(net_balance_minor, 0) != 0
+                    THEN COALESCE(debit_total_minor, 0)
+                    ELSE CAST(ROUND(COALESCE(debit_total, 0) * 100) AS INTEGER)
+                  END
+                ), 0) AS debit_total_minor,
+                COALESCE(SUM(
+                  CASE
+                    WHEN COALESCE(debit_total_minor, 0) != 0 OR COALESCE(credit_total_minor, 0) != 0 OR COALESCE(net_balance_minor, 0) != 0
+                    THEN COALESCE(credit_total_minor, 0)
+                    ELSE CAST(ROUND(COALESCE(credit_total, 0) * 100) AS INTEGER)
+                  END
+                ), 0) AS credit_total_minor,
+                COALESCE(SUM(
+                  CASE
+                    WHEN COALESCE(debit_total_minor, 0) != 0 OR COALESCE(credit_total_minor, 0) != 0 OR COALESCE(net_balance_minor, 0) != 0
+                    THEN COALESCE(net_balance_minor, 0)
+                    ELSE CAST(ROUND(COALESCE(net_balance, 0) * 100) AS INTEGER)
+                  END
+                ), 0) AS net_balance_minor
          FROM account_balances
          WHERE business_id = ? AND period_ym >= ? AND period_ym <= ?
          GROUP BY account_code
          LIMIT 250`
       : `SELECT account_code,
-                SUM(debit_total_minor) AS debit_total_minor,
-                SUM(credit_total_minor) AS credit_total_minor,
-                SUM(net_balance_minor) AS net_balance_minor
+                COALESCE(SUM(
+                  CASE
+                    WHEN COALESCE(debit_total_minor, 0) != 0 OR COALESCE(credit_total_minor, 0) != 0 OR COALESCE(net_balance_minor, 0) != 0
+                    THEN COALESCE(debit_total_minor, 0)
+                    ELSE CAST(ROUND(COALESCE(debit_total, 0) * 100) AS INTEGER)
+                  END
+                ), 0) AS debit_total_minor,
+                COALESCE(SUM(
+                  CASE
+                    WHEN COALESCE(debit_total_minor, 0) != 0 OR COALESCE(credit_total_minor, 0) != 0 OR COALESCE(net_balance_minor, 0) != 0
+                    THEN COALESCE(credit_total_minor, 0)
+                    ELSE CAST(ROUND(COALESCE(credit_total, 0) * 100) AS INTEGER)
+                  END
+                ), 0) AS credit_total_minor,
+                COALESCE(SUM(
+                  CASE
+                    WHEN COALESCE(debit_total_minor, 0) != 0 OR COALESCE(credit_total_minor, 0) != 0 OR COALESCE(net_balance_minor, 0) != 0
+                    THEN COALESCE(net_balance_minor, 0)
+                    ELSE CAST(ROUND(COALESCE(net_balance, 0) * 100) AS INTEGER)
+                  END
+                ), 0) AS net_balance_minor
          FROM account_balances
          WHERE business_id = ? AND period_ym <= ?
          GROUP BY account_code
@@ -273,12 +309,15 @@ async function queryBalancesAggregated(
     binds.push(opts.branchId);
   }
 
+  const lineDebitExpr = `CASE WHEN COALESCE(jl.debit_minor, 0) != 0 OR COALESCE(jl.credit_minor, 0) != 0 THEN COALESCE(jl.debit_minor, 0) ELSE CAST(ROUND(COALESCE(jl.debit_kes, 0) * 100) AS INTEGER) END`;
+  const lineCreditExpr = `CASE WHEN COALESCE(jl.debit_minor, 0) != 0 OR COALESCE(jl.credit_minor, 0) != 0 THEN COALESCE(jl.credit_minor, 0) ELSE CAST(ROUND(COALESCE(jl.credit_kes, 0) * 100) AS INTEGER) END`;
+
   const res = await db
     .prepare(
       `SELECT jl.account_code AS account_code,
-              SUM(jl.debit_minor) AS debit_total_minor,
-              SUM(jl.credit_minor) AS credit_total_minor,
-              SUM(jl.debit_minor - jl.credit_minor) AS net_balance_minor
+              COALESCE(SUM(${lineDebitExpr}), 0) AS debit_total_minor,
+              COALESCE(SUM(${lineCreditExpr}), 0) AS credit_total_minor,
+              COALESCE(SUM((${lineDebitExpr}) - (${lineCreditExpr})), 0) AS net_balance_minor
        FROM journal_lines jl
        INNER JOIN journal_entries je
          ON je.id = jl.journal_id AND je.business_id = jl.business_id
@@ -339,10 +378,15 @@ async function queryDirectCashCounterparts(
     binds.push(opts.branchId);
   }
 
+  const cashDebitExpr = `CASE WHEN COALESCE(jl.debit_minor, 0) != 0 OR COALESCE(jl.credit_minor, 0) != 0 THEN COALESCE(jl.debit_minor, 0) ELSE CAST(ROUND(COALESCE(jl.debit_kes, 0) * 100) AS INTEGER) END`;
+  const cashCreditExpr = `CASE WHEN COALESCE(jl.debit_minor, 0) != 0 OR COALESCE(jl.credit_minor, 0) != 0 THEN COALESCE(jl.credit_minor, 0) ELSE CAST(ROUND(COALESCE(jl.credit_kes, 0) * 100) AS INTEGER) END`;
+  const cpDebitExpr = `CASE WHEN COALESCE(jl2.debit_minor, 0) != 0 OR COALESCE(jl2.credit_minor, 0) != 0 THEN COALESCE(jl2.debit_minor, 0) ELSE CAST(ROUND(COALESCE(jl2.debit_kes, 0) * 100) AS INTEGER) END`;
+  const cpCreditExpr = `CASE WHEN COALESCE(jl2.debit_minor, 0) != 0 OR COALESCE(jl2.credit_minor, 0) != 0 THEN COALESCE(jl2.credit_minor, 0) ELSE CAST(ROUND(COALESCE(jl2.credit_kes, 0) * 100) AS INTEGER) END`;
+
   const sql = `
     WITH cash_j AS (
       SELECT jl.journal_id,
-             SUM(jl.debit_minor - jl.credit_minor) AS cash_delta_minor
+             SUM((${cashDebitExpr}) - (${cashCreditExpr})) AS cash_delta_minor
       FROM journal_lines jl
       INNER JOIN journal_entries je
         ON je.id = jl.journal_id AND je.business_id = jl.business_id
@@ -353,7 +397,7 @@ async function queryDirectCashCounterparts(
     non_cash AS (
       SELECT jl2.journal_id,
              jl2.account_code,
-             SUM(jl2.credit_minor - jl2.debit_minor) AS cp_net_minor
+             SUM((${cpCreditExpr}) - (${cpDebitExpr})) AS cp_net_minor
       FROM journal_lines jl2
       INNER JOIN cash_j cj ON cj.journal_id = jl2.journal_id
       WHERE ${ncWhere.join(' AND ')}
@@ -1065,8 +1109,16 @@ export const reportingModule: WorkerModule = {
                 jl.account_code,
                 coa.name AS account_name,
                 jl.branch_id,
-                jl.debit_minor,
-                jl.credit_minor,
+                CASE
+                  WHEN COALESCE(jl.debit_minor, 0) != 0 OR COALESCE(jl.credit_minor, 0) != 0
+                  THEN COALESCE(jl.debit_minor, 0)
+                  ELSE CAST(ROUND(COALESCE(jl.debit_kes, 0) * 100) AS INTEGER)
+                END AS debit_minor,
+                CASE
+                  WHEN COALESCE(jl.debit_minor, 0) != 0 OR COALESCE(jl.credit_minor, 0) != 0
+                  THEN COALESCE(jl.credit_minor, 0)
+                  ELSE CAST(ROUND(COALESCE(jl.credit_kes, 0) * 100) AS INTEGER)
+                END AS credit_minor,
                 jl.line_memo,
                 je.entry_date,
                 je.period_ym,

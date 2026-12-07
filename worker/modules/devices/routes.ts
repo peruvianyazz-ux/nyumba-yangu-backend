@@ -7,9 +7,15 @@ import {
   buildOfflineSaleWithEffectiveTaxAndPosting,
   type OfflineQueuedSaleInput,
 } from '../../../src/shared/offlineSync/offlineSalePosting.ts';
+import { periodYmFromDate } from '../../../src/shared/erpAccounting.ts';
 import type { CoaAccount, JournalEntryRecord, SalePaymentMethod } from '../../../src/shared/types.ts';
 import type { Env } from '../../index.ts';
 import { loadBusinessCoaWithRoles } from '../accounting/coa.ts';
+import {
+  assertAccountingPeriodOpen,
+  findExistingJournalId,
+  prepareBalancedJournalRecordStatements,
+} from '../accounting/posting.ts';
 import {
   GuardError,
   jsonResponse,
@@ -289,75 +295,8 @@ function appendSaleStatements(
 
   if (!entry) return;
 
-  stmts.push(
-    db
-      .prepare(
-        'INSERT OR IGNORE INTO journal_entries (id, business_id, legal_entity_id, branch_id, entry_date, period_ym, source_type, source_id, memo, currency, fx_rate, total_debit_kes, total_credit_kes, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-      )
-      .bind(
-        entry.id,
-        entry.business_id,
-        entry.legal_entity_id || null,
-        entry.branch_id || null,
-        entry.entry_date,
-        entry.period_ym,
-        entry.source_type,
-        entry.source_id || null,
-        entry.memo,
-        entry.currency || 'KES',
-        entry.fx_rate || 1,
-        entry.total_debit_kes,
-        entry.total_credit_kes,
-        entry.created_by || null,
-        entry.created_at
-      )
-  );
-
-  const journalLines = entry.lines || [];
-  for (let i = 0; i < journalLines.length; i += 1) {
-    const ln = journalLines[i];
-    const acct = coaByCode.get(ln.account_code);
-    const debitNormal = acct ? acct.normal_side === 'DEBIT' : true;
-    const netDelta = debitNormal ? ln.debit_kes - ln.credit_kes : ln.credit_kes - ln.debit_kes;
-    stmts.push(
-      db
-        .prepare(
-          'INSERT OR IGNORE INTO journal_lines (id, journal_id, business_id, period_ym, account_code, debit_kes, credit_kes, line_memo, dimension_tag) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
-        )
-        .bind(
-          `${entry.id}_l${i + 1}`,
-          entry.id,
-          entry.business_id,
-          entry.period_ym,
-          ln.account_code,
-          ln.debit_kes,
-          ln.credit_kes,
-          ln.line_memo || null,
-          ln.dimension_tag || null
-        )
-    );
-    stmts.push(
-      db
-        .prepare(
-          `INSERT INTO account_balances (business_id, account_code, period_ym, debit_total, credit_total, net_balance, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT(business_id, account_code, period_ym) DO UPDATE SET
-             debit_total = debit_total + excluded.debit_total,
-             credit_total = credit_total + excluded.credit_total,
-             net_balance = net_balance + excluded.net_balance,
-             updated_at = excluded.updated_at`
-        )
-        .bind(
-          entry.business_id,
-          ln.account_code,
-          entry.period_ym,
-          ln.debit_kes,
-          ln.credit_kes,
-          netDelta,
-          entry.created_at
-        )
-    );
-  }
+  const prepared = prepareBalancedJournalRecordStatements(db, entry, coaByCode);
+  stmts.push(...prepared.statements);
 }
 
 export const devicesSyncModule: WorkerModule = {
@@ -660,6 +599,7 @@ export const devicesSyncModule: WorkerModule = {
       const journalIds: string[] = [];
       const stmts: D1Statement[] = [];
       const seenInRequest = new Set<string>();
+      const seenPeriods = new Set<string>();
 
       for (const sale of parsedSales) {
         if (seenInRequest.has(sale.sale_uuid) || existingByUuid.has(sale.sale_uuid)) {
@@ -684,23 +624,43 @@ export const devicesSyncModule: WorkerModule = {
           coa: coaInfo.coa,
         });
 
+        let entryToPost = posting.entry;
+        if (entryToPost) {
+          const dupJournalId = await findExistingJournalId(env.DB, entryToPost);
+          if (dupJournalId) {
+            entryToPost = null;
+          } else {
+            const pYm = entryToPost.period_ym || periodYmFromDate(entryToPost.entry_date);
+            if (!seenPeriods.has(pYm)) {
+              await assertAccountingPeriodOpen(env.DB, businessId, pYm);
+              seenPeriods.add(pYm);
+            }
+          }
+        } else {
+          const pYm = periodYmFromDate(posting.saleHeader.sale_date);
+          if (!seenPeriods.has(pYm)) {
+            await assertAccountingPeriodOpen(env.DB, businessId, pYm);
+            seenPeriods.add(pYm);
+          }
+        }
+
         appendSaleStatements(
           env.DB,
           posting.saleHeader,
           posting.saleLines,
-          posting.entry,
+          entryToPost,
           coaInfo.coaByCode,
           stmts
         );
 
-        if (posting.entry) {
-          journalIds.push(posting.entry.id);
+        if (entryToPost) {
+          journalIds.push(entryToPost.id);
         }
         results.push({
           sale_uuid: sale.sale_uuid,
           sale_id: posting.saleHeader.id,
           status: 'synced',
-          journal_id: posting.entry?.id ?? null,
+          journal_id: entryToPost?.id ?? null,
         });
       }
 

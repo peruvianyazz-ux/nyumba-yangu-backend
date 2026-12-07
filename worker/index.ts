@@ -256,7 +256,14 @@ import {
   applyOnboardingCoaTemplate,
   loadBusinessCoaWithRoles,
 } from './modules/accounting/coa.ts';
+import {
+  assertAccountingPeriodOpen,
+  findExistingJournalId,
+  prepareBalancedJournalRecordStatements,
+} from './modules/accounting/posting.ts';
+import { JournalPostingError, type JournalEntryKind } from '../src/shared/accounting/posting.ts';
 import { kesToMinor } from '../src/shared/migration/normalizeVendorState.ts';
+import { GuardError } from './modules/_shared/guards.ts';
 import { createModuleRouter, mountModules } from './modules/registry.ts';
 import { appendAuditEventD1, enforceRules } from './modules/governance/enforce.ts';
 import { runScheduledJobsBatch } from './modules/jobs/scheduled.ts';
@@ -2087,14 +2094,17 @@ function withCors(req: Request, res: Response): Response {
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 }
 
-let extendedTablesEnsured = false;
+const ensuredExtendedDbs = new WeakSet<D1Database>();
 async function ensureExtendedTables(db: D1Database): Promise<void> {
-  if (extendedTablesEnsured) return;
+  if (ensuredExtendedDbs.has(db)) return;
 
   try {
-    const schemaMarker = await kvGet(db, 'schema:extended_v13');
-    if (schemaMarker === '1') {
-      extendedTablesEnsured = true;
+    const [schemaMarker, ledgerMarker] = await Promise.all([
+      kvGet(db, 'schema:extended_v13'),
+      kvGet(db, 'schema:extended_ledger_v1'),
+    ]);
+    if (schemaMarker === '1' && ledgerMarker === '1') {
+      ensuredExtendedDbs.add(db);
       return;
     }
   } catch {
@@ -2137,6 +2147,7 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
     "CREATE TABLE IF NOT EXISTS marketplace_orders (id TEXT PRIMARY KEY, order_code TEXT NOT NULL UNIQUE, parent_checkout_id TEXT, business_id TEXT NOT NULL, shop_name TEXT NOT NULL, store_slug TEXT NOT NULL, shopper_hash TEXT NOT NULL, shopper_name TEXT NOT NULL, shopper_phone TEXT NOT NULL, fulfillment_mode TEXT NOT NULL, delivery_address TEXT, payment_method TEXT NOT NULL, payment_status TEXT NOT NULL DEFAULT 'PENDING_VENDOR_DIRECT', vendor_mpesa_ref TEXT, subtotal_kes REAL NOT NULL DEFAULT 0, discount_kes REAL NOT NULL DEFAULT 0, total_kes REAL NOT NULL DEFAULT 0, items_json TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'NEW', redeemed_sale_id TEXT, kra_rcpt_no TEXT, source_surface TEXT NOT NULL DEFAULT 'shop_subdomain', referral_tag TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS affiliate_attributions (id TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE, code_type TEXT NOT NULL, shopper_hash TEXT NOT NULL, business_id TEXT NOT NULL, shop_name TEXT, sku_id TEXT, sku_name TEXT, promo_id TEXT, promo_title TEXT, discovery_timestamp TEXT NOT NULL, source_surface TEXT NOT NULL, referral_tag TEXT, discount_pct REAL NOT NULL DEFAULT 0, discount_kes REAL NOT NULL DEFAULT 0, order_total_kes REAL NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'CLAIMED', sale_id TEXT, kra_rcpt_no TEXT, commission_rate_pct REAL NOT NULL DEFAULT 0, commission_amount_kes REAL NOT NULL DEFAULT 0, billed_cycle_ym TEXT, billed_invoice_id TEXT, redeemed_at TEXT, created_at TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS coa_system_roles (business_id TEXT NOT NULL, role_key TEXT NOT NULL, account_code TEXT NOT NULL, verification_status TEXT NOT NULL DEFAULT 'VERIFIED', updated_at TEXT NOT NULL, PRIMARY KEY (business_id, role_key))",
+    "CREATE TABLE IF NOT EXISTS accounting_periods (business_id TEXT NOT NULL, period_ym TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'SOFT_LOCKED', 'LOCKED')), locked_by TEXT, locked_at TEXT, lock_reason TEXT, fiscal_year INTEGER, soft_closed_by TEXT, soft_closed_at TEXT, closed_by TEXT, closed_at TEXT, closing_journal_id TEXT, checklist_snapshot_json TEXT, opened_next_period_ym TEXT, updated_at TEXT NOT NULL, PRIMARY KEY (business_id, period_ym))",
   ];
   if (typeof db.batch === 'function') {
     await db.batch(createTableDdls.map((sql) => db.prepare(sql)));
@@ -2196,6 +2207,33 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
     "ALTER TABLE encrypted_files ADD COLUMN storage_backend TEXT NOT NULL DEFAULT 'r2'",
     'ALTER TABLE canonical_media ADD COLUMN business_id TEXT',
     "ALTER TABLE canonical_media ADD COLUMN storage_backend TEXT NOT NULL DEFAULT 'inline_d1'",
+    'ALTER TABLE journal_entries ADD COLUMN legal_entity_id TEXT',
+    "ALTER TABLE journal_entries ADD COLUMN branch_id TEXT NOT NULL DEFAULT 'main'",
+    'ALTER TABLE journal_entries ADD COLUMN idempotency_key TEXT',
+    'ALTER TABLE journal_entries ADD COLUMN total_debit_minor INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE journal_entries ADD COLUMN total_credit_minor INTEGER NOT NULL DEFAULT 0',
+    "ALTER TABLE journal_entries ADD COLUMN entry_kind TEXT NOT NULL DEFAULT 'STANDARD'",
+    'ALTER TABLE journal_entries ADD COLUMN reversed_journal_id TEXT',
+    'ALTER TABLE journal_entries ADD COLUMN reversed_by_journal_id TEXT',
+    'ALTER TABLE journal_entries ADD COLUMN reversal_reason TEXT',
+    'ALTER TABLE journal_entries ADD COLUMN is_suspense INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE journal_entries ADD COLUMN suspense_cleared_by_journal_id TEXT',
+    'ALTER TABLE journal_entries ADD COLUMN parent_journal_id TEXT',
+    'ALTER TABLE journal_entries ADD COLUMN template_id TEXT',
+    'ALTER TABLE journal_lines ADD COLUMN branch_id TEXT',
+    'ALTER TABLE journal_lines ADD COLUMN debit_minor INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE journal_lines ADD COLUMN credit_minor INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE account_balances ADD COLUMN debit_total_minor INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE account_balances ADD COLUMN credit_total_minor INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE account_balances ADD COLUMN net_balance_minor INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE accounting_periods ADD COLUMN fiscal_year INTEGER',
+    'ALTER TABLE accounting_periods ADD COLUMN soft_closed_by TEXT',
+    'ALTER TABLE accounting_periods ADD COLUMN soft_closed_at TEXT',
+    'ALTER TABLE accounting_periods ADD COLUMN closed_by TEXT',
+    'ALTER TABLE accounting_periods ADD COLUMN closed_at TEXT',
+    'ALTER TABLE accounting_periods ADD COLUMN closing_journal_id TEXT',
+    'ALTER TABLE accounting_periods ADD COLUMN checklist_snapshot_json TEXT',
+    'ALTER TABLE accounting_periods ADD COLUMN opened_next_period_ym TEXT',
   ];
   for (const sql of alterColumns) {
     try {
@@ -2261,6 +2299,7 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
     'CREATE INDEX IF NOT EXISTS idx_affiliate_attr_code ON affiliate_attributions (code)',
     'CREATE INDEX IF NOT EXISTS idx_coa_accounts_biz_parent ON coa_accounts (business_id, parent_code)',
     'CREATE INDEX IF NOT EXISTS idx_coa_system_roles_biz_acct ON coa_system_roles (business_id, account_code)',
+    'CREATE INDEX IF NOT EXISTS idx_accounting_periods_biz_status ON accounting_periods (business_id, status, period_ym DESC)',
   ];
   for (const sql of indexDdls) {
     try {
@@ -2297,10 +2336,11 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
   }
   try {
     await kvSet(db, 'schema:extended_v13', '1', null);
+    await kvSet(db, 'schema:extended_ledger_v1', '1', null);
   } catch {
     // Non-fatal if kv_store write fails during bootstrap
   }
-  extendedTablesEnsured = true;
+  ensuredExtendedDbs.add(db);
 }
 
 function assertNotReadOnlyStaffEdge(request: Request): void {
@@ -2374,79 +2414,46 @@ async function ensureBusinessCoaSeededEdge(
   return seeded;
 }
 
+async function assertAccountingPeriodOpenEdge(
+  db: D1Database,
+  businessId: string,
+  periodYm: string,
+  opts?: { allowAdjustingInSoftLock?: boolean; entryKind?: JournalEntryKind }
+): Promise<void> {
+  try {
+    await assertAccountingPeriodOpen(db as unknown as Env['DB'], businessId, periodYm, opts);
+  } catch (err) {
+    if (err instanceof GuardError || err instanceof JournalPostingError) {
+      throw new EdgeApiError(err.status, err.message, err.code);
+    }
+    throw err;
+  }
+}
+
 async function postBalancedJournalEdge(
   db: D1Database,
-  entry: JournalEntryRecord | null,
+  entry: (JournalEntryRecord & { idempotency_key?: string; entry_kind?: JournalEntryKind }) | null,
   coa: CoaAccount[]
 ): Promise<void> {
   if (!entry || !entry.lines || entry.lines.length < 2) return;
   await ensureExtendedTables(db);
-  if (entry.source_id && entry.source_type !== 'MANUAL') {
-    const dup = await db
-      .prepare('SELECT id FROM journal_entries WHERE business_id = ? AND source_type = ? AND source_id = ? LIMIT 1')
-      .bind(entry.business_id, entry.source_type, entry.source_id)
-      .first<{ id: string }>();
-    if (dup) return;
-  }
+  const existingId = await findExistingJournalId(db as unknown as Env['DB'], entry);
+  if (existingId) return;
 
-  const coaByCode = new Map(coa.map((c) => [c.account_code, c]));
-  const stmts: D1PreparedStatement[] = [
-    db
-      .prepare(
-        'INSERT OR IGNORE INTO journal_entries (id, business_id, entry_date, period_ym, source_type, source_id, memo, currency, fx_rate, total_debit_kes, total_credit_kes, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-      )
-      .bind(
-        entry.id,
-        entry.business_id,
-        entry.entry_date,
-        entry.period_ym,
-        entry.source_type,
-        entry.source_id || null,
-        entry.memo,
-        entry.currency || 'KES',
-        entry.fx_rate || 1,
-        entry.total_debit_kes,
-        entry.total_credit_kes,
-        entry.created_by || null,
-        entry.created_at
-      ),
-  ];
+  const periodYm = entry.period_ym || periodYmFromDate(entry.entry_date);
+  await assertAccountingPeriodOpenEdge(db, entry.business_id, periodYm, {
+    entryKind: entry.entry_kind,
+  });
 
-  for (let i = 0; i < entry.lines.length; i += 1) {
-    const ln = entry.lines[i];
-    const acct = coaByCode.get(ln.account_code);
-    const debitNormal = acct ? acct.normal_side === 'DEBIT' : true;
-    const netDelta = debitNormal ? ln.debit_kes - ln.credit_kes : ln.credit_kes - ln.debit_kes;
-    stmts.push(
-      db
-        .prepare(
-          'INSERT INTO journal_lines (id, journal_id, business_id, period_ym, account_code, debit_kes, credit_kes, line_memo, dimension_tag) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
-        )
-        .bind(
-          `${entry.id}_l${i + 1}`,
-          entry.id,
-          entry.business_id,
-          entry.period_ym,
-          ln.account_code,
-          ln.debit_kes,
-          ln.credit_kes,
-          ln.line_memo || null,
-          ln.dimension_tag || null
-        )
-    );
-    stmts.push(
-      db
-        .prepare(
-          `INSERT INTO account_balances (business_id, account_code, period_ym, debit_total, credit_total, net_balance, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT(business_id, account_code, period_ym) DO UPDATE SET
-             debit_total = debit_total + excluded.debit_total,
-             credit_total = credit_total + excluded.credit_total,
-             net_balance = net_balance + excluded.net_balance,
-             updated_at = excluded.updated_at`
-        )
-        .bind(entry.business_id, ln.account_code, entry.period_ym, ln.debit_kes, ln.credit_kes, netDelta, entry.created_at)
-    );
+  let stmts: D1PreparedStatement[];
+  try {
+    const prepared = prepareBalancedJournalRecordStatements(db as unknown as Env['DB'], entry, coa);
+    stmts = prepared.statements as unknown as D1PreparedStatement[];
+  } catch (err) {
+    if (err instanceof GuardError || err instanceof JournalPostingError) {
+      throw new EdgeApiError(err.status, err.message, err.code);
+    }
+    throw err;
   }
 
   if (typeof db.batch === 'function') {
@@ -2581,7 +2588,7 @@ async function redeemAffiliateCodeOnSaleEdge(opts: {
         { account_code: payablesAcct, debit_kes: 0, credit_kes: commissionKes, line_memo: 'Payable to Maze Platform' },
       ],
     });
-    await postBalancedJournalEdge(opts.db, bizExp, opts.coa).catch(() => undefined);
+    await postBalancedJournalEdge(opts.db, bizExp, opts.coa);
   }
   return { code, commission_kes: commissionKes };
 }
@@ -6511,6 +6518,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         ]);
         const restockPricing = normalizePlatformPricing(restockPolicies.pricing, restockPolicies.updated);
         const restockProfile = parseVendorProfile(user.vendor_profile);
+        await assertAccountingPeriodOpenEdge(env.DB, user.uid, periodYmFromDate(cleanDate));
         const touchedSkuIds = new Set<string>();
         const { state, version, result: restockResult } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
           touchedSkuIds.clear();
@@ -6677,7 +6685,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             createdBy: user.username,
             coa,
           });
-          await postBalancedJournalEdge(env.DB, rstJournal, coa).catch(() => undefined);
+          await postBalancedJournalEdge(env.DB, rstJournal, coa);
         }
         return json({ skus: state.skus, restocks: state.restocks, state_version: version });
       }
@@ -7185,6 +7193,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         ]);
         const pricing = normalizePlatformPricing(policies.pricing, policies.updated);
         const profile = parseVendorProfile(user.vendor_profile);
+        await assertAccountingPeriodOpenEdge(env.DB, user.uid, periodYmFromDate(receivedDate));
         const touchedSkuIds = new Set<string>();
 
         const { state, result: receiveResult } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
@@ -7485,7 +7494,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             createdBy: verifiedBy,
             coa,
           });
-          await postBalancedJournalEdge(env.DB, postedJournal, coa).catch(() => undefined);
+          await postBalancedJournalEdge(env.DB, postedJournal, coa);
         }
         return json({
           ok: true,
@@ -7718,6 +7727,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         ]);
         const salesPricing = normalizePlatformPricing(salesPolicies.pricing, salesPolicies.updated);
 
+        await assertAccountingPeriodOpenEdge(env.DB, user.uid, periodYmFromDate(cleanDate));
         const touchedSkuIds = new Set<string>();
         const { state: committedState, result: commitMeta, version: committedVersion } = await mutateVendorStateEdge(
           env.DB,
@@ -8274,7 +8284,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             createdBy: commitMeta.addedSales[0]?.cashier_name || user.username,
             coa,
           });
-          await postBalancedJournalEdge(env.DB, posJournal, coa).catch(() => undefined);
+          await postBalancedJournalEdge(env.DB, posJournal, coa);
           const redeemCode = typeof body.redeem_code === 'string' ? body.redeem_code.trim() : '';
           if (redeemCode) {
             const totalOrderKes = commitMeta.addedSales.reduce((acc, row) => acc + Number(row.total || 0), 0);
@@ -8420,6 +8430,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               );
             }
           }
+        }
+        if (action === 'record_credit_payment') {
+          const creditPayDate = String(body.date || stamp.slice(0, 10)).slice(0, 10);
+          await assertAccountingPeriodOpenEdge(env.DB, user.uid, periodYmFromDate(creditPayDate));
         }
         const touchedSkuIds = new Set<string>();
         const { state, version, result: manageMeta } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
@@ -8669,7 +8683,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             createdBy: user.username,
             coa,
           });
-          await postBalancedJournalEdge(env.DB, deniJournal, coa).catch(() => undefined);
+          await postBalancedJournalEdge(env.DB, deniJournal, coa);
         }
         if (action === 'delete') {
           await appendAuditEventD1(env.DB, {
@@ -10941,6 +10955,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const stamp = nowUtcIso();
         const sellerProfile = parseVendorProfile(user.vendor_profile);
         const stockDisplayMode = sellerProfile?.stock_display_mode === 'relative' ? 'relative' : 'exact';
+        await assertAccountingPeriodOpenEdge(env.DB, user.uid, periodYmFromDate(businessDate));
         const touchedSkuIds = new Set<string>();
         const { state: batchState, result: batchMeta } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
           touchedSkuIds.clear();
@@ -11147,7 +11162,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               createdBy: user.username,
               coa,
             });
-            await postBalancedJournalEdge(env.DB, bJournal, coa).catch(() => undefined);
+            await postBalancedJournalEdge(env.DB, bJournal, coa);
           }
         }
 
@@ -11989,6 +12004,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           nextInvcNo = await nextEtimsInvcNoEdge(env.DB, user.uid, cfg.last_invc_no);
         }
 
+        await assertAccountingPeriodOpenEdge(env.DB, user.uid, periodYmFromDate(today));
         const cnReceiptId = `cn_${randomHex(5)}`;
         const cnReceiptNo = `CN-${today.replace(/-/g, '')}-${randomHex(2).toUpperCase()}`;
         const touchedSkuIds = new Set<string>();
@@ -12252,7 +12268,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             createdBy: user.username,
             coa,
           });
-          await postBalancedJournalEdge(env.DB, cnJournal, coa).catch(() => undefined);
+          await postBalancedJournalEdge(env.DB, cnJournal, coa);
         }
         await appendAuditEventD1(env.DB, {
           businessId: user.uid,
@@ -14669,7 +14685,45 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
         const [balRes, assetRes, jRes] = await Promise.all([
           env.DB
-            .prepare('SELECT business_id, account_code, period_ym, debit_total, credit_total, net_balance, updated_at FROM account_balances WHERE business_id = ?')
+            .prepare(
+              `SELECT
+                 business_id,
+                 account_code,
+                 period_ym,
+                 CASE
+                   WHEN COALESCE(debit_total_minor, 0) != 0 OR COALESCE(credit_total_minor, 0) != 0 OR COALESCE(net_balance_minor, 0) != 0
+                   THEN ROUND(COALESCE(debit_total_minor, 0) / 100.0, 2)
+                   ELSE COALESCE(debit_total, 0)
+                 END AS debit_total,
+                 CASE
+                   WHEN COALESCE(debit_total_minor, 0) != 0 OR COALESCE(credit_total_minor, 0) != 0 OR COALESCE(net_balance_minor, 0) != 0
+                   THEN ROUND(COALESCE(credit_total_minor, 0) / 100.0, 2)
+                   ELSE COALESCE(credit_total, 0)
+                 END AS credit_total,
+                 CASE
+                   WHEN COALESCE(debit_total_minor, 0) != 0 OR COALESCE(credit_total_minor, 0) != 0 OR COALESCE(net_balance_minor, 0) != 0
+                   THEN ROUND(COALESCE(net_balance_minor, 0) / 100.0, 2)
+                   ELSE COALESCE(net_balance, 0)
+                 END AS net_balance,
+                 CASE
+                   WHEN COALESCE(debit_total_minor, 0) != 0 OR COALESCE(credit_total_minor, 0) != 0 OR COALESCE(net_balance_minor, 0) != 0
+                   THEN COALESCE(debit_total_minor, 0)
+                   ELSE CAST(ROUND(COALESCE(debit_total, 0) * 100) AS INTEGER)
+                 END AS debit_total_minor,
+                 CASE
+                   WHEN COALESCE(debit_total_minor, 0) != 0 OR COALESCE(credit_total_minor, 0) != 0 OR COALESCE(net_balance_minor, 0) != 0
+                   THEN COALESCE(credit_total_minor, 0)
+                   ELSE CAST(ROUND(COALESCE(credit_total, 0) * 100) AS INTEGER)
+                 END AS credit_total_minor,
+                 CASE
+                   WHEN COALESCE(debit_total_minor, 0) != 0 OR COALESCE(credit_total_minor, 0) != 0 OR COALESCE(net_balance_minor, 0) != 0
+                   THEN COALESCE(net_balance_minor, 0)
+                   ELSE CAST(ROUND(COALESCE(net_balance, 0) * 100) AS INTEGER)
+                 END AS net_balance_minor,
+                 updated_at
+               FROM account_balances
+               WHERE business_id = ?`
+            )
             .bind(user.uid)
             .all<AccountBalanceRollup>(),
           env.DB
@@ -14808,6 +14862,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const lifeMonths = Math.max(1, Math.min(360, Math.round(Number(body.useful_life_months || 36))));
         if (!name || costKes <= 0) return json({ error: 'Asset name and positive cost are required' }, 400);
 
+        await assertAccountingPeriodOpenEdge(env.DB, user.uid, periodYmFromDate(purchaseDate));
         const stamp = nowUtcIso();
         const asset: FixedAssetRecord = {
           id: `ast_${Date.now().toString(36)}_${randomHex(4)}`,
@@ -14857,7 +14912,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             { account_code: fundingAcct, debit_kes: 0, credit_kes: costKes, line_memo: 'Asset purchase funding' },
           ],
         });
-        await postBalancedJournalEdge(env.DB, capJournal, coa).catch(() => undefined);
+        await postBalancedJournalEdge(env.DB, capJournal, coa);
         return json({ ok: true, asset });
       }
 
@@ -14872,6 +14927,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const periodYm = /^\d{4}-\d{2}$/.test(String(body.period_ym || ''))
           ? String(body.period_ym)
           : todayIso(env).slice(0, 7);
+        await assertAccountingPeriodOpenEdge(env.DB, user.uid, periodYm);
         const prof = parseVendorProfile(user.vendor_profile);
         const coa = await ensureBusinessCoaSeededEdge(env.DB, user.uid, prof?.business_type);
         const assetsRes = await env.DB

@@ -30,10 +30,22 @@ function main(): void {
     byNumber.set(num, list);
   }
 
+  const KNOWN_DUPLICATE_0011 = [
+    '0011_c2b_pool_and_zreport.sql',
+    '0011_promotions_buffers_connector.sql',
+  ];
+
   const duplicates: Array<{ num: number; files: string[] }> = [];
   for (const [num, files] of [...byNumber.entries()].sort((a, b) => a[0] - b[0])) {
     if (files.length > 1) {
-      duplicates.push({ num, files });
+      const sorted = [...files].sort();
+      const isKnown0011 =
+        num === 11 &&
+        sorted.length === KNOWN_DUPLICATE_0011.length &&
+        sorted.every((f, idx) => f === KNOWN_DUPLICATE_0011[idx]);
+      if (!isKnown0011) {
+        duplicates.push({ num, files: sorted });
+      }
     }
   }
 

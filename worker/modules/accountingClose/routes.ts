@@ -965,8 +965,8 @@ export const accountingCloseModule: WorkerModule = {
       const placeholders = fyPeriods.map(() => '?').join(', ');
       const balRes = await env.DB.prepare(
         `SELECT account_code,
-                COALESCE(SUM(CASE WHEN debit_total_minor != 0 OR credit_total_minor != 0 THEN debit_total_minor ELSE CAST(ROUND(debit_total * 100) AS INTEGER) END), 0) AS debit_total_minor,
-                COALESCE(SUM(CASE WHEN debit_total_minor != 0 OR credit_total_minor != 0 THEN credit_total_minor ELSE CAST(ROUND(credit_total * 100) AS INTEGER) END), 0) AS credit_total_minor
+                COALESCE(SUM(CASE WHEN COALESCE(debit_total_minor, 0) != 0 OR COALESCE(credit_total_minor, 0) != 0 OR COALESCE(net_balance_minor, 0) != 0 THEN COALESCE(debit_total_minor, 0) ELSE CAST(ROUND(COALESCE(debit_total, 0) * 100) AS INTEGER) END), 0) AS debit_total_minor,
+                COALESCE(SUM(CASE WHEN COALESCE(debit_total_minor, 0) != 0 OR COALESCE(credit_total_minor, 0) != 0 OR COALESCE(net_balance_minor, 0) != 0 THEN COALESCE(credit_total_minor, 0) ELSE CAST(ROUND(COALESCE(credit_total, 0) * 100) AS INTEGER) END), 0) AS credit_total_minor
          FROM account_balances
          WHERE business_id = ? AND period_ym IN (${placeholders})
          GROUP BY account_code
@@ -1818,9 +1818,9 @@ export const accountingCloseModule: WorkerModule = {
           .all<Record<string, unknown>>(),
         env.DB.prepare(
           `SELECT ca.account_code, ca.name, ca.subtype, ca.normal_side,
-                  COALESCE(SUM(CASE WHEN ab.debit_total_minor != 0 OR ab.credit_total_minor != 0 THEN ab.debit_total_minor ELSE CAST(ROUND(ab.debit_total * 100) AS INTEGER) END), 0) AS debit_minor,
-                  COALESCE(SUM(CASE WHEN ab.debit_total_minor != 0 OR ab.credit_total_minor != 0 THEN ab.credit_total_minor ELSE CAST(ROUND(ab.credit_total * 100) AS INTEGER) END), 0) AS credit_minor,
-                  COALESCE(SUM(CASE WHEN ab.net_balance_minor != 0 THEN ab.net_balance_minor ELSE CAST(ROUND(ab.net_balance * 100) AS INTEGER) END), 0) AS net_minor
+                  COALESCE(SUM(CASE WHEN COALESCE(ab.debit_total_minor, 0) != 0 OR COALESCE(ab.credit_total_minor, 0) != 0 OR COALESCE(ab.net_balance_minor, 0) != 0 THEN COALESCE(ab.debit_total_minor, 0) ELSE CAST(ROUND(COALESCE(ab.debit_total, 0) * 100) AS INTEGER) END), 0) AS debit_minor,
+                  COALESCE(SUM(CASE WHEN COALESCE(ab.debit_total_minor, 0) != 0 OR COALESCE(ab.credit_total_minor, 0) != 0 OR COALESCE(ab.net_balance_minor, 0) != 0 THEN COALESCE(ab.credit_total_minor, 0) ELSE CAST(ROUND(COALESCE(ab.credit_total, 0) * 100) AS INTEGER) END), 0) AS credit_minor,
+                  COALESCE(SUM(CASE WHEN COALESCE(ab.debit_total_minor, 0) != 0 OR COALESCE(ab.credit_total_minor, 0) != 0 OR COALESCE(ab.net_balance_minor, 0) != 0 THEN COALESCE(ab.net_balance_minor, 0) ELSE CAST(ROUND(COALESCE(ab.net_balance, 0) * 100) AS INTEGER) END), 0) AS net_minor
            FROM coa_accounts ca
            LEFT JOIN account_balances ab
              ON ab.business_id = ca.business_id AND ab.account_code = ca.account_code

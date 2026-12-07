@@ -288,7 +288,14 @@ async function loadOverviewCore(db: Env['DB'], businessId: string, periodYm: str
         .all<Record<string, unknown>>(),
       db
         .prepare(
-          `SELECT account_code, COALESCE(SUM(net_balance_minor), 0) AS bal_minor
+          `SELECT account_code,
+                  COALESCE(SUM(
+                    CASE
+                      WHEN COALESCE(debit_total_minor, 0) != 0 OR COALESCE(credit_total_minor, 0) != 0 OR COALESCE(net_balance_minor, 0) != 0
+                      THEN COALESCE(net_balance_minor, 0)
+                      ELSE CAST(ROUND(COALESCE(net_balance, 0) * 100) AS INTEGER)
+                    END
+                  ), 0) AS bal_minor
            FROM account_balances
            WHERE business_id = ? AND period_ym <= ? AND account_code IN ('1010', '1020', '1030')
            GROUP BY account_code`
@@ -1225,10 +1232,10 @@ export const treasuryFxModule: WorkerModule = {
             `SELECT COALESCE(NULLIF(je.legal_entity_id, ''), '__DEFAULT__') AS entity_id,
                     jl.period_ym,
                     jl.account_code,
-                    COALESCE(SUM(jl.debit_minor), 0) AS debit_total_minor,
-                    COALESCE(SUM(jl.credit_minor), 0) AS credit_total_minor
+                    COALESCE(SUM(CASE WHEN COALESCE(jl.debit_minor, 0) != 0 OR COALESCE(jl.credit_minor, 0) != 0 THEN COALESCE(jl.debit_minor, 0) ELSE CAST(ROUND(COALESCE(jl.debit_kes, 0) * 100) AS INTEGER) END), 0) AS debit_total_minor,
+                    COALESCE(SUM(CASE WHEN COALESCE(jl.debit_minor, 0) != 0 OR COALESCE(jl.credit_minor, 0) != 0 THEN COALESCE(jl.credit_minor, 0) ELSE CAST(ROUND(COALESCE(jl.credit_kes, 0) * 100) AS INTEGER) END), 0) AS credit_total_minor
              FROM journal_lines jl
-             JOIN journal_entries je ON je.id = jl.journal_id
+             JOIN journal_entries je ON je.id = jl.journal_id AND je.business_id = jl.business_id
              WHERE jl.business_id = ? AND jl.period_ym <= ?
              GROUP BY COALESCE(NULLIF(je.legal_entity_id, ''), '__DEFAULT__'), jl.period_ym, jl.account_code
              LIMIT 1000`

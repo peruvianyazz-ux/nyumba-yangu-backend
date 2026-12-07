@@ -802,6 +802,40 @@ export function findNearestKenyanLocation(
   return best;
 }
 
+interface CapacitorGeolocationPermissionStatus {
+  location?: string;
+  coarseLocation?: string;
+}
+
+interface CapacitorGeolocationPlugin {
+  checkPermissions?: () => Promise<CapacitorGeolocationPermissionStatus>;
+  requestPermissions?: () => Promise<CapacitorGeolocationPermissionStatus>;
+  getCurrentPosition?: (options?: {
+    enableHighAccuracy?: boolean;
+    timeout?: number;
+    maximumAge?: number;
+  }) => Promise<{ coords?: { latitude?: number; longitude?: number } }>;
+}
+
+interface CapacitorRuntimeGlobal {
+  isNativePlatform?: () => boolean;
+  Plugins?: {
+    Geolocation?: CapacitorGeolocationPlugin;
+  };
+}
+
+function getCapacitorGeolocation(): CapacitorGeolocationPlugin | null {
+  const g = globalThis as { Capacitor?: CapacitorRuntimeGlobal };
+  const w =
+    typeof window !== 'undefined'
+      ? (window as unknown as { Capacitor?: CapacitorRuntimeGlobal })
+      : undefined;
+  const cap = g.Capacitor || w?.Capacitor;
+  if (!cap?.isNativePlatform?.()) return null;
+  const plugin = cap.Plugins?.Geolocation;
+  return plugin && typeof plugin.getCurrentPosition === 'function' ? plugin : null;
+}
+
 export async function detectBrowserKenyanLocation(): Promise<{
   county: string;
   town: string;
@@ -809,6 +843,53 @@ export async function detectBrowserKenyanLocation(): Promise<{
   lng: number;
   source: 'gps';
 }> {
+  const nativeGeo = getCapacitorGeolocation();
+  if (nativeGeo?.getCurrentPosition) {
+    if (typeof nativeGeo.checkPermissions === 'function') {
+      const status = await nativeGeo.checkPermissions();
+      const granted = status?.location === 'granted' || status?.coarseLocation === 'granted';
+      if (!granted && typeof nativeGeo.requestPermissions === 'function') {
+        const req = await nativeGeo.requestPermissions();
+        const reqGranted = req?.location === 'granted' || req?.coarseLocation === 'granted';
+        if (!reqGranted) {
+          throw new Error('Location permission denied.');
+        }
+      } else if (!granted) {
+        throw new Error('Location permission denied.');
+      }
+    } else if (typeof nativeGeo.requestPermissions === 'function') {
+      const req = await nativeGeo.requestPermissions();
+      const reqGranted = req?.location === 'granted' || req?.coarseLocation === 'granted';
+      if (!reqGranted) {
+        throw new Error('Location permission denied.');
+      }
+    }
+
+    const pos = await nativeGeo.getCurrentPosition({
+      enableHighAccuracy: false,
+      timeout: 8000,
+      maximumAge: 60000,
+    });
+    const lat = pos?.coords?.latitude;
+    const lng = pos?.coords?.longitude;
+    if (
+      typeof lat !== 'number' ||
+      !Number.isFinite(lat) ||
+      typeof lng !== 'number' ||
+      !Number.isFinite(lng)
+    ) {
+      throw new Error('Unable to detect device location.');
+    }
+    const nearest = findNearestKenyanLocation(lat, lng);
+    return {
+      county: nearest.county,
+      town: nearest.town,
+      lat,
+      lng,
+      source: 'gps',
+    };
+  }
+
   if (typeof navigator === 'undefined' || !navigator.geolocation) {
     throw new Error('Geolocation is not supported in this browser.');
   }
@@ -891,12 +972,16 @@ export function locationMatchScore(
 
   let score = 0;
   const cleanTown = String(town || '').trim().toLowerCase();
+  const townCore = cleanTown.replace(/\s+(city|town|cbd|island)$/i, '').trim();
   const cleanCounty = String(county || '').trim().toLowerCase();
-  if (cleanTown && haystack.includes(cleanTown)) {
+  if (
+    (cleanTown && haystack.includes(cleanTown)) ||
+    (townCore.length >= 3 && haystack.includes(townCore))
+  ) {
     score += 3;
   }
   if (cleanCounty && haystack.includes(cleanCounty)) {
-    score += 1;
+    score += 2;
   }
   return score;
 }

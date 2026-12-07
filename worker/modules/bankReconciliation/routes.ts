@@ -368,8 +368,9 @@ async function fetchReconWorkspaceData(
       .prepare(
         `SELECT COALESCE(SUM(
            CASE
-             WHEN debit_total_minor != 0 OR credit_total_minor != 0 THEN net_balance_minor
-             ELSE CAST(ROUND(net_balance * 100) AS INTEGER)
+             WHEN COALESCE(debit_total_minor, 0) != 0 OR COALESCE(credit_total_minor, 0) != 0 OR COALESCE(net_balance_minor, 0) != 0
+             THEN COALESCE(net_balance_minor, 0)
+             ELSE CAST(ROUND(COALESCE(net_balance, 0) * 100) AS INTEGER)
            END
          ), 0) AS closing_minor
          FROM account_balances

@@ -1,4 +1,4 @@
-import { seedChartOfAccountsForBusiness } from '../../../src/shared/erpAccounting.ts';
+import { periodYmFromDate, seedChartOfAccountsForBusiness } from '../../../src/shared/erpAccounting.ts';
 import {
   buildJournalForAffiliateReconcile,
   computeAffiliateReconcileAmountsMinor,
@@ -6,9 +6,12 @@ import {
 } from '../../../src/shared/jobs/reconcilePosting.ts';
 import type { JobRecord, JobType } from '../../../src/shared/jobs/types.ts';
 import type { TaxRateRuleRow } from '../../../src/shared/migration/normalizeVendorState.ts';
-import type { CoaAccount, JournalEntryRecord } from '../../../src/shared/types.ts';
+import type { CoaAccount } from '../../../src/shared/types.ts';
 import type { Env } from '../../index.ts';
 import {
+  assertAccountingPeriodOpen,
+  findExistingJournalId,
+  prepareBalancedJournalRecordStatements,
   runGlIntegrityCheck,
   runRecurringTemplatePosting,
 } from '../accounting/posting.ts';
@@ -53,90 +56,7 @@ function strOrNull(val: unknown, maxLen = 128): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
-function buildJournalStatements(
-  db: Env['DB'],
-  entry: JournalEntryRecord,
-  coaByCode: Map<string, CoaAccount>
-): D1Statement[] {
-  const stmts: D1Statement[] = [
-    db
-      .prepare(
-        `INSERT OR IGNORE INTO journal_entries (
-          id, business_id, legal_entity_id, branch_id, entry_date, period_ym,
-          source_type, source_id, memo, currency, fx_rate,
-          total_debit_kes, total_credit_kes, created_by, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      )
-      .bind(
-        entry.id,
-        entry.business_id,
-        entry.legal_entity_id || null,
-        entry.branch_id || null,
-        entry.entry_date,
-        entry.period_ym,
-        entry.source_type,
-        entry.source_id || null,
-        entry.memo,
-        entry.currency || 'KES',
-        entry.fx_rate || 1,
-        entry.total_debit_kes,
-        entry.total_credit_kes,
-        entry.created_by || null,
-        entry.created_at
-      ),
-  ];
 
-  const lines = entry.lines || [];
-  for (let i = 0; i < lines.length; i += 1) {
-    const ln = lines[i];
-    const acct = coaByCode.get(ln.account_code);
-    const debitNormal = acct ? acct.normal_side === 'DEBIT' : true;
-    const netDelta = debitNormal ? ln.debit_kes - ln.credit_kes : ln.credit_kes - ln.debit_kes;
-    stmts.push(
-      db
-        .prepare(
-          `INSERT OR IGNORE INTO journal_lines (
-            id, journal_id, business_id, period_ym, account_code,
-            debit_kes, credit_kes, line_memo, dimension_tag
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-        )
-        .bind(
-          `${entry.id}_l${i + 1}`,
-          entry.id,
-          entry.business_id,
-          entry.period_ym,
-          ln.account_code,
-          ln.debit_kes,
-          ln.credit_kes,
-          ln.line_memo || null,
-          ln.dimension_tag || null
-        )
-    );
-    stmts.push(
-      db
-        .prepare(
-          `INSERT INTO account_balances (
-            business_id, account_code, period_ym, debit_total, credit_total, net_balance, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT(business_id, account_code, period_ym) DO UPDATE SET
-            debit_total = debit_total + excluded.debit_total,
-            credit_total = credit_total + excluded.credit_total,
-            net_balance = net_balance + excluded.net_balance,
-            updated_at = excluded.updated_at`
-        )
-        .bind(
-          entry.business_id,
-          ln.account_code,
-          entry.period_ym,
-          ln.debit_kes,
-          ln.credit_kes,
-          netDelta,
-          entry.created_at
-        )
-    );
-  }
-  return stmts;
-}
 
 const etimsSubmitStub: JobHandler = async ({ job, payload, nowIso }) => {
   const receiptId = strOrNull(payload.receipt_id, 96);
@@ -214,7 +134,39 @@ const reportGenerateStub: JobHandler = async ({ env, job, payload, nowIso }) => 
       .all<Record<string, unknown>>()
       .catch(() => ({ results: [] as Record<string, unknown>[] })),
     env.DB.prepare(
-      `SELECT account_code, period_ym, debit_total, credit_total, net_balance
+      `SELECT
+         account_code,
+         period_ym,
+         CASE
+           WHEN COALESCE(debit_total_minor, 0) != 0 OR COALESCE(credit_total_minor, 0) != 0 OR COALESCE(net_balance_minor, 0) != 0
+           THEN ROUND(COALESCE(debit_total_minor, 0) / 100.0, 2)
+           ELSE COALESCE(debit_total, 0)
+         END AS debit_total,
+         CASE
+           WHEN COALESCE(debit_total_minor, 0) != 0 OR COALESCE(credit_total_minor, 0) != 0 OR COALESCE(net_balance_minor, 0) != 0
+           THEN ROUND(COALESCE(credit_total_minor, 0) / 100.0, 2)
+           ELSE COALESCE(credit_total, 0)
+         END AS credit_total,
+         CASE
+           WHEN COALESCE(debit_total_minor, 0) != 0 OR COALESCE(credit_total_minor, 0) != 0 OR COALESCE(net_balance_minor, 0) != 0
+           THEN ROUND(COALESCE(net_balance_minor, 0) / 100.0, 2)
+           ELSE COALESCE(net_balance, 0)
+         END AS net_balance,
+         CASE
+           WHEN COALESCE(debit_total_minor, 0) != 0 OR COALESCE(credit_total_minor, 0) != 0 OR COALESCE(net_balance_minor, 0) != 0
+           THEN COALESCE(debit_total_minor, 0)
+           ELSE CAST(ROUND(COALESCE(debit_total, 0) * 100) AS INTEGER)
+         END AS debit_total_minor,
+         CASE
+           WHEN COALESCE(debit_total_minor, 0) != 0 OR COALESCE(credit_total_minor, 0) != 0 OR COALESCE(net_balance_minor, 0) != 0
+           THEN COALESCE(credit_total_minor, 0)
+           ELSE CAST(ROUND(COALESCE(credit_total, 0) * 100) AS INTEGER)
+         END AS credit_total_minor,
+         CASE
+           WHEN COALESCE(debit_total_minor, 0) != 0 OR COALESCE(credit_total_minor, 0) != 0 OR COALESCE(net_balance_minor, 0) != 0
+           THEN COALESCE(net_balance_minor, 0)
+           ELSE CAST(ROUND(COALESCE(net_balance, 0) * 100) AS INTEGER)
+         END AS net_balance_minor
        FROM account_balances
        WHERE business_id = ? AND period_ym = ?
        ORDER BY account_code ASC
@@ -349,8 +301,14 @@ const affiliateReconcileStub: JobHandler = async ({ env, job, payload, nowIso })
 
   const statements: D1Statement[] = [];
   if (journal) {
-    const coaByCode = new Map(coaList.map((c) => [c.account_code, c]));
-    statements.push(...buildJournalStatements(env.DB, journal, coaByCode));
+    const existingId = await findExistingJournalId(env.DB, journal);
+    if (!existingId) {
+      const periodYm = journal.period_ym || periodYmFromDate(journal.entry_date);
+      await assertAccountingPeriodOpen(env.DB, journal.business_id, periodYm);
+      const coaByCode = new Map(coaList.map((c) => [c.account_code, c]));
+      const prepared = prepareBalancedJournalRecordStatements(env.DB, journal, coaByCode);
+      statements.push(...prepared.statements);
+    }
   }
 
   return {

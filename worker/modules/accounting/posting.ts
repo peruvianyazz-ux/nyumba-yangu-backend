@@ -19,6 +19,7 @@ import {
   type AggregatedLineBalanceRow,
   type CoaAccountPostable,
   type GlIntegrityReport,
+  type JournalEntryKind,
   type PostingJournalInput,
   type PostingLineInput,
   type RecurringCadence,
@@ -29,7 +30,13 @@ import {
   type ValidatedJournalPosting,
 } from '../../../src/shared/accounting/posting.ts';
 import { periodYmFromDate } from '../../../src/shared/erpAccounting.ts';
-import type { ErpCurrencyCode, ErpJournalSourceType } from '../../../src/shared/types.ts';
+import { kesToMinor, minorToKes } from '../../../src/shared/migration/normalizeVendorState.ts';
+import type {
+  CoaAccount,
+  ErpCurrencyCode,
+  ErpJournalSourceType,
+  JournalEntryRecord,
+} from '../../../src/shared/types.ts';
 import type { Env } from '../../index.ts';
 import {
   GuardError,
@@ -226,9 +233,27 @@ export function buildPostingD1Statements(
             debit_total = ROUND(debit_total + excluded.debit_total, 2),
             credit_total = ROUND(credit_total + excluded.credit_total, 2),
             net_balance = ROUND(net_balance + excluded.net_balance, 2),
-            debit_total_minor = debit_total_minor + excluded.debit_total_minor,
-            credit_total_minor = credit_total_minor + excluded.credit_total_minor,
-            net_balance_minor = net_balance_minor + excluded.net_balance_minor,
+            debit_total_minor = (
+              CASE
+                WHEN COALESCE(debit_total_minor, 0) != 0 OR COALESCE(credit_total_minor, 0) != 0 OR COALESCE(net_balance_minor, 0) != 0
+                THEN COALESCE(debit_total_minor, 0)
+                ELSE CAST(ROUND(COALESCE(debit_total, 0) * 100) AS INTEGER)
+              END
+            ) + excluded.debit_total_minor,
+            credit_total_minor = (
+              CASE
+                WHEN COALESCE(debit_total_minor, 0) != 0 OR COALESCE(credit_total_minor, 0) != 0 OR COALESCE(net_balance_minor, 0) != 0
+                THEN COALESCE(credit_total_minor, 0)
+                ELSE CAST(ROUND(COALESCE(credit_total, 0) * 100) AS INTEGER)
+              END
+            ) + excluded.credit_total_minor,
+            net_balance_minor = (
+              CASE
+                WHEN COALESCE(debit_total_minor, 0) != 0 OR COALESCE(credit_total_minor, 0) != 0 OR COALESCE(net_balance_minor, 0) != 0
+                THEN COALESCE(net_balance_minor, 0)
+                ELSE CAST(ROUND(COALESCE(net_balance, 0) * 100) AS INTEGER)
+              END
+            ) + excluded.net_balance_minor,
             updated_at = excluded.updated_at`
         )
         .bind(
@@ -267,6 +292,336 @@ export function buildPostingD1Statements(
   }
 
   return stmts;
+}
+
+export async function assertAccountingPeriodOpen(
+  db: Env['DB'],
+  businessId: string,
+  periodYm: string,
+  opts?: { allowAdjustingInSoftLock?: boolean; entryKind?: JournalEntryKind }
+): Promise<void> {
+  const cleanPeriod = String(periodYm || '').trim();
+  if (!/^\d{4}-\d{2}$/.test(cleanPeriod)) {
+    throw new GuardError(400, 'INVALID_PERIOD', `Invalid accounting period '${periodYm}'.`);
+  }
+  let row: AccountingPeriodRecord | null = null;
+  try {
+    row = await db
+      .prepare(
+        `SELECT business_id, period_ym, status, locked_by, locked_at, lock_reason, updated_at
+         FROM accounting_periods
+         WHERE business_id = ? AND period_ym = ?
+         LIMIT 1`
+      )
+      .bind(businessId, cleanPeriod)
+      .first<AccountingPeriodRecord>();
+  } catch {
+    return;
+  }
+  if (!row || row.period_ym !== cleanPeriod) return;
+  if (row.status === 'LOCKED') {
+    throw new GuardError(
+      423,
+      'PERIOD_LOCKED',
+      `Accounting period ${cleanPeriod} is LOCKED and rejects new postings.`
+    );
+  }
+  if (
+    row.status === 'SOFT_LOCKED' &&
+    !(
+      opts?.allowAdjustingInSoftLock &&
+      (opts.entryKind === 'ADJUSTING' || opts.entryKind === 'REVERSAL')
+    )
+  ) {
+    throw new GuardError(
+      423,
+      'PERIOD_LOCKED',
+      `Accounting period ${cleanPeriod} is SOFT_LOCKED; only authorized adjusting or reversal entries may post.`
+    );
+  }
+}
+
+export async function findExistingJournalId(
+  db: Env['DB'],
+  entry: Pick<JournalEntryRecord, 'id' | 'business_id' | 'source_type' | 'source_id'> & {
+    idempotency_key?: string;
+  }
+): Promise<string | null> {
+  const idemKey = entry.idempotency_key || entry.id;
+  if (entry.source_id && entry.source_type !== 'MANUAL') {
+    try {
+      const row = await db
+        .prepare(
+          `SELECT id FROM journal_entries
+           WHERE business_id = ?
+             AND (id = ? OR idempotency_key = ? OR (source_type = ? AND source_id = ?))
+           LIMIT 1`
+        )
+        .bind(entry.business_id, entry.id, idemKey, entry.source_type, entry.source_id)
+        .first<{ id: string }>();
+      if (row?.id) return row.id;
+    } catch {
+      const row = await db
+        .prepare(
+          `SELECT id FROM journal_entries
+           WHERE business_id = ? AND (id = ? OR (source_type = ? AND source_id = ?))
+           LIMIT 1`
+        )
+        .bind(entry.business_id, entry.id, entry.source_type, entry.source_id)
+        .first<{ id: string }>()
+        .catch(() => null);
+      if (row?.id) return row.id;
+    }
+    return null;
+  }
+  try {
+    const row = await db
+      .prepare(
+        `SELECT id FROM journal_entries
+         WHERE business_id = ? AND (id = ? OR idempotency_key = ?)
+         LIMIT 1`
+      )
+      .bind(entry.business_id, entry.id, idemKey)
+      .first<{ id: string }>();
+    return row?.id ?? null;
+  } catch {
+    const row = await db
+      .prepare(
+        `SELECT id FROM journal_entries
+         WHERE business_id = ? AND id = ?
+         LIMIT 1`
+      )
+      .bind(entry.business_id, entry.id)
+      .first<{ id: string }>()
+      .catch(() => null);
+    return row?.id ?? null;
+  }
+}
+
+export function prepareBalancedJournalRecordStatements(
+  db: Env['DB'],
+  entry: JournalEntryRecord & { idempotency_key?: string; entry_kind?: JournalEntryKind },
+  coaOrMap:
+    | readonly Pick<CoaAccount, 'account_code' | 'normal_side'>[]
+    | Map<string, Pick<CoaAccount, 'account_code' | 'normal_side'>>
+): {
+  statements: D1Statement[];
+  total_debit_minor: number;
+  total_credit_minor: number;
+  period_ym: string;
+} {
+  const coaByCode =
+    coaOrMap instanceof Map
+      ? coaOrMap
+      : new Map(coaOrMap.map((c) => [String(c.account_code).trim(), c]));
+
+  const rawLines = Array.isArray(entry.lines) ? entry.lines : [];
+  const normalized: Array<{
+    account_code: string;
+    branch_id: string;
+    debit_minor: number;
+    credit_minor: number;
+    debit_kes: number;
+    credit_kes: number;
+    net_delta_minor: number;
+    net_delta_kes: number;
+    line_memo: string | null;
+    dimension_tag: string | null;
+  }> = [];
+
+  const defaultBranch = String(entry.branch_id || 'main').trim() || 'main';
+  let totalDebitMinor = 0;
+  let totalCreditMinor = 0;
+
+  for (const raw of rawLines) {
+    const accountCode = String(raw.account_code || '').trim();
+    if (!accountCode) continue;
+    const rawAny = raw as unknown as Record<string, unknown>;
+    const debitMinor =
+      typeof rawAny.debit_minor === 'number' && Number.isInteger(rawAny.debit_minor)
+        ? Number(rawAny.debit_minor)
+        : kesToMinor(Number(raw.debit_kes || 0));
+    const creditMinor =
+      typeof rawAny.credit_minor === 'number' && Number.isInteger(rawAny.credit_minor)
+        ? Number(rawAny.credit_minor)
+        : kesToMinor(Number(raw.credit_kes || 0));
+
+    if (!Number.isFinite(debitMinor) || !Number.isFinite(creditMinor) || debitMinor < 0 || creditMinor < 0) {
+      throw new JournalPostingError(
+        'UNBALANCED_JOURNAL',
+        `Invalid negative or non-finite amount on account '${accountCode}'.`,
+        400
+      );
+    }
+    if (debitMinor === 0 && creditMinor === 0) continue;
+    if (debitMinor > 0 && creditMinor > 0) {
+      throw new JournalPostingError(
+        'UNBALANCED_JOURNAL',
+        `Line for account '${accountCode}' cannot have both non-zero debit and credit.`,
+        400
+      );
+    }
+
+    const acct = coaByCode.get(accountCode);
+    const debitNormal = acct ? acct.normal_side === 'DEBIT' : true;
+    const netDeltaMinor = debitNormal ? debitMinor - creditMinor : creditMinor - debitMinor;
+    const lineBranch =
+      typeof rawAny.branch_id === 'string' && rawAny.branch_id.trim()
+        ? rawAny.branch_id.trim()
+        : defaultBranch;
+
+    totalDebitMinor += debitMinor;
+    totalCreditMinor += creditMinor;
+
+    normalized.push({
+      account_code: accountCode,
+      branch_id: lineBranch,
+      debit_minor: debitMinor,
+      credit_minor: creditMinor,
+      debit_kes: minorToKes(debitMinor),
+      credit_kes: minorToKes(creditMinor),
+      net_delta_minor: netDeltaMinor,
+      net_delta_kes: minorToKes(netDeltaMinor),
+      line_memo: raw.line_memo ? String(raw.line_memo).slice(0, 140) : null,
+      dimension_tag: raw.dimension_tag ? String(raw.dimension_tag).slice(0, 80) : null,
+    });
+  }
+
+  if (normalized.length < 2) {
+    throw new JournalPostingError(
+      'UNBALANCED_JOURNAL',
+      'Double-entry journal requires at least two non-zero lines.',
+      400
+    );
+  }
+  if (totalDebitMinor <= 0 || totalDebitMinor !== totalCreditMinor) {
+    throw new JournalPostingError(
+      'UNBALANCED_JOURNAL',
+      `Unbalanced journal entry: debits (${totalDebitMinor} minor) != credits (${totalCreditMinor} minor).`,
+      400
+    );
+  }
+
+  const periodYm = entry.period_ym || periodYmFromDate(entry.entry_date);
+  const totalDebitKes = minorToKes(totalDebitMinor);
+  const totalCreditKes = minorToKes(totalCreditMinor);
+  const idempotencyKey = entry.idempotency_key || entry.id;
+  const entryKind: JournalEntryKind = entry.entry_kind || 'STANDARD';
+
+  const stmts: D1Statement[] = [
+    db
+      .prepare(
+        `INSERT OR IGNORE INTO journal_entries (
+          id, business_id, legal_entity_id, branch_id, entry_date, period_ym,
+          source_type, source_id, memo, currency, fx_rate,
+          total_debit_kes, total_credit_kes, total_debit_minor, total_credit_minor,
+          idempotency_key, entry_kind, created_by, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        entry.id,
+        entry.business_id,
+        entry.legal_entity_id || null,
+        defaultBranch,
+        entry.entry_date,
+        periodYm,
+        entry.source_type,
+        entry.source_id || null,
+        entry.memo,
+        entry.currency || 'KES',
+        entry.fx_rate || 1,
+        totalDebitKes,
+        totalCreditKes,
+        totalDebitMinor,
+        totalCreditMinor,
+        idempotencyKey,
+        entryKind,
+        entry.created_by || null,
+        entry.created_at
+      ),
+  ];
+
+  for (let i = 0; i < normalized.length; i += 1) {
+    const ln = normalized[i];
+    stmts.push(
+      db
+        .prepare(
+          `INSERT OR IGNORE INTO journal_lines (
+            id, journal_id, business_id, period_ym, branch_id, account_code,
+            debit_kes, credit_kes, debit_minor, credit_minor, line_memo, dimension_tag
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .bind(
+          `${entry.id}_l${i + 1}`,
+          entry.id,
+          entry.business_id,
+          periodYm,
+          ln.branch_id,
+          ln.account_code,
+          ln.debit_kes,
+          ln.credit_kes,
+          ln.debit_minor,
+          ln.credit_minor,
+          ln.line_memo,
+          ln.dimension_tag
+        )
+    );
+    stmts.push(
+      db
+        .prepare(
+          `INSERT INTO account_balances (
+            business_id, account_code, period_ym,
+            debit_total, credit_total, net_balance,
+            debit_total_minor, credit_total_minor, net_balance_minor, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(business_id, account_code, period_ym) DO UPDATE SET
+            debit_total = ROUND(debit_total + excluded.debit_total, 2),
+            credit_total = ROUND(credit_total + excluded.credit_total, 2),
+            net_balance = ROUND(net_balance + excluded.net_balance, 2),
+            debit_total_minor = (
+              CASE
+                WHEN COALESCE(debit_total_minor, 0) != 0 OR COALESCE(credit_total_minor, 0) != 0 OR COALESCE(net_balance_minor, 0) != 0
+                THEN COALESCE(debit_total_minor, 0)
+                ELSE CAST(ROUND(COALESCE(debit_total, 0) * 100) AS INTEGER)
+              END
+            ) + excluded.debit_total_minor,
+            credit_total_minor = (
+              CASE
+                WHEN COALESCE(debit_total_minor, 0) != 0 OR COALESCE(credit_total_minor, 0) != 0 OR COALESCE(net_balance_minor, 0) != 0
+                THEN COALESCE(credit_total_minor, 0)
+                ELSE CAST(ROUND(COALESCE(credit_total, 0) * 100) AS INTEGER)
+              END
+            ) + excluded.credit_total_minor,
+            net_balance_minor = (
+              CASE
+                WHEN COALESCE(debit_total_minor, 0) != 0 OR COALESCE(credit_total_minor, 0) != 0 OR COALESCE(net_balance_minor, 0) != 0
+                THEN COALESCE(net_balance_minor, 0)
+                ELSE CAST(ROUND(COALESCE(net_balance, 0) * 100) AS INTEGER)
+              END
+            ) + excluded.net_balance_minor,
+            updated_at = excluded.updated_at`
+        )
+        .bind(
+          entry.business_id,
+          ln.account_code,
+          periodYm,
+          ln.debit_kes,
+          ln.credit_kes,
+          ln.net_delta_kes,
+          ln.debit_minor,
+          ln.credit_minor,
+          ln.net_delta_minor,
+          entry.created_at
+        )
+    );
+  }
+
+  return {
+    statements: stmts,
+    total_debit_minor: totalDebitMinor,
+    total_credit_minor: totalCreditMinor,
+    period_ym: periodYm,
+  };
 }
 
 export async function postJournal(
@@ -667,8 +1022,8 @@ export async function runGlIntegrityCheck(
       ? db
           .prepare(
             `SELECT account_code, period_ym,
-                    COALESCE(SUM(CASE WHEN debit_minor > 0 THEN debit_minor ELSE CAST(ROUND(debit_kes * 100) AS INTEGER) END), 0) AS line_debit_minor,
-                    COALESCE(SUM(CASE WHEN credit_minor > 0 THEN credit_minor ELSE CAST(ROUND(credit_kes * 100) AS INTEGER) END), 0) AS line_credit_minor,
+                    COALESCE(SUM(CASE WHEN COALESCE(debit_minor, 0) != 0 OR COALESCE(credit_minor, 0) != 0 THEN COALESCE(debit_minor, 0) ELSE CAST(ROUND(COALESCE(debit_kes, 0) * 100) AS INTEGER) END), 0) AS line_debit_minor,
+                    COALESCE(SUM(CASE WHEN COALESCE(debit_minor, 0) != 0 OR COALESCE(credit_minor, 0) != 0 THEN COALESCE(credit_minor, 0) ELSE CAST(ROUND(COALESCE(credit_kes, 0) * 100) AS INTEGER) END), 0) AS line_credit_minor,
                     COUNT(*) AS line_count
              FROM journal_lines
              WHERE business_id = ? AND period_ym = ?
@@ -680,8 +1035,8 @@ export async function runGlIntegrityCheck(
       : db
           .prepare(
             `SELECT account_code, period_ym,
-                    COALESCE(SUM(CASE WHEN debit_minor > 0 THEN debit_minor ELSE CAST(ROUND(debit_kes * 100) AS INTEGER) END), 0) AS line_debit_minor,
-                    COALESCE(SUM(CASE WHEN credit_minor > 0 THEN credit_minor ELSE CAST(ROUND(credit_kes * 100) AS INTEGER) END), 0) AS line_credit_minor,
+                    COALESCE(SUM(CASE WHEN COALESCE(debit_minor, 0) != 0 OR COALESCE(credit_minor, 0) != 0 THEN COALESCE(debit_minor, 0) ELSE CAST(ROUND(COALESCE(debit_kes, 0) * 100) AS INTEGER) END), 0) AS line_debit_minor,
+                    COALESCE(SUM(CASE WHEN COALESCE(debit_minor, 0) != 0 OR COALESCE(credit_minor, 0) != 0 THEN COALESCE(credit_minor, 0) ELSE CAST(ROUND(COALESCE(credit_kes, 0) * 100) AS INTEGER) END), 0) AS line_credit_minor,
                     COUNT(*) AS line_count
              FROM journal_lines
              WHERE business_id = ?
@@ -1729,8 +2084,13 @@ export const accountingPostingModule: WorkerModule = {
         ensureBusinessCoa(env.DB, businessId),
         periodYm && /^\d{4}-\d{2}$/.test(periodYm)
           ? env.DB.prepare(
-              `SELECT account_code, period_ym, debit_total, credit_total, net_balance,
-                      debit_total_minor, credit_total_minor, net_balance_minor
+              `SELECT account_code, period_ym,
+                      CASE WHEN COALESCE(debit_total_minor, 0) != 0 OR COALESCE(credit_total_minor, 0) != 0 OR COALESCE(net_balance_minor, 0) != 0 THEN ROUND(COALESCE(debit_total_minor, 0) / 100.0, 2) ELSE COALESCE(debit_total, 0) END AS debit_total,
+                      CASE WHEN COALESCE(debit_total_minor, 0) != 0 OR COALESCE(credit_total_minor, 0) != 0 OR COALESCE(net_balance_minor, 0) != 0 THEN ROUND(COALESCE(credit_total_minor, 0) / 100.0, 2) ELSE COALESCE(credit_total, 0) END AS credit_total,
+                      CASE WHEN COALESCE(debit_total_minor, 0) != 0 OR COALESCE(credit_total_minor, 0) != 0 OR COALESCE(net_balance_minor, 0) != 0 THEN ROUND(COALESCE(net_balance_minor, 0) / 100.0, 2) ELSE COALESCE(net_balance, 0) END AS net_balance,
+                      CASE WHEN COALESCE(debit_total_minor, 0) != 0 OR COALESCE(credit_total_minor, 0) != 0 OR COALESCE(net_balance_minor, 0) != 0 THEN COALESCE(debit_total_minor, 0) ELSE CAST(ROUND(COALESCE(debit_total, 0) * 100) AS INTEGER) END AS debit_total_minor,
+                      CASE WHEN COALESCE(debit_total_minor, 0) != 0 OR COALESCE(credit_total_minor, 0) != 0 OR COALESCE(net_balance_minor, 0) != 0 THEN COALESCE(credit_total_minor, 0) ELSE CAST(ROUND(COALESCE(credit_total, 0) * 100) AS INTEGER) END AS credit_total_minor,
+                      CASE WHEN COALESCE(debit_total_minor, 0) != 0 OR COALESCE(credit_total_minor, 0) != 0 OR COALESCE(net_balance_minor, 0) != 0 THEN COALESCE(net_balance_minor, 0) ELSE CAST(ROUND(COALESCE(net_balance, 0) * 100) AS INTEGER) END AS net_balance_minor
                FROM account_balances
                WHERE business_id = ? AND period_ym = ?
                LIMIT 250`
@@ -1739,12 +2099,12 @@ export const accountingPostingModule: WorkerModule = {
               .all<StoredAccountBalanceRow>()
           : env.DB.prepare(
               `SELECT account_code,
-                      SUM(debit_total) AS debit_total,
-                      SUM(credit_total) AS credit_total,
-                      SUM(net_balance) AS net_balance,
-                      SUM(debit_total_minor) AS debit_total_minor,
-                      SUM(credit_total_minor) AS credit_total_minor,
-                      SUM(net_balance_minor) AS net_balance_minor
+                      ROUND(COALESCE(SUM(CASE WHEN COALESCE(debit_total_minor, 0) != 0 OR COALESCE(credit_total_minor, 0) != 0 OR COALESCE(net_balance_minor, 0) != 0 THEN COALESCE(debit_total_minor, 0) ELSE CAST(ROUND(COALESCE(debit_total, 0) * 100) AS INTEGER) END), 0) / 100.0, 2) AS debit_total,
+                      ROUND(COALESCE(SUM(CASE WHEN COALESCE(debit_total_minor, 0) != 0 OR COALESCE(credit_total_minor, 0) != 0 OR COALESCE(net_balance_minor, 0) != 0 THEN COALESCE(credit_total_minor, 0) ELSE CAST(ROUND(COALESCE(credit_total, 0) * 100) AS INTEGER) END), 0) / 100.0, 2) AS credit_total,
+                      ROUND(COALESCE(SUM(CASE WHEN COALESCE(debit_total_minor, 0) != 0 OR COALESCE(credit_total_minor, 0) != 0 OR COALESCE(net_balance_minor, 0) != 0 THEN COALESCE(net_balance_minor, 0) ELSE CAST(ROUND(COALESCE(net_balance, 0) * 100) AS INTEGER) END), 0) / 100.0, 2) AS net_balance,
+                      COALESCE(SUM(CASE WHEN COALESCE(debit_total_minor, 0) != 0 OR COALESCE(credit_total_minor, 0) != 0 OR COALESCE(net_balance_minor, 0) != 0 THEN COALESCE(debit_total_minor, 0) ELSE CAST(ROUND(COALESCE(debit_total, 0) * 100) AS INTEGER) END), 0) AS debit_total_minor,
+                      COALESCE(SUM(CASE WHEN COALESCE(debit_total_minor, 0) != 0 OR COALESCE(credit_total_minor, 0) != 0 OR COALESCE(net_balance_minor, 0) != 0 THEN COALESCE(credit_total_minor, 0) ELSE CAST(ROUND(COALESCE(credit_total, 0) * 100) AS INTEGER) END), 0) AS credit_total_minor,
+                      COALESCE(SUM(CASE WHEN COALESCE(debit_total_minor, 0) != 0 OR COALESCE(credit_total_minor, 0) != 0 OR COALESCE(net_balance_minor, 0) != 0 THEN COALESCE(net_balance_minor, 0) ELSE CAST(ROUND(COALESCE(net_balance, 0) * 100) AS INTEGER) END), 0) AS net_balance_minor
                FROM account_balances
                WHERE business_id = ?
                GROUP BY account_code
@@ -1793,8 +2153,14 @@ export const accountingPostingModule: WorkerModule = {
         const [coa, balRes, periodLockRes] = await Promise.all([
           ensureBusinessCoa(env.DB, businessId),
           env.DB.prepare(
-            `SELECT ab.account_code, ab.period_ym, ab.debit_total, ab.credit_total, ab.net_balance,
-                    ab.debit_total_minor, ab.credit_total_minor, ab.net_balance_minor, ab.updated_at
+            `SELECT ab.account_code, ab.period_ym,
+                    CASE WHEN COALESCE(ab.debit_total_minor, 0) != 0 OR COALESCE(ab.credit_total_minor, 0) != 0 OR COALESCE(ab.net_balance_minor, 0) != 0 THEN ROUND(COALESCE(ab.debit_total_minor, 0) / 100.0, 2) ELSE COALESCE(ab.debit_total, 0) END AS debit_total,
+                    CASE WHEN COALESCE(ab.debit_total_minor, 0) != 0 OR COALESCE(ab.credit_total_minor, 0) != 0 OR COALESCE(ab.net_balance_minor, 0) != 0 THEN ROUND(COALESCE(ab.credit_total_minor, 0) / 100.0, 2) ELSE COALESCE(ab.credit_total, 0) END AS credit_total,
+                    CASE WHEN COALESCE(ab.debit_total_minor, 0) != 0 OR COALESCE(ab.credit_total_minor, 0) != 0 OR COALESCE(ab.net_balance_minor, 0) != 0 THEN ROUND(COALESCE(ab.net_balance_minor, 0) / 100.0, 2) ELSE COALESCE(ab.net_balance, 0) END AS net_balance,
+                    CASE WHEN COALESCE(ab.debit_total_minor, 0) != 0 OR COALESCE(ab.credit_total_minor, 0) != 0 OR COALESCE(ab.net_balance_minor, 0) != 0 THEN COALESCE(ab.debit_total_minor, 0) ELSE CAST(ROUND(COALESCE(ab.debit_total, 0) * 100) AS INTEGER) END AS debit_total_minor,
+                    CASE WHEN COALESCE(ab.debit_total_minor, 0) != 0 OR COALESCE(ab.credit_total_minor, 0) != 0 OR COALESCE(ab.net_balance_minor, 0) != 0 THEN COALESCE(ab.credit_total_minor, 0) ELSE CAST(ROUND(COALESCE(ab.credit_total, 0) * 100) AS INTEGER) END AS credit_total_minor,
+                    CASE WHEN COALESCE(ab.debit_total_minor, 0) != 0 OR COALESCE(ab.credit_total_minor, 0) != 0 OR COALESCE(ab.net_balance_minor, 0) != 0 THEN COALESCE(ab.net_balance_minor, 0) ELSE CAST(ROUND(COALESCE(ab.net_balance, 0) * 100) AS INTEGER) END AS net_balance_minor,
+                    ab.updated_at
              FROM account_balances ab
              WHERE ab.business_id = ? AND ab.account_code = ?
              ORDER BY ab.period_ym DESC
@@ -1854,7 +2220,10 @@ export const accountingPostingModule: WorkerModule = {
 
         const res = await env.DB.prepare(
           `SELECT jl.id AS line_id, jl.journal_id, jl.branch_id AS line_branch_id,
-                  jl.debit_kes, jl.credit_kes, jl.debit_minor, jl.credit_minor,
+                  CASE WHEN COALESCE(jl.debit_minor, 0) != 0 OR COALESCE(jl.credit_minor, 0) != 0 THEN ROUND(COALESCE(jl.debit_minor, 0) / 100.0, 2) ELSE COALESCE(jl.debit_kes, 0) END AS debit_kes,
+                  CASE WHEN COALESCE(jl.debit_minor, 0) != 0 OR COALESCE(jl.credit_minor, 0) != 0 THEN ROUND(COALESCE(jl.credit_minor, 0) / 100.0, 2) ELSE COALESCE(jl.credit_kes, 0) END AS credit_kes,
+                  CASE WHEN COALESCE(jl.debit_minor, 0) != 0 OR COALESCE(jl.credit_minor, 0) != 0 THEN COALESCE(jl.debit_minor, 0) ELSE CAST(ROUND(COALESCE(jl.debit_kes, 0) * 100) AS INTEGER) END AS debit_minor,
+                  CASE WHEN COALESCE(jl.debit_minor, 0) != 0 OR COALESCE(jl.credit_minor, 0) != 0 THEN COALESCE(jl.credit_minor, 0) ELSE CAST(ROUND(COALESCE(jl.credit_kes, 0) * 100) AS INTEGER) END AS credit_minor,
                   jl.line_memo, jl.dimension_tag,
                   je.entry_date, je.period_ym, je.source_type, je.source_id, je.memo,
                   je.entry_kind, je.reversed_journal_id, je.reversed_by_journal_id,

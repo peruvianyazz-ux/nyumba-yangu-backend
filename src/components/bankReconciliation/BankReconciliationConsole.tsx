@@ -131,24 +131,28 @@ export const BankReconciliationConsole: React.FC<BankReconciliationConsoleProps>
         const wb = XLSX.read(buf, { type: 'array', raw: false });
         const firstSheet = wb.SheetNames[0];
         if (!firstSheet) throw new Error('Excel workbook contains no sheets.');
-        const rows = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[firstSheet], {
+        const rows: unknown[][] = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[firstSheet], {
           header: 1,
           raw: false,
           defval: '',
         });
-        matrix = rows.map((r) => (Array.isArray(r) ? r.map((c) => String(c ?? '')) : []));
+        matrix = rows.map((r: unknown[]) =>
+          Array.isArray(r) ? r.map((c: unknown) => String(c ?? '')) : []
+        );
       } else {
         const text = await file.text();
         const wb = XLSX.read(text, { type: 'string', raw: false });
         const firstSheet = wb.SheetNames[0];
-        const rows = firstSheet
+        const rows: unknown[][] = firstSheet
           ? XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[firstSheet], {
               header: 1,
               raw: false,
               defval: '',
             })
           : [];
-        matrix = rows.map((r) => (Array.isArray(r) ? r.map((c) => String(c ?? '')) : []));
+        matrix = rows.map((r: unknown[]) =>
+          Array.isArray(r) ? r.map((c: unknown) => String(c ?? '')) : []
+        );
       }
 
       const normalized = normalizeStatementMatrix({

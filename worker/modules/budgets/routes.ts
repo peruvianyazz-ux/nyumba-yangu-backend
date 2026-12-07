@@ -346,8 +346,8 @@ async function loadActualsForBudgetLines(
       ? db
           .prepare(
             `SELECT period_ym, branch_id, account_code,
-                    SUM(debit_minor) AS debit_minor,
-                    SUM(credit_minor) AS credit_minor
+                    COALESCE(SUM(CASE WHEN COALESCE(debit_minor, 0) != 0 OR COALESCE(credit_minor, 0) != 0 THEN COALESCE(debit_minor, 0) ELSE CAST(ROUND(COALESCE(debit_kes, 0) * 100) AS INTEGER) END), 0) AS debit_minor,
+                    COALESCE(SUM(CASE WHEN COALESCE(debit_minor, 0) != 0 OR COALESCE(credit_minor, 0) != 0 THEN COALESCE(credit_minor, 0) ELSE CAST(ROUND(COALESCE(credit_kes, 0) * 100) AS INTEGER) END), 0) AS credit_minor
              FROM journal_lines
              WHERE business_id = ? AND period_ym >= ? AND period_ym <= ?
              GROUP BY period_ym, branch_id, account_code
