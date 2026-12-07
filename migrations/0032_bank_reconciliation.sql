@@ -1,4 +1,4 @@
--- 0031_bank_reconciliation.sql
+-- 0032_bank_reconciliation.sql
 -- Bank & M-Pesa statement reconciliation (accounts 1020 & 1030),
 -- effective-dated matching & fee/interest rules (NEEDS_VERIFICATION),
 -- period reconciliation sign-offs, and COA accounts 5270 & 4120.

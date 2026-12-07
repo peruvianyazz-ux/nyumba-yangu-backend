@@ -16,6 +16,13 @@ import {
 } from 'lucide-react';
 import { api } from '../lib/api.ts';
 import { ChartOfAccountsPanel } from './accounting/ChartOfAccountsPanel.tsx';
+import { AccountingCloseConsole } from './accountingClose/AccountingCloseConsole.tsx';
+import { BankReconciliationConsole } from './bankReconciliation/BankReconciliationConsole.tsx';
+import { CustomerLedgerConsole } from './customerLedger/CustomerLedgerConsole.tsx';
+import { FixedAssetsConsole } from './fixedAssets/FixedAssetsConsole.tsx';
+import { InventoryValuationConsole } from './inventory/InventoryValuationConsole.tsx';
+import { SupplierLedgerConsole } from './supplierLedger/SupplierLedgerConsole.tsx';
+import { WarehouseOperationsConsole } from './warehouse/WarehouseOperationsConsole.tsx';
 import {
   exportBankLoanReadinessDossierPdf,
   exportErpExcelWorkbook,
@@ -40,6 +47,7 @@ import type {
   MpesaCsvRow,
   VendorProfile,
   VendorSale,
+  VendorSku,
 } from '../shared/types.ts';
 
 interface BusinessErpPanelProps {
@@ -51,6 +59,7 @@ interface BusinessErpPanelProps {
   town?: string;
   businessType?: string;
   sales: VendorSale[];
+  skus?: VendorSku[];
   profile: VendorProfile;
   isStoreApp: boolean;
   isReadOnlyRole?: boolean;
@@ -61,6 +70,26 @@ interface BusinessErpPanelProps {
 }
 
 type StatementTab = 'pnl' | 'balance_sheet' | 'cash_flow' | 'trial_balance';
+type ErpWorkspaceTab =
+  | 'statements'
+  | 'close'
+  | 'receivables'
+  | 'payables'
+  | 'bank_recon'
+  | 'inventory_valuation'
+  | 'warehouse'
+  | 'fixed_assets';
+
+const WORKSPACE_TABS: ReadonlyArray<{ id: ErpWorkspaceTab; label: string }> = [
+  { id: 'statements', label: 'Statements & COA' },
+  { id: 'close', label: 'Period Close & Provisions' },
+  { id: 'receivables', label: 'Customer Ledger (AR)' },
+  { id: 'payables', label: 'Supplier Ledger (AP)' },
+  { id: 'bank_recon', label: 'Bank & M-Pesa Recon' },
+  { id: 'inventory_valuation', label: 'Inventory Valuation' },
+  { id: 'warehouse', label: 'Warehouse & Stocktake' },
+  { id: 'fixed_assets', label: 'Fixed Assets & Leases' },
+];
 
 const CURRENCIES: ErpCurrencyCode[] = ['KES', 'USD', 'EUR', 'UGX', 'TZS'];
 
@@ -82,6 +111,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
   town,
   businessType,
   sales,
+  skus = [],
   profile,
   isStoreApp,
   isReadOnlyRole = false,
@@ -92,6 +122,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
 }) => {
   const [periodYm, setPeriodYm] = useState<string>(() => periodYmFromDate());
   const [currency, setCurrency] = useState<ErpCurrencyCode>('KES');
+  const [workspaceTab, setWorkspaceTab] = useState<ErpWorkspaceTab>('statements');
   const [statementTab, setStatementTab] = useState<StatementTab>('pnl');
 
   const [erp, setErp] = useState<BusinessErpSummaryResponse | null>(null);
@@ -465,11 +496,108 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
         </div>
       </div>
 
-      {loading ? (
-        <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
-          Computing double-entry balances and statements...
-        </div>
-      ) : error || !erp ? (
+      {/* ERP Workspace Navigation Bar */}
+      <nav
+        aria-label="ERP Workspace Modules"
+        className="rounded-xl border border-slate-200 bg-white p-1.5 flex items-center gap-1 overflow-x-auto"
+      >
+        {WORKSPACE_TABS.map((wt) => (
+          <button
+            key={wt.id}
+            type="button"
+            onClick={() => setWorkspaceTab(wt.id)}
+            className={`px-3 py-2 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
+              workspaceTab === wt.id
+                ? 'bg-slate-900 text-white'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+            }`}
+          >
+            {wt.label}
+          </button>
+        ))}
+      </nav>
+
+      {workspaceTab === 'close' && (
+        <AccountingCloseConsole
+          sessionToken={sessionToken}
+          periodYm={periodYm}
+          coa={erp?.coa || []}
+          isReadOnlyRole={isReadOnlyRole}
+          onNotify={onNotify}
+          onRefreshErp={() => void loadErp(true)}
+        />
+      )}
+
+      {workspaceTab === 'receivables' && (
+        <CustomerLedgerConsole
+          sessionToken={sessionToken}
+          shopName={shopName}
+          kraPin={kraPin}
+          coa={erp?.coa || []}
+          isReadOnlyRole={isReadOnlyRole}
+          onNotify={onNotify}
+          onRefreshErp={() => void loadErp(true)}
+        />
+      )}
+
+      {workspaceTab === 'payables' && (
+        <SupplierLedgerConsole
+          sessionToken={sessionToken}
+          coa={erp?.coa || []}
+          isReadOnlyRole={isReadOnlyRole}
+          onNotify={onNotify}
+          onRefreshErp={() => void loadErp(true)}
+        />
+      )}
+
+      {workspaceTab === 'bank_recon' && (
+        <BankReconciliationConsole
+          sessionToken={sessionToken}
+          periodYm={periodYm}
+          coa={erp?.coa || []}
+          isReadOnlyRole={isReadOnlyRole}
+          onNotify={onNotify}
+          onRefreshErp={() => void loadErp(true)}
+        />
+      )}
+
+      {workspaceTab === 'inventory_valuation' && (
+        <InventoryValuationConsole
+          sessionToken={sessionToken}
+          skus={skus}
+          isReadOnlyRole={isReadOnlyRole}
+          onNotify={onNotify}
+          onRefreshErp={() => void loadErp(true)}
+        />
+      )}
+
+      {workspaceTab === 'warehouse' && (
+        <WarehouseOperationsConsole
+          sessionToken={sessionToken}
+          businessUid={businessUid}
+          isReadOnlyRole={isReadOnlyRole}
+          onNotify={(msg, tone) => onNotify(msg, tone === 'error' ? 'err' : 'ok')}
+          onRefreshErp={() => void loadErp(true)}
+        />
+      )}
+
+      {workspaceTab === 'fixed_assets' && (
+        <FixedAssetsConsole
+          sessionToken={sessionToken}
+          shopName={shopName}
+          periodYm={periodYm}
+          isReadOnlyRole={isReadOnlyRole}
+          onNotify={onNotify}
+          onRefreshErp={() => void loadErp(true)}
+        />
+      )}
+
+      {workspaceTab === 'statements' && (
+        loading ? (
+          <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
+            Computing double-entry balances and statements...
+          </div>
+        ) : error || !erp ? (
         <div className="rounded-xl border border-red-200 bg-white p-8 text-center space-y-3">
           <p className="text-sm font-medium text-red-700">{error || 'Unable to load ERP data'}</p>
           <button
@@ -1521,6 +1649,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
             )}
           </section>
         </>
+        )
       )}
 
       {/* ---------------- MANUAL JOURNAL MODAL ---------------- */}

@@ -12,6 +12,8 @@ import {
   runGlIntegrityCheck,
   runRecurringTemplatePosting,
 } from '../accounting/posting.ts';
+import { releaseDueAccountingSchedules } from '../accountingClose/routes.ts';
+import { runFixedAssetMonthlyDepreciation } from '../fixedAssets/routes.ts';
 import { WorkerStorageService } from '../storage/service.ts';
 
 type D1Statement = ReturnType<Env['DB']['prepare']>;
@@ -463,6 +465,64 @@ const glIntegrityCheckHandler: JobHandler = async ({ env, job, payload, nowIso }
   };
 };
 
+const scheduleReleaseHandler: JobHandler = async ({ env, job, payload, nowIso }) => {
+  const asOfDate = strOrNull(payload.as_of_date, 10) || nowIso.slice(0, 10);
+  const scheduleId = strOrNull(payload.schedule_id, 64) || undefined;
+  const lineId = strOrNull(payload.line_id, 64) || undefined;
+  const res = await releaseDueAccountingSchedules(env.DB, {
+    businessId: job.business_id,
+    asOfDate,
+    scheduleId,
+    lineId,
+    actorUid: 'job:schedule_release',
+    allowAdjustingInSoftLock: true,
+    limit: 10,
+    nowIso,
+  });
+  return {
+    output: {
+      handler: 'schedule_release',
+      business_id: job.business_id,
+      as_of_date: asOfDate,
+      released_count: res.released_count,
+      skipped_locked_count: res.skipped_locked_count,
+      status: 'COMPLETED',
+      processed_at: nowIso,
+    },
+  };
+};
+
+const fixedAssetDepreciationHandler: JobHandler = async ({ env, job, payload, nowIso }) => {
+  const periodYm = strOrNull(payload.period_ym, 7) || nowIso.slice(0, 7);
+  const unitsByAsset =
+    payload.units_by_asset && typeof payload.units_by_asset === 'object'
+      ? (payload.units_by_asset as Record<string, number>)
+      : undefined;
+  const res = await runFixedAssetMonthlyDepreciation(env.DB, {
+    businessId: job.business_id,
+    branchId: job.branch_id || 'main',
+    periodYm,
+    unitsByAsset,
+    triggeredBy: 'scheduled_job',
+    actorUid: 'job:fixed_asset_depreciation',
+    idempotencyKey: `job_${job.idempotency_key}`,
+    nowIso,
+  });
+  return {
+    output: {
+      handler: 'fixed_asset_depreciation',
+      business_id: job.business_id,
+      period_ym: res.period_ym,
+      run_id: res.run_id,
+      posted_count: res.posted_count,
+      skipped_count: res.skipped_count,
+      total_depreciation_minor: res.total_depreciation_minor,
+      status: 'COMPLETED',
+      processed_at: nowIso,
+    },
+  };
+};
+
 export function createDefaultJobHandlers(): Map<JobType, JobHandler> {
   return new Map<JobType, JobHandler>([
     ['etims_submit', etimsSubmitStub],
@@ -474,6 +534,8 @@ export function createDefaultJobHandlers(): Map<JobType, JobHandler> {
     ['forecast_ingest', forecastIngestStub],
     ['recurring_journal', recurringJournalHandler],
     ['gl_integrity_check', glIntegrityCheckHandler],
+    ['schedule_release', scheduleReleaseHandler],
+    ['fixed_asset_depreciation', fixedAssetDepreciationHandler],
   ]);
 }
 

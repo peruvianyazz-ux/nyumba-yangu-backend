@@ -1,4 +1,4 @@
--- 0030_supplier_ledger.sql
+-- 0031_supplier_ledger.sql
 -- Accounts Payable (AP) / Supplier Ledger domain:
 -- Suppliers, Bills (with duplicate detection index & early-payment discount terms),
 -- Single & Batch Bill Payments, Credit Notes, M-Pesa B2C Payout Intent Stub,

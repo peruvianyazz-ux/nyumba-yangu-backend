@@ -173,6 +173,8 @@ const memPriceCache = new Map<string, StoredPriceEntry>();
 const memHardwarePeripherals = new Map<string, unknown[]>();
 const memDeviceRegistrations = new Map<string, RegisteredPosDevice>();
 const memSyncLastAt = new Map<string, string | null>();
+const memOfflineLicenses = new Map<string, unknown>();
+const memLicenseLastSeenMs = new Map<string, number>();
 let memMarketplaceCart: MarketplaceCartEntry[] = [];
 
 const changeListeners = new Set<() => void>();
@@ -745,6 +747,36 @@ export async function migrateLegacyLocalStorageOnce(): Promise<void> {
             }
           }
           keysToRemove.push(k);
+        } else if (k.startsWith('maze_offline_license_')) {
+          const uid = k.slice('maze_offline_license_'.length);
+          const raw = ls.getItem(k);
+          if (uid && raw) {
+            const parsed = JSON.parse(raw);
+            memOfflineLicenses.set(uid, parsed);
+            await idbPut('catalog_cache', {
+              key: `offline_license:${uid}`,
+              uid,
+              kind: 'offline_license',
+              value: parsed,
+              updated_at: nowIso,
+            } satisfies StoredCatalogEntry);
+          }
+          keysToRemove.push(k);
+        } else if (k.startsWith('maze_license_last_seen_')) {
+          const uid = k.slice('maze_license_last_seen_'.length);
+          const raw = ls.getItem(k);
+          if (uid && raw) {
+            const ms = Number(raw) || 0;
+            memLicenseLastSeenMs.set(uid, ms);
+            await idbPut('catalog_cache', {
+              key: `license_last_seen:${uid}`,
+              uid,
+              kind: 'license_last_seen',
+              value: ms,
+              updated_at: nowIso,
+            } satisfies StoredCatalogEntry);
+          }
+          keysToRemove.push(k);
         }
       } catch {
         keysToRemove.push(k);
@@ -779,7 +811,7 @@ export async function hydrateLocalCacheForUser(uid: string): Promise<void> {
   if (!uid || typeof window === 'undefined') return;
   await migrateLegacyLocalStorageOnce();
 
-  const [acctRow, locRow, skuRows, catMetaRow, salesRows, receiptRows, priceRows, hwRows, syncMetaRow, cartRow] =
+  const [acctRow, locRow, skuRows, catMetaRow, salesRows, receiptRows, priceRows, hwRows, syncMetaRow, cartRow, licRow, licSeenRow] =
     await Promise.all([
       idbGet<StoredCatalogEntry>('catalog_cache', `account:${uid}`),
       idbGet<StoredCatalogEntry>('catalog_cache', `location:${uid}`),
@@ -791,6 +823,8 @@ export async function hydrateLocalCacheForUser(uid: string): Promise<void> {
       idbGetAllByUid<StoredHardwareEntry>('pos_hardware', uid),
       idbGet<StoredCatalogEntry>('catalog_cache', `sync_meta:${uid}`),
       idbGet<StoredCatalogEntry>('catalog_cache', 'marketplace_cart'),
+      idbGet<StoredCatalogEntry>('catalog_cache', `offline_license:${uid}`),
+      idbGet<StoredCatalogEntry>('catalog_cache', `license_last_seen:${uid}`),
     ]);
 
   if (acctRow && acctRow.value && typeof acctRow.value === 'object') {
@@ -852,6 +886,14 @@ export async function hydrateLocalCacheForUser(uid: string): Promise<void> {
 
   if (cartRow && Array.isArray(cartRow.value)) {
     memMarketplaceCart = cartRow.value as MarketplaceCartEntry[];
+  }
+
+  if (licRow && licRow.value && typeof licRow.value === 'object') {
+    memOfflineLicenses.set(uid, licRow.value);
+  }
+
+  if (licSeenRow && typeof licSeenRow.value === 'number') {
+    memLicenseLastSeenMs.set(uid, licSeenRow.value);
   }
 
   emitCacheChange();
@@ -1518,6 +1560,47 @@ export async function enforceCacheEvictionPolicy(
   );
 
   return { evictedCount: toEvict.length, freedBytes };
+}
+
+export function loadOfflineLicenseCache<T>(uid: string): T | null {
+  if (!uid) return null;
+  return (memOfflineLicenses.get(uid) as T | undefined) ?? null;
+}
+
+export function saveOfflineLicenseCache<T>(uid: string, license: T | null): void {
+  if (!uid || typeof window === 'undefined') return;
+  if (license === null) {
+    memOfflineLicenses.delete(uid);
+    void idbDelete('catalog_cache', `offline_license:${uid}`);
+  } else {
+    memOfflineLicenses.set(uid, license);
+    void idbPut('catalog_cache', {
+      key: `offline_license:${uid}`,
+      uid,
+      kind: 'offline_license',
+      value: license,
+      updated_at: new Date().toISOString(),
+    } satisfies StoredCatalogEntry);
+  }
+  emitCacheChange();
+}
+
+export function loadLicenseLastSeenMs(uid: string): number {
+  if (!uid) return 0;
+  return memLicenseLastSeenMs.get(uid) ?? 0;
+}
+
+export function saveLicenseLastSeenMs(uid: string, lastSeenMs: number): void {
+  if (!uid || typeof window === 'undefined') return;
+  const clean = Number.isFinite(lastSeenMs) ? Math.max(0, lastSeenMs) : 0;
+  memLicenseLastSeenMs.set(uid, clean);
+  void idbPut('catalog_cache', {
+    key: `license_last_seen:${uid}`,
+    uid,
+    kind: 'license_last_seen',
+    value: clean,
+    updated_at: new Date().toISOString(),
+  } satisfies StoredCatalogEntry);
 }
 
 export { OFFLINE_IDB_STORES };

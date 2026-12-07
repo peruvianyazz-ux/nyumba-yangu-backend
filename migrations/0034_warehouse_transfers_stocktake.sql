@@ -1,4 +1,4 @@
--- 0033_warehouse_transfers_stocktake.sql
+-- 0034_warehouse_transfers_stocktake.sql
 -- Multi-warehouse stock levels (with reservations), inter-branch & inter-warehouse
 -- transfer orders (DRAFT -> IN_TRANSIT -> PARTIALLY_RECEIVED -> RECEIVED),
 -- effective-dated reorder rules, and blind stocktake / cycle-count sessions with approval gates.

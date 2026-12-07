@@ -121,6 +121,7 @@ INSERT OR IGNORE INTO storage_quota_rules (
     '2026-12-06T00:00:00Z'
   );
 
+ALTER TABLE encrypted_files ADD COLUMN content_hash TEXT;
 ALTER TABLE encrypted_files ADD COLUMN inline_fallback TEXT;
 ALTER TABLE encrypted_files ADD COLUMN storage_backend TEXT NOT NULL DEFAULT 'r2';
 
@@ -129,3 +130,18 @@ ALTER TABLE canonical_media ADD COLUMN storage_backend TEXT NOT NULL DEFAULT 'in
 
 CREATE INDEX IF NOT EXISTS idx_canonical_media_inline_mig
   ON canonical_media (storage_backend, created_at ASC);
+
+CREATE TABLE IF NOT EXISTS storage_migration_progress (
+  scope_id TEXT PRIMARY KEY,
+  phase TEXT NOT NULL DEFAULT 'canonical_media',
+  cursor_offset INTEGER NOT NULL DEFAULT 0,
+  migrated_count INTEGER NOT NULL DEFAULT 0,
+  bytes_migrated INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'pending'
+    CHECK (status IN ('pending', 'in_progress', 'completed', 'failed')),
+  last_error TEXT,
+  updated_at TEXT NOT NULL
+);
+
+ALTER TABLE pos_receipt_batches ADD COLUMN r2_key TEXT;
+ALTER TABLE pos_receipt_batches ADD COLUMN document_id TEXT;

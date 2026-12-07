@@ -1,4 +1,4 @@
--- 0032_inventory_valuation.sql
+-- 0033_inventory_valuation.sql
 -- Multi-method inventory valuation (Weighted Average default, FIFO, Moving Average,
 -- Specific Identification, Standard Cost), effective-dated policies + append-only audit log,
 -- landed cost allocations, PPV, NRV write-downs, impairments, goods in transit,

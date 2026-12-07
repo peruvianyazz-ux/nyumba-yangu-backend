@@ -88,6 +88,103 @@ async function enqueueNightlyAccountingJobs(
           )
         );
       }
+
+      const periodYm = todayDate.slice(0, 7);
+      const depBizRes = await env.DB.prepare(
+        `SELECT DISTINCT fa.business_id, fa.branch_id
+         FROM fixed_assets fa
+         WHERE fa.status IN ('ACTIVE', 'IMPAIRED')
+           AND COALESCE(fa.last_depreciated_ym, '') != ?
+           AND NOT EXISTS (
+             SELECT 1 FROM jobs j
+             WHERE j.business_id = fa.business_id
+               AND j.type = 'fixed_asset_depreciation'
+               AND j.idempotency_key = ?
+           )
+         LIMIT 10`
+      )
+        .bind(periodYm, `monthly_dep:${periodYm}`)
+        .all<{ business_id: string; branch_id: string }>()
+        .catch(() => ({ results: [] as { business_id: string; branch_id: string }[] }));
+
+      for (const faBiz of depBizRes.results || []) {
+        stmts.push(
+          env.DB.prepare(
+            `INSERT OR IGNORE INTO jobs (
+              id, business_id, branch_id, type, payload, status, attempts, max_attempts,
+              next_run_at, idempotency_key, last_error, created_at, updated_at
+            ) VALUES (?, ?, ?, 'fixed_asset_depreciation', ?, 'pending', 0, 5, ?, ?, NULL, ?, ?)`
+          ).bind(
+            `job_dep_${faBiz.business_id}_${periodYm}`.slice(0, 96),
+            faBiz.business_id,
+            faBiz.branch_id || 'main',
+            JSON.stringify({ period_ym: periodYm }),
+            nowIso,
+            `monthly_dep:${periodYm}`,
+            nowIso,
+            nowIso
+          )
+        );
+      }
+    }
+
+    const dueSchedRes = await env.DB.prepare(
+      `SELECT l.id AS line_id, l.schedule_id, l.business_id, s.branch_id, l.release_date
+       FROM accounting_schedule_lines l
+       JOIN accounting_schedules s
+         ON s.id = l.schedule_id AND s.business_id = l.business_id
+       WHERE l.status = 'PENDING'
+         AND s.status = 'ACTIVE'
+         AND l.release_date <= ?
+         AND NOT EXISTS (
+           SELECT 1 FROM jobs j
+           WHERE j.business_id = l.business_id
+             AND j.type = 'schedule_release'
+             AND j.idempotency_key = ('sched_line:' || l.id)
+         )
+       ORDER BY l.release_date ASC
+       LIMIT 10`
+    )
+      .bind(todayDate)
+      .all<{
+        line_id: string;
+        schedule_id: string;
+        business_id: string;
+        branch_id: string;
+        release_date: string;
+      }>()
+      .catch(() => ({
+        results: [] as Array<{
+          line_id: string;
+          schedule_id: string;
+          business_id: string;
+          branch_id: string;
+          release_date: string;
+        }>,
+      }));
+
+    for (const ln of dueSchedRes.results || []) {
+      stmts.push(
+        env.DB.prepare(
+          `INSERT OR IGNORE INTO jobs (
+            id, business_id, branch_id, type, payload, status, attempts, max_attempts,
+            next_run_at, idempotency_key, last_error, created_at, updated_at
+          ) VALUES (?, ?, ?, 'schedule_release', ?, 'pending', 0, 5, ?, ?, NULL, ?, ?)`
+        ).bind(
+          `job_srel_${ln.line_id}`.slice(0, 96),
+          ln.business_id,
+          ln.branch_id || 'main',
+          JSON.stringify({
+            as_of_date: todayDate,
+            schedule_id: ln.schedule_id,
+            line_id: ln.line_id,
+          }),
+          nowIso,
+          `sched_line:${ln.line_id}`,
+          nowIso,
+          nowIso
+        )
+      );
     }
 
     if (stmts.length > 0) {

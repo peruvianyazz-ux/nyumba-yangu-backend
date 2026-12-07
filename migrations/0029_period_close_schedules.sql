@@ -1,4 +1,4 @@
--- 0028_period_close_schedules.sql
+-- 0029_period_close_schedules.sql
 -- Adds period close checklists, daily/monthly/annual close records, prior-period adjustments,
 -- automated accrual/prepayment/deferred-revenue schedules, provisions & contingencies,
 -- equity transactions, effective-dated close policy rules (NEEDS_VERIFICATION),

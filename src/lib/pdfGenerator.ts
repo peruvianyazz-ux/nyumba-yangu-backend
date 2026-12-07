@@ -21,6 +21,7 @@ import type {
   VendorSale,
   VendorSku,
 } from '../shared/types.ts';
+import type { ArAgeingReport, ArCustomerStatement } from '../shared/customerLedger/types.ts';
 
 function cleanPdfText(text: unknown): string {
   return String(text ?? '')
@@ -1025,4 +1026,225 @@ export function downloadTextPdf(
   }
 
   doc.save(filename);
+}
+
+function fmtMinorKesPdf(minor: number): string {
+  const kes = Math.trunc(Number(minor || 0)) / 100;
+  return `KES ${kes.toLocaleString('en-KE', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+export function downloadArAgeingReportPdf(
+  ageing: ArAgeingReport,
+  shopName: string,
+  kraPin?: string
+): void {
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  doc.setFillColor(21, 128, 61);
+  doc.rect(0, 0, 297, 4, 'F');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(14);
+  doc.setTextColor(15, 23, 42);
+  doc.text(cleanPdfText(`${shopName} - Customer Receivables (AR) Ageing Report`), 14, 15);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9);
+  doc.setTextColor(71, 85, 105);
+  doc.text(
+    cleanPdfText(
+      `As of: ${ageing.as_of_date} | Currency: ${ageing.currency}${kraPin ? ` | KRA PIN: ${kraPin}` : ''} | Customers: ${ageing.totals.customer_count} | Total Outstanding: ${fmtMinorKesPdf(ageing.totals.total_outstanding_minor)}`
+    ),
+    14,
+    21
+  );
+
+  const cols = [
+    { label: 'Customer', x: 14, align: 'left' as const },
+    { label: 'Status', x: 84, align: 'left' as const },
+    { label: 'Current', x: 132, align: 'right' as const },
+    { label: '0-30d', x: 164, align: 'right' as const },
+    { label: '31-60d', x: 196, align: 'right' as const },
+    { label: '61-90d', x: 228, align: 'right' as const },
+    { label: '90+d', x: 256, align: 'right' as const },
+    { label: 'Total', x: 283, align: 'right' as const },
+  ];
+
+  const drawHeader = (yPos: number) => {
+    doc.setFillColor(15, 23, 42);
+    doc.rect(14, yPos, 269, 7, 'F');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(255, 255, 255);
+    for (const c of cols) {
+      doc.text(c.label, c.x + (c.align === 'left' ? 1.5 : -1.5), yPos + 4.8, { align: c.align });
+    }
+    doc.setTextColor(15, 23, 42);
+    return yPos + 7;
+  };
+
+  let y = drawHeader(28);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+
+  for (const row of ageing.customers) {
+    if (y > 192) {
+      doc.addPage();
+      y = drawHeader(16);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8);
+    }
+    doc.setDrawColor(226, 232, 240);
+    doc.line(14, y + 6, 283, y + 6);
+    doc.text(cleanPdfText(row.customer_name).slice(0, 34), 15.5, y + 4.3);
+    doc.text(cleanPdfText(row.status), 85.5, y + 4.3);
+    doc.text(fmtMinorKesPdf(row.current_minor), 130.5, y + 4.3, { align: 'right' });
+    doc.text(fmtMinorKesPdf(row.days_0_30_minor), 162.5, y + 4.3, { align: 'right' });
+    doc.text(fmtMinorKesPdf(row.days_31_60_minor), 194.5, y + 4.3, { align: 'right' });
+    doc.text(fmtMinorKesPdf(row.days_61_90_minor), 226.5, y + 4.3, { align: 'right' });
+    doc.text(fmtMinorKesPdf(row.days_90_plus_minor), 254.5, y + 4.3, { align: 'right' });
+    doc.text(fmtMinorKesPdf(row.total_outstanding_minor), 281.5, y + 4.3, { align: 'right' });
+    y += 6;
+  }
+
+  doc.setFillColor(240, 253, 244);
+  doc.rect(14, y, 269, 7, 'F');
+  doc.setFont('helvetica', 'bold');
+  doc.text('Totals', 15.5, y + 4.8);
+  doc.text(fmtMinorKesPdf(ageing.totals.current_minor), 130.5, y + 4.8, { align: 'right' });
+  doc.text(fmtMinorKesPdf(ageing.totals.days_0_30_minor), 162.5, y + 4.8, { align: 'right' });
+  doc.text(fmtMinorKesPdf(ageing.totals.days_31_60_minor), 194.5, y + 4.8, { align: 'right' });
+  doc.text(fmtMinorKesPdf(ageing.totals.days_61_90_minor), 226.5, y + 4.8, { align: 'right' });
+  doc.text(fmtMinorKesPdf(ageing.totals.days_90_plus_minor), 254.5, y + 4.8, { align: 'right' });
+  doc.text(fmtMinorKesPdf(ageing.totals.total_outstanding_minor), 281.5, y + 4.8, { align: 'right' });
+
+  doc.save(`AR_Ageing_${ageing.as_of_date}.pdf`);
+}
+
+export function downloadCustomerStatementPdf(
+  statement: ArCustomerStatement,
+  shopName: string,
+  kraPin?: string
+): void {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  doc.setFillColor(21, 128, 61);
+  doc.rect(0, 0, 210, 4, 'F');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(14);
+  doc.setTextColor(15, 23, 42);
+  doc.text(cleanPdfText(`${shopName} - Customer Statement`), 14, 15);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9);
+  doc.setTextColor(71, 85, 105);
+  doc.text(
+    cleanPdfText(
+      `Customer: ${statement.customer.name}${statement.customer.phone ? ` (${statement.customer.phone})` : ''}${kraPin ? ` | Seller PIN: ${kraPin}` : ''}`
+    ),
+    14,
+    21
+  );
+  doc.text(
+    cleanPdfText(
+      `Period: ${statement.from_date} to ${statement.to_date} | Opening: ${fmtMinorKesPdf(statement.opening_balance_minor)} | Closing: ${fmtMinorKesPdf(statement.closing_balance_minor)}`
+    ),
+    14,
+    26
+  );
+
+  const drawHeader = (yPos: number) => {
+    doc.setFillColor(15, 23, 42);
+    doc.rect(14, yPos, 182, 7, 'F');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(255, 255, 255);
+    doc.text('Date', 15.5, yPos + 4.8);
+    doc.text('Type / Ref', 37, yPos + 4.8);
+    doc.text('Description', 72, yPos + 4.8);
+    doc.text('Debit', 146, yPos + 4.8, { align: 'right' });
+    doc.text('Credit', 170, yPos + 4.8, { align: 'right' });
+    doc.text('Balance', 194.5, yPos + 4.8, { align: 'right' });
+    doc.setTextColor(15, 23, 42);
+    return yPos + 7;
+  };
+
+  let y = drawHeader(32);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+
+  for (const line of statement.lines) {
+    if (y > 270) {
+      doc.addPage();
+      y = drawHeader(16);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8);
+    }
+    doc.setDrawColor(226, 232, 240);
+    doc.line(14, y + 6, 196, y + 6);
+    doc.text(cleanPdfText(line.date), 15.5, y + 4.3);
+    doc.text(cleanPdfText(`${line.doc_type} ${line.reference}`).slice(0, 18), 37, y + 4.3);
+    doc.text(cleanPdfText(line.description).slice(0, 26), 72, y + 4.3);
+    doc.text(line.debit_minor > 0 ? fmtMinorKesPdf(line.debit_minor) : '-', 146, y + 4.3, { align: 'right' });
+    doc.text(line.credit_minor > 0 ? fmtMinorKesPdf(line.credit_minor) : '-', 170, y + 4.3, { align: 'right' });
+    doc.text(fmtMinorKesPdf(line.running_balance_minor), 194.5, y + 4.3, { align: 'right' });
+    y += 6;
+  }
+
+  const safeName = statement.customer.name.replace(/[^a-zA-Z0-9_-]+/g, '_');
+  doc.save(`Customer_Statement_${safeName}_${statement.to_date}.pdf`);
+}
+
+export function printCustomerStatementSheet(
+  statement: ArCustomerStatement,
+  shopName: string,
+  kraPin?: string
+): void {
+  const rowsHtml = statement.lines
+    .map(
+      (ln) => `
+      <tr>
+        <td style="padding:6px;border-bottom:1px solid #e2e8f0">${escapeHtml(ln.date)}</td>
+        <td style="padding:6px;border-bottom:1px solid #e2e8f0">${escapeHtml(ln.doc_type)} · ${escapeHtml(ln.reference)}</td>
+        <td style="padding:6px;border-bottom:1px solid #e2e8f0">${escapeHtml(ln.description)}</td>
+        <td style="padding:6px;border-bottom:1px solid #e2e8f0;text-align:right">${ln.debit_minor > 0 ? escapeHtml(fmtMinorKesPdf(ln.debit_minor)) : '—'}</td>
+        <td style="padding:6px;border-bottom:1px solid #e2e8f0;text-align:right">${ln.credit_minor > 0 ? escapeHtml(fmtMinorKesPdf(ln.credit_minor)) : '—'}</td>
+        <td style="padding:6px;border-bottom:1px solid #e2e8f0;text-align:right;font-weight:600">${escapeHtml(fmtMinorKesPdf(ln.running_balance_minor))}</td>
+      </tr>`
+    )
+    .join('');
+
+  printHtmlDocument(
+    `Statement - ${statement.customer.name}`,
+    `<div style="font-family:system-ui,-apple-system,sans-serif;color:#0f172a;padding:16px">
+      <div style="border-top:4px solid #15803D;padding-top:12px;margin-bottom:14px">
+        <h1 style="margin:0;font-size:19px">${escapeHtml(shopName)} — Customer Statement</h1>
+        <p style="margin:4px 0 0;font-size:12px;color:#475569">
+          Customer: ${escapeHtml(statement.customer.name)}${statement.customer.phone ? ` (${escapeHtml(statement.customer.phone)})` : ''}${kraPin ? ` · Seller KRA PIN: ${escapeHtml(kraPin)}` : ''} · Period: ${escapeHtml(statement.from_date)} to ${escapeHtml(statement.to_date)}
+        </p>
+      </div>
+      <div style="display:flex;gap:12px;margin-bottom:14px;font-size:12px">
+        <div style="border:1px solid #cbd5e1;padding:8px 12px;flex:1"><strong>Opening:</strong> ${escapeHtml(fmtMinorKesPdf(statement.opening_balance_minor))}</div>
+        <div style="border:1px solid #cbd5e1;padding:8px 12px;flex:1"><strong>Debits:</strong> ${escapeHtml(fmtMinorKesPdf(statement.total_debits_minor))}</div>
+        <div style="border:1px solid #cbd5e1;padding:8px 12px;flex:1"><strong>Credits:</strong> ${escapeHtml(fmtMinorKesPdf(statement.total_credits_minor))}</div>
+        <div style="border:1px solid #bbf7d0;background:#f0fdf4;padding:8px 12px;flex:1"><strong>Closing Balance:</strong> ${escapeHtml(fmtMinorKesPdf(statement.closing_balance_minor))}</div>
+      </div>
+      <table style="width:100%;border-collapse:collapse;font-size:12px">
+        <thead>
+          <tr style="background:#0f172a;color:#fff">
+            <th style="padding:7px;text-align:left">Date</th>
+            <th style="padding:7px;text-align:left">Type / Ref</th>
+            <th style="padding:7px;text-align:left">Description</th>
+            <th style="padding:7px;text-align:right">Debit</th>
+            <th style="padding:7px;text-align:right">Credit</th>
+            <th style="padding:7px;text-align:right">Balance</th>
+          </tr>
+        </thead>
+        <tbody>${rowsHtml || '<tr><td colspan="6" style="padding:14px;text-align:center">No transactions in period.</td></tr>'}</tbody>
+      </table>
+      <p style="margin-top:18px;font-size:11px;color:#64748b;text-align:center">${escapeHtml(COPYRIGHT_NOTICE)}</p>
+    </div>`
+  );
 }

@@ -68,6 +68,16 @@ import {
   api,
   clearCatalogCache,
 } from '../lib/api.ts';
+import {
+  businessStore,
+  hydrateBusinessStoreMeta,
+  isBusinessUpgradedToTables,
+  isV2BusinessSyncEnabled,
+  setActiveBusinessId,
+  setV2BusinessSyncEnabled,
+  upgradeBusinessStateToTables,
+  type BusinessUpgradeStep,
+} from '../lib/businessStore.ts';
 import { getAppPlatform } from '../lib/appPlatform.ts';
 import { IS_UNIFIED_FLAVOR } from '../lib/appFlavor.ts';
 import { useExtraKenyanCatalog } from '../lib/extraCatalog.ts';
@@ -83,11 +93,15 @@ import {
   getOrCreatePosDeviceRegistration,
   hydrateLocalCacheForUser,
   loadCachedPosCatalogAsync,
+  loadLicenseLastSeenMs,
+  loadOfflineLicenseCache,
   loadOfflinePosSalesQueue,
   loadOfflinePosSalesQueueAsync,
   markOfflineReceiptSynced,
   recordOfflineSyncSuccess,
   saveCachedPosCatalog,
+  saveLicenseLastSeenMs,
+  saveOfflineLicenseCache,
   saveOfflinePosSalesQueue,
   savePosDeviceRegistration,
   subscribeLocalCacheChange,
@@ -840,14 +854,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const [platformPricing, setPlatformPricing] = useState<PlatformPricingConfig>(() =>
     defaultPricingConfig()
   );
-  const [offlineLicense, setOfflineLicense] = useState<SignedOfflineLicense | null>(() => {
-    try {
-      const raw = localStorage.getItem(`maze_offline_license_${session.uid}`);
-      return raw ? (JSON.parse(raw) as SignedOfflineLicense) : null;
-    } catch {
-      return null;
-    }
-  });
+  const [offlineLicense, setOfflineLicense] = useState<SignedOfflineLicense | null>(() =>
+    loadOfflineLicenseCache<SignedOfflineLicense>(session.uid)
+  );
   const [subscriptionTier, setSubscriptionTier] = useState<SubscriptionTierId>('free');
   const [subscriptionBilling, setSubscriptionBilling] = useState<'monthly' | 'annual'>('monthly');
   const [subscriptionPaidUntil, setSubscriptionPaidUntil] = useState<string | null>(null);
@@ -881,13 +890,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const [etimsAddonNotes, setEtimsAddonNotes] = useState('');
   const [etimsAddonBusy, setEtimsAddonBusy] = useState(false);
   const [skuQuotaWarning, setSkuQuotaWarning] = useState<string | null>(null);
-  const [licenseLastSeenMs, setLicenseLastSeenMs] = useState<number>(() => {
-    try {
-      return Number(localStorage.getItem(`maze_license_last_seen_${session.uid}`) || 0) || 0;
-    } catch {
-      return 0;
-    }
-  });
+  const [licenseLastSeenMs, setLicenseLastSeenMs] = useState<number>(() =>
+    loadLicenseLastSeenMs(session.uid)
+  );
   const licenseLastSeenMsRef = useRef<number>(licenseLastSeenMs);
   licenseLastSeenMsRef.current = licenseLastSeenMs;
   const initialLoadDoneRef = useRef(false);
@@ -915,6 +920,15 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const [pendingApprovalCount, setPendingApprovalCount] = useState(0);
   const [activeApprovalId, setActiveApprovalId] = useState<string | null>(null);
   const [storageModalOpen, setStorageModalOpen] = useState(false);
+  const [v2SyncModalOpen, setV2SyncModalOpen] = useState(false);
+  const [v2SyncEnabled, setV2SyncEnabledState] = useState<boolean>(() =>
+    isV2BusinessSyncEnabled(session.uid)
+  );
+  const [v2UpgradedToTables, setV2UpgradedToTables] = useState<boolean>(() =>
+    isBusinessUpgradedToTables(session.uid)
+  );
+  const [v2UpgradeBusy, setV2UpgradeBusy] = useState(false);
+  const [v2UpgradeProgress, setV2UpgradeProgress] = useState<BusinessUpgradeStep | null>(null);
   const [pinModalOpen, setPinModalOpen] = useState(false);
 
   const staffActorHeaders = useMemo(
@@ -1138,7 +1152,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
   const applyBusinessStateSnapshot = useCallback(
     (
-      bizRes: Awaited<ReturnType<typeof api.getBusinessState>>,
+      bizRes: Awaited<ReturnType<typeof businessStore.getBusinessState>>,
       options?: { isDelta?: boolean }
     ) => {
       if (bizRes.unchanged) {
@@ -1227,14 +1241,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       }
       if (bizRes.offline_license) {
         setOfflineLicense(bizRes.offline_license);
-        try {
-          localStorage.setItem(
-            `maze_offline_license_${session.uid}`,
-            JSON.stringify(bizRes.offline_license)
-          );
-        } catch {
-          // ignore quota issues
-        }
+        saveOfflineLicenseCache(session.uid, bizRes.offline_license);
       }
       if (bizRes.subscription_tier) {
         setSubscriptionTier(bizRes.subscription_tier);
@@ -1261,11 +1268,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           serverNow
         );
         licenseLastSeenMsRef.current = nextLastSeen;
-        try {
-          localStorage.setItem(`maze_license_last_seen_${session.uid}`, String(nextLastSeen));
-        } catch {
-          // ignore quota issues
-        }
+        saveLicenseLastSeenMs(session.uid, nextLastSeen);
         return nextLastSeen;
       });
       setLastSyncedAt(
@@ -1297,7 +1300,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const refreshIncomingB2bOrders = useCallback(async () => {
     if (!isOnline || !session.token) return;
     try {
-      const res = await api.listB2bRestockOrders(session.token);
+      const res = await businessStore.listB2bRestockOrders(session.token);
       if (Array.isArray(res.b2b_restock_orders)) {
         setB2bRestockOrders(res.b2b_restock_orders);
       }
@@ -1321,7 +1324,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     try {
       lastSyncAttemptRef.current = Date.now();
       const [bizRes, evtRes, priceRes, b2bRes] = await Promise.all([
-        api.getBusinessState(session.token),
+        businessStore.getBusinessState(session.token),
         api.fetchEvents().catch(() => ({ events: [] as LocalEvent[] })),
         api.getPricing().catch(() => null),
         api.fetchVendorMarket(session.token, null, { b2bOnly: true, limit: 500 }).catch(() => null),
@@ -1352,7 +1355,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       lastSyncAttemptRef.current = Date.now();
       if (forceFull) setSyncingNow(true);
       try {
-        const bizRes = await api.getBusinessState(
+        const bizRes = await businessStore.getBusinessState(
           session.token,
           forceFull ? undefined : stateVersionRef.current || undefined
         );
@@ -1377,13 +1380,31 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
   useEffect(() => {
     let active = true;
+    setActiveBusinessId(session.uid);
     const unsubscribe = subscribeLocalCacheChange(() => {
       if (!active) return;
       setSyncStatus(getOfflineSyncStatus(session.uid));
     });
+    void hydrateBusinessStoreMeta(session.uid).then(() => {
+      if (!active) return;
+      setV2SyncEnabledState(isV2BusinessSyncEnabled(session.uid));
+      setV2UpgradedToTables(isBusinessUpgradedToTables(session.uid));
+    });
     void hydrateLocalCacheForUser(session.uid).then(async () => {
       if (!active) return;
       setSyncStatus(getOfflineSyncStatus(session.uid));
+      const cachedLic = loadOfflineLicenseCache<SignedOfflineLicense>(session.uid);
+      if (cachedLic) {
+        setOfflineLicense((prev) => prev || cachedLic);
+      }
+      const cachedLastSeen = loadLicenseLastSeenMs(session.uid);
+      if (cachedLastSeen > 0) {
+        setLicenseLastSeenMs((prev) => {
+          const next = Math.max(prev, cachedLastSeen);
+          licenseLastSeenMsRef.current = next;
+          return next;
+        });
+      }
       const est = await estimateCacheStorageQuota();
       if (active) setStorageQuotaRatio(est.usageRatio);
       void enforceCacheEvictionPolicy();
@@ -2003,7 +2024,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           ...(d.item_cls_cd.trim() ? { item_cls_cd: d.item_cls_cd.trim() } : {}),
         };
       });
-      const res = await api.bulkSaveSkus(session.token, upserts, deletedSkuIds);
+      const res = await businessStore.bulkSaveSkus(session.token, upserts, deletedSkuIds);
       if (res.state_version) stateVersionRef.current = res.state_version;
       clearCatalogCache();
       const savedSkus = res.skus || [];
@@ -2187,7 +2208,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       });
 
       setSaving(true);
-      const res = await api.bulkSaveSkus(session.token, imported, []);
+      const res = await businessStore.bulkSaveSkus(session.token, imported, []);
       const savedSkus = res.skus || [];
       setSkus(savedSkus);
       setSkuDrafts(savedSkus.map(toSkuDraft));
@@ -2240,7 +2261,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           tax_ty_cd: d.tax_ty_cd,
           tax_override: mode === 'override',
         }));
-        const res = await api.bulkSaveSkus(session.token, upserts, []);
+        const res = await businessStore.bulkSaveSkus(session.token, upserts, []);
         if (res.skus) {
           setSkus(res.skus);
           setSkuDrafts(res.skus.map(toSkuDraft));
@@ -2388,7 +2409,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     setSaving(true);
     try {
       const defTaxCd = getEtimsVerticalDefaults(vertical.id).defaultTaxTyCd;
-      const res = await api.createB2bRestockOrder(session.token, {
+      const res = await businessStore.createB2bRestockOrder(session.token, {
         supplier_business_id: listing.vendor_uid,
         supplier_name: listing.shop_name || listing.vendor_username,
         supplier_contact: listing.contact_info || undefined,
@@ -2451,7 +2472,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     }
     setSaving(true);
     try {
-      const res = await api.receiveB2bRestockOrder(session.token, {
+      const res = await businessStore.receiveB2bRestockOrder(session.token, {
         order_id: ord.id,
         confirm_all: true,
         received_date: todayIsoDate(),
@@ -2486,7 +2507,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   ) => {
     setSaving(true);
     try {
-      const res = await api.supplierActionB2bRestockOrder(session.token, {
+      const res = await businessStore.supplierActionB2bRestockOrder(session.token, {
         order_id: orderId,
         action,
         ...(extra?.items ? { items: extra.items } : {}),
@@ -2584,7 +2605,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     setSaving(true);
     try {
       const defTaxCd = getEtimsVerticalDefaults(vertical.id).defaultTaxTyCd;
-      const res = await api.createB2bRestockOrder(
+      const res = await businessStore.createB2bRestockOrder(
         session.token,
         {
           supplier_name: newPoSupplierName.trim(),
@@ -2636,7 +2657,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const handleUpdateB2bPoStatus = async (orderId: string, status: B2bRestockOrderStatus) => {
     setSaving(true);
     try {
-      const res = await api.updateB2bRestockOrderStatus(session.token, {
+      const res = await businessStore.updateB2bRestockOrderStatus(session.token, {
         order_id: orderId,
         status,
       });
@@ -2679,7 +2700,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     }
     setSaving(true);
     try {
-      const res = await api.receiveB2bRestockOrder(session.token, {
+      const res = await businessStore.receiveB2bRestockOrder(session.token, {
         order_id: selectedReceiveOrderId,
         received_date: receiveDraftDate || todayIsoDate(),
         payment_status: receiveDraftPaymentStatus,
@@ -2726,7 +2747,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     setSaving(true);
     try {
       const note = resolvingFollowupNote[orderId]?.trim() || 'Supplier credit / replacement settled';
-      const res = await api.resolveB2bShortDeliveryFollowup(session.token, {
+      const res = await businessStore.resolveB2bShortDeliveryFollowup(session.token, {
         order_id: orderId,
         note,
       });
@@ -2792,7 +2813,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     }
     setSaving(true);
     try {
-      const res = await api.recordVendorRestocks(session.token, cleaned, restockDate);
+      const res = await businessStore.recordVendorRestocks(session.token, cleaned, restockDate);
       if (res.state_version) stateVersionRef.current = res.state_version;
       setSkus(res.skus || []);
       setSkuDrafts((res.skus || []).map(toSkuDraft));
@@ -2948,7 +2969,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   }) => {
     setSaving(true);
     try {
-      const res = await api.manageVendorRestock(session.token, payload);
+      const res = await businessStore.manageVendorRestock(session.token, payload);
       if (res.state_version) stateVersionRef.current = res.state_version;
       setSkus(res.skus || []);
       setSkuDrafts((res.skus || []).map(toSkuDraft));
@@ -2966,7 +2987,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const handleDeleteRestock = async (id: string) => {
     setSaving(true);
     try {
-      const res = await api.manageVendorRestock(session.token, { action: 'delete', id });
+      const res = await businessStore.manageVendorRestock(session.token, { action: 'delete', id });
       if (res.state_version) stateVersionRef.current = res.state_version;
       setSkus(res.skus || []);
       setSkuDrafts((res.skus || []).map(toSkuDraft));
@@ -3217,7 +3238,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     setSaving(true);
     try {
       const cost = Math.max(0, Number(eventCostForm.unit_cost || 0));
-      const res = await api.recordVendorRestocks(
+      const res = await businessStore.recordVendorRestocks(
         session.token,
         [
           {
@@ -3276,7 +3297,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       const stage = transportRouteForm.boarding_stage.trim();
       const vClass = transportRouteForm.vehicle_class.trim() || `${seatsTotal}-Seater`;
 
-      const res = await api.bulkSaveSkus(
+      const res = await businessStore.bulkSaveSkus(
         session.token,
         [
           {
@@ -3453,7 +3474,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       setSaving(true);
       try {
         const cashierName = activeCashier ? activeCashier.name : session.username;
-        const res = await api.recordVendorSales(
+        const res = await businessStore.recordVendorSales(
           session.token,
           [
             {
@@ -3909,12 +3930,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       );
       licenseLastSeenMsRef.current = nextLastSeen;
       setLicenseLastSeenMs(nextLastSeen);
-      try {
-        localStorage.setItem(`maze_offline_license_${session.uid}`, JSON.stringify(license));
-        localStorage.setItem(`maze_license_last_seen_${session.uid}`, String(nextLastSeen));
-      } catch {
-        // ignore quota issues
-      }
+      saveOfflineLicenseCache(session.uid, license);
+      saveLicenseLastSeenMs(session.uid, nextLastSeen);
     },
     [session.uid]
   );
@@ -4215,7 +4232,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         };
         try {
           const payloadGzB64 = await gzipCompressJsonBase64(compactPayload);
-          const res = await api.submitCompactSalesBatch(session.token, {
+          const res = await businessStore.submitCompactSalesBatch(session.token, {
             payload_gz_b64: payloadGzB64,
           });
           if (res.skus) {
@@ -4300,7 +4317,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       }>(text, backupPassword);
       const restoredSkus = Array.isArray(data?.skus) ? data.skus : [];
       if (restoredSkus.length > 0 && locationComplete) {
-        const res = await api.bulkSaveSkus(session.token, restoredSkus, []);
+        const res = await businessStore.bulkSaveSkus(session.token, restoredSkus, []);
         if (res.skus) {
           setSkus(res.skus);
           setSkuDrafts(res.skus.map(toSkuDraft));
@@ -4759,9 +4776,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
               sale_uuid: String(item.sale_uuid || batchUuid),
               capture_mode: (item.capture_mode as SaleCaptureMode | undefined) || 'OFFLINE_MANUAL',
             }));
-            const res = await api.recordVendorSales(
+            const res = await businessStore.recordVendorSales(
               session.token,
-              stampedItems as Parameters<typeof api.recordVendorSales>[1],
+              stampedItems as Parameters<typeof businessStore.recordVendorSales>[1],
               batch.date
             );
             const updatedSkus = res.skus || [];
@@ -5359,7 +5376,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     setSaving(true);
     try {
       const pendingAudit = posAuditBufferRef.current.slice(0, 40);
-      const res = await api.recordVendorSales(
+      const res = await businessStore.recordVendorSales(
         session.token,
         cleaned,
         saleDate,
@@ -5658,7 +5675,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   }) => {
     setSaving(true);
     try {
-      const res = await api.manageVendorSale(session.token, payload);
+      const res = await businessStore.manageVendorSale(session.token, payload);
       if (res.state_version) stateVersionRef.current = res.state_version;
       setSkus(res.skus || []);
       setSkuDrafts((res.skus || []).map(toSkuDraft));
@@ -5677,7 +5694,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const handleConfirmBankClearance = async (sale: VendorSale) => {
     setSaving(true);
     try {
-      const res = await api.manageVendorSale(session.token, {
+      const res = await businessStore.manageVendorSale(session.token, {
         action: 'confirm_bank_clearance',
         id: sale.id,
       });
@@ -5730,7 +5747,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     }
     setSaving(true);
     try {
-      const res = await api.manageVendorSale(session.token, {
+      const res = await businessStore.manageVendorSale(session.token, {
         action: 'record_credit_payment',
         id: repaySaleTarget.id,
         amount: amt,
@@ -5759,7 +5776,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     setSaving(true);
     try {
       const operatorName = activeCashier ? activeCashier.name : session.username;
-      const res = await api.manageVendorSale(
+      const res = await businessStore.manageVendorSale(
         session.token,
         {
           action: 'delete',
@@ -16528,6 +16545,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                 town={profile.town}
                 businessType={activeVerticalId}
                 sales={sales}
+                skus={skus}
                 profile={profile}
                 isStoreApp={isStoreApp}
                 isReadOnlyRole={isReadOnlyFinanceRole}
@@ -17520,6 +17538,28 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
                     <button
                       type="button"
+                      onClick={() => setV2SyncModalOpen(true)}
+                      className="bento-glass p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
+                    >
+                      <div
+                        className="w-9 h-9 rounded-xl border flex items-center justify-center"
+                        style={{
+                          background: vertical.theme.tintBgCss,
+                          borderColor: vertical.theme.tintBorderCss,
+                        }}
+                      >
+                        <RefreshCw className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
+                      </div>
+                      <span className="text-xs font-bold text-slate-900">
+                        Normalized Sync (v2)
+                      </span>
+                      <span className="text-[10px] font-semibold text-slate-500">
+                        {v2SyncEnabled ? 'Delta tables active' : v2UpgradedToTables ? 'Upgraded' : 'Upgrade sync'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={() => setShowEtimsModal(true)}
                       className="bento-glass p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
                     >
@@ -17886,6 +17926,117 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         onClose={() => setStorageModalOpen(false)}
         onNotify={onNotify}
       />
+
+      {v2SyncModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-[#111827]/60 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Normalized Sync v2 Upgrade"
+        >
+          <div className="bg-white rounded-xl border border-slate-200 max-w-md w-full p-5 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Normalized Sync (v2)
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Migrate SKUs, stock, sales, restocks, and B2B orders to delta-synced D1 tables.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setV2SyncModalOpen(false)}
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-slate-600">Current Sync Mode</span>
+                <span className="font-semibold text-slate-900">
+                  {v2SyncEnabled ? 'v2 Delta Tables' : 'v1 Snapshot Mode'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-600">Tables Backfilled</span>
+                <span className="font-semibold text-slate-900">
+                  {v2UpgradedToTables ? 'Yes' : 'Not yet verified'}
+                </span>
+              </div>
+              {v2UpgradeProgress && (
+                <p className="text-[11px] text-emerald-700 font-medium pt-1">
+                  {v2UpgradeProgress.message}
+                </p>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              {v2UpgradedToTables && (
+                <button
+                  type="button"
+                  disabled={v2UpgradeBusy}
+                  onClick={() => {
+                    const next = !v2SyncEnabled;
+                    setV2BusinessSyncEnabled(session.uid, next);
+                    setV2SyncEnabledState(next);
+                    onNotify(
+                      next
+                        ? 'Enabled v2 delta table sync for this business'
+                        : 'Switched back to v1 snapshot sync'
+                    );
+                    void loadState();
+                  }}
+                  className="px-3 py-2 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  {v2SyncEnabled ? 'Use v1 Fallback' : 'Enable v2 Sync'}
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={v2UpgradeBusy || !isOnline}
+                onClick={() => {
+                  setV2UpgradeBusy(true);
+                  setV2UpgradeProgress({
+                    step: 'checking_status',
+                    message: 'Starting normalized table upgrade…',
+                  });
+                  void upgradeBusinessStateToTables(session.token, {
+                    businessId: session.uid,
+                    onProgress: (step) => setV2UpgradeProgress(step),
+                  })
+                    .then((res) => {
+                      setV2UpgradedToTables(true);
+                      setV2SyncEnabledState(isV2BusinessSyncEnabled(session.uid));
+                      onNotify(
+                        res.already_upgraded
+                          ? 'Normalized tables synced & v2 delta mode active'
+                          : 'Upgraded business state to normalized D1 tables (v2)'
+                      );
+                      void loadState();
+                    })
+                    .catch((err) => {
+                      onNotify(
+                        err instanceof Error ? err.message : 'Normalized table upgrade failed',
+                        'err'
+                      );
+                    })
+                    .finally(() => setV2UpgradeBusy(false));
+                }}
+                className="ml-auto px-4 py-2 rounded-lg bg-[#2EAB48] hover:bg-[#248F3B] disabled:opacity-50 text-white text-xs font-semibold"
+              >
+                {v2UpgradeBusy
+                  ? 'Upgrading…'
+                  : v2UpgradedToTables
+                    ? 'Re-verify & Resync Tables'
+                    : 'Upgrade to Normalized Sync (v2)'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <PinSwitchModal
         open={pinModalOpen}

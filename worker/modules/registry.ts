@@ -2,14 +2,21 @@ import type { Env } from '../index.ts';
 import { GuardError, errorResponse } from './_shared/guards.ts';
 import { accountingCoaModule } from './accounting/coa.ts';
 import { accountingPostingModule } from './accounting/posting.ts';
+import { accountingCloseModule } from './accountingClose/routes.ts';
+import { bankReconciliationModule } from './bankReconciliation/routes.ts';
 import { businessSyncModule } from './businessSync/routes.ts';
+import { customerLedgerModule } from './customerLedger/routes.ts';
 import { devicesSyncModule } from './devices/routes.ts';
+import { fixedAssetsModule } from './fixedAssets/routes.ts';
 import { governanceModule } from './governance/routes.ts';
 import { healthModule } from './health.ts';
+import { inventoryValuationModule } from './inventory/routes.ts';
 import { jobsModule } from './jobs/routes.ts';
 import { migrationBackfillModule } from './migration/backfill.ts';
 import { orgRbacModule } from './orgRbac/routes.ts';
 import { storageModule } from './storage/routes.ts';
+import { supplierLedgerModule } from './supplierLedger/routes.ts';
+import { warehouseModule } from './warehouse/routes.ts';
 
 // Architecture rule: pure logic lives in src/shared, I/O lives only in worker modules.
 
@@ -150,3 +157,10 @@ registerModule(jobsModule);
 registerModule(storageModule);
 registerModule(accountingPostingModule);
 registerModule(accountingCoaModule);
+registerModule(accountingCloseModule);
+registerModule(customerLedgerModule);
+registerModule(supplierLedgerModule);
+registerModule(bankReconciliationModule);
+registerModule(inventoryValuationModule);
+registerModule(warehouseModule);
+registerModule(fixedAssetsModule);

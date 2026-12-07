@@ -1,4 +1,4 @@
--- 0029_customer_ledger.sql
+-- 0030_customer_ledger.sql
 -- Accounts Receivable Customer Ledger beyond POS Deni:
 -- Customers & credit limits, non-till credit sales invoices, receipts with invoice allocations,
 -- credit & debit notes, maker-checker write-offs, effective-dated dunning rules, and dunning queue logs.

@@ -202,8 +202,9 @@ export class BusinessSyncConflictError extends ApiHttpError {
   }
 }
 
-const IDB_DB_NAME = 'maze_pos_offline_db';
-const IDB_STORE_NAME = 'offline_kv';
+const IDB_DB_NAME = 'maze_business_v2_db';
+const IDB_SNAPSHOT_STORE = 'snapshots';
+const IDB_META_STORE = 'meta';
 const SNAPSHOT_STORAGE_PREFIX = 'maze_business_store_v2:';
 const FLAG_GLOBAL_KEY = 'maze_biz_v2_sync';
 const FLAG_PREFIX = 'maze_biz_v2_sync:';
@@ -212,63 +213,113 @@ const ACTIVE_BIZ_KEY = 'maze_active_business_id_v2';
 const DEFAULT_BUSINESS_BUCKET = '__default__';
 
 const memorySnapshots = new Map<string, BusinessStoreSnapshot>();
+const memoryMeta = new Map<string, string>();
 let activeBusinessIdMemory: string | null = null;
+let v2DbPromise: Promise<IDBDatabase | null> | null = null;
 
-function safeLocalStorageGet(key: string): string | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    return window.localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-function safeLocalStorageSet(key: string, value: string): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(key, value);
-  } catch {
-    // ignore storage quota errors; IndexedDB retains full snapshot
-  }
-}
-
-function safeLocalStorageRemove(key: string): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.removeItem(key);
-  } catch {
-    // ignore
-  }
-}
-
-function openOfflineIdb(): Promise<IDBDatabase | null> {
+function openV2Idb(): Promise<IDBDatabase | null> {
   if (typeof window === 'undefined' || typeof indexedDB === 'undefined') {
     return Promise.resolve(null);
   }
-  return new Promise((resolve) => {
+  if (v2DbPromise) return v2DbPromise;
+  v2DbPromise = new Promise((resolve) => {
     try {
       const req = indexedDB.open(IDB_DB_NAME, 1);
       req.onupgradeneeded = () => {
         const db = req.result;
-        if (!db.objectStoreNames.contains(IDB_STORE_NAME)) {
-          db.createObjectStore(IDB_STORE_NAME);
+        if (!db.objectStoreNames.contains(IDB_SNAPSHOT_STORE)) {
+          db.createObjectStore(IDB_SNAPSHOT_STORE);
+        }
+        if (!db.objectStoreNames.contains(IDB_META_STORE)) {
+          db.createObjectStore(IDB_META_STORE);
         }
       };
       req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
+      req.onerror = () => {
+        v2DbPromise = null;
+        resolve(null);
+      };
     } catch {
+      v2DbPromise = null;
       resolve(null);
+    }
+  });
+  return v2DbPromise;
+}
+
+function readMetaMem(key: string): string | null {
+  return memoryMeta.get(key) ?? null;
+}
+
+function writeMeta(key: string, value: string): void {
+  memoryMeta.set(key, value);
+  void openV2Idb().then((db) => {
+    if (!db) return;
+    try {
+      const tx = db.transaction(IDB_META_STORE, 'readwrite');
+      tx.objectStore(IDB_META_STORE).put(value, key);
+    } catch {
+      // ignore IDB write errors
     }
   });
 }
 
+function removeMeta(key: string): void {
+  memoryMeta.delete(key);
+  void openV2Idb().then((db) => {
+    if (!db) return;
+    try {
+      const tx = db.transaction(IDB_META_STORE, 'readwrite');
+      tx.objectStore(IDB_META_STORE).delete(key);
+    } catch {
+      // ignore
+    }
+  });
+}
+
+export async function hydrateBusinessStoreMeta(businessId?: string | null): Promise<void> {
+  const db = await openV2Idb();
+  if (!db) return;
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(IDB_META_STORE, 'readonly');
+      const store = tx.objectStore(IDB_META_STORE);
+      const req = store.openCursor();
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (!cursor) {
+          resolve();
+          return;
+        }
+        if (typeof cursor.key === 'string' && typeof cursor.value === 'string') {
+          memoryMeta.set(cursor.key, cursor.value);
+          if (cursor.key === ACTIVE_BIZ_KEY && cursor.value.trim()) {
+            activeBusinessIdMemory = cursor.value.trim();
+          }
+        }
+        cursor.continue();
+      };
+      req.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+  if (businessId && businessId.trim()) {
+    setActiveBusinessId(businessId.trim());
+  }
+}
+
+if (typeof window !== 'undefined') {
+  void hydrateBusinessStoreMeta();
+}
+
 async function idbGetSnapshot(businessId: string): Promise<BusinessStoreSnapshot | null> {
-  const db = await openOfflineIdb();
+  const db = await openV2Idb();
   if (!db) return null;
   return new Promise<BusinessStoreSnapshot | null>((resolve) => {
     try {
-      const tx = db.transaction(IDB_STORE_NAME, 'readonly');
-      const req = tx.objectStore(IDB_STORE_NAME).get(`business_store_v2:${businessId}`);
+      const tx = db.transaction(IDB_SNAPSHOT_STORE, 'readonly');
+      const req = tx.objectStore(IDB_SNAPSHOT_STORE).get(`${SNAPSHOT_STORAGE_PREFIX}${businessId}`);
       req.onsuccess = () => resolve((req.result as BusinessStoreSnapshot | undefined) ?? null);
       req.onerror = () => resolve(null);
     } catch {
@@ -278,12 +329,12 @@ async function idbGetSnapshot(businessId: string): Promise<BusinessStoreSnapshot
 }
 
 async function idbPutSnapshot(businessId: string, snapshot: BusinessStoreSnapshot): Promise<void> {
-  const db = await openOfflineIdb();
+  const db = await openV2Idb();
   if (!db) return;
   await new Promise<void>((resolve) => {
     try {
-      const tx = db.transaction(IDB_STORE_NAME, 'readwrite');
-      tx.objectStore(IDB_STORE_NAME).put(snapshot, `business_store_v2:${businessId}`);
+      const tx = db.transaction(IDB_SNAPSHOT_STORE, 'readwrite');
+      tx.objectStore(IDB_SNAPSHOT_STORE).put(snapshot, `${SNAPSHOT_STORAGE_PREFIX}${businessId}`);
       tx.oncomplete = () => resolve();
       tx.onerror = () => resolve();
     } catch {
@@ -345,7 +396,7 @@ function normalizeSnapshotShape(raw: Partial<BusinessStoreSnapshot>, fallbackId:
 
 export function getActiveBusinessId(): string | null {
   if (activeBusinessIdMemory) return activeBusinessIdMemory;
-  const stored = safeLocalStorageGet(ACTIVE_BIZ_KEY);
+  const stored = readMetaMem(ACTIVE_BIZ_KEY);
   if (stored && stored.trim()) {
     activeBusinessIdMemory = stored.trim();
     return activeBusinessIdMemory;
@@ -356,18 +407,18 @@ export function getActiveBusinessId(): string | null {
 export function setActiveBusinessId(businessId: string | null): void {
   const clean = typeof businessId === 'string' && businessId.trim() ? businessId.trim() : null;
   activeBusinessIdMemory = clean;
-  if (clean) safeLocalStorageSet(ACTIVE_BIZ_KEY, clean);
-  else safeLocalStorageRemove(ACTIVE_BIZ_KEY);
+  if (clean) writeMeta(ACTIVE_BIZ_KEY, clean);
+  else removeMeta(ACTIVE_BIZ_KEY);
 }
 
 export function isV2BusinessSyncEnabled(businessId?: string | null): boolean {
   const targetBiz = (businessId && businessId.trim()) || getActiveBusinessId();
   if (targetBiz) {
-    const perBiz = safeLocalStorageGet(`${FLAG_PREFIX}${targetBiz}`);
+    const perBiz = readMetaMem(`${FLAG_PREFIX}${targetBiz}`);
     if (perBiz === '1' || perBiz === 'true') return true;
     if (perBiz === '0' || perBiz === 'false') return false;
   }
-  const globalLocal = safeLocalStorageGet(FLAG_GLOBAL_KEY);
+  const globalLocal = readMetaMem(FLAG_GLOBAL_KEY);
   if (globalLocal === '1' || globalLocal === 'true') return true;
   if (globalLocal === '0' || globalLocal === 'false') return false;
 
@@ -383,17 +434,17 @@ export function setV2BusinessSyncEnabled(
 ): void {
   const clean = businessId && businessId.trim() ? businessId.trim() : null;
   if (clean) {
-    safeLocalStorageSet(`${FLAG_PREFIX}${clean}`, enabled ? '1' : '0');
+    writeMeta(`${FLAG_PREFIX}${clean}`, enabled ? '1' : '0');
     setActiveBusinessId(clean);
   } else {
-    safeLocalStorageSet(FLAG_GLOBAL_KEY, enabled ? '1' : '0');
+    writeMeta(FLAG_GLOBAL_KEY, enabled ? '1' : '0');
   }
 }
 
 export function isBusinessUpgradedToTables(businessId?: string | null): boolean {
   const target = (businessId && businessId.trim()) || getActiveBusinessId();
   if (!target) return false;
-  return Boolean(safeLocalStorageGet(`${UPGRADE_MARKER_PREFIX}${target}`));
+  return Boolean(readMetaMem(`${UPGRADE_MARKER_PREFIX}${target}`));
 }
 
 async function loadSnapshot(businessId?: string | null): Promise<BusinessStoreSnapshot> {
@@ -406,18 +457,6 @@ async function loadSnapshot(businessId?: string | null): Promise<BusinessStoreSn
     const normalized = normalizeSnapshotShape(fromIdb, key);
     memorySnapshots.set(key, normalized);
     return normalized;
-  }
-
-  const rawLs = safeLocalStorageGet(`${SNAPSHOT_STORAGE_PREFIX}${key}`);
-  if (rawLs) {
-    try {
-      const parsed = JSON.parse(rawLs) as Partial<BusinessStoreSnapshot>;
-      const normalized = normalizeSnapshotShape(parsed, key);
-      memorySnapshots.set(key, normalized);
-      return normalized;
-    } catch {
-      // ignore corrupted local snapshot
-    }
   }
 
   const created = emptySnapshot(key);
@@ -438,7 +477,6 @@ async function persistSnapshot(snapshot: BusinessStoreSnapshot): Promise<void> {
     setActiveBusinessId(key);
   }
   await idbPutSnapshot(key, snapshot);
-  safeLocalStorageSet(`${SNAPSHOT_STORAGE_PREFIX}${key}`, JSON.stringify(snapshot));
 }
 
 async function requestV2<T>(
@@ -1031,7 +1069,8 @@ async function pushV2Mutations(
   token: string | null,
   snapshot: BusinessStoreSnapshot,
   mutations: PushMutationInput[],
-  timeoutMs?: number
+  timeoutMs?: number,
+  extraHeaders?: Record<string, string>
 ): Promise<{
   snapshot: BusinessStoreSnapshot;
   applied: PushAppliedDetail[];
@@ -1058,7 +1097,7 @@ async function pushV2Mutations(
             : {}),
           mutations: chunk,
         },
-        undefined,
+        extraHeaders,
         timeoutMs
       );
       if (res.business_id && snapshot.business_id === DEFAULT_BUSINESS_BUCKET) {
@@ -1290,7 +1329,7 @@ export async function upgradeBusinessStateToTables(
     snap.state_mode = 'tables';
     await persistSnapshot(snap);
     setV2BusinessSyncEnabled(businessId, true);
-    safeLocalStorageSet(`${UPGRADE_MARKER_PREFIX}${businessId}`, new Date().toISOString());
+    writeMeta(`${UPGRADE_MARKER_PREFIX}${businessId}`, new Date().toISOString());
 
     notify({
       step: 'completed',
@@ -1330,9 +1369,9 @@ export async function upgradeBusinessStateToTables(
     b2b_order_lines: Object.values(snap.b2b_order_lines).filter((r) => !r.deleted_at).length,
   };
   setV2BusinessSyncEnabled(businessId, true);
-  safeLocalStorageSet(
+  writeMeta(
     `${UPGRADE_MARKER_PREFIX}${businessId}`,
-    safeLocalStorageGet(`${UPGRADE_MARKER_PREFIX}${businessId}`) || new Date().toISOString()
+    readMetaMem(`${UPGRADE_MARKER_PREFIX}${businessId}`) || new Date().toISOString()
   );
   notify({
     step: 'completed',
@@ -1935,10 +1974,11 @@ export const businessStore = {
 
   createB2bRestockOrder: async (
     token: string | null,
-    payload: CreateB2bRestockOrderPayload
+    payload: CreateB2bRestockOrderPayload,
+    extraHeaders?: Record<string, string>
   ): Promise<CreateB2bRestockOrderResponse> => {
     if (!isV2BusinessSyncEnabled()) {
-      return api.createB2bRestockOrder(token, payload);
+      return api.createB2bRestockOrder(token, payload, extraHeaders);
     }
 
     const snap = await ensureHydratedV2Snapshot(token);
@@ -2015,7 +2055,7 @@ export const businessStore = {
       });
     });
 
-    const pushed = await pushV2Mutations(token, snap, mutations);
+    const pushed = await pushV2Mutations(token, snap, mutations, undefined, extraHeaders);
     const collections = materializeSnapshotCollections(pushed.snapshot);
     const created = collections.b2b_restock_orders.find((o) => o.id === orderId)!;
     return {
@@ -2446,20 +2486,24 @@ export const businessStore = {
     token: string | null,
     items: RecordVendorSalesItems,
     date?: string,
-    _auditEvents?: Parameters<typeof api.recordVendorSales>[3],
+    auditEvents?: Parameters<typeof api.recordVendorSales>[3],
     timeoutMs?: number,
-    _redeemCode?: string,
-    b2bOrderId?: string
+    redeemCode?: string,
+    b2bOrderId?: string,
+    approvalId?: string,
+    extraHeaders?: Record<string, string>
   ): Promise<RecordVendorSalesResponse> => {
     if (!isV2BusinessSyncEnabled()) {
       return api.recordVendorSales(
         token,
         items,
         date,
-        _auditEvents,
+        auditEvents,
         timeoutMs,
-        _redeemCode,
-        b2bOrderId
+        redeemCode,
+        b2bOrderId,
+        approvalId,
+        extraHeaders
       );
     }
 
@@ -2683,7 +2727,7 @@ export const businessStore = {
       }
     }
 
-    const pushed = await pushV2Mutations(token, snap, mutations, timeoutMs);
+    const pushed = await pushV2Mutations(token, snap, mutations, timeoutMs, extraHeaders);
     const collections = materializeSnapshotCollections(pushed.snapshot);
     return {
       skus: collections.skus,
@@ -2695,10 +2739,11 @@ export const businessStore = {
 
   manageVendorSale: async (
     token: string | null,
-    payload: ManageVendorSalePayload
+    payload: ManageVendorSalePayload,
+    extraHeaders?: Record<string, string>
   ): Promise<ManageVendorSaleResponse> => {
     if (!isV2BusinessSyncEnabled()) {
-      return api.manageVendorSale(token, payload);
+      return api.manageVendorSale(token, payload, extraHeaders);
     }
 
     const snap = await ensureHydratedV2Snapshot(token);
@@ -2906,7 +2951,7 @@ export const businessStore = {
       }
     }
 
-    const pushed = await pushV2Mutations(token, snap, mutations);
+    const pushed = await pushV2Mutations(token, snap, mutations, undefined, extraHeaders);
     const collections = materializeSnapshotCollections(pushed.snapshot);
     return {
       skus: collections.skus,

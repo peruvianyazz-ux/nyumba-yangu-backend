@@ -2191,6 +2191,11 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
     'ALTER TABLE coa_accounts ADD COLUMN system_role TEXT',
     'ALTER TABLE coa_accounts ADD COLUMN is_postable INTEGER NOT NULL DEFAULT 1',
     'ALTER TABLE coa_accounts ADD COLUMN updated_at TEXT',
+    'ALTER TABLE encrypted_files ADD COLUMN content_hash TEXT',
+    'ALTER TABLE encrypted_files ADD COLUMN inline_fallback TEXT',
+    "ALTER TABLE encrypted_files ADD COLUMN storage_backend TEXT NOT NULL DEFAULT 'r2'",
+    'ALTER TABLE canonical_media ADD COLUMN business_id TEXT',
+    "ALTER TABLE canonical_media ADD COLUMN storage_backend TEXT NOT NULL DEFAULT 'inline_d1'",
   ];
   for (const sql of alterColumns) {
     try {
@@ -3967,9 +3972,6 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const { user } = await requireSession(request, env);
         const r2Key = `${user.uid}/${fileId}.enc`;
         if (request.method === 'PUT') {
-          if (!env.VAULT_R2) {
-            return json({ error: 'R2 storage binding (VAULT_R2) is not configured on this Worker' }, 503);
-          }
           const contentLenHeader = request.headers.get('content-length');
           const contentLen = contentLenHeader ? Number.parseInt(contentLenHeader, 10) : null;
           if (contentLen !== null && (!Number.isFinite(contentLen) || contentLen > MAX_ENCRYPTED_BLOB_WIRE_BYTES)) {
@@ -3982,50 +3984,78 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             return json({ error: 'Missing binary body' }, 400);
           }
           const mimeType = String(request.headers.get('x-file-mime') || 'image/webp').slice(0, 80);
-          const putObj = (await env.VAULT_R2.put(r2Key, request.body, {
-            httpMetadata: { contentType: 'application/octet-stream' },
-          })) as { size?: number } | null;
-          const storedSize = typeof putObj?.size === 'number' ? putObj.size : (contentLen ?? 0);
+          const rawBuf = new Uint8Array(await request.arrayBuffer());
+          const storedSize = rawBuf.byteLength;
           if (storedSize > MAX_ENCRYPTED_BLOB_WIRE_BYTES || storedSize < 40) {
-            await env.VAULT_R2.delete(r2Key).catch(() => undefined);
             return json(
               { error: storedSize > MAX_ENCRYPTED_BLOB_WIRE_BYTES ? 'Encrypted attachment exceeds 2 MB cap' : 'Encrypted attachment is invalid' },
               storedSize > MAX_ENCRYPTED_BLOB_WIRE_BYTES ? 413 : 400
             );
           }
+          let backend: 'r2' | 'inline_d1' = 'inline_d1';
+          let inlineFallback: string | null = null;
+          if (env.VAULT_R2 && typeof env.VAULT_R2.put === 'function') {
+            await env.VAULT_R2.put(r2Key, rawBuf, {
+              httpMetadata: { contentType: 'application/octet-stream' },
+            });
+            backend = 'r2';
+          } else {
+            if (storedSize > 950 * 1024) {
+              return json({ error: 'VAULT_R2 is absent; inline fallback supports attachments up to 950 KB' }, 413);
+            }
+            let bin = '';
+            for (let i = 0; i < rawBuf.length; i += 0x8000) {
+              bin += String.fromCharCode(...rawBuf.subarray(i, i + 0x8000));
+            }
+            inlineFallback = btoa(bin);
+          }
           const createdAt = Math.floor(Date.now() / 1000);
           await env.DB.prepare(
-            'INSERT OR REPLACE INTO encrypted_files (file_id, user_id, r2_key, size_bytes, mime_type, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+            'INSERT OR REPLACE INTO encrypted_files (file_id, user_id, r2_key, size_bytes, mime_type, created_at, inline_fallback, storage_backend) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
           )
-            .bind(fileId, user.uid, r2Key, storedSize, mimeType, createdAt)
+            .bind(fileId, user.uid, r2Key, storedSize, mimeType, createdAt, inlineFallback, backend)
             .run();
           return json({
             ok: true,
+            storage_backend: backend,
             file: { file_id: fileId, size_bytes: storedSize, mime_type: mimeType, created_at: createdAt },
           });
         }
         if (request.method === 'GET') {
-          if (!env.VAULT_R2) {
-            return json({ error: 'R2 storage binding (VAULT_R2) is not configured on this Worker' }, 503);
-          }
           const meta = await env.DB.prepare(
-            'SELECT r2_key FROM encrypted_files WHERE file_id = ? AND user_id = ?'
+            'SELECT r2_key, inline_fallback FROM encrypted_files WHERE file_id = ? AND user_id = ?'
           )
             .bind(fileId, user.uid)
-            .first<{ r2_key: string }>();
+            .first<{ r2_key: string; inline_fallback: string | null }>();
           if (!meta) return json({ error: 'Encrypted attachment not found' }, 404);
-          const obj = await env.VAULT_R2.get(meta.r2_key);
-          if (!obj) return json({ error: 'Encrypted attachment not found' }, 404);
-          return new Response(obj.body, {
-            status: 200,
-            headers: {
-              'Content-Type': 'application/octet-stream',
-              'Cache-Control': 'private, max-age=31536000, immutable',
-            },
-          });
+          if (env.VAULT_R2 && typeof env.VAULT_R2.get === 'function') {
+            const obj = await env.VAULT_R2.get(meta.r2_key);
+            if (obj) {
+              return new Response(obj.body, {
+                status: 200,
+                headers: {
+                  'Content-Type': 'application/octet-stream',
+                  'Cache-Control': 'private, max-age=31536000, immutable',
+                },
+              });
+            }
+          }
+          if (meta.inline_fallback) {
+            const rawStr = atob(meta.inline_fallback);
+            const out = new Uint8Array(rawStr.length);
+            for (let i = 0; i < rawStr.length; i += 1) out[i] = rawStr.charCodeAt(i);
+            return new Response(out, {
+              status: 200,
+              headers: {
+                'Content-Type': 'application/octet-stream',
+                'Cache-Control': 'private, max-age=31536000, immutable',
+              },
+            });
+          }
+          return json({ error: 'Encrypted attachment not found' }, 404);
         }
         if (request.method === 'DELETE') {
-          if (env.VAULT_R2) {
+          if (env.VAULT_R2 && typeof env.VAULT_R2.delete === 'function') {
             await env.VAULT_R2.delete(r2Key).catch(() => undefined);
           }
           await env.DB.prepare('DELETE FROM encrypted_files WHERE file_id = ? AND user_id = ?')
