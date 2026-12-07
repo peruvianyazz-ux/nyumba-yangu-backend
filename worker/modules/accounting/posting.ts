@@ -10,15 +10,23 @@ import {
   ACCRUED_EXPENSE_CODE,
   BANK_CHARGES_FEE_CODE,
   CAPITAL_RESERVES_CODE,
+  CONSIGNMENT_OUT_ASSET_CODE,
+  CONSIGNOR_PAYABLE_CODE,
+  GOODS_IN_TRANSIT_CODE,
   INTEREST_INCOME_CODE,
   INTER_BRANCH_DUE_FROM_CODE,
   INTER_BRANCH_DUE_TO_CODE,
+  INVENTORY_GAIN_RECOVERY_CODE,
+  INVENTORY_IMPAIRMENT_EXPENSE_CODE,
+  INVENTORY_WRITEDOWN_EXPENSE_CODE,
   JournalPostingError,
+  LANDED_COST_CLEARING_CODE,
   makeJournalId,
   PREPAID_EXPENSE_CODE,
   prepareJournalPosting,
   PROVISIONS_LIABILITY_CODE,
   PURCHASE_DISCOUNT_RECEIVED_CODE,
+  PURCHASE_PRICE_VARIANCE_CODE,
   seedExtendedAccountingCoa,
   SUSPENSE_CLEARING_CODE,
   type AccountingPeriodRecord,
@@ -220,7 +228,15 @@ export async function ensureBusinessCoa(
         a.account_code === CAPITAL_RESERVES_CODE ||
         a.account_code === PURCHASE_DISCOUNT_RECEIVED_CODE ||
         a.account_code === BANK_CHARGES_FEE_CODE ||
-        a.account_code === INTEREST_INCOME_CODE) &&
+        a.account_code === INTEREST_INCOME_CODE ||
+        a.account_code === GOODS_IN_TRANSIT_CODE ||
+        a.account_code === CONSIGNMENT_OUT_ASSET_CODE ||
+        a.account_code === CONSIGNOR_PAYABLE_CODE ||
+        a.account_code === LANDED_COST_CLEARING_CODE ||
+        a.account_code === INVENTORY_GAIN_RECOVERY_CODE ||
+        a.account_code === PURCHASE_PRICE_VARIANCE_CODE ||
+        a.account_code === INVENTORY_WRITEDOWN_EXPENSE_CODE ||
+        a.account_code === INVENTORY_IMPAIRMENT_EXPENSE_CODE) &&
       !existingCodes.has(a.account_code)
   );
   if (missingSystem.length > 0) {

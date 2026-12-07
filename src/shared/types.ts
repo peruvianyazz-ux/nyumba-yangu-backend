@@ -2022,7 +2022,16 @@ export type ErpJournalSourceType =
   | 'PREPAYMENT'
   | 'DEFERRED_REVENUE'
   | 'PROVISION'
-  | 'EQUITY';
+  | 'EQUITY'
+  | 'INVENTORY_RECEIPT'
+  | 'INVENTORY_ISSUE'
+  | 'INVENTORY_LANDED_COST'
+  | 'INVENTORY_PPV'
+  | 'INVENTORY_WRITEDOWN'
+  | 'INVENTORY_IMPAIRMENT'
+  | 'INVENTORY_GIT'
+  | 'INVENTORY_CONSIGNMENT'
+  | 'INVENTORY_ADJUSTMENT';
 
 export interface JournalEntryRecord {
   id: string;

@@ -26,6 +26,14 @@ export const OWNER_DRAWINGS_CODE = '3100';
 export const PURCHASE_DISCOUNT_RECEIVED_CODE = '4110';
 export const BANK_CHARGES_FEE_CODE = '5270';
 export const INTEREST_INCOME_CODE = '4120';
+export const GOODS_IN_TRANSIT_CODE = '1320';
+export const CONSIGNMENT_OUT_ASSET_CODE = '1330';
+export const CONSIGNOR_PAYABLE_CODE = '2020';
+export const LANDED_COST_CLEARING_CODE = '2260';
+export const INVENTORY_GAIN_RECOVERY_CODE = '4130';
+export const PURCHASE_PRICE_VARIANCE_CODE = '5110';
+export const INVENTORY_WRITEDOWN_EXPENSE_CODE = '5115';
+export const INVENTORY_IMPAIRMENT_EXPENSE_CODE = '5116';
 
 export type AccountingPeriodStatus = 'OPEN' | 'SOFT_LOCKED' | 'LOCKED';
 
@@ -380,6 +388,102 @@ export function seedExtendedAccountingCoa(
       account_type: 'REVENUE',
       normal_side: 'CREDIT',
       subtype: 'interest_income',
+      vertical_tag: 'core',
+      is_system: true,
+      active: true,
+      is_postable: true,
+    },
+    {
+      business_id: businessId,
+      account_code: GOODS_IN_TRANSIT_CODE,
+      name: 'Goods in Transit',
+      account_type: 'ASSET',
+      normal_side: 'DEBIT',
+      subtype: 'inventory_transit',
+      vertical_tag: 'core',
+      is_system: true,
+      active: true,
+      is_postable: true,
+    },
+    {
+      business_id: businessId,
+      account_code: CONSIGNMENT_OUT_ASSET_CODE,
+      name: 'Consignment Stock Outbound',
+      account_type: 'ASSET',
+      normal_side: 'DEBIT',
+      subtype: 'inventory_consignment',
+      vertical_tag: 'core',
+      is_system: true,
+      active: true,
+      is_postable: true,
+    },
+    {
+      business_id: businessId,
+      account_code: CONSIGNOR_PAYABLE_CODE,
+      name: 'Consignor Payable (Consignment Sales)',
+      account_type: 'LIABILITY',
+      normal_side: 'CREDIT',
+      subtype: 'payable',
+      vertical_tag: 'core',
+      is_system: true,
+      active: true,
+      is_postable: true,
+    },
+    {
+      business_id: businessId,
+      account_code: LANDED_COST_CLEARING_CODE,
+      name: 'Landed Cost & Freight Clearing',
+      account_type: 'LIABILITY',
+      normal_side: 'CREDIT',
+      subtype: 'accrual',
+      vertical_tag: 'core',
+      is_system: true,
+      active: true,
+      is_postable: true,
+    },
+    {
+      business_id: businessId,
+      account_code: INVENTORY_GAIN_RECOVERY_CODE,
+      name: 'Inventory Count Gain & Valuation Recovery',
+      account_type: 'REVENUE',
+      normal_side: 'CREDIT',
+      subtype: 'other_income',
+      vertical_tag: 'core',
+      is_system: true,
+      active: true,
+      is_postable: true,
+    },
+    {
+      business_id: businessId,
+      account_code: PURCHASE_PRICE_VARIANCE_CODE,
+      name: 'Purchase Price Variance (PPV)',
+      account_type: 'EXPENSE',
+      normal_side: 'DEBIT',
+      subtype: 'cogs',
+      vertical_tag: 'core',
+      is_system: true,
+      active: true,
+      is_postable: true,
+    },
+    {
+      business_id: businessId,
+      account_code: INVENTORY_WRITEDOWN_EXPENSE_CODE,
+      name: 'Inventory Write-Down to NRV Expense',
+      account_type: 'EXPENSE',
+      normal_side: 'DEBIT',
+      subtype: 'cogs',
+      vertical_tag: 'core',
+      is_system: true,
+      active: true,
+      is_postable: true,
+    },
+    {
+      business_id: businessId,
+      account_code: INVENTORY_IMPAIRMENT_EXPENSE_CODE,
+      name: 'Inventory Impairment Loss',
+      account_type: 'EXPENSE',
+      normal_side: 'DEBIT',
+      subtype: 'cogs',
       vertical_tag: 'core',
       is_system: true,
       active: true,
