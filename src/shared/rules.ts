@@ -12,7 +12,8 @@ export type RuleFlow =
   | 'expense'
   | 'ar_write_off'
   | 'pos_credit_limit'
-  | 'ap_bill_payment';
+  | 'ap_bill_payment'
+  | 'stocktake_variance';
 
 export interface BusinessRuleRow {
   id: string;
@@ -405,6 +406,26 @@ export function buildDefaultSeedBusinessRules(
       verification_status: 'NEEDS_VERIFICATION',
       active: 1,
       note: 'Editable policy: all AP supplier bill payments (single & batch) require approval before settlement.',
+      created_by: businessId,
+      created_at: nowIso,
+      updated_at: nowIso,
+    },
+    {
+      id: `rule_stkv_${businessId}`,
+      business_id: businessId,
+      branch_id: '*',
+      flow: 'stocktake_variance',
+      name: 'Stocktake variance requires approval before posting adjustment',
+      metric: 'abs_variance_minor',
+      op: 'gte',
+      threshold: 0,
+      action: 'require_approval',
+      required_approvals: 1,
+      effective_from: '2026-01-01',
+      effective_to: null,
+      verification_status: 'NEEDS_VERIFICATION',
+      active: 1,
+      note: 'Editable policy: all stocktake variances require checker approval before stock & GL adjustment.',
       created_by: businessId,
       created_at: nowIso,
       updated_at: nowIso,

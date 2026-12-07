@@ -87,6 +87,9 @@ const FLOW_METRIC_SUGGESTIONS: Record<RuleFlow, Array<{ metric: string; label: s
     { metric: 'payment_amount_minor', label: 'AP payment total (minor units)' },
     { metric: 'is_batch', label: 'Batch payment flag (1 = batch)' },
   ],
+  stocktake_variance: [
+    { metric: 'abs_variance_minor', label: 'Absolute stocktake variance (minor units)' },
+  ],
 };
 
 function formatKesMinor(minor: number): string {

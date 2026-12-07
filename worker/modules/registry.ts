@@ -14,6 +14,7 @@ import { migrationBackfillModule } from './migration/backfill.ts';
 import { orgRbacModule } from './orgRbac/routes.ts';
 import { storageModule } from './storage/routes.ts';
 import { supplierLedgerModule } from './supplierLedger/routes.ts';
+import { warehouseModule } from './warehouse/routes.ts';
 
 // Architecture rule: pure logic lives in src/shared, I/O lives only in worker modules.
 
@@ -158,3 +159,4 @@ registerModule(customerLedgerModule);
 registerModule(supplierLedgerModule);
 registerModule(bankReconciliationModule);
 registerModule(inventoryValuationModule);
+registerModule(warehouseModule);
