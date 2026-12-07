@@ -70,6 +70,106 @@ async function executeD1Batches(db: Env['DB'], statements: D1Statement[]): Promi
   }
 }
 
+let coaSchemaEnsured = false;
+
+export async function ensureCoaSchema(db: Env['DB']): Promise<void> {
+  if (coaSchemaEnsured) return;
+  try {
+    const row = await db
+      .prepare("SELECT value FROM kv_store WHERE key = 'schema:coa_v1' LIMIT 1")
+      .first<{ value: string }>()
+      .catch(() => null);
+    if (row?.value === '1') {
+      coaSchemaEnsured = true;
+      return;
+    }
+  } catch {
+    // proceed to idempotent DDL
+  }
+
+  const baseTableSqls = [
+    `CREATE TABLE IF NOT EXISTS coa_accounts (
+      business_id TEXT NOT NULL,
+      account_code TEXT NOT NULL,
+      name TEXT NOT NULL,
+      account_type TEXT NOT NULL,
+      normal_side TEXT NOT NULL,
+      subtype TEXT,
+      vertical_tag TEXT,
+      is_system INTEGER NOT NULL DEFAULT 1,
+      active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (business_id, account_code)
+    )`,
+    `CREATE TABLE IF NOT EXISTS sync_idempotency (
+      business_id TEXT NOT NULL,
+      idempotency_key TEXT NOT NULL,
+      table_name TEXT NOT NULL,
+      row_key TEXT NOT NULL,
+      status TEXT NOT NULL,
+      result_json TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      expires_at INTEGER NOT NULL,
+      PRIMARY KEY (business_id, idempotency_key)
+    )`,
+  ];
+  for (const sql of baseTableSqls) {
+    try {
+      await db.prepare(sql).run();
+    } catch {
+      // table already exists
+    }
+  }
+
+  const alterSqls = [
+    'ALTER TABLE coa_accounts ADD COLUMN normal_balance TEXT',
+    'ALTER TABLE coa_accounts ADD COLUMN parent_code TEXT',
+    'ALTER TABLE coa_accounts ADD COLUMN level INTEGER NOT NULL DEFAULT 3',
+    "ALTER TABLE coa_accounts ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'",
+    'ALTER TABLE coa_accounts ADD COLUMN system_role TEXT',
+    'ALTER TABLE coa_accounts ADD COLUMN is_postable INTEGER NOT NULL DEFAULT 1',
+    'ALTER TABLE coa_accounts ADD COLUMN updated_at TEXT',
+  ];
+  for (const sql of alterSqls) {
+    try {
+      await db.prepare(sql).run();
+    } catch {
+      // column already exists
+    }
+  }
+
+  const ddlSqls = [
+    `CREATE TABLE IF NOT EXISTS coa_system_roles (
+      business_id TEXT NOT NULL,
+      role_key TEXT NOT NULL,
+      account_code TEXT NOT NULL,
+      verification_status TEXT NOT NULL DEFAULT 'VERIFIED',
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (business_id, role_key)
+    )`,
+    'CREATE INDEX IF NOT EXISTS idx_coa_accounts_biz_parent ON coa_accounts (business_id, parent_code, account_code)',
+    'CREATE INDEX IF NOT EXISTS idx_coa_system_roles_biz_acct ON coa_system_roles (business_id, account_code)',
+  ];
+  for (const sql of ddlSqls) {
+    try {
+      await db.prepare(sql).run();
+    } catch {
+      // table or index already exists
+    }
+  }
+
+  try {
+    await db
+      .prepare(
+        "INSERT INTO kv_store (key, value, expires_at) VALUES ('schema:coa_v1', '1', NULL) ON CONFLICT(key) DO UPDATE SET value = '1'"
+      )
+      .run();
+  } catch {
+    // non-fatal in mock D1 tests without kv_store
+  }
+  coaSchemaEnsured = true;
+}
+
 async function readJsonBody(request: Request): Promise<Record<string, unknown>> {
   const text = await request.text();
   if (!text.trim()) return {};
@@ -235,6 +335,7 @@ export async function applyOnboardingCoaTemplate(
   coa: CoaAccount[];
   system_roles: Record<SystemRoleKey, string>;
 }> {
+  await ensureCoaSchema(db);
   const { vertical, coa: tplAccounts, system_roles: tplRoles } = buildCoaFromTemplate(
     businessId,
     businessType
@@ -431,6 +532,7 @@ export async function loadBusinessCoaWithRoles(
   coa: CoaAccountPostable[];
   system_roles: Record<SystemRoleKey, string>;
 }> {
+  await ensureCoaSchema(db);
   const [businessType, rawRes, roleRes] = await Promise.all([
     resolveBusinessTypeFromUsers(db, businessId, businessTypeHint),
     db

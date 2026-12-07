@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Download,
   Edit3,
@@ -13,9 +13,11 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { api } from '../../lib/api.ts';
+import { api, ApiHttpError } from '../../lib/api.ts';
 import {
+  buildCoaFromTemplate,
   computeCoaHierarchyDepthOrder,
+  exportCoaToCsv,
   SYSTEM_ROLE_DEFINITIONS,
   type SystemRoleKey,
 } from '../../shared/accounting/coaTemplates.ts';
@@ -66,6 +68,12 @@ export const ChartOfAccountsPanel: React.FC<ChartOfAccountsPanelProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<'ALL' | ErpAccountType>('ALL');
   const [showInactive, setShowInactive] = useState(true);
+  const [workerPreviewOnly, setWorkerPreviewOnly] = useState(false);
+
+  const onNotifyRef = useRef(onNotify);
+  useEffect(() => {
+    onNotifyRef.current = onNotify;
+  }, [onNotify]);
 
   // Add account modal state
   const [addOpen, setAddOpen] = useState(false);
@@ -90,6 +98,7 @@ export const ChartOfAccountsPanel: React.FC<ChartOfAccountsPanelProps> = ({
   const [csvText, setCsvText] = useState('');
 
   const usedSet = useMemo(() => new Set(usedCodes), [usedCodes]);
+  const effectiveReadOnly = isReadOnlyRole || workerPreviewOnly;
 
   const loadDetails = useCallback(async () => {
     setLoading(true);
@@ -100,16 +109,31 @@ export const ChartOfAccountsPanel: React.FC<ChartOfAccountsPanelProps> = ({
       setSystemRoles(res.system_roles || {});
       setDraftRoles(res.system_roles || {});
       setUsedCodes(res.used_codes || []);
+      setWorkerPreviewOnly(false);
       if (res.business_type) {
         setActiveVertical(res.business_type);
         setSelectedVertical(res.business_type);
       }
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Unable to load Chart of Accounts', 'err');
+      if (err instanceof ApiHttpError && (err.status === 501 || err.code === 'NOT_IMPLEMENTED')) {
+        const fallback = buildCoaFromTemplate('preview', businessType);
+        setAccounts(computeCoaHierarchyDepthOrder(fallback.coa));
+        setSystemRoles(fallback.system_roles);
+        setDraftRoles(fallback.system_roles);
+        setUsedCodes([]);
+        setActiveVertical(fallback.vertical);
+        setSelectedVertical(fallback.vertical);
+        setWorkerPreviewOnly(true);
+      } else {
+        onNotifyRef.current(
+          err instanceof Error ? err.message : 'Unable to load Chart of Accounts',
+          'err'
+        );
+      }
     } finally {
       setLoading(false);
     }
-  }, [onNotify, sessionToken]);
+  }, [businessType, sessionToken]);
 
   useEffect(() => {
     void loadDetails();
@@ -319,7 +343,9 @@ export const ChartOfAccountsPanel: React.FC<ChartOfAccountsPanelProps> = ({
   const handleExportCsv = async () => {
     setBusy(true);
     try {
-      const csv = await api.downloadAccountingCoaCsv(sessionToken);
+      const csv = workerPreviewOnly
+        ? exportCoaToCsv(orderedAccounts, systemRoles)
+        : await api.downloadAccountingCoaCsv(sessionToken);
       const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
@@ -353,7 +379,7 @@ export const ChartOfAccountsPanel: React.FC<ChartOfAccountsPanelProps> = ({
 
   const handleImportCsv = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isReadOnlyRole || !csvText.trim()) return;
+    if (effectiveReadOnly || !csvText.trim()) return;
     setBusy(true);
     try {
       const res = await api.importAccountingCoaCsv(sessionToken, csvText);
@@ -394,7 +420,7 @@ export const ChartOfAccountsPanel: React.FC<ChartOfAccountsPanelProps> = ({
             <Download className="w-3.5 h-3.5" />
             Export CSV
           </button>
-          {!isReadOnlyRole && (
+          {!effectiveReadOnly && (
             <>
               <button
                 type="button"
@@ -418,6 +444,12 @@ export const ChartOfAccountsPanel: React.FC<ChartOfAccountsPanelProps> = ({
           )}
         </div>
       </div>
+
+      {workerPreviewOnly && (
+        <div className="px-5 py-2.5 bg-amber-50 border-b border-amber-200 text-xs text-amber-900">
+          Showing the <strong>{activeVertical}</strong> template preview in Node preview mode. Live Chart of Accounts edits and role mapping persistence require the Cloudflare Worker backend.
+        </div>
+      )}
 
       {/* Sub-navigation + Vertical Template Bar */}
       <div className="px-5 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
@@ -448,7 +480,7 @@ export const ChartOfAccountsPanel: React.FC<ChartOfAccountsPanelProps> = ({
           </button>
         </div>
 
-        {!isReadOnlyRole && (
+        {!effectiveReadOnly && (
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <select
               value={selectedVertical}
@@ -532,7 +564,7 @@ export const ChartOfAccountsPanel: React.FC<ChartOfAccountsPanelProps> = ({
                   <th className="py-2 px-3 text-left font-semibold">Posting</th>
                   <th className="py-2 px-3 text-left font-semibold">Role / Tags</th>
                   <th className="py-2 px-3 text-left font-semibold">Status</th>
-                  {!isReadOnlyRole && (
+                  {!effectiveReadOnly && (
                     <th className="py-2 px-3 text-right font-semibold">Actions</th>
                   )}
                 </tr>
@@ -622,7 +654,7 @@ export const ChartOfAccountsPanel: React.FC<ChartOfAccountsPanelProps> = ({
                           )}
                         </div>
                       </td>
-                      {!isReadOnlyRole && (
+                      {!effectiveReadOnly && (
                         <td className="py-2 px-3 text-right whitespace-nowrap">
                           <div className="inline-flex items-center gap-1">
                             <button
@@ -675,7 +707,7 @@ export const ChartOfAccountsPanel: React.FC<ChartOfAccountsPanelProps> = ({
               All automated POS, Inventory, VAT, Depreciation, and Affiliate postings look up
               target accounts using these roles rather than hardcoded account numbers.
             </p>
-            {!isReadOnlyRole && (
+            {!effectiveReadOnly && (
               <button
                 type="button"
                 disabled={busy || !roleAssignmentsDirty}
@@ -712,7 +744,7 @@ export const ChartOfAccountsPanel: React.FC<ChartOfAccountsPanelProps> = ({
                       <td className="py-2 px-3 font-mono text-slate-600">{def.account_type}</td>
                       <td className="py-2 px-3 min-w-[230px]">
                         <select
-                          disabled={isReadOnlyRole || busy}
+                          disabled={effectiveReadOnly || busy}
                           value={currentValue}
                           onChange={(e) =>
                             setDraftRoles((prev) => ({

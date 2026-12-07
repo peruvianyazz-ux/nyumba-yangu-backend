@@ -224,6 +224,41 @@ export class ApiHttpError extends Error {
   }
 }
 
+function extractApiErrorInfo(
+  payload: Record<string, unknown>,
+  fallbackMessage: string
+): { message: string; code?: string; retryAfter?: number } {
+  const rawErr = payload.error;
+  if (rawErr && typeof rawErr === 'object' && !Array.isArray(rawErr)) {
+    const errObj = rawErr as Record<string, unknown>;
+    return {
+      message:
+        typeof errObj.message === 'string' && errObj.message.trim()
+          ? errObj.message
+          : fallbackMessage,
+      code:
+        typeof errObj.code === 'string'
+          ? errObj.code
+          : typeof payload.code === 'string'
+            ? payload.code
+            : undefined,
+      retryAfter:
+        typeof payload.retry_after === 'number' ? payload.retry_after : undefined,
+    };
+  }
+  return {
+    message:
+      typeof rawErr === 'string' && rawErr.trim()
+        ? rawErr
+        : typeof payload.message === 'string' && payload.message.trim()
+          ? payload.message
+          : fallbackMessage,
+    code: typeof payload.code === 'string' ? payload.code : undefined,
+    retryAfter:
+      typeof payload.retry_after === 'number' ? payload.retry_after : undefined,
+  };
+}
+
 async function requestJson<T>(
   method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   path: string,
@@ -267,12 +302,8 @@ async function requestJson<T>(
 
   const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
   if (!response.ok) {
-    throw new ApiHttpError(
-      response.status,
-      String(data.error || 'Request failed. Please try again.'),
-      typeof data.code === 'string' ? data.code : undefined,
-      typeof data.retry_after === 'number' ? data.retry_after : undefined
-    );
+    const errInfo = extractApiErrorInfo(data, 'Request failed. Please try again.');
+    throw new ApiHttpError(response.status, errInfo.message, errInfo.code, errInfo.retryAfter);
   }
   return data as T;
 }
@@ -310,11 +341,8 @@ async function requestText(
   }
   if (!response.ok) {
     const errJson = (await response.json().catch(() => ({}))) as Record<string, unknown>;
-    throw new ApiHttpError(
-      response.status,
-      String(errJson.error || 'Download failed. Please try again.'),
-      typeof errJson.code === 'string' ? errJson.code : undefined
-    );
+    const errInfo = extractApiErrorInfo(errJson, 'Download failed. Please try again.');
+    throw new ApiHttpError(response.status, errInfo.message, errInfo.code);
   }
   return await response.text();
 }
