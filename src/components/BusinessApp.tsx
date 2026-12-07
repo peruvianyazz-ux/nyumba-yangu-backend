@@ -116,6 +116,7 @@ import {
   playPosScanBeep,
   useHardwareBarcodeScanner,
 } from '../hooks/useHardwareBarcodeScanner.ts';
+import { useScrollCollapse } from '../hooks/useScrollCollapse.ts';
 import {
   downloadBusinessSummaryPdf,
   printBusinessSheet,
@@ -902,11 +903,14 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const salePaymentReferenceRef = useRef(salePaymentReference);
   salePaymentReferenceRef.current = salePaymentReference;
   const [licenseBusy, setLicenseBusy] = useState(false);
+  const [plansExpanded, setPlansExpanded] = useState(false);
+  const [backupSectionOpen, setBackupSectionOpen] = useState(false);
   const [backupModalMode, setBackupModalMode] = useState<'export' | 'restore' | null>(null);
   const [backupPassword, setBackupPassword] = useState('');
   const [backupBusy, setBackupBusy] = useState(false);
   const [batchSyncBusy, setBatchSyncBusy] = useState(false);
   const restoreBackupInputRef = useRef<HTMLInputElement | null>(null);
+  const locationBannerCollapsed = useScrollCollapse({ threshold: 48 });
 
   // Staff & Cashier Lock Mode
   const [staff, setStaff] = useState<VendorStaffMember[]>([]);
@@ -6909,11 +6913,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
   return (
     <div className="min-h-screen warm-bento-canvas text-[#111827] flex flex-col pb-[calc(5.75rem+env(safe-area-inset-bottom,0px))] lg:pb-8">
-      {/* Top Bar: Flat 1px-bordered 3-Zone Navigation */}
-      <header className="sticky top-0 z-30 safe-top maze-header-shell bg-[#FFFFFF] border-b border-[#E5E7EB]">
+      {/* Top Bar: Flat 1px-bordered 3-Zone Navigation (Proportional, zero right-edge clipping) */}
+      <header className="sticky top-0 z-30 safe-top maze-header-shell bg-[#FFFFFF] border-b border-[#E2E8F0]">
         <div className="maze-header-inner">
           {/* Zone 1: Brand Left */}
-          <div className="flex items-center gap-2 shrink-0 min-w-0">
+          <div className="flex items-center gap-2 min-w-0 flex-1 lg:flex-none">
             {profile.icon ? (
               <StoreAvatar
                 icon={profile.icon}
@@ -6926,15 +6930,15 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
               <img
                 src="/business-icon.png"
                 alt="Maze® Business"
-                className="w-8 h-8 sm:w-9 sm:h-9 rounded-[6px] border border-[#E5E7EB] object-cover shrink-0"
+                className="w-8 h-8 sm:w-9 sm:h-9 rounded-[6px] border border-[#E2E8F0] object-cover shrink-0"
                 referrerPolicy="no-referrer"
               />
             )}
-            <div className="min-w-0">
-              <span className="text-sm sm:text-base font-semibold tracking-tight text-[#111827] whitespace-nowrap block leading-tight">
+            <div className="min-w-0 flex-1">
+              <span className="text-[13px] sm:text-base font-semibold tracking-tight text-[#0F172A] truncate block leading-tight">
                 {vertical.appTitle}
               </span>
-              <span className="hidden xl:block text-[11px] text-[#6B7280] leading-none truncate max-w-[175px]">
+              <span className="hidden xl:block text-[11px] text-[#64748B] leading-none truncate max-w-[175px]">
                 {profile.shop_name ||
                   (locationComplete
                     ? `${profile.town}, ${profile.county}`
@@ -6947,7 +6951,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           {!isCashierLocked && (
             <div className="hidden lg:flex maze-header-center">
               <nav
-                className="mx-auto flex items-center gap-1 rounded-[8px] p-1 w-max bg-[#F6F6F4] border border-[#E5E7EB]"
+                className="mx-auto flex items-center gap-1 rounded-[8px] p-1 w-max bg-[#F5F5F4] border border-[#E2E8F0]"
                 aria-label="Business navigation"
               >
                 {DESKTOP_NAV_ITEMS.map((item) => {
@@ -6965,7 +6969,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       className={`maze-nav-pill inline-flex items-center rounded-[6px] font-medium transition-colors duration-150 min-h-[36px] ${
                         active
                           ? 'text-white'
-                          : 'text-[#111827] hover:bg-[#FFFFFF]'
+                          : 'text-[#0F172A] hover:bg-[#FFFFFF]'
                       }`}
                     >
                       {item.icon}
@@ -6996,23 +7000,17 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   : undefined
               }
             />
-            {!isOnline && (
-              <span className="maze-action-pill inline-flex items-center font-medium text-[#9A3412] bg-[#FFF7ED] border border-[#FED7AA] rounded-[6px]">
-                <WifiOff className="w-3.5 h-3.5 shrink-0" />
-                <span className="hidden xl:inline">Offline</span>
-              </span>
-            )}
 
             {isCashierLocked || isReadOnlyFinanceRole ? (
               <button
                 type="button"
                 onClick={() => setPinModalOpen(true)}
-                className="maze-action-pill shrink-0 inline-flex items-center rounded-[6px] bg-[#ECFDF5] border border-[#A7F3D0] text-[#0F5132] hover:bg-[#D1FAE5] font-semibold min-h-[36px] transition-colors"
+                className="maze-action-pill shrink-0 inline-flex items-center rounded-[6px] bg-[#ECFDF5] border border-[#A7F3D0] text-[#0F5132] hover:bg-[#D1FAE5] font-semibold min-h-[36px] transition-colors max-w-[165px] sm:max-w-none"
               >
                 <Lock className="w-3.5 h-3.5 shrink-0" />
-                <span>
+                <span className="truncate">
                   {isReadOnlyFinanceRole ? `${activeCashier?.role.toUpperCase()}: ` : 'Till: '}
-                  {activeCashier?.name} · Unlock / Switch
+                  {activeCashier?.name}
                 </span>
               </button>
             ) : (
@@ -7037,8 +7035,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   type="button"
                   onClick={() => setPosModalOpen(true)}
                   aria-label="POS Sync"
-                  title="POS Webhook & CSV Sync"
-                  className="hidden sm:inline-flex maze-action-pill items-center rounded-[6px] border border-[#E5E7EB] bg-[#FFFFFF] font-medium text-[#111827] hover:bg-[#F6F6F4] min-h-[36px] transition-colors"
+                  title="POS & CSV Sync"
+                  className="hidden sm:inline-flex maze-action-pill items-center rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF] font-medium text-[#0F172A] hover:bg-[#F5F5F4] min-h-[36px] transition-colors"
                 >
                   <Database className="w-3.5 h-3.5 shrink-0" style={{ color: vertical.theme.primaryHex }} />
                   <span className="hidden 2xl:inline">POS Sync</span>
@@ -7049,7 +7047,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   onClick={() => onOpenChat()}
                   aria-label="Messages"
                   title="Customer & Support Messages"
-                  className="relative maze-action-pill inline-flex items-center rounded-[6px] border border-[#E5E7EB] bg-[#FFFFFF] font-medium text-[#111827] hover:bg-[#F6F6F4] min-h-[36px] transition-colors"
+                  className="relative maze-action-pill inline-flex items-center rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF] font-medium text-[#0F172A] hover:bg-[#F5F5F4] min-h-[36px] transition-colors"
                 >
                   <MessageSquare className="w-4 h-4 shrink-0" style={{ color: vertical.theme.primaryHex }} />
                   <span className="hidden 2xl:inline">Messages</span>
@@ -7061,7 +7059,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     type="button"
                     onClick={onSwitchToHousehold}
                     title="Switch to Maze® Household"
-                    className="hidden sm:inline-flex maze-action-pill items-center rounded-[6px] border border-[#E5E7EB] bg-[#FFFFFF] font-medium text-[#111827] hover:bg-[#F6F6F4] min-h-[36px] transition-colors"
+                    className="hidden sm:inline-flex maze-action-pill items-center rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF] font-medium text-[#0F172A] hover:bg-[#F5F5F4] min-h-[36px] transition-colors"
                   >
                     <Home className="w-3.5 h-3.5 text-[#0F5132] shrink-0" />
                     <span className="hidden xl:inline">Household</span>
@@ -7072,14 +7070,14 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   type="button"
                   onClick={() => onOpenAccount('account')}
                   title={session.admin ? 'Admin & Account Settings' : 'Account Settings'}
-                  className="maze-action-pill shrink-0 inline-flex items-center rounded-[6px] bg-[#111827] text-white font-medium hover:bg-[#1F2937] min-h-[36px] transition-colors"
+                  className="maze-action-pill shrink-0 inline-flex items-center rounded-[6px] bg-[#0F172A] text-white font-medium hover:bg-[#1E293B] min-h-[36px] transition-colors"
                 >
                   {session.admin ? (
                     <ShieldCheck className="w-3.5 h-3.5 text-[#6EE7B7] shrink-0" />
                   ) : (
                     <User className="w-3.5 h-3.5 shrink-0" />
                   )}
-                  <span className="max-w-[70px] sm:max-w-[96px] truncate">{session.username}</span>
+                  <span className="max-w-[56px] sm:max-w-[96px] truncate">{session.username}</span>
                 </button>
               </>
             )}
@@ -7087,13 +7085,19 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         </div>
       </header>
 
-      {/* Location & Active Business Type Bar */}
-      <div className="bg-[#FFFFFF] border-b border-[#E5E7EB] px-4 py-2 text-xs text-[#6B7280]">
+      {/* Minimal Location & Type Info Bar (rolls up smoothly when scrolling down on mobile) */}
+      <div
+        className={`bg-[#FFFFFF] text-xs text-[#64748B] transition-all duration-200 overflow-hidden ${
+          locationBannerCollapsed && !editingLocation && locationComplete
+            ? 'max-h-0 opacity-0 py-0 border-b-0 lg:max-h-24 lg:opacity-100 lg:py-2 lg:border-b lg:border-[#E2E8F0]'
+            : 'max-h-28 opacity-100 px-3 sm:px-4 py-1.5 sm:py-2 border-b border-[#E2E8F0]'
+        }`}
+      >
         <div className="maze-container flex flex-wrap items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-1.5 flex-wrap">
+          <div className="inline-flex items-center gap-1.5 min-w-0 flex-1">
             <MapPin className="w-3.5 h-3.5 shrink-0" style={{ color: vertical.theme.primaryHex }} />
             <span
-              className="px-2 py-0.5 rounded-[4px] text-[11px] font-medium border bg-[#F6F6F4]"
+              className="px-1.5 py-0.5 rounded-[4px] text-[10.5px] font-semibold border bg-[#F8FAFC] shrink-0"
               style={{
                 borderColor: vertical.theme.tintBorderCss,
                 color: vertical.theme.tintTextHex,
@@ -7102,46 +7106,50 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
               {vertical.gridLabel}
             </span>
             {locationComplete ? (
-              <span>
-                <strong>{profile.shop_name || session.username}</strong> — {profile.exact_location},{' '}
-                {profile.town}, {profile.county} County
+              <span className="truncate text-[#334155]">
+                <strong className="text-[#0F172A]">{profile.shop_name || session.username}</strong>
+                <span className="hidden sm:inline">
+                  {' '}
+                  — {profile.exact_location}, {profile.town}, {profile.county}
+                </span>
+                <span className="sm:hidden"> · {profile.town || profile.county}</span>
               </span>
             ) : (
-              <span className="text-[#D97706] font-semibold">
-                Set your Kenyan County, Town, and Exact Shop Location to publish stock on Vendor Prices.
+              <span className="text-[#B45309] font-semibold truncate">
+                Set shop location to list on Prices.
               </span>
             )}
-          </span>
+          </div>
           {!isCashierLocked && (
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 shrink-0">
               {IS_UNIFIED_FLAVOR && onSwitchToHousehold && (
                 <button
                   type="button"
                   onClick={onSwitchToHousehold}
-                  className="sm:hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-[11px] font-semibold text-slate-700"
+                  className="sm:hidden inline-flex items-center gap-1 px-2 py-1 rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF] text-[11px] font-semibold text-[#334155]"
                 >
                   <ArrowLeftRight className="w-3 h-3" />
-                  Household App
+                  Home
                 </button>
               )}
               <button
                 type="button"
                 onClick={() => selectTab('more')}
-                className="px-2.5 py-1.5 rounded-lg border bg-white/85 hover:bg-white font-semibold text-[11px] transition-colors"
+                className="px-2 py-1 rounded-[6px] border bg-[#FFFFFF] hover:bg-[#F8FAFC] font-semibold text-[11px] transition-colors"
                 style={{
                   borderColor: vertical.theme.tintBorderCss,
                   color: vertical.theme.tintTextHex,
                 }}
               >
-                Switch Type
+                Type
               </button>
               <button
                 type="button"
                 onClick={() => setEditingLocation((v) => !v)}
                 style={{ background: vertical.theme.primaryHex }}
-                className="px-3 py-1.5 rounded-lg hover:opacity-90 text-white font-semibold text-[11px] transition-opacity"
+                className="px-2.5 py-1 rounded-[6px] hover:opacity-90 text-white font-semibold text-[11px] transition-opacity"
               >
-                {editingLocation ? 'Close' : locationComplete ? 'Edit Shop Info' : 'Set Location Now'}
+                {editingLocation ? 'Close' : locationComplete ? 'Edit Shop' : 'Set Location'}
               </button>
             </div>
           )}
@@ -16558,56 +16566,129 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
               />
             )}
 
-            {/* "MORE" SETTINGS HUB */}
+            {/* "MORE" SETTINGS HUB (Crisp, Decluttered, 2-Column Mobile Grid) */}
             {tab === 'more' && !isCashierLocked && (
-              <div className="max-w-5xl w-full mx-auto space-y-5">
-                {/* Flat Shop Profile Header Card */}
-                <section className="bg-[#FFFFFF] border border-[#E5E7EB] rounded-[8px] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  <div className="flex items-center gap-3.5 min-w-0">
+              <div className="max-w-5xl w-full mx-auto space-y-4 sm:space-y-5">
+                {/* Clean Shop Profile Header */}
+                <section className="bg-[#FFFFFF] border border-[#E2E8F0] rounded-[8px] p-4 sm:p-5 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
                     <StoreAvatar
                       icon={profile.icon || 'icon:mart-bag'}
                       name={profile.shop_name || session.username}
-                      size="lg"
+                      size="md"
                       verified
                       role="vendor"
                     />
                     <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h2 className="text-base sm:text-lg font-semibold text-[#111827] truncate">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h2 className="text-base sm:text-lg font-semibold text-[#0F172A] truncate">
                           {profile.shop_name || session.username}
                         </h2>
-                        <span className="px-2 py-0.5 rounded-[4px] bg-[#ECFDF5] border border-[#A7F3D0] text-[11px] font-medium text-[#0F5132]">
+                        <span className="px-2 py-0.5 rounded-[4px] bg-[#ECFDF5] border border-[#A7F3D0] text-[11px] font-semibold text-[#0F5132]">
                           {vertical.shortLabel}
                         </span>
                       </div>
-                      <p className="text-xs text-[#6B7280] truncate mt-0.5">
+                      <p className="text-xs text-[#64748B] truncate mt-0.5">
                         {locationComplete
-                          ? `${profile.exact_location}, ${profile.town}, ${profile.county} County`
+                          ? `${profile.exact_location}, ${profile.town}, ${profile.county}`
                           : 'Set shop location to list stock publicly'}
                       </p>
-                      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-mono text-[#6B7280] tabular-nums">
-                        <span>
-                          Entries: <strong className="text-[#111827]">{skus.length}</strong>
-                        </span>
-                        <span>
-                          Staff PINs: <strong className="text-[#111827]">{staff.length}</strong>
-                        </span>
-                        <span>
-                          Role: <strong className="uppercase text-[#111827]">{session.role}</strong>
-                        </span>
-                      </div>
                     </div>
                   </div>
                   <button
                     type="button"
                     onClick={() => setEditingLocation(true)}
-                    className="px-4 py-2 rounded-[6px] border border-[#E5E7EB] bg-[#FFFFFF] text-[#111827] text-xs font-semibold hover:bg-[#F6F6F4] shrink-0 min-h-[40px] self-start sm:self-center transition-colors"
+                    className="px-3.5 py-2 rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF] text-[#0F172A] text-xs font-semibold hover:bg-[#F8FAFC] shrink-0 min-h-[38px] transition-colors"
                   >
                     Edit Shop
                   </button>
                 </section>
 
-                {/* Business Type Mini-App Selector Grid */}
+                {/* Primary Shortcuts — Crisp 2-col Mobile Grid */}
+                <section className="space-y-2">
+                  <h3 className="text-xs font-semibold uppercase tracking-wide text-[#64748B] px-0.5">
+                    Quick Shortcuts
+                  </h3>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => selectTab('sales')}
+                      style={{ backgroundColor: vertical.theme.primaryHex }}
+                      className="rounded-[8px] px-3.5 py-3 text-left text-white hover:opacity-95 transition-opacity flex items-center gap-2.5 min-h-[54px]"
+                    >
+                      <ShoppingBag className="w-4 h-4 shrink-0" />
+                      <span className="text-xs font-semibold leading-tight">Quick POS</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => selectTab('inventory')}
+                      className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] px-3.5 py-3 text-left transition-colors flex items-center gap-2.5 min-h-[54px]"
+                    >
+                      <Package className="w-4 h-4 shrink-0" style={{ color: vertical.theme.primaryHex }} />
+                      <span className="text-xs font-semibold text-[#0F172A] leading-tight">
+                        {vertical.gridLabel} Stock
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => selectTab('market')}
+                      className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] px-3.5 py-3 text-left transition-colors flex items-center gap-2.5 min-h-[54px]"
+                    >
+                      <Store className="w-4 h-4 shrink-0" style={{ color: vertical.theme.primaryHex }} />
+                      <span className="text-xs font-semibold text-[#0F172A] leading-tight">
+                        {isStoreApp ? 'Store Offers' : 'Suppliers & Ads'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setPinModalOpen(true)}
+                      className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] px-3.5 py-3 text-left transition-colors flex items-center gap-2.5 min-h-[54px]"
+                    >
+                      <Lock className="w-4 h-4 shrink-0" style={{ color: vertical.theme.primaryHex }} />
+                      <span className="text-xs font-semibold text-[#0F172A] leading-tight">
+                        Cashier PIN Lock
+                      </span>
+                    </button>
+
+                    {(isWholesalerOrSupplier || incomingB2bOrders.length > 0) && (
+                      <button
+                        type="button"
+                        onClick={() => selectTab('b2b_inbox')}
+                        className="rounded-[8px] border border-[#A7F3D0] bg-[#ECFDF5] hover:bg-[#D1FAE5] px-3.5 py-3 text-left transition-colors flex items-center justify-between gap-2 min-h-[54px]"
+                      >
+                        <span className="inline-flex items-center gap-2 min-w-0">
+                          <Inbox className="w-4 h-4 text-[#0F5132] shrink-0" />
+                          <span className="text-xs font-semibold text-[#0F5132] leading-tight truncate">
+                            B2B Orders
+                          </span>
+                        </span>
+                        {incomingB2bUnreadCount > 0 && (
+                          <span className="px-1.5 py-0.5 rounded-[4px] bg-[#E85D04] text-white text-[10px] font-mono font-semibold tabular-nums shrink-0">
+                            {incomingB2bUnreadCount}
+                          </span>
+                        )}
+                      </button>
+                    )}
+
+                    {IS_UNIFIED_FLAVOR && onSwitchToHousehold && (
+                      <button
+                        type="button"
+                        onClick={onSwitchToHousehold}
+                        className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] px-3.5 py-3 text-left transition-colors flex items-center gap-2.5 min-h-[54px]"
+                      >
+                        <Home className="w-4 h-4 text-[#0F5132] shrink-0" />
+                        <span className="text-xs font-semibold text-[#0F172A] leading-tight">
+                          Household App
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                </section>
+
+                {/* Business Type Selector */}
                 <BusinessTypeSelectorGrid
                   activeType={activeVerticalId}
                   saving={saving}
@@ -16615,58 +16696,337 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   onSelect={handleSelectBusinessType}
                 />
 
-                {/* Flat Storefront Workspace Shortcuts */}
-                <section className="rounded-[8px] border border-[#E5E7EB] bg-[#FFFFFF] p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
-                  <div className="max-w-lg space-y-1">
-                    <h3 className="text-base font-semibold text-[#111827]">
-                      {vertical.moreHeadline}
-                    </h3>
-                    <p className="text-xs text-[#6B7280]">
-                      {vertical.moreTagline}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {/* Store Operations & Management — Crisp 2-col Mobile Grid */}
+                <section className="space-y-2">
+                  <h3 className="text-xs font-semibold uppercase tracking-wide text-[#64748B] px-0.5">
+                    Store Management
+                  </h3>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
                     <button
                       type="button"
-                      onClick={() => selectTab('sales')}
-                      style={{ backgroundColor: vertical.theme.primaryHex }}
-                      className="px-3.5 py-2 rounded-[6px] hover:opacity-90 text-white text-xs font-semibold transition-opacity"
+                      onClick={() => selectTab('erp')}
+                      className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start gap-2 text-left transition-colors"
                     >
-                      Open Quick POS
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => selectTab('inventory')}
-                      className="px-3.5 py-2 rounded-[6px] border border-[#E5E7EB] bg-[#FFFFFF] hover:bg-[#F6F6F4] text-[#111827] text-xs font-semibold transition-colors"
-                    >
-                      Open {vertical.gridLabel} Inventory
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => selectTab('market')}
-                      className="px-3.5 py-2 rounded-[6px] border border-[#E5E7EB] bg-[#FFFFFF] hover:bg-[#F6F6F4] text-[#111827] text-xs font-semibold transition-colors"
-                    >
-                      {isStoreApp ? 'Store Offers & Drafts' : 'Verified Suppliers & Ads'}
-                    </button>
-                    {(isWholesalerOrSupplier || incomingB2bOrders.length > 0) && (
-                      <button
-                        type="button"
-                        onClick={() => selectTab('b2b_inbox')}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[6px] border border-[#A7F3D0] bg-[#ECFDF5] hover:bg-[#D1FAE5] text-[#0F5132] text-xs font-semibold transition-colors"
+                      <div
+                        className="w-8 h-8 rounded-[6px] border flex items-center justify-center"
+                        style={{
+                          background: vertical.theme.tintBgCss,
+                          borderColor: vertical.theme.tintBorderCss,
+                        }}
                       >
-                        <Inbox className="w-3.5 h-3.5" />
-                        <span>Incoming B2B Orders</span>
-                        {incomingB2bUnreadCount > 0 && (
-                          <span className="px-1.5 py-0.5 rounded-[4px] bg-[#E85D04] text-white text-[10px] font-mono font-semibold tabular-nums">
-                            {incomingB2bUnreadCount}
-                          </span>
-                        )}
-                      </button>
-                    )}
+                        <Landmark className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
+                      </div>
+                      <span className="text-xs font-semibold text-[#0F172A] leading-snug">
+                        Accounting &amp; ERP
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => selectTab('summary')}
+                      className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start gap-2 text-left transition-colors"
+                    >
+                      <div
+                        className="w-8 h-8 rounded-[6px] border flex items-center justify-center"
+                        style={{
+                          background: vertical.theme.tintBgCss,
+                          borderColor: vertical.theme.tintBorderCss,
+                        }}
+                      >
+                        <BarChart3 className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
+                      </div>
+                      <span className="text-xs font-semibold text-[#0F172A] leading-snug">
+                        P&amp;L &amp; Shifts
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setStaffModalOpen(true)}
+                      className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start justify-between gap-2 text-left transition-colors"
+                    >
+                      <div className="flex items-center justify-between w-full">
+                        <div
+                          className="w-8 h-8 rounded-[6px] border flex items-center justify-center"
+                          style={{
+                            background: vertical.theme.tintBgCss,
+                            borderColor: vertical.theme.tintBorderCss,
+                          }}
+                        >
+                          <Users className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
+                        </div>
+                        <span className="text-[11px] font-mono font-semibold text-[#64748B] tabular-nums">
+                          {staff.length}
+                        </span>
+                      </div>
+                      <span className="text-xs font-semibold text-[#0F172A] leading-snug">
+                        Staff &amp; Till PINs
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setOrgRbacModalOpen(true)}
+                      className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start gap-2 text-left transition-colors"
+                    >
+                      <div
+                        className="w-8 h-8 rounded-[6px] border flex items-center justify-center"
+                        style={{
+                          background: vertical.theme.tintBgCss,
+                          borderColor: vertical.theme.tintBorderCss,
+                        }}
+                      >
+                        <Building2 className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
+                      </div>
+                      <span className="text-xs font-semibold text-[#0F172A] leading-snug">
+                        Branches &amp; Roles
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setGovModalTab('approvals');
+                        setGovModalOpen(true);
+                      }}
+                      className="relative rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start gap-2 text-left transition-colors"
+                    >
+                      <div
+                        className="w-8 h-8 rounded-[6px] border flex items-center justify-center"
+                        style={{
+                          background: vertical.theme.tintBgCss,
+                          borderColor: vertical.theme.tintBorderCss,
+                        }}
+                      >
+                        <ShieldAlert className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
+                      </div>
+                      <span className="text-xs font-semibold text-[#0F172A] leading-snug">
+                        Approvals &amp; Audit
+                      </span>
+                      {pendingApprovalCount > 0 && (
+                        <span className="absolute top-2.5 right-2.5 px-1.5 py-0.5 rounded-[4px] bg-[#D97706] text-white text-[10px] font-mono font-semibold">
+                          {pendingApprovalCount}
+                        </span>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setShowEtimsModal(true)}
+                      className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start gap-2 text-left transition-colors"
+                    >
+                      <div
+                        className="w-8 h-8 rounded-[6px] border flex items-center justify-center"
+                        style={{
+                          background: vertical.theme.tintBgCss,
+                          borderColor: vertical.theme.tintBorderCss,
+                        }}
+                      >
+                        <QrCode className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
+                      </div>
+                      <span className="text-xs font-semibold text-[#0F172A] leading-snug">
+                        KRA eTIMS Setup
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setDarajaModalOpen(true)}
+                      className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start gap-2 text-left transition-colors"
+                    >
+                      <div
+                        className="w-8 h-8 rounded-[6px] border flex items-center justify-center"
+                        style={{
+                          background: vertical.theme.tintBgCss,
+                          borderColor: vertical.theme.tintBorderCss,
+                        }}
+                      >
+                        <Smartphone className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
+                      </div>
+                      <span className="text-xs font-semibold text-[#0F172A] leading-snug">
+                        M-Pesa &amp; QR Setup
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setCardEcrModalOpen(true)}
+                      className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start gap-2 text-left transition-colors"
+                    >
+                      <div
+                        className="w-8 h-8 rounded-[6px] border flex items-center justify-center"
+                        style={{
+                          background: vertical.theme.tintBgCss,
+                          borderColor: vertical.theme.tintBorderCss,
+                        }}
+                      >
+                        <CreditCard className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
+                      </div>
+                      <span className="text-xs font-semibold text-[#0F172A] leading-snug">
+                        Card &amp; PDQ Setup
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setPosModalOpen(true)}
+                      className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start gap-2 text-left transition-colors"
+                    >
+                      <div
+                        className="w-8 h-8 rounded-[6px] border flex items-center justify-center"
+                        style={{
+                          background: vertical.theme.tintBgCss,
+                          borderColor: vertical.theme.tintBorderCss,
+                        }}
+                      >
+                        <Database className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
+                      </div>
+                      <span className="text-xs font-semibold text-[#0F172A] leading-snug">
+                        POS &amp; CSV Sync
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setStorageModalOpen(true)}
+                      className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start gap-2 text-left transition-colors"
+                    >
+                      <div
+                        className="w-8 h-8 rounded-[6px] border flex items-center justify-center"
+                        style={{
+                          background: vertical.theme.tintBgCss,
+                          borderColor: vertical.theme.tintBorderCss,
+                        }}
+                      >
+                        <HardDrive className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
+                      </div>
+                      <span className="text-xs font-semibold text-[#0F172A] leading-snug">
+                        Store Documents
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setV2SyncModalOpen(true)}
+                      className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start gap-2 text-left transition-colors"
+                    >
+                      <div
+                        className="w-8 h-8 rounded-[6px] border flex items-center justify-center"
+                        style={{
+                          background: vertical.theme.tintBgCss,
+                          borderColor: vertical.theme.tintBorderCss,
+                        }}
+                      >
+                        <RefreshCw className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
+                      </div>
+                      <span className="text-xs font-semibold text-[#0F172A] leading-snug">
+                        Cloud Table Sync
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onOpenChat()}
+                      className="relative rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start gap-2 text-left transition-colors"
+                    >
+                      <div
+                        className="w-8 h-8 rounded-[6px] border flex items-center justify-center"
+                        style={{
+                          background: vertical.theme.tintBgCss,
+                          borderColor: vertical.theme.tintBorderCss,
+                        }}
+                      >
+                        <MessageSquare className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
+                      </div>
+                      <span className="text-xs font-semibold text-[#0F172A] leading-snug">
+                        Customer Messages
+                      </span>
+                      {unreadChat && (
+                        <span className="absolute top-2.5 right-2.5 px-1.5 py-0.5 rounded-[4px] bg-[#DC2626] text-white text-[10px] font-semibold">
+                          New
+                        </span>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setPermissionsModalOpen(true)}
+                      className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start gap-2 text-left transition-colors"
+                    >
+                      <div
+                        className="w-8 h-8 rounded-[6px] border flex items-center justify-center"
+                        style={{
+                          background: vertical.theme.tintBgCss,
+                          borderColor: vertical.theme.tintBorderCss,
+                        }}
+                      >
+                        <Bluetooth className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
+                      </div>
+                      <span className="text-xs font-semibold text-[#0F172A] leading-snug">
+                        Printers &amp; Sensors
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onOpenAccount('account')}
+                      className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start gap-2 text-left transition-colors"
+                    >
+                      <div
+                        className="w-8 h-8 rounded-[6px] border flex items-center justify-center"
+                        style={{
+                          background: vertical.theme.tintBgCss,
+                          borderColor: vertical.theme.tintBorderCss,
+                        }}
+                      >
+                        <Settings className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
+                      </div>
+                      <span className="text-xs font-semibold text-[#0F172A] leading-snug">
+                        Account Settings
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setBriefModalOpen(true)}
+                      className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start gap-2 text-left transition-colors"
+                    >
+                      <div
+                        className="w-8 h-8 rounded-[6px] border flex items-center justify-center"
+                        style={{
+                          background: vertical.theme.tintBgCss,
+                          borderColor: vertical.theme.tintBorderCss,
+                        }}
+                      >
+                        <FileText className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
+                      </div>
+                      <span className="text-xs font-semibold text-[#0F172A] leading-snug">
+                        Partner Overview
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onOpenAccount(session.admin ? 'admin' : 'help')}
+                      className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start gap-2 text-left transition-colors"
+                    >
+                      <div
+                        className="w-8 h-8 rounded-[6px] border flex items-center justify-center"
+                        style={{
+                          background: vertical.theme.tintBgCss,
+                          borderColor: vertical.theme.tintBorderCss,
+                        }}
+                      >
+                        <ShieldCheck className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
+                      </div>
+                      <span className="text-xs font-semibold text-[#0F172A] leading-snug">
+                        {session.admin ? 'Admin Console' : 'Help & Guide'}
+                      </span>
+                    </button>
                   </div>
                 </section>
 
-                {/* Dynamic 5-Tier Subscription, Offline Resilience & Encrypted .mazebackup Vault */}
+                {/* Clean Expandable Plan & Backup Card (no inline technical wall of text) */}
                 {(() => {
                   const licState = evaluateOfflineLicenseState({
                     license: offlineLicense,
@@ -16691,1041 +17051,560 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       : 0;
                   const checkoutDiscounted = applySubscriptionDiscount(checkoutBaseKes, discountPct);
                   return (
-                    <section className="bento-glass p-4 sm:p-5 space-y-4">
-                      <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div className="space-y-1">
+                    <section className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] p-4 sm:p-5 space-y-3.5">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="space-y-1 min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
-                            <h3 className="text-sm font-bold text-slate-900">
-                              POS Subscription Plans, Offline License &amp; Vault Backup
+                            <h3 className="text-sm font-semibold text-[#0F172A]">
+                              Plan &amp; Store Backup
                             </h3>
                             <span
-                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                              className={`px-2 py-0.5 rounded-[4px] text-[10.5px] font-semibold border ${
                                 effectiveEntitlements.exempt
-                                  ? 'bg-emerald-100 text-emerald-800'
+                                  ? 'bg-[#ECFDF5] border-[#A7F3D0] text-[#0F5132]'
                                   : licState.status === 'valid'
-                                  ? 'bg-[#ECF9F0] text-[#248F3B]'
+                                  ? 'bg-[#ECFDF5] border-[#A7F3D0] text-[#0F5132]'
                                   : licState.status === 'grace_period'
-                                  ? 'bg-amber-50 text-[#D97706]'
-                                  : 'bg-slate-100 text-slate-700'
+                                  ? 'bg-[#FFFBEB] border-[#FDE68A] text-[#B45309]'
+                                  : 'bg-[#F8FAFC] border-[#E2E8F0] text-[#334155]'
                               }`}
                             >
                               {effectiveEntitlements.exempt
-                                ? `EXEMPT (${effectiveEntitlements.exempt_reason === 'admin' ? 'Admin' : 'Test Lab'})`
-                                : `${activePlan.label} · ${
+                                ? `Active (${effectiveEntitlements.exempt_reason === 'admin' ? 'Admin' : 'Test'})`
+                                : `${activePlan.label}${
                                     licState.status === 'valid'
-                                      ? `${licState.days_remaining}d left`
-                                      : licState.status === 'grace_period'
-                                      ? `Grace ${licState.grace_days_remaining}d`
-                                      : currentTierId === 'free'
-                                      ? 'Free Tier'
-                                      : licState.status.replace('_', ' ')
+                                      ? ` · ${licState.days_remaining}d left`
+                                      : ''
                                   }`}
                             </span>
                             {effectiveEntitlements.on_growth_trial && !effectiveEntitlements.exempt && (
-                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-emerald-100 text-emerald-800">
-                                30-Day Growth Trial
-                                {effectiveEntitlements.trial_days_remaining > 0
-                                  ? ` · ${effectiveEntitlements.trial_days_remaining}d left`
-                                  : ''}
-                              </span>
-                            )}
-                            {effectiveEntitlements.comped && !effectiveEntitlements.exempt && (
-                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-indigo-100 text-indigo-800">
-                                Promo Comp Active
-                              </span>
-                            )}
-                            {discountPct > 0 && !effectiveEntitlements.exempt && (
-                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-amber-100 text-amber-800">
-                                Founding Partner {discountPct}% OFF
+                              <span className="px-2 py-0.5 rounded-[4px] text-[10.5px] font-semibold bg-[#ECFDF5] border border-[#A7F3D0] text-[#0F5132]">
+                                Trial{effectiveEntitlements.trial_days_remaining > 0 ? ` · ${effectiveEntitlements.trial_days_remaining}d` : ''}
                               </span>
                             )}
                           </div>
-                          <p className="text-xs text-slate-500 font-mono tabular-nums">
+                          <p className="text-xs text-[#64748B] font-mono tabular-nums">
                             {effectiveEntitlements.exempt
-                              ? 'Unlimited SKUs, tills, POS users, managers & branches (subscription fee permanently waived).'
-                              : `Quota (${vertical.shortLabel}): ${skus.length}/${
-                                  effectiveEntitlements.max_skus ?? '∞'
-                                } SKUs · ${effectiveEntitlements.active_cashier_count}/${
-                                  effectiveEntitlements.max_users ?? '∞'
-                                } Users · ${effectiveEntitlements.max_tills ?? '∞'} Tills · ${
-                                  effectiveEntitlements.active_manager_count
-                                }/${effectiveEntitlements.max_managers ?? '∞'} Managers · ${
-                                  effectiveEntitlements.max_branches ?? '∞'
-                                } Branches`}
+                              ? `${skus.length} items · Unlimited plan`
+                              : `${skus.length}/${effectiveEntitlements.max_skus ?? '∞'} items · ${
+                                  effectiveEntitlements.active_cashier_count
+                                }/${effectiveEntitlements.max_users ?? '∞'} staff`}
                           </p>
-                          {effectiveEntitlements.comped && effectiveEntitlements.comp_reason && (
-                            <p className="text-[11px] font-medium text-indigo-700">
-                              Promotional Override: {effectiveEntitlements.comp_reason}
-                              {effectiveEntitlements.comp_expires_at
-                                ? ` (until ${effectiveEntitlements.comp_expires_at.slice(0, 10)})`
-                                : ''}
-                            </p>
-                          )}
-                          {licState.reason && !effectiveEntitlements.exempt && currentTierId !== 'free' && (
-                            <p className="text-[11px] font-medium text-amber-800">
-                              {licState.reason}
-                            </p>
-                          )}
                         </div>
-                        <div className="flex flex-wrap items-center gap-2">
+
+                        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 shrink-0">
+                          {!effectiveEntitlements.exempt && (
+                            <button
+                              type="button"
+                              onClick={() => setPlansExpanded((v) => !v)}
+                              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-[6px] bg-[#0F5132] hover:bg-[#0B3D26] text-white text-xs font-semibold transition-colors"
+                            >
+                              <Award className="w-3.5 h-3.5" />
+                              {plansExpanded ? 'Hide Plans' : 'Manage Plan'}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setBackupSectionOpen((v) => !v)}
+                            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF] text-xs font-semibold text-[#0F172A] hover:bg-[#F8FAFC] transition-colors"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            {backupSectionOpen ? 'Hide Backup' : 'Backup File'}
+                          </button>
                           <button
                             type="button"
                             disabled={licenseBusy || !isOnline}
                             onClick={() => void handleRefreshLicenseToken()}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF] text-xs font-semibold text-[#334155] hover:bg-[#F8FAFC] disabled:opacity-50 transition-colors"
                           >
                             <RefreshCw className={`w-3.5 h-3.5 ${licenseBusy ? 'animate-spin' : ''}`} />
-                            Refresh License
+                            Refresh
                           </button>
                           {offlinePosBatches.length > 0 && (
                             <button
                               type="button"
                               disabled={batchSyncBusy || !isOnline}
                               onClick={() => void handleFlushCompactBatchSync()}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-semibold disabled:opacity-50"
+                              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-[6px] bg-[#0F5132] hover:bg-[#0B3D26] text-white text-xs font-semibold disabled:opacity-50"
                             >
                               <Upload className="w-3.5 h-3.5" />
-                              {batchSyncBusy
-                                ? 'Compressing...'
-                                : `Sync Gzipped Batch (${offlinePosBatches.length})`}
+                              Sync ({offlinePosBatches.length})
                             </button>
                           )}
                         </div>
                       </div>
 
-                      {isStoreApp && !effectiveEntitlements.exempt && (
-                        <div className="rounded-xl border border-amber-200 bg-amber-50/90 px-3.5 py-3 text-xs text-amber-950 space-y-0.5">
-                          <p className="font-bold">
-                            Account Plan &amp; Billing Status
-                          </p>
-                          <p className="text-[11px] text-amber-900">
-                            Manage your Maze® subscription and account billing in your Maze® Web account, then tap &ldquo;Refresh License&rdquo; here to update this device.
-                          </p>
-                        </div>
-                      )}
-
                       {subCheckoutNotice && (
                         <div
-                          className={`rounded-xl border px-3.5 py-2.5 text-xs ${
+                          className={`rounded-[6px] border px-3.5 py-2.5 text-xs ${
                             subCheckoutNotice.tone === 'ok'
-                              ? 'bg-[#ECF9F0] border-[#BCE6C6] text-[#248F3B]'
+                              ? 'bg-[#ECFDF5] border-[#A7F3D0] text-[#0F5132]'
                               : subCheckoutNotice.tone === 'warn'
-                              ? 'bg-amber-50 border-amber-200 text-amber-900'
-                              : 'bg-red-50 border-red-200 text-[#D92B2B]'
+                              ? 'bg-[#FFFBEB] border-[#FDE68A] text-[#92400E]'
+                              : 'bg-[#FEF2F2] border-[#FECACA] text-[#DC2626]'
                           }`}
                         >
                           {subCheckoutNotice.text}
                         </div>
                       )}
 
-                      {!effectiveEntitlements.exempt && (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
-                          {SUBSCRIPTION_TIER_ORDER.map((tid) => {
-                            const plan = resolveSubscriptionTierSpec(tid, platformPricing);
-                            const isCurrent = currentTierId === tid;
-                            const isFree = tid === 'free';
-                            const skuCapDisplay = isFree
-                              ? `${freeVerticalSkuCap} SKUs (${vertical.shortLabel})`
-                              : plan.max_skus === null
-                              ? 'Unlimited SKUs'
-                              : `${plan.max_skus.toLocaleString()} SKUs`;
-                            const monthlyCalc = applySubscriptionDiscount(plan.monthly_kes, discountPct);
-                            const annualCalc = applySubscriptionDiscount(plan.annual_kes, discountPct);
-                            return (
-                              <div
-                                key={tid}
-                                className={`rounded-xl border p-3 text-xs flex flex-col justify-between gap-2 ${
-                                  isCurrent
-                                    ? 'border-[#2EAB48] bg-[#ECF9F0]/60'
-                                    : 'border-slate-200 bg-white'
-                                }`}
-                              >
-                                <div className="space-y-1">
-                                  <div className="flex items-center justify-between gap-1">
-                                    <span className="font-bold text-slate-900">{plan.label}</span>
-                                    <span className="font-mono font-bold text-[#248F3B] tabular-nums text-[11px]">
-                                      {isFree ? (
-                                        'Free'
-                                      ) : discountPct > 0 ? (
-                                        <>
-                                          <s className="text-slate-400 mr-1">
-                                            {formatMoney(plan.monthly_kes)}
-                                          </s>
-                                          KES {formatMoney(monthlyCalc.final_amount_kes)}/mo
-                                        </>
-                                      ) : (
-                                        `KES ${formatMoney(plan.monthly_kes)}/mo`
-                                      )}
-                                    </span>
-                                  </div>
-                                  <p className="text-[11px] text-slate-600 leading-snug">
-                                    {plan.tagline}
-                                  </p>
-                                  <ul className="text-[10px] font-mono text-slate-600 space-y-0.5 pt-0.5">
-                                    <li>• {skuCapDisplay}</li>
-                                    <li>
-                                      • {plan.max_tills ?? 'Unlimited'} Till
-                                      {plan.max_tills === 1 ? '' : 's'} ·{' '}
-                                      {plan.max_users ?? 'Unlimited'} User
-                                      {plan.max_users === 1 ? '' : 's'}
-                                    </li>
-                                    <li>
-                                      • {plan.max_managers ?? 'Unlimited'} Manager
-                                      {plan.max_managers === 1 ? '' : 's'} ·{' '}
-                                      {plan.max_branches ?? 'Unlimited'} Branch
-                                      {plan.max_branches === 1 ? '' : 'es'}
-                                    </li>
+                      {plansExpanded && !effectiveEntitlements.exempt && (
+                        <div className="pt-3 border-t border-[#E2E8F0] space-y-3.5">
+                          {isStoreApp && (
+                            <div className="rounded-[6px] border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2 text-xs text-[#92400E]">
+                              Manage your Maze® subscription on Maze® Web, then tap Refresh above.
+                            </div>
+                          )}
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+                            {SUBSCRIPTION_TIER_ORDER.map((tid) => {
+                              const plan = resolveSubscriptionTierSpec(tid, platformPricing);
+                              const isCurrent = currentTierId === tid;
+                              const isFree = tid === 'free';
+                              const skuCapDisplay = isFree
+                                ? `${freeVerticalSkuCap} SKUs`
+                                : plan.max_skus === null
+                                ? 'Unlimited SKUs'
+                                : `${plan.max_skus.toLocaleString()} SKUs`;
+                              const monthlyCalc = applySubscriptionDiscount(plan.monthly_kes, discountPct);
+                              const annualCalc = applySubscriptionDiscount(plan.annual_kes, discountPct);
+                              return (
+                                <div
+                                  key={tid}
+                                  className={`rounded-[8px] border p-3 text-xs flex flex-col justify-between gap-2 ${
+                                    isCurrent
+                                      ? 'border-[#0F5132] bg-[#ECFDF5]/60'
+                                      : 'border-[#E2E8F0] bg-[#FFFFFF]'
+                                  }`}
+                                >
+                                  <div className="space-y-1">
+                                    <div className="flex items-center justify-between gap-1">
+                                      <span className="font-semibold text-[#0F172A]">{plan.label}</span>
+                                      <span className="font-mono font-semibold text-[#0F5132] tabular-nums text-[11px]">
+                                        {isFree
+                                          ? 'Free'
+                                          : `KES ${formatMoney(monthlyCalc.final_amount_kes)}/mo`}
+                                      </span>
+                                    </div>
+                                    <p className="text-[11px] text-[#64748B] leading-snug">
+                                      {skuCapDisplay} · {plan.max_tills ?? '∞'} tills ·{' '}
+                                      {plan.max_users ?? '∞'} staff
+                                    </p>
                                     {!isFree && (
-                                      <li className="text-slate-500">
+                                      <p className="text-[10.5px] font-mono text-[#64748B]">
                                         Annual: KES {formatMoney(annualCalc.final_amount_kes)}/yr
-                                      </li>
+                                      </p>
                                     )}
-                                  </ul>
+                                  </div>
+
+                                  {isFree ? (
+                                    <div className="pt-1 text-[10.5px] font-semibold text-[#64748B]">
+                                      {isCurrent ? 'Current Plan' : 'Free Baseline'}
+                                    </div>
+                                  ) : isStoreApp ? (
+                                    <div className="pt-1 text-[10.5px] font-semibold text-[#64748B]">
+                                      {isCurrent ? 'Current Plan' : 'Managed on Web'}
+                                    </div>
+                                  ) : (
+                                    <div className="flex items-center gap-1.5 pt-0.5">
+                                      <button
+                                        type="button"
+                                        disabled={licenseBusy || !isOnline}
+                                        onClick={() => {
+                                          setSubCheckoutTarget({ tier: tid, billing: 'monthly' });
+                                          setSubCheckoutNotice(null);
+                                        }}
+                                        className="flex-1 px-2 py-1.5 rounded-[6px] bg-[#0F172A] text-white font-semibold hover:bg-[#1E293B] disabled:opacity-50"
+                                      >
+                                        {isCurrent && subscriptionBilling === 'monthly'
+                                          ? 'Renew'
+                                          : 'Monthly'}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={licenseBusy || !isOnline}
+                                        onClick={() => {
+                                          setSubCheckoutTarget({ tier: tid, billing: 'annual' });
+                                          setSubCheckoutNotice(null);
+                                        }}
+                                        className="flex-1 px-2 py-1.5 rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF] text-[#334155] font-semibold hover:bg-[#F8FAFC] disabled:opacity-50"
+                                      >
+                                        Annual
+                                      </button>
+                                    </div>
+                                  )}
                                 </div>
+                              );
+                            })}
+                          </div>
 
-                                {isFree ? (
-                                  <div className="pt-1 text-[10px] font-semibold text-slate-500">
-                                    {isCurrent ? 'Current Active Plan' : 'Baseline Free Plan'}
-                                  </div>
-                                ) : isStoreApp ? (
-                                  <div className="pt-1 text-[10px] font-semibold text-slate-500">
-                                    {isCurrent ? 'Current Active Plan' : 'Managed in Maze® Web account'}
-                                  </div>
-                                ) : (
-                                  <div className="flex items-center gap-1.5 pt-0.5">
-                                    <button
-                                      type="button"
-                                      disabled={licenseBusy || !isOnline}
-                                      onClick={() => {
-                                        setSubCheckoutTarget({ tier: tid, billing: 'monthly' });
-                                        setSubCheckoutNotice(null);
-                                      }}
-                                      className="flex-1 px-2 py-1.5 rounded-lg bg-slate-900 text-white font-semibold hover:bg-slate-800 disabled:opacity-50"
-                                    >
-                                      {isCurrent && subscriptionBilling === 'monthly'
-                                        ? 'Renew Mo'
-                                        : 'Monthly'}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      disabled={licenseBusy || !isOnline}
-                                      onClick={() => {
-                                        setSubCheckoutTarget({ tier: tid, billing: 'annual' });
-                                        setSubCheckoutNotice(null);
-                                      }}
-                                      className="flex-1 px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold hover:bg-slate-50 disabled:opacity-50"
-                                    >
-                                      Annual
-                                    </button>
-                                  </div>
-                                )}
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-
-                      {!effectiveEntitlements.exempt &&
-                        tierRank(currentTierId) < tierRank('growth') && (
-                          <div className="rounded-xl border border-[#BCE6C6] bg-[#ECF9F0]/65 p-3.5 space-y-2.5 text-xs">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <div>
-                                <p className="font-bold text-slate-900 flex items-center gap-1.5">
-                                  <QrCode className="w-4 h-4 text-[#2EAB48]" />
-                                  KRA eTIMS Modular Add-on (OSCU / VSCU)
-                                </p>
-                                <p className="text-[11px] text-slate-600 mt-0.5">
-                                  Included FREE on Growth Plan &amp; above, or unlock standalone on Free / Starter for{' '}
-                                  <strong className="font-mono text-[#248F3B]">
-                                    KES {formatMoney(platformPricing.etims_addon_monthly_kes || 1000)}/mo
-                                  </strong>{' '}
-                                  (KES {formatMoney(platformPricing.etims_addon_annual_kes || 10000)}/yr).
-                                </p>
-                              </div>
-                              <div className="flex items-center gap-2">
+                          {tierRank(currentTierId) < tierRank('growth') && (
+                            <div className="rounded-[6px] border border-[#A7F3D0] bg-[#ECFDF5]/60 p-3 space-y-2.5 text-xs">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                  <p className="font-semibold text-[#0F172A] flex items-center gap-1.5">
+                                    <QrCode className="w-4 h-4 text-[#0F5132]" />
+                                    KRA eTIMS Add-on
+                                  </p>
+                                  <p className="text-[11px] text-[#475569] mt-0.5">
+                                    Included on Growth+ or KES {formatMoney(platformPricing.etims_addon_monthly_kes || 1000)}/mo
+                                  </p>
+                                </div>
                                 {effectiveEntitlements.etims_enabled ? (
-                                  <span className="px-2.5 py-1 rounded-full bg-[#2EAB48] text-white text-[10px] font-bold uppercase">
-                                    Active · {effectiveEntitlements.etims_source.replace('_', ' ')}
-                                    {effectiveEntitlements.etims_expires_at
-                                      ? ` (until ${effectiveEntitlements.etims_expires_at.slice(0, 10)})`
-                                      : ''}
+                                  <span className="px-2 py-0.5 rounded-[4px] bg-[#0F5132] text-white text-[10px] font-semibold">
+                                    Active
                                   </span>
                                 ) : isStoreApp ? (
-                                  <span className="text-[11px] font-semibold text-amber-800">
-                                    Activate on Maze® Web
+                                  <span className="text-[11px] font-semibold text-[#B45309]">
+                                    Activate on Web
                                   </span>
                                 ) : (
                                   <button
                                     type="button"
                                     onClick={() => setEtimsAddonOpen((v) => !v)}
-                                    className="px-3 py-1.5 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white font-bold text-xs"
+                                    className="px-3 py-1.5 rounded-[6px] bg-[#0F5132] hover:bg-[#0B3D26] text-white font-semibold text-xs"
                                   >
-                                    {etimsAddonOpen ? 'Close' : 'Add KRA eTIMS'}
+                                    {etimsAddonOpen ? 'Close' : 'Add eTIMS'}
                                   </button>
                                 )}
                               </div>
-                            </div>
 
-                            {!isStoreApp && etimsAddonOpen && !effectiveEntitlements.etims_enabled && (
-                              <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-2.5">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <button
-                                    type="button"
-                                    onClick={() => setEtimsAddonBilling('monthly')}
-                                    className={`px-3 py-1.5 rounded-lg border font-semibold ${
-                                      etimsAddonBilling === 'monthly'
-                                        ? 'border-[#2EAB48] bg-[#ECF9F0] text-[#248F3B]'
-                                        : 'border-slate-200 text-slate-700'
-                                    }`}
-                                  >
-                                    Monthly · KES {formatMoney(platformPricing.etims_addon_monthly_kes || 1000)}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setEtimsAddonBilling('annual')}
-                                    className={`px-3 py-1.5 rounded-lg border font-semibold ${
-                                      etimsAddonBilling === 'annual'
-                                        ? 'border-[#2EAB48] bg-[#ECF9F0] text-[#248F3B]'
-                                        : 'border-slate-200 text-slate-700'
-                                    }`}
-                                  >
-                                    Annual · KES {formatMoney(platformPricing.etims_addon_annual_kes || 10000)}
-                                  </button>
+                              {!isStoreApp && etimsAddonOpen && !effectiveEntitlements.etims_enabled && (
+                                <div className="rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF] p-3 space-y-2.5">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => setEtimsAddonBilling('monthly')}
+                                      className={`px-3 py-1.5 rounded-[6px] border font-semibold ${
+                                        etimsAddonBilling === 'monthly'
+                                          ? 'border-[#0F5132] bg-[#ECFDF5] text-[#0F5132]'
+                                          : 'border-[#E2E8F0] text-[#334155]'
+                                      }`}
+                                    >
+                                      Monthly · KES {formatMoney(platformPricing.etims_addon_monthly_kes || 1000)}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setEtimsAddonBilling('annual')}
+                                      className={`px-3 py-1.5 rounded-[6px] border font-semibold ${
+                                        etimsAddonBilling === 'annual'
+                                          ? 'border-[#0F5132] bg-[#ECFDF5] text-[#0F5132]'
+                                          : 'border-[#E2E8F0] text-[#334155]'
+                                      }`}
+                                    >
+                                      Annual · KES {formatMoney(platformPricing.etims_addon_annual_kes || 10000)}
+                                    </button>
+                                  </div>
+                                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                    <select
+                                      value={etimsAddonPayMethod}
+                                      onChange={(e) =>
+                                        setEtimsAddonPayMethod(e.target.value as SubscriptionPaymentMethod)
+                                      }
+                                      aria-label="eTIMS Add-on Payment Method"
+                                      className="rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF] px-2.5 py-1.5 text-xs font-semibold"
+                                    >
+                                      <option value="mpesa_stk">M-Pesa STK Push</option>
+                                      <option value="mpesa_manual">Manual M-Pesa</option>
+                                      <option value="bank_transfer">Bank Transfer</option>
+                                      <option value="cash">Cash (Admin Approval)</option>
+                                    </select>
+                                    {etimsAddonPayMethod === 'mpesa_stk' ? (
+                                      <input
+                                        type="tel"
+                                        value={etimsAddonPhone}
+                                        onChange={(e) => setEtimsAddonPhone(e.target.value)}
+                                        placeholder="M-Pesa Phone (0712...)"
+                                        className="rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF] px-2.5 py-1.5 font-mono text-xs"
+                                      />
+                                    ) : (
+                                      <input
+                                        type="text"
+                                        value={etimsAddonRef}
+                                        onChange={(e) => setEtimsAddonRef(e.target.value)}
+                                        placeholder="Transaction Ref / Receipt #"
+                                        className="rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF] px-2.5 py-1.5 font-mono text-xs"
+                                      />
+                                    )}
+                                    <button
+                                      type="button"
+                                      disabled={etimsAddonBusy || !isOnline}
+                                      onClick={() => void handleCheckoutEtimsAddon()}
+                                      className="px-3 py-1.5 rounded-[6px] bg-[#0F5132] hover:bg-[#0B3D26] text-white font-semibold text-xs disabled:opacity-50"
+                                    >
+                                      {etimsAddonBusy
+                                        ? 'Processing...'
+                                        : etimsAddonPayMethod === 'mpesa_stk'
+                                          ? `Send STK (KES ${formatMoney(
+                                              etimsAddonBilling === 'annual'
+                                                ? platformPricing.etims_addon_annual_kes || 10000
+                                                : platformPricing.etims_addon_monthly_kes || 1000
+                                            )})`
+                                          : 'Submit Payment'}
+                                    </button>
+                                  </div>
                                 </div>
-                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                                  <select
-                                    value={etimsAddonPayMethod}
-                                    onChange={(e) =>
-                                      setEtimsAddonPayMethod(e.target.value as SubscriptionPaymentMethod)
-                                    }
-                                    aria-label="eTIMS Add-on Payment Method"
-                                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold"
-                                  >
-                                    <option value="mpesa_stk">M-Pesa STK Push</option>
-                                    <option value="mpesa_manual">Manual M-Pesa</option>
-                                    <option value="bank_transfer">Bank Transfer</option>
-                                    <option value="cash">Cash (Admin Approval)</option>
-                                  </select>
-                                  {etimsAddonPayMethod === 'mpesa_stk' ? (
-                                    <input
-                                      type="tel"
-                                      value={etimsAddonPhone}
-                                      onChange={(e) => setEtimsAddonPhone(e.target.value)}
-                                      placeholder="M-Pesa Phone (0712...)"
-                                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs"
-                                    />
-                                  ) : (
-                                    <input
-                                      type="text"
-                                      value={etimsAddonRef}
-                                      onChange={(e) => setEtimsAddonRef(e.target.value)}
-                                      placeholder="Transaction Ref / Receipt #"
-                                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs"
-                                    />
-                                  )}
-                                  <button
-                                    type="button"
-                                    disabled={etimsAddonBusy || !isOnline}
-                                    onClick={() => void handleCheckoutEtimsAddon()}
-                                    className="px-3 py-1.5 rounded-lg bg-[#2EAB48] hover:bg-[#248F3B] text-white font-bold text-xs disabled:opacity-50"
-                                  >
-                                    {etimsAddonBusy
-                                      ? 'Processing...'
-                                      : etimsAddonPayMethod === 'mpesa_stk'
-                                        ? `Send STK (KES ${formatMoney(
-                                            etimsAddonBilling === 'annual'
-                                              ? platformPricing.etims_addon_annual_kes || 10000
-                                              : platformPricing.etims_addon_monthly_kes || 1000
-                                          )})`
-                                        : 'Submit Add-on Payment'}
-                                  </button>
-                                </div>
-                              </div>
-                            )}
-                          </div>
-                        )}
-
-                      {!isStoreApp &&
-                        !effectiveEntitlements.exempt &&
-                        subCheckoutTarget &&
-                        checkoutSpec && (
-                          <div className="rounded-xl border border-slate-300 bg-slate-50/90 p-4 space-y-3 text-xs">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <div>
-                                <p className="font-bold text-slate-900">
-                                  Checkout: {checkoutSpec.label} (
-                                  {subCheckoutTarget.billing === 'annual' ? 'Annual' : 'Monthly'})
-                                </p>
-                                <p className="text-[11px] text-slate-600 font-mono tabular-nums">
-                                  Amount Due: KES{' '}
-                                  <strong>{formatMoney(checkoutDiscounted.final_amount_kes)}</strong>
-                                  {checkoutDiscounted.discount_pct > 0
-                                    ? ` (Base KES ${formatMoney(checkoutDiscounted.base_amount_kes)} − ${checkoutDiscounted.discount_pct}% Founding Partner Discount)`
-                                    : ''}
-                                </p>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => setSubCheckoutTarget(null)}
-                                className="px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-slate-600 hover:text-slate-900 font-semibold"
-                              >
-                                Close
-                              </button>
+                              )}
                             </div>
+                          )}
 
-                            <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
-                              {(
-                                [
-                                  ['mpesa_stk', 'M-Pesa STK Push'],
-                                  ['cash', 'Cash (Admin Approval)'],
-                                  ['mpesa_manual', 'Manual M-Pesa'],
-                                  ['bank_transfer', 'Bank Transfer'],
-                                  ['card', 'Card / PDQ'],
-                                ] as Array<[SubscriptionPaymentMethod, string]>
-                              ).map(([mKey, mLabel]) => (
-                                <button
-                                  key={mKey}
-                                  type="button"
-                                  onClick={() => setSubPayMethod(mKey)}
-                                  className={`px-2.5 py-2 rounded-lg border font-semibold text-[11px] text-left transition-colors ${
-                                    subPayMethod === mKey
-                                      ? 'border-[#2EAB48] bg-[#ECF9F0] text-[#248F3B]'
-                                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
-                                  }`}
-                                >
-                                  {mLabel}
-                                </button>
-                              ))}
-                            </div>
-
-                            {subPayMethod === 'mpesa_stk' ? (
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          {!isStoreApp && subCheckoutTarget && checkoutSpec && (
+                            <div className="rounded-[6px] border border-[#E2E8F0] bg-[#F8FAFC] p-4 space-y-3 text-xs">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
                                 <div>
-                                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                                    Safaricom M-Pesa Phone Number *
-                                  </label>
+                                  <p className="font-semibold text-[#0F172A]">
+                                    Checkout: {checkoutSpec.label} (
+                                    {subCheckoutTarget.billing === 'annual' ? 'Annual' : 'Monthly'})
+                                  </p>
+                                  <p className="text-[11px] text-[#64748B] font-mono tabular-nums">
+                                    Amount Due: KES{' '}
+                                    <strong className="text-[#0F172A]">
+                                      {formatMoney(checkoutDiscounted.final_amount_kes)}
+                                    </strong>
+                                  </p>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => setSubCheckoutTarget(null)}
+                                  className="px-2.5 py-1 rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF] text-[#475569] font-semibold"
+                                >
+                                  Close
+                                </button>
+                              </div>
+
+                              <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+                                {(
+                                  [
+                                    ['mpesa_stk', 'M-Pesa STK'],
+                                    ['cash', 'Cash'],
+                                    ['mpesa_manual', 'Manual M-Pesa'],
+                                    ['bank_transfer', 'Bank Transfer'],
+                                    ['card', 'Card / PDQ'],
+                                  ] as Array<[SubscriptionPaymentMethod, string]>
+                                ).map(([mKey, mLabel]) => (
+                                  <button
+                                    key={mKey}
+                                    type="button"
+                                    onClick={() => setSubPayMethod(mKey)}
+                                    className={`px-2.5 py-2 rounded-[6px] border font-semibold text-[11px] text-left transition-colors ${
+                                      subPayMethod === mKey
+                                        ? 'border-[#0F5132] bg-[#ECFDF5] text-[#0F5132]'
+                                        : 'border-[#E2E8F0] bg-[#FFFFFF] text-[#334155]'
+                                    }`}
+                                  >
+                                    {mLabel}
+                                  </button>
+                                ))}
+                              </div>
+
+                              {subPayMethod === 'mpesa_stk' ? (
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                                   <input
                                     type="tel"
                                     value={subPhone}
                                     onChange={(e) => setSubPhone(e.target.value)}
-                                    placeholder="e.g. 0712 345 678"
-                                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-mono"
+                                    placeholder="M-Pesa Phone e.g. 0712 345 678"
+                                    className="w-full rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF] px-3 py-2 text-xs font-mono"
                                   />
-                                </div>
-                                <div>
-                                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                                    Optional Note
-                                  </label>
                                   <input
                                     type="text"
                                     value={subNotes}
                                     onChange={(e) => setSubNotes(e.target.value)}
-                                    placeholder="e.g. Branch renewal"
-                                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                                    placeholder="Optional note"
+                                    className="w-full rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF] px-3 py-2 text-xs"
                                   />
                                 </div>
-                              </div>
-                            ) : (
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                                <div>
-                                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                                    {subPayMethod === 'cash'
-                                      ? 'Cash Receipt / Voucher Ref (Optional)'
-                                      : 'Transaction Code / Bank Reference'}
-                                  </label>
+                              ) : (
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                                   <input
                                     type="text"
                                     value={subReference}
                                     onChange={(e) => setSubReference(e.target.value)}
                                     placeholder={
                                       subPayMethod === 'cash'
-                                        ? 'e.g. Paid at Nairobi office'
-                                        : 'e.g. SLK84210AB or EFT Ref'
+                                        ? 'Cash receipt ref (optional)'
+                                        : 'Transaction code / ref'
                                     }
-                                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-mono"
+                                    className="w-full rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF] px-3 py-2 text-xs font-mono"
                                   />
-                                </div>
-                                <div>
-                                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                                    Payment Notes for Admin Review
-                                  </label>
                                   <input
                                     type="text"
                                     value={subNotes}
                                     onChange={(e) => setSubNotes(e.target.value)}
-                                    placeholder="Name of payer or deposit details"
-                                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                                    placeholder="Payment notes"
+                                    className="w-full rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF] px-3 py-2 text-xs"
                                   />
                                 </div>
-                              </div>
-                            )}
+                              )}
 
-                            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                              <p className="text-[11px] text-slate-500">
-                                {subPayMethod === 'mpesa_stk'
-                                  ? 'Instant M-Pesa STK prompt will unlock your upgraded quota automatically upon PIN confirmation.'
-                                  : 'Manual/Cash/Bank/Card payments create an invoice queued for Admin verification ("Mark as Paid").'}
-                              </p>
-                              <button
-                                type="button"
-                                disabled={licenseBusy || !isOnline || Boolean(subPollingPaymentId)}
-                                onClick={() =>
-                                  void handleCheckoutSubscription(
-                                    subCheckoutTarget.tier,
-                                    subCheckoutTarget.billing
-                                  )
-                                }
-                                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white font-bold text-xs disabled:opacity-50"
-                              >
-                                {licenseBusy
-                                  ? 'Processing...'
-                                  : subPollingPaymentId
-                                  ? 'Waiting for M-Pesa PIN...'
-                                  : checkoutDiscounted.final_amount_kes === 0
-                                  ? 'Activate Free Plan Override'
-                                  : subPayMethod === 'mpesa_stk'
-                                  ? `Send M-Pesa STK (KES ${formatMoney(checkoutDiscounted.final_amount_kes)})`
-                                  : `Submit ${subPayMethod.replace('_', ' ').toUpperCase()} Invoice`}
-                              </button>
+                              <div className="flex justify-end">
+                                <button
+                                  type="button"
+                                  disabled={licenseBusy || !isOnline || Boolean(subPollingPaymentId)}
+                                  onClick={() =>
+                                    void handleCheckoutSubscription(
+                                      subCheckoutTarget.tier,
+                                      subCheckoutTarget.billing
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[6px] bg-[#0F5132] hover:bg-[#0B3D26] text-white font-semibold text-xs disabled:opacity-50"
+                                >
+                                  {licenseBusy
+                                    ? 'Processing...'
+                                    : subPollingPaymentId
+                                    ? 'Waiting for PIN...'
+                                    : checkoutDiscounted.final_amount_kes === 0
+                                    ? 'Activate Plan'
+                                    : subPayMethod === 'mpesa_stk'
+                                    ? `Send STK (KES ${formatMoney(checkoutDiscounted.final_amount_kes)})`
+                                    : 'Submit Invoice'}
+                                </button>
+                              </div>
                             </div>
-                          </div>
-                        )}
+                          )}
 
-                      {subscriptionPayments.length > 0 && (
-                        <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-2">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
-                              Recent Subscription Invoices ({subscriptionPayments.length})
-                            </span>
-                          </div>
-                          <div className="divide-y divide-slate-100 max-h-48 overflow-y-auto">
-                            {subscriptionPayments.slice(0, 6).map((inv) => (
-                              <div
-                                key={inv.id}
-                                className="py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
-                              >
-                                <div className="min-w-0">
-                                  <p className="font-semibold text-slate-800">
-                                    {inv.tier.toUpperCase()} ({inv.billing}) · KES{' '}
-                                    <span className="font-mono tabular-nums">
-                                      {formatMoney(inv.amount_kes)}
-                                    </span>{' '}
-                                    <span className="text-[11px] text-slate-500 uppercase">
-                                      · {inv.method.replace('_', ' ')}
-                                    </span>
-                                  </p>
-                                  <p className="text-[10px] text-slate-500 font-mono">
-                                    {inv.mpesa_receipt || inv.reference || inv.id.slice(0, 10)} ·{' '}
-                                    {inv.created_at.slice(0, 10)}
-                                    {inv.notes ? ` · ${inv.notes}` : ''}
-                                  </p>
-                                </div>
-                                <div className="flex items-center gap-2 shrink-0">
-                                  <span
-                                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                                      inv.status === 'paid'
-                                        ? 'bg-[#ECF9F0] text-[#248F3B]'
-                                        : inv.status === 'pending'
-                                        ? 'bg-amber-50 text-amber-800'
-                                        : 'bg-red-50 text-[#D92B2B]'
-                                    }`}
+                          {subscriptionPayments.length > 0 && (
+                            <div className="rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF] p-3 space-y-2">
+                              <span className="text-[11px] font-semibold uppercase tracking-wide text-[#64748B]">
+                                Invoices ({subscriptionPayments.length})
+                              </span>
+                              <div className="divide-y divide-[#F1F5F9] max-h-40 overflow-y-auto">
+                                {subscriptionPayments.slice(0, 6).map((inv) => (
+                                  <div
+                                    key={inv.id}
+                                    className="py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
                                   >
-                                    {inv.status}
-                                  </span>
-                                  {inv.status === 'pending' && (
-                                    <button
-                                      type="button"
-                                      onClick={() => void handleRefreshSubscriptionPayment(inv.id)}
-                                      className="px-2 py-1 rounded-lg border border-slate-200 text-[10px] font-semibold text-slate-700 hover:bg-slate-50"
-                                    >
-                                      Check Status
-                                    </button>
-                                  )}
-                                </div>
+                                    <div className="min-w-0">
+                                      <p className="font-semibold text-[#0F172A]">
+                                        {inv.tier.toUpperCase()} ({inv.billing}) · KES{' '}
+                                        <span className="font-mono tabular-nums">
+                                          {formatMoney(inv.amount_kes)}
+                                        </span>
+                                      </p>
+                                      <p className="text-[10.5px] text-[#64748B] font-mono">
+                                        {inv.mpesa_receipt || inv.reference || inv.id.slice(0, 10)} ·{' '}
+                                        {inv.created_at.slice(0, 10)}
+                                      </p>
+                                    </div>
+                                    <div className="flex items-center gap-2 shrink-0">
+                                      <span
+                                        className={`px-2 py-0.5 rounded-[4px] text-[10px] font-semibold uppercase ${
+                                          inv.status === 'paid'
+                                            ? 'bg-[#ECFDF5] text-[#0F5132]'
+                                            : inv.status === 'pending'
+                                            ? 'bg-[#FFFBEB] text-[#B45309]'
+                                            : 'bg-[#FEF2F2] text-[#DC2626]'
+                                        }`}
+                                      >
+                                        {inv.status}
+                                      </span>
+                                      {inv.status === 'pending' && (
+                                        <button
+                                          type="button"
+                                          onClick={() => void handleRefreshSubscriptionPayment(inv.id)}
+                                          className="px-2 py-1 rounded-[4px] border border-[#E2E8F0] text-[10px] font-semibold text-[#334155]"
+                                        >
+                                          Check
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+                                ))}
                               </div>
-                            ))}
-                          </div>
+                            </div>
+                          )}
                         </div>
                       )}
 
-                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/80">
-                        <div className="text-xs text-slate-600">
-                          <span className="font-semibold text-slate-900">
-                            Encrypted Offline Ledger (.mazebackup):
-                          </span>{' '}
-                          AES-GCM-256 + PBKDF2 password-locked portable snapshot of SKUs, sales &amp; restocks.
-                        </div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setBackupModalMode((m) => (m === 'export' ? null : 'export'))
-                            }
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                          >
-                            <Download className="w-3.5 h-3.5" />
-                            Export .mazebackup
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setBackupModalMode((m) => (m === 'restore' ? null : 'restore'))
-                            }
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                          >
-                            <Upload className="w-3.5 h-3.5" />
-                            Restore .mazebackup
-                          </button>
-                        </div>
-                      </div>
-
-                      {backupModalMode && (
-                        <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-3 flex flex-wrap items-center gap-2 text-xs">
-                          <input
-                            type="password"
-                            value={backupPassword}
-                            onChange={(e) => setBackupPassword(e.target.value)}
-                            placeholder={
-                              backupModalMode === 'export'
-                                ? 'Set archive password (min 6 chars)'
-                                : 'Enter archive password to decrypt'
-                            }
-                            className="flex-1 min-w-[200px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
-                          />
-                          {backupModalMode === 'export' ? (
-                            <button
-                              type="button"
-                              disabled={backupBusy}
-                              onClick={() => void handleExportMazeBackup()}
-                              className="px-3.5 py-1.5 rounded-lg bg-indigo-600 text-white font-semibold hover:bg-indigo-700 disabled:opacity-50"
-                            >
-                              {backupBusy ? 'Encrypting...' : 'Download Encrypted Backup'}
-                            </button>
-                          ) : (
-                            <>
-                              <input
-                                ref={restoreBackupInputRef}
-                                type="file"
-                                accept=".mazebackup,application/json"
-                                onChange={handleImportMazeBackupFile}
-                                className="hidden"
-                              />
+                      {backupSectionOpen && (
+                        <div className="pt-3 border-t border-[#E2E8F0] space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="text-xs text-[#475569]">
+                              <span className="font-semibold text-[#0F172A]">Store Backup (.mazebackup):</span>{' '}
+                              Password-protected snapshot of stock, sales, and restocks.
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
                               <button
                                 type="button"
-                                disabled={backupBusy}
-                                onClick={() => restoreBackupInputRef.current?.click()}
-                                className="px-3.5 py-1.5 rounded-lg bg-indigo-600 text-white font-semibold hover:bg-indigo-700 disabled:opacity-50"
+                                onClick={() =>
+                                  setBackupModalMode((m) => (m === 'export' ? null : 'export'))
+                                }
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF] text-xs font-semibold text-[#0F172A] hover:bg-[#F8FAFC]"
                               >
-                                {backupBusy ? 'Decrypting...' : 'Choose .mazebackup File'}
+                                <Download className="w-3.5 h-3.5" />
+                                Export
                               </button>
-                            </>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setBackupModalMode((m) => (m === 'restore' ? null : 'restore'))
+                                }
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF] text-xs font-semibold text-[#0F172A] hover:bg-[#F8FAFC]"
+                              >
+                                <Upload className="w-3.5 h-3.5" />
+                                Restore
+                              </button>
+                            </div>
+                          </div>
+
+                          {backupModalMode && (
+                            <div className="rounded-[6px] border border-[#E2E8F0] bg-[#F8FAFC] p-3 flex flex-wrap items-center gap-2 text-xs">
+                              <input
+                                type="password"
+                                value={backupPassword}
+                                onChange={(e) => setBackupPassword(e.target.value)}
+                                placeholder={
+                                  backupModalMode === 'export'
+                                    ? 'Set password (min 6 chars)'
+                                    : 'Enter backup password'
+                                }
+                                className="flex-1 min-w-[180px] rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF] px-3 py-1.5 text-xs"
+                              />
+                              {backupModalMode === 'export' ? (
+                                <button
+                                  type="button"
+                                  disabled={backupBusy}
+                                  onClick={() => void handleExportMazeBackup()}
+                                  className="px-3.5 py-1.5 rounded-[6px] bg-[#0F5132] text-white font-semibold hover:bg-[#0B3D26] disabled:opacity-50"
+                                >
+                                  {backupBusy ? 'Saving...' : 'Download Backup'}
+                                </button>
+                              ) : (
+                                <>
+                                  <input
+                                    ref={restoreBackupInputRef}
+                                    type="file"
+                                    accept=".mazebackup,application/json"
+                                    onChange={handleImportMazeBackupFile}
+                                    className="hidden"
+                                  />
+                                  <button
+                                    type="button"
+                                    disabled={backupBusy}
+                                    onClick={() => restoreBackupInputRef.current?.click()}
+                                    className="px-3.5 py-1.5 rounded-[6px] bg-[#0F5132] text-white font-semibold hover:bg-[#0B3D26] disabled:opacity-50"
+                                  >
+                                    {backupBusy ? 'Restoring...' : 'Choose File'}
+                                  </button>
+                                </>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setBackupModalMode(null);
+                                  setBackupPassword('');
+                                }}
+                                className="px-2.5 py-1.5 text-[#64748B] hover:text-[#0F172A] font-semibold"
+                              >
+                                Cancel
+                              </button>
+                            </div>
                           )}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setBackupModalMode(null);
-                              setBackupPassword('');
-                            }}
-                            className="px-2.5 py-1.5 text-slate-600 hover:text-slate-900 font-semibold"
-                          >
-                            Cancel
-                          </button>
                         </div>
                       )}
                     </section>
                   );
                 })()}
-
-                {/* Quick Actions (2-column) */}
-                <section className="space-y-2.5">
-                  <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500 px-1">
-                    Quick Actions
-                  </h3>
-                  <div className="maze-bento-grid">
-                    <button
-                      type="button"
-                      onClick={() => setPinModalOpen(true)}
-                      style={{ borderColor: vertical.theme.tintBorderCss }}
-                      className="bento-glass p-4 flex items-center gap-3 text-left hover:shadow-md transition-all"
-                    >
-                      <div
-                        className="w-10 h-10 rounded-xl border flex items-center justify-center shrink-0"
-                        style={{
-                          background: vertical.theme.tintBgCss,
-                          borderColor: vertical.theme.tintBorderCss,
-                        }}
-                      >
-                        <Lock className="w-5 h-5" style={{ color: vertical.theme.primaryHex }} />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-sm font-bold text-slate-900">
-                          Lock Counter to Cashier PIN
-                        </p>
-                        <p className="text-xs text-slate-500">
-                          Restrict shared device strictly to Quick POS &amp; receipts
-                        </p>
-                      </div>
-                    </button>
-
-                    {IS_UNIFIED_FLAVOR && onSwitchToHousehold && (
-                      <button
-                        type="button"
-                        onClick={onSwitchToHousehold}
-                        className="bento-glass hover:border-[#1F5FCF] p-4 flex items-center gap-3 text-left hover:shadow-md transition-all"
-                      >
-                        <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-200 text-[#1F5FCF] flex items-center justify-center shrink-0">
-                          <Home className="w-5 h-5 text-[#1F5FCF]" />
-                        </div>
-                        <div className="min-w-0">
-                          <p className="text-sm font-bold text-slate-900">
-                            Switch to Household App
-                          </p>
-                          <p className="text-xs text-slate-500">
-                            Manage personal purchases, habits, plans &amp; subscriptions
-                          </p>
-                        </div>
-                      </button>
-                    )}
-                  </div>
-                </section>
-
-                {/* Quick Care (3-column bento tiles) */}
-                <section className="space-y-2.5">
-                  <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500 px-1">
-                    Quick Care &amp; Store Management
-                  </h3>
-                  <div className="maze-bento-grid">
-                    <button
-                      type="button"
-                      onClick={() => selectTab('erp')}
-                      className="bento-glass p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
-                    >
-                      <div
-                        className="w-9 h-9 rounded-xl border flex items-center justify-center"
-                        style={{
-                          background: vertical.theme.tintBgCss,
-                          borderColor: vertical.theme.tintBorderCss,
-                        }}
-                      >
-                        <Landmark className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
-                      </div>
-                      <span className="text-xs font-bold text-slate-900">
-                        IFRS ERP, KRA Tax Jar &amp; Storefront
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => selectTab('summary')}
-                      className="bento-glass p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
-                    >
-                      <div
-                        className="w-9 h-9 rounded-xl border flex items-center justify-center"
-                        style={{
-                          background: vertical.theme.tintBgCss,
-                          borderColor: vertical.theme.tintBorderCss,
-                        }}
-                      >
-                        <BarChart3 className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
-                      </div>
-                      <span className="text-xs font-bold text-slate-900">
-                        P&amp;L &amp; Shift Summary
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setStaffModalOpen(true)}
-                      className="bento-glass p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
-                    >
-                      <div
-                        className="w-9 h-9 rounded-xl border flex items-center justify-center"
-                        style={{
-                          background: vertical.theme.tintBgCss,
-                          borderColor: vertical.theme.tintBorderCss,
-                        }}
-                      >
-                        <Users className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
-                      </div>
-                      <span className="text-xs font-bold text-slate-900">
-                        Staff &amp; 4-Digit Till PINs
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setOrgRbacModalOpen(true)}
-                      className="bento-glass p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
-                    >
-                      <div
-                        className="w-9 h-9 rounded-xl border flex items-center justify-center"
-                        style={{
-                          background: vertical.theme.tintBgCss,
-                          borderColor: vertical.theme.tintBorderCss,
-                        }}
-                      >
-                        <Building2 className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
-                      </div>
-                      <span className="text-xs font-bold text-slate-900">
-                        Branches &amp; Staff Roles
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setGovModalTab('approvals');
-                        setGovModalOpen(true);
-                      }}
-                      className="relative bento-glass p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
-                    >
-                      <div
-                        className="w-9 h-9 rounded-xl border flex items-center justify-center"
-                        style={{
-                          background: vertical.theme.tintBgCss,
-                          borderColor: vertical.theme.tintBorderCss,
-                        }}
-                      >
-                        <ShieldAlert className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
-                      </div>
-                      <span className="text-xs font-bold text-slate-900">
-                        Approvals, Rules &amp; Audit
-                      </span>
-                      {pendingApprovalCount > 0 && (
-                        <span className="absolute top-3 right-3 px-1.5 py-0.5 rounded-[4px] bg-amber-600 text-white text-[10px] font-semibold">
-                          {pendingApprovalCount}
-                        </span>
-                      )}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setPosModalOpen(true)}
-                      className="bento-glass p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
-                    >
-                      <div
-                        className="w-9 h-9 rounded-xl border flex items-center justify-center"
-                        style={{
-                          background: vertical.theme.tintBgCss,
-                          borderColor: vertical.theme.tintBorderCss,
-                        }}
-                      >
-                        <Database className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
-                      </div>
-                      <span className="text-xs font-bold text-slate-900">
-                        POS Webhook &amp; CSV Sync
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setStorageModalOpen(true)}
-                      className="bento-glass p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
-                    >
-                      <div
-                        className="w-9 h-9 rounded-xl border flex items-center justify-center"
-                        style={{
-                          background: vertical.theme.tintBgCss,
-                          borderColor: vertical.theme.tintBorderCss,
-                        }}
-                      >
-                        <HardDrive className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
-                      </div>
-                      <span className="text-xs font-bold text-slate-900">
-                        Documents &amp; R2 Quota
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setV2SyncModalOpen(true)}
-                      className="bento-glass p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
-                    >
-                      <div
-                        className="w-9 h-9 rounded-xl border flex items-center justify-center"
-                        style={{
-                          background: vertical.theme.tintBgCss,
-                          borderColor: vertical.theme.tintBorderCss,
-                        }}
-                      >
-                        <RefreshCw className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
-                      </div>
-                      <span className="text-xs font-bold text-slate-900">
-                        Normalized Sync (v2)
-                      </span>
-                      <span className="text-[10px] font-semibold text-slate-500">
-                        {v2SyncEnabled ? 'Delta tables active' : v2UpgradedToTables ? 'Upgraded' : 'Upgrade sync'}
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setShowEtimsModal(true)}
-                      className="bento-glass p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
-                    >
-                      <div
-                        className="w-9 h-9 rounded-xl border flex items-center justify-center"
-                        style={{
-                          background: vertical.theme.tintBgCss,
-                          borderColor: vertical.theme.tintBorderCss,
-                        }}
-                      >
-                        <QrCode className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
-                      </div>
-                      <span className="text-xs font-bold text-slate-900">
-                        KRA eTIMS (OSCU / VSCU)
-                      </span>
-                      {!effectiveEntitlements.feature_gates?.kra_etims && (
-                        <span className="text-[10px] font-bold uppercase text-amber-700">
-                          Growth+ or +KES {formatMoney(platformPricing.etims_addon_monthly_kes || 1000)}/mo
-                        </span>
-                      )}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setDarajaModalOpen(true)}
-                      className="bento-glass p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
-                    >
-                      <div
-                        className="w-9 h-9 rounded-xl border flex items-center justify-center"
-                        style={{
-                          background: vertical.theme.tintBgCss,
-                          borderColor: vertical.theme.tintBorderCss,
-                        }}
-                      >
-                        <Smartphone className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
-                      </div>
-                      <span className="text-xs font-bold text-slate-900">
-                        M-Pesa Daraja &amp; QR Setup
-                      </span>
-                      {!effectiveEntitlements.feature_gates?.daraja_stk_push && (
-                        <span className="text-[10px] font-bold uppercase text-amber-700">
-                          STK Push: Growth+
-                        </span>
-                      )}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setCardEcrModalOpen(true)}
-                      className="bento-glass p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
-                    >
-                      <div
-                        className="w-9 h-9 rounded-xl border flex items-center justify-center"
-                        style={{
-                          background: vertical.theme.tintBgCss,
-                          borderColor: vertical.theme.tintBorderCss,
-                        }}
-                      >
-                        <CreditCard className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
-                      </div>
-                      <span className="text-xs font-bold text-slate-900">
-                        Card &amp; PDQ ECR Setup
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => onOpenChat()}
-                      className="relative bento-glass p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
-                    >
-                      <div
-                        className="w-9 h-9 rounded-xl border flex items-center justify-center"
-                        style={{
-                          background: vertical.theme.tintBgCss,
-                          borderColor: vertical.theme.tintBorderCss,
-                        }}
-                      >
-                        <MessageSquare className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
-                      </div>
-                      <span className="text-xs font-bold text-slate-900">
-                        Customer Messages
-                      </span>
-                      {unreadChat && (
-                        <span className="absolute top-3 right-3 px-1.5 py-0.5 rounded-[4px] bg-[#DC2626] text-white text-[10px] font-semibold">
-                          New
-                        </span>
-                      )}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => onOpenAccount('account')}
-                      className="bento-glass p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
-                    >
-                      <div
-                        className="w-9 h-9 rounded-xl border flex items-center justify-center"
-                        style={{
-                          background: vertical.theme.tintBgCss,
-                          borderColor: vertical.theme.tintBorderCss,
-                        }}
-                      >
-                        <Settings className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
-                      </div>
-                      <span className="text-xs font-bold text-slate-900">
-                        Account &amp; Sessions
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setPermissionsModalOpen(true)}
-                      className="bento-glass p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
-                    >
-                      <div
-                        className="w-9 h-9 rounded-xl border flex items-center justify-center"
-                        style={{
-                          background: vertical.theme.tintBgCss,
-                          borderColor: vertical.theme.tintBorderCss,
-                        }}
-                      >
-                        <Bluetooth className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
-                      </div>
-                      <span className="text-xs font-bold text-slate-900">
-                        Permissions &amp; POS Hardware
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setBriefModalOpen(true)}
-                      className="bento-glass p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
-                    >
-                      <div
-                        className="w-9 h-9 rounded-xl border flex items-center justify-center"
-                        style={{
-                          background: vertical.theme.tintBgCss,
-                          borderColor: vertical.theme.tintBorderCss,
-                        }}
-                      >
-                        <FileText className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
-                      </div>
-                      <span className="text-xs font-bold text-slate-900">
-                        1-Page E2EE &amp; Partner Brief
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => onOpenAccount(session.admin ? 'admin' : 'help')}
-                      className="bento-glass p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
-                    >
-                      <div
-                        className="w-9 h-9 rounded-xl border flex items-center justify-center"
-                        style={{
-                          background: vertical.theme.tintBgCss,
-                          borderColor: vertical.theme.tintBorderCss,
-                        }}
-                      >
-                        <ShieldCheck className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
-                      </div>
-                      <span className="text-xs font-bold text-slate-900">
-                        {session.admin ? 'Admin Pitch Seed & Console' : 'Help & User Guide'}
-                      </span>
-                    </button>
-                  </div>
-                </section>
               </div>
             )}
           </>

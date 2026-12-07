@@ -528,7 +528,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                 <button
                   type="button"
                   onClick={openNewPurchaseModal}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] shadow-sm border border-blue-300/40 min-h-[40px] whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[6px] bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] border border-[#1F5FCF] min-h-[38px] whitespace-nowrap shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   Record Purchase
@@ -536,7 +536,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                 <button
                   type="button"
                   onClick={openNewSubModal}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-white/30 bg-white/95 text-[#1F5FCF] text-xs font-semibold hover:bg-white shadow-sm min-h-[40px] whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF] text-[#1F5FCF] text-xs font-semibold hover:bg-[#F5F5F4] min-h-[38px] whitespace-nowrap shrink-0"
                 >
                   <CreditCard className="w-3.5 h-3.5" />
                   Record Subscription
@@ -546,17 +546,17 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                     type="button"
                     onClick={() => setRecordMenuOpen((v) => !v)}
                     aria-label="More record options"
-                    className="inline-flex items-center gap-1 px-3.5 py-2 rounded-full border border-white/25 bg-white/15 text-white text-xs font-semibold hover:bg-white/25 backdrop-blur-md min-h-[40px]"
+                    className="inline-flex items-center gap-1 px-3 py-2 rounded-[6px] border border-white/30 bg-slate-900/60 text-white text-xs font-semibold hover:bg-slate-900/80 min-h-[38px]"
                   >
                     Quick Menu
                     <ChevronDown className="w-3.5 h-3.5" />
                   </button>
                   {recordMenuOpen && (
-                    <div className="absolute right-0 mt-1.5 w-52 bg-white border border-slate-200 rounded-2xl shadow-xl py-1 z-30">
+                    <div className="absolute right-0 mt-1.5 w-52 bg-[#FFFFFF] border border-[#E2E8F0] rounded-[8px] shadow-md py-1 z-30">
                       <button
                         type="button"
                         onClick={openNewPurchaseModal}
-                        className="w-full text-left px-3.5 py-2.5 text-xs font-semibold text-slate-800 hover:bg-blue-50 flex items-center gap-2"
+                        className="w-full text-left px-3.5 py-2.5 text-xs font-semibold text-[#0F172A] hover:bg-[#F5F5F4] flex items-center gap-2"
                       >
                         <Plus className="w-3.5 h-3.5 text-[#1F5FCF]" />
                         Record Purchase
@@ -564,9 +564,9 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                       <button
                         type="button"
                         onClick={openNewSubModal}
-                        className="w-full text-left px-3.5 py-2.5 text-xs font-semibold text-slate-800 hover:bg-emerald-50 flex items-center gap-2 border-t border-slate-100"
+                        className="w-full text-left px-3.5 py-2.5 text-xs font-semibold text-[#0F172A] hover:bg-[#F5F5F4] flex items-center gap-2 border-t border-[#E2E8F0]"
                       >
-                        <CreditCard className="w-3.5 h-3.5 text-[#16A34A]" />
+                        <CreditCard className="w-3.5 h-3.5 text-[#0F5132]" />
                         Record Subscription
                       </button>
                     </div>
@@ -578,37 +578,37 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
         </div>
       </div>
 
-      {/* Main Frosted Glass Ledger Surface */}
-      <div className="bento-glass p-4 sm:p-6">
-        {/* 3-Tile Multi-Tonal Apple-Glass Summary Strip */}
-        <div className="maze-bento-grid">
-          <div className="rounded-2xl bg-gradient-to-br from-[#0F172A] via-[#152B56] to-[#1B428A] text-white p-4 shadow-md shadow-[#1F5FCF]/15 border border-blue-400/20">
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-sky-200">
+      {/* Main Crisp Ledger Surface */}
+      <div className="bg-[#FFFFFF] border border-[#E2E8F0] rounded-[8px] p-4 sm:p-5">
+        {/* 3-Tile Summary Strip */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="rounded-[8px] bg-[#0F172A] text-white p-3.5 sm:p-4 border border-[#0F172A]">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-300">
               Filtered Spend
             </p>
-            <p className="mt-1.5 text-xl font-extrabold font-mono tabular-nums">
+            <p className="mt-1 text-lg sm:text-xl font-bold font-mono tabular-nums">
               {formatMoney(totalShown)}
             </p>
           </div>
-          <div className="rounded-2xl bg-[#EEF4FC]/95 border border-[#C9DCF8] p-4 shadow-xs">
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-[#1F5FCF]">
+          <div className="rounded-[8px] bg-[#EFF6FF] border border-[#BFDBFE] p-3.5 sm:p-4">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-[#1D4ED8]">
               Purchases Logged
             </p>
-            <p className="mt-1.5 text-xl font-extrabold text-slate-900 font-mono tabular-nums">
+            <p className="mt-1 text-lg sm:text-xl font-bold text-[#0F172A] font-mono tabular-nums">
               {filteredPurchases.length}
             </p>
           </div>
-          <div className="rounded-2xl bg-[#ECF9F0]/95 border border-[#BCE6C6] p-4 shadow-xs">
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-[#248F3B]">
+          <div className="rounded-[8px] bg-[#ECFDF5] border border-[#A7F3D0] p-3.5 sm:p-4">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-[#0F5132]">
               Recurring Subscriptions
             </p>
-            <p className="mt-1.5 text-xl font-extrabold text-slate-900 font-mono tabular-nums">
+            <p className="mt-1 text-lg sm:text-xl font-bold text-[#0F172A] font-mono tabular-nums">
               {filteredSubscriptions.length}
             </p>
           </div>
         </div>
 
-        {/* Apple-Bubble Filters */}
+        {/* Crisp Filters */}
         <div className="mt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-1.5">
             {(
@@ -622,10 +622,10 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                 key={f.id}
                 type="button"
                 onClick={() => setEntryFilter(f.id)}
-                className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-all ${
+                className={`px-3 py-1.5 rounded-[6px] text-xs font-semibold border transition-colors ${
                   entryFilter === f.id
-                    ? 'bg-[#1F5FCF] border-[#1F5FCF] text-white shadow-xs'
-                    : 'bg-white/80 border-slate-200/80 text-slate-700 hover:bg-white'
+                    ? 'bg-[#1F5FCF] border-[#1F5FCF] text-white'
+                    : 'bg-[#FFFFFF] border-[#E2E8F0] text-[#0F172A] hover:bg-[#F5F5F4]'
                 }`}
               >
                 {f.label}
@@ -637,10 +637,10 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                 key={p}
                 type="button"
                 onClick={() => setPeriod(p)}
-                className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border whitespace-nowrap shrink-0 transition-all ${
+                className={`px-3 py-1.5 rounded-[6px] text-xs font-semibold border whitespace-nowrap shrink-0 transition-colors ${
                   period === p
-                    ? 'bg-[#0F172A] border-[#0F172A] text-white shadow-xs'
-                    : 'bg-white/80 border-slate-200/80 text-slate-700 hover:bg-white'
+                    ? 'bg-[#0F172A] border-[#0F172A] text-white'
+                    : 'bg-[#FFFFFF] border-[#E2E8F0] text-[#0F172A] hover:bg-[#F5F5F4]'
                 }`}
               >
                 {p}
@@ -649,13 +649,13 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
           </div>
 
           <div className="relative sm:w-72">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <Search className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Filter purchases or subscriptions..."
-              className="w-full min-h-[42px] rounded-full border border-slate-200/90 bg-white/85 backdrop-blur-md pl-10 pr-8 py-1.5 text-sm shadow-xs focus:border-[#1F5FCF] focus:outline-none"
+              className="w-full min-h-[40px] rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF] pl-9 pr-8 py-1.5 text-sm text-[#0F172A] placeholder:text-[#64748B] focus:border-[#0F5132] focus:outline-none"
             />
             {search && (
               <button

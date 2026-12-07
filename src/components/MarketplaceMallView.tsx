@@ -56,6 +56,7 @@ import type {
 import { QrSvgGraphic } from './BusinessModals.tsx';
 import { resolveProductThumbnailUrl } from './ProductThumbnail.tsx';
 import { StoreAvatar } from './StoreIconPicker.tsx';
+import { useScrollCollapse } from '../hooks/useScrollCollapse.ts';
 
 interface MarketplaceMallViewProps {
   initialStoreSlug?: string | null;
@@ -391,6 +392,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
   useEffect(() => {
     setActiveStoreSlug(initialStoreSlug || null);
   }, [initialStoreSlug]);
+  const mallBannerCollapsed = useScrollCollapse({ threshold: 48 });
 
   // Search & Filter states
   const [query, setQuery] = useState('');
@@ -967,11 +969,17 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
   );
 
   return (
-    <div className="min-h-screen bg-[#F6F6F4] text-[#111827]">
+    <div className="min-h-screen bg-[#F5F5F4] text-[#0F172A]">
       {/* ---------------- (a) TOP UTILITY & DISCOVERY BAR ---------------- */}
-      <header className="sticky top-0 z-30 bg-[#FFFFFF] border-b border-[#E5E7EB]">
-        {/* Top Slim Utility Strip */}
-        <div className="bg-[#111827] text-white text-[11px] sm:text-xs">
+      <header className="sticky top-0 z-30 bg-[#FFFFFF] border-b border-[#E2E8F0]">
+        {/* Top Slim Utility Strip — rolls up on mobile scroll-down */}
+        <div
+          className={`bg-[#0F172A] text-white text-[11px] sm:text-xs transition-all duration-200 overflow-hidden md:overflow-visible ${
+            mallBannerCollapsed
+              ? 'max-h-0 opacity-0 md:max-h-24 md:opacity-100'
+              : 'max-h-32 opacity-100'
+          }`}
+        >
           <div className="max-w-[1320px] mx-auto px-3 sm:px-6 py-1.5 flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2 sm:gap-3">
               {/* Click & Collect / Local Delivery Toggle */}
@@ -983,7 +991,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setFulfillmentMode('CLICK_COLLECT')}
-                  className={`px-2.5 py-0.5 rounded-[4px] font-semibold transition-colors ${
+                  className={`px-2 py-0.5 rounded-[4px] font-semibold transition-colors ${
                     fulfillmentMode === 'CLICK_COLLECT'
                       ? 'bg-[#E85D04] text-white'
                       : 'text-slate-300 hover:text-white'
@@ -994,7 +1002,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setFulfillmentMode('LOCAL_DELIVERY')}
-                  className={`px-2.5 py-0.5 rounded-[4px] font-semibold transition-colors ${
+                  className={`px-2 py-0.5 rounded-[4px] font-semibold transition-colors ${
                     fulfillmentMode === 'LOCAL_DELIVERY'
                       ? 'bg-[#E85D04] text-white'
                       : 'text-slate-300 hover:text-white'
@@ -1017,12 +1025,12 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   }}
                   className="bg-transparent text-white font-semibold focus:outline-none cursor-pointer pr-1"
                 >
-                  <option value="All" className="text-[#111827]">
+                  <option value="All" className="text-[#0F172A]">
                     All 47 Counties
                   </option>
                   {Array.from(new Set([...counties, ...KENYA_COUNTIES.map((k) => k.name)])).map(
                     (c) => (
-                      <option key={c} value={c} className="text-[#111827]">
+                      <option key={c} value={c} className="text-[#0F172A]">
                         {c}
                       </option>
                     )
@@ -1038,11 +1046,11 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                     }}
                     className="bg-transparent text-emerald-300 font-semibold focus:outline-none cursor-pointer"
                   >
-                    <option value="" className="text-[#111827]">
+                    <option value="" className="text-[#0F172A]">
                       All Towns
                     </option>
                     {townOptions.map((t) => (
-                      <option key={t} value={t} className="text-[#111827]">
+                      <option key={t} value={t} className="text-[#0F172A]">
                         {t}
                       </option>
                     ))}
@@ -1051,7 +1059,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center gap-3 sm:gap-4">
+            <div className="flex items-center gap-2.5 sm:gap-4">
               {onOpenDownloads && (
                 <button
                   type="button"
@@ -1059,7 +1067,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   className="inline-flex items-center gap-1 text-slate-200 hover:text-white font-medium transition-colors"
                 >
                   <Download className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>Download Maze App</span>
+                  <span className="hidden xs:inline">Get App</span>
                 </button>
               )}
               {onOpenLogin && (
@@ -1069,7 +1077,9 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   className="inline-flex items-center gap-1 text-slate-200 hover:text-white font-semibold transition-colors"
                 >
                   <User className="w-3.5 h-3.5 text-slate-300" />
-                  <span>{isSignedIn && shopperUsername ? `@${shopperUsername}` : 'Shopper Login'}</span>
+                  <span className="max-w-[90px] truncate">
+                    {isSignedIn && shopperUsername ? `@${shopperUsername}` : 'Sign In'}
+                  </span>
                 </button>
               )}
               <button
@@ -1087,42 +1097,76 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
           </div>
         </div>
 
-        {/* Main Header: Maze Mall Logo + Search Bar + Vouchers & Bag */}
-        <div className="max-w-[1320px] mx-auto px-3 sm:px-6 py-3 flex flex-wrap md:flex-nowrap items-center justify-between gap-3 sm:gap-5">
-          <div className="flex items-center gap-2.5 shrink-0">
-            {onBack && (
+        {/* Main Header: Brand Row (collapses on mobile scroll-down) + Always-Pinned Search Bar */}
+        <div className="max-w-[1320px] mx-auto px-3 sm:px-6 py-2 sm:py-3 flex flex-wrap md:flex-nowrap items-center justify-between gap-2 sm:gap-5">
+          <div
+            className={`flex items-center justify-between w-full md:w-auto gap-2 shrink-0 transition-all duration-200 overflow-hidden md:overflow-visible ${
+              mallBannerCollapsed
+                ? 'max-h-0 opacity-0 md:max-h-20 md:opacity-100'
+                : 'max-h-20 opacity-100'
+            }`}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              {onBack && (
+                <button
+                  type="button"
+                  onClick={onBack}
+                  className="p-2 -ml-0.5 rounded-[6px] border border-[#E2E8F0] text-[#0F172A] hover:bg-[#F5F5F4] transition-colors shrink-0"
+                  title="Back to Maze App"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                </button>
+              )}
               <button
                 type="button"
-                onClick={onBack}
-                className="p-2 -ml-1 rounded-[6px] border border-[#E5E7EB] text-[#111827] hover:bg-[#F6F6F4] transition-colors"
-                title="Back to Maze App"
+                onClick={exitStoreToMall}
+                className="flex items-center gap-2 text-left min-w-0"
               >
-                <ArrowLeft className="w-4 h-4" />
+                <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-[6px] bg-[#0F5132] text-white flex items-center justify-center shrink-0">
+                  <Store className="w-4 h-4 sm:w-5 sm:h-5" />
+                </div>
+                <div className="leading-none min-w-0">
+                  <span className="text-base sm:text-xl font-bold tracking-tight text-[#0F172A] block truncate">
+                    Maze<span className="text-[#0F5132]">®</span>{' '}
+                    <span className="text-[#E85D04]">Mall</span>
+                  </span>
+                  <span className="hidden sm:block text-[11px] font-medium text-[#64748B] mt-0.5">
+                    Kenya Marketplace
+                  </span>
+                </div>
               </button>
-            )}
-            <button
-              type="button"
-              onClick={exitStoreToMall}
-              className="flex items-center gap-2 text-left"
-            >
-              <div className="w-9 h-9 rounded-[6px] bg-[#0F5132] text-white flex items-center justify-center shrink-0">
-                <Store className="w-5 h-5" />
-              </div>
-              <div className="leading-none">
-                <span className="text-lg sm:text-xl font-semibold tracking-tight text-[#111827]">
-                  Maze<span className="text-[#0F5132]">®</span>{' '}
-                  <span className="text-[#E85D04]">Mall</span>
+            </div>
+
+            <div className="flex md:hidden items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setLoyaltyModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[6px] border border-[#E2E8F0] bg-[#F5F5F4] text-[#0F172A] text-xs font-semibold min-h-[36px]"
+              >
+                <Award className="w-3.5 h-3.5 text-[#E85D04] shrink-0" />
+                <span className="font-mono tabular-nums font-semibold">
+                  {savedVouchers.length}
                 </span>
-                <span className="block text-[11px] font-medium text-[#6B7280] mt-0.5">
-                  Kenya Marketplace
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPlacedOrders(null);
+                  setBagOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[6px] bg-[#E85D04] text-white text-xs font-semibold min-h-[36px] font-mono tabular-nums"
+              >
+                <ShoppingBag className="w-3.5 h-3.5" />
+                <span className="px-1.5 py-0.5 rounded-[4px] bg-[#FFFFFF] text-[#E85D04] text-[10px] font-bold leading-none">
+                  {totalBagCount}
                 </span>
-              </div>
-            </button>
+              </button>
+            </div>
           </div>
 
-          <div className="order-3 md:order-2 w-full md:flex-1 max-w-2xl">
-            <div className="relative flex items-center">
-              <Search className="w-4 h-4 text-[#6B7280] absolute left-3.5 pointer-events-none" />
+          <div className="w-full md:flex-1 max-w-2xl flex items-center gap-1.5">
+            <div className="relative flex items-center flex-1 min-w-0">
+              <Search className="w-4 h-4 text-[#64748B] absolute left-3 pointer-events-none" />
               <input
                 type="search"
                 value={query}
@@ -1130,14 +1174,14 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   setQuery(e.target.value);
                   if (activeStoreSlug) exitStoreToMall();
                 }}
-                placeholder="Search products, flash promos, brands or Kenyan stores..."
-                className="w-full pl-10 pr-24 py-2 rounded-[6px] border border-[#E5E7EB] bg-[#F6F6F4] focus:bg-[#FFFFFF] text-sm text-[#111827] placeholder:text-[#6B7280] focus:outline-none focus:border-[#0F5132] min-h-[42px]"
+                placeholder="Search products, promos, or stores..."
+                className="w-full pl-9 pr-20 py-2 rounded-[6px] border border-[#E2E8F0] bg-[#F5F5F4] focus:bg-[#FFFFFF] text-sm text-[#0F172A] placeholder:text-[#64748B] focus:outline-none focus:border-[#0F5132] min-h-[40px]"
               />
               {query && (
                 <button
                   type="button"
                   onClick={() => setQuery('')}
-                  className="absolute right-16 p-1 text-[#6B7280] hover:text-[#111827]"
+                  className="absolute right-14 p-1 text-[#64748B] hover:text-[#0F172A]"
                   aria-label="Clear search"
                 >
                   <X className="w-4 h-4" />
@@ -1146,21 +1190,35 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
               <button
                 type="button"
                 onClick={() => void loadDirectory()}
-                className="absolute right-1.5 px-3.5 py-1.5 rounded-[4px] bg-[#0F5132] hover:bg-[#0B3D26] text-white text-xs font-semibold min-h-[32px]"
+                className="absolute right-1.5 px-3 py-1.5 rounded-[4px] bg-[#0F5132] hover:bg-[#0B3D26] text-white text-xs font-semibold min-h-[30px]"
               >
                 Find
               </button>
             </div>
+            {mallBannerCollapsed && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPlacedOrders(null);
+                  setBagOpen(true);
+                }}
+                aria-label="Open Bag"
+                className="md:hidden inline-flex items-center gap-1 px-2.5 min-h-[40px] rounded-[6px] bg-[#E85D04] text-white text-xs font-semibold font-mono tabular-nums shrink-0"
+              >
+                <ShoppingBag className="w-3.5 h-3.5" />
+                <span>{totalBagCount}</span>
+              </button>
+            )}
           </div>
 
-          <div className="order-2 md:order-3 flex items-center gap-2 shrink-0">
+          <div className="hidden md:flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setLoyaltyModalOpen(true)}
-              className="inline-flex items-center gap-2 px-3 py-2 rounded-[6px] border border-[#E5E7EB] bg-[#F6F6F4] hover:bg-[#E5E7EB] text-[#111827] text-xs font-semibold transition-colors min-h-[40px]"
+              className="inline-flex items-center gap-2 px-3 py-2 rounded-[6px] border border-[#E2E8F0] bg-[#F5F5F4] hover:bg-[#E2E8F0] text-[#0F172A] text-xs font-semibold transition-colors min-h-[40px]"
             >
               <Award className="w-4 h-4 text-[#E85D04] shrink-0" />
-              <span className="hidden sm:inline">Vouchers:</span>
+              <span>Vouchers:</span>
               <span className="font-mono tabular-nums font-semibold">
                 {savedVouchers.length} ({loyaltyPointsTotal} pts)
               </span>
@@ -1174,7 +1232,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[6px] bg-[#E85D04] hover:bg-[#C2410C] text-white text-xs sm:text-sm font-semibold transition-colors min-h-[40px] font-mono tabular-nums"
             >
               <ShoppingBag className="w-4 h-4" />
-              <span className="hidden sm:inline">Bag</span>
+              <span>Bag</span>
               <span className="px-1.5 py-0.5 rounded-[4px] bg-[#FFFFFF] text-[#E85D04] text-[11px] font-semibold leading-none">
                 {totalBagCount}
               </span>
@@ -1557,13 +1615,13 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                 {orderedCampaignSlides.map((slide) => (
                   <div
                     key={slide.id}
-                    className="min-w-[265px] sm:min-w-[300px] md:min-w-0 snap-start shrink-0 rounded-[8px] border border-[#E5E7EB] bg-[#FFFFFF] p-3.5 sm:p-4 flex items-center justify-between gap-3 overflow-hidden"
+                    className="w-[calc(100vw-2.25rem)] max-w-[330px] sm:w-[300px] md:w-auto md:min-w-0 snap-start shrink-0 min-w-0 rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] p-3.5 sm:p-4 flex items-center justify-between gap-2.5 sm:gap-3 overflow-hidden"
                   >
-                    <div className="min-w-0 flex-1 space-y-1.5">
-                      <h3 className="text-sm sm:text-base font-semibold text-[#111827] leading-tight">
+                    <div className="min-w-0 flex-1 space-y-1.5 overflow-hidden">
+                      <h3 className="text-sm sm:text-base font-bold text-[#0F172A] leading-tight truncate">
                         {slide.title}
                       </h3>
-                      <p className="text-[11px] sm:text-xs text-[#6B7280] line-clamp-2">{slide.subtitle}</p>
+                      <p className="text-[11px] sm:text-xs text-[#64748B] line-clamp-2 break-words">{slide.subtitle}</p>
                       <div className="pt-0.5">
                         <button
                           type="button"
@@ -1575,7 +1633,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                         </button>
                       </div>
                     </div>
-                    <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-[6px] overflow-hidden border border-[#E5E7EB] bg-[#F6F6F4] shrink-0">
+                    <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-[6px] overflow-hidden border border-[#E2E8F0] bg-[#F5F5F4] shrink-0">
                       <img
                         src={slide.imageUrl}
                         alt={slide.title}

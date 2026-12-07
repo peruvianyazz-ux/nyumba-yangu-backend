@@ -37,26 +37,33 @@ export const SyncBadge: React.FC<SyncBadgeProps> = ({
     'bg-[#ECFDF5] border-[#A7F3D0] text-[#0F5132] hover:bg-[#D1FAE5]';
   let Icon = CheckCircle2;
   let label = 'Synced';
+  let compactMobileCount: number | null = null;
 
   if (!isOnline) {
     toneClasses =
       'bg-[#FFF7ED] border-[#FED7AA] text-[#9A3412] hover:bg-[#FFEDD5]';
     Icon = WifiOff;
-    label = hasPending || hasFailed ? `Offline (${status.pending + status.failed})` : 'Offline';
+    const count = status.pending + status.failed;
+    compactMobileCount = count > 0 ? count : null;
+    label = count > 0 ? `Offline (${count})` : 'Offline';
   } else if (syncing) {
     toneClasses =
-      'bg-sky-50 border-sky-200 text-sky-900 hover:bg-sky-100';
+      'bg-[#F0F9FF] border-[#BAE6FD] text-[#0369A1] hover:bg-[#E0F2FE]';
     Icon = RefreshCw;
-    label = `Syncing (${status.pending + status.failed})`;
+    const count = status.pending + status.failed;
+    compactMobileCount = count > 0 ? count : null;
+    label = count > 0 ? `Syncing (${count})` : 'Syncing';
   } else if (hasFailed) {
     toneClasses =
-      'bg-red-50 border-red-200 text-[#D92B2B] hover:bg-red-100';
+      'bg-[#FEF2F2] border-[#FECACA] text-[#DC2626] hover:bg-[#FEE2E2]';
     Icon = AlertCircle;
+    compactMobileCount = status.failed;
     label = `${status.failed} Failed${hasPending ? ` · ${status.pending} Pending` : ''}`;
   } else if (hasPending) {
     toneClasses =
-      'bg-amber-50 border-amber-200 text-amber-900 hover:bg-amber-100';
+      'bg-[#FFFBEB] border-[#FDE68A] text-[#B45309] hover:bg-[#FEF3C7]';
     Icon = Clock;
+    compactMobileCount = status.pending;
     label = `${status.pending} Pending`;
   }
 
@@ -75,10 +82,15 @@ export const SyncBadge: React.FC<SyncBadgeProps> = ({
       disabled={!onSyncNow || !isOnline || syncing}
       title={titleParts.join(' · ')}
       aria-label={`Sync status: ${label}`}
-      className={`maze-action-pill inline-flex items-center gap-1.5 rounded-[6px] border text-[11px] font-semibold min-h-[36px] transition-colors disabled:cursor-default ${toneClasses}`}
+      className={`maze-action-pill inline-flex items-center gap-1 rounded-[6px] border text-[11px] font-semibold min-h-[36px] transition-colors disabled:cursor-default ${toneClasses}`}
     >
       <Icon className={`w-3.5 h-3.5 shrink-0 ${syncing ? 'animate-spin' : ''}`} />
-      <span className="tabular-nums whitespace-nowrap">{label}</span>
+      {compactMobileCount !== null && (
+        <span className="sm:hidden tabular-nums font-mono text-[10px] leading-none">
+          {compactMobileCount}
+        </span>
+      )}
+      <span className="hidden sm:inline tabular-nums whitespace-nowrap">{label}</span>
     </button>
   );
 };

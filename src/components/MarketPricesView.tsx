@@ -97,6 +97,7 @@ import {
 } from './ProductThumbnail.tsx';
 import { SponsoredAdBanner } from './SponsoredAdBanner.tsx';
 import { StoreAvatar } from './StoreIconPicker.tsx';
+import { useScrollCollapse } from '../hooks/useScrollCollapse.ts';
 
 type MarketSubTab = 'market' | 'share' | 'vendors' | 'promotions';
 const CATALOG_PAGE_SIZE = 40;
@@ -228,6 +229,8 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
   const [department, setDepartment] = useState<MarketplaceDepartment>('All');
   const [crowdOnly, setCrowdOnly] = useState(false);
   const [page, setPage] = useState(1);
+  const headerBannerCollapsed = useScrollCollapse({ threshold: 48 });
+  const [mobileFiltersExpanded, setMobileFiltersExpanded] = useState(false);
   const [vendorSearch, setVendorSearch] = useState('');
   const [vendorDealsOnly, setVendorDealsOnly] = useState(false);
   const [quickViewListing, setQuickViewListing] = useState<VendorListing | null>(null);
@@ -1580,15 +1583,21 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
       {subTab === 'vendors' && (
         <section
           aria-label="Maze Supermarket Vendor Prices"
-          className="rounded-[8px] bg-[#FFFFFF] border border-[#E5E7EB] overflow-hidden"
+          className="rounded-[8px] bg-[#FFFFFF] border border-[#E2E8F0] overflow-x-clip"
         >
-          {/* 1. CRISP RED & WHITE SUPERMARKET HEADER */}
-          <div className="bg-[#DC2626] text-white px-4 sm:px-6 py-3.5">
-            <div className="flex flex-col lg:flex-row lg:items-center gap-3">
-              {/* Brand Logo + Mobile Trip Button */}
-              <div className="flex items-center justify-between gap-3 shrink-0">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-9 h-9 rounded-[6px] bg-[#FFFFFF] p-1 flex items-center justify-center shrink-0">
+          {/* 1. CRISP RED & WHITE SUPERMARKET HEADER — Search stays sticky; banners roll up on mobile scroll */}
+          <div className="sticky top-[54px] lg:static z-20 bg-[#DC2626] text-white px-3 sm:px-6 py-2.5 sm:py-3.5 rounded-t-[7px]">
+            <div className="flex flex-col lg:flex-row lg:items-center gap-2 lg:gap-3">
+              {/* Brand Logo + Mobile Trip Button (collapses on mobile scroll-down) */}
+              <div
+                className={`flex items-center justify-between gap-2.5 shrink-0 transition-all duration-200 overflow-hidden lg:overflow-visible ${
+                  headerBannerCollapsed && !mobileFiltersExpanded
+                    ? 'max-h-0 opacity-0 lg:max-h-24 lg:opacity-100'
+                    : 'max-h-20 opacity-100'
+                }`}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-[6px] bg-[#FFFFFF] p-1 flex items-center justify-center shrink-0">
                     <img
                       src="/icon.png"
                       alt="Maze®"
@@ -1596,12 +1605,12 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                       referrerPolicy="no-referrer"
                     />
                   </div>
-                  <div className="leading-tight">
-                    <span className="text-base sm:text-lg font-semibold tracking-tight text-white block">
-                      Maze®
+                  <div className="leading-tight min-w-0">
+                    <span className="text-sm sm:text-lg font-bold tracking-tight text-white block truncate">
+                      Maze® Live Prices
                     </span>
-                    <span className="text-xs font-medium text-red-100 block">
-                      Live Store Prices
+                    <span className="hidden sm:block text-xs font-medium text-red-100">
+                      Compare real-time Kenyan shop shelves
                     </span>
                   </div>
                 </div>
@@ -1617,41 +1626,59 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                       void handleRunBasketOptimizer();
                     }
                   }}
-                  className="lg:hidden inline-flex items-center gap-1.5 px-3 py-2 rounded-[6px] bg-[#E85D04] hover:bg-[#C2410C] text-white text-xs font-semibold whitespace-nowrap shrink-0 transition-colors font-mono tabular-nums"
+                  className="lg:hidden inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[6px] bg-[#E85D04] hover:bg-[#C2410C] text-white text-xs font-semibold whitespace-nowrap shrink-0 transition-colors font-mono tabular-nums"
                 >
                   <ShoppingCart className="w-3.5 h-3.5" />
                   <span>Trip</span>
-                  <span className="px-1.5 py-0.5 rounded-[4px] bg-[#FFFFFF] text-[#E85D04] text-[10px] font-semibold leading-none">
+                  <span className="px-1.5 py-0.5 rounded-[4px] bg-[#FFFFFF] text-[#E85D04] text-[10px] font-bold leading-none">
                     {activeTripItemCount}
                   </span>
                 </button>
               </div>
 
-              {/* Universal Search Bar */}
-              <div className="relative flex-1 min-w-0">
-                <Search className="w-4 h-4 text-[#6B7280] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  value={vendorSearch}
-                  onChange={(e) => setVendorSearch(e.target.value)}
-                  placeholder="Search products, promos, stores, or towns..."
-                  className="w-full min-h-[42px] rounded-[6px] bg-[#FFFFFF] text-[#111827] placeholder:text-[#6B7280] pl-10 pr-10 text-sm font-medium border border-[#E5E7EB] focus:outline-none focus:border-[#E85D04]"
-                />
-                {vendorSearch && (
+              {/* Universal Search Bar (Always pinned!) + Mobile Filters/Trip quick triggers when collapsed */}
+              <div className="flex items-center gap-1.5 flex-1 min-w-0">
+                <div className="relative flex-1 min-w-0">
+                  <Search className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={vendorSearch}
+                    onChange={(e) => setVendorSearch(e.target.value)}
+                    placeholder="Search products, promos, stores, or towns..."
+                    className="w-full min-h-[40px] rounded-[6px] bg-[#FFFFFF] text-[#0F172A] placeholder:text-[#64748B] pl-9 pr-9 text-sm font-medium border border-[#E2E8F0] focus:outline-none focus:border-[#E85D04]"
+                  />
+                  {vendorSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setVendorSearch('')}
+                      aria-label="Clear vendor search"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-[4px] text-[#64748B] hover:text-[#0F172A] hover:bg-[#F5F5F4]"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+
+                {headerBannerCollapsed && (
                   <button
                     type="button"
-                    onClick={() => setVendorSearch('')}
-                    aria-label="Clear vendor search"
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-[4px] text-[#6B7280] hover:text-[#111827] hover:bg-[#F6F6F4]"
+                    onClick={() => setMobileFiltersExpanded((v) => !v)}
+                    className="lg:hidden inline-flex items-center gap-1 px-2.5 min-h-[40px] rounded-[6px] bg-[#B91C1C] border border-red-300/40 text-white text-xs font-semibold whitespace-nowrap shrink-0"
                   >
-                    <X className="w-4 h-4" />
+                    <span>{mobileFiltersExpanded ? 'Hide' : 'Filters'}</span>
                   </button>
                 )}
               </div>
 
-              {/* County / Town Dropdowns + Desktop Orange Trip Button */}
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <div className="inline-flex items-center rounded-[6px] bg-[#FFFFFF] border border-[#E5E7EB] text-[#111827] px-3 min-h-[38px]">
+              {/* County / Town Dropdowns (side-by-side on mobile, rolls up when scrolled) + Desktop Trip */}
+              <div
+                className={`grid grid-cols-2 lg:flex lg:flex-wrap items-center gap-2 shrink-0 transition-all duration-200 overflow-hidden lg:overflow-visible ${
+                  headerBannerCollapsed && !mobileFiltersExpanded
+                    ? 'max-h-0 opacity-0 lg:max-h-24 lg:opacity-100'
+                    : 'max-h-24 opacity-100'
+                }`}
+              >
+                <div className="inline-flex items-center rounded-[6px] bg-[#FFFFFF] border border-[#E2E8F0] text-[#0F172A] px-2.5 min-h-[38px] min-w-0">
                   <MapPin className="w-3.5 h-3.5 text-[#DC2626] mr-1.5 shrink-0" />
                   <select
                     value={countyFilter}
@@ -1660,7 +1687,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                       setTownFilter('');
                     }}
                     aria-label="Filter vendor prices by county"
-                    className="bg-transparent text-xs font-semibold text-[#111827] focus:outline-none cursor-pointer pr-1 max-w-[130px]"
+                    className="bg-transparent text-xs font-semibold text-[#0F172A] focus:outline-none cursor-pointer pr-1 w-full lg:max-w-[130px] truncate"
                   >
                     {vendorCounties.map((c) => (
                       <option key={c} value={c}>
@@ -1670,12 +1697,12 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                   </select>
                 </div>
 
-                <div className="inline-flex items-center rounded-[6px] bg-[#FFFFFF] border border-[#E5E7EB] text-[#111827] px-3 min-h-[38px]">
+                <div className="inline-flex items-center rounded-[6px] bg-[#FFFFFF] border border-[#E2E8F0] text-[#0F172A] px-2.5 min-h-[38px] min-w-0">
                   <select
                     value={townFilter}
                     onChange={(e) => setTownFilter(e.target.value)}
                     aria-label="Filter vendor prices by town"
-                    className="bg-transparent text-xs font-semibold text-[#111827] focus:outline-none cursor-pointer pr-1 max-w-[130px]"
+                    className="bg-transparent text-xs font-semibold text-[#0F172A] focus:outline-none cursor-pointer pr-1 w-full lg:max-w-[130px] truncate"
                   >
                     <option value="">All Towns</option>
                     {vendorTownOptions.map((t) => (
@@ -1700,7 +1727,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                 >
                   <ShoppingCart className="w-4 h-4" />
                   <span>Trip</span>
-                  <span className="px-1.5 py-0.5 rounded-[4px] bg-[#FFFFFF] text-[#E85D04] text-[10px] font-semibold leading-none">
+                  <span className="px-1.5 py-0.5 rounded-[4px] bg-[#FFFFFF] text-[#E85D04] text-[10px] font-bold leading-none">
                     {activeTripItemCount}
                   </span>
                 </button>
@@ -1708,9 +1735,15 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
             </div>
           </div>
 
-          {/* Clean White Sub-Bar: Category Buttons + Active Deals Only Red Toggle */}
-          <div className="bg-[#FFFFFF] border-b border-[#E5E7EB] px-4 sm:px-6 py-3 space-y-2.5">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          {/* Clean White Sub-Bar: Rolls up on mobile scroll-down to maximize product shelf view */}
+          <div
+            className={`bg-[#FFFFFF] border-[#E2E8F0] px-3 sm:px-6 space-y-2.5 transition-all duration-200 overflow-hidden lg:overflow-visible ${
+              headerBannerCollapsed && !mobileFiltersExpanded
+                ? 'max-h-0 opacity-0 py-0 border-b-0 lg:max-h-[420px] lg:opacity-100 lg:py-3 lg:border-b'
+                : 'max-h-[480px] opacity-100 py-2.5 sm:py-3 border-b'
+            }`}
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 flex-1 min-w-0">
                 {MARKETPLACE_DEPARTMENTS.map((dept) => {
                   const active = department === dept.id;
@@ -1722,10 +1755,10 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                         setDepartment(dept.id);
                         setPage(1);
                       }}
-                      className={`px-3 py-1.5 rounded-[6px] border text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                      className={`px-2.5 py-1.5 rounded-[6px] border text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
                         active
                           ? 'bg-[#0F5132] border-[#0F5132] text-white'
-                          : 'bg-[#FFFFFF] border-[#E5E7EB] text-[#111827] hover:bg-[#F6F6F4]'
+                          : 'bg-[#FFFFFF] border-[#E2E8F0] text-[#0F172A] hover:bg-[#F5F5F4]'
                       }`}
                     >
                       {dept.label}
@@ -1738,7 +1771,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                 type="button"
                 aria-pressed={vendorDealsOnly}
                 onClick={() => setVendorDealsOnly((prev) => !prev)}
-                className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-[6px] border text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                className={`inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-[6px] border text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
                   vendorDealsOnly
                     ? 'bg-[#DC2626] border-[#DC2626] text-white'
                     : 'bg-[#FFFFFF] border-[#DC2626] text-[#DC2626] hover:bg-[#FEF2F2]'
@@ -1750,16 +1783,16 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
             </div>
 
             {/* Compact Storefront Utility Bar */}
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E5E7EB] text-[11px]">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E2E8F0] text-[11px]">
               <div className="flex flex-wrap items-center gap-1.5">
                 {(
                   [
-                    { id: 'vendors' as const, label: `Live Shelves (${filteredVendors.length})` },
+                    { id: 'vendors' as const, label: `Shelves (${filteredVendors.length})` },
                     {
                       id: 'promotions' as const,
                       label: totalPromoCount > 0 ? `Promos (${totalPromoCount})` : 'Promos',
                     },
-                    { id: 'market' as const, label: 'Market Catalog' },
+                    { id: 'market' as const, label: 'Catalog' },
                     { id: 'share' as const, label: 'Share Price' },
                   ] as const
                 ).map((btn) => (
@@ -1769,8 +1802,8 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                     onClick={() => setSubTab(btn.id)}
                     className={`px-2.5 py-1 rounded-[6px] font-semibold transition-colors whitespace-nowrap ${
                       subTab === btn.id
-                        ? 'bg-[#111827] text-white'
-                        : 'text-[#6B7280] hover:text-[#111827] hover:bg-[#F6F6F4]'
+                        ? 'bg-[#0F172A] text-white'
+                        : 'text-[#64748B] hover:text-[#0F172A] hover:bg-[#F5F5F4]'
                     }`}
                   >
                     {btn.label}
@@ -1786,7 +1819,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[6px] border border-[#FED7AA] text-[#9A3412] bg-[#FFF7ED] hover:bg-[#FFEDD5] font-semibold whitespace-nowrap"
                   >
                     <Megaphone className="w-3 h-3" />
-                    Manage Ads
+                    Ads
                   </button>
                 )}
               </div>
@@ -1796,29 +1829,29 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                   type="button"
                   onClick={handleUseGpsLocation}
                   disabled={gpsLoading}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[6px] border border-[#E5E7EB] bg-[#FFFFFF] text-[#111827] hover:bg-[#F6F6F4] font-semibold whitespace-nowrap disabled:opacity-60"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF] text-[#0F172A] hover:bg-[#F5F5F4] font-semibold whitespace-nowrap disabled:opacity-60"
                 >
                   <Navigation className="w-3 h-3 text-[#0F5132]" />
                   {gpsLoading
                     ? 'Locating...'
                     : consumerLocation
-                      ? `${consumerLocation.town || consumerLocation.county} (GPS)`
+                      ? `${consumerLocation.town || consumerLocation.county}`
                       : 'Near Me'}
                 </button>
                 <button
                   type="button"
                   onClick={() => setManualLocOpen((v) => !v)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[6px] border border-[#E5E7EB] bg-[#FFFFFF] text-[#111827] hover:bg-[#F6F6F4] font-semibold whitespace-nowrap"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF] text-[#0F172A] hover:bg-[#F5F5F4] font-semibold whitespace-nowrap"
                 >
-                  <Pencil className="w-3 h-3 text-[#6B7280]" />
-                  {consumerLocation ? 'Change Area' : 'Set Area'}
+                  <Pencil className="w-3 h-3 text-[#64748B]" />
+                  {consumerLocation ? 'Area' : 'Set Area'}
                 </button>
                 {openTrips.length > 0 && onAddToTrip && (
                   <select
                     value={defaultTripId}
                     onChange={(e) => setSelectedTripId(e.target.value)}
                     aria-label="Target trip for quick add"
-                    className="h-[26px] max-w-[140px] rounded-[6px] border border-[#FED7AA] bg-[#FFF7ED] px-2 text-[11px] font-semibold text-[#9A3412]"
+                    className="h-[26px] max-w-[130px] rounded-[6px] border border-[#FED7AA] bg-[#FFF7ED] px-2 text-[11px] font-semibold text-[#9A3412]"
                   >
                     {openTrips.map((t) => (
                       <option key={t.id} value={t.id}>
@@ -1836,7 +1869,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[6px] bg-[#ECFDF5] border border-[#BBF7D0] text-[#0F5132] hover:bg-[#0F5132] hover:text-white font-semibold whitespace-nowrap transition-colors"
                 >
                   <Calculator className="w-3 h-3" />
-                  Optimize Basket
+                  Basket
                 </button>
               </div>
             </div>
@@ -1848,7 +1881,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
             )}
 
             {manualLocOpen && (
-              <div className="pt-2 border-t border-[#E5E7EB] flex flex-wrap items-center gap-2">
+              <div className="pt-2 border-t border-[#E2E8F0] flex flex-wrap items-center gap-2">
                 <select
                   value={manualCounty}
                   onChange={(e) => {
@@ -1857,7 +1890,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                     setManualTown(townsForCounty(c)[0] || '');
                   }}
                   aria-label="Choose your County"
-                  className="min-h-[34px] rounded-[6px] border border-[#E5E7EB] bg-[#FFFFFF] px-2.5 text-xs font-medium"
+                  className="min-h-[34px] rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF] px-2.5 text-xs font-medium"
                 >
                   {KENYA_COUNTIES.map((c) => (
                     <option key={c.code} value={c.name}>
@@ -2118,112 +2151,66 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
         </section>
       )}
 
-      {/* Flat Header Strip (Market Prices, Share & Promotions views) */}
+      {/* Community Marketplace Body (Market, Share & Promotions) */}
       {subTab !== 'vendors' && (() => {
         const activeDeptCfg = department !== 'All' ? getBusinessVertical(department) : null;
         return (
-          <div className="bg-[#FFFFFF] border border-[#E5E7EB] rounded-[8px] p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-            <div className="space-y-1">
-              <h2 className="text-lg sm:text-xl font-semibold text-[#111827] tracking-tight">
-                {activeDeptCfg ? `${activeDeptCfg.shortLabel} · Market Prices` : 'Community Market Prices'}
-              </h2>
-              <p className="text-xs text-[#6B7280] tabular-nums">
-                {prices.length} community price listings &amp; {vendorListings.length} verified vendor SKUs.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setSubTab('vendors')}
-                className="px-3.5 py-2 rounded-[6px] bg-[#0F5132] hover:bg-[#0B3D26] text-white text-xs font-semibold min-h-[38px] transition-colors"
-              >
-                Browse Vendor Shelves
-              </button>
-              <button
-                type="button"
-                onClick={() => setSubTab('promotions')}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[6px] bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-semibold min-h-[38px] transition-colors"
-              >
-                Promotions &amp; Offers{totalPromoCount > 0 ? ` (${totalPromoCount})` : ''}
-              </button>
-              <button
-                type="button"
-                onClick={() => setSubTab('share')}
-                className="px-3.5 py-2 rounded-[6px] border border-[#E5E7EB] bg-[#FFFFFF] hover:bg-[#F6F6F4] text-[#111827] text-xs font-semibold min-h-[38px] transition-colors"
-              >
-                Share a Price
-              </button>
-              <button
-                type="button"
-                onClick={() => setSubTab('market')}
-                className="px-3.5 py-2 rounded-[6px] border border-[#E5E7EB] bg-[#FFFFFF] hover:bg-[#F6F6F4] text-[#111827] text-xs font-semibold min-h-[38px] transition-colors"
-              >
-                Market Prices
-              </button>
-            </div>
-          </div>
-        );
-      })()}
+          <div className="bg-[#FFFFFF] border border-[#E2E8F0] rounded-[8px] overflow-x-clip min-w-0 p-3.5 sm:p-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3.5 border-b border-[#E2E8F0]">
+              <div className="min-w-0">
+                <h2 className="text-base sm:text-lg font-bold text-[#0F172A] tracking-tight">
+                  {activeDeptCfg ? `${activeDeptCfg.shortLabel} · Market Prices` : 'Market Directory'}
+                </h2>
+                <p className="text-xs text-[#64748B] mt-0.5 tabular-nums">
+                  {vendorListings.length} store shelves · {prices.length} community prices
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    { id: 'vendors' as const, label: 'Store Shelves' },
+                    {
+                      id: 'promotions' as const,
+                      label: totalPromoCount > 0 ? `Promos (${totalPromoCount})` : 'Promos',
+                    },
+                    { id: 'market' as const, label: 'Market Catalog' },
+                    { id: 'share' as const, label: 'Share Price' },
+                  ] as const
+                ).map((btn) => {
+                  const active = subTab === btn.id;
+                  return (
+                    <button
+                      key={btn.id}
+                      type="button"
+                      onClick={() => setSubTab(btn.id)}
+                      className={`px-3 py-1.5 rounded-[6px] border text-xs font-semibold min-h-[34px] whitespace-nowrap shrink-0 transition-colors ${
+                        active
+                          ? btn.id === 'promotions'
+                            ? 'bg-[#DC2626] border-[#DC2626] text-white'
+                            : 'bg-[#0F5132] border-[#0F5132] text-white'
+                          : 'bg-[#FFFFFF] border-[#E2E8F0] text-[#0F172A] hover:bg-[#F5F5F4]'
+                      }`}
+                    >
+                      {btn.label}
+                    </button>
+                  );
+                })}
 
-      {/* Community Marketplace Body (Market, Share & Promotions) */}
-      {subTab !== 'vendors' && (
-      <div className="bg-[#FFFFFF] border border-[#E5E7EB] rounded-[8px] overflow-x-clip min-w-0 p-4 sm:p-5">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[#E5E7EB]">
-            <div>
-              <h2 className="text-base sm:text-lg font-semibold text-[#111827]">
-                Kenyan Market Directory
-              </h2>
-              <p className="text-xs text-[#6B7280] mt-0.5 tabular-nums">
-                Crowd-shared ({prices.length}) · Catalog (
-                {(catalogSearchRes.catalog_universe_total || universeStats.total).toLocaleString()}+ items across {BUSINESS_VERTICALS.length} departments) · Live vendor shelves ({vendorListings.length})
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {(
-                [
-                  { id: 'vendors' as const, label: 'Vendor Prices' },
-                  {
-                    id: 'promotions' as const,
-                    label: totalPromoCount > 0 ? `Promotions & Offers (${totalPromoCount})` : 'Promotions & Offers',
-                  },
-                  { id: 'market' as const, label: 'Market Prices' },
-                  { id: 'share' as const, label: 'Share Prices' },
-                ] as const
-              ).map((btn) => {
-                const active = subTab === btn.id;
-                return (
+                {isAdmin && (
                   <button
-                    key={btn.id}
                     type="button"
-                    onClick={() => setSubTab(btn.id)}
-                    className={`px-3.5 py-2 rounded-[6px] border text-xs font-semibold min-h-[36px] whitespace-nowrap shrink-0 transition-colors ${
-                      active
-                        ? btn.id === 'promotions'
-                          ? 'bg-[#DC2626] border-[#DC2626] text-white'
-                          : 'bg-[#0F5132] border-[#0F5132] text-white'
-                        : 'bg-[#FFFFFF] border-[#E5E7EB] text-[#111827] hover:bg-[#F6F6F4]'
-                    }`}
+                    onClick={() => {
+                      resetAdForm();
+                      setAdsModalOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] border border-[#E2E8F0] bg-[#F5F5F4] text-xs font-semibold text-[#0F172A] hover:bg-[#E2E8F0]/60 min-h-[34px] whitespace-nowrap shrink-0 transition-colors"
                   >
-                    {btn.label}
+                    <Megaphone className="w-3.5 h-3.5 text-[#E85D04]" strokeWidth={1.75} />
+                    Manage Ads
                   </button>
-                );
-              })}
-
-              {isAdmin && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    resetAdForm();
-                    setAdsModalOpen(true);
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[6px] border border-[#E5E7EB] bg-[#F6F6F4] text-xs font-semibold text-[#111827] hover:bg-[#E5E7EB]/60 min-h-[36px] whitespace-nowrap shrink-0 transition-colors"
-                >
-                  <Megaphone className="w-4 h-4 text-[#E85D04]" strokeWidth={1.75} />
-                  Manage Ads
-                </button>
-              )}
+                )}
+              </div>
             </div>
-          </div>
 
           {/* Location Strip & Category Filter Bar (Market & Promotions) */}
           {(subTab === 'market' || subTab === 'promotions') && (
@@ -4110,7 +4097,8 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
           </div>
         )}
         </div>
-      )}
+        );
+      })()}
 
       {/* Expandable Sponsored Promotions Grid (Market & Share Views) */}
       {subTab !== 'vendors' && subTab !== 'promotions' && activeAds.length > 0 && (

@@ -7,14 +7,18 @@ import {
   FileSpreadsheet,
   FileText,
   Landmark,
+  LayoutGrid,
   Lock,
   Plus,
   RefreshCw,
+  Search,
+  SlidersHorizontal,
   Store,
   Upload,
   X,
 } from 'lucide-react';
 import { api } from '../lib/api.ts';
+import { useScrollCollapse } from '../hooks/useScrollCollapse.ts';
 import { ChartOfAccountsPanel } from './accounting/ChartOfAccountsPanel.tsx';
 import { AccountingCloseConsole } from './accountingClose/AccountingCloseConsole.tsx';
 import { BankReconciliationConsole } from './bankReconciliation/BankReconciliationConsole.tsx';
@@ -92,22 +96,224 @@ type ErpWorkspaceTab =
   | 'budgets_capital'
   | 'cost_accounting';
 
-const WORKSPACE_TABS: ReadonlyArray<{ id: ErpWorkspaceTab; label: string }> = [
-  { id: 'statements', label: 'Statements & COA' },
-  { id: 'reporting_ratios', label: 'Policies, Statements & Ratios' },
-  { id: 'budgets_capital', label: 'Budgets & Capital Appraisal' },
-  { id: 'cost_accounting', label: 'Cost Accounting & Profitability' },
-  { id: 'close', label: 'Period Close & Provisions' },
-  { id: 'receivables', label: 'Customer Ledger (AR)' },
-  { id: 'payables', label: 'Supplier Ledger (AP)' },
-  { id: 'bank_recon', label: 'Bank & M-Pesa Recon' },
-  { id: 'inventory_valuation', label: 'Inventory Valuation' },
-  { id: 'warehouse', label: 'Warehouse & Stocktake' },
-  { id: 'fixed_assets', label: 'Fixed Assets & Leases' },
-  { id: 'tax', label: 'Tax Registry & VAT' },
-  { id: 'payroll', label: 'Payroll & HR' },
-  { id: 'treasury_fx', label: 'Treasury, FX & Consolidation' },
+type ErpCategoryId = 'overview' | 'ledgers' | 'operations' | 'compliance' | 'planning';
+type ErpRoleView = 'owner' | 'accountant' | 'inventory' | 'sales' | 'auditor';
+type ErpWidgetId =
+  | 'snapshot'
+  | 'kra_tax_jar'
+  | 'vertical_kpis'
+  | 'statements'
+  | 'mpesa_recon'
+  | 'cash_runway'
+  | 'ecl_aging'
+  | 'fixed_assets'
+  | 'coa'
+  | 'storefront_roi';
+
+const ERP_CATEGORIES: ReadonlyArray<{ id: ErpCategoryId; label: string }> = [
+  { id: 'overview', label: 'Overview' },
+  { id: 'ledgers', label: 'Ledgers & Cash' },
+  { id: 'operations', label: 'Stock & Assets' },
+  { id: 'compliance', label: 'Tax & Payroll' },
+  { id: 'planning', label: 'Budgets & FX' },
 ];
+
+const WORKSPACE_TABS: ReadonlyArray<{
+  id: ErpWorkspaceTab;
+  label: string;
+  shortLabel: string;
+  category: ErpCategoryId;
+  description: string;
+}> = [
+  {
+    id: 'statements',
+    label: 'Overview & Statements',
+    shortLabel: 'Statements',
+    category: 'overview',
+    description: 'Financial statements, KPIs, tax jar & custom widgets',
+  },
+  {
+    id: 'reporting_ratios',
+    label: 'Policies & Ratios',
+    shortLabel: 'Ratios',
+    category: 'overview',
+    description: 'Accounting policies, liquidity & profitability ratios',
+  },
+  {
+    id: 'receivables',
+    label: 'Customer Ledger (AR)',
+    shortLabel: 'Receivables',
+    category: 'ledgers',
+    description: 'Customer invoices, credit balances & Deni collections',
+  },
+  {
+    id: 'payables',
+    label: 'Supplier Ledger (AP)',
+    shortLabel: 'Payables',
+    category: 'ledgers',
+    description: 'Supplier bills, GRNs & vendor payments',
+  },
+  {
+    id: 'bank_recon',
+    label: 'Bank & M-Pesa Recon',
+    shortLabel: 'Bank Recon',
+    category: 'ledgers',
+    description: 'Match Till, Paybill & bank statement lines',
+  },
+  {
+    id: 'close',
+    label: 'Period Close',
+    shortLabel: 'Period Close',
+    category: 'ledgers',
+    description: 'Month-end close checklist & accrual provisions',
+  },
+  {
+    id: 'inventory_valuation',
+    label: 'Inventory Valuation',
+    shortLabel: 'Valuation',
+    category: 'operations',
+    description: 'FIFO / Weighted Average stock cost & write-downs',
+  },
+  {
+    id: 'warehouse',
+    label: 'Warehouse & Stocktake',
+    shortLabel: 'Warehouse',
+    category: 'operations',
+    description: 'Inter-branch transfers & physical cycle counts',
+  },
+  {
+    id: 'fixed_assets',
+    label: 'Fixed Assets & Leases',
+    shortLabel: 'Assets',
+    category: 'operations',
+    description: 'PPE register, depreciation schedules & leases',
+  },
+  {
+    id: 'tax',
+    label: 'Tax Registry & VAT',
+    shortLabel: 'Tax & VAT',
+    category: 'compliance',
+    description: 'KRA VAT returns, WHT, TOT & eTIMS compliance',
+  },
+  {
+    id: 'payroll',
+    label: 'Payroll & HR',
+    shortLabel: 'Payroll',
+    category: 'compliance',
+    description: 'Staff salaries, PAYE, NSSF, SHA & housing levy',
+  },
+  {
+    id: 'budgets_capital',
+    label: 'Budgets & Capital',
+    shortLabel: 'Budgets',
+    category: 'planning',
+    description: 'Department budgets vs actuals & capex appraisal',
+  },
+  {
+    id: 'cost_accounting',
+    label: 'Cost & Profitability',
+    shortLabel: 'Costing',
+    category: 'planning',
+    description: 'Cost centers, SKU margins & break-even analysis',
+  },
+  {
+    id: 'treasury_fx',
+    label: 'Treasury & FX',
+    shortLabel: 'Treasury',
+    category: 'planning',
+    description: 'Multi-currency revaluation & intercompany balances',
+  },
+];
+
+const ERP_WIDGET_CATALOG: ReadonlyArray<{
+  id: ErpWidgetId;
+  label: string;
+  description: string;
+  tier: 'starter' | 'growth' | 'enterprise';
+}> = [
+  { id: 'snapshot', label: 'Executive Snapshot', description: '7-day revenue, profit, cash flow & net worth', tier: 'starter' },
+  { id: 'kra_tax_jar', label: 'KRA Tax Jar', description: 'Output VAT, input VAT & monthly tax due', tier: 'growth' },
+  { id: 'vertical_kpis', label: 'Industry KPIs', description: 'Sector metrics tailored to your shop type', tier: 'growth' },
+  { id: 'statements', label: 'Financial Statements', description: 'P&L, Balance Sheet, Cash Flow & Trial Balance', tier: 'growth' },
+  { id: 'mpesa_recon', label: 'M-Pesa CSV Reconciler', description: 'Compare Till/Paybill CSV against POS sales', tier: 'growth' },
+  { id: 'cash_runway', label: '90-Day Cash Runway', description: 'Cash forecast, sensitivity slider & loan dossier', tier: 'enterprise' },
+  { id: 'ecl_aging', label: 'Deni ECL Aging', description: 'Customer credit loss buckets & net receivables', tier: 'enterprise' },
+  { id: 'fixed_assets', label: 'Fixed Asset Register', description: 'Equipment cost, depreciation & book value', tier: 'enterprise' },
+  { id: 'coa', label: 'Chart of Accounts', description: 'Ledger accounts, hierarchy & system roles', tier: 'starter' },
+  { id: 'storefront_roi', label: 'Mall Storefront & Affiliate ROI', description: 'Store link, local delivery & promo attribution', tier: 'starter' },
+];
+
+const ERP_ROLE_PRESETS: Record<
+  ErpRoleView,
+  {
+    label: string;
+    shortLabel: string;
+    defaultTab: ErpWorkspaceTab;
+    defaultWidgets: ErpWidgetId[];
+  }
+> = {
+  owner: {
+    label: 'Owner / Executive',
+    shortLabel: 'Owner',
+    defaultTab: 'statements',
+    defaultWidgets: ['snapshot', 'kra_tax_jar', 'statements', 'cash_runway', 'storefront_roi'],
+  },
+  accountant: {
+    label: 'Accountant & Tax',
+    shortLabel: 'Accountant',
+    defaultTab: 'statements',
+    defaultWidgets: ['snapshot', 'kra_tax_jar', 'statements', 'mpesa_recon', 'ecl_aging', 'fixed_assets', 'coa'],
+  },
+  inventory: {
+    label: 'Store & Inventory',
+    shortLabel: 'Inventory',
+    defaultTab: 'inventory_valuation',
+    defaultWidgets: ['snapshot', 'vertical_kpis', 'fixed_assets'],
+  },
+  sales: {
+    label: 'Sales & POS',
+    shortLabel: 'Sales',
+    defaultTab: 'receivables',
+    defaultWidgets: ['snapshot', 'mpesa_recon', 'storefront_roi'],
+  },
+  auditor: {
+    label: 'Auditor (Read-Only)',
+    shortLabel: 'Auditor',
+    defaultTab: 'statements',
+    defaultWidgets: ['snapshot', 'kra_tax_jar', 'statements', 'ecl_aging', 'coa'],
+  },
+};
+
+const VALID_WIDGET_IDS = new Set<ErpWidgetId>(ERP_WIDGET_CATALOG.map((w) => w.id));
+
+function loadStoredRoleView(businessUid: string, isReadOnlyRole: boolean): ErpRoleView {
+  if (isReadOnlyRole) return 'auditor';
+  try {
+    const raw = localStorage.getItem(`maze_erp_role_${businessUid}`);
+    if (raw && raw in ERP_ROLE_PRESETS) {
+      return raw as ErpRoleView;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 'owner';
+}
+
+function loadStoredWidgets(businessUid: string, role: ErpRoleView): ErpWidgetId[] {
+  try {
+    const raw = localStorage.getItem(`maze_erp_widgets_${businessUid}_${role}`);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        const clean = parsed.filter((id): id is ErpWidgetId => VALID_WIDGET_IDS.has(id));
+        if (clean.length > 0) return clean;
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return [...ERP_ROLE_PRESETS[role].defaultWidgets];
+}
 
 const CURRENCIES: ErpCurrencyCode[] = ['KES', 'USD', 'EUR', 'UGX', 'TZS'];
 
@@ -138,10 +344,71 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
   onNotify,
   onOpenUpgradeTab,
 }) => {
+  const [roleView, setRoleView] = useState<ErpRoleView>(() =>
+    loadStoredRoleView(businessUid, isReadOnlyRole)
+  );
+  const [visibleWidgets, setVisibleWidgets] = useState<ErpWidgetId[]>(() =>
+    loadStoredWidgets(businessUid, loadStoredRoleView(businessUid, isReadOnlyRole))
+  );
+  const [modulesDrawerOpen, setModulesDrawerOpen] = useState(false);
+  const [widgetsDrawerOpen, setWidgetsDrawerOpen] = useState(false);
+  const [moduleFilterQuery, setModuleFilterQuery] = useState('');
+  const erpHeaderCollapsed = useScrollCollapse({ threshold: 48 });
+
   const [periodYm, setPeriodYm] = useState<string>(() => periodYmFromDate());
   const [currency, setCurrency] = useState<ErpCurrencyCode>('KES');
-  const [workspaceTab, setWorkspaceTab] = useState<ErpWorkspaceTab>('statements');
+  const [workspaceTab, setWorkspaceTab] = useState<ErpWorkspaceTab>(() =>
+    ERP_ROLE_PRESETS[loadStoredRoleView(businessUid, isReadOnlyRole)].defaultTab
+  );
   const [statementTab, setStatementTab] = useState<StatementTab>('pnl');
+
+  const activeModuleMeta = useMemo(
+    () => WORKSPACE_TABS.find((t) => t.id === workspaceTab) || WORKSPACE_TABS[0],
+    [workspaceTab]
+  );
+  const [activeCategory, setActiveCategory] = useState<ErpCategoryId>(
+    () => activeModuleMeta.category
+  );
+
+  useEffect(() => {
+    setActiveCategory(activeModuleMeta.category);
+  }, [activeModuleMeta.category]);
+
+  const handleChangeRoleView = (nextRole: ErpRoleView) => {
+    setRoleView(nextRole);
+    try {
+      localStorage.setItem(`maze_erp_role_${businessUid}`, nextRole);
+    } catch {
+      // ignore
+    }
+    const nextWidgets = loadStoredWidgets(businessUid, nextRole);
+    setVisibleWidgets(nextWidgets);
+    setWorkspaceTab(ERP_ROLE_PRESETS[nextRole].defaultTab);
+  };
+
+  const toggleWidget = (widgetId: ErpWidgetId) => {
+    setVisibleWidgets((prev) => {
+      const exists = prev.includes(widgetId);
+      const next = exists ? prev.filter((id) => id !== widgetId) : [...prev, widgetId];
+      try {
+        localStorage.setItem(`maze_erp_widgets_${businessUid}_${roleView}`, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
+  const applyWidgetPreset = (next: ErpWidgetId[]) => {
+    setVisibleWidgets(next);
+    try {
+      localStorage.setItem(`maze_erp_widgets_${businessUid}_${roleView}`, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  };
+
+  const isWidgetVisible = (id: ErpWidgetId) => visibleWidgets.includes(id);
 
   const [erp, setErp] = useState<BusinessErpSummaryResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -458,82 +725,183 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
   const storeShareUrl =
     typeof window !== 'undefined' ? `${window.location.origin}/store/${storeSlug}` : `/store/${storeSlug}`;
 
-  return (
-    <div className="max-w-6xl w-full mx-auto space-y-6">
-      {/* Header Control Bar */}
-      <div className="rounded-xl border border-slate-200 bg-white p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div>
-          <p className="text-xs font-medium text-slate-500">
-            IFRS for SMEs Double-Entry Ledger
-            {isReadOnlyRole ? ' · Read-Only Auditor/Accountant Access' : ''}
-            {cachedLabel ? ` · ${cachedLabel}` : ''}
-          </p>
-          <h2 className="text-xl font-bold text-slate-900 mt-0.5">
-            Accounting, KRA Tax Jar &amp; Actuarial Suite
-          </h2>
-        </div>
+  const categoryModules = useMemo(
+    () => WORKSPACE_TABS.filter((t) => t.category === activeCategory),
+    [activeCategory]
+  );
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <input
-            type="month"
-            aria-label="Accounting Period"
-            value={periodYm}
-            onChange={(e) => setPeriodYm(e.target.value)}
-            className="px-3 py-2 rounded-lg border border-slate-200 text-xs font-mono bg-white min-h-[38px]"
-          />
-          <select
-            aria-label="Display Currency"
-            value={currency}
-            onChange={(e) => setCurrency(e.target.value as ErpCurrencyCode)}
-            className="px-3 py-2 rounded-lg border border-slate-200 text-xs font-semibold bg-white min-h-[38px]"
-          >
-            {CURRENCIES.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            onClick={() => void loadErp(true)}
-            className="px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 min-h-[38px]"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            Refresh
-          </button>
-          {showGrowthFeatures && !isReadOnlyRole && (
+  const filteredDrawerModules = useMemo(() => {
+    const q = moduleFilterQuery.trim().toLowerCase();
+    if (!q) return WORKSPACE_TABS;
+    return WORKSPACE_TABS.filter(
+      (m) =>
+        m.label.toLowerCase().includes(q) ||
+        m.description.toLowerCase().includes(q) ||
+        m.category.toLowerCase().includes(q)
+    );
+  }, [moduleFilterQuery]);
+
+  return (
+    <div className="max-w-6xl w-full mx-auto space-y-4 sm:space-y-5">
+      {/* Crisp Compact ERP Header & Controls */}
+      <div className="sticky top-[54px] lg:static z-20 rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] p-3 sm:p-4 space-y-3">
+        {/* Title & Period Info Row — rolls up cleanly on mobile scroll-down */}
+        <div
+          className={`flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 transition-all duration-200 overflow-hidden lg:overflow-visible ${
+            erpHeaderCollapsed
+              ? 'max-h-0 opacity-0 mb-0 lg:max-h-28 lg:opacity-100'
+              : 'max-h-40 opacity-100'
+          }`}
+        >
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-base sm:text-lg font-bold text-[#0F172A] truncate">
+                Accounting &amp; ERP
+              </h2>
+              {isReadOnlyRole && (
+                <span className="px-2 py-0.5 rounded-[4px] bg-[#F5F5F4] border border-[#E2E8F0] text-[10px] font-semibold text-[#64748B]">
+                  Read-Only
+                </span>
+              )}
+              {cachedLabel && (
+                <span className="px-2 py-0.5 rounded-[4px] bg-[#FFF7ED] border border-[#FED7AA] text-[10px] font-semibold text-[#C2410C]">
+                  Offline Cache
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-[#64748B] truncate mt-0.5">
+              {activeModuleMeta.label} · {ERP_ROLE_PRESETS[roleView].label}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="month"
+              aria-label="Accounting Period"
+              value={periodYm}
+              onChange={(e) => setPeriodYm(e.target.value)}
+              className="px-2.5 py-1.5 rounded-[6px] border border-[#E2E8F0] text-xs font-mono bg-[#FFFFFF] text-[#0F172A] min-h-[36px]"
+            />
+            <select
+              aria-label="Display Currency"
+              value={currency}
+              onChange={(e) => setCurrency(e.target.value as ErpCurrencyCode)}
+              className="px-2.5 py-1.5 rounded-[6px] border border-[#E2E8F0] text-xs font-semibold bg-[#FFFFFF] text-[#0F172A] min-h-[36px]"
+            >
+              {CURRENCIES.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
             <button
               type="button"
-              onClick={() => setJournalModalOpen(true)}
-              className="px-3.5 py-2 rounded-lg bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-semibold inline-flex items-center gap-1.5 min-h-[38px]"
+              onClick={() => void loadErp(true)}
+              className="px-2.5 py-1.5 rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF] hover:bg-[#F5F5F4] text-xs font-semibold text-[#0F172A] inline-flex items-center gap-1.5 min-h-[36px]"
             >
-              <Plus className="w-3.5 h-3.5" />
-              Post Journal
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+              <span className="hidden sm:inline">Refresh</span>
             </button>
-          )}
+            {showGrowthFeatures && !isReadOnlyRole && (
+              <button
+                type="button"
+                onClick={() => setJournalModalOpen(true)}
+                className="px-3 py-1.5 rounded-[6px] bg-[#0F5132] hover:bg-[#0B3D26] text-white text-xs font-semibold inline-flex items-center gap-1.5 min-h-[36px]"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Journal
+              </button>
+            )}
+          </div>
         </div>
-      </div>
 
-      {/* ERP Workspace Navigation Bar */}
-      <nav
-        aria-label="ERP Workspace Modules"
-        className="rounded-xl border border-slate-200 bg-white p-1.5 flex items-center gap-1 overflow-x-auto"
-      >
-        {WORKSPACE_TABS.map((wt) => (
-          <button
-            key={wt.id}
-            type="button"
-            onClick={() => setWorkspaceTab(wt.id)}
-            className={`px-3 py-2 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
-              workspaceTab === wt.id
-                ? 'bg-slate-900 text-white'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-            }`}
-          >
-            {wt.label}
-          </button>
-        ))}
-      </nav>
+        {/* Always-Visible Role Filter + Drawer Actions Strip */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E2E8F0]">
+          <div className="flex items-center gap-2 min-w-0 flex-1 sm:flex-none">
+            <select
+              aria-label="ERP Role View"
+              value={roleView}
+              disabled={isReadOnlyRole}
+              onChange={(e) => handleChangeRoleView(e.target.value as ErpRoleView)}
+              className="px-2.5 py-1.5 rounded-[6px] border border-[#E2E8F0] bg-[#F5F5F4] text-xs font-semibold text-[#0F172A] min-h-[36px] max-w-[175px] truncate disabled:opacity-75"
+            >
+              {Object.entries(ERP_ROLE_PRESETS).map(([key, preset]) => (
+                <option key={key} value={key}>
+                  Role: {preset.shortLabel}
+                </option>
+              ))}
+            </select>
+
+            <button
+              type="button"
+              onClick={() => setModulesDrawerOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF] hover:bg-[#F5F5F4] text-xs font-semibold text-[#0F172A] min-h-[36px] whitespace-nowrap"
+            >
+              <LayoutGrid className="w-3.5 h-3.5 text-[#0F5132]" />
+              <span>Modules</span>
+            </button>
+
+            {workspaceTab === 'statements' && (
+              <button
+                type="button"
+                onClick={() => setWidgetsDrawerOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] border border-[#A7F3D0] bg-[#ECFDF5] hover:bg-[#D1FAE5] text-xs font-semibold text-[#0F5132] min-h-[36px] whitespace-nowrap"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                <span>Widgets ({visibleWidgets.length})</span>
+              </button>
+            )}
+          </div>
+
+          {/* 5 Category Tabs */}
+          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar w-full lg:w-auto">
+            {ERP_CATEGORIES.map((cat) => {
+              const isCatActive = activeCategory === cat.id;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveCategory(cat.id);
+                    const firstInCat = WORKSPACE_TABS.find((t) => t.category === cat.id);
+                    if (firstInCat && activeModuleMeta.category !== cat.id) {
+                      setWorkspaceTab(firstInCat.id);
+                    }
+                  }}
+                  className={`px-2.5 py-1.5 rounded-[6px] text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                    isCatActive
+                      ? 'bg-[#0F172A] text-white'
+                      : 'text-[#64748B] hover:text-[#0F172A] hover:bg-[#F5F5F4]'
+                  }`}
+                >
+                  {cat.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Sub-Tabs for Active Category (max 2–4 clean pills, never 14) */}
+        <nav
+          aria-label="Category Modules"
+          className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-1"
+        >
+          {categoryModules.map((wt) => (
+            <button
+              key={wt.id}
+              type="button"
+              onClick={() => setWorkspaceTab(wt.id)}
+              className={`px-3 py-1.5 rounded-[6px] border text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                workspaceTab === wt.id
+                  ? 'bg-[#ECFDF5] border-[#0F5132] text-[#0F5132]'
+                  : 'bg-[#FFFFFF] border-[#E2E8F0] text-[#64748B] hover:text-[#0F172A]'
+              }`}
+            >
+              {wt.shortLabel}
+            </button>
+          ))}
+        </nav>
+      </div>
 
       {workspaceTab === 'close' && (
         <AccountingCloseConsole
@@ -754,8 +1122,8 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
           )}
 
           {/* ---------------- STARTER TASTE & KPI SUMMARY ---------------- */}
-          {accessLevel !== 'preview' && (
-            <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-5">
+          {accessLevel !== 'preview' && isWidgetVisible('snapshot') && (
+            <section className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] p-4 sm:p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-base font-bold text-slate-900">
@@ -846,74 +1214,89 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
           {showGrowthFeatures && (
             <>
               {/* KRA Tax Jar + Vertical Specific KPIs */}
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-                <section className="lg:col-span-5 rounded-xl border border-slate-200 bg-white p-5 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-bold text-slate-900">KRA Tax Jar</h3>
-                    <span className="text-xs font-mono text-slate-500">
-                      Due {erp.statements.kra_tax_jar.due_date_label}
-                    </span>
-                  </div>
-                  <div className="space-y-2 text-xs tabular-nums">
-                    <div className="flex justify-between py-1 border-b border-slate-100">
-                      <span className="text-slate-600">Tax Regime</span>
-                      <span className="font-semibold text-slate-900 uppercase">
-                        {erp.statements.kra_tax_jar.tax_regime.replace(/_/g, ' ')}
-                      </span>
-                    </div>
-                    <div className="flex justify-between py-1 border-b border-slate-100">
-                      <span className="text-slate-600">Output VAT Collected (2100)</span>
-                      <span className="font-mono text-slate-900">
-                        {fmtMoneyCur(erp.statements.kra_tax_jar.output_vat_kes, currency)}
-                      </span>
-                    </div>
-                    <div className="flex justify-between py-1 border-b border-slate-100">
-                      <span className="text-slate-600">Claimable Input VAT (1350)</span>
-                      <span className="font-mono text-slate-900">
-                        {fmtMoneyCur(erp.statements.kra_tax_jar.input_vat_kes, currency)}
-                      </span>
-                    </div>
-                    <div className="flex justify-between py-1.5 font-bold text-slate-900 text-sm">
-                      <span>
-                        {erp.statements.kra_tax_jar.tax_regime === 'turnover_tax'
-                          ? 'TOT 1.5% Payable'
-                          : 'Net VAT Payable'}
-                      </span>
-                      <span className="font-mono">
-                        {fmtMoneyCur(
-                          erp.statements.kra_tax_jar.tax_regime === 'turnover_tax'
-                            ? erp.statements.kra_tax_jar.tot_15_pct_payable_kes
-                            : erp.statements.kra_tax_jar.net_vat_payable_kes,
-                          currency
-                        )}
-                      </span>
-                    </div>
-                  </div>
-                </section>
-
-                <section className="lg:col-span-7 rounded-xl border border-slate-200 bg-white p-5 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-bold text-slate-900">
-                      Industry KPIs · {erp.business_type}
-                    </h3>
-                    <span className="text-xs text-slate-500">Live sub-account metrics</span>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {erp.vertical_kpis.map((kpi) => (
-                      <div key={kpi.id} className="rounded-lg border border-slate-200 p-3.5">
-                        <p className="text-xs text-slate-500">{kpi.label}</p>
-                        <p className="text-lg font-mono font-bold text-slate-900 mt-1 tabular-nums">
-                          {kpi.value}
-                        </p>
-                        <p className="text-[11px] text-slate-500 mt-0.5">{kpi.subtitle}</p>
+              {(isWidgetVisible('kra_tax_jar') || isWidgetVisible('vertical_kpis')) && (
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5">
+                  {isWidgetVisible('kra_tax_jar') && (
+                    <section
+                      className={`${
+                        isWidgetVisible('vertical_kpis') ? 'lg:col-span-5' : 'lg:col-span-12'
+                      } rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] p-4 sm:p-5 space-y-3`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <h3 className="text-sm font-bold text-[#0F172A]">KRA Tax Jar</h3>
+                        <span className="text-xs font-mono text-[#64748B]">
+                          Due {erp.statements.kra_tax_jar.due_date_label}
+                        </span>
                       </div>
-                    ))}
-                  </div>
-                </section>
-              </div>
+                      <div className="space-y-2 text-xs tabular-nums">
+                        <div className="flex justify-between py-1 border-b border-slate-100">
+                          <span className="text-slate-600">Tax Regime</span>
+                          <span className="font-semibold text-slate-900 uppercase">
+                            {erp.statements.kra_tax_jar.tax_regime.replace(/_/g, ' ')}
+                          </span>
+                        </div>
+                        <div className="flex justify-between py-1 border-b border-slate-100">
+                          <span className="text-slate-600">Output VAT Collected (2100)</span>
+                          <span className="font-mono text-slate-900">
+                            {fmtMoneyCur(erp.statements.kra_tax_jar.output_vat_kes, currency)}
+                          </span>
+                        </div>
+                        <div className="flex justify-between py-1 border-b border-slate-100">
+                          <span className="text-slate-600">Claimable Input VAT (1350)</span>
+                          <span className="font-mono text-slate-900">
+                            {fmtMoneyCur(erp.statements.kra_tax_jar.input_vat_kes, currency)}
+                          </span>
+                        </div>
+                        <div className="flex justify-between py-1.5 font-bold text-slate-900 text-sm">
+                          <span>
+                            {erp.statements.kra_tax_jar.tax_regime === 'turnover_tax'
+                              ? 'TOT 1.5% Payable'
+                              : 'Net VAT Payable'}
+                          </span>
+                          <span className="font-mono">
+                            {fmtMoneyCur(
+                              erp.statements.kra_tax_jar.tax_regime === 'turnover_tax'
+                                ? erp.statements.kra_tax_jar.tot_15_pct_payable_kes
+                                : erp.statements.kra_tax_jar.net_vat_payable_kes,
+                              currency
+                            )}
+                          </span>
+                        </div>
+                      </div>
+                    </section>
+                  )}
+
+                  {isWidgetVisible('vertical_kpis') && (
+                    <section
+                      className={`${
+                        isWidgetVisible('kra_tax_jar') ? 'lg:col-span-7' : 'lg:col-span-12'
+                      } rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] p-4 sm:p-5 space-y-3`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <h3 className="text-sm font-bold text-[#0F172A]">
+                          Industry KPIs · {erp.business_type}
+                        </h3>
+                        <span className="text-xs text-[#64748B]">Live metrics</span>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        {erp.vertical_kpis.map((kpi) => (
+                          <div key={kpi.id} className="rounded-[6px] border border-[#E2E8F0] p-3.5">
+                            <p className="text-xs text-[#64748B]">{kpi.label}</p>
+                            <p className="text-lg font-mono font-bold text-[#0F172A] mt-1 tabular-nums">
+                              {kpi.value}
+                            </p>
+                            <p className="text-[11px] text-[#64748B] mt-0.5">{kpi.subtitle}</p>
+                          </div>
+                        ))}
+                      </div>
+                    </section>
+                  )}
+                </div>
+              )}
 
               {/* Financial Statements Tabs & Tables */}
-              <section className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+              {isWidgetVisible('statements') && (
+              <section className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] overflow-hidden">
                 <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg overflow-x-auto">
                     {(
@@ -1211,9 +1594,11 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
                   )}
                 </div>
               </section>
+              )}
 
               {/* Client-Side M-Pesa CSV Statement Reconciler */}
-              <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+              {isWidgetVisible('mpesa_recon') && (
+              <section className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] p-4 sm:p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h3 className="text-sm font-bold text-slate-900">
@@ -1310,15 +1695,22 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
                   </div>
                 )}
               </section>
+              )}
             </>
           )}
 
           {/* ---------------- ENTERPRISE ACTUARIAL SUITE ---------------- */}
           {showEnterpriseFeatures && projectedRunway && (
             <>
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+              {(isWidgetVisible('cash_runway') || isWidgetVisible('ecl_aging')) && (
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5">
                 {/* 90-Day Cash Runway Projection */}
-                <section className="lg:col-span-7 rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+                {isWidgetVisible('cash_runway') && (
+                <section
+                  className={`${
+                    isWidgetVisible('ecl_aging') ? 'lg:col-span-7' : 'lg:col-span-12'
+                  } rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] p-4 sm:p-5 space-y-4`}
+                >
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <h3 className="text-sm font-bold text-slate-900">
@@ -1404,9 +1796,15 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
                     </div>
                   </div>
                 </section>
+                )}
 
                 {/* Deni ECL Aging Table */}
-                <section className="lg:col-span-5 rounded-xl border border-slate-200 bg-white p-5 space-y-3">
+                {isWidgetVisible('ecl_aging') && (
+                <section
+                  className={`${
+                    isWidgetVisible('cash_runway') ? 'lg:col-span-5' : 'lg:col-span-12'
+                  } rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] p-4 sm:p-5 space-y-3`}
+                >
                   <div>
                     <h3 className="text-sm font-bold text-slate-900">
                       Deni Expected Credit Loss (ECL Aging)
@@ -1447,10 +1845,13 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
                     </tbody>
                   </table>
                 </section>
+                )}
               </div>
+              )}
 
               {/* Fixed Asset Register & Straight-Line Depreciation */}
-              <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+              {isWidgetVisible('fixed_assets') && (
+              <section className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] p-4 sm:p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h3 className="text-sm font-bold text-slate-900">
@@ -1527,20 +1928,24 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
                   </div>
                 )}
               </section>
+              )}
             </>
           )}
 
           {/* ---------------- CHART OF ACCOUNTS, HIERARCHY & SYSTEM ROLES ---------------- */}
-          <ChartOfAccountsPanel
-            sessionToken={sessionToken}
-            businessType={erp.business_type || businessType}
-            isReadOnlyRole={isReadOnlyRole}
-            onNotify={onNotify}
-            onCoaChanged={() => void loadErp(true)}
-          />
+          {isWidgetVisible('coa') && (
+            <ChartOfAccountsPanel
+              sessionToken={sessionToken}
+              businessType={erp.business_type || businessType}
+              isReadOnlyRole={isReadOnlyRole}
+              onNotify={onNotify}
+              onCoaChanged={() => void loadErp(true)}
+            />
+          )}
 
           {/* ---------------- STOREFRONT & AFFILIATE ROI ATTRIBUTION ---------------- */}
-          <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-5">
+          {isWidgetVisible('storefront_roi') && (
+          <section className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] p-4 sm:p-5 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-bold text-slate-900">
@@ -1731,8 +2136,237 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
               </div>
             )}
           </section>
+          )}
+
+          {/* Quick Add/Customize Widgets Footer */}
+          <div className="rounded-[8px] border border-dashed border-[#CBD5E1] bg-[#FFFFFF] p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-[#0F172A]">
+                Showing {visibleWidgets.length} of {ERP_WIDGET_CATALOG.length} widgets for {ERP_ROLE_PRESETS[roleView].label}
+              </p>
+              <p className="text-[11px] text-[#64748B]">
+                Add or hide sections to keep your workspace focused on your role.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setWidgetsDrawerOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[6px] bg-[#0F5132] hover:bg-[#0B3D26] text-white text-xs font-semibold shrink-0 transition-colors"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              Customize Widgets
+            </button>
+          </div>
         </>
         )
+      )}
+
+      {/* ---------------- ALL ERP MODULES SLIDE-OVER DRAWER ---------------- */}
+      {modulesDrawerOpen && (
+        <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/45" onClick={() => setModulesDrawerOpen(false)}>
+          <aside
+            aria-label="All ERP Modules"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md bg-[#FFFFFF] h-full border-l border-[#E2E8F0] flex flex-col"
+          >
+            <div className="px-4 py-3.5 border-b border-[#E2E8F0] flex items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-[#0F172A]">ERP Modules</h3>
+                <p className="text-[11px] text-[#64748B]">Switch view or filter by module</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModulesDrawerOpen(false)}
+                className="p-1.5 rounded-[6px] border border-[#E2E8F0] text-[#64748B] hover:text-[#0F172A]"
+                aria-label="Close modules drawer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-3.5 border-b border-[#E2E8F0] space-y-2.5 bg-[#F5F5F4]">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={moduleFilterQuery}
+                  onChange={(e) => setModuleFilterQuery(e.target.value)}
+                  placeholder="Filter modules (e.g. VAT, Payroll, Stock)..."
+                  className="w-full pl-8 pr-8 py-2 rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF] text-xs text-[#0F172A] focus:outline-none focus:border-[#0F5132]"
+                />
+                {moduleFilterQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setModuleFilterQuery('')}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#0F172A]"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {Object.entries(ERP_ROLE_PRESETS).map(([key, preset]) => {
+                  const active = roleView === key;
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      disabled={isReadOnlyRole && key !== 'auditor'}
+                      onClick={() => {
+                        handleChangeRoleView(key as ErpRoleView);
+                        setModulesDrawerOpen(false);
+                      }}
+                      className={`px-2.5 py-1 rounded-[6px] border text-[11px] font-semibold transition-colors disabled:opacity-50 ${
+                        active
+                          ? 'bg-[#0F172A] border-[#0F172A] text-white'
+                          : 'bg-[#FFFFFF] border-[#E2E8F0] text-[#0F172A] hover:bg-[#ECFDF5]'
+                      }`}
+                    >
+                      {preset.shortLabel}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-3.5 space-y-2">
+              {filteredDrawerModules.map((mod) => {
+                const active = workspaceTab === mod.id;
+                const catLabel = ERP_CATEGORIES.find((c) => c.id === mod.category)?.label || '';
+                return (
+                  <button
+                    key={mod.id}
+                    type="button"
+                    onClick={() => {
+                      setWorkspaceTab(mod.id);
+                      setModulesDrawerOpen(false);
+                    }}
+                    className={`w-full text-left rounded-[6px] border p-3 transition-colors flex items-start justify-between gap-2 ${
+                      active
+                        ? 'bg-[#ECFDF5] border-[#0F5132]'
+                        : 'bg-[#FFFFFF] border-[#E2E8F0] hover:border-[#0F5132]'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <p className="text-xs font-bold text-[#0F172A]">{mod.label}</p>
+                        <span className="px-1.5 py-0.5 rounded-[4px] bg-[#F5F5F4] text-[10px] font-medium text-[#64748B]">
+                          {catLabel}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[#64748B] mt-0.5">{mod.description}</p>
+                    </div>
+                    {active && <Check className="w-4 h-4 text-[#0F5132] shrink-0 mt-0.5" />}
+                  </button>
+                );
+              })}
+              {filteredDrawerModules.length === 0 && (
+                <p className="text-xs text-[#64748B] text-center py-8">
+                  No modules match "{moduleFilterQuery}".
+                </p>
+              )}
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* ---------------- CUSTOMIZE WIDGETS SLIDE-OVER DRAWER ---------------- */}
+      {widgetsDrawerOpen && (
+        <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/45" onClick={() => setWidgetsDrawerOpen(false)}>
+          <aside
+            aria-label="Customize ERP Widgets"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md bg-[#FFFFFF] h-full border-l border-[#E2E8F0] flex flex-col"
+          >
+            <div className="px-4 py-3.5 border-b border-[#E2E8F0] flex items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-[#0F172A]">Customize Widgets</h3>
+                <p className="text-[11px] text-[#64748B]">
+                  {ERP_ROLE_PRESETS[roleView].label} · {visibleWidgets.length} active
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setWidgetsDrawerOpen(false)}
+                className="p-1.5 rounded-[6px] border border-[#E2E8F0] text-[#64748B] hover:text-[#0F172A]"
+                aria-label="Close widgets drawer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="px-3.5 py-2.5 border-b border-[#E2E8F0] bg-[#F5F5F4] flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => applyWidgetPreset([...ERP_ROLE_PRESETS[roleView].defaultWidgets])}
+                className="px-2.5 py-1 rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF] text-[11px] font-semibold text-[#0F172A] hover:bg-[#ECFDF5]"
+              >
+                Reset to Role Defaults
+              </button>
+              <button
+                type="button"
+                onClick={() => applyWidgetPreset(ERP_WIDGET_CATALOG.map((w) => w.id))}
+                className="px-2.5 py-1 rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF] text-[11px] font-semibold text-[#0F172A] hover:bg-[#ECFDF5]"
+              >
+                Show All
+              </button>
+              <button
+                type="button"
+                onClick={() => applyWidgetPreset(['snapshot', 'statements'])}
+                className="px-2.5 py-1 rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF] text-[11px] font-semibold text-[#0F172A] hover:bg-[#ECFDF5]"
+              >
+                Minimal View
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-3.5 space-y-2">
+              {ERP_WIDGET_CATALOG.map((w) => {
+                const checked = isWidgetVisible(w.id);
+                const lockedByPlan =
+                  (w.tier === 'growth' && !showGrowthFeatures) ||
+                  (w.tier === 'enterprise' && !showEnterpriseFeatures);
+                return (
+                  <label
+                    key={w.id}
+                    className={`flex items-start justify-between gap-3 rounded-[6px] border p-3 cursor-pointer transition-colors ${
+                      checked
+                        ? 'bg-[#ECFDF5] border-[#0F5132]'
+                        : 'bg-[#FFFFFF] border-[#E2E8F0] hover:border-[#0F5132]'
+                    }`}
+                  >
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleWidget(w.id)}
+                        className="mt-0.5 rounded border-[#CBD5E1] text-[#0F5132]"
+                      />
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-[#0F172A]">{w.label}</p>
+                        <p className="text-[11px] text-[#64748B] mt-0.5">{w.description}</p>
+                      </div>
+                    </div>
+                    {lockedByPlan && (
+                      <span className="px-1.5 py-0.5 rounded-[4px] bg-[#FFF7ED] border border-[#FED7AA] text-[#C2410C] text-[10px] font-semibold shrink-0">
+                        {w.tier === 'enterprise' ? 'Business' : 'Growth'}
+                      </span>
+                    )}
+                  </label>
+                );
+              })}
+            </div>
+
+            <div className="p-3.5 border-t border-[#E2E8F0] flex justify-end">
+              <button
+                type="button"
+                onClick={() => setWidgetsDrawerOpen(false)}
+                className="px-4 py-2 rounded-[6px] bg-[#0F5132] hover:bg-[#0B3D26] text-white text-xs font-semibold"
+              >
+                Done
+              </button>
+            </div>
+          </aside>
+        </div>
       )}
 
       {/* ---------------- MANUAL JOURNAL MODAL ---------------- */}
