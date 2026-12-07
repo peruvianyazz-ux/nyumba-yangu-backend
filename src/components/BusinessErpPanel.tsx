@@ -19,6 +19,7 @@ import { ChartOfAccountsPanel } from './accounting/ChartOfAccountsPanel.tsx';
 import { AccountingCloseConsole } from './accountingClose/AccountingCloseConsole.tsx';
 import { BankReconciliationConsole } from './bankReconciliation/BankReconciliationConsole.tsx';
 import { BudgetsAndCapitalConsole } from './budgets/BudgetsAndCapitalConsole.tsx';
+import { CostAccountingConsole } from './costAccounting/CostAccountingConsole.tsx';
 import { CustomerLedgerConsole } from './customerLedger/CustomerLedgerConsole.tsx';
 import { FixedAssetsConsole } from './fixedAssets/FixedAssetsConsole.tsx';
 import { InventoryValuationConsole } from './inventory/InventoryValuationConsole.tsx';
@@ -88,12 +89,14 @@ type ErpWorkspaceTab =
   | 'payroll'
   | 'treasury_fx'
   | 'reporting_ratios'
-  | 'budgets_capital';
+  | 'budgets_capital'
+  | 'cost_accounting';
 
 const WORKSPACE_TABS: ReadonlyArray<{ id: ErpWorkspaceTab; label: string }> = [
   { id: 'statements', label: 'Statements & COA' },
   { id: 'reporting_ratios', label: 'Policies, Statements & Ratios' },
   { id: 'budgets_capital', label: 'Budgets & Capital Appraisal' },
+  { id: 'cost_accounting', label: 'Cost Accounting & Profitability' },
   { id: 'close', label: 'Period Close & Provisions' },
   { id: 'receivables', label: 'Customer Ledger (AR)' },
   { id: 'payables', label: 'Supplier Ledger (AP)' },
@@ -654,6 +657,16 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
 
       {workspaceTab === 'budgets_capital' && (
         <BudgetsAndCapitalConsole
+          sessionToken={sessionToken}
+          periodYm={periodYm}
+          isReadOnlyRole={isReadOnlyRole}
+          onNotify={onNotify}
+          onRefreshErp={() => void loadErp(true)}
+        />
+      )}
+
+      {workspaceTab === 'cost_accounting' && (
+        <CostAccountingConsole
           sessionToken={sessionToken}
           periodYm={periodYm}
           isReadOnlyRole={isReadOnlyRole}

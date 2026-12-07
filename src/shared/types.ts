@@ -2057,7 +2057,11 @@ export type ErpJournalSourceType =
   | 'WHT_RECOGNITION'
   | 'EXCISE_ADJUSTMENT'
   | 'TAX_CREDIT_NOTE'
-  | 'TAX_DEBIT_NOTE';
+  | 'TAX_DEBIT_NOTE'
+  | 'COST_ALLOCATION'
+  | 'STANDARD_VARIANCE'
+  | 'TRANSFER_PRICING'
+  | 'JOB_COSTING';
 
 export interface JournalEntryRecord {
   id: string;
