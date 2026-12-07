@@ -34,7 +34,6 @@ import {
   type BusinessContext,
 } from '../_shared/guards.ts';
 import type { WorkerModule } from '../registry.ts';
-import { applyArWriteOffApprovalDecision } from '../customerLedger/routes.ts';
 import {
   appendAuditEventD1,
   enforceRules,
@@ -1006,15 +1005,6 @@ export const governanceModule: WorkerModule = {
               ).bind(actorUid, postedJournalId, nowIso, businessId, exp.id)
             );
           }
-        } else if (approval.entity_type === 'ar_write_off') {
-          const woRes = await applyArWriteOffApprovalDecision(env.DB, {
-            businessId,
-            writeOffId: approval.entity_id,
-            nextStatus: 'APPROVED',
-            actorUid,
-            nowIso,
-          });
-          postedJournalId = woRes.posted_journal_id;
         }
       } else if (transition.nextStatus === 'REJECTED') {
         if (approval.entity_type === 'supplier_invoice') {
@@ -1033,14 +1023,6 @@ export const governanceModule: WorkerModule = {
                WHERE business_id = ? AND id = ?`
             ).bind(nowIso, businessId, approval.entity_id)
           );
-        } else if (approval.entity_type === 'ar_write_off') {
-          await applyArWriteOffApprovalDecision(env.DB, {
-            businessId,
-            writeOffId: approval.entity_id,
-            nextStatus: 'REJECTED',
-            actorUid,
-            nowIso,
-          });
         }
       }
 

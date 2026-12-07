@@ -8,13 +8,6 @@ import type { JobRecord, JobType } from '../../../src/shared/jobs/types.ts';
 import type { TaxRateRuleRow } from '../../../src/shared/migration/normalizeVendorState.ts';
 import type { CoaAccount, JournalEntryRecord } from '../../../src/shared/types.ts';
 import type { Env } from '../../index.ts';
-import {
-  runGlIntegrityCheck,
-  runRecurringTemplatePosting,
-} from '../accounting/posting.ts';
-import { releaseDueAccountingSchedules } from '../accountingClose/routes.ts';
-import { runFixedAssetMonthlyDepreciation } from '../fixedAssets/routes.ts';
-import { WorkerStorageService } from '../storage/service.ts';
 
 type D1Statement = ReturnType<Env['DB']['prepare']>;
 
@@ -197,71 +190,19 @@ const notifySmsStub: JobHandler = async ({ job, payload, nowIso }) => {
   };
 };
 
-const reportGenerateStub: JobHandler = async ({ env, job, payload, nowIso }) => {
+const reportGenerateStub: JobHandler = async ({ job, payload, nowIso }) => {
   const reportType = strOrNull(payload.report_type, 64) || 'daily_summary';
   const periodYm = strOrNull(payload.period_ym, 16) || nowIso.slice(0, 7);
-
-  const [dailyRes, balanceRes] = await Promise.all([
-    env.DB.prepare(
-      `SELECT branch_id, business_date, receipt_count, revenue_kes, cost_kes, profit_kes,
-              cash_kes, mpesa_kes, card_kes, credit_kes, tax_kes
-       FROM daily_branch_summary
-       WHERE uid = ? AND business_date LIKE ?
-       ORDER BY business_date DESC
-       LIMIT 100`
-    )
-      .bind(job.business_id, `${periodYm}%`)
-      .all<Record<string, unknown>>()
-      .catch(() => ({ results: [] as Record<string, unknown>[] })),
-    env.DB.prepare(
-      `SELECT account_code, period_ym, debit_total, credit_total, net_balance
-       FROM account_balances
-       WHERE business_id = ? AND period_ym = ?
-       ORDER BY account_code ASC
-       LIMIT 100`
-    )
-      .bind(job.business_id, periodYm)
-      .all<Record<string, unknown>>()
-      .catch(() => ({ results: [] as Record<string, unknown>[] })),
-  ]);
-
-  const exportPayload = {
-    report_type: reportType,
-    period_ym: periodYm,
-    business_id: job.business_id,
-    branch_id: job.branch_id,
-    generated_at: nowIso,
-    daily_summaries: dailyRes.results || [],
-    account_balances: balanceRes.results || [],
-  };
-
-  const storage = new WorkerStorageService(env);
-  const stored = await storage.put({
-    businessId: job.business_id,
-    branchId: job.branch_id,
-    kind: 'report_export',
-    bytes: new TextEncoder().encode(JSON.stringify(exportPayload)),
-    mimeType: 'application/json',
-    uploadedBy: 'job:report_generate',
-    linkedEntity: `report:${reportType}:${periodYm}`,
-    filename: `${reportType}_${periodYm}.json`,
-    nowIso,
-  });
-
   return {
     output: {
+      stub: true,
       handler: 'report_generate',
       business_id: job.business_id,
       branch_id: job.branch_id,
       report_type: reportType,
       period_ym: periodYm,
-      document_id: stored.document.id,
-      r2_key: stored.document.r2_key,
-      storage_backend: stored.storage_backend,
-      size: stored.document.size,
-      deduplicated: stored.deduplicated,
       idempotency_key: job.idempotency_key,
-      status: 'GENERATED',
+      status: 'STUB_GENERATED',
       processed_at: nowIso,
     },
   };
@@ -386,142 +327,6 @@ const forecastIngestStub: JobHandler = async ({ job, payload, nowIso }) => {
   };
 };
 
-const recurringJournalHandler: JobHandler = async ({ env, job, payload, nowIso }) => {
-  const templateId = strOrNull(payload.template_id, 64);
-  if (!templateId) {
-    throw new Error('recurring_journal requires payload.template_id');
-  }
-  const runDate = strOrNull(payload.run_date, 10) || nowIso.slice(0, 10);
-  const posted = await runRecurringTemplatePosting(env.DB, {
-    businessId: job.business_id,
-    templateId,
-    runDate,
-    idempotencyKey: `job_${job.idempotency_key}`,
-    actorUid: 'job:recurring_journal',
-    nowIso,
-  });
-
-  const nextJobId = `job_rec_${templateId}_${posted.next_run_date}`.slice(0, 96);
-  const nextIdem = `rec:${templateId}:${posted.next_run_date}`;
-  const nextStmt = env.DB.prepare(
-    `INSERT OR IGNORE INTO jobs (
-      id, business_id, branch_id, type, payload, status, attempts, max_attempts,
-      next_run_at, idempotency_key, last_error, created_at, updated_at
-    ) VALUES (?, ?, ?, 'recurring_journal', ?, 'pending', 0, 5, ?, ?, NULL, ?, ?)`
-  ).bind(
-    nextJobId,
-    job.business_id,
-    job.branch_id || 'main',
-    JSON.stringify({ template_id: templateId, run_date: posted.next_run_date }),
-    `${posted.next_run_date}T06:00:00.000Z`,
-    nextIdem,
-    nowIso,
-    nowIso
-  );
-
-  return {
-    output: {
-      handler: 'recurring_journal',
-      business_id: job.business_id,
-      template_id: templateId,
-      run_date: runDate,
-      journal_id: posted.journal.entry.id,
-      next_run_date: posted.next_run_date,
-      status: 'POSTED',
-      processed_at: nowIso,
-    },
-    statements: [nextStmt],
-  };
-};
-
-const glIntegrityCheckHandler: JobHandler = async ({ env, job, payload, nowIso }) => {
-  const periodYm = strOrNull(payload.period_ym, 7);
-  const repair = Boolean(payload.repair);
-  const res = await runGlIntegrityCheck(env.DB, {
-    businessId: job.business_id,
-    periodYm,
-    repair,
-    actorUid: 'job:gl_integrity_check',
-    nowIso,
-  });
-
-  return {
-    output: {
-      handler: 'gl_integrity_check',
-      business_id: job.business_id,
-      run_id: res.run_id,
-      period_ym: res.period_ym,
-      status: res.status,
-      checked_accounts: res.report.checked_accounts,
-      drift_count: res.report.drift_count,
-      unbalanced_journals_count: res.report.unbalanced_journals_count,
-      total_drift_minor: res.report.total_drift_minor,
-      repaired: res.repaired,
-      processed_at: nowIso,
-    },
-  };
-};
-
-const scheduleReleaseHandler: JobHandler = async ({ env, job, payload, nowIso }) => {
-  const asOfDate = strOrNull(payload.as_of_date, 10) || nowIso.slice(0, 10);
-  const scheduleId = strOrNull(payload.schedule_id, 64) || undefined;
-  const lineId = strOrNull(payload.line_id, 64) || undefined;
-  const res = await releaseDueAccountingSchedules(env.DB, {
-    businessId: job.business_id,
-    asOfDate,
-    scheduleId,
-    lineId,
-    actorUid: 'job:schedule_release',
-    allowAdjustingInSoftLock: true,
-    nowIso,
-  });
-
-  return {
-    output: {
-      handler: 'schedule_release',
-      business_id: job.business_id,
-      as_of_date: asOfDate,
-      released_count: res.released_count,
-      skipped_locked_count: res.skipped_locked_count,
-      results: res.results,
-      status: 'PROCESSED',
-      processed_at: nowIso,
-    },
-  };
-};
-
-const fixedAssetDepreciationHandler: JobHandler = async ({ env, job, payload, nowIso }) => {
-  const periodYm = strOrNull(payload.period_ym, 7) || nowIso.slice(0, 7);
-  const unitsByAsset =
-    payload.units_by_asset && typeof payload.units_by_asset === 'object'
-      ? (payload.units_by_asset as Record<string, number>)
-      : undefined;
-  const res = await runFixedAssetMonthlyDepreciation(env.DB, {
-    businessId: job.business_id,
-    branchId: job.branch_id,
-    periodYm,
-    unitsByAsset,
-    triggeredBy: 'job:fixed_asset_depreciation',
-    actorUid: 'job:fixed_asset_depreciation',
-    idempotencyKey: `job_${job.idempotency_key}`,
-    nowIso,
-  });
-
-  return {
-    output: {
-      handler: 'fixed_asset_depreciation',
-      business_id: job.business_id,
-      period_ym: res.period_ym,
-      run_id: res.run_id,
-      posted_count: res.posted_count,
-      skipped_count: res.skipped_count,
-      total_depreciation_minor: res.total_depreciation_minor,
-      status: 'PROCESSED',
-      processed_at: nowIso,
-    },
-  };
-};
-
 export function createDefaultJobHandlers(): Map<JobType, JobHandler> {
   return new Map<JobType, JobHandler>([
     ['etims_submit', etimsSubmitStub],
@@ -531,10 +336,6 @@ export function createDefaultJobHandlers(): Map<JobType, JobHandler> {
     ['stock_sync', stockSyncStub],
     ['affiliate_reconcile', affiliateReconcileStub],
     ['forecast_ingest', forecastIngestStub],
-    ['recurring_journal', recurringJournalHandler],
-    ['gl_integrity_check', glIntegrityCheckHandler],
-    ['schedule_release', scheduleReleaseHandler],
-    ['fixed_asset_depreciation', fixedAssetDepreciationHandler],
   ]);
 }
 

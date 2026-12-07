@@ -76,20 +76,6 @@ const FLOW_METRIC_SUGGESTIONS: Record<RuleFlow, Array<{ metric: string; label: s
     { metric: 'expense_self_approval', label: 'Self-approval flag (1 = self)' },
     { metric: 'expense_total_minor', label: 'Expense total (minor units)' },
   ],
-  ar_write_off: [
-    { metric: 'write_off_amount_minor', label: 'Write-off amount (minor units)' },
-  ],
-  pos_credit_limit: [
-    { metric: 'credit_excess_minor', label: 'Credit limit excess (minor units)' },
-    { metric: 'projected_open_minor', label: 'Projected open AR (minor units)' },
-  ],
-  ap_bill_payment: [
-    { metric: 'payment_amount_minor', label: 'AP payment total (minor units)' },
-    { metric: 'is_batch', label: 'Batch payment flag (1 = batch)' },
-  ],
-  stocktake_variance: [
-    { metric: 'abs_variance_minor', label: 'Absolute stocktake variance (minor units)' },
-  ],
 };
 
 function formatKesMinor(minor: number): string {
@@ -910,9 +896,6 @@ export const GovernanceCenterModal: React.FC<GovernanceCenterModalProps> = ({
                     <option value="stock_adjustment">stock_adjustment (Stock Adjustment)</option>
                     <option value="supplier_invoice_payment">supplier_invoice_payment</option>
                     <option value="expense">expense (Expense Approval)</option>
-                    <option value="ar_write_off">ar_write_off (AR Write-Off Approval)</option>
-                    <option value="pos_credit_limit">pos_credit_limit (POS Credit Limit)</option>
-                    <option value="ap_bill_payment">ap_bill_payment (AP Bill Payment Approval)</option>
                   </select>
                 </div>
 

@@ -20,7 +20,6 @@ import {
   Download,
   FileDown,
   FileText,
-  HardDrive,
   Home,
   Inbox,
   KeyRound,
@@ -68,7 +67,6 @@ import {
   api,
   clearCatalogCache,
 } from '../lib/api.ts';
-import { checkArCustomerCreditLimit } from '../lib/customerLedgerApi.ts';
 import { getAppPlatform } from '../lib/appPlatform.ts';
 import { IS_UNIFIED_FLAVOR } from '../lib/appFlavor.ts';
 import { useExtraKenyanCatalog } from '../lib/extraCatalog.ts';
@@ -324,7 +322,6 @@ import {
   GovernanceCenterModal,
   type GovernanceTab,
 } from './governance/GovernanceCenterModal.tsx';
-import { TenantStorageModal } from './storage/TenantStoragePanel.tsx';
 import type { ApprovalRecord } from '../shared/governance/approvals.ts';
 import { summarizeWholesaleExposure } from '../shared/wholesaleDesk.ts';
 import { VISUAL_BANNERS } from '../lib/visualAssets.ts';
@@ -915,7 +912,6 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const [govModalTab, setGovModalTab] = useState<GovernanceTab>('approvals');
   const [pendingApprovalCount, setPendingApprovalCount] = useState(0);
   const [activeApprovalId, setActiveApprovalId] = useState<string | null>(null);
-  const [storageModalOpen, setStorageModalOpen] = useState(false);
   const [pinModalOpen, setPinModalOpen] = useState(false);
 
   const staffActorHeaders = useMemo(
@@ -5119,44 +5115,6 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       if (!creditPaid && !creditDueDate) {
         onNotify('Select a Payment Due Date for unpaid Credit sales.', 'err');
         return;
-      }
-      if (!creditPaid && isOnline) {
-        const cleanCustName = creditCustomer.trim();
-        const extraOpenMinor = sales.reduce((sum, sRow) => {
-          if (sRow.payment_method !== 'credit' || sRow.paid || sRow.rcpt_ty_cd === 'R') return sum;
-          if (String(sRow.customer_name || '').trim().toLowerCase() !== cleanCustName.toLowerCase()) {
-            return sum;
-          }
-          const paidKes = Math.min(
-            Number(sRow.total || 0),
-            Math.max(0, Number(sRow.credit_paid_amount || 0))
-          );
-          return sum + Math.max(0, Math.round((Number(sRow.total || 0) - paidKes) * 100));
-        }, 0);
-        try {
-          const check = await checkArCustomerCreditLimit(
-            {
-              customer_name: cleanCustName,
-              customer_phone: creditCustomerPhone.trim() || undefined,
-              amount_minor: Math.max(0, Math.round(totalCart * 100)),
-              extra_open_exposure_minor: extraOpenMinor,
-              as_of_date: saleDate || todayIsoDate(),
-            },
-            session.token
-          );
-          if (check.matched && check.evaluation && !check.evaluation.allowed) {
-            onNotify(
-              check.evaluation.reason || 'Customer credit limit exceeded for unpaid credit sale.',
-              'err'
-            );
-            return;
-          }
-        } catch (err) {
-          if (err instanceof ApiHttpError && err.status >= 400 && err.status < 500) {
-            onNotify(err.message, 'err');
-            return;
-          }
-        }
       }
     }
 
@@ -17540,25 +17498,6 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
                     <button
                       type="button"
-                      onClick={() => setStorageModalOpen(true)}
-                      className="bento-glass p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
-                    >
-                      <div
-                        className="w-9 h-9 rounded-xl border flex items-center justify-center"
-                        style={{
-                          background: vertical.theme.tintBgCss,
-                          borderColor: vertical.theme.tintBorderCss,
-                        }}
-                      >
-                        <HardDrive className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
-                      </div>
-                      <span className="text-xs font-bold text-slate-900">
-                        Documents &amp; R2 Quota
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
                       onClick={() => setShowEtimsModal(true)}
                       className="bento-glass p-4 flex flex-col items-start gap-2.5 text-left hover:shadow-md transition-all"
                     >
@@ -17911,19 +17850,6 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           setGovModalOpen(false);
           onNotify(`Attached approval ${apr.id} — retry your ${apr.entity_type} submission now.`);
         }}
-      />
-
-      <TenantStorageModal
-        open={storageModalOpen}
-        sessionToken={session.token}
-        businessId={session.uid}
-        staffHeaders={
-          activeCashier
-            ? { staffId: activeCashier.id, staffRole: activeCashier.role }
-            : undefined
-        }
-        onClose={() => setStorageModalOpen(false)}
-        onNotify={onNotify}
       />
 
       <PinSwitchModal

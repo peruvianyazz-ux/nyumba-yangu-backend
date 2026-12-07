@@ -17,7 +17,6 @@ import {
   requirePermission,
   type BusinessContext,
 } from '../_shared/guards.ts';
-import { assertPosCreditLimitAllowed } from '../customerLedger/routes.ts';
 import type { WorkerModule } from '../registry.ts';
 
 const MAX_OFFLINE_SYNC_SALES = 25;
@@ -720,20 +719,6 @@ export const devicesSyncModule: WorkerModule = {
           nowIso,
           rev: 1,
         });
-
-        if (sale.payment_method === 'credit' && !sale.paid) {
-          await assertPosCreditLimitAllowed(env.DB, {
-            businessId,
-            branchId: sale.branch_id,
-            customerName: sale.customer_name,
-            customerPhone: sale.customer_phone,
-            newCreditAmountMinor: posting.saleHeader.total_minor,
-            asOfDate: sale.sale_date,
-            actorUid: ctx.staff_id || ctx.uid,
-            actorName: ctx.username,
-            actorRole: ctx.role,
-          });
-        }
 
         appendSaleStatements(
           env.DB,

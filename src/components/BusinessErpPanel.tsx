@@ -15,12 +15,6 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../lib/api.ts';
-import { AccountingCloseConsole } from './accountingClose/AccountingCloseConsole.tsx';
-import { BankReconciliationConsole } from './bankReconciliation/BankReconciliationConsole.tsx';
-import { CustomerLedgerConsole } from './customerLedger/CustomerLedgerConsole.tsx';
-import { FixedAssetsConsole } from './fixedAssets/FixedAssetsConsole.tsx';
-import { SupplierLedgerConsole } from './supplierLedger/SupplierLedgerConsole.tsx';
-import { WarehouseOperationsConsole } from './warehouse/WarehouseOperationsConsole.tsx';
 import {
   exportBankLoanReadinessDossierPdf,
   exportErpExcelWorkbook,
@@ -1321,59 +1315,6 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
                   </div>
                 )}
               </section>
-
-              <FixedAssetsConsole
-                sessionToken={sessionToken}
-                shopName={shopName}
-                periodYm={periodYm}
-                isReadOnlyRole={isReadOnlyRole}
-                onNotify={onNotify}
-                onRefreshErp={() => void loadErp(true)}
-              />
-
-              <AccountingCloseConsole
-                sessionToken={sessionToken}
-                periodYm={periodYm}
-                coa={erp.coa}
-                isReadOnlyRole={isReadOnlyRole}
-                onNotify={onNotify}
-                onRefreshErp={() => void loadErp(true)}
-              />
-
-              <CustomerLedgerConsole
-                sessionToken={sessionToken}
-                shopName={shopName}
-                kraPin={kraPin}
-                coa={erp.coa}
-                isReadOnlyRole={isReadOnlyRole}
-                onNotify={onNotify}
-                onRefreshErp={() => void loadErp(true)}
-              />
-
-              <SupplierLedgerConsole
-                sessionToken={sessionToken}
-                coa={erp.coa}
-                isReadOnlyRole={isReadOnlyRole}
-                onNotify={onNotify}
-                onRefreshErp={() => void loadErp(true)}
-              />
-
-              <BankReconciliationConsole
-                sessionToken={sessionToken}
-                periodYm={periodYm}
-                coa={erp.coa}
-                isReadOnlyRole={isReadOnlyRole}
-                onNotify={onNotify}
-                onRefreshErp={() => void loadErp(true)}
-              />
-
-              <WarehouseOperationsConsole
-                sessionToken={sessionToken}
-                businessUid={businessUid}
-                isReadOnlyRole={isReadOnlyRole}
-                onNotify={(msg, tone) => onNotify(msg, tone === 'error' ? 'err' : 'ok')}
-                onRefreshErp={() => void loadErp(true)}
-              />
             </>
           )}
 

@@ -1981,7 +1981,6 @@ export interface CoaAccount {
   vertical_tag?: string;
   is_system: boolean;
   active: boolean;
-  is_postable?: boolean;
 }
 
 export interface JournalLineInput {
@@ -1996,13 +1995,6 @@ export type ErpJournalSourceType =
   | 'POS_SALE'
   | 'CREDIT_NOTE'
   | 'DENI_PAYMENT'
-  | 'AR_INVOICE'
-  | 'AR_RECEIPT'
-  | 'DEBIT_NOTE'
-  | 'AR_WRITE_OFF'
-  | 'AP_BILL'
-  | 'AP_PAYMENT'
-  | 'AP_CREDIT_NOTE'
   | 'RESTOCK'
   | 'EXPENSE'
   | 'PAYROLL'
@@ -2010,35 +2002,7 @@ export type ErpJournalSourceType =
   | 'FX_REVAL'
   | 'AFFILIATE'
   | 'SAAS_BILLING'
-  | 'MANUAL'
-  | 'REVERSAL'
-  | 'ADJUSTMENT'
-  | 'RECURRING'
-  | 'INTER_BRANCH'
-  | 'SUSPENSE_CLEAR'
-  | 'YEAR_END_CLOSE'
-  | 'PRIOR_PERIOD_ADJ'
-  | 'ACCRUAL'
-  | 'PREPAYMENT'
-  | 'DEFERRED_REVENUE'
-  | 'PROVISION'
-  | 'EQUITY'
-  | 'INVENTORY_RECEIPT'
-  | 'INVENTORY_ISSUE'
-  | 'INVENTORY_LANDED_COST'
-  | 'INVENTORY_PPV'
-  | 'INVENTORY_WRITEDOWN'
-  | 'INVENTORY_IMPAIRMENT'
-  | 'INVENTORY_GIT'
-  | 'INVENTORY_CONSIGNMENT'
-  | 'INVENTORY_ADJUSTMENT'
-  | 'FIXED_ASSET_ACQ'
-  | 'FIXED_ASSET_DISPOSAL'
-  | 'FIXED_ASSET_REVAL'
-  | 'FIXED_ASSET_IMPAIRMENT'
-  | 'LEASE_RECOGNITION'
-  | 'LEASE_PAYMENT'
-  | 'DEFERRED_TAX';
+  | 'MANUAL';
 
 export interface JournalEntryRecord {
   id: string;
