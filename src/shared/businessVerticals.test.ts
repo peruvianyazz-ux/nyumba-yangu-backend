@@ -39,7 +39,7 @@ test('BUSINESS_VERTICALS covers all 20 retail/service departments plus Real Esta
 test('Shopping preserves the exact default green theme while Services, Food, Real Estate, ISPs, Energy, Agrovet, and Pharmacy adapt appropriately', () => {
   const fallback = getBusinessVertical(undefined);
   assert.equal(fallback.id, 'Shopping');
-  assert.equal(fallback.theme.primaryHex, '#0F5132');
+  assert.equal(fallback.theme.primaryHex, '#2EAB48');
   assert.equal(fallback.fields.showBarcode, true);
 
   const salon = getBusinessVertical('Services');

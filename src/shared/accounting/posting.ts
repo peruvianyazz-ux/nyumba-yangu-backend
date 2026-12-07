@@ -24,6 +24,8 @@ export const RETAINED_EARNINGS_CODE = '3020';
 export const CAPITAL_RESERVES_CODE = '3030';
 export const OWNER_DRAWINGS_CODE = '3100';
 export const PURCHASE_DISCOUNT_RECEIVED_CODE = '4110';
+export const BANK_CHARGES_FEE_CODE = '5270';
+export const INTEREST_INCOME_CODE = '4120';
 
 export type AccountingPeriodStatus = 'OPEN' | 'SOFT_LOCKED' | 'LOCKED';
 
@@ -354,6 +356,30 @@ export function seedExtendedAccountingCoa(
       account_type: 'REVENUE',
       normal_side: 'CREDIT',
       subtype: 'other_income',
+      vertical_tag: 'core',
+      is_system: true,
+      active: true,
+      is_postable: true,
+    },
+    {
+      business_id: businessId,
+      account_code: BANK_CHARGES_FEE_CODE,
+      name: 'Bank & M-Pesa Charges Expense',
+      account_type: 'EXPENSE',
+      normal_side: 'DEBIT',
+      subtype: 'bank_fee',
+      vertical_tag: 'core',
+      is_system: true,
+      active: true,
+      is_postable: true,
+    },
+    {
+      business_id: businessId,
+      account_code: INTEREST_INCOME_CODE,
+      name: 'Bank & M-Pesa Interest Income',
+      account_type: 'REVENUE',
+      normal_side: 'CREDIT',
+      subtype: 'interest_income',
       vertical_tag: 'core',
       is_system: true,
       active: true,

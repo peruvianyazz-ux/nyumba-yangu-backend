@@ -8,7 +8,9 @@ import {
   computeAccountBalanceDrift,
   computeNextRecurringRunDate,
   ACCRUED_EXPENSE_CODE,
+  BANK_CHARGES_FEE_CODE,
   CAPITAL_RESERVES_CODE,
+  INTEREST_INCOME_CODE,
   INTER_BRANCH_DUE_FROM_CODE,
   INTER_BRANCH_DUE_TO_CODE,
   JournalPostingError,
@@ -216,7 +218,9 @@ export async function ensureBusinessCoa(
         a.account_code === ACCRUED_EXPENSE_CODE ||
         a.account_code === PROVISIONS_LIABILITY_CODE ||
         a.account_code === CAPITAL_RESERVES_CODE ||
-        a.account_code === PURCHASE_DISCOUNT_RECEIVED_CODE) &&
+        a.account_code === PURCHASE_DISCOUNT_RECEIVED_CODE ||
+        a.account_code === BANK_CHARGES_FEE_CODE ||
+        a.account_code === INTEREST_INCOME_CODE) &&
       !existingCodes.has(a.account_code)
   );
   if (missingSystem.length > 0) {
