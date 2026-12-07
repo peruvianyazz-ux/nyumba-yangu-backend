@@ -21,6 +21,7 @@ import { BankReconciliationConsole } from './bankReconciliation/BankReconciliati
 import { CustomerLedgerConsole } from './customerLedger/CustomerLedgerConsole.tsx';
 import { FixedAssetsConsole } from './fixedAssets/FixedAssetsConsole.tsx';
 import { InventoryValuationConsole } from './inventory/InventoryValuationConsole.tsx';
+import { PayrollHrConsole } from './payroll/PayrollHrConsole.tsx';
 import { SupplierLedgerConsole } from './supplierLedger/SupplierLedgerConsole.tsx';
 import { TaxComplianceConsole } from './tax/TaxComplianceConsole.tsx';
 import { WarehouseOperationsConsole } from './warehouse/WarehouseOperationsConsole.tsx';
@@ -80,7 +81,8 @@ type ErpWorkspaceTab =
   | 'inventory_valuation'
   | 'warehouse'
   | 'fixed_assets'
-  | 'tax';
+  | 'tax'
+  | 'payroll';
 
 const WORKSPACE_TABS: ReadonlyArray<{ id: ErpWorkspaceTab; label: string }> = [
   { id: 'statements', label: 'Statements & COA' },
@@ -92,6 +94,7 @@ const WORKSPACE_TABS: ReadonlyArray<{ id: ErpWorkspaceTab; label: string }> = [
   { id: 'warehouse', label: 'Warehouse & Stocktake' },
   { id: 'fixed_assets', label: 'Fixed Assets & Leases' },
   { id: 'tax', label: 'Tax Registry & VAT' },
+  { id: 'payroll', label: 'Payroll & HR' },
 ];
 
 const CURRENCIES: ErpCurrencyCode[] = ['KES', 'USD', 'EUR', 'UGX', 'TZS'];
@@ -597,6 +600,17 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
 
       {workspaceTab === 'tax' && (
         <TaxComplianceConsole
+          sessionToken={sessionToken}
+          shopName={shopName}
+          periodYm={periodYm}
+          isReadOnlyRole={isReadOnlyRole}
+          onNotify={onNotify}
+          onRefreshErp={() => void loadErp(true)}
+        />
+      )}
+
+      {workspaceTab === 'payroll' && (
+        <PayrollHrConsole
           sessionToken={sessionToken}
           shopName={shopName}
           periodYm={periodYm}
