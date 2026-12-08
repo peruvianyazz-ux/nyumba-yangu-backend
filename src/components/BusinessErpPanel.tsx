@@ -28,6 +28,7 @@ import { CustomerLedgerConsole } from './customerLedger/CustomerLedgerConsole.ts
 import { FixedAssetsConsole } from './fixedAssets/FixedAssetsConsole.tsx';
 import { InventoryValuationConsole } from './inventory/InventoryValuationConsole.tsx';
 import { PayrollHrConsole } from './payroll/PayrollHrConsole.tsx';
+import { ProcurementConsole } from './procurement/ProcurementConsole.tsx';
 import { ReportingPolicyRatiosConsole } from './reporting/ReportingPolicyRatiosConsole.tsx';
 import { SupplierLedgerConsole } from './supplierLedger/SupplierLedgerConsole.tsx';
 import { TaxComplianceConsole } from './tax/TaxComplianceConsole.tsx';
@@ -88,6 +89,7 @@ type ErpWorkspaceTab =
   | 'bank_recon'
   | 'inventory_valuation'
   | 'warehouse'
+  | 'procurement'
   | 'fixed_assets'
   | 'tax'
   | 'payroll'
@@ -180,6 +182,13 @@ const WORKSPACE_TABS: ReadonlyArray<{
     shortLabel: 'Warehouse',
     category: 'operations',
     description: 'Inter-branch transfers & physical cycle counts',
+  },
+  {
+    id: 'procurement',
+    label: 'Procurement & 3-Way Match',
+    shortLabel: 'Procurement',
+    category: 'operations',
+    description: 'PRs, approval-gated POs, GRNs, 3-way matching & supplier scores',
   },
   {
     id: 'fixed_assets',
@@ -963,6 +972,16 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
           businessUid={businessUid}
           isReadOnlyRole={isReadOnlyRole}
           onNotify={(msg, tone) => onNotify(msg, tone === 'error' ? 'err' : 'ok')}
+          onRefreshErp={() => void loadErp(true)}
+        />
+      )}
+
+      {workspaceTab === 'procurement' && (
+        <ProcurementConsole
+          sessionToken={sessionToken}
+          skus={skus}
+          isReadOnlyRole={isReadOnlyRole}
+          onNotify={onNotify}
           onRefreshErp={() => void loadErp(true)}
         />
       )}

@@ -28,6 +28,7 @@ export const ROU_ACCUM_DEP_CODE = '1535';
 export const PPE_ACCUM_IMPAIRMENT_CODE = '1540';
 export const DEFERRED_TAX_ASSET_CODE = '1590';
 export const CONSIGNOR_PAYABLE_CODE = '2020';
+export const GRNI_CLEARING_CODE = '2015';
 export const ACCRUED_EXPENSE_CODE = '2250';
 export const LANDED_COST_CLEARING_CODE = '2260';
 export const DEFERRED_REVENUE_CODE = '2300';
@@ -469,6 +470,22 @@ export function seedExtendedAccountingCoa(
       subtype: 'payable',
       vertical_tag: 'core',
       tags: ['core', 'payable'],
+      is_system: true,
+      active: true,
+      is_postable: true,
+    },
+    {
+      business_id: businessId,
+      account_code: GRNI_CLEARING_CODE,
+      name: 'Goods Received Not Invoiced (GRNI)',
+      account_type: 'LIABILITY',
+      normal_side: 'CREDIT',
+      normal_balance: 'CREDIT',
+      parent_code: '2005',
+      level: 3,
+      subtype: 'accrual',
+      vertical_tag: 'core',
+      tags: ['core', 'procurement', 'grni'],
       is_system: true,
       active: true,
       is_postable: true,

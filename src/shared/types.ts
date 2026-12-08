@@ -2061,7 +2061,9 @@ export type ErpJournalSourceType =
   | 'COST_ALLOCATION'
   | 'STANDARD_VARIANCE'
   | 'TRANSFER_PRICING'
-  | 'JOB_COSTING';
+  | 'JOB_COSTING'
+  | 'PROCUREMENT_GRN'
+  | 'PROCUREMENT_3WAY_MATCH';
 
 export interface JournalEntryRecord {
   id: string;
