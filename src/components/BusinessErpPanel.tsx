@@ -24,6 +24,7 @@ import { AccountingCloseConsole } from './accountingClose/AccountingCloseConsole
 import { BankReconciliationConsole } from './bankReconciliation/BankReconciliationConsole.tsx';
 import { BudgetsAndCapitalConsole } from './budgets/BudgetsAndCapitalConsole.tsx';
 import { CostAccountingConsole } from './costAccounting/CostAccountingConsole.tsx';
+import { CrmSalesConsole } from './crmSales/CrmSalesConsole.tsx';
 import { CustomerLedgerConsole } from './customerLedger/CustomerLedgerConsole.tsx';
 import { FixedAssetsConsole } from './fixedAssets/FixedAssetsConsole.tsx';
 import { InventoryValuationConsole } from './inventory/InventoryValuationConsole.tsx';
@@ -85,6 +86,7 @@ type ErpWorkspaceTab =
   | 'statements'
   | 'close'
   | 'receivables'
+  | 'crm_sales'
   | 'payables'
   | 'bank_recon'
   | 'inventory_valuation'
@@ -147,6 +149,13 @@ const WORKSPACE_TABS: ReadonlyArray<{
     shortLabel: 'Receivables',
     category: 'ledgers',
     description: 'Customer invoices, credit balances & Deni collections',
+  },
+  {
+    id: 'crm_sales',
+    label: 'CRM, Sales & Loyalty',
+    shortLabel: 'CRM & Sales',
+    category: 'ledgers',
+    description: 'Customer 360, quotes/orders, contracts, loyalty, gift cards, layaway & tickets',
   },
   {
     id: 'payables',
@@ -929,6 +938,15 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
           shopName={shopName}
           kraPin={kraPin}
           coa={erp?.coa || []}
+          isReadOnlyRole={isReadOnlyRole}
+          onNotify={onNotify}
+          onRefreshErp={() => void loadErp(true)}
+        />
+      )}
+
+      {workspaceTab === 'crm_sales' && (
+        <CrmSalesConsole
+          sessionToken={sessionToken}
           isReadOnlyRole={isReadOnlyRole}
           onNotify={onNotify}
           onRefreshErp={() => void loadErp(true)}

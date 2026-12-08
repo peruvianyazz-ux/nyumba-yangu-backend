@@ -2063,7 +2063,14 @@ export type ErpJournalSourceType =
   | 'TRANSFER_PRICING'
   | 'JOB_COSTING'
   | 'PROCUREMENT_GRN'
-  | 'PROCUREMENT_3WAY_MATCH';
+  | 'PROCUREMENT_3WAY_MATCH'
+  | 'GIFT_CARD_ISSUE'
+  | 'GIFT_CARD_REDEEM'
+  | 'LOYALTY_ACCRUAL'
+  | 'LOYALTY_REDEEM'
+  | 'CUSTOMER_DEPOSIT'
+  | 'DEPOSIT_APPLY'
+  | 'DEPOSIT_REFUND';
 
 export interface JournalEntryRecord {
   id: string;
