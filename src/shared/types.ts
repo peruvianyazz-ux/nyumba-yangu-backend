@@ -2083,7 +2083,16 @@ export type ErpJournalSourceType =
   | 'PROJECT_WIP_CLOSE'
   | 'FRANCHISE_ROYALTY'
   | 'FRANCHISE_FEE'
-  | 'FRANCHISE_SETTLEMENT';
+  | 'FRANCHISE_SETTLEMENT'
+  | 'COMMERCE_SALE'
+  | 'COMMERCE_RETURN'
+  | 'COMMERCE_EXCHANGE'
+  | 'COMMISSION_ACCRUAL'
+  | 'COMMISSION_PAYOUT'
+  | 'VAN_LOAD'
+  | 'VAN_SALE'
+  | 'VAN_RETURN'
+  | 'VAN_RECONCILE';
 
 export interface JournalEntryRecord {
   id: string;

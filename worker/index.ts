@@ -263,6 +263,7 @@ import {
 } from './modules/accounting/posting.ts';
 import { JournalPostingError, type JournalEntryKind } from '../src/shared/accounting/posting.ts';
 import { kesToMinor } from '../src/shared/migration/normalizeVendorState.ts';
+import { applyCommercePublishFilterToListings } from './modules/commerce/consumerPublish.ts';
 import { GuardError } from './modules/_shared/guards.ts';
 import { createModuleRouter, mountModules } from './modules/registry.ts';
 import { appendAuditEventD1, enforceRules } from './modules/governance/enforce.ts';
@@ -5525,8 +5526,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           };
         });
 
+        const publishedListings = await applyCommercePublishFilterToListings(env.DB, listings);
+
         if (compressed) {
-          const vendorsZ = encodeZ({ listings });
+          const vendorsZ = encodeZ({ listings: publishedListings });
           if (!hasFilter && limit === 300 && rev > 0) {
             cachedVendorFeed = { rev, vendorsZ };
           }
@@ -5536,7 +5539,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             { 'Cache-Control': 'private, max-age=15' }
           );
         }
-        return json({ changed: true, rev, listings }, 200, { 'Cache-Control': 'private, max-age=15' });
+        return json({ changed: true, rev, listings: publishedListings }, 200, { 'Cache-Control': 'private, max-age=15' });
       }
 
       if (pathname === '/api/consumer/basket-optimize' && request.method === 'POST') {
@@ -15057,9 +15060,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           };
         });
         const liveAds = sortLiveAds(ads.filter((a) => isAdLive(a)));
+        const publishedListings = await applyCommercePublishFilterToListings(env.DB, listings);
         const directory = buildStorefrontDirectoryAndDeals({
           vendors,
-          listings,
+          listings: publishedListings,
           ads: liveAds,
           q: url.searchParams.get('q') || undefined,
           category: url.searchParams.get('category') || undefined,
