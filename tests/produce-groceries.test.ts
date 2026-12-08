@@ -1,0 +1,447 @@
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import test from 'node:test';
+import workerApp from '../worker/index.ts';
+
+function sha256Hex(value: string): string {
+  return crypto.createHash('sha256').update(value).digest('hex');
+}
+
+function boundOrEmpty(vals: unknown[]): unknown[] {
+  return Array.isArray(vals) ? vals : [];
+}
+
+function createSqliteD1Adapter(sqlite: DatabaseSync) {
+  const wrapStmt = (sql: string, bound: unknown[] = []) => ({
+    sql,
+    bound,
+    bind(...values: unknown[]) {
+      return wrapStmt(sql, values);
+    },
+    async first<T = Record<string, unknown>>(colName?: string): Promise<T | null> {
+      const stmt = sqlite.prepare(sql);
+      const row = stmt.get(...(bound as never[])) as Record<string, unknown> | undefined;
+      if (!row) return null;
+      if (colName) return (row[colName] ?? null) as T;
+      return { ...row } as T;
+    },
+    async all<T = Record<string, unknown>>(): Promise<{ results: T[] }> {
+      const stmt = sqlite.prepare(sql);
+      const rows = stmt.all(...(bound as never[])) as Array<Record<string, unknown>>;
+      return { results: rows.map((r) => ({ ...r }) as T) };
+    },
+    async run(): Promise<{ success: boolean; meta?: { changes?: number } }> {
+      const stmt = sqlite.prepare(sql);
+      const info = stmt.run(...(bound as never[])) as { changes?: number };
+      return { success: true, meta: { changes: Number(info?.changes ?? 0) } };
+    },
+  });
+
+  return {
+    prepare(sql: string) {
+      return wrapStmt(sql, []);
+    },
+    async batch(statements: Array<ReturnType<typeof wrapStmt>>) {
+      const results: Array<{ success: boolean; results?: unknown[]; meta?: { changes?: number } }> = [];
+      sqlite.exec('BEGIN');
+      try {
+        for (const st of statements) {
+          const isSelect = /^\s*(SELECT|WITH|PRAGMA)\b/i.test(st.sql);
+          const hasReturning = /\bRETURNING\b/i.test(st.sql);
+          if (isSelect || hasReturning) {
+            const rows = sqlite.prepare(st.sql).all(...(st.bound as never[])) as Array<Record<string, unknown>>;
+            results.push({ success: true, results: rows.map((r) => ({ ...r })) });
+          } else {
+            const info = sqlite.prepare(st.sql).run(...(boundOrEmpty(st.bound) as never[])) as { changes?: number };
+            results.push({ success: true, meta: { changes: Number(info?.changes ?? 0) } });
+          }
+        }
+        sqlite.exec('COMMIT');
+        return results;
+      } catch (err) {
+        sqlite.exec('ROLLBACK');
+        throw err;
+      }
+    },
+  };
+}
+
+function createMigratedTestEnv() {
+  const sqlite = new DatabaseSync(':memory:');
+  const migDir = path.join(process.cwd(), 'migrations');
+  const files = fs
+    .readdirSync(migDir)
+    .filter((f) => f.endsWith('.sql'))
+    .sort();
+  for (const file of files) {
+    const sql = fs.readFileSync(path.join(migDir, file), 'utf8');
+    sqlite.exec(sql);
+  }
+  const db = createSqliteD1Adapter(sqlite);
+  const env = { DB: db } as unknown as Parameters<typeof workerApp.fetch>[1];
+  return { sqlite, db, env };
+}
+
+function seedGroceriesTenant(
+  sqlite: DatabaseSync,
+  opts: { uid: string; username: string; token: string }
+) {
+  const nowIso = new Date().toISOString();
+  const nowSec = Math.floor(Date.now() / 1000);
+  const shopName = `${opts.username} Fresh Market`;
+  const vendorProfile = JSON.stringify({
+    shop_name: shopName,
+    county: 'Kiambu',
+    town: 'Ruaka',
+    business_type: 'Groceries',
+    tax_regime: 'vat_registered',
+    branch_ids: ['main'],
+  });
+  const paidUntil = new Date(Date.now() + 90 * 86_400_000).toISOString();
+  const statePayload = JSON.stringify({
+    skus: [],
+    sales: [],
+    restocks: [],
+    dispatches: [],
+    subscription_tier: 'enterprise',
+    subscription_billing: 'monthly',
+    subscription_paid_until: paidUntil,
+  });
+
+  sqlite
+    .prepare(
+      `INSERT INTO users (
+        uid, username, salt, iterations, hash, admin, role, msg_visible,
+        vendor_profile, approved, email, email_verified, pending, created, created_ts
+      ) VALUES (?, ?, 'salt', 100000, 'hash', 0, 'vendor', 1, ?, 1, ?, 1, 0, ?, ?)`
+    )
+    .run(opts.uid, opts.username, vendorProfile, `${opts.uid}@example.com`, nowIso, nowSec);
+
+  sqlite
+    .prepare(
+      `INSERT INTO sessions (digest, id, uid, expires, device_label, created, last_seen)
+       VALUES (?, ?, ?, ?, 'test-suite', ?, ?)`
+    )
+    .run(sha256Hex(opts.token), `sess_${opts.uid}`, opts.uid, nowSec + 86_400, nowIso, nowIso);
+
+  sqlite
+    .prepare(
+      `INSERT INTO vendor_states (uid, payload, updated, state_mode, sync_rev)
+       VALUES (?, ?, ?, 'dual', 1)`
+    )
+    .run(opts.uid, statePayload, nowIso);
+
+  sqlite
+    .prepare(
+      `INSERT INTO organisations (id, owner_uid, name, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?)`
+    )
+    .run(`org_${opts.uid}`, opts.uid, shopName, nowIso, nowIso);
+
+  sqlite
+    .prepare(
+      `INSERT INTO legal_entities (id, organisation_id, business_id, legal_name, is_default, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 1, ?, ?)`
+    )
+    .run(`ent_${opts.uid}`, `org_${opts.uid}`, opts.uid, shopName, nowIso, nowIso);
+
+  sqlite
+    .prepare(
+      `INSERT INTO businesses (id, owner_uid, organisation_id, legal_entity_id, business_type, display_name, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 'Groceries', ?, ?, ?)`
+    )
+    .run(opts.uid, opts.uid, `org_${opts.uid}`, `ent_${opts.uid}`, shopName, nowIso, nowIso);
+
+  sqlite
+    .prepare(
+      `INSERT INTO branches (business_id, id, legal_entity_id, code, name, is_default, active, created_at, updated_at)
+       VALUES (?, 'main', ?, 'MAIN', 'Main Branch', 1, 1, ?, ?)`
+    )
+    .run(opts.uid, `ent_${opts.uid}`, nowIso, nowIso);
+
+  sqlite
+    .prepare(
+      `INSERT INTO vendor_skus (
+        business_id, id, sku_code, name, category, unit,
+        cost_price_minor, sell_price_minor, tax_ty_cd, published, updated_at
+      ) VALUES (?, 'sku_tomato', 'TOM-01', 'Tomatoes Grade 1', 'Fresh Produce', 'kg', 7000, 12000, 'B', 1, ?)`
+    )
+    .run(opts.uid, nowIso);
+
+  sqlite
+    .prepare(
+      `INSERT INTO vendor_listings (
+        id, vendor_uid, vendor_username, shop_name, county, town, exact_location,
+        product, category, unit, price, units_remaining, updated
+      ) VALUES (?, ?, ?, ?, 'Kiambu', 'Ruaka', 'Main St', 'Tomatoes Grade 1', 'Fresh Produce', 'kg', 120, 0, ?)`
+    )
+    .run(`${opts.uid}:sku_tomato`, opts.uid, opts.username, shopName, nowIso);
+}
+
+async function apiCall(
+  env: Parameters<typeof workerApp.fetch>[1],
+  token: string,
+  method: 'GET' | 'POST',
+  pathname: string,
+  body?: unknown,
+  idemKey?: string
+) {
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${token}`,
+  };
+  if (method === 'POST') {
+    headers['Content-Type'] = 'application/json';
+    if (idemKey) headers['Idempotency-Key'] = idemKey;
+  }
+  const res = await workerApp.fetch(
+    new Request(`https://maze.local${pathname}`, {
+      method,
+      headers,
+      body: method === 'POST' ? JSON.stringify(body ?? {}) : undefined,
+    }),
+    env
+  );
+  const data = (await res.json()) as Record<string, unknown>;
+  return { status: res.status, data };
+}
+
+test('produce groceries worker flow: variable items, sourcing, repricing, GL 5105 wastage, settlement, market_prices, tenancy & idempotency', async () => {
+  const { sqlite, env } = createMigratedTestEnv();
+  seedGroceriesTenant(sqlite, { uid: 'biz_green', username: 'greenmart', token: 'tok_green' });
+  seedGroceriesTenant(sqlite, { uid: 'biz_other', username: 'othergrocer', token: 'tok_other' });
+
+  // 1. Bootstrap seeds NEEDS_VERIFICATION defaults
+  const boot = await apiCall(env, 'tok_green', 'GET', '/api/v2/produce/bootstrap?as_of_date=2026-05-05');
+  assert.equal(boot.status, 200);
+  assert.ok(Array.isArray(boot.data.policies) && (boot.data.policies as unknown[]).length >= 5);
+  assert.ok(Array.isArray(boot.data.grades) && (boot.data.grades as unknown[]).length >= 4);
+  assert.ok(Array.isArray(boot.data.wastage_reasons) && (boot.data.wastage_reasons as unknown[]).length >= 5);
+
+  // 2. Configure variable-weight item
+  const varRes = await apiCall(
+    env,
+    'tok_green',
+    'POST',
+    '/api/v2/produce/variable-items',
+    {
+      sku_id: 'sku_tomato',
+      sku_name: 'Tomatoes Grade 1',
+      price_per_kg_minor: 13000,
+      cost_per_kg_minor: 7500,
+      tare_grams: 20,
+      default_grade_code: 'GRADE_1',
+      default_shelf_life_days: 5,
+      near_expiry_days: 2,
+      origin_region: 'Kirinyaga',
+    },
+    'idem_var_1'
+  );
+  assert.equal(varRes.status, 200);
+
+  // 3. Farm-to-shop sourcing batch intake on CREDIT (Dr 1300 / Cr 2010)
+  const batchRes = await apiCall(
+    env,
+    'tok_green',
+    'POST',
+    '/api/v2/produce/batches',
+    {
+      sku_id: 'sku_tomato',
+      item_name: 'Tomatoes Grade 1',
+      grade_code: 'GRADE_1',
+      farmer_or_farm_name: 'Mwea Growers Co-op',
+      origin_county: 'Kirinyaga',
+      market_source: 'Mwea Aggregation Hub',
+      harvest_date: '2026-05-02',
+      intake_date: '2026-05-03',
+      gross_weight_grams: 52000,
+      tare_grams: 2000, // 50 kg net
+      cost_per_kg_minor: 7000, // KES 3500
+      transport_cost_minor: 50000, // KES 500 -> Total KES 4000 (400000 minor)
+      payment_mode: 'CREDIT',
+    },
+    'idem_batch_1'
+  );
+  assert.equal(batchRes.status, 200);
+  const batch = batchRes.data.batch as Record<string, unknown>;
+  assert.equal(batch.net_weight_grams, 50000);
+  assert.equal(batch.total_cost_minor, 400000);
+  assert.equal(batch.settlement_status, 'UNPAID');
+  assert.ok(batchRes.data.intake_journal_id);
+
+  // Idempotency replay returns identical batch without duplicating
+  const batchReplay = await apiCall(
+    env,
+    'tok_green',
+    'POST',
+    '/api/v2/produce/batches',
+    {
+      sku_id: 'sku_tomato',
+      item_name: 'Tomatoes Grade 1',
+      grade_code: 'GRADE_1',
+      farmer_or_farm_name: 'Mwea Growers Co-op',
+      origin_county: 'Kirinyaga',
+      harvest_date: '2026-05-02',
+      intake_date: '2026-05-03',
+      gross_weight_grams: 52000,
+      tare_grams: 2000,
+      cost_per_kg_minor: 7000,
+      transport_cost_minor: 50000,
+      payment_mode: 'CREDIT',
+    },
+    'idem_batch_1'
+  );
+  assert.equal(batchReplay.status, 200);
+  assert.equal((batchReplay.data.batch as Record<string, unknown>).id, batch.id);
+
+  // Cross-tenant isolation check: biz_other cannot see biz_green's batch or post to biz_green
+  const otherBoot = await apiCall(env, 'tok_other', 'GET', '/api/v2/produce/bootstrap');
+  assert.equal(otherBoot.status, 200);
+  assert.equal((otherBoot.data.batches as unknown[]).length, 0);
+
+  const crossTenantWrite = await apiCall(
+    env,
+    'tok_other',
+    'POST',
+    '/api/v2/produce/wastage',
+    {
+      business_id: 'biz_green',
+      batch_id: batch.id,
+      reason_code: 'SPOILAGE',
+      wastage_date: '2026-05-04',
+      weight_grams: 1000,
+    },
+    'idem_cross_1'
+  );
+  assert.equal(crossTenantWrite.status, 403);
+
+  // 4. Daily quick repricing updates variable item, vendor_skus, and vendor_listings
+  const repriceRes = await apiCall(
+    env,
+    'tok_green',
+    'POST',
+    '/api/v2/produce/reprice',
+    {
+      effective_date: '2026-05-04',
+      reason: 'Afternoon quick clearance',
+      changes: [
+        {
+          sku_id: 'sku_tomato',
+          new_price_per_kg_minor: 11500,
+          sync_to_listing: true,
+        },
+      ],
+    },
+    'idem_reprice_1'
+  );
+  assert.equal(repriceRes.status, 200);
+  assert.equal(repriceRes.data.updated_count, 1);
+  assert.equal(repriceRes.data.synced_listings, 1);
+
+  const updatedListing = sqlite
+    .prepare('SELECT price FROM vendor_listings WHERE id = ?')
+    .get('biz_green:sku_tomato') as { price: number };
+  assert.equal(updatedListing.price, 115);
+
+  // 5. Wastage capture posts balanced journal strictly to account 5105
+  const wastageRes = await apiCall(
+    env,
+    'tok_green',
+    'POST',
+    '/api/v2/produce/wastage',
+    {
+      batch_id: batch.id,
+      reason_code: 'SPOILAGE',
+      wastage_date: '2026-05-04',
+      weight_grams: 5000, // 5 kg * KES 80 landed = KES 400.00 (40000 minor)
+      notes: 'Damaged crate in transit',
+    },
+    'idem_wastage_1'
+  );
+  assert.equal(wastageRes.status, 200);
+  const wastage = wastageRes.data.wastage as Record<string, unknown>;
+  assert.equal(wastage.shrinkage_account_code, '5105');
+  assert.equal(wastage.loss_value_minor, 40000);
+
+  const wastageLines = sqlite
+    .prepare(
+      'SELECT account_code, debit_minor, credit_minor FROM journal_lines WHERE business_id = ? AND journal_id = ? ORDER BY debit_minor DESC'
+    )
+    .all('biz_green', String(wastageRes.data.journal_id)) as Array<{
+    account_code: string;
+    debit_minor: number;
+    credit_minor: number;
+  }>;
+  assert.equal(wastageLines.length, 2);
+  assert.equal(wastageLines[0].account_code, '5105');
+  assert.equal(wastageLines[0].debit_minor, 40000);
+  assert.equal(wastageLines[1].account_code, '1300');
+  assert.equal(wastageLines[1].credit_minor, 40000);
+
+  // 6. Supplier settlement clears batch AP balance
+  const settleRes = await apiCall(
+    env,
+    'tok_green',
+    'POST',
+    '/api/v2/produce/settlements',
+    {
+      farmer_or_farm_name: 'Mwea Growers Co-op',
+      settlement_date: '2026-05-05',
+      payment_method: 'mpesa',
+      payment_reference: 'TJ9901ABC',
+      deduction_minor: 20000, // KES 200 crate recovery
+      allocations: [{ batch_id: batch.id, amount_minor: 400000 }],
+    },
+    'idem_settle_1'
+  );
+  assert.equal(settleRes.status, 200);
+  const settlement = settleRes.data.settlement as Record<string, unknown>;
+  assert.equal(settlement.net_paid_minor, 380000);
+
+  const updatedBatch = sqlite
+    .prepare('SELECT remaining_grams, balance_minor, settlement_status FROM produce_sourcing_batches WHERE id = ?')
+    .get(String(batch.id)) as {
+    remaining_grams: number;
+    balance_minor: number;
+    settlement_status: string;
+  };
+  assert.equal(updatedBatch.remaining_grams, 45000);
+  assert.equal(updatedBatch.balance_minor, 0);
+  assert.equal(updatedBatch.settlement_status, 'SETTLED');
+
+  // 7. Market price comparison feeds existing market_prices table & bumps market:rev
+  const mktRes = await apiCall(
+    env,
+    'tok_green',
+    'POST',
+    '/api/v2/produce/market-prices',
+    {
+      sku_id: 'sku_tomato',
+      product_name: 'Tomatoes Grade 1',
+      market_name: 'Wakulima Market',
+      county: 'Nairobi',
+      qty: 1,
+      unit: 'kg',
+      market_price_minor: 12500,
+      recorded_date: '2026-05-05',
+    },
+    'idem_mkt_1'
+  );
+  assert.equal(mktRes.status, 200);
+  assert.equal(mktRes.data.position, 'BELOW_MARKET');
+
+  const mktRow = sqlite
+    .prepare('SELECT product, store, price, entry_type FROM market_prices WHERE id = ?')
+    .get(String(mktRes.data.market_price_id)) as {
+    product: string;
+    store: string;
+    price: number;
+    entry_type: string;
+  };
+  assert.equal(mktRow.product, 'Tomatoes Grade 1');
+  assert.equal(mktRow.store, 'Wakulima Market (Nairobi)');
+  assert.equal(mktRow.price, 125);
+  assert.equal(mktRow.entry_type, 'market_comparison');
+});
