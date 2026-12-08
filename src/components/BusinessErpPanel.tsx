@@ -27,9 +27,12 @@ import { CostAccountingConsole } from './costAccounting/CostAccountingConsole.ts
 import { CrmSalesConsole } from './crmSales/CrmSalesConsole.tsx';
 import { CustomerLedgerConsole } from './customerLedger/CustomerLedgerConsole.tsx';
 import { FixedAssetsConsole } from './fixedAssets/FixedAssetsConsole.tsx';
+import { FulfillmentConsole } from './fulfillment/FulfillmentConsole.tsx';
 import { InventoryValuationConsole } from './inventory/InventoryValuationConsole.tsx';
+import { BomProductionConsole } from './manufacturing/BomProductionConsole.tsx';
 import { PayrollHrConsole } from './payroll/PayrollHrConsole.tsx';
 import { ProcurementConsole } from './procurement/ProcurementConsole.tsx';
+import { ProjectsConsole } from './projects/ProjectsConsole.tsx';
 import { ReportingPolicyRatiosConsole } from './reporting/ReportingPolicyRatiosConsole.tsx';
 import { SupplierLedgerConsole } from './supplierLedger/SupplierLedgerConsole.tsx';
 import { TaxComplianceConsole } from './tax/TaxComplianceConsole.tsx';
@@ -91,6 +94,8 @@ type ErpWorkspaceTab =
   | 'bank_recon'
   | 'inventory_valuation'
   | 'warehouse'
+  | 'fulfillment'
+  | 'manufacturing'
   | 'procurement'
   | 'fixed_assets'
   | 'tax'
@@ -98,6 +103,7 @@ type ErpWorkspaceTab =
   | 'treasury_fx'
   | 'reporting_ratios'
   | 'budgets_capital'
+  | 'projects'
   | 'cost_accounting';
 
 type ErpCategoryId = 'overview' | 'ledgers' | 'operations' | 'compliance' | 'planning';
@@ -193,6 +199,20 @@ const WORKSPACE_TABS: ReadonlyArray<{
     description: 'Inter-branch transfers & physical cycle counts',
   },
   {
+    id: 'fulfillment',
+    label: 'Fulfillment & Dispatch',
+    shortLabel: 'Fulfillment',
+    category: 'operations',
+    description: 'Pick lists, pack lists, delivery notes & dispatch tracking',
+  },
+  {
+    id: 'manufacturing',
+    label: 'BOM & Production',
+    shortLabel: 'BOM & Prod',
+    category: 'operations',
+    description: 'Bill of materials, production WIP orders & cost variances',
+  },
+  {
     id: 'procurement',
     label: 'Procurement & 3-Way Match',
     shortLabel: 'Procurement',
@@ -226,6 +246,13 @@ const WORKSPACE_TABS: ReadonlyArray<{
     shortLabel: 'Budgets',
     category: 'planning',
     description: 'Department budgets vs actuals & capex appraisal',
+  },
+  {
+    id: 'projects',
+    label: 'Projects & Profitability',
+    shortLabel: 'Projects',
+    category: 'planning',
+    description: 'Project budgets, milestones, labour & material costs & margin',
   },
   {
     id: 'cost_accounting',
@@ -994,6 +1021,26 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
         />
       )}
 
+      {workspaceTab === 'fulfillment' && (
+        <FulfillmentConsole
+          sessionToken={sessionToken}
+          skus={skus}
+          isReadOnlyRole={isReadOnlyRole}
+          onNotify={onNotify}
+          onRefreshErp={() => void loadErp(true)}
+        />
+      )}
+
+      {workspaceTab === 'manufacturing' && (
+        <BomProductionConsole
+          sessionToken={sessionToken}
+          skus={skus}
+          isReadOnlyRole={isReadOnlyRole}
+          onNotify={onNotify}
+          onRefreshErp={() => void loadErp(true)}
+        />
+      )}
+
       {workspaceTab === 'procurement' && (
         <ProcurementConsole
           sessionToken={sessionToken}
@@ -1064,6 +1111,16 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
         <BudgetsAndCapitalConsole
           sessionToken={sessionToken}
           periodYm={periodYm}
+          isReadOnlyRole={isReadOnlyRole}
+          onNotify={onNotify}
+          onRefreshErp={() => void loadErp(true)}
+        />
+      )}
+
+      {workspaceTab === 'projects' && (
+        <ProjectsConsole
+          sessionToken={sessionToken}
+          skus={skus}
           isReadOnlyRole={isReadOnlyRole}
           onNotify={onNotify}
           onRefreshErp={() => void loadErp(true)}

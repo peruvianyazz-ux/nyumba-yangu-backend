@@ -25,6 +25,10 @@ import { storageModule } from './storage/routes.ts';
 import { supplierLedgerModule } from './supplierLedger/routes.ts';
 import { taxModule } from './tax/routes.ts';
 import { treasuryFxModule } from './treasuryFx/routes.ts';
+import { engineSwitchesModule } from './_shared/operationsCommon.ts';
+import { fulfillmentModule } from './fulfillment/routes.ts';
+import { manufacturingModule } from './manufacturing/routes.ts';
+import { projectsModule } from './projects/routes.ts';
 import { warehouseModule } from './warehouse/routes.ts';
 
 // Architecture rule: pure logic lives in src/shared, I/O lives only in worker modules.
@@ -182,3 +186,7 @@ registerModule(budgetsCapitalModule);
 registerModule(costAccountingModule);
 registerModule(crmSalesModule);
 registerModule(procurementModule);
+registerModule(engineSwitchesModule);
+registerModule(fulfillmentModule);
+registerModule(manufacturingModule);
+registerModule(projectsModule);
