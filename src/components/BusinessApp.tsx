@@ -7,6 +7,7 @@ import {
   BarChart3,
   Barcode,
   Bluetooth,
+  Boxes,
   Building2,
   Camera,
   Check,
@@ -193,6 +194,18 @@ import {
   type BusinessVerticalConfig,
   type BusinessVerticalId,
 } from '../shared/businessVerticals.ts';
+import {
+  indexItemModelCatalogBySku,
+  itemModelApi,
+  loadCachedItemModelCatalog,
+  saveCachedItemModelCatalog,
+} from '../lib/itemModelApi.ts';
+import {
+  formatVariantLabel,
+  resolvePosCartLinePricing,
+  type ItemModelBundle,
+} from '../shared/inventory/itemModel.ts';
+import { ItemModelModal } from './inventory/ItemModelModal.tsx';
 
 const ALL_VENDOR_CATEGORIES = Array.from(
   new Set([
@@ -389,6 +402,10 @@ interface SaleDraftRow {
   qty: string;
   unit_price: string;
   note: string;
+  sell_unit?: string;
+  variant_id?: string;
+  serial_no?: string;
+  batch_no?: string;
 }
 
 interface SkuDraftRow {
@@ -778,6 +795,14 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const [showEtimsModal, setShowEtimsModal] = useState(false);
   const [creditNoteTarget, setCreditNoteTarget] = useState<PosReceiptData | null>(null);
   const [permissionsModalOpen, setPermissionsModalOpen] = useState(false);
+  const [itemModelBySku, setItemModelBySku] = useState<Record<string, ItemModelBundle>>(() =>
+    indexItemModelCatalogBySku(loadCachedItemModelCatalog(session.uid))
+  );
+  const [itemModelModalState, setItemModelModalState] = useState<{
+    open: boolean;
+    skuId?: string | null;
+    tab?: 'units' | 'variants' | 'batches' | 'serials';
+  }>({ open: false, skuId: null, tab: 'units' });
   const [darajaConfig, setDarajaConfig] = useState<MerchantDarajaConfig>({
     enabled: false,
     configured: false,
@@ -1321,6 +1346,38 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     }
   }, [isOnline, session.token]);
 
+  const refreshItemModelCatalog = useCallback(
+    async (skuId?: string) => {
+      if (!isOnline || !session.token) return;
+      try {
+        const res = await itemModelApi.getCatalog(session.token, {
+          sku_id: skuId || undefined,
+          vertical_id: profile.business_type || undefined,
+        });
+        if (!skuId) {
+          saveCachedItemModelCatalog(session.uid, res);
+          setItemModelBySku(indexItemModelCatalogBySku(res));
+        } else {
+          const partial = indexItemModelCatalogBySku(res);
+          setItemModelBySku((prev) => ({
+            ...prev,
+            [skuId]: partial[skuId] || {
+              profile: null,
+              conversions: [],
+              variants: [],
+              batches: [],
+              serials: [],
+              rentals: [],
+            },
+          }));
+        }
+      } catch {
+        // Keep cached item model catalog if offline or unreachable
+      }
+    },
+    [isOnline, profile.business_type, session.token, session.uid]
+  );
+
   const loadState = useCallback(async () => {
     if (!initialLoadDoneRef.current) {
       setLoading(true);
@@ -1333,6 +1390,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         api.getPricing().catch(() => null),
         api.fetchVendorMarket(session.token, null, { b2bOnly: true, limit: 500 }).catch(() => null),
       ]);
+      void refreshItemModelCatalog();
       if (priceRes?.pricing) {
         setPlatformPricing(normalizePlatformPricing(priceRes.pricing, priceRes.pricing.updated));
       }
@@ -1351,7 +1409,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [applyBusinessStateSnapshot, onNotify, session.token]);
+  }, [applyBusinessStateSnapshot, onNotify, refreshItemModelCatalog, session.token]);
 
   const syncBusinessStateDelta = useCallback(
     async (forceFull = false) => {
@@ -3349,40 +3407,60 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   };
 
   // Quick POS scan / tile add / reference code queue helper
-  const addSkuToSaleCart = useCallback((sku: VendorSku) => {
-    setSaleRows((prev) => {
-      const existingIdx = prev.findIndex((r) => r.sku_id === sku.id);
-      if (existingIdx >= 0) {
-        return prev.map((r, i) =>
-          i === existingIdx ? { ...r, qty: String(Number(r.qty || 0) + 1) } : r
+  const addSkuToSaleCart = useCallback(
+    (sku: VendorSku) => {
+      const bundle = itemModelBySku[sku.id] || null;
+      const resolved = resolvePosCartLinePricing({
+        sku,
+        bundle,
+        capabilities: vertical.capabilities,
+        qty: 1,
+        as_of_date: saleDate,
+      });
+      setSaleRows((prev) => {
+        const existingIdx = prev.findIndex(
+          (r) =>
+            r.sku_id === sku.id &&
+            (!r.sell_unit || r.sell_unit === resolved.sell_unit) &&
+            !r.variant_id
         );
-      }
-      const emptyIdx = prev.findIndex((r) => !r.sku_id);
-      if (emptyIdx >= 0) {
-        return prev.map((r, i) =>
-          i === emptyIdx
-            ? {
-                ...r,
-                sku_id: sku.id,
-                qty: '1',
-                unit_price: String(sku.sell_price || 0),
-                note: '',
-              }
-            : r
-        );
-      }
-      return [
-        ...prev,
-        {
-          localId: makeLocalId(),
-          sku_id: sku.id,
-          qty: '1',
-          unit_price: String(sku.sell_price || 0),
-          note: '',
-        },
-      ];
-    });
-  }, []);
+        if (existingIdx >= 0) {
+          return prev.map((r, i) =>
+            i === existingIdx ? { ...r, qty: String(Number(r.qty || 0) + 1) } : r
+          );
+        }
+        const emptyIdx = prev.findIndex((r) => !r.sku_id);
+        if (emptyIdx >= 0) {
+          return prev.map((r, i) =>
+            i === emptyIdx
+              ? {
+                  ...r,
+                  sku_id: sku.id,
+                  qty: '1',
+                  unit_price: String(resolved.sell_unit_price_kes),
+                  sell_unit: resolved.sell_unit,
+                  batch_no: resolved.suggested_batch_no || undefined,
+                  note: '',
+                }
+              : r
+          );
+        }
+        return [
+          ...prev,
+          {
+            localId: makeLocalId(),
+            sku_id: sku.id,
+            qty: '1',
+            unit_price: String(resolved.sell_unit_price_kes),
+            sell_unit: resolved.sell_unit,
+            batch_no: resolved.suggested_batch_no || undefined,
+            note: '',
+          },
+        ];
+      });
+    },
+    [itemModelBySku, saleDate, vertical.capabilities]
+  );
 
   const scanSuggestions = useMemo(() => {
     const q = scanInput.trim().toLowerCase();
@@ -4465,8 +4543,18 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     const valid = saleRows.filter((r) => r.sku_id && Number(r.qty) > 0);
     const calcs = valid.map((r) => {
       const sku = skus.find((s) => s.id === r.sku_id);
-      const unitPrice =
-        r.unit_price !== '' ? Math.max(0, Number(r.unit_price)) : Number(sku?.sell_price || 0);
+      const resolved = resolvePosCartLinePricing({
+        sku,
+        bundle: sku ? itemModelBySku[sku.id] : null,
+        capabilities: vertical.capabilities,
+        variant_id: r.variant_id,
+        sell_unit: r.sell_unit,
+        serial_no: r.serial_no,
+        batch_no: r.batch_no,
+        qty: Math.max(0, Number(r.qty || 0)),
+        unit_price_override_kes: r.unit_price !== '' ? Math.max(0, Number(r.unit_price)) : null,
+        as_of_date: saleDate,
+      });
       const taxTyCd = effectiveTaxTypeForSku(
         sku,
         etimsConfig.tax_regime,
@@ -4476,7 +4564,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       );
       return calculateEtimsLineTax({
         qty: Math.max(0, Number(r.qty || 0)),
-        unitPrice,
+        unitPrice: resolved.sell_unit_price_kes,
         taxTyCd,
         taxInclusive: etimsConfig.prices_tax_inclusive !== false,
       });
@@ -4485,7 +4573,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       itemCount: valid.length,
       totals: calculateEtimsReceiptTotals(calcs),
     };
-  }, [etimsConfig, saleDate, saleRows, skus]);
+  }, [etimsConfig, itemModelBySku, saleDate, saleRows, skus, vertical.capabilities]);
 
   const saleDraftTotal = saleCartSummary.totals.totAmt;
 
@@ -5023,8 +5111,19 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
     const lineSpecs = validRows.map((r) => {
       const sku = skus.find((s) => s.id === r.sku_id);
-      const unitPrice =
-        r.unit_price !== '' ? Math.max(0, Number(r.unit_price)) : Number(sku?.sell_price || 0);
+      const resolved = resolvePosCartLinePricing({
+        sku,
+        bundle: sku ? itemModelBySku[sku.id] : null,
+        capabilities: vertical.capabilities,
+        variant_id: r.variant_id,
+        sell_unit: r.sell_unit,
+        serial_no: r.serial_no,
+        batch_no: r.batch_no,
+        qty: Number(r.qty),
+        unit_price_override_kes: r.unit_price !== '' ? Math.max(0, Number(r.unit_price)) : null,
+        as_of_date: saleDate,
+      });
+      const unitPrice = resolved.sell_unit_price_kes;
       const taxTyCd = effectiveTaxTypeForSku(
         sku,
         etimsConfig.tax_regime,
@@ -5038,7 +5137,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         taxTyCd,
         taxInclusive: etimsConfig.prices_tax_inclusive !== false,
       });
-      return { r, sku, unitPrice, taxTyCd, taxCalc };
+      return { r, sku, resolved, unitPrice, taxTyCd, taxCalc };
     });
 
     const totalCart = lineSpecs.reduce((acc, x) => acc + x.taxCalc.totAmt, 0);
@@ -5162,24 +5261,34 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           : 'MANUAL';
 
     const saleUuid = generateSaleUuid();
-    const cleaned = lineSpecs.map(({ r, sku, unitPrice, taxTyCd, taxCalc }) => {
+    const cleaned = lineSpecs.map(({ r, sku, resolved, unitPrice, taxTyCd, taxCalc }) => {
       const ratio = totalCart > 0 ? taxCalc.totAmt / totalCart : 1 / lineSpecs.length;
-      const catalogUnitPrice = Number(sku?.sell_price || unitPrice || 0);
+      const catalogUnitPrice = Number(sku?.sell_price || resolved.effective_base_unit_price_kes || 0);
+      const catalogLinePrice = catalogUnitPrice * resolved.base_qty;
       const discountAmt =
-        catalogUnitPrice > unitPrice
-          ? Math.round((catalogUnitPrice - unitPrice) * Number(r.qty || 1) * 100) / 100
+        catalogLinePrice > taxCalc.totAmt + 0.01
+          ? Math.round((catalogLinePrice - taxCalc.totAmt) * 100) / 100
           : 0;
+      const modelNoteParts = [
+        resolved.conversion_factor !== 1 || resolved.sell_unit !== resolved.base_unit
+          ? `${r.qty} ${resolved.sell_unit} (${resolved.base_qty} ${resolved.base_unit})`
+          : '',
+        resolved.variant_label ? `[${resolved.variant_label}]` : '',
+        resolved.suggested_batch_no ? `Batch:${resolved.suggested_batch_no}` : '',
+        r.serial_no ? `SN:${r.serial_no}` : '',
+        r.note.trim(),
+      ].filter(Boolean);
       return {
         receipt_id: receiptId,
         receipt_no: receiptNo,
         sale_uuid: saleUuid,
         sku_id: r.sku_id,
-        qty: Number(r.qty),
-        unit_price: unitPrice,
+        qty: resolved.base_qty,
+        unit_price: resolved.effective_base_unit_price_kes,
         catalog_unit_price: catalogUnitPrice,
         ...(discountAmt > 0 ? { discount_amount: discountAmt } : {}),
         ...(activeShift?.id ? { shift_id: activeShift.id } : {}),
-        note: r.note.trim(),
+        note: modelNoteParts.join(' · '),
         payment_method: salePaymentMethod,
         capture_mode: resolvedCaptureMode,
         ...(c2bVerifiedLock ? { c2b_trans_id: c2bVerifiedLock.transId } : {}),
@@ -5218,6 +5327,23 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         auto_fiscalize: etimsConfig.mode !== 'disabled' && etimsConfig.auto_fiscalize_pos,
       };
     });
+
+    if (isOnline && session.token) {
+      for (const spec of lineSpecs) {
+        if (spec.resolved.fefo_suggestion && spec.resolved.fefo_suggestion.allocations.length > 0) {
+          void itemModelApi
+            .fefoPick(session.token, {
+              sku_id: spec.r.sku_id,
+              qty: spec.resolved.base_qty,
+              variant_id: spec.resolved.variant_id,
+              vertical_id: vertical.id,
+              as_of_date: saleDate,
+              commit: true,
+            })
+            .catch(() => undefined);
+        }
+      }
+    }
 
     const resetCartInputs = () => {
       setSaleRows([emptySaleRow()]);
@@ -5298,11 +5424,13 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           salePaymentMethod === 'wallet_qr'
             ? buildPaymentQrPayload(totalCart, cleanRef)
             : undefined,
-        lines: lineSpecs.map(({ r, sku, unitPrice, taxCalc }) => ({
+        lines: lineSpecs.map(({ r, sku, resolved, unitPrice, taxCalc }) => ({
           skuId: r.sku_id,
-          name: sku?.name || r.sku_id,
+          name: resolved.variant_label
+            ? `${sku?.name || r.sku_id} (${resolved.variant_label})`
+            : sku?.name || r.sku_id,
           qty: Number(r.qty),
-          unit: sku?.unit || 'unit',
+          unit: resolved.sell_unit || sku?.unit || 'unit',
           unitPrice,
           lineTotal: taxCalc.totAmt,
           imageUrl: sku?.image_url,
@@ -10011,6 +10139,20 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       )}
                       <button
                         type="button"
+                        onClick={() =>
+                          setItemModelModalState({
+                            open: true,
+                            skuId: skus[0]?.id || null,
+                            tab: 'units',
+                          })
+                        }
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[6px] border border-[#E5E7EB] bg-[#FFFFFF] text-xs font-semibold text-[#0F5132] hover:bg-[#ECFDF5] min-h-[40px]"
+                      >
+                        <Boxes className="w-4 h-4" />
+                        Variants &amp; Units
+                      </button>
+                      <button
+                        type="button"
                         onClick={handleAddSkuRow}
                         className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[6px] border border-[#E5E7EB] bg-[#FFFFFF] text-xs font-semibold text-[#111827] hover:bg-[#F6F6F4] min-h-[40px]"
                       >
@@ -11560,39 +11702,57 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                               className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono"
                                             />
                                           </div>
-                                          {vertical.allowPhotoUpload && (
-                                            <div className="flex items-end gap-2">
-                                              <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold cursor-pointer hover:bg-slate-50">
-                                                <Camera className="w-3.5 h-3.5" />
-                                                <span>{row.image_url ? 'Change Photo' : 'Upload Photo'}</span>
-                                                <input
-                                                  type="file"
-                                                  accept="image/*"
-                                                  className="hidden"
-                                                  onChange={(e) => {
-                                                    const f = e.target.files?.[0];
-                                                    if (f) void handleUploadSkuPhoto(row.id, f);
-                                                    e.target.value = '';
-                                                  }}
-                                                />
-                                              </label>
-                                              {row.image_url && (
-                                                <button
-                                                  type="button"
-                                                  onClick={() =>
-                                                    setSkuDrafts((prev) =>
-                                                      prev.map((d) =>
-                                                        d.id === row.id ? { ...d, image_url: '' } : d
+                                          <div className="flex items-end gap-2">
+                                            {!row.isNew && (
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  setItemModelModalState({
+                                                    open: true,
+                                                    skuId: row.id,
+                                                    tab: 'units',
+                                                  })
+                                                }
+                                                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#A7F3D0] bg-[#ECFDF5] text-[#0F5132] text-[11px] font-semibold hover:bg-[#D1FAE5]"
+                                              >
+                                                <Boxes className="w-3.5 h-3.5" />
+                                                Units, Variants &amp; Tracking
+                                              </button>
+                                            )}
+                                            {vertical.allowPhotoUpload && (
+                                              <>
+                                                <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold cursor-pointer hover:bg-slate-50">
+                                                  <Camera className="w-3.5 h-3.5" />
+                                                  <span>{row.image_url ? 'Change Photo' : 'Upload Photo'}</span>
+                                                  <input
+                                                    type="file"
+                                                    accept="image/*"
+                                                    className="hidden"
+                                                    onChange={(e) => {
+                                                      const f = e.target.files?.[0];
+                                                      if (f) void handleUploadSkuPhoto(row.id, f);
+                                                      e.target.value = '';
+                                                    }}
+                                                  />
+                                                </label>
+                                                {row.image_url && (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                      setSkuDrafts((prev) =>
+                                                        prev.map((d) =>
+                                                          d.id === row.id ? { ...d, image_url: '' } : d
+                                                        )
                                                       )
-                                                    )
-                                                  }
-                                                  className="px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-[11px] font-medium text-slate-600 hover:text-[#D92B2B]"
-                                                >
-                                                  Remove Photo
-                                                </button>
-                                              )}
-                                            </div>
-                                          )}
+                                                    }
+                                                    className="px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-[11px] font-medium text-slate-600 hover:text-[#D92B2B]"
+                                                  >
+                                                    Remove Photo
+                                                  </button>
+                                                )}
+                                              </>
+                                            )}
+                                          </div>
                                         </div>
                                       </td>
                                     </tr>
@@ -12187,6 +12347,38 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         </div>
                         {saleRows.map((row) => {
                           const rowSku = skus.find((s) => s.id === row.sku_id);
+                          const rowBundle = rowSku ? itemModelBySku[rowSku.id] || null : null;
+                          const rowResolved = rowSku
+                            ? resolvePosCartLinePricing({
+                                sku: rowSku,
+                                bundle: rowBundle,
+                                capabilities: vertical.capabilities,
+                                variant_id: row.variant_id,
+                                sell_unit: row.sell_unit,
+                                serial_no: row.serial_no,
+                                batch_no: row.batch_no,
+                                qty: Math.max(0, Number(row.qty || 0)),
+                                unit_price_override_kes:
+                                  row.unit_price !== '' ? Math.max(0, Number(row.unit_price)) : null,
+                                as_of_date: saleDate,
+                              })
+                            : null;
+                          const unitOptionsForRow = rowSku
+                            ? Array.from(
+                                new Set([
+                                  rowSku.unit || 'unit(s)',
+                                  ...(rowBundle?.conversions || [])
+                                    .filter((c) => c.active !== false)
+                                    .map((c) => c.unit_code),
+                                ])
+                              )
+                            : [];
+                          const activeRowVariants = (rowBundle?.variants || []).filter(
+                            (v) => v.active !== false
+                          );
+                          const availableSerials = (rowBundle?.serials || []).filter(
+                            (s) => s.status === 'IN_STOCK'
+                          );
                           const rowTaxBand = effectiveTaxTypeForSku(
                             rowSku,
                             etimsConfig.tax_regime,
@@ -12197,152 +12389,300 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           return (
                             <div
                               key={row.localId}
-                              className="grid grid-cols-1 md:grid-cols-12 gap-2 p-3 rounded-xl bg-slate-50 border border-slate-200 items-end"
+                              className="space-y-2 p-3 rounded-xl bg-slate-50 border border-slate-200"
                             >
-                              <div className="md:col-span-5">
-                                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                                  Product / SKU{' '}
-                                  {rowSku && (
-                                    <span className="ml-1 font-mono text-[10px] text-slate-500">
-                                      [Tax {rowTaxBand}]
-                                    </span>
-                                  )}
-                                </label>
-                                <div className="flex items-center gap-2">
-                                  <ProductThumbnail
-                                    title={rowSku?.name || 'Item'}
-                                    department={rowSku?.category}
-                                    imageUrl={rowSku?.image_url}
-                                    size="sm"
-                                  />
-                                  <select
-                                    value={row.sku_id}
-                                    onChange={(e) => {
-                                      const sid = e.target.value;
-                                      const found = skus.find((s) => s.id === sid);
+                              <div className="grid grid-cols-1 md:grid-cols-12 gap-2 items-end">
+                                <div className="md:col-span-5">
+                                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                    Product / SKU{' '}
+                                    {rowSku && (
+                                      <span className="ml-1 font-mono text-[10px] text-slate-500">
+                                        [Tax {rowTaxBand}]
+                                      </span>
+                                    )}
+                                  </label>
+                                  <div className="flex items-center gap-2">
+                                    <ProductThumbnail
+                                      title={rowSku?.name || 'Item'}
+                                      department={rowSku?.category}
+                                      imageUrl={rowSku?.image_url}
+                                      size="sm"
+                                    />
+                                    <select
+                                      value={row.sku_id}
+                                      onChange={(e) => {
+                                        const sid = e.target.value;
+                                        const found = skus.find((s) => s.id === sid);
+                                        const b = found ? itemModelBySku[found.id] || null : null;
+                                        const res = found
+                                          ? resolvePosCartLinePricing({
+                                              sku: found,
+                                              bundle: b,
+                                              capabilities: vertical.capabilities,
+                                              qty: Number(row.qty || 1),
+                                              as_of_date: saleDate,
+                                            })
+                                          : null;
+                                        setSaleRows((prev) =>
+                                          prev.map((r) =>
+                                            r.localId === row.localId
+                                              ? {
+                                                  ...r,
+                                                  sku_id: sid,
+                                                  variant_id: undefined,
+                                                  serial_no: undefined,
+                                                  sell_unit: res?.sell_unit || found?.unit,
+                                                  batch_no: res?.suggested_batch_no || undefined,
+                                                  unit_price: res
+                                                    ? String(res.sell_unit_price_kes)
+                                                    : '0',
+                                                }
+                                              : r
+                                          )
+                                        );
+                                      }}
+                                      className="w-full min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs min-h-[38px]"
+                                    >
+                                      <option value="">Select product...</option>
+                                      {skus.map((s) => (
+                                        <option key={s.id} value={s.id}>
+                                          {s.name} ({s.sku_code}) — Stock: {s.units_remaining} @{' '}
+                                          {formatMoney(s.sell_price)}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </div>
+                                </div>
+
+                                <div className="md:col-span-2">
+                                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                    Qty ({rowResolved?.sell_unit || rowSku?.unit || 'unit'})
+                                  </label>
+                                  <input
+                                    type="number"
+                                    min="0.01"
+                                    step="any"
+                                    value={row.qty}
+                                    onChange={(e) =>
                                       setSaleRows((prev) =>
                                         prev.map((r) =>
                                           r.localId === row.localId
-                                            ? {
-                                                ...r,
-                                                sku_id: sid,
-                                                unit_price: found ? String(found.sell_price) : '0',
-                                              }
+                                            ? { ...r, qty: e.target.value }
                                             : r
                                         )
+                                      )
+                                    }
+                                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs tabular-nums min-h-[38px]"
+                                  />
+                                </div>
+
+                                <div className="md:col-span-2">
+                                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                    Unit Price (KES)
+                                  </label>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="any"
+                                    value={row.unit_price}
+                                    onChange={(e) =>
+                                      setSaleRows((prev) =>
+                                        prev.map((r) =>
+                                          r.localId === row.localId
+                                            ? { ...r, unit_price: e.target.value }
+                                            : r
+                                        )
+                                      )
+                                    }
+                                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs tabular-nums min-h-[38px]"
+                                  />
+                                </div>
+
+                                <div className="md:col-span-2">
+                                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                    Note
+                                  </label>
+                                  <input
+                                    type="text"
+                                    placeholder="Receipt note"
+                                    value={row.note}
+                                    onChange={(e) =>
+                                      setSaleRows((prev) =>
+                                        prev.map((r) =>
+                                          r.localId === row.localId ? { ...r, note: e.target.value } : r
+                                        )
+                                      )
+                                    }
+                                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs min-h-[38px]"
+                                  />
+                                </div>
+
+                                <div className="md:col-span-1 flex justify-end">
+                                  <button
+                                    type="button"
+                                    disabled={saleRows.length <= 1}
+                                    onClick={() => {
+                                      if (row.sku_id) {
+                                        const qtyNum = Math.max(0, Number(row.qty || 0));
+                                        const unitNum = Math.max(
+                                          0,
+                                          Number(row.unit_price || rowSku?.sell_price || 0)
+                                        );
+                                        const amt = Math.round(qtyNum * unitNum * 100) / 100;
+                                        posAuditBufferRef.current.push({
+                                          event_type: 'CART_LINE_REMOVED',
+                                          shift_id: activeShift?.id,
+                                          sku_id: row.sku_id,
+                                          sku_name: rowSku?.name || row.sku_id,
+                                          qty: qtyNum,
+                                          original_amount: amt,
+                                          adjusted_amount: 0,
+                                          delta_amount: amt,
+                                          reason: 'Removed item from active POS cart before checkout',
+                                          staff_id: activeCashier?.id,
+                                          staff_name: activeCashier ? activeCashier.name : session.username,
+                                          created_at: new Date().toISOString(),
+                                        });
+                                      }
+                                      setSaleRows((prev) =>
+                                        prev.filter((r) => r.localId !== row.localId)
                                       );
                                     }}
-                                    className="w-full min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs min-h-[38px]"
+                                    aria-label="Remove sale line"
+                                    className="p-2 rounded-xl border border-slate-300 bg-white text-slate-500 hover:text-[#D92B2B] disabled:opacity-40 min-h-[38px]"
                                   >
-                                    <option value="">Select product...</option>
-                                    {skus.map((s) => (
-                                      <option key={s.id} value={s.id}>
-                                        {s.name} ({s.sku_code}) — Stock: {s.units_remaining} @{' '}
-                                        {formatMoney(s.sell_price)}
-                                      </option>
-                                    ))}
-                                  </select>
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
                                 </div>
                               </div>
 
-                              <div className="md:col-span-2">
-                                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                                  Qty Sold
-                                </label>
-                                <input
-                                  type="number"
-                                  min="0.01"
-                                  step="any"
-                                  value={row.qty}
-                                  onChange={(e) =>
-                                    setSaleRows((prev) =>
-                                      prev.map((r) =>
-                                        r.localId === row.localId ? { ...r, qty: e.target.value } : r
-                                      )
-                                    )
-                                  }
-                                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs tabular-nums min-h-[38px]"
-                                />
-                              </div>
+                              {rowSku &&
+                                (unitOptionsForRow.length > 1 ||
+                                  activeRowVariants.length > 0 ||
+                                  availableSerials.length > 0 ||
+                                  Boolean(rowResolved?.suggested_batch_no) ||
+                                  (rowResolved && rowResolved.conversion_factor !== 1)) && (
+                                  <div className="flex flex-wrap items-center gap-2 pt-1.5 border-t border-slate-200/80 text-[11px]">
+                                    {unitOptionsForRow.length > 1 && (
+                                      <label className="inline-flex items-center gap-1 text-slate-600">
+                                        <span className="font-semibold">Unit:</span>
+                                        <select
+                                          value={rowResolved?.sell_unit || rowSku.unit}
+                                          onChange={(e) => {
+                                            const nextUnit = e.target.value;
+                                            const res = resolvePosCartLinePricing({
+                                              sku: rowSku,
+                                              bundle: rowBundle,
+                                              capabilities: vertical.capabilities,
+                                              variant_id: row.variant_id,
+                                              sell_unit: nextUnit,
+                                              qty: Number(row.qty || 1),
+                                              as_of_date: saleDate,
+                                            });
+                                            setSaleRows((prev) =>
+                                              prev.map((r) =>
+                                                r.localId === row.localId
+                                                  ? {
+                                                      ...r,
+                                                      sell_unit: res.sell_unit,
+                                                      unit_price: String(res.sell_unit_price_kes),
+                                                    }
+                                                  : r
+                                              )
+                                            );
+                                          }}
+                                          className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-medium"
+                                        >
+                                          {unitOptionsForRow.map((u) => (
+                                            <option key={u} value={u}>
+                                              {u}
+                                            </option>
+                                          ))}
+                                        </select>
+                                      </label>
+                                    )}
 
-                              <div className="md:col-span-2">
-                                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                                  Unit Price (KES)
-                                </label>
-                                <input
-                                  type="number"
-                                  min="0"
-                                  step="any"
-                                  value={row.unit_price}
-                                  onChange={(e) =>
-                                    setSaleRows((prev) =>
-                                      prev.map((r) =>
-                                        r.localId === row.localId
-                                          ? { ...r, unit_price: e.target.value }
-                                          : r
-                                      )
-                                    )
-                                  }
-                                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs tabular-nums min-h-[38px]"
-                                />
-                              </div>
+                                    {activeRowVariants.length > 0 && (
+                                      <label className="inline-flex items-center gap-1 text-slate-600">
+                                        <span className="font-semibold">Variant:</span>
+                                        <select
+                                          value={row.variant_id || ''}
+                                          onChange={(e) => {
+                                            const nextVarId = e.target.value || undefined;
+                                            const res = resolvePosCartLinePricing({
+                                              sku: rowSku,
+                                              bundle: rowBundle,
+                                              capabilities: vertical.capabilities,
+                                              variant_id: nextVarId,
+                                              sell_unit: row.sell_unit,
+                                              qty: Number(row.qty || 1),
+                                              as_of_date: saleDate,
+                                            });
+                                            setSaleRows((prev) =>
+                                              prev.map((r) =>
+                                                r.localId === row.localId
+                                                  ? {
+                                                      ...r,
+                                                      variant_id: nextVarId,
+                                                      batch_no: res.suggested_batch_no || undefined,
+                                                      unit_price: String(res.sell_unit_price_kes),
+                                                    }
+                                                  : r
+                                              )
+                                            );
+                                          }}
+                                          className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-medium"
+                                        >
+                                          <option value="">Standard / Default</option>
+                                          {activeRowVariants.map((v) => (
+                                            <option key={v.id} value={v.id}>
+                                              {formatVariantLabel(v) || v.variant_code} (Stock: {v.stock_qty})
+                                            </option>
+                                          ))}
+                                        </select>
+                                      </label>
+                                    )}
 
-                              <div className="md:col-span-2">
-                                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                                  Note
-                                </label>
-                                <input
-                                  type="text"
-                                  placeholder="Receipt note"
-                                  value={row.note}
-                                  onChange={(e) =>
-                                    setSaleRows((prev) =>
-                                      prev.map((r) =>
-                                        r.localId === row.localId ? { ...r, note: e.target.value } : r
-                                      )
-                                    )
-                                  }
-                                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs min-h-[38px]"
-                                />
-                              </div>
+                                    {availableSerials.length > 0 && (
+                                      <label className="inline-flex items-center gap-1 text-slate-600">
+                                        <span className="font-semibold">Serial/IMEI:</span>
+                                        <select
+                                          value={row.serial_no || ''}
+                                          onChange={(e) =>
+                                            setSaleRows((prev) =>
+                                              prev.map((r) =>
+                                                r.localId === row.localId
+                                                  ? { ...r, serial_no: e.target.value || undefined }
+                                                  : r
+                                              )
+                                            )
+                                          }
+                                          className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-mono"
+                                        >
+                                          <option value="">Assign serial...</option>
+                                          {availableSerials.map((s) => (
+                                            <option key={s.id} value={s.serial_no}>
+                                              {s.serial_no}
+                                              {s.imei_1 ? ` / ${s.imei_1}` : ''}
+                                            </option>
+                                          ))}
+                                        </select>
+                                      </label>
+                                    )}
 
-                              <div className="md:col-span-1 flex justify-end">
-                                <button
-                                  type="button"
-                                  disabled={saleRows.length <= 1}
-                                  onClick={() => {
-                                    if (row.sku_id) {
-                                      const qtyNum = Math.max(0, Number(row.qty || 0));
-                                      const unitNum = Math.max(
-                                        0,
-                                        Number(row.unit_price || rowSku?.sell_price || 0)
-                                      );
-                                      const amt = Math.round(qtyNum * unitNum * 100) / 100;
-                                      posAuditBufferRef.current.push({
-                                        event_type: 'CART_LINE_REMOVED',
-                                        shift_id: activeShift?.id,
-                                        sku_id: row.sku_id,
-                                        sku_name: rowSku?.name || row.sku_id,
-                                        qty: qtyNum,
-                                        original_amount: amt,
-                                        adjusted_amount: 0,
-                                        delta_amount: amt,
-                                        reason: 'Removed item from active POS cart before checkout',
-                                        staff_id: activeCashier?.id,
-                                        staff_name: activeCashier ? activeCashier.name : session.username,
-                                        created_at: new Date().toISOString(),
-                                      });
-                                    }
-                                    setSaleRows((prev) =>
-                                      prev.filter((r) => r.localId !== row.localId)
-                                    );
-                                  }}
-                                  aria-label="Remove sale line"
-                                  className="p-2 rounded-xl border border-slate-300 bg-white text-slate-500 hover:text-[#D92B2B] disabled:opacity-40 min-h-[38px]"
-                                >
-                                  <Trash2 className="w-4 h-4" />
-                                </button>
-                              </div>
+                                    {rowResolved && rowResolved.conversion_factor !== 1 && (
+                                      <span className="px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[#0F5132] font-mono">
+                                        ={rowResolved.base_qty} {rowResolved.base_unit}
+                                      </span>
+                                    )}
+
+                                    {rowResolved?.suggested_batch_no && (
+                                      <span className="px-2 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-900 font-mono">
+                                        FEFO Batch: {rowResolved.suggested_batch_no}
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
                             </div>
                           );
                         })}
@@ -17803,6 +18143,20 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
             : undefined
         }
         onClose={() => setStorageModalOpen(false)}
+        onNotify={onNotify}
+      />
+
+      <ItemModelModal
+        open={itemModelModalState.open}
+        sessionToken={session.token}
+        verticalLabel={vertical.shortLabel}
+        capabilities={vertical.capabilities}
+        skus={skus}
+        initialSkuId={itemModelModalState.skuId}
+        initialTab={itemModelModalState.tab}
+        catalogBySku={itemModelBySku}
+        onClose={() => setItemModelModalState({ open: false, skuId: null, tab: 'units' })}
+        onCatalogUpdated={refreshItemModelCatalog}
         onNotify={onNotify}
       />
 

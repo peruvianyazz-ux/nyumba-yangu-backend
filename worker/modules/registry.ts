@@ -33,6 +33,7 @@ import { warehouseModule } from './warehouse/routes.ts';
 import { franchiseModule } from './franchise/routes.ts';
 import { vaultContractsModule } from './vault/routes.ts';
 import { workflowsModule } from './workflows/routes.ts';
+import { itemModelModule } from './itemModel/routes.ts';
 
 // Architecture rule: pure logic lives in src/shared, I/O lives only in worker modules.
 
@@ -196,3 +197,4 @@ registerModule(projectsModule);
 registerModule(franchiseModule);
 registerModule(vaultContractsModule);
 registerModule(workflowsModule);
+registerModule(itemModelModule);
