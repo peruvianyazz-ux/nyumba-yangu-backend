@@ -2,6 +2,7 @@ import { DEFAULT_SCHEDULED_CLAIM_LIMIT } from '../../../src/shared/jobs/types.ts
 import type { Env } from '../../index.ts';
 import { D1JobBus } from './d1JobBus.ts';
 import { createDefaultJobHandlers, executeJobIdempotently } from './handlers.ts';
+import { escalateDueWorkflowsD1 } from '../workflows/service.ts';
 
 export interface ScheduledJobsRunSummary {
   claimed: number;
@@ -207,6 +208,13 @@ export async function runScheduledJobsBatch(
   const handlers = createDefaultJobHandlers();
   const nowIso = opts?.nowIso || new Date().toISOString();
   await enqueueNightlyAccountingJobs(env, nowIso, opts?.forceNightlyIntegrity);
+  await escalateDueWorkflowsD1({
+    db: env.DB,
+    actorUid: 'scheduler',
+    actorRole: 'admin',
+    nowIso,
+    limit: 10,
+  }).catch((err) => console.error('[jobs/scheduled] workflow escalation error', err));
 
   const maxJobs = Math.max(
     1,

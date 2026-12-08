@@ -37,6 +37,13 @@ export interface ApprovalRecord {
   decided_by_uid?: string | null;
   decided_at?: string | null;
   decision_note?: string | null;
+  workflow_instance_id?: string | null;
+  workflow_step_no?: number | null;
+  assigned_role?: string | null;
+  assigned_uid?: string | null;
+  escalation_due_at?: string | null;
+  escalated_at?: string | null;
+  escalation_level?: number | null;
   created_at: string;
   updated_at: string;
 }

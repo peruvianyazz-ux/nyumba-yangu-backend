@@ -2080,7 +2080,10 @@ export type ErpJournalSourceType =
   | 'PRODUCTION_VARIANCE'
   | 'PROJECT_COST'
   | 'PROJECT_BILLING'
-  | 'PROJECT_WIP_CLOSE';
+  | 'PROJECT_WIP_CLOSE'
+  | 'FRANCHISE_ROYALTY'
+  | 'FRANCHISE_FEE'
+  | 'FRANCHISE_SETTLEMENT';
 
 export interface JournalEntryRecord {
   id: string;

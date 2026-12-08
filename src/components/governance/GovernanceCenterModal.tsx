@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   FileCheck2,
+  GitBranch,
   Link2,
   Plus,
   RefreshCw,
@@ -11,6 +12,7 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
+import { WorkflowDesignerPanel } from '../workflows/WorkflowDesignerPanel.tsx';
 import { ApiHttpError } from '../../lib/api.ts';
 import {
   governanceApi,
@@ -33,7 +35,7 @@ import {
   type RuleOperator,
 } from '../../shared/rules.ts';
 
-export type GovernanceTab = 'approvals' | 'rules' | 'audit';
+export type GovernanceTab = 'approvals' | 'rules' | 'workflows' | 'audit';
 
 interface GovernanceCenterModalProps {
   open: boolean;
@@ -525,6 +527,18 @@ export const GovernanceCenterModal: React.FC<GovernanceCenterModalProps> = ({
           </button>
           <button
             type="button"
+            onClick={() => setActiveTab('workflows')}
+            className={`px-3.5 py-2 text-xs font-bold border-b-2 transition-colors flex items-center gap-1.5 ${
+              activeTab === 'workflows'
+                ? 'border-emerald-700 text-emerald-800 bg-white rounded-t-lg'
+                : 'border-transparent text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <GitBranch className="w-3.5 h-3.5" />
+            Workflows
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveTab('audit')}
             className={`px-3.5 py-2 text-xs font-bold border-b-2 transition-colors flex items-center gap-1.5 ${
               activeTab === 'audit'
@@ -613,6 +627,16 @@ export const GovernanceCenterModal: React.FC<GovernanceCenterModalProps> = ({
                                 {apr.status} ({sigs.length}/{apr.required_approvals})
                               </span>
                               <span className="text-[11px] font-mono text-slate-500">{apr.id}</span>
+                              {apr.assigned_role && (
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200">
+                                  Assignee: {apr.assigned_role}
+                                </span>
+                              )}
+                              {Number(apr.escalation_level || 0) > 0 && (
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-red-100 text-red-800">
+                                  Escalated L{apr.escalation_level}
+                                </span>
+                              )}
                             </div>
                             <p className="text-xs font-bold text-slate-900 mt-1">{apr.summary}</p>
                             <p className="text-[11px] text-slate-500">
@@ -1121,7 +1145,17 @@ export const GovernanceCenterModal: React.FC<GovernanceCenterModalProps> = ({
             </div>
           )}
 
-          {/* TAB 3: AUDIT EVENTS HASH CHAIN & VERIFY */}
+          {/* TAB 3: GENERIC TABLE-DRIVEN WORKFLOWS & ESCALATION */}
+          {activeTab === 'workflows' && (
+            <WorkflowDesignerPanel
+              sessionToken={token}
+              staffHeaders={staffHeaders}
+              onNotify={onNotify}
+              onWorkflowChanged={() => void loadAll()}
+            />
+          )}
+
+          {/* TAB 4: AUDIT EVENTS HASH CHAIN & VERIFY */}
           {activeTab === 'audit' && (
             <div className="space-y-4">
               <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">

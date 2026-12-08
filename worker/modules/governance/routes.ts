@@ -44,6 +44,11 @@ import {
   enforceRules,
   ensureBusinessRulesSeeded,
 } from './enforce.ts';
+import {
+  assertWorkflowStepActorEligible,
+  WorkflowEngineError,
+} from '../../../src/shared/workflows/engine.ts';
+import { advanceWorkflowOnApprovalDecision } from '../workflows/service.ts';
 
 const IDEMPOTENCY_TTL_SEC = 86_400;
 const VALID_OPS = new Set<RuleOperator>(['gt', 'gte', 'lt', 'lte', 'eq', 'neq']);
@@ -855,6 +860,21 @@ export const governanceModule: WorkerModule = {
         }
       }
 
+      if (approval.workflow_instance_id) {
+        try {
+          assertWorkflowStepActorEligible({
+            approval,
+            actorUid,
+            actorRole: ctx.role,
+          });
+        } catch (err) {
+          if (err instanceof WorkflowEngineError) {
+            throw new GuardError(err.status, err.code, err.message);
+          }
+          throw err;
+        }
+      }
+
       let transition: ReturnType<typeof validateAndApplyApprovalDecision>;
       try {
         transition = validateAndApplyApprovalDecision({
@@ -969,6 +989,24 @@ export const governanceModule: WorkerModule = {
         }
       }
 
+      const workflowAdvance =
+        approval.workflow_instance_id &&
+        (transition.nextStatus === 'APPROVED' || transition.nextStatus === 'REJECTED')
+          ? await advanceWorkflowOnApprovalDecision({
+              db: env.DB,
+              businessId,
+              approval,
+              nextApprovalStatus: transition.nextStatus,
+              actorUid,
+              actorRole: ctx.role,
+              note,
+              nowIso,
+            })
+          : null;
+      if (workflowAdvance && workflowAdvance.statements.length > 0) {
+        stmts.push(...workflowAdvance.statements);
+      }
+
       const updatedApproval: ApprovalRecord = {
         ...approval,
         approvals_json: transition.approvalsJson,
@@ -985,6 +1023,8 @@ export const governanceModule: WorkerModule = {
         approval: updatedApproval,
         signatures: transition.signatures,
         posted_journal_id: postedJournalId,
+        workflow_instance: workflowAdvance?.instance || null,
+        next_approval: workflowAdvance?.nextApproval || null,
       };
       if (idempotencyKey) {
         stmts.push(

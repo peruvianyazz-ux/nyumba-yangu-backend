@@ -38,6 +38,9 @@ import { SupplierLedgerConsole } from './supplierLedger/SupplierLedgerConsole.ts
 import { TaxComplianceConsole } from './tax/TaxComplianceConsole.tsx';
 import { TreasuryFxConsole } from './treasuryFx/TreasuryFxConsole.tsx';
 import { WarehouseOperationsConsole } from './warehouse/WarehouseOperationsConsole.tsx';
+import { FranchiseConsole } from './franchise/FranchiseConsole.tsx';
+import { DocumentVaultConsole } from './vault/DocumentVaultConsole.tsx';
+import { WorkflowDesignerPanel } from './workflows/WorkflowDesignerPanel.tsx';
 import {
   exportBankLoanReadinessDossierPdf,
   exportErpExcelWorkbook,
@@ -104,7 +107,10 @@ type ErpWorkspaceTab =
   | 'reporting_ratios'
   | 'budgets_capital'
   | 'projects'
-  | 'cost_accounting';
+  | 'cost_accounting'
+  | 'franchise'
+  | 'document_vault'
+  | 'workflows';
 
 type ErpCategoryId = 'overview' | 'ledgers' | 'operations' | 'compliance' | 'planning';
 type ErpRoleView = 'owner' | 'accountant' | 'inventory' | 'sales' | 'auditor';
@@ -267,6 +273,27 @@ const WORKSPACE_TABS: ReadonlyArray<{
     shortLabel: 'Treasury',
     category: 'planning',
     description: 'Multi-currency revaluation & intercompany balances',
+  },
+  {
+    id: 'franchise',
+    label: 'Franchise & Royalties',
+    shortLabel: 'Franchise',
+    category: 'planning',
+    description: 'Franchisor, franchisees, royalty schedules, invoices & consolidated reports',
+  },
+  {
+    id: 'document_vault',
+    label: 'Contract & Expiry Vault',
+    shortLabel: 'Contract Vault',
+    category: 'compliance',
+    description: 'Encrypted document & contract vault with expiry reminders',
+  },
+  {
+    id: 'workflows',
+    label: 'Workflows & Escalation',
+    shortLabel: 'Workflows',
+    category: 'compliance',
+    description: 'Table-driven multi-step approval workflows & SLA escalations',
   },
 ];
 
@@ -1134,6 +1161,32 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
           isReadOnlyRole={isReadOnlyRole}
           onNotify={onNotify}
           onRefreshErp={() => void loadErp(true)}
+        />
+      )}
+
+      {workspaceTab === 'franchise' && (
+        <FranchiseConsole
+          sessionToken={sessionToken}
+          periodYm={periodYm}
+          isReadOnlyRole={isReadOnlyRole}
+          onNotify={onNotify}
+          onRefreshErp={() => void loadErp(true)}
+        />
+      )}
+
+      {workspaceTab === 'document_vault' && (
+        <DocumentVaultConsole
+          sessionToken={sessionToken}
+          isReadOnlyRole={isReadOnlyRole}
+          onNotify={onNotify}
+        />
+      )}
+
+      {workspaceTab === 'workflows' && (
+        <WorkflowDesignerPanel
+          sessionToken={sessionToken}
+          isReadOnlyRole={isReadOnlyRole}
+          onNotify={onNotify}
         />
       )}
 
