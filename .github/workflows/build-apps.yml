@@ -78,50 +78,50 @@ jobs:
               }
             "
             python3 - <<'PY'
-import io, os
-from PIL import Image, ImageOps
+          import io, os
+          from PIL import Image, ImageOps
 
-assets_dir = 'dist/assets'
-if os.path.isdir(assets_dir):
-    before_total = 0
-    after_total = 0
-    for root, _, files in os.walk(assets_dir):
-        for fname in files:
-            ext = os.path.splitext(fname)[1].lower()
-            if ext not in ('.jpg', '.jpeg', '.png'):
-                continue
-            fpath = os.path.join(root, fname)
-            orig_size = os.path.getsize(fpath)
-            before_total += orig_size
-            try:
-                with Image.open(fpath) as im:
-                    im = ImageOps.exif_transpose(im)
-                    max_dim = 900
-                    w, h = im.size
-                    if max(w, h) > max_dim:
-                        scale = max_dim / float(max(w, h))
-                        im = im.resize((max(1, int(w * scale)), max(1, int(h * scale))), Image.Resampling.LANCZOS)
-                    buf = io.BytesIO()
-                    if ext in ('.jpg', '.jpeg'):
-                        if im.mode not in ('RGB', 'L'):
-                            im = im.convert('RGB')
-                        im.save(buf, format='JPEG', quality=72, optimize=True, progressive=True)
-                    else:
-                        if orig_size > 120000 and im.mode == 'RGBA':
-                            im = im.quantize(colors=256, method=Image.Quantize.FASTOCTREE)
-                        im.save(buf, format='PNG', optimize=True)
-                    data = buf.getvalue()
-                    if len(data) < orig_size:
-                        with open(fpath, 'wb') as out_f:
-                            out_f.write(data)
-                        after_total += len(data)
-                    else:
-                        after_total += orig_size
-            except Exception as err:
-                print(f'Skip optimizing {fpath}: {err}')
-                after_total += orig_size
-    print(f'Optimized dist/assets images: {before_total} -> {after_total} bytes')
-PY
+          assets_dir = 'dist/assets'
+          if os.path.isdir(assets_dir):
+              before_total = 0
+              after_total = 0
+              for root, _, files in os.walk(assets_dir):
+                  for fname in files:
+                      ext = os.path.splitext(fname)[1].lower()
+                      if ext not in ('.jpg', '.jpeg', '.png'):
+                          continue
+                      fpath = os.path.join(root, fname)
+                      orig_size = os.path.getsize(fpath)
+                      before_total += orig_size
+                      try:
+                          with Image.open(fpath) as im:
+                              im = ImageOps.exif_transpose(im)
+                              max_dim = 900
+                              w, h = im.size
+                              if max(w, h) > max_dim:
+                                  scale = max_dim / float(max(w, h))
+                                  im = im.resize((max(1, int(w * scale)), max(1, int(h * scale))), Image.Resampling.LANCZOS)
+                              buf = io.BytesIO()
+                              if ext in ('.jpg', '.jpeg'):
+                                  if im.mode not in ('RGB', 'L'):
+                                      im = im.convert('RGB')
+                                  im.save(buf, format='JPEG', quality=72, optimize=True, progressive=True)
+                              else:
+                                  if orig_size > 120000 and im.mode == 'RGBA':
+                                      im = im.quantize(colors=256, method=Image.Quantize.FASTOCTREE)
+                                  im.save(buf, format='PNG', optimize=True)
+                              data = buf.getvalue()
+                              if len(data) < orig_size:
+                                  with open(fpath, 'wb') as out_f:
+                                      out_f.write(data)
+                                  after_total += len(data)
+                              else:
+                                  after_total += orig_size
+                      except Exception as err:
+                          print(f'Skip optimizing {fpath}: {err}')
+                          after_total += orig_size
+              print(f'Optimized dist/assets images: {before_total} -> {after_total} bytes')
+          PY
 
             rm -rf android
             MAZE_APP_FLAVOR="$FLAVOR" VITE_APP_FLAVOR="$FLAVOR" npx cap add android
