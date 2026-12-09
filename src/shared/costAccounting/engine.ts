@@ -465,9 +465,13 @@ export function reconcileDimensionToGl(opts: {
     unallocated_or_reconciling_opex_minor: recOpex,
     unallocated_or_reconciling_net_profit_minor: recNet,
     reconciled:
-      dimRev + recRev === glRev &&
-      dimCogs + recCogs === glCogs &&
-      dimNet + recNet === glNet,
+      recRev === 0 &&
+      recCogs === 0 &&
+      recOpex === 0 &&
+      recNet === 0 &&
+      glNet === glRev - glCogs - glOpex &&
+      dimNet === dimRev - dimDirect &&
+      Math.trunc(opts.gl.total_debit_minor) === Math.trunc(opts.gl.total_credit_minor),
   };
 }
 
