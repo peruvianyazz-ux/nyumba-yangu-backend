@@ -167,13 +167,19 @@ async function apiJson(
   env: Parameters<typeof workerApp.fetch>[1],
   token: string,
   urlPath: string,
-  init?: { method?: string; body?: unknown; idempotencyKey?: string }
+  init?: {
+    method?: string;
+    body?: unknown;
+    idempotencyKey?: string;
+    extraHeaders?: Record<string, string>;
+  }
 ) {
   const method = init?.method || 'GET';
   const headers: Record<string, string> = {
     Authorization: `Bearer ${token}`,
     ...(init?.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
     ...(init?.idempotencyKey ? { 'Idempotency-Key': init.idempotencyKey } : {}),
+    ...(init?.extraHeaders || {}),
   };
   const res = await workerApp.fetch(
     new Request(`https://example.workers.dev${urlPath}`, {
@@ -616,3 +622,307 @@ test('CRM, quotes/orders->AR invoices, contracts, loyalty, gift cards, layaway/d
   assert.equal(blockedZeroCapRedeem.status, 409);
   assert.equal(blockedZeroCapRedeem.data.error?.code, 'EXCEEDS_LOYALTY_CAP');
 });
+
+test('Cashier can add and enroll a new loyalty customer and earn points via POS sales & commerce orders', async () => {
+  const { sqlite, env } = createMigratedTestEnv();
+  seedVendorTenant(sqlite, { uid: 'biz_loy_a', username: 'loy_shop_a', token: 'tok_loy_a' });
+  seedVendorTenant(sqlite, { uid: 'biz_loy_b', username: 'loy_shop_b', token: 'tok_loy_b' });
+
+  const nowIso = new Date().toISOString();
+  const paidUntil = new Date(Date.now() + 90 * 86_400_000).toISOString();
+  const seedPayloadWithSku = (bizUid: string) =>
+    JSON.stringify({
+      skus: [
+        {
+          id: `sku_${bizUid}_1`,
+          name: 'Cooking Oil 1L',
+          category: 'Shopping',
+          unit: 'bottle',
+          cost_price: 180,
+          sell_price: 250,
+          units_remaining: 50,
+          reorder_level: 5,
+          published: true,
+          tax_ty_cd: 'B',
+          updated: nowIso,
+        },
+      ],
+      sales: [],
+      restocks: [],
+      dispatches: [],
+      subscription_tier: 'enterprise',
+      subscription_billing: 'monthly',
+      subscription_paid_until: paidUntil,
+      etims_config: {
+        mode: 'disabled',
+        tax_regime: 'vat_registered',
+        tin: '',
+        bhf_id: '00',
+        dvc_srl_no: '',
+        env: 'sandbox',
+        has_cmc_key: false,
+        vscu_endpoint_url: 'http://127.0.0.1:8088',
+        default_tax_ty_cd: 'B',
+        prices_tax_inclusive: true,
+        catering_or_levy_pct: 0,
+        auto_fiscalize_pos: false,
+        last_invc_no: 0,
+        last_synced_at: null,
+      },
+    });
+  sqlite
+    .prepare('UPDATE vendor_states SET payload = ? WHERE uid = ?')
+    .run(seedPayloadWithSku('biz_loy_a'), 'biz_loy_a');
+  sqlite
+    .prepare('UPDATE vendor_states SET payload = ? WHERE uid = ?')
+    .run(seedPayloadWithSku('biz_loy_b'), 'biz_loy_b');
+
+  const cashierHeaders = {
+    'x-staff-id': 'staff_cashier_1',
+    'x-staff-role': 'cashier',
+  };
+
+  // 1. Validation: missing name & customer_id returns 400 MISSING_NAME
+  const missingNameRes = await apiJson(env, 'tok_loy_a', '/api/v2/crm/loyalty/enroll', {
+    method: 'POST',
+    idempotencyKey: 'k_cashier_enroll_bad',
+    extraHeaders: cashierHeaders,
+    body: { phone: '0722111222' },
+  });
+  assert.equal(missingNameRes.status, 400);
+  assert.equal(missingNameRes.data.error?.code, 'MISSING_NAME');
+
+  // 2. Cashier enrolls a brand-new loyalty customer (credit_limit_minor must be forced to 0 for cashier)
+  const enrollRes = await apiJson(env, 'tok_loy_a', '/api/v2/crm/loyalty/enroll', {
+    method: 'POST',
+    idempotencyKey: 'k_cashier_enroll_1',
+    extraHeaders: cashierHeaders,
+    body: {
+      name: 'Amina Otieno',
+      phone: '0722111222',
+      email: 'amina@example.com',
+      credit_limit_minor: 5000000,
+    },
+  });
+  assert.equal(enrollRes.status, 201);
+  assert.equal(enrollRes.data.ok, true);
+  assert.equal(enrollRes.data.customer_created, true);
+  assert.equal(enrollRes.data.already_enrolled, false);
+  assert.equal(enrollRes.data.customer.name, 'Amina Otieno');
+  assert.equal(enrollRes.data.customer.phone, '0722111222');
+  assert.equal(enrollRes.data.customer.credit_limit_minor, 0);
+  assert.equal(enrollRes.data.account.points_balance, 0);
+  assert.equal(enrollRes.data.account.tier_code, 'STANDARD');
+  assert.ok(enrollRes.data.active_rule);
+
+  const enrolledCustomerId = enrollRes.data.customer.id as string;
+
+  // 3. Re-enrolling same phone with a new idempotency key reuses existing customer & account (no duplicate)
+  const duplicateEnrollRes = await apiJson(env, 'tok_loy_a', '/api/v2/crm/loyalty/enroll', {
+    method: 'POST',
+    idempotencyKey: 'k_cashier_enroll_2',
+    extraHeaders: cashierHeaders,
+    body: {
+      name: 'Amina Otieno',
+      phone: '0722111222',
+    },
+  });
+  assert.equal(duplicateEnrollRes.status, 201);
+  assert.equal(duplicateEnrollRes.data.customer_created, false);
+  assert.equal(duplicateEnrollRes.data.already_enrolled, true);
+  assert.equal(duplicateEnrollRes.data.customer.id, enrolledCustomerId);
+
+  const custCountRow = sqlite
+    .prepare('SELECT COUNT(*) AS cnt FROM ar_customers WHERE business_id = ? AND phone = ?')
+    .get('biz_loy_a', '0722111222') as { cnt: number };
+  assert.equal(custCountRow.cnt, 1);
+
+  // 4. Cashier RBAC: can read loyalty accounts (sales.read), blocked from arbitrary manual earn (ledger.post)
+  const listAccountsRes = await apiJson(env, 'tok_loy_a', '/api/v2/crm/loyalty/accounts', {
+    extraHeaders: cashierHeaders,
+  });
+  assert.equal(listAccountsRes.status, 200);
+  assert.ok(
+    (listAccountsRes.data.accounts as Array<{ customer_id: string }>).some(
+      (a) => a.customer_id === enrolledCustomerId
+    )
+  );
+
+  const blockedManualEarn = await apiJson(env, 'tok_loy_a', '/api/v2/crm/loyalty/earn', {
+    method: 'POST',
+    idempotencyKey: 'k_cashier_manual_earn_blocked',
+    extraHeaders: cashierHeaders,
+    body: {
+      customer_id: enrolledCustomerId,
+      spend_minor: 500000,
+    },
+  });
+  assert.equal(blockedManualEarn.status, 403);
+
+  // 5. Cashier completes a POS sale for the newly enrolled loyalty customer -> awards points + balanced GL journal
+  const posSaleRes = await apiJson(env, 'tok_loy_a', '/api/business/sales', {
+    method: 'POST',
+    extraHeaders: cashierHeaders,
+    body: {
+      date: '2026-12-06',
+      loyalty_customer_id: enrolledCustomerId,
+      items: [
+        {
+          sku_id: 'sku_biz_loy_a_1',
+          qty: 2,
+          unit_price: 250, // 500 KES = 50,000 minor -> default 1 pt per 10,000 minor = 5 pts
+          payment_method: 'cash',
+        },
+      ],
+    },
+  });
+  assert.equal(posSaleRes.status, 200);
+  assert.equal(posSaleRes.data.loyalty_customer_id, enrolledCustomerId);
+  assert.equal(posSaleRes.data.loyalty_earned_points, 5);
+  assert.equal(posSaleRes.data.loyalty_points_balance, 5);
+
+  const loyTxnRow = sqlite
+    .prepare(
+      `SELECT points_delta, journal_id, reference_type, reference_id
+       FROM loyalty_transactions
+       WHERE business_id = ? AND customer_id = ? AND txn_type = 'EARN'
+       ORDER BY created_at DESC LIMIT 1`
+    )
+    .get('biz_loy_a', enrolledCustomerId) as {
+    points_delta: number;
+    journal_id: string | null;
+    reference_type: string;
+    reference_id: string;
+  };
+  assert.equal(loyTxnRow.points_delta, 5);
+  assert.equal(loyTxnRow.reference_type, 'POS_SALE');
+  assert.equal(loyTxnRow.reference_id, posSaleRes.data.receipt_id);
+  assert.ok(loyTxnRow.journal_id);
+  assertJournalBalanced(sqlite, 'biz_loy_a', loyTxnRow.journal_id);
+
+  // 6. V2 sync mode: vendor_sales row + /api/v2/crm/loyalty/award-sale (with cashier role + non-double-awarding)
+  const v2ReceiptId = 'rcpt_v2_loy_1';
+  const v2SaleUuid = 'uuid_v2_loy_1';
+  sqlite
+    .prepare(
+      `INSERT INTO vendor_sales (
+        business_id, id, legal_entity_id, branch_id, receipt_no, sale_uuid, channel, sale_date,
+        created_at, rcpt_ty_cd, payment_method, total_minor, profit_minor, paid, rev, updated_at
+      ) VALUES (?, ?, ?, 'main', 'MZ-V2-001', ?, 'pos', '2026-12-06', ?, 'S', 'cash', 30000, 9000, 1, 1, ?)`
+    )
+    .run('biz_loy_a', v2ReceiptId, 'ent_biz_loy_a', v2SaleUuid, nowIso, nowIso);
+
+  const awardV2SaleRes = await apiJson(env, 'tok_loy_a', '/api/v2/crm/loyalty/award-sale', {
+    method: 'POST',
+    idempotencyKey: 'k_cashier_award_v2_sale_1',
+    extraHeaders: cashierHeaders,
+    body: {
+      customer_id: enrolledCustomerId,
+      sale_id: v2ReceiptId,
+      sale_uuid: v2SaleUuid,
+    },
+  });
+  assert.equal(awardV2SaleRes.status, 201);
+  assert.equal(awardV2SaleRes.data.earned_points, 3); // 30,000 minor = 3 pts
+  assert.equal(awardV2SaleRes.data.points_balance, 8);
+
+  const awardV2SaleNoDouble = await apiJson(env, 'tok_loy_a', '/api/v2/crm/loyalty/award-sale', {
+    method: 'POST',
+    idempotencyKey: 'k_cashier_award_v2_sale_2_diff_key',
+    extraHeaders: cashierHeaders,
+    body: {
+      customer_id: enrolledCustomerId,
+      sale_id: v2ReceiptId,
+    },
+  });
+  assert.equal(awardV2SaleNoDouble.status, 201);
+  assert.equal(awardV2SaleNoDouble.data.earned_points, 3);
+  assert.equal(awardV2SaleNoDouble.data.points_balance, 8);
+
+  // 7. Commerce order completed by cashier also awards points to enrolled customer
+  sqlite
+    .prepare(
+      `INSERT INTO vendor_skus (
+        business_id, id, sku_code, name, category, unit,
+        cost_price_minor, sell_price_minor, tax_ty_cd, published, updated_at
+      ) VALUES ('biz_loy_a', 'sku_biz_loy_a_1', 'OIL-1L', 'Cooking Oil 1L', 'Shopping', 'bottle', 18000, 20000, 'B', 1, ?)`
+    )
+    .run(nowIso);
+  sqlite
+    .prepare(
+      `INSERT INTO vendor_stock_levels (business_id, sku_id, warehouse_id, qty, updated_at)
+       VALUES ('biz_loy_a', 'sku_biz_loy_a_1', 'default', 50, ?)`
+    )
+    .run(nowIso);
+  sqlite
+    .prepare(
+      `INSERT INTO inventory_cost_layers (
+        id, business_id, branch_id, warehouse_id, sku_id, category, layer_type,
+        receipt_date, source_type, source_id, unit_cost_minor,
+        original_qty, remaining_qty, remaining_value_minor, status,
+        created_at, updated_at
+      ) VALUES ('icl_loy_oil', 'biz_loy_a', 'main', 'default', 'sku_biz_loy_a_1', 'Shopping', 'FIFO', '2026-01-01', 'OPENING_BALANCE', 'open_oil', 18000, 50, 50, 900000, 'ACTIVE', ?, ?)`
+    )
+    .run(nowIso, nowIso);
+
+  const orderRes = await apiJson(env, 'tok_loy_a', '/api/v2/commerce/orders', {
+    method: 'POST',
+    idempotencyKey: 'k_cashier_ord_loy_1',
+    extraHeaders: cashierHeaders,
+    body: {
+      customer_id: enrolledCustomerId,
+      channel: 'RETAIL',
+      order_date: '2026-12-06',
+      payment_method: 'cash',
+      lines: [
+        {
+          sku_id: 'sku_biz_loy_a_1',
+          qty: 1, // 20,000 minor = 2 pts
+        },
+      ],
+    },
+  });
+  assert.equal(orderRes.status, 201);
+  assert.equal(orderRes.data.order.loyalty_earned_points, 2);
+
+  const finalAcctRow = sqlite
+    .prepare(
+      `SELECT points_balance, lifetime_earned
+       FROM loyalty_accounts
+       WHERE business_id = ? AND customer_id = ?`
+    )
+    .get('biz_loy_a', enrolledCustomerId) as { points_balance: number; lifetime_earned: number };
+  assert.equal(finalAcctRow.points_balance, 10);
+  assert.equal(finalAcctRow.lifetime_earned, 10);
+
+  // 8. Cross-tenant isolation: Tenant B cannot enroll into Tenant A or use Tenant A's loyalty_customer_id
+  const crossEnroll = await apiJson(env, 'tok_loy_b', '/api/v2/crm/loyalty/enroll', {
+    method: 'POST',
+    idempotencyKey: 'k_cross_enroll_1',
+    extraHeaders: cashierHeaders,
+    body: {
+      business_id: 'biz_loy_a',
+      name: 'Intruder Customer',
+    },
+  });
+  assert.equal(crossEnroll.status, 403);
+
+  const crossPosSale = await apiJson(env, 'tok_loy_b', '/api/business/sales', {
+    method: 'POST',
+    extraHeaders: cashierHeaders,
+    body: {
+      date: '2026-12-06',
+      loyalty_customer_id: enrolledCustomerId,
+      items: [
+        {
+          sku_id: 'sku_biz_loy_b_1',
+          qty: 1,
+          unit_price: 250,
+          payment_method: 'cash',
+        },
+      ],
+    },
+  });
+  assert.equal(crossPosSale.status, 404);
+});
+

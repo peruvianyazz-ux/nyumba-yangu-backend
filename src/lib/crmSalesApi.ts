@@ -40,11 +40,13 @@ async function crmRequest<T>(
   path: string,
   token?: string | null,
   body?: unknown,
-  idempotencyPrefix = 'crm'
+  idempotencyPrefix = 'crm',
+  extraHeaders?: Record<string, string>
 ): Promise<T> {
   const headers: Record<string, string> = {
     Accept: 'application/json',
     'X-Requested-With': 'maze-web',
+    ...(extraHeaders || {}),
   };
   const effectiveToken = token || getStoredToken();
   if (effectiveToken) {
@@ -401,13 +403,73 @@ export async function upsertLoyaltyRule(
   return res.rule;
 }
 
-export async function listLoyaltyAccounts(token?: string | null): Promise<LoyaltyAccountRecord[]> {
+export async function listLoyaltyAccounts(
+  token?: string | null,
+  extraHeaders?: Record<string, string>
+): Promise<LoyaltyAccountRecord[]> {
   const res = await crmRequest<{ accounts: LoyaltyAccountRecord[] }>(
     'GET',
     '/api/v2/crm/loyalty/accounts',
-    token
+    token,
+    undefined,
+    'crm',
+    extraHeaders
   );
   return res.accounts || [];
+}
+
+export async function enrollLoyaltyCustomer(
+  input: {
+    customer_id?: string;
+    name?: string;
+    phone?: string;
+    email?: string;
+    notes?: string;
+    credit_limit_minor?: number;
+    force_new?: boolean;
+  },
+  token?: string | null,
+  extraHeaders?: Record<string, string>
+): Promise<{
+  ok: boolean;
+  customer_created: boolean;
+  already_enrolled: boolean;
+  customer: ArCustomerRecord;
+  account: LoyaltyAccountRecord;
+  active_rule: LoyaltyRuleRow | null;
+}> {
+  return crmRequest(
+    'POST',
+    '/api/v2/crm/loyalty/enroll',
+    token,
+    input,
+    'loyenr',
+    extraHeaders
+  );
+}
+
+export async function awardLoyaltyPointsForPosSale(
+  input: {
+    customer_id: string;
+    sale_id?: string;
+    sale_uuid?: string;
+  },
+  token?: string | null,
+  extraHeaders?: Record<string, string>
+): Promise<{
+  ok: boolean;
+  earned_points: number;
+  points_balance: number;
+  account: LoyaltyAccountRecord;
+}> {
+  return crmRequest(
+    'POST',
+    '/api/v2/crm/loyalty/award-sale',
+    token,
+    input,
+    'loyawd',
+    extraHeaders
+  );
 }
 
 export async function listLoyaltyTransactions(token?: string | null): Promise<LoyaltyTransactionRecord[]> {

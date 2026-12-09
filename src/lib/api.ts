@@ -1394,7 +1394,8 @@ export const api = {
     redeemCode?: string,
     b2bOrderId?: string,
     approvalId?: string,
-    extraHeaders?: Record<string, string>
+    extraHeaders?: Record<string, string>,
+    loyaltyCustomerId?: string
   ) =>
     requestJson<{
       skus: VendorSku[];
@@ -1406,6 +1407,9 @@ export const api = {
       pos_audit_events?: PosAuditEvent[];
       idempotent_replay?: boolean;
       state_version?: string | null;
+      loyalty_customer_id?: string;
+      loyalty_earned_points?: number;
+      loyalty_points_balance?: number;
     }>(
       'POST',
       '/api/business/sales',
@@ -1416,6 +1420,9 @@ export const api = {
         ...(redeemCode && redeemCode.trim() ? { redeem_code: redeemCode.trim().toUpperCase() } : {}),
         ...(b2bOrderId && b2bOrderId.trim() ? { b2b_order_id: b2bOrderId.trim() } : {}),
         ...(approvalId ? { approval_id: approvalId } : {}),
+        ...(loyaltyCustomerId && loyaltyCustomerId.trim()
+          ? { loyalty_customer_id: loyaltyCustomerId.trim() }
+          : {}),
       },
       token,
       extraHeaders,

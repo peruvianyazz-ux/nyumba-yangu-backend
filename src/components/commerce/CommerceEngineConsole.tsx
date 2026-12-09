@@ -40,6 +40,7 @@ import {
   upsertSkuPriceTier,
   type CommerceCustomerRow,
 } from '../../lib/commerceApi.ts';
+import { enrollLoyaltyCustomer } from '../../lib/crmSalesApi.ts';
 import type {
   CommerceOrderChannel,
   CommerceOrderRecord,
@@ -176,6 +177,10 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
     { sku_id: '', qty: '1' },
   ]);
   const [quoteResult, setQuoteResult] = useState<CommerceQuoteSummary | null>(null);
+  const [enrollOpen, setEnrollOpen] = useState(false);
+  const [enrollName, setEnrollName] = useState('');
+  const [enrollPhone, setEnrollPhone] = useState('');
+  const [enrollEmail, setEnrollEmail] = useState('');
 
   // Promotion & Coupon forms
   const [promoCode, setPromoCode] = useState('');
@@ -486,6 +491,32 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
       onRefreshErp?.();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Failed to post commerce order.', 'err');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleEnrollCustomerForOrder = async () => {
+    if (!enrollName.trim() || isReadOnlyRole) return;
+    setBusy(true);
+    try {
+      const res = await enrollLoyaltyCustomer(
+        {
+          name: enrollName.trim(),
+          phone: enrollPhone.trim() || undefined,
+          email: enrollEmail.trim() || undefined,
+        },
+        sessionToken
+      );
+      setOrdCustomerId(res.customer.id);
+      setEnrollName('');
+      setEnrollPhone('');
+      setEnrollEmail('');
+      setEnrollOpen(false);
+      onNotify(`${res.customer.name} added & enrolled for loyalty points.`, 'ok');
+      await loadAll();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to enroll customer.', 'err');
     } finally {
       setBusy(false);
     }
@@ -1194,6 +1225,52 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                   <option value="credit">Customer Credit (AR)</option>
                 </select>
               </div>
+
+              {!isReadOnlyRole && (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEnrollOpen((v) => !v)}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:underline"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    {enrollOpen ? 'Hide Loyalty Enrollment' : 'New Loyalty Customer'}
+                  </button>
+                  {enrollOpen && (
+                    <div className="w-full rounded border border-emerald-200 bg-emerald-50/50 p-2.5 grid grid-cols-1 sm:grid-cols-4 gap-2">
+                      <input
+                        type="text"
+                        placeholder="Customer Name *"
+                        value={enrollName}
+                        onChange={(e) => setEnrollName(e.target.value)}
+                        className="border border-slate-300 rounded px-2 py-1 text-xs bg-white"
+                      />
+                      <input
+                        type="tel"
+                        placeholder="Phone (07...)"
+                        value={enrollPhone}
+                        onChange={(e) => setEnrollPhone(e.target.value)}
+                        className="border border-slate-300 rounded px-2 py-1 text-xs bg-white"
+                      />
+                      <input
+                        type="email"
+                        placeholder="Email (optional)"
+                        value={enrollEmail}
+                        onChange={(e) => setEnrollEmail(e.target.value)}
+                        className="border border-slate-300 rounded px-2 py-1 text-xs bg-white"
+                      />
+                      <button
+                        type="button"
+                        disabled={busy || !enrollName.trim()}
+                        onClick={() => void handleEnrollCustomerForOrder()}
+                        className="rounded bg-emerald-700 text-white px-2.5 py-1 text-xs font-semibold disabled:opacity-50"
+                      >
+                        Add &amp; Enroll
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div className="space-y-1.5">
                 {ordLines.map((ln, idx) => (

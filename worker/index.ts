@@ -266,6 +266,7 @@ import { kesToMinor } from '../src/shared/migration/normalizeVendorState.ts';
 import { applyCommercePublishFilterToListings } from './modules/commerce/consumerPublish.ts';
 import { GuardError } from './modules/_shared/guards.ts';
 import { createModuleRouter, mountModules } from './modules/registry.ts';
+import { awardLoyaltyPointsForSale } from './modules/crmSales/routes.ts';
 import { appendAuditEventD1, enforceRules } from './modules/governance/enforce.ts';
 import { runScheduledJobsBatch } from './modules/jobs/scheduled.ts';
 
@@ -7555,6 +7556,19 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         if (!Array.isArray(itemsRaw) || itemsRaw.length === 0) {
           return json({ error: 'Select at least one SKU sale' }, 400);
         }
+        const loyaltyCustomerId =
+          typeof body.loyalty_customer_id === 'string'
+            ? body.loyalty_customer_id.trim().slice(0, 64)
+            : '';
+        if (loyaltyCustomerId) {
+          const loyaltyCustRow = await env.DB
+            .prepare('SELECT id FROM ar_customers WHERE business_id = ? AND id = ? LIMIT 1')
+            .bind(user.uid, loyaltyCustomerId)
+            .first<{ id: string }>();
+          if (!loyaltyCustRow) {
+            return json({ error: 'Selected loyalty customer was not found for this business.' }, 404);
+          }
+        }
         const cleanDate = String(body.date || todayIso(env)).slice(0, 10) || todayIso(env);
         const stamp = nowUtcIso();
         let requestedReceiptId = '';
@@ -8344,6 +8358,47 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             }).catch(() => undefined);
           }
         }
+        let loyaltyAwardResult: {
+          customer_id: string;
+          earned_points: number;
+          points_balance: number;
+        } | null = null;
+        if (loyaltyCustomerId && Array.isArray(commitMeta.addedSales) && commitMeta.addedSales.length > 0) {
+          const totalOrderKes = commitMeta.addedSales.reduce((acc, row) => acc + Number(row.total || 0), 0);
+          const totalOrderMinor = Math.max(0, Math.round(totalOrderKes * 100));
+          if (totalOrderMinor > 0) {
+            try {
+              const bizRow = await env.DB
+                .prepare('SELECT legal_entity_id FROM businesses WHERE id = ? LIMIT 1')
+                .bind(user.uid)
+                .first<{ legal_entity_id: string | null }>()
+                .catch(() => null);
+              const awardRes = await awardLoyaltyPointsForSale(
+                env.DB as unknown as Parameters<typeof awardLoyaltyPointsForSale>[0],
+                {
+                  businessId: user.uid,
+                  legalEntityId: bizRow?.legal_entity_id || user.uid,
+                  branchId: saleBranchId,
+                  customerId: loyaltyCustomerId,
+                  spendMinor: totalOrderMinor,
+                  entryDate: cleanDate,
+                  referenceType: 'POS_SALE',
+                  referenceId: commitMeta.batchReceiptId,
+                  referenceNo: commitMeta.batchReceiptNo,
+                  idempotencyKey: `pos_loy_${commitMeta.batchReceiptId}`,
+                  actorUid: saleActorUid,
+                }
+              );
+              loyaltyAwardResult = {
+                customer_id: loyaltyCustomerId,
+                earned_points: awardRes.earned_points,
+                points_balance: awardRes.points_balance,
+              };
+            } catch (err) {
+              console.warn('[pos/loyalty_award]', err);
+            }
+          }
+        }
         if (Array.isArray(commitMeta.incomingAudit) && commitMeta.incomingAudit.length > 0) {
           await ensureExtendedTables(env.DB);
           const auditStmts = commitMeta.incomingAudit.map((ev) =>
@@ -8386,6 +8441,13 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           mpesa_c2b_pool: (finalState.mpesa_c2b_pool || []).slice(0, 40),
           pos_audit_events: (finalState.pos_audit_events || []).slice(0, 150),
           state_version: finalVersion,
+          ...(loyaltyAwardResult
+            ? {
+                loyalty_customer_id: loyaltyAwardResult.customer_id,
+                loyalty_earned_points: loyaltyAwardResult.earned_points,
+                loyalty_points_balance: loyaltyAwardResult.points_balance,
+              }
+            : {}),
         });
       }
 

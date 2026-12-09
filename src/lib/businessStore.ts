@@ -2491,7 +2491,8 @@ export const businessStore = {
     redeemCode?: string,
     b2bOrderId?: string,
     approvalId?: string,
-    extraHeaders?: Record<string, string>
+    extraHeaders?: Record<string, string>,
+    loyaltyCustomerId?: string
   ): Promise<RecordVendorSalesResponse> => {
     if (!isV2BusinessSyncEnabled()) {
       return api.recordVendorSales(
@@ -2503,7 +2504,8 @@ export const businessStore = {
         redeemCode,
         b2bOrderId,
         approvalId,
-        extraHeaders
+        extraHeaders,
+        loyaltyCustomerId
       );
     }
 

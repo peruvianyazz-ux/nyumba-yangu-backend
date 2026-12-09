@@ -30,11 +30,13 @@ async function arRequest<T>(
   path: string,
   token?: string | null,
   body?: unknown,
-  idempotencyPrefix = 'ar'
+  idempotencyPrefix = 'ar',
+  extraHeaders?: Record<string, string>
 ): Promise<T> {
   const headers: Record<string, string> = {
     Accept: 'application/json',
     'X-Requested-With': 'maze-web',
+    ...(extraHeaders || {}),
   };
   const effectiveToken = token || getStoredToken();
   if (effectiveToken) {
@@ -79,11 +81,17 @@ async function arRequest<T>(
   return parsed as unknown as T;
 }
 
-export async function listArCustomers(token?: string | null): Promise<ArCustomerRecord[]> {
+export async function listArCustomers(
+  token?: string | null,
+  extraHeaders?: Record<string, string>
+): Promise<ArCustomerRecord[]> {
   const res = await arRequest<{ ok: boolean; customers: ArCustomerRecord[] }>(
     'GET',
     '/api/v2/ar/customers',
-    token
+    token,
+    undefined,
+    'ar',
+    extraHeaders
   );
   return res.customers || [];
 }
@@ -102,14 +110,16 @@ export async function upsertArCustomer(
     status?: ArCustomerStatus;
     notes?: string;
   },
-  token?: string | null
+  token?: string | null,
+  extraHeaders?: Record<string, string>
 ): Promise<ArCustomerRecord> {
   const res = await arRequest<{ ok: boolean; customer: ArCustomerRecord }>(
     'POST',
     '/api/v2/ar/customers',
     token,
     input,
-    'arcust'
+    'arcust',
+    extraHeaders
   );
   return res.customer;
 }

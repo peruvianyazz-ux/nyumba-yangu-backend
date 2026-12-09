@@ -2488,6 +2488,285 @@ export const crmSalesModule: WorkerModule = {
       return jsonResponse({ ok: true, business_id: businessId, accounts: res.results || [] });
     });
 
+    router.post('/api/v2/crm/loyalty/enroll', async ({ request, env }) => {
+      const ctx = await requireBusiness(request, env);
+      const body = await readJsonBody(request);
+      const businessId = resolveBusinessId(ctx, body.business_id);
+      const branchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'sales.create', branchId);
+      const idempotencyKey = requireIdempotencyKey(request, body);
+
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
+
+      const requestedCustomerId = cleanText(body.customer_id, 64);
+      const nameInput = cleanText(body.name, 120);
+      const phoneInput = cleanText(body.phone, 32);
+      const emailInput = cleanText(body.email, 120);
+      const notesInput = cleanText(body.notes, 200);
+      const forceNew = body.force_new === true;
+
+      if (!requestedCustomerId && !nameInput) {
+        throw new GuardError(
+          400,
+          'MISSING_NAME',
+          'Customer name is required to enroll for loyalty points.'
+        );
+      }
+
+      const nowIso = new Date().toISOString();
+      const todayIso = nowIso.slice(0, 10);
+      const actorUid = ctx.staff_id || ctx.uid;
+      let customer: ArCustomerRecord;
+      let customerCreated = false;
+
+      if (requestedCustomerId) {
+        customer = await requireCustomer(env.DB, businessId, requestedCustomerId);
+      } else {
+        const existingByPhone =
+          phoneInput && !forceNew
+            ? await env.DB.prepare(
+                'SELECT * FROM ar_customers WHERE business_id = ? AND phone = ? LIMIT 1'
+              )
+                .bind(businessId, phoneInput)
+                .first<ArCustomerRecord>()
+            : null;
+        if (existingByPhone) {
+          customer = existingByPhone;
+        } else {
+          const coa = await ensureCrmCoaAccounts(env.DB, businessId);
+          const receivableCode = resolveCrmReceivableAccount(coa, null);
+          const requestedCreditLimit =
+            ctx.role === 'cashier' ? 0 : Math.max(0, cleanIntMinor(body.credit_limit_minor));
+          const customerId = nextId('arcust');
+          customer = {
+            id: customerId,
+            business_id: businessId,
+            branch_id: branchId,
+            name: nameInput!,
+            phone: phoneInput,
+            email: emailInput,
+            kra_pin: null,
+            credit_limit_minor: requestedCreditLimit,
+            credit_limit_enforced: 1,
+            payment_terms_days: 30,
+            receivable_account_code: receivableCode,
+            status: 'ACTIVE',
+            notes: notesInput || 'Enrolled for loyalty program',
+            rev: 1,
+            created_at: nowIso,
+            updated_at: nowIso,
+          };
+          customerCreated = true;
+        }
+      }
+
+      const [rules, existingAcct] = await Promise.all([
+        ensureLoyaltyRulesSeeded(env.DB, businessId),
+        env.DB.prepare(
+          'SELECT * FROM loyalty_accounts WHERE business_id = ? AND customer_id = ? LIMIT 1'
+        )
+          .bind(businessId, customer.id)
+          .first<LoyaltyAccountRecord>(),
+      ]);
+      const activeRule = resolveEffectiveLoyaltyRule(rules, todayIso);
+      const alreadyEnrolled = Boolean(existingAcct);
+
+      const account: LoyaltyAccountRecord = existingAcct
+        ? {
+            ...existingAcct,
+            customer_name: customer.name,
+            updated_at: nowIso,
+          }
+        : {
+            business_id: businessId,
+            customer_id: customer.id,
+            customer_name: customer.name,
+            points_balance: 0,
+            lifetime_earned: 0,
+            lifetime_redeemed: 0,
+            tier_code: 'STANDARD',
+            updated_at: nowIso,
+          };
+
+      const payload = {
+        ok: true,
+        business_id: businessId,
+        customer_created: customerCreated,
+        already_enrolled: alreadyEnrolled,
+        customer,
+        account,
+        active_rule: activeRule,
+      };
+
+      const statements: D1Statement[] = [];
+      if (customerCreated) {
+        statements.push(
+          env.DB.prepare(
+            `INSERT INTO ar_customers (
+              id, business_id, branch_id, name, phone, email, kra_pin, credit_limit_minor,
+              credit_limit_enforced, payment_terms_days, receivable_account_code, status,
+              notes, rev, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+          ).bind(
+            customer.id,
+            businessId,
+            branchId,
+            customer.name,
+            customer.phone,
+            customer.email,
+            customer.kra_pin,
+            customer.credit_limit_minor,
+            1,
+            customer.payment_terms_days,
+            customer.receivable_account_code,
+            customer.status,
+            customer.notes,
+            nowIso,
+            nowIso
+          )
+        );
+      }
+
+      statements.push(
+        env.DB.prepare(
+          `INSERT INTO loyalty_accounts (
+            business_id, customer_id, points_balance, lifetime_earned, lifetime_redeemed, tier_code, updated_at
+          ) VALUES (?, ?, 0, 0, 0, 'STANDARD', ?)
+          ON CONFLICT(business_id, customer_id) DO UPDATE SET
+            updated_at = excluded.updated_at`
+        ).bind(businessId, customer.id, nowIso),
+        buildIdempotencyStatement(
+          env.DB,
+          businessId,
+          idempotencyKey,
+          'loyalty_accounts',
+          customer.id,
+          payload,
+          nowIso
+        )
+      );
+
+      await runBatches(env.DB, statements);
+
+      await appendAuditEventD1(env.DB, {
+        businessId,
+        branchId,
+        eventType: 'LOYALTY_CUSTOMER_ENROLLED',
+        entityType: 'loyalty_account',
+        entityId: customer.id,
+        actorUid,
+        actorRole: ctx.role,
+        payload: {
+          customer_id: customer.id,
+          customer_name: customer.name,
+          customer_created: customerCreated,
+          already_enrolled: alreadyEnrolled,
+        },
+        createdAt: nowIso,
+      }).catch(() => undefined);
+
+      return jsonResponse(payload, 201);
+    });
+
+    router.post('/api/v2/crm/loyalty/award-sale', async ({ request, env }) => {
+      const ctx = await requireBusiness(request, env);
+      const body = await readJsonBody(request);
+      const businessId = resolveBusinessId(ctx, body.business_id);
+      const branchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'sales.create', branchId);
+      const idempotencyKey = requireIdempotencyKey(request, body);
+
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
+
+      const customerId = cleanText(body.customer_id, 64);
+      const saleIdInput = cleanText(body.sale_id, 64) || cleanText(body.receipt_id, 64);
+      const saleUuidInput = cleanText(body.sale_uuid, 64);
+      if (!customerId) {
+        throw new GuardError(400, 'MISSING_CUSTOMER', 'customer_id is required.');
+      }
+      if (!saleIdInput && !saleUuidInput) {
+        throw new GuardError(400, 'MISSING_SALE', 'sale_id or sale_uuid is required.');
+      }
+
+      const saleRow = saleIdInput
+        ? await env.DB.prepare(
+            `SELECT id, branch_id, receipt_no, sale_date, rcpt_ty_cd, total_minor
+             FROM vendor_sales
+             WHERE business_id = ? AND id = ? AND deleted_at IS NULL
+             LIMIT 1`
+          )
+            .bind(businessId, saleIdInput)
+            .first<{
+              id: string;
+              branch_id: string | null;
+              receipt_no: string | null;
+              sale_date: string;
+              rcpt_ty_cd: string | null;
+              total_minor: number;
+            }>()
+        : await env.DB.prepare(
+            `SELECT id, branch_id, receipt_no, sale_date, rcpt_ty_cd, total_minor
+             FROM vendor_sales
+             WHERE business_id = ? AND sale_uuid = ? AND deleted_at IS NULL
+             LIMIT 1`
+          )
+            .bind(businessId, saleUuidInput!)
+            .first<{
+              id: string;
+              branch_id: string | null;
+              receipt_no: string | null;
+              sale_date: string;
+              rcpt_ty_cd: string | null;
+              total_minor: number;
+            }>();
+
+      if (!saleRow) {
+        throw new GuardError(404, 'SALE_NOT_FOUND', 'Committed POS sale was not found.');
+      }
+      if (saleRow.rcpt_ty_cd === 'R') {
+        throw new GuardError(400, 'INVALID_SALE_TYPE', 'Credit note refunds cannot earn loyalty points.');
+      }
+
+      const saleBranchId = saleRow.branch_id || branchId;
+      const legalEntityId = ctx.branch_legal_entity_map[saleBranchId] || ctx.legal_entity_id;
+      const actorUid = ctx.staff_id || ctx.uid;
+
+      const awardResult = await awardLoyaltyPointsForSale(env.DB, {
+        businessId,
+        legalEntityId,
+        branchId: saleBranchId,
+        customerId,
+        spendMinor: Math.max(0, cleanIntMinor(saleRow.total_minor)),
+        entryDate: (saleRow.sale_date || new Date().toISOString()).slice(0, 10),
+        referenceType: 'POS_SALE',
+        referenceId: saleRow.id,
+        referenceNo: saleRow.receipt_no || undefined,
+        idempotencyKey: `v2_pos_loy_${saleRow.id}`,
+        actorUid,
+      });
+
+      const payload = {
+        ok: true,
+        business_id: businessId,
+        ...awardResult,
+      };
+      const nowIso = new Date().toISOString();
+      await runBatches(env.DB, [
+        buildIdempotencyStatement(
+          env.DB,
+          businessId,
+          idempotencyKey,
+          'loyalty_transactions',
+          awardResult.transaction?.id || saleRow.id,
+          payload,
+          nowIso
+        ),
+      ]);
+      return jsonResponse(payload, 201);
+    });
+
     router.get('/api/v2/crm/loyalty/transactions', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'sales.read');
@@ -4771,4 +5050,238 @@ export const crmSalesModule: WorkerModule = {
 
 function dbSafe(db: Env['DB']): Env['DB'] {
   return db;
+}
+
+export async function awardLoyaltyPointsForSale(
+  db: Env['DB'],
+  opts: {
+    businessId: string;
+    legalEntityId?: string;
+    branchId?: string;
+    customerId: string;
+    spendMinor: number;
+    entryDate: string;
+    referenceType: 'POS_SALE' | 'COMMERCE_ORDER';
+    referenceId: string;
+    referenceNo?: string;
+    idempotencyKey: string;
+    actorUid: string;
+  }
+): Promise<{
+  earned_points: number;
+  points_balance: number;
+  account: LoyaltyAccountRecord;
+  transaction: LoyaltyTransactionRecord | null;
+  journal_id: string | null;
+}> {
+  const customer = await requireCustomer(db, opts.businessId, opts.customerId);
+  const [existingTxn, existingAcct] = await Promise.all([
+    db
+      .prepare(
+        `SELECT * FROM loyalty_transactions
+         WHERE business_id = ? AND reference_type = ? AND reference_id = ? AND txn_type = 'EARN'
+         LIMIT 1`
+      )
+      .bind(opts.businessId, opts.referenceType, opts.referenceId)
+      .first<LoyaltyTransactionRecord>(),
+    db
+      .prepare('SELECT * FROM loyalty_accounts WHERE business_id = ? AND customer_id = ? LIMIT 1')
+      .bind(opts.businessId, customer.id)
+      .first<LoyaltyAccountRecord>(),
+  ]);
+
+  const nowIso = new Date().toISOString();
+  if (existingTxn) {
+    const account: LoyaltyAccountRecord = existingAcct
+      ? { ...existingAcct, customer_name: customer.name }
+      : {
+          business_id: opts.businessId,
+          customer_id: customer.id,
+          customer_name: customer.name,
+          points_balance: existingTxn.points_delta,
+          lifetime_earned: existingTxn.points_delta,
+          lifetime_redeemed: 0,
+          tier_code: 'STANDARD',
+          updated_at: existingTxn.created_at || nowIso,
+        };
+    return {
+      earned_points: asIntMinor(existingTxn.points_delta),
+      points_balance: asIntMinor(account.points_balance),
+      account,
+      transaction: existingTxn,
+      journal_id: existingTxn.journal_id ?? null,
+    };
+  }
+
+  const [rules, coa] = await Promise.all([
+    ensureLoyaltyRulesSeeded(db, opts.businessId),
+    ensureCrmCoaAccounts(db, opts.businessId),
+  ]);
+
+  const entryDate = (opts.entryDate || nowIso).slice(0, 10);
+  const rule = resolveEffectiveLoyaltyRule(rules, entryDate);
+  const computed = rule
+    ? computeLoyaltyEarnPoints({
+        spendMinor: Math.max(0, cleanIntMinor(opts.spendMinor)),
+        rule,
+      })
+    : { points: 0, monetary_value_minor: 0 };
+
+  if (computed.points <= 0) {
+    const account: LoyaltyAccountRecord = existingAcct
+      ? { ...existingAcct, customer_name: customer.name }
+      : {
+          business_id: opts.businessId,
+          customer_id: customer.id,
+          customer_name: customer.name,
+          points_balance: 0,
+          lifetime_earned: 0,
+          lifetime_redeemed: 0,
+          tier_code: 'STANDARD',
+          updated_at: nowIso,
+        };
+    if (!existingAcct) {
+      await runBatches(db, [
+        db
+          .prepare(
+            `INSERT INTO loyalty_accounts (
+              business_id, customer_id, points_balance, lifetime_earned, lifetime_redeemed, tier_code, updated_at
+            ) VALUES (?, ?, 0, 0, 0, 'STANDARD', ?)
+            ON CONFLICT(business_id, customer_id) DO NOTHING`
+          )
+          .bind(opts.businessId, customer.id, nowIso),
+      ]);
+    }
+    return {
+      earned_points: 0,
+      points_balance: asIntMinor(account.points_balance),
+      account,
+      transaction: null,
+      journal_id: null,
+    };
+  }
+
+  const branchId = opts.branchId || 'main';
+  const legalEntityId = opts.legalEntityId || opts.businessId;
+  const txnId = nextId('loytxn');
+  const expiresAt =
+    rule && rule.points_expiry_days > 0 ? addIsoDays(entryDate, rule.points_expiry_days) : null;
+
+  let journalId: string | null = null;
+  let journalInput = null;
+  if (computed.monetary_value_minor > 0) {
+    journalInput = buildLoyaltyAccrualJournalInput({
+      business_id: opts.businessId,
+      legal_entity_id: legalEntityId,
+      branch_id: branchId,
+      txn_id: txnId,
+      entry_date: entryDate,
+      customer_id: customer.id,
+      customer_name: customer.name,
+      points: computed.points,
+      monetary_value_minor: computed.monetary_value_minor,
+      created_by: opts.actorUid,
+      created_at: nowIso,
+    });
+    journalId = journalInput.id!;
+  }
+
+  const prevBalance = existingAcct ? asIntMinor(existingAcct.points_balance) : 0;
+  const prevEarned = existingAcct ? asIntMinor(existingAcct.lifetime_earned) : 0;
+  const nextBalance = prevBalance + computed.points;
+  const nextEarned = prevEarned + computed.points;
+
+  const txn: LoyaltyTransactionRecord = {
+    id: txnId,
+    business_id: opts.businessId,
+    branch_id: branchId,
+    customer_id: customer.id,
+    customer_name: customer.name,
+    txn_type: 'EARN',
+    points_delta: computed.points,
+    monetary_value_minor: computed.monetary_value_minor,
+    reference_type: opts.referenceType,
+    reference_id: opts.referenceId,
+    journal_id: journalId,
+    expires_at: expiresAt,
+    note: opts.referenceNo
+      ? `Earned on ${opts.referenceNo}`
+      : `Earned from POS checkout (${opts.referenceId})`,
+    idempotency_key: opts.idempotencyKey,
+    created_by: opts.actorUid,
+    created_at: nowIso,
+  };
+
+  const account: LoyaltyAccountRecord = {
+    business_id: opts.businessId,
+    customer_id: customer.id,
+    customer_name: customer.name,
+    points_balance: nextBalance,
+    lifetime_earned: nextEarned,
+    lifetime_redeemed: existingAcct ? asIntMinor(existingAcct.lifetime_redeemed) : 0,
+    tier_code: existingAcct?.tier_code || 'STANDARD',
+    updated_at: nowIso,
+  };
+
+  const extraStatements: D1Statement[] = [
+    db
+      .prepare(
+        `INSERT INTO loyalty_accounts (
+          business_id, customer_id, points_balance, lifetime_earned, lifetime_redeemed, tier_code, updated_at
+        ) VALUES (?, ?, ?, ?, 0, 'STANDARD', ?)
+        ON CONFLICT(business_id, customer_id) DO UPDATE SET
+          points_balance = loyalty_accounts.points_balance + ?,
+          lifetime_earned = loyalty_accounts.lifetime_earned + ?,
+          updated_at = excluded.updated_at`
+      )
+      .bind(
+        opts.businessId,
+        customer.id,
+        computed.points,
+        computed.points,
+        nowIso,
+        computed.points,
+        computed.points
+      ),
+    db
+      .prepare(
+        `INSERT INTO loyalty_transactions (
+          id, business_id, branch_id, customer_id, txn_type, points_delta, monetary_value_minor,
+          reference_type, reference_id, journal_id, expires_at, note, idempotency_key, created_by, created_at
+        ) VALUES (?, ?, ?, ?, 'EARN', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        txn.id,
+        opts.businessId,
+        branchId,
+        customer.id,
+        txn.points_delta,
+        txn.monetary_value_minor,
+        txn.reference_type,
+        txn.reference_id,
+        journalId,
+        expiresAt,
+        txn.note,
+        opts.idempotencyKey,
+        opts.actorUid,
+        nowIso
+      ),
+  ];
+
+  if (journalInput) {
+    await postJournal(dbSafe(db), journalInput, `${opts.idempotencyKey}:j_loyearn`.slice(0, 128), {
+      coa,
+      extraStatements,
+    });
+  } else {
+    await runBatches(db, extraStatements);
+  }
+
+  return {
+    earned_points: computed.points,
+    points_balance: nextBalance,
+    account,
+    transaction: txn,
+    journal_id: journalId,
+  };
 }

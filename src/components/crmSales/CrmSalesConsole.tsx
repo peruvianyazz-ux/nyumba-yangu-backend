@@ -30,6 +30,7 @@ import {
   createSalesQuotation,
   createSupportTicket,
   earnLoyaltyPoints,
+  enrollLoyaltyCustomer,
   getCustomerFullProfile,
   getSupportTicketDetail,
   invoiceContractSchedule,
@@ -163,6 +164,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
   const [newCustName, setNewCustName] = useState('');
   const [newCustPhone, setNewCustPhone] = useState('');
   const [newCustLimitKes, setNewCustLimitKes] = useState('50000');
+  const [newCustEnrollLoyalty, setNewCustEnrollLoyalty] = useState(true);
 
   // Quotation Form
   const [qtCustomerId, setQtCustomerId] = useState('');
@@ -198,6 +200,10 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
   const [loyRuleRedeemKes, setLoyRuleRedeemKes] = useState('1');
   const [loyRuleMinPts, setLoyRuleMinPts] = useState('10');
   const [loyRuleMaxPct, setLoyRuleMaxPct] = useState('50');
+  const [loyEnrollOpen, setLoyEnrollOpen] = useState(false);
+  const [loyEnrollName, setLoyEnrollName] = useState('');
+  const [loyEnrollPhone, setLoyEnrollPhone] = useState('');
+  const [loyEnrollEmail, setLoyEnrollEmail] = useState('');
 
   const [gcCustId, setGcCustId] = useState('');
   const [gcAmountKes, setGcAmountKes] = useState('2500');
@@ -573,11 +579,16 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                           },
                           sessionToken
                         );
+                        if (newCustEnrollLoyalty) {
+                          await enrollLoyaltyCustomer({ customer_id: created.id }, sessionToken);
+                        }
                         setNewCustName('');
                         setNewCustPhone('');
                         setSelectedCustomerId(created.id);
                       },
-                      'Customer record saved'
+                      newCustEnrollLoyalty
+                        ? 'Customer saved & enrolled for loyalty points'
+                        : 'Customer record saved'
                     );
                   }}
                   className="pt-3 border-t border-[#E2E8F0] space-y-2"
@@ -606,6 +617,14 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                       className="px-2.5 py-1.5 rounded border border-[#E2E8F0] text-xs"
                     />
                   </div>
+                  <label className="flex items-center gap-2 text-[11px] text-[#475569] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={newCustEnrollLoyalty}
+                      onChange={(e) => setNewCustEnrollLoyalty(e.target.checked)}
+                    />
+                    Enroll for loyalty points
+                  </label>
                   <button
                     type="submit"
                     disabled={busy || !newCustName.trim()}
@@ -1523,7 +1542,67 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                   <span className="text-[11px] font-mono font-semibold text-[#0F5132] whitespace-nowrap">
                     Bal: {selectedAcct ? selectedAcct.points_balance : 0} pts
                   </span>
+                  <button
+                    type="button"
+                    onClick={() => setLoyEnrollOpen((v) => !v)}
+                    className="px-2 py-1 rounded border border-[#BCE6C6] bg-[#ECF9F0] text-[#0F5132] text-[11px] font-semibold whitespace-nowrap"
+                  >
+                    {loyEnrollOpen ? 'Close' : '+ New Customer'}
+                  </button>
                 </div>
+                {loyEnrollOpen && (
+                  <div className="rounded border border-[#BCE6C6] bg-[#F8FAFC] p-2 space-y-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <input
+                        type="text"
+                        placeholder="Customer Name *"
+                        value={loyEnrollName}
+                        onChange={(e) => setLoyEnrollName(e.target.value)}
+                        className="px-2 py-1 rounded border border-[#E2E8F0] bg-white text-xs"
+                      />
+                      <input
+                        type="tel"
+                        placeholder="Phone (07...)"
+                        value={loyEnrollPhone}
+                        onChange={(e) => setLoyEnrollPhone(e.target.value)}
+                        className="px-2 py-1 rounded border border-[#E2E8F0] bg-white text-xs"
+                      />
+                      <input
+                        type="email"
+                        placeholder="Email (optional)"
+                        value={loyEnrollEmail}
+                        onChange={(e) => setLoyEnrollEmail(e.target.value)}
+                        className="px-2 py-1 rounded border border-[#E2E8F0] bg-white text-xs"
+                      />
+                    </div>
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        disabled={busy || !loyEnrollName.trim()}
+                        onClick={() =>
+                          void runAction(async () => {
+                            const res = await enrollLoyaltyCustomer(
+                              {
+                                name: loyEnrollName.trim(),
+                                phone: loyEnrollPhone.trim() || undefined,
+                                email: loyEnrollEmail.trim() || undefined,
+                              },
+                              sessionToken
+                            );
+                            setLoyCustId(res.customer.id);
+                            setLoyEnrollName('');
+                            setLoyEnrollPhone('');
+                            setLoyEnrollEmail('');
+                            setLoyEnrollOpen(false);
+                          }, 'Customer added & enrolled for loyalty points')
+                        }
+                        className="px-3 py-1 rounded bg-[#0F5132] text-white text-[11px] font-semibold disabled:opacity-50"
+                      >
+                        Add &amp; Enroll Customer
+                      </button>
+                    </div>
+                  </div>
+                )}
                 <div className="flex gap-2">
                   <input
                     type="number"

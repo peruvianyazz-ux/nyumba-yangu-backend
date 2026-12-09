@@ -70,6 +70,12 @@ import {
   clearCatalogCache,
 } from '../lib/api.ts';
 import {
+  awardLoyaltyPointsForPosSale,
+  enrollLoyaltyCustomer,
+  listLoyaltyAccounts,
+} from '../lib/crmSalesApi.ts';
+import { listArCustomers } from '../lib/customerLedgerApi.ts';
+import {
   businessStore,
   hydrateBusinessStoreMeta,
   isBusinessUpgradedToTables,
@@ -972,6 +978,121 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const isReadOnlyFinanceRole = Boolean(
     activeCashier && (activeCashier.role === 'accountant' || activeCashier.role === 'auditor')
   );
+
+  // POS Loyalty Customer Lookup & Quick Enrollment (available to Cashiers & Managers)
+  const [posLoyaltyCustomers, setPosLoyaltyCustomers] = useState<
+    Array<{
+      id: string;
+      name: string;
+      phone?: string | null;
+      points_balance: number;
+      enrolled: boolean;
+    }>
+  >([]);
+  const [posLoyaltyCustomerId, setPosLoyaltyCustomerId] = useState('');
+  const [loyaltyEnrollOpen, setLoyaltyEnrollOpen] = useState(false);
+  const [loyaltyEnrollName, setLoyaltyEnrollName] = useState('');
+  const [loyaltyEnrollPhone, setLoyaltyEnrollPhone] = useState('');
+  const [loyaltyEnrollEmail, setLoyaltyEnrollEmail] = useState('');
+  const [loyaltyEnrollBusy, setLoyaltyEnrollBusy] = useState(false);
+
+  const refreshPosLoyaltyCustomers = useCallback(async () => {
+    if (!isOnline || !session.token || isReadOnlyFinanceRole) return;
+    try {
+      const [custs, accts] = await Promise.all([
+        listArCustomers(session.token, staffActorHeaders).catch(() => []),
+        listLoyaltyAccounts(session.token, staffActorHeaders).catch(() => []),
+      ]);
+      const balMap = new Map(accts.map((a) => [a.customer_id, a]));
+      const merged = custs.map((c) => {
+        const acct = balMap.get(c.id);
+        return {
+          id: c.id,
+          name: c.name,
+          phone: c.phone,
+          points_balance: acct ? Number(acct.points_balance || 0) : 0,
+          enrolled: Boolean(acct),
+        };
+      });
+      for (const a of accts) {
+        if (!merged.some((m) => m.id === a.customer_id)) {
+          merged.push({
+            id: a.customer_id,
+            name: a.customer_name || a.customer_id,
+            phone: null,
+            points_balance: Number(a.points_balance || 0),
+            enrolled: true,
+          });
+        }
+      }
+      setPosLoyaltyCustomers(merged);
+    } catch {
+      // Non-blocking lookup
+    }
+  }, [isOnline, isReadOnlyFinanceRole, session.token, staffActorHeaders]);
+
+  useEffect(() => {
+    if (tab === 'sales' && isOnline && session.token && !isReadOnlyFinanceRole) {
+      void refreshPosLoyaltyCustomers();
+    }
+  }, [tab, isOnline, session.token, isReadOnlyFinanceRole, refreshPosLoyaltyCustomers]);
+
+  const handleEnrollPosLoyaltyCustomer = async (customerIdOverride?: string) => {
+    if (isReadOnlyFinanceRole || !isOnline || !session.token) return;
+    const cleanName = loyaltyEnrollName.trim();
+    if (!customerIdOverride && !cleanName) {
+      onNotify('Enter the customer name to enroll them for loyalty points.', 'err');
+      return;
+    }
+    setLoyaltyEnrollBusy(true);
+    try {
+      const res = await enrollLoyaltyCustomer(
+        customerIdOverride
+          ? { customer_id: customerIdOverride }
+          : {
+              name: cleanName,
+              phone: loyaltyEnrollPhone.trim() || undefined,
+              email: loyaltyEnrollEmail.trim() || undefined,
+            },
+        session.token,
+        staffActorHeaders
+      );
+      setPosLoyaltyCustomers((prev) => {
+        const nextRow = {
+          id: res.customer.id,
+          name: res.customer.name,
+          phone: res.customer.phone,
+          points_balance: Number(res.account.points_balance || 0),
+          enrolled: true,
+        };
+        const exists = prev.some((c) => c.id === res.customer.id);
+        return exists ? prev.map((c) => (c.id === res.customer.id ? nextRow : c)) : [nextRow, ...prev];
+      });
+      setPosLoyaltyCustomerId(res.customer.id);
+      if (salePaymentMethod === 'credit' && !creditCustomer.trim()) {
+        setCreditCustomer(res.customer.name);
+        if (res.customer.phone) setCreditCustomerPhone(res.customer.phone);
+      }
+      if (!customerIdOverride) {
+        setLoyaltyEnrollName('');
+        setLoyaltyEnrollPhone('');
+        setLoyaltyEnrollEmail('');
+        setLoyaltyEnrollOpen(false);
+      }
+      onNotify(
+        res.already_enrolled
+          ? `${res.customer.name} is already enrolled (${res.account.points_balance} pts).`
+          : `${res.customer.name} enrolled for loyalty points (${res.account.points_balance} pts).`
+      );
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : 'Unable to enroll customer for loyalty points.',
+        'err'
+      );
+    } finally {
+      setLoyaltyEnrollBusy(false);
+    }
+  };
 
   // Online Mall Orders, Vouchers (ORD-XXXX / CLM-XXXX) & POS Chime Polling
   const [posOrders, setPosOrders] = useState<MarketplaceOrder[]>([]);
@@ -5371,6 +5492,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       setQrDisplayModalOpen(false);
       setActiveRedeemInfo(null);
       setRedeemCodeInput('');
+      setPosLoyaltyCustomerId('');
     };
 
     const showLocalReceipt = (etimsMeta?: VendorSale['etims']) => {
@@ -5517,7 +5639,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         activeRedeemInfo?.code || undefined,
         loadedB2bOrder?.id || undefined,
         activeApprovalId || undefined,
-        staffActorHeaders
+        staffActorHeaders,
+        posLoyaltyCustomerId || undefined
       );
       setActiveApprovalId(null);
       if (pendingAudit.length > 0) {
@@ -5564,6 +5687,35 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         showLocalReceipt();
       }
 
+      let loyaltyEarnedPts = Number(res.loyalty_earned_points || 0);
+      let loyaltyNewBal = res.loyalty_points_balance;
+      if (posLoyaltyCustomerId && res.loyalty_earned_points === undefined) {
+        try {
+          const awd = await awardLoyaltyPointsForPosSale(
+            {
+              customer_id: posLoyaltyCustomerId,
+              sale_id: res.receipt_id || receiptId,
+              sale_uuid: saleUuid,
+            },
+            session.token,
+            staffActorHeaders
+          );
+          loyaltyEarnedPts = awd.earned_points;
+          loyaltyNewBal = awd.points_balance;
+        } catch {
+          // Non-blocking loyalty award fallback
+        }
+      }
+      if (posLoyaltyCustomerId && loyaltyNewBal !== undefined) {
+        setPosLoyaltyCustomers((prev) =>
+          prev.map((c) =>
+            c.id === posLoyaltyCustomerId
+              ? { ...c, points_balance: Number(loyaltyNewBal), enrolled: true }
+              : c
+          )
+        );
+      }
+
       resetCartInputs();
       if (loadedB2bOrder) {
         setLoadedB2bOrder(null);
@@ -5575,10 +5727,14 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       void refreshB2bDirectory();
       void refreshPosOrders(true);
       api.fetchEvents().then((ev) => setEvents(ev.events || [])).catch(() => {});
+      const loyaltySuffix =
+        loyaltyEarnedPts > 0
+          ? ` · +${loyaltyEarnedPts} loyalty pts (bal ${loyaltyNewBal ?? loyaltyEarnedPts})`
+          : '';
       onNotify(
         loadedB2bOrder
-          ? `Checked out B2B order ${loadedB2bOrder.order_code || loadedB2bOrder.po_number} (${receiptNo}) & marked COMPLETED.`
-          : `Checked out ${cleaned.length} line(s) on 1 receipt (${receiptNo})`
+          ? `Checked out B2B order ${loadedB2bOrder.order_code || loadedB2bOrder.po_number} (${receiptNo}) & marked COMPLETED.${loyaltySuffix}`
+          : `Checked out ${cleaned.length} line(s) on 1 receipt (${receiptNo})${loyaltySuffix}`
       );
     } catch (err) {
       if (err instanceof ApiHttpError && err.status >= 400) {
@@ -13908,6 +14064,106 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   </span>
                                 )}
                               </div>
+                            </div>
+                          )}
+
+                          {!isReadOnlyFinanceRole && (
+                            <div className="pt-2 border-t border-slate-200/70 space-y-2 text-xs">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[220px]">
+                                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-700">
+                                    <Award className="w-3.5 h-3.5 text-[#248F3B]" />
+                                    Loyalty Customer:
+                                  </span>
+                                  <select
+                                    aria-label="Select loyalty customer for this sale"
+                                    value={posLoyaltyCustomerId}
+                                    onChange={(e) => setPosLoyaltyCustomerId(e.target.value)}
+                                    className="flex-1 min-w-[180px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                                  >
+                                    <option value="">Walk-in (No Loyalty Points)</option>
+                                    {posLoyaltyCustomers.map((c) => (
+                                      <option key={c.id} value={c.id}>
+                                        {c.name}
+                                        {c.phone ? ` · ${c.phone}` : ''}
+                                        {c.enrolled ? ` (${c.points_balance} pts)` : ' (Not enrolled)'}
+                                      </option>
+                                    ))}
+                                  </select>
+                                  {(() => {
+                                    const picked = posLoyaltyCustomers.find(
+                                      (c) => c.id === posLoyaltyCustomerId
+                                    );
+                                    if (!picked || picked.enrolled) return null;
+                                    return (
+                                      <button
+                                        type="button"
+                                        disabled={loyaltyEnrollBusy}
+                                        onClick={() => void handleEnrollPosLoyaltyCustomer(picked.id)}
+                                        className="px-2.5 py-1 rounded-lg bg-[#248F3B] text-white text-[11px] font-semibold hover:opacity-90 disabled:opacity-50"
+                                      >
+                                        {loyaltyEnrollBusy ? 'Enrolling...' : 'Enroll Selected'}
+                                      </button>
+                                    );
+                                  })()}
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => setLoyaltyEnrollOpen((v) => !v)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#BCE6C6] bg-[#ECF9F0] text-[#248F3B] text-[11px] font-bold hover:bg-[#dcf4e4]"
+                                >
+                                  <Plus className="w-3.5 h-3.5" />
+                                  {loyaltyEnrollOpen ? 'Close Enroll Form' : 'New Loyalty Customer'}
+                                </button>
+                              </div>
+
+                              {loyaltyEnrollOpen && (
+                                <div className="rounded-lg border border-[#BCE6C6] bg-white p-2.5 space-y-2">
+                                  <p className="text-[11px] font-bold text-slate-800">
+                                    Add &amp; Enroll Customer for Loyalty Points
+                                  </p>
+                                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                    <input
+                                      type="text"
+                                      value={loyaltyEnrollName}
+                                      onChange={(e) => setLoyaltyEnrollName(e.target.value)}
+                                      placeholder="Customer Full Name *"
+                                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                                    />
+                                    <input
+                                      type="tel"
+                                      value={loyaltyEnrollPhone}
+                                      onChange={(e) => setLoyaltyEnrollPhone(e.target.value)}
+                                      placeholder="Phone (e.g. 0712 345 678)"
+                                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono"
+                                    />
+                                    <input
+                                      type="email"
+                                      value={loyaltyEnrollEmail}
+                                      onChange={(e) => setLoyaltyEnrollEmail(e.target.value)}
+                                      placeholder="Email (Optional)"
+                                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                                    />
+                                  </div>
+                                  <div className="flex items-center justify-end gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => setLoyaltyEnrollOpen(false)}
+                                      className="px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-[11px] font-semibold text-slate-600"
+                                    >
+                                      Cancel
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={loyaltyEnrollBusy || !loyaltyEnrollName.trim() || !isOnline}
+                                      onClick={() => void handleEnrollPosLoyaltyCustomer()}
+                                      className="px-3 py-1 rounded-lg bg-[#0F5132] text-white text-[11px] font-semibold disabled:opacity-50"
+                                    >
+                                      {loyaltyEnrollBusy ? 'Enrolling...' : 'Add & Enroll Customer'}
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
                             </div>
                           )}
 
