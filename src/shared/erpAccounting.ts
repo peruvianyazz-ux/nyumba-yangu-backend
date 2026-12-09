@@ -139,16 +139,50 @@ export function assertBalancedJournalLines(lines: JournalLineInput[]): {
     throw new Error(`Unbalanced journal entry: debits (${totalDebit}) != credits (${totalCredit}).`);
   }
   if (Math.abs(diff) > 0 && Math.abs(diff) <= 0.05) {
-    // Eliminate 1-2 cent rounding drift on the final line
-    const last = cleanLines[cleanLines.length - 1];
-    if (diff > 0 && last.credit_kes > 0) {
-      last.credit_kes = round2(last.credit_kes + diff);
-    } else if (diff < 0 && last.debit_kes > 0) {
-      last.debit_kes = round2(last.debit_kes - diff);
+    if (diff > 0) {
+      // Debits exceed credits by 1-5 cents: credit a matching credit line (prefer non-COGS/inventory first)
+      const preferredCredit =
+        cleanLines.find(
+          (l) =>
+            l.credit_kes > 0 &&
+            l.line_memo !== 'Inventory relieved (WAC)' &&
+            l.line_memo !== 'Staff commission liability' &&
+            l.line_memo !== 'Warranty reserve liability'
+        ) || [...cleanLines].reverse().find((l) => l.credit_kes > 0);
+      if (preferredCredit) {
+        preferredCredit.credit_kes = round2(preferredCredit.credit_kes + diff);
+      } else {
+        const debitTrim = cleanLines.find((l) => l.debit_kes > diff + 0.001);
+        if (debitTrim) {
+          debitTrim.debit_kes = round2(debitTrim.debit_kes - diff);
+        }
+      }
+    } else {
+      // Credits exceed debits by 1-5 cents: debit a matching debit line (works even when final line is Inventory credit)
+      const absDiff = round2(-diff);
+      const preferredDebit =
+        cleanLines.find(
+          (l) =>
+            l.debit_kes > 0 &&
+            l.line_memo !== 'COGS recognized' &&
+            l.line_memo !== 'Stylist commission accrual (25%)' &&
+            l.line_memo !== 'Warranty provision (2%)'
+        ) || cleanLines.find((l) => l.debit_kes > 0);
+      if (preferredDebit) {
+        preferredDebit.debit_kes = round2(preferredDebit.debit_kes + absDiff);
+      } else {
+        const creditTrim = cleanLines.find((l) => l.credit_kes > absDiff + 0.001);
+        if (creditTrim) {
+          creditTrim.credit_kes = round2(creditTrim.credit_kes - absDiff);
+        }
+      }
     }
   }
   const finalDebit = round2(cleanLines.reduce((sum, l) => sum + l.debit_kes, 0));
   const finalCredit = round2(cleanLines.reduce((sum, l) => sum + l.credit_kes, 0));
+  if (Math.abs(round2(finalDebit - finalCredit)) > 0.001) {
+    throw new Error(`Unbalanced journal entry: debits (${finalDebit}) != credits (${finalCredit}).`);
+  }
   return { totalDebit: finalDebit, totalCredit: finalCredit, cleanLines };
 }
 
@@ -279,12 +313,30 @@ export function buildJournalForPosSalesBatch(opts: {
       receivableDebit = round2(receivableDebit + Math.max(0, total - paidAmt));
       cashDebit = round2(cashDebit + paidAmt);
     } else if (pm === 'split') {
-      const c = Math.max(0, round2(Number(s.cash_amount || 0)));
-      const m = Math.max(0, round2(Number(s.mpesa_amount || 0) + Number(s.wallet_amount || 0)));
-      const b = Math.max(0, round2(Number(s.card_amount || 0) + Number(s.bank_amount || 0)));
+      let c = Math.max(0, round2(Number(s.cash_amount || 0)));
+      let m = Math.max(0, round2(Number(s.mpesa_amount || 0) + Number(s.wallet_amount || 0)));
+      let b = Math.max(0, round2(Number(s.card_amount || 0) + Number(s.bank_amount || 0)));
       const accounted = round2(c + m + b);
       const rem = round2(total - accounted);
-      cashDebit = round2(cashDebit + c + (rem > 0 ? rem : 0));
+      if (rem > 0) {
+        c = round2(c + rem);
+      } else if (rem < 0) {
+        // Trim cash change / split tender rounding surplus back to line total so debits match credits.
+        let excess = round2(-rem);
+        const trimC = Math.min(c, excess);
+        c = round2(c - trimC);
+        excess = round2(excess - trimC);
+        if (excess > 0) {
+          const trimM = Math.min(m, excess);
+          m = round2(m - trimM);
+          excess = round2(excess - trimM);
+        }
+        if (excess > 0) {
+          const trimB = Math.min(b, excess);
+          b = round2(b - trimB);
+        }
+      }
+      cashDebit = round2(cashDebit + c);
       mpesaDebit = round2(mpesaDebit + m);
       bankDebit = round2(bankDebit + b);
     } else if (pm === 'mpesa' || pm === 'wallet_qr') {
@@ -322,7 +374,8 @@ export function buildJournalForPosSalesBatch(opts: {
     });
   }
 
-  const netRevenue = Math.max(0, round2(grossTotal - vatTotal));
+  const effectiveVat = Math.min(grossTotal, vatTotal);
+  const netRevenue = Math.max(0, round2(grossTotal - effectiveVat));
   const revenueCode =
     vertical === 'Services' || vertical === 'Travelling & Transport' || vertical === 'Events & Planners'
       ? resolveAccountCodeByRole(roles, 'service_revenue', opts.coa)
@@ -338,11 +391,11 @@ export function buildJournalForPosSalesBatch(opts: {
       line_memo: `Receipt ${opts.receiptNo}`,
     });
   }
-  if (vatTotal > 0) {
+  if (effectiveVat > 0) {
     lines.push({
       account_code: resolveAccountCodeByRole(roles, 'vat_output', opts.coa),
       debit_kes: 0,
-      credit_kes: vatTotal,
+      credit_kes: effectiveVat,
       line_memo: 'Output VAT (KRA eTIMS)',
     });
   }

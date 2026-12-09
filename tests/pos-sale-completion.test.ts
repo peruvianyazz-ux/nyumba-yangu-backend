@@ -1,0 +1,535 @@
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import test from 'node:test';
+import {
+  ConflictError,
+  fingerprint,
+  HouseholdStore,
+  KvClient,
+  USER_RECORD_PREFIX,
+  type StoredUserRecord,
+} from '../server/storage.ts';
+import {
+  assertBalancedJournalLines,
+  buildJournalForPosSalesBatch,
+} from '../src/shared/erpAccounting.ts';
+import { BUSINESS_VERTICALS } from '../src/shared/businessVerticals.ts';
+import workerApp from '../worker/index.ts';
+
+class MemoryKvClient implements KvClient {
+  isRemote = false;
+  private readonly data = new Map<string, string>();
+  private readonly counters = new Map<string, number>();
+
+  async get(key: string): Promise<string | null> {
+    return this.data.has(key) ? (this.data.get(key) as string) : null;
+  }
+  async getMany(keys: string[]): Promise<Array<string | null>> {
+    return keys.map((k) => (this.data.has(k) ? (this.data.get(k) as string) : null));
+  }
+  async saveIfUnchanged(key: string, expectedFingerprint: string, nextRaw: string): Promise<void> {
+    const cur = this.data.has(key) ? (this.data.get(key) as string) : null;
+    if (fingerprint(cur) !== expectedFingerprint) {
+      throw new ConflictError('Concurrent modification');
+    }
+    this.data.set(key, nextRaw);
+  }
+  async countFailure(key: string, _windowSeconds: number): Promise<number> {
+    const next = (this.counters.get(key) || 0) + 1;
+    this.counters.set(key, next);
+    return next;
+  }
+  async secondsLeft(_key: string): Promise<number> {
+    return 0;
+  }
+  async delete(key: string): Promise<void> {
+    this.data.delete(key);
+  }
+  async set(key: string, value: string): Promise<void> {
+    this.data.set(key, value);
+  }
+  async setEx(key: string, value: string, _ttlSeconds: number): Promise<void> {
+    this.data.set(key, value);
+  }
+  async bump(key: string): Promise<number> {
+    const next = (this.counters.get(key) || 0) + 1;
+    this.counters.set(key, next);
+    return next;
+  }
+}
+
+function makeVendorUser(overrides: Partial<StoredUserRecord>): StoredUserRecord {
+  const now = '2026-01-01T00:00:00.000Z';
+  return {
+    uid: 'usr_test',
+    username: 'shop_test',
+    salt: 's',
+    iterations: 100000,
+    hash: 'h',
+    admin: false,
+    role: 'vendor',
+    msg_visible: true,
+    approved: true,
+    email: 'shop@example.com',
+    email_verified: true,
+    pending: false,
+    pending_email: null,
+    created: now,
+    created_ts: 1767225600,
+    ...overrides,
+  };
+}
+
+function sha256Hex(value: string): string {
+  return crypto.createHash('sha256').update(value).digest('hex');
+}
+
+function createSqliteD1Adapter(sqlite: DatabaseSync) {
+  const wrapStmt = (sql: string, bound: unknown[] = []) => ({
+    sql,
+    bound,
+    bind(...values: unknown[]) {
+      return wrapStmt(sql, values);
+    },
+    async first<T = Record<string, unknown>>(colName?: string): Promise<T | null> {
+      const stmt = sqlite.prepare(sql);
+      const row = stmt.get(...(bound as never[])) as Record<string, unknown> | undefined;
+      if (!row) return null;
+      if (colName) return (row[colName] ?? null) as T;
+      return { ...row } as T;
+    },
+    async all<T = Record<string, unknown>>(): Promise<{ results: T[] }> {
+      const stmt = sqlite.prepare(sql);
+      const rows = stmt.all(...(bound as never[])) as Array<Record<string, unknown>>;
+      return { results: rows.map((r) => ({ ...r }) as T) };
+    },
+    async run(): Promise<{ success: boolean; meta?: { changes?: number } }> {
+      const stmt = sqlite.prepare(sql);
+      const info = stmt.run(...(bound as never[])) as { changes?: number };
+      return { success: true, meta: { changes: Number(info?.changes ?? 0) } };
+    },
+  });
+
+  return {
+    prepare(sql: string) {
+      return wrapStmt(sql, []);
+    },
+    async batch(statements: Array<ReturnType<typeof wrapStmt>>) {
+      const results: Array<{ success: boolean; results?: unknown[]; meta?: { changes?: number } }> = [];
+      sqlite.exec('BEGIN');
+      try {
+        for (const st of statements) {
+          const isSelect = /^\s*(SELECT|WITH|PRAGMA)\b/i.test(st.sql);
+          const hasReturning = /\bRETURNING\b/i.test(st.sql);
+          if (isSelect || hasReturning) {
+            const rows = sqlite.prepare(st.sql).all(...(st.bound as never[])) as Array<Record<string, unknown>>;
+            results.push({ success: true, results: rows.map((r) => ({ ...r })) });
+          } else {
+            const info = sqlite.prepare(st.sql).run(...(boundOrEmpty(st.bound) as never[])) as { changes?: number };
+            results.push({ success: true, meta: { changes: Number(info?.changes ?? 0) } });
+          }
+        }
+        sqlite.exec('COMMIT');
+        return results;
+      } catch (err) {
+        sqlite.exec('ROLLBACK');
+        throw err;
+      }
+    },
+  };
+}
+
+function boundOrEmpty(vals: unknown[]): unknown[] {
+  return Array.isArray(vals) ? vals : [];
+}
+
+function createMigratedWorkerEnv(opts?: { dropGovernanceTables?: boolean }) {
+  const sqlite = new DatabaseSync(':memory:');
+  const migDir = path.join(process.cwd(), 'migrations');
+  const files = fs
+    .readdirSync(migDir)
+    .filter((f) => f.endsWith('.sql'))
+    .sort();
+  for (const file of files) {
+    sqlite.exec(fs.readFileSync(path.join(migDir, file), 'utf8'));
+  }
+  if (opts?.dropGovernanceTables) {
+    sqlite.exec('DROP TABLE IF EXISTS audit_events;');
+    sqlite.exec('DROP TABLE IF EXISTS approvals;');
+    sqlite.exec('DROP TABLE IF EXISTS business_rules;');
+  }
+  const db = createSqliteD1Adapter(sqlite);
+  const env = { DB: db } as unknown as Parameters<typeof workerApp.fetch>[1];
+  return { sqlite, db, env };
+}
+
+function seedWorkerVendor(
+  sqlite: DatabaseSync,
+  opts: {
+    uid: string;
+    username: string;
+    token: string;
+    pricesTaxInclusive?: boolean;
+    businessType?: string;
+  }
+) {
+  const nowIso = new Date().toISOString();
+  const nowSec = Math.floor(Date.now() / 1000);
+  const bizType = opts.businessType || 'Shopping';
+  const vendorProfile = JSON.stringify({
+    shop_name: `${opts.username} Mart`,
+    county: 'Nairobi',
+    town: 'Westlands',
+    exact_location: 'Parklands Rd',
+    business_type: bizType,
+    tax_regime: 'vat_registered',
+    branch_ids: ['main'],
+  });
+  const paidUntil = new Date(Date.now() + 90 * 86_400_000).toISOString();
+  const statePayload = JSON.stringify({
+    skus: [
+      {
+        id: `sku_${opts.uid}_1`,
+        name: 'Item 100',
+        category: bizType,
+        unit: 'unit',
+        cost_price: 50,
+        sell_price: 100,
+        units_remaining: 40,
+        reorder_level: 5,
+        published: true,
+        tax_ty_cd: 'B',
+        updated: nowIso,
+      },
+      {
+        id: `sku_${opts.uid}_2`,
+        name: 'Item 33',
+        category: bizType,
+        unit: 'unit',
+        cost_price: 15,
+        sell_price: 33.33,
+        units_remaining: 40,
+        reorder_level: 5,
+        published: true,
+        tax_ty_cd: 'B',
+        updated: nowIso,
+      },
+    ],
+    sales: [],
+    restocks: [],
+    dispatches: [],
+    subscription_tier: 'enterprise',
+    subscription_billing: 'monthly',
+    subscription_paid_until: paidUntil,
+    etims_config: {
+      mode: 'disabled',
+      tax_regime: 'vat_registered',
+      tin: '',
+      bhf_id: '00',
+      dvc_srl_no: '',
+      env: 'sandbox',
+      has_cmc_key: false,
+      vscu_endpoint_url: 'http://127.0.0.1:8088',
+      default_tax_ty_cd: 'B',
+      prices_tax_inclusive: opts.pricesTaxInclusive !== false,
+      catering_or_levy_pct: 0,
+      auto_fiscalize_pos: false,
+      last_invc_no: 0,
+      last_synced_at: null,
+    },
+  });
+
+  sqlite
+    .prepare(
+      `INSERT INTO users (
+        uid, username, salt, iterations, hash, admin, role, msg_visible,
+        vendor_profile, approved, email, email_verified, pending, created, created_ts
+      ) VALUES (?, ?, 'salt', 100000, 'hash', 0, 'vendor', 1, ?, 1, ?, 1, 0, ?, ?)`
+    )
+    .run(opts.uid, opts.username, vendorProfile, `${opts.uid}@example.com`, nowIso, nowSec);
+
+  sqlite
+    .prepare(
+      `INSERT INTO sessions (digest, id, uid, expires, device_label, created, last_seen)
+       VALUES (?, ?, ?, ?, 'pos-test', ?, ?)`
+    )
+    .run(sha256Hex(opts.token), `sess_${opts.uid}`, opts.uid, nowSec + 86_400, nowIso, nowIso);
+
+  sqlite
+    .prepare(
+      `INSERT INTO vendor_states (uid, payload, updated, state_mode, sync_rev)
+       VALUES (?, ?, ?, 'dual', 1)`
+    )
+    .run(opts.uid, statePayload, nowIso);
+}
+
+test('assertBalancedJournalLines resolves 1-5 cent drift even when final lines are COGS/Inventory or commission liability', () => {
+  const negativeDiffWithCogs = assertBalancedJournalLines([
+    { account_code: '1010', debit_kes: 100.0, credit_kes: 0, line_memo: 'POS Cash tender' },
+    { account_code: '4010', debit_kes: 0, credit_kes: 84.01, line_memo: 'Receipt MZ-1' },
+    { account_code: '2100', debit_kes: 0, credit_kes: 16.0, line_memo: 'Output VAT (KRA eTIMS)' },
+    { account_code: '5010', debit_kes: 50.0, credit_kes: 0, line_memo: 'COGS recognized' },
+    { account_code: '1300', debit_kes: 0, credit_kes: 50.0, line_memo: 'Inventory relieved (WAC)' },
+  ]);
+  assert.equal(negativeDiffWithCogs.totalDebit, 150.01);
+  assert.equal(negativeDiffWithCogs.totalCredit, 150.01);
+  const invLine1 = negativeDiffWithCogs.cleanLines.find((l) => l.account_code === '1300');
+  assert.equal(invLine1?.credit_kes, 50.0);
+
+  const positiveDiffWithCogs = assertBalancedJournalLines([
+    { account_code: '1010', debit_kes: 100.02, credit_kes: 0, line_memo: 'POS Cash tender' },
+    { account_code: '4010', debit_kes: 0, credit_kes: 84.0, line_memo: 'Receipt MZ-2' },
+    { account_code: '2100', debit_kes: 0, credit_kes: 16.0, line_memo: 'Output VAT (KRA eTIMS)' },
+    { account_code: '5010', debit_kes: 50.0, credit_kes: 0, line_memo: 'COGS recognized' },
+    { account_code: '1300', debit_kes: 0, credit_kes: 50.0, line_memo: 'Inventory relieved (WAC)' },
+  ]);
+  assert.equal(positiveDiffWithCogs.totalDebit, 150.02);
+  assert.equal(positiveDiffWithCogs.totalCredit, 150.02);
+  const invLine2 = positiveDiffWithCogs.cleanLines.find((l) => l.account_code === '1300');
+  assert.equal(invLine2?.credit_kes, 50.0);
+});
+
+test('buildJournalForPosSalesBatch balances split-payment overpay tolerances and fractional multi-line splits', () => {
+  const entry = buildJournalForPosSalesBatch({
+    journalId: 'j_split_overpay',
+    businessId: 'biz_1',
+    businessType: 'Shopping',
+    entryDate: '2026-05-10',
+    receiptId: 'rcpt_split_1',
+    receiptNo: 'MZ-SPLIT-1',
+    sales: [
+      {
+        id: 'ln_1',
+        sku_id: 'sku_1',
+        sku_name: 'Item A',
+        qty: 1,
+        unit_price: 33.33,
+        cost_price: 20,
+        total: 33.33,
+        profit: 13.33,
+        channel: 'manual',
+        date: '2026-05-10',
+        payment_method: 'split',
+        cash_amount: 10.01,
+        mpesa_amount: 24.33,
+        paid: true,
+        tax_amount: 4.6,
+      },
+      {
+        id: 'ln_2',
+        sku_id: 'sku_2',
+        sku_name: 'Item B',
+        qty: 2,
+        unit_price: 33.34,
+        cost_price: 20,
+        total: 66.68,
+        profit: 26.68,
+        channel: 'manual',
+        date: '2026-05-10',
+        payment_method: 'split',
+        cash_amount: 20.01,
+        mpesa_amount: 47.68,
+        paid: true,
+        tax_amount: 9.2,
+      },
+    ],
+  });
+  assert.ok(entry);
+  assert.equal(entry.total_debit_kes, entry.total_credit_kes);
+  assert.equal(entry.total_debit_kes, 160.01);
+});
+
+test('HouseholdStore.recordVendorSales succeeds for split overpay and tax-exclusive pricing across verticals', async () => {
+  const kv = new MemoryKvClient();
+  const store = new HouseholdStore(kv);
+
+  for (let i = 0; i < BUSINESS_VERTICALS.length; i += 1) {
+    const vertical = BUSINESS_VERTICALS[i];
+    const uid = `usr_pos_${i}`;
+    const user = makeVendorUser({
+      uid,
+      username: `shop_${i}`,
+      vendor_profile: {
+        shop_name: `Shop ${i}`,
+        county: 'Nairobi',
+        town: 'CBD',
+        exact_location: 'Stall 1',
+        business_type: vertical.id,
+      },
+    });
+    await kv.set(USER_RECORD_PREFIX + uid, JSON.stringify(user));
+
+    const restock = await store.recordVendorRestocks(user, [
+      {
+        item_name: `SKU ${vertical.id}`,
+        category: vertical.id,
+        unit: 'unit',
+        qty: 20,
+        unit_cost: 50,
+        sell_price: 100,
+        add_to_skus: true,
+        tax_ty_cd: 'B',
+      },
+    ]);
+    const sku = restock.skus[0];
+
+    // +1 KES split overpay tolerance (cash 40 + mpesa 61 on 100 total)
+    const splitSale = await store.recordVendorSales(
+      user,
+      [
+        {
+          sku_id: sku.id,
+          qty: 1,
+          unit_price: 100,
+          payment_method: 'split',
+          cash_amount: 40,
+          mpesa_amount: 61,
+        },
+      ],
+      '2026-05-10'
+    );
+    assert.equal(splitSale.sales[0].total, 100);
+  }
+
+  // Tax-exclusive pricing (prices_tax_inclusive: false) with split tender = 116 on unit_price 100
+  const taxExUser = makeVendorUser({
+    uid: 'usr_tax_ex',
+    username: 'tax_ex_shop',
+    vendor_profile: {
+      shop_name: 'TaxEx Shop',
+      county: 'Nairobi',
+      town: 'CBD',
+      exact_location: 'Stall 9',
+      business_type: 'Shopping',
+    },
+  });
+  await kv.set(USER_RECORD_PREFIX + taxExUser.uid, JSON.stringify(taxExUser));
+  await store.saveEtimsConfig(taxExUser, {
+    mode: 'disabled',
+    tax_regime: 'vat_registered',
+    default_tax_ty_cd: 'B',
+    prices_tax_inclusive: false,
+  });
+  const taxExRestock = await store.recordVendorRestocks(taxExUser, [
+    {
+      item_name: 'Exclusive Milk',
+      category: 'Shopping',
+      unit: 'pack',
+      qty: 10,
+      unit_cost: 70,
+      sell_price: 100,
+      add_to_skus: true,
+      tax_ty_cd: 'B',
+    },
+  ]);
+  const taxExSale = await store.recordVendorSales(
+    taxExUser,
+    [
+      {
+        sku_id: taxExRestock.skus[0].id,
+        qty: 1,
+        unit_price: 100,
+        payment_method: 'split',
+        cash_amount: 16,
+        mpesa_amount: 100,
+      },
+    ],
+    '2026-05-10'
+  );
+  assert.equal(taxExSale.sales[0].total, 116);
+  assert.equal(taxExSale.sales[0].tax_amount, 16);
+});
+
+test('Worker POST /api/business/sales handles split overpay, tax-exclusive split, and unmigrated governance tables cleanly', async () => {
+  const { sqlite, env } = createMigratedWorkerEnv({ dropGovernanceTables: true });
+  const tokA = 'tok_pos_worker_a';
+  seedWorkerVendor(sqlite, {
+    uid: 'biz_pos_a',
+    username: 'worker_shop_a',
+    token: tokA,
+    pricesTaxInclusive: true,
+    businessType: 'Services',
+  });
+
+  // 1. Split overpay (+2 KES tolerance) + Services commission reserve on DB without 0024 governance tables
+  const resSplit = await workerApp.fetch(
+    new Request('https://example.workers.dev/api/business/sales', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${tokA}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        date: '2026-05-10',
+        items: [
+          {
+            sku_id: 'sku_biz_pos_a_1',
+            qty: 1,
+            unit_price: 100,
+            payment_method: 'split',
+            cash_amount: 0,
+            mpesa_amount: 102,
+          },
+        ],
+      }),
+    }),
+    env
+  );
+  assert.equal(resSplit.status, 200);
+  const splitJson = (await resSplit.json()) as { sales: Array<{ total: number }> };
+  assert.equal(splitJson.sales.length, 1);
+
+  const journalCounts = sqlite
+    .prepare('SELECT total_debit_minor, total_credit_minor FROM journal_entries WHERE business_id = ?')
+    .all('biz_pos_a') as Array<{ total_debit_minor: number; total_credit_minor: number }>;
+  assert.equal(journalCounts.length, 1);
+  assert.equal(journalCounts[0].total_debit_minor, journalCounts[0].total_credit_minor);
+
+  // 2. Tax-exclusive pricing (prices_tax_inclusive: false) with split tender
+  const tokB = 'tok_pos_worker_b';
+  seedWorkerVendor(sqlite, {
+    uid: 'biz_pos_b',
+    username: 'worker_shop_b',
+    token: tokB,
+    pricesTaxInclusive: false,
+    businessType: 'Shopping',
+  });
+
+  const resTaxEx = await workerApp.fetch(
+    new Request('https://example.workers.dev/api/business/sales', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${tokB}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        date: '2026-05-10',
+        items: [
+          {
+            sku_id: 'sku_biz_pos_b_1',
+            qty: 1,
+            unit_price: 100,
+            payment_method: 'split',
+            cash_amount: 16,
+            mpesa_amount: 100,
+          },
+        ],
+      }),
+    }),
+    env
+  );
+  assert.equal(resTaxEx.status, 200);
+  const taxExJson = (await resTaxEx.json()) as { sales: Array<{ total: number; tax_amount: number }> };
+  assert.equal(taxExJson.sales[0].total, 116);
+  assert.equal(taxExJson.sales[0].tax_amount, 16);
+
+  const taxExJournals = sqlite
+    .prepare('SELECT total_debit_minor, total_credit_minor FROM journal_entries WHERE business_id = ?')
+    .all('biz_pos_b') as Array<{ total_debit_minor: number; total_credit_minor: number }>;
+  assert.equal(taxExJournals.length, 1);
+  assert.equal(taxExJournals[0].total_debit_minor, 16600);
+  assert.equal(taxExJournals[0].total_credit_minor, 16600);
+});

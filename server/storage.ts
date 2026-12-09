@@ -6011,7 +6011,18 @@ export class HouseholdStore {
           batchReceiptNo = r.receipt_no.trim().slice(0, 48);
         }
 
-        const total = roundHalfUp2(qty * unitPrice);
+        const resolvedTax = effectiveTaxTypeForSku(sku, cfg.tax_regime, cfg.default_tax_ty_cd, cfg, cleanDate);
+        const taxTyCd = r.tax_ty_cd
+          ? normalizeKraTaxType(r.tax_ty_cd, resolvedTax)
+          : resolvedTax;
+        const taxCalc = calculateEtimsLineTax({
+          qty,
+          unitPrice,
+          taxTyCd,
+          taxInclusive: cfg.prices_tax_inclusive,
+        });
+
+        const total = cfg.prices_tax_inclusive === false ? taxCalc.totAmt : roundHalfUp2(qty * unitPrice);
         const cogs = roundHalfUp2(qty * sku.cost_price);
         const pm = sanitizeSalePaymentMethod(r.payment_method, 'cash');
         batchPm = pm;
@@ -6030,17 +6041,6 @@ export class HouseholdStore {
         if (custPinRaw) batchCustPin = custPinRaw;
         if (creditDueDate) batchCreditDueDate = creditDueDate;
         if (cashierName) batchCashierName = cashierName;
-
-        const resolvedTax = effectiveTaxTypeForSku(sku, cfg.tax_regime, cfg.default_tax_ty_cd, cfg, cleanDate);
-        const taxTyCd = r.tax_ty_cd
-          ? normalizeKraTaxType(r.tax_ty_cd, resolvedTax)
-          : resolvedTax;
-        const taxCalc = calculateEtimsLineTax({
-          qty,
-          unitPrice,
-          taxTyCd,
-          taxInclusive: cfg.prices_tax_inclusive,
-        });
 
         etimsLines.push({ sku, qty, unitPrice, taxTyCd });
         if (r.auto_fiscalize !== false && cfg.mode !== 'disabled' && cfg.auto_fiscalize_pos && cfg.tin) {
@@ -6483,18 +6483,23 @@ export class HouseholdStore {
       await this.rebuildPublicVendorListings(user, commit.skus);
     }
     if (Array.isArray(commit.addedSales) && commit.addedSales.length > 0) {
-      const coa = await this.ensureBusinessCoaSeededNode(user.uid, user.vendor_profile?.business_type);
-      const posJournal = buildJournalForPosSalesBatch({
-        journalId: `j_pos_${commit.receipt_id}`,
-        businessId: user.uid,
-        businessType: user.vendor_profile?.business_type,
-        entryDate: cleanDate,
-        receiptId: commit.receipt_id,
-        receiptNo: commit.receipt_no,
-        sales: commit.addedSales,
-        createdBy: commit.addedSales[0]?.cashier_name || user.username,
-      });
-      await this.postBalancedJournalNode(user.uid, posJournal, coa).catch(() => undefined);
+      let coa: CoaAccount[] = [];
+      try {
+        coa = await this.ensureBusinessCoaSeededNode(user.uid, user.vendor_profile?.business_type);
+        const posJournal = buildJournalForPosSalesBatch({
+          journalId: `j_pos_${commit.receipt_id}`,
+          businessId: user.uid,
+          businessType: user.vendor_profile?.business_type,
+          entryDate: cleanDate,
+          receiptId: commit.receipt_id,
+          receiptNo: commit.receipt_no,
+          sales: commit.addedSales,
+          createdBy: commit.addedSales[0]?.cashier_name || user.username,
+        });
+        await this.postBalancedJournalNode(user.uid, posJournal, coa).catch(() => undefined);
+      } catch (err) {
+        console.warn('[pos/erp_posting]', err);
+      }
       const cleanRedeemCode = typeof redeemCode === 'string' ? redeemCode.trim() : '';
       if (cleanRedeemCode) {
         const totalOrderKes = commit.addedSales.reduce((acc, row) => acc + Number(row.total || 0), 0);

@@ -49,6 +49,89 @@ function nextGovId(prefix: string): string {
   return `${prefix}_${rand}`;
 }
 
+const ensuredGovernanceDbs = new WeakSet<Env['DB']>();
+
+export async function ensureGovernanceTables(db: Env['DB']): Promise<void> {
+  if (ensuredGovernanceDbs.has(db)) return;
+  const ddls = [
+    `CREATE TABLE IF NOT EXISTS audit_events (
+      id TEXT PRIMARY KEY,
+      business_id TEXT NOT NULL,
+      branch_id TEXT NOT NULL DEFAULT 'main',
+      seq INTEGER NOT NULL,
+      event_type TEXT NOT NULL,
+      entity_type TEXT NOT NULL,
+      entity_id TEXT NOT NULL,
+      actor_uid TEXT NOT NULL,
+      actor_role TEXT,
+      payload_json TEXT NOT NULL,
+      prev_hash TEXT NOT NULL,
+      event_hash TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      UNIQUE (business_id, seq)
+    )`,
+    'CREATE INDEX IF NOT EXISTS idx_audit_events_biz_seq ON audit_events (business_id, seq ASC)',
+    'CREATE INDEX IF NOT EXISTS idx_audit_events_biz_created ON audit_events (business_id, created_at DESC)',
+    `CREATE TABLE IF NOT EXISTS approvals (
+      id TEXT PRIMARY KEY,
+      business_id TEXT NOT NULL,
+      branch_id TEXT NOT NULL DEFAULT 'main',
+      entity_type TEXT NOT NULL,
+      entity_id TEXT NOT NULL,
+      action_type TEXT NOT NULL,
+      rule_id TEXT,
+      summary TEXT NOT NULL,
+      amount_minor INTEGER NOT NULL DEFAULT 0,
+      payload_json TEXT NOT NULL,
+      requested_by_uid TEXT NOT NULL,
+      requested_by_name TEXT,
+      required_approvals INTEGER NOT NULL DEFAULT 1,
+      approvals_json TEXT NOT NULL DEFAULT '[]',
+      status TEXT NOT NULL DEFAULT 'PENDING',
+      decided_by_uid TEXT,
+      decided_at TEXT,
+      decision_note TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )`,
+    'CREATE INDEX IF NOT EXISTS idx_approvals_biz_status ON approvals (business_id, status, created_at DESC)',
+    'CREATE INDEX IF NOT EXISTS idx_approvals_biz_entity ON approvals (business_id, entity_type, entity_id)',
+    `CREATE TABLE IF NOT EXISTS business_rules (
+      id TEXT PRIMARY KEY,
+      business_id TEXT NOT NULL,
+      branch_id TEXT NOT NULL DEFAULT '*',
+      flow TEXT NOT NULL,
+      name TEXT NOT NULL,
+      metric TEXT NOT NULL,
+      op TEXT NOT NULL,
+      threshold INTEGER NOT NULL,
+      action TEXT NOT NULL,
+      required_approvals INTEGER NOT NULL DEFAULT 1,
+      effective_from TEXT NOT NULL,
+      effective_to TEXT,
+      verification_status TEXT NOT NULL DEFAULT 'NEEDS_VERIFICATION',
+      active INTEGER NOT NULL DEFAULT 1,
+      note TEXT,
+      created_by TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )`,
+    'CREATE INDEX IF NOT EXISTS idx_business_rules_biz_flow ON business_rules (business_id, flow, active, effective_from DESC)',
+  ];
+  try {
+    if (typeof db.batch === 'function') {
+      await db.batch(ddls.map((sql) => db.prepare(sql)));
+    } else {
+      for (const sql of ddls) {
+        await db.prepare(sql).run();
+      }
+    }
+    ensuredGovernanceDbs.add(db);
+  } catch {
+    // Allow callers to fall through to standard query handling if DDL isn't permitted
+  }
+}
+
 export async function appendAuditEventD1(
   db: Env['DB'],
   opts: {
@@ -63,6 +146,7 @@ export async function appendAuditEventD1(
     createdAt?: string;
   }
 ): Promise<AuditEventRecord> {
+  await ensureGovernanceTables(db);
   const branchId = (opts.branchId || 'main').trim() || 'main';
   const createdAt = opts.createdAt || new Date().toISOString();
 
@@ -135,6 +219,7 @@ export async function ensureBusinessRulesSeeded(
   db: Env['DB'],
   businessId: string
 ): Promise<BusinessRuleRow[]> {
+  await ensureGovernanceTables(db);
   const existingCount = await db
     .prepare('SELECT COUNT(*) AS cnt FROM business_rules WHERE business_id = ?')
     .bind(businessId)

@@ -7610,7 +7610,24 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             r.catalog_unit_price !== undefined && Number(r.catalog_unit_price) >= 0
               ? Number(r.catalog_unit_price)
               : sku.sell_price;
-          const lineTotalMinor = kesToMinor(roundHalfUp2(qty * unitPrice));
+          const preTaxTyCd = r.tax_ty_cd
+            ? normalizeKraTaxType(
+                r.tax_ty_cd,
+                effectiveTaxTypeForSku(sku, preCfg.tax_regime, preCfg.default_tax_ty_cd, preCfg, cleanDate)
+              )
+            : effectiveTaxTypeForSku(sku, preCfg.tax_regime, preCfg.default_tax_ty_cd, preCfg, cleanDate);
+          const preTaxCalc =
+            preCfg.prices_tax_inclusive === false
+              ? calculateEtimsLineTax({
+                  qty,
+                  unitPrice,
+                  taxTyCd: preTaxTyCd,
+                  taxInclusive: false,
+                })
+              : null;
+          const lineTotalMinor = kesToMinor(
+            preTaxCalc ? preTaxCalc.totAmt : roundHalfUp2(qty * unitPrice)
+          );
           const lineCatalogMinor = kesToMinor(roundHalfUp2(qty * catalogUnitPrice));
           const lineDiscMinor =
             r.discount_amount !== undefined && Number(r.discount_amount) >= 0
@@ -7812,7 +7829,18 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                 batchReceiptNo = r.receipt_no.trim().slice(0, 48);
               }
 
-              const total = roundHalfUp2(qty * unitPrice);
+              const resolvedTax = effectiveTaxTypeForSku(sku, cfg.tax_regime, cfg.default_tax_ty_cd, cfg, cleanDate);
+              const taxTyCd = r.tax_ty_cd
+                ? normalizeKraTaxType(r.tax_ty_cd, resolvedTax)
+                : resolvedTax;
+              const taxCalc = calculateEtimsLineTax({
+                qty,
+                unitPrice,
+                taxTyCd,
+                taxInclusive: cfg.prices_tax_inclusive,
+              });
+
+              const total = cfg.prices_tax_inclusive === false ? taxCalc.totAmt : roundHalfUp2(qty * unitPrice);
               const cogs = roundHalfUp2(qty * sku.cost_price);
               const pm = sanitizeSalePaymentMethod(r.payment_method, 'cash');
               batchPm = pm;
@@ -7835,16 +7863,6 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               if (creditDueDate) batchCreditDueDate = creditDueDate;
               if (cashierName) batchCashierName = cashierName;
 
-              const resolvedTax = effectiveTaxTypeForSku(sku, cfg.tax_regime, cfg.default_tax_ty_cd, cfg, cleanDate);
-              const taxTyCd = r.tax_ty_cd
-                ? normalizeKraTaxType(r.tax_ty_cd, resolvedTax)
-                : resolvedTax;
-              const taxCalc = calculateEtimsLineTax({
-                qty,
-                unitPrice,
-                taxTyCd,
-                taxInclusive: cfg.prices_tax_inclusive,
-              });
               etimsLines.push({ sku, qty, unitPrice, taxTyCd });
               if (r.auto_fiscalize !== false && cfg.mode !== 'disabled' && cfg.auto_fiscalize_pos && cfg.tin) {
                 shouldAutoFiscalize = true;
@@ -8221,6 +8239,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             discount_minor: preDiscountMinor,
           },
           createdAt: stamp,
+        }).catch((err) => {
+          console.warn('[pos/audit_events]', err);
+          return null;
         });
 
         if (commitMeta.pendingQueueItem && commitMeta.pendingQueueItem.mode === 'oscu') {
@@ -8275,19 +8296,24 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         // Auto-post balanced Double-Entry Journal + redeem optional Affiliate / Online Order code
         if (Array.isArray(commitMeta.addedSales) && commitMeta.addedSales.length > 0) {
           const sellerProf = parseVendorProfile(user.vendor_profile);
-          const coa = await ensureBusinessCoaSeededEdge(env.DB, user.uid, sellerProf?.business_type);
-          const posJournal = buildJournalForPosSalesBatch({
-            journalId: `j_pos_${commitMeta.batchReceiptId}`,
-            businessId: user.uid,
-            businessType: sellerProf?.business_type,
-            entryDate: cleanDate,
-            receiptId: commitMeta.batchReceiptId,
-            receiptNo: commitMeta.batchReceiptNo,
-            sales: commitMeta.addedSales,
-            createdBy: commitMeta.addedSales[0]?.cashier_name || user.username,
-            coa,
-          });
-          await postBalancedJournalEdge(env.DB, posJournal, coa);
+          let coa: CoaAccount[] = [];
+          try {
+            coa = await ensureBusinessCoaSeededEdge(env.DB, user.uid, sellerProf?.business_type);
+            const posJournal = buildJournalForPosSalesBatch({
+              journalId: `j_pos_${commitMeta.batchReceiptId}`,
+              businessId: user.uid,
+              businessType: sellerProf?.business_type,
+              entryDate: cleanDate,
+              receiptId: commitMeta.batchReceiptId,
+              receiptNo: commitMeta.batchReceiptNo,
+              sales: commitMeta.addedSales,
+              createdBy: commitMeta.addedSales[0]?.cashier_name || user.username,
+              coa,
+            });
+            await postBalancedJournalEdge(env.DB, posJournal, coa);
+          } catch (err) {
+            console.warn('[pos/erp_posting]', err);
+          }
           const redeemCode = typeof body.redeem_code === 'string' ? body.redeem_code.trim() : '';
           if (redeemCode) {
             const totalOrderKes = commitMeta.addedSales.reduce((acc, row) => acc + Number(row.total || 0), 0);
@@ -11152,20 +11178,24 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             await syncTouchedVendorListingsEdge(env.DB, user, batchState.skus, touchedSkuIds, false);
           }
           if (Array.isArray(batchMeta.added_sales) && batchMeta.added_sales.length > 0) {
-            const prof = parseVendorProfile(user.vendor_profile);
-            const coa = await ensureBusinessCoaSeededEdge(env.DB, user.uid, prof?.business_type);
-            const bJournal = buildJournalForPosSalesBatch({
-              journalId: `j_bat_${batchId}`,
-              businessId: user.uid,
-              businessType: prof?.business_type,
-              entryDate: businessDate,
-              receiptId: batchId,
-              receiptNo: batchId,
-              sales: batchMeta.added_sales,
-              createdBy: user.username,
-              coa,
-            });
-            await postBalancedJournalEdge(env.DB, bJournal, coa);
+            try {
+              const prof = parseVendorProfile(user.vendor_profile);
+              const coa = await ensureBusinessCoaSeededEdge(env.DB, user.uid, prof?.business_type);
+              const bJournal = buildJournalForPosSalesBatch({
+                journalId: `j_bat_${batchId}`,
+                businessId: user.uid,
+                businessType: prof?.business_type,
+                entryDate: businessDate,
+                receiptId: batchId,
+                receiptNo: batchId,
+                sales: batchMeta.added_sales,
+                createdBy: user.username,
+                coa,
+              });
+              await postBalancedJournalEdge(env.DB, bJournal, coa);
+            } catch (err) {
+              console.warn('[pos_batch/erp_posting]', err);
+            }
           }
         }
 
