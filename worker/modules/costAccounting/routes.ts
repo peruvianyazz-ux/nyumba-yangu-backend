@@ -1007,12 +1007,6 @@ export const costAccountingModule: WorkerModule = {
         allocNetByCc.set(toCc, (allocNetByCc.get(toCc) || 0) + amt);
       }
       const centres = (ccRes.results || []).map(mapCostCentreRow);
-      const branchMap = new Map(branchRowsRaw.map((b) => [b.key, b]));
-      const centresPerBranch = new Map<string, number>();
-      for (const cc of centres) {
-        centresPerBranch.set(cc.branch_id, (centresPerBranch.get(cc.branch_id) || 0) + 1);
-      }
-
       const costCentreReport = computeProfitabilityReport({
         dimension: 'COST_CENTRE',
         rows: [
