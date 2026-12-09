@@ -1015,25 +1015,31 @@ export const costAccountingModule: WorkerModule = {
 
       const costCentreReport = computeProfitabilityReport({
         dimension: 'COST_CENTRE',
-        rows: centres.map((cc) => {
-          const b = branchMap.get(cc.branch_id);
-          const countInBranch = Math.max(1, centresPerBranch.get(cc.branch_id) || 1);
-          const shareRev = b ? Math.trunc(b.revenue_minor / countInBranch) : 0;
-          const shareCogs = b ? Math.trunc(b.cogs_minor / countInBranch) : 0;
-          const shareDirect = b ? Math.trunc(b.direct_cost_minor / countInBranch) : 0;
-          const netAlloc = allocNetByCc.get(cc.id) || 0;
-          return {
+        rows: [
+          ...centres.map((cc) => ({
             key: cc.id,
             label: `${cc.code} · ${cc.name}`,
-            sublabel: `${cc.centre_type} · Branch ${cc.branch_id}`,
+            sublabel: `${cc.centre_type} · Branch ${cc.branch_id} · Explicit allocations only`,
             branch_id: cc.branch_id,
-            revenue_minor: shareRev,
-            cogs_minor: shareCogs,
-            direct_cost_minor: shareDirect,
-            allocated_overhead_minor: netAlloc,
-            tx_count: b ? b.tx_count : 0,
-          };
-        }),
+            // Do not invent revenue/COGS shares when journal lines are not tagged to this centre.
+            revenue_minor: 0,
+            cogs_minor: 0,
+            direct_cost_minor: 0,
+            allocated_overhead_minor: allocNetByCc.get(cc.id) || 0,
+            tx_count: 0,
+          })),
+          {
+            key: 'unallocated_gl_activity',
+            label: 'Unallocated / not dimension-tagged',
+            sublabel: 'GL activity not assigned to a cost centre',
+            branch_id: null,
+            revenue_minor: glTotals.revenue_minor,
+            cogs_minor: glTotals.cogs_minor,
+            direct_cost_minor: glTotals.cogs_minor + glTotals.opex_minor,
+            allocated_overhead_minor: 0,
+            tx_count: branchRowsRaw.reduce((sum, row) => sum + row.tx_count, 0),
+          },
+        ],
         gl: glTotals,
       });
 
@@ -1049,19 +1055,15 @@ export const costAccountingModule: WorkerModule = {
       const deptRows = (deptsRes.results || []).map((d) => {
         const dName = String(d.name || 'Department');
         const pay = payrollByDept.get(dName.toLowerCase()) || { cost: 0, count: 0 };
-        const b = branchMap.get(String(d.branch_id || 'main'));
-        const deptCountInBranch = Math.max(
-          1,
-          (deptsRes.results || []).filter((x) => x.branch_id === d.branch_id).length
-        );
         return {
           key: String(d.id),
           label: dName,
-          sublabel: `${String(d.code || '')} · Payroll ${pay.count} staff`,
+          sublabel: `${String(d.code || '')} · Payroll ${pay.count} staff · ${pay.cost} minor units · GL activity unallocated`,
           branch_id: String(d.branch_id || 'main'),
-          revenue_minor: b ? Math.trunc(b.revenue_minor / deptCountInBranch) : 0,
-          cogs_minor: b ? Math.trunc(b.cogs_minor / deptCountInBranch) : 0,
-          direct_cost_minor: (b ? Math.trunc(b.cogs_minor / deptCountInBranch) : 0) + pay.cost,
+          // Payroll is shown as context, not treated as a GL allocation without matching dimension tags.
+          revenue_minor: 0,
+          cogs_minor: 0,
+          direct_cost_minor: 0,
           allocated_overhead_minor: 0,
           tx_count: pay.count,
         };
@@ -1072,16 +1074,27 @@ export const costAccountingModule: WorkerModule = {
           deptRows.push({
             key: dName,
             label: dName,
-            sublabel: `${toInt(p.headcount)} staff`,
+            sublabel: `${toInt(p.headcount)} staff · Payroll ${toInt(p.payroll_cost_minor)} minor units · GL activity unallocated`,
             branch_id: 'main',
             revenue_minor: 0,
             cogs_minor: 0,
-            direct_cost_minor: toInt(p.payroll_cost_minor),
+            direct_cost_minor: 0,
             allocated_overhead_minor: 0,
             tx_count: toInt(p.headcount),
           });
         }
       }
+      deptRows.push({
+        key: 'unallocated_gl_activity',
+        label: 'Unallocated / not dimension-tagged',
+        sublabel: 'GL revenue, COGS and operating costs not assigned to a department',
+        branch_id: null,
+        revenue_minor: glTotals.revenue_minor,
+        cogs_minor: glTotals.cogs_minor,
+        direct_cost_minor: glTotals.cogs_minor + glTotals.opex_minor,
+        allocated_overhead_minor: 0,
+        tx_count: branchRowsRaw.reduce((sum, row) => sum + row.tx_count, 0),
+      });
       const departmentReport = computeProfitabilityReport({
         dimension: 'DEPARTMENT',
         rows: deptRows,
