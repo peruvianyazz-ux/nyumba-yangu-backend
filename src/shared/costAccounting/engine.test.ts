@@ -412,6 +412,47 @@ test('transfer pricing, paired inter-branch journals, segment eliminations & pro
     ],
     gl,
   });
-  assert.equal(prodProf.reconciliation.reconciled, true);
+  assert.equal(prodProf.reconciliation.reconciled, false);
   assert.equal(prodProf.reconciliation.unallocated_or_reconciling_revenue_minor, 180_000);
+  assert.equal(prodProf.reconciliation.unallocated_or_reconciling_opex_minor, 100_000);
+
+  const exactRecon = reconcileDimensionToGl({
+    rows: [
+      {
+        key: 'cc_1',
+        label: 'Retail',
+        revenue_minor: 500_000,
+        cogs_minor: 250_000,
+        direct_cost_minor: 350_000,
+        allocated_overhead_minor: 0,
+        gross_profit_minor: 250_000,
+        net_profit_minor: 150_000,
+        gross_margin_bps: 5000,
+        net_margin_bps: 3000,
+        tx_count: 10,
+      },
+    ],
+    gl,
+  });
+  assert.equal(exactRecon.reconciled, true);
+
+  const unbalancedGlRecon = reconcileDimensionToGl({
+    rows: [
+      {
+        key: 'cc_1',
+        label: 'Retail',
+        revenue_minor: 500_000,
+        cogs_minor: 250_000,
+        direct_cost_minor: 350_000,
+        allocated_overhead_minor: 0,
+        gross_profit_minor: 250_000,
+        net_profit_minor: 150_000,
+        gross_margin_bps: 5000,
+        net_margin_bps: 3000,
+        tx_count: 10,
+      },
+    ],
+    gl: { ...gl, total_credit_minor: gl.total_credit_minor + 100 },
+  });
+  assert.equal(unbalancedGlRecon.reconciled, false);
 });
