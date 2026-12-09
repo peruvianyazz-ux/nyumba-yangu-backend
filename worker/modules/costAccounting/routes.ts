@@ -1082,7 +1082,7 @@ export const costAccountingModule: WorkerModule = {
         key: 'unallocated_gl_activity',
         label: 'Unallocated / not dimension-tagged',
         sublabel: 'GL revenue, COGS and operating costs not assigned to a department',
-        branch_id: null,
+        branch_id: 'unallocated',
         revenue_minor: glTotals.revenue_minor,
         cogs_minor: glTotals.cogs_minor,
         direct_cost_minor: glTotals.cogs_minor + glTotals.opex_minor,
