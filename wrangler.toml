@@ -6,6 +6,7 @@ compatibility_date = "2026-03-01"
 directory = "./dist"
 not_found_handling = "single-page-application"
 binding = "ASSETS"
+run_worker_first = ["/api/*"]
 
 [[d1_databases]]
 binding = "DB"
@@ -24,6 +25,8 @@ APP_NAME = "Maze® — Nyumba Yangu"
 APP_TIMEZONE = "Africa/Nairobi"
 FIREBASE_AUTH_DOMAIN = "maze-nyumba-yangu.firebaseapp.com"
 FIREBASE_PROJECT_ID = "maze-nyumba-yangu"
+FIREBASE_API_KEY = "AIzaSyCbypAqPzX0xFrk6CcBoc0psumT2RGW63w"
+FIREBASE_APP_ID = "1:42288522725:web:55d6176255b248daa63b0c"
 # Configure secret vars in Cloudflare Dashboard or via:
 # wrangler secret put BREVO_API_KEY
 # wrangler secret put SMTP_FROM
