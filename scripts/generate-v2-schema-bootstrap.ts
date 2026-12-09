@@ -171,7 +171,7 @@ type BootstrapStep =
   | { kind: 'vendor_sale_uuids_backfill' }
   | { kind: 'jobs_final' };
 
-const V2_SCHEMA_KV_KEY = 'schema:v2_erp_all_v1';
+const V2_SCHEMA_KV_KEY = 'schema:v2_erp_all_v2';
 const MAX_D1_BATCH_STATEMENTS = 80;
 
 const CORE_BASE_DDL_STATEMENTS: readonly string[] = ${JSON.stringify(CORE_BASE_DDL_STATEMENTS, null, 2)};
@@ -350,7 +350,7 @@ async function runV2Bootstrap(db: Env['DB']): Promise<void> {
     const [tablesRow, jobsRow, approvalCols] = await Promise.all([
       db
         .prepare(
-          "SELECT COUNT(*) AS cnt FROM sqlite_master WHERE type = 'table' AND name IN ('ar_customers', 'salon_services', 'workflow_definitions', 'produce_sourcing_batches', 'approvals')"
+          "SELECT COUNT(*) AS cnt FROM sqlite_master WHERE type = 'table' AND name IN ('ar_customers', 'salon_services', 'fleet_vehicles', 'workflow_definitions', 'produce_sourcing_batches', 'approvals')"
         )
         .first<{ cnt: number }>()
         .catch(() => null),
@@ -367,7 +367,7 @@ async function runV2Bootstrap(db: Env['DB']): Promise<void> {
       (c) => String(c.name).toLowerCase() === 'workflow_instance_id'
     );
     if (
-      Number(tablesRow?.cnt || 0) === 5 &&
+      Number(tablesRow?.cnt || 0) === 6 &&
       Boolean(jobsRow?.sql && jobsRow.sql.includes('fixed_asset_depreciation')) &&
       hasApprovalWf
     ) {

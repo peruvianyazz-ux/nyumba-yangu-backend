@@ -2092,7 +2092,15 @@ export type ErpJournalSourceType =
   | 'VAN_LOAD'
   | 'VAN_SALE'
   | 'VAN_RETURN'
-  | 'VAN_RECONCILE';
+  | 'VAN_RECONCILE'
+  | 'FLEET_TICKET'
+  | 'FLEET_TICKET_VOID'
+  | 'FLEET_FUEL'
+  | 'FLEET_MAINTENANCE'
+  | 'FLEET_TYRE_PURCHASE'
+  | 'FLEET_STAGE_LEVY'
+  | 'FLEET_COMMISSION_ACCRUAL'
+  | 'FLEET_COMMISSION_PAYOUT';
 
 export interface JournalEntryRecord {
   id: string;

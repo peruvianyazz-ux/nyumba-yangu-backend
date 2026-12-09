@@ -45,6 +45,7 @@ import { WorkflowDesignerPanel } from './workflows/WorkflowDesignerPanel.tsx';
 import { ProduceGroceriesConsole } from './produce/ProduceGroceriesConsole.tsx';
 import { FoodCafeConsole } from './food/FoodCafeConsole.tsx';
 import { SalonServicesConsole } from './salon/SalonServicesConsole.tsx';
+import { FleetTransportConsole } from './fleet/FleetTransportConsole.tsx';
 import {
   exportBankLoanReadinessDossierPdf,
   exportErpExcelWorkbook,
@@ -118,7 +119,8 @@ type ErpWorkspaceTab =
   | 'workflows'
   | 'produce'
   | 'food'
-  | 'salon';
+  | 'salon'
+  | 'fleet';
 
 type ErpCategoryId = 'overview' | 'ledgers' | 'operations' | 'compliance' | 'planning';
 type ErpRoleView = 'owner' | 'accountant' | 'inventory' | 'sales' | 'auditor';
@@ -253,6 +255,13 @@ const WORKSPACE_TABS: ReadonlyArray<{
     shortLabel: 'Salon & Services',
     category: 'operations',
     description: 'Service catalogue, bookings, staff calendars, deposits, packages, commissions, consumables & profitability',
+  },
+  {
+    id: 'fleet',
+    label: 'Fleet, Routes & Ticketing',
+    shortLabel: 'Fleet & Routes',
+    category: 'operations',
+    description: 'Vehicles, drivers, expiry alerts, fuel, tyres, maintenance, SACCO fares, offline seat-map ticketing & route profitability',
   },
   {
     id: 'procurement',
@@ -1142,6 +1151,16 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
           sessionToken={sessionToken}
           businessUid={businessUid}
           skus={skus}
+          isReadOnlyRole={isReadOnlyRole}
+          onNotify={onNotify}
+          onRefreshErp={() => void loadErp(true)}
+        />
+      )}
+
+      {workspaceTab === 'fleet' && (
+        <FleetTransportConsole
+          sessionToken={sessionToken}
+          businessUid={businessUid}
           isReadOnlyRole={isReadOnlyRole}
           onNotify={onNotify}
           onRefreshErp={() => void loadErp(true)}
