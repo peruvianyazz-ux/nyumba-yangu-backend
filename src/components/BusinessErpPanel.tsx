@@ -44,6 +44,7 @@ import { DocumentVaultConsole } from './vault/DocumentVaultConsole.tsx';
 import { WorkflowDesignerPanel } from './workflows/WorkflowDesignerPanel.tsx';
 import { ProduceGroceriesConsole } from './produce/ProduceGroceriesConsole.tsx';
 import { FoodCafeConsole } from './food/FoodCafeConsole.tsx';
+import { SalonServicesConsole } from './salon/SalonServicesConsole.tsx';
 import {
   exportBankLoanReadinessDossierPdf,
   exportErpExcelWorkbook,
@@ -116,7 +117,8 @@ type ErpWorkspaceTab =
   | 'document_vault'
   | 'workflows'
   | 'produce'
-  | 'food';
+  | 'food'
+  | 'salon';
 
 type ErpCategoryId = 'overview' | 'ledgers' | 'operations' | 'compliance' | 'planning';
 type ErpRoleView = 'owner' | 'accountant' | 'inventory' | 'sales' | 'auditor';
@@ -244,6 +246,13 @@ const WORKSPACE_TABS: ReadonlyArray<{
     shortLabel: 'Food & Cafe',
     category: 'operations',
     description: 'Recipes (BOM), auto ingredient deduction, tables, split bills, KDS, reservations, daily menu & engineering',
+  },
+  {
+    id: 'salon',
+    label: 'Salon & Professional Services',
+    shortLabel: 'Salon & Services',
+    category: 'operations',
+    description: 'Service catalogue, bookings, staff calendars, deposits, packages, commissions, consumables & profitability',
   },
   {
     id: 'procurement',
@@ -1119,6 +1128,17 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
 
       {workspaceTab === 'food' && (
         <FoodCafeConsole
+          sessionToken={sessionToken}
+          businessUid={businessUid}
+          skus={skus}
+          isReadOnlyRole={isReadOnlyRole}
+          onNotify={onNotify}
+          onRefreshErp={() => void loadErp(true)}
+        />
+      )}
+
+      {workspaceTab === 'salon' && (
+        <SalonServicesConsole
           sessionToken={sessionToken}
           businessUid={businessUid}
           skus={skus}
