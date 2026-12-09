@@ -1157,7 +1157,11 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                 </select>
                 <select
                   value={ordCustomerId}
-                  onChange={(e) => setOrdCustomerId(e.target.value)}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    setOrdCustomerId(nextId);
+                    if (!nextId) setOrdLoyaltyPts('0');
+                  }}
                   className="border border-slate-300 rounded px-2.5 py-1.5 text-xs"
                 >
                   <option value="">Walk-in Customer</option>
@@ -1254,10 +1258,16 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                 <input
                   type="number"
                   min="0"
-                  value={ordLoyaltyPts}
+                  disabled={!ordCustomerId}
+                  value={ordCustomerId ? ordLoyaltyPts : '0'}
                   onChange={(e) => setOrdLoyaltyPts(e.target.value)}
-                  placeholder="Redeem Pts"
-                  className="border border-slate-300 rounded px-2.5 py-1.5 text-xs"
+                  placeholder={ordCustomerId ? 'Redeem Pts' : 'Select customer for pts'}
+                  title={
+                    ordCustomerId
+                      ? 'Loyalty points to redeem on this order'
+                      : 'Select a customer account to redeem loyalty points'
+                  }
+                  className="border border-slate-300 rounded px-2.5 py-1.5 text-xs disabled:bg-slate-100 disabled:text-slate-400"
                 />
                 <input
                   value={ordGiftCode}

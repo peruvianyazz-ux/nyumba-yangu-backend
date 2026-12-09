@@ -571,4 +571,48 @@ test('CRM, quotes/orders->AR invoices, contracts, loyalty, gift cards, layaway/d
 
   const crossTenantRead = await apiJson(env, 'tok_crm_b', `/api/v2/crm/tickets/${ticketId}`);
   assert.equal(crossTenantRead.status, 404);
+
+  // 11. Loyalty Rule Ownership & max_redeem_bps=0 Enforcement
+  const aRuleId = loyRuleRes.data.rules[0].id as string;
+  const crossTenantRuleOverwrite = await apiJson(env, 'tok_crm_b', '/api/v2/crm/loyalty/rules', {
+    method: 'POST',
+    idempotencyKey: 'k_loy_rule_hijack',
+    body: {
+      id: aRuleId,
+      rule_name: 'Hijacked Rule',
+      earn_points_per_unit: 99,
+      earn_unit_minor: 100,
+    },
+  });
+  assert.equal(crossTenantRuleOverwrite.status, 403);
+
+  const zeroCapRule = await apiJson(env, 'tok_crm_a', '/api/v2/crm/loyalty/rules', {
+    method: 'POST',
+    idempotencyKey: 'k_loy_rule_zero_cap',
+    body: {
+      id: aRuleId,
+      rule_name: 'Zero Cap Verification Rule',
+      earn_points_per_unit: 1,
+      earn_unit_minor: 10000,
+      redeem_minor_per_point: 100,
+      min_redeem_points: 1,
+      max_redeem_bps: 0,
+      points_expiry_days: 365,
+      effective_from: '2025-01-01',
+    },
+  });
+  assert.equal(zeroCapRule.status, 201);
+
+  const blockedZeroCapRedeem = await apiJson(env, 'tok_crm_a', '/api/v2/crm/loyalty/redeem', {
+    method: 'POST',
+    idempotencyKey: 'k_loy_red_zero_cap',
+    body: {
+      customer_id: customerId,
+      points: 10,
+      invoice_id: quoteInvoiceId,
+      entry_date: '2026-12-04',
+    },
+  });
+  assert.equal(blockedZeroCapRedeem.status, 409);
+  assert.equal(blockedZeroCapRedeem.data.error?.code, 'EXCEEDS_LOYALTY_CAP');
 });

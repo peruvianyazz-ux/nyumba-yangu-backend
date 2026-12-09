@@ -2394,7 +2394,18 @@ export const crmSalesModule: WorkerModule = {
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
       const nowIso = new Date().toISOString();
-      const ruleId = cleanText(body.id, 64) || nextId('loyrule');
+      const requestedId = cleanText(body.id, 64);
+      if (requestedId) {
+        const existingRule = await env.DB.prepare(
+          'SELECT business_id FROM loyalty_rules WHERE id = ? LIMIT 1'
+        )
+          .bind(requestedId)
+          .first<{ business_id: string }>();
+        if (existingRule && existingRule.business_id !== businessId) {
+          throw new GuardError(403, 'FORBIDDEN', 'Loyalty rule belongs to another business.');
+        }
+      }
+      const ruleId = requestedId || nextId('loyrule');
       const rule: LoyaltyRuleRow = {
         id: ruleId,
         business_id: businessId,
@@ -2436,7 +2447,8 @@ export const crmSalesModule: WorkerModule = {
             verification_status = excluded.verification_status,
             active = excluded.active,
             note = excluded.note,
-            updated_at = excluded.updated_at`
+            updated_at = excluded.updated_at
+          WHERE loyalty_rules.business_id = excluded.business_id`
         ).bind(
           rule.id,
           businessId,

@@ -1,4 +1,5 @@
 import {
+  addIsoDays,
   buildLoyaltyAccrualJournalInput,
   computeLoyaltyEarnPoints,
   resolveEffectiveLoyaltyRule,
@@ -1375,6 +1376,14 @@ export const commerceModule: WorkerModule = {
         let loyaltyJournalId: string | null = null;
         let loyaltyContext: Awaited<ReturnType<typeof loadCrmLoyaltyContext>> | null = null;
 
+        if (loyaltyRedeemedPoints > 0 && !customerId) {
+          throw new GuardError(
+            400,
+            'CUSTOMER_REQUIRED',
+            'Select a customer account to redeem loyalty points.'
+          );
+        }
+
         if (customerId) {
           loyaltyContext = await loadCrmLoyaltyContext(env.DB, businessId, customerId);
           const loyaltyRule = resolveEffectiveLoyaltyRule(loyaltyContext.rules, orderDate);
@@ -1405,24 +1414,6 @@ export const commerceModule: WorkerModule = {
                 nowIso,
                 loyaltyRedeemedPoints,
                 loyaltyRedeemedPoints
-              ),
-              env.DB.prepare(
-                `INSERT INTO loyalty_transactions (
-                  id, business_id, branch_id, customer_id, txn_type, points_delta, monetary_value_minor,
-                  reference_type, reference_id, note, idempotency_key, created_by, created_at
-                ) VALUES (?, ?, ?, ?, 'REDEEM', ?, ?, 'COMMERCE_ORDER', ?, ?, ?, ?, ?)`
-              ).bind(
-                nextId('ltx'),
-                businessId,
-                branchId,
-                customerId,
-                -loyaltyRedeemedPoints,
-                loyaltyRedeemMinor,
-                orderId,
-                `Redeemed on ${orderNo}`,
-                `${idempotencyKey}:loy_red`,
-                actorUid,
-                nowIso
               )
             );
           }
@@ -1566,6 +1557,30 @@ export const commerceModule: WorkerModule = {
         );
         stmts.push(...builtSaleJournal.statements);
 
+        if (customerId && loyaltyRedeemedPoints > 0) {
+          stmts.push(
+            env.DB.prepare(
+              `INSERT INTO loyalty_transactions (
+                id, business_id, branch_id, customer_id, txn_type, points_delta, monetary_value_minor,
+                reference_type, reference_id, journal_id, note, idempotency_key, created_by, created_at
+              ) VALUES (?, ?, ?, ?, 'REDEEM', ?, ?, 'COMMERCE_ORDER', ?, ?, ?, ?, ?, ?)`
+            ).bind(
+              nextId('ltx'),
+              businessId,
+              branchId,
+              customerId,
+              -loyaltyRedeemedPoints,
+              loyaltyRedeemMinor,
+              orderId,
+              builtSaleJournal.journal_id,
+              `Redeemed on ${orderNo}`,
+              `${idempotencyKey}:loy_red`,
+              actorUid,
+              nowIso
+            )
+          );
+        }
+
         // AR Invoice if Credit order
         let arInvoiceId: string | null = null;
         if (paymentMethod === 'credit' && cashSettledMinor > 0 && customerId) {
@@ -1629,6 +1644,10 @@ export const commerceModule: WorkerModule = {
                 loyaltyJournalId = builtLoyJ.journal_id;
                 stmts.push(...builtLoyJ.statements);
               }
+              const earnExpiresAt =
+                loyaltyRule.points_expiry_days > 0
+                  ? addIsoDays(orderDate, loyaltyRule.points_expiry_days)
+                  : null;
               stmts.push(
                 env.DB.prepare(
                   `INSERT INTO loyalty_accounts (
@@ -1642,8 +1661,8 @@ export const commerceModule: WorkerModule = {
                 env.DB.prepare(
                   `INSERT INTO loyalty_transactions (
                     id, business_id, branch_id, customer_id, txn_type, points_delta, monetary_value_minor,
-                    reference_type, reference_id, journal_id, note, idempotency_key, created_by, created_at
-                  ) VALUES (?, ?, ?, ?, 'EARN', ?, ?, 'COMMERCE_ORDER', ?, ?, ?, ?, ?, ?)`
+                    reference_type, reference_id, journal_id, expires_at, note, idempotency_key, created_by, created_at
+                  ) VALUES (?, ?, ?, ?, 'EARN', ?, ?, 'COMMERCE_ORDER', ?, ?, ?, ?, ?, ?, ?)`
                 ).bind(
                   nextId('ltx'),
                   businessId,
@@ -1653,6 +1672,7 @@ export const commerceModule: WorkerModule = {
                   loyaltyEarnedPoints * Math.max(0, loyaltyRule.redeem_minor_per_point),
                   orderId,
                   loyaltyJournalId,
+                  earnExpiresAt,
                   `Earned on ${orderNo}`,
                   `${idempotencyKey}:loy_earn_tx`,
                   actorUid,

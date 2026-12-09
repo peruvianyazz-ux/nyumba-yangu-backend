@@ -43,6 +43,7 @@ import {
   listLayaways,
   listLoyaltyAccounts,
   listLoyaltyRules,
+  listLoyaltyTransactions,
   listSalesOrders,
   listSalesQuotations,
   listSlaPolicies,
@@ -76,6 +77,7 @@ import type {
   LeadStage,
   LoyaltyAccountRecord,
   LoyaltyRuleRow,
+  LoyaltyTransactionRecord,
   OpportunityStage,
   SalesOrderRecord,
   SalesQuotationRecord,
@@ -144,6 +146,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
   const [orders, setOrders] = useState<SalesOrderRecord[]>([]);
   const [contracts, setContracts] = useState<CustomerContractRecord[]>([]);
   const [loyaltyAccounts, setLoyaltyAccounts] = useState<LoyaltyAccountRecord[]>([]);
+  const [loyaltyTransactions, setLoyaltyTransactions] = useState<LoyaltyTransactionRecord[]>([]);
   const [giftCards, setGiftCards] = useState<GiftCardRecord[]>([]);
   const [layaways, setLayaways] = useState<LayawayPlanRecord[]>([]);
   const [deposits, setDeposits] = useState<CustomerDepositRecord[]>([]);
@@ -189,6 +192,12 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
   const [loySpendKes, setLoySpendKes] = useState('5000');
   const [loyRedeemPts, setLoyRedeemPts] = useState('10');
   const [loyInvoiceId, setLoyInvoiceId] = useState('');
+  const [loyRuleEditOpen, setLoyRuleEditOpen] = useState(false);
+  const [loyRuleEarnPts, setLoyRuleEarnPts] = useState('1');
+  const [loyRuleEarnKes, setLoyRuleEarnKes] = useState('100');
+  const [loyRuleRedeemKes, setLoyRuleRedeemKes] = useState('1');
+  const [loyRuleMinPts, setLoyRuleMinPts] = useState('10');
+  const [loyRuleMaxPct, setLoyRuleMaxPct] = useState('50');
 
   const [gcCustId, setGcCustId] = useState('');
   const [gcAmountKes, setGcAmountKes] = useState('2500');
@@ -225,6 +234,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
         ordList,
         ctrList,
         loyList,
+        loyTxList,
         gcList,
         layList,
         depList,
@@ -241,6 +251,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
         listSalesOrders(sessionToken),
         listCustomerContracts(sessionToken),
         listLoyaltyAccounts(sessionToken),
+        listLoyaltyTransactions(sessionToken),
         listGiftCards(sessionToken),
         listLayaways(sessionToken),
         listCustomerDeposits(sessionToken),
@@ -258,12 +269,21 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
       setOrders(ordList);
       setContracts(ctrList);
       setLoyaltyAccounts(loyList);
+      setLoyaltyTransactions(loyTxList);
       setGiftCards(gcList);
       setLayaways(layList);
       setDeposits(depList);
       setTickets(tktList);
       setPolicyRules(polList);
       setLoyaltyRules(loyRuleList);
+      const activeRule = loyRuleList.find((r) => Number(r.active) !== 0) || loyRuleList[0];
+      if (activeRule) {
+        setLoyRuleEarnPts(String(activeRule.earn_points_per_unit));
+        setLoyRuleEarnKes(String(Math.max(1, Math.round(activeRule.earn_unit_minor / 100))));
+        setLoyRuleRedeemKes(String((activeRule.redeem_minor_per_point / 100).toFixed(2)));
+        setLoyRuleMinPts(String(activeRule.min_redeem_points));
+        setLoyRuleMaxPct(String(Math.round(activeRule.max_redeem_bps / 100)));
+      }
       setSlaPolicies(slaList);
 
       if (custList.length > 0) {
@@ -1352,28 +1372,162 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
       )}
 
       {/* ---------------- TAB 5: LOYALTY & GIFT CARDS ---------------- */}
-      {subTab === 'loyalty_gifts' && (
+      {subTab === 'loyalty_gifts' && (() => {
+        const activeRule = loyaltyRules.find((r) => Number(r.active) !== 0) || loyaltyRules[0] || null;
+        const selectedAcct = loyaltyAccounts.find((a) => a.customer_id === loyCustId) || null;
+        const parsedSpendMinor = kesToMinorInt(loySpendKes);
+        const parsedRedeemPts = Math.trunc(Number(loyRedeemPts || 0));
+        const validRedeemPts = Number.isFinite(parsedRedeemPts) && parsedRedeemPts > 0;
+        return (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <div className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] p-4 space-y-3">
-            <h4 className="text-xs font-bold text-[#0F172A] flex items-center gap-1.5">
-              <Award className="w-4 h-4 text-[#0F5132]" /> Loyalty Points
-            </h4>
+            <div className="flex items-center justify-between gap-2">
+              <h4 className="text-xs font-bold text-[#0F172A] flex items-center gap-1.5">
+                <Award className="w-4 h-4 text-[#0F5132]" /> Loyalty Points
+              </h4>
+              {!isReadOnlyRole && (
+                <button
+                  type="button"
+                  onClick={() => setLoyRuleEditOpen((v) => !v)}
+                  className="text-[11px] font-semibold text-[#0F5132] hover:underline"
+                >
+                  {loyRuleEditOpen ? 'Hide Policy' : 'Configure Rule'}
+                </button>
+              )}
+            </div>
+
+            {activeRule && (
+              <div className="rounded border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1.5 text-[11px] text-[#475569] flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  Earn: <strong>{activeRule.earn_points_per_unit} pt</strong> / {fmtMinor(activeRule.earn_unit_minor)}
+                  {' · '}Value: <strong>1 pt = {fmtMinor(activeRule.redeem_minor_per_point)}</strong>
+                </span>
+                <span>
+                  Min {activeRule.min_redeem_points} pts · Cap {Math.round(activeRule.max_redeem_bps / 100)}%
+                </span>
+              </div>
+            )}
+
+            {loyRuleEditOpen && !isReadOnlyRole && (
+              <div className="rounded border border-[#E2E8F0] bg-[#F8FAFC] p-2.5 space-y-2 text-xs">
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                  <div>
+                    <label className="block text-[10px] text-[#64748B] mb-0.5">Earn Pts</label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={loyRuleEarnPts}
+                      onChange={(e) => setLoyRuleEarnPts(e.target.value)}
+                      className="w-full px-2 py-1 rounded border border-[#E2E8F0] bg-white text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-[#64748B] mb-0.5">Per Spend KES</label>
+                    <input
+                      type="number"
+                      min="1"
+                      value={loyRuleEarnKes}
+                      onChange={(e) => setLoyRuleEarnKes(e.target.value)}
+                      className="w-full px-2 py-1 rounded border border-[#E2E8F0] bg-white text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-[#64748B] mb-0.5">1 Pt Value KES</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={loyRuleRedeemKes}
+                      onChange={(e) => setLoyRuleRedeemKes(e.target.value)}
+                      className="w-full px-2 py-1 rounded border border-[#E2E8F0] bg-white text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-[#64748B] mb-0.5">Min Redeem Pts</label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={loyRuleMinPts}
+                      onChange={(e) => setLoyRuleMinPts(e.target.value)}
+                      className="w-full px-2 py-1 rounded border border-[#E2E8F0] bg-white text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-[#64748B] mb-0.5">Max Invoice %</label>
+                    <input
+                      type="number"
+                      min="0"
+                      max="100"
+                      value={loyRuleMaxPct}
+                      onChange={(e) => setLoyRuleMaxPct(e.target.value)}
+                      className="w-full px-2 py-1 rounded border border-[#E2E8F0] bg-white text-xs"
+                    />
+                  </div>
+                </div>
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      void runAction(
+                        () =>
+                          upsertLoyaltyRule(
+                            {
+                              id: activeRule?.id,
+                              rule_name: activeRule?.rule_name || 'Standard Loyalty Policy',
+                              earn_points_per_unit: Math.max(0, Math.trunc(Number(loyRuleEarnPts || 0))),
+                              earn_unit_minor: Math.max(100, kesToMinorInt(loyRuleEarnKes)),
+                              redeem_minor_per_point: Math.max(0, kesToMinorInt(loyRuleRedeemKes)),
+                              min_redeem_points: Math.max(0, Math.trunc(Number(loyRuleMinPts || 0))),
+                              max_redeem_bps: Math.max(
+                                0,
+                                Math.min(10000, Math.round(Number(loyRuleMaxPct || 0) * 100))
+                              ),
+                              points_expiry_days: activeRule?.points_expiry_days ?? 365,
+                              effective_from: activeRule?.effective_from || todayIso(),
+                              verification_status: 'VERIFIED',
+                              active: 1,
+                            },
+                            sessionToken
+                          ).then(() => {
+                            setLoyRuleEditOpen(false);
+                          }),
+                        'Loyalty rule saved & verified'
+                      )
+                    }
+                    className="px-3 py-1 rounded bg-[#0F5132] text-white text-[11px] font-semibold"
+                  >
+                    Save Policy
+                  </button>
+                </div>
+              </div>
+            )}
+
             {!isReadOnlyRole && (
               <div className="space-y-2 border-b border-[#E2E8F0] pb-3">
-                <select
-                  value={loyCustId}
-                  onChange={(e) => setLoyCustId(e.target.value)}
-                  className="w-full px-2 py-1.5 rounded border border-[#E2E8F0] text-xs bg-white"
-                >
-                  {customers.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
+                <div className="flex items-center gap-2">
+                  <select
+                    value={loyCustId}
+                    onChange={(e) => {
+                      setLoyCustId(e.target.value);
+                      setLoyInvoiceId('');
+                    }}
+                    className="flex-1 px-2 py-1.5 rounded border border-[#E2E8F0] text-xs bg-white"
+                  >
+                    {customers.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="text-[11px] font-mono font-semibold text-[#0F5132] whitespace-nowrap">
+                    Bal: {selectedAcct ? selectedAcct.points_balance : 0} pts
+                  </span>
+                </div>
                 <div className="flex gap-2">
                   <input
                     type="number"
+                    min="1"
                     placeholder="Spend KES"
                     value={loySpendKes}
                     onChange={(e) => setLoySpendKes(e.target.value)}
@@ -1381,19 +1535,19 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                   />
                   <button
                     type="button"
-                    disabled={busy || !loyCustId}
+                    disabled={busy || !loyCustId || parsedSpendMinor <= 0}
                     onClick={() =>
                       void runAction(
                         () =>
                           earnLoyaltyPoints(
-                            { customer_id: loyCustId, spend_minor: kesToMinorInt(loySpendKes) },
+                            { customer_id: loyCustId, spend_minor: parsedSpendMinor },
                             sessionToken
                           ).then(() => undefined),
                         'Loyalty points earned & accrued in GL',
                         true
                       )
                     }
-                    className="w-1/2 px-2 py-1.5 rounded bg-[#0F5132] text-white text-xs font-semibold"
+                    className="w-1/2 px-2 py-1.5 rounded bg-[#0F5132] text-white text-xs font-semibold disabled:opacity-50"
                   >
                     Earn Points
                   </button>
@@ -1401,6 +1555,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                 <div className="flex gap-2">
                   <input
                     type="number"
+                    min="1"
                     placeholder="Points"
                     value={loyRedeemPts}
                     onChange={(e) => setLoyRedeemPts(e.target.value)}
@@ -1422,14 +1577,14 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                   </select>
                   <button
                     type="button"
-                    disabled={busy || !loyCustId}
+                    disabled={busy || !loyCustId || !validRedeemPts}
                     onClick={() =>
                       void runAction(
                         () =>
                           redeemLoyaltyPoints(
                             {
                               customer_id: loyCustId,
-                              points: Math.max(1, Math.trunc(Number(loyRedeemPts || 0))),
+                              points: parsedRedeemPts,
                               invoice_id: loyInvoiceId || undefined,
                             },
                             sessionToken
@@ -1438,7 +1593,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                         true
                       )
                     }
-                    className="px-3 py-1.5 rounded bg-[#0F172A] text-white text-xs font-semibold"
+                    className="px-3 py-1.5 rounded bg-[#0F172A] text-white text-xs font-semibold disabled:opacity-50"
                   >
                     Redeem
                   </button>
@@ -1465,8 +1620,43 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                     </td>
                   </tr>
                 ))}
+                {loyaltyAccounts.length === 0 && (
+                  <tr>
+                    <td colSpan={3} className="p-3 text-center text-[#64748B]">
+                      No loyalty balances yet.
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
+
+            {loyaltyTransactions.length > 0 && (
+              <div className="border-t border-[#E2E8F0] pt-2 space-y-1">
+                <p className="text-[11px] font-semibold text-[#64748B]">Recent Point Activity</p>
+                <div className="max-h-40 overflow-y-auto space-y-1">
+                  {loyaltyTransactions.slice(0, 12).map((tx) => (
+                    <div
+                      key={tx.id}
+                      className="flex items-center justify-between text-[11px] px-2 py-1 rounded bg-[#F8FAFC] border border-[#E2E8F0]"
+                    >
+                      <div className="truncate pr-2">
+                        <span className="font-semibold text-[#0F172A]">
+                          {tx.customer_name || tx.customer_id}
+                        </span>{' '}
+                        <span className="text-[#64748B]">· {tx.note || tx.txn_type}</span>
+                      </div>
+                      <span
+                        className={`font-mono font-semibold shrink-0 ${
+                          tx.points_delta >= 0 ? 'text-[#0F5132]' : 'text-[#B91C1C]'
+                        }`}
+                      >
+                        {tx.points_delta > 0 ? `+${tx.points_delta}` : tx.points_delta} pts
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] p-4 space-y-3">
@@ -1592,7 +1782,8 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
             </table>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* ---------------- TAB 6: LAYAWAY & DEPOSITS ---------------- */}
       {subTab === 'layaway_deposits' && (

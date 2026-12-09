@@ -665,7 +665,29 @@ test('Retail & Wholesale Commerce Engine E2E: Pricing, Promos, Loyalty/GiftCard/
   const order = orderRes.data.order;
   assert.ok(order.ar_invoice_id, 'Expected AR invoice to be created for credit order');
   assert.ok(order.commission_minor > 0, 'Expected rep commission accrual');
+  assert.equal(order.loyalty_redeemed_points, 10);
+  assert.ok(order.loyalty_earned_points > 0, 'Expected loyalty points earned on net settled order');
   assertJournalBalanced(sqlite, 'biz_com_a', order.journal_id);
+
+  const orderLoyTxns = sqlite
+    .prepare(
+      `SELECT txn_type, points_delta, journal_id, expires_at
+       FROM loyalty_transactions
+       WHERE business_id = ? AND reference_id = ?
+       ORDER BY txn_type ASC`
+    )
+    .all('biz_com_a', order.id) as Array<{
+    txn_type: string;
+    points_delta: number;
+    journal_id: string | null;
+    expires_at: string | null;
+  }>;
+  const earnTxn = orderLoyTxns.find((t) => t.txn_type === 'EARN');
+  const redeemTxn = orderLoyTxns.find((t) => t.txn_type === 'REDEEM');
+  assert.ok(earnTxn, 'Expected EARN loyalty transaction for commerce order');
+  assert.ok(earnTxn.expires_at, 'Expected EARN loyalty transaction to carry expires_at');
+  assert.ok(redeemTxn, 'Expected REDEEM loyalty transaction for commerce order');
+  assert.equal(redeemTxn.journal_id, order.journal_id, 'Expected REDEEM loyalty transaction to link sale journal_id');
 
   // Order fulfillment -> Pick List creation
   const fulfillRes = await apiJson(
@@ -828,4 +850,61 @@ test('Retail & Wholesale Commerce Engine E2E: Pricing, Promos, Loyalty/GiftCard/
     `/api/v2/commerce/orders?business_id=biz_com_a`
   );
   assert.equal(bCrossTenant.status, 403);
+});
+
+test('Commerce loyalty auto-seeds default policy on direct orders and rejects walk-in redemptions', async () => {
+  const { sqlite, env } = createMigratedTestEnv();
+  seedVendorTenant(sqlite, { uid: 'biz_loy_c', username: 'gamma_mart', token: 'tok_loy_c' });
+  seedSkuWithStock(sqlite, {
+    businessId: 'biz_loy_c',
+    username: 'gamma_mart',
+    skuId: 'sku_sugar',
+    skuCode: 'SUG-2K',
+    name: 'Sugar 2kg',
+    category: 'Pantry',
+    costMinor: 20000,
+    sellMinor: 35000,
+    qty: 50,
+  });
+
+  const custRes = await apiJson(env, 'tok_loy_c', '/api/v2/ar/customers', {
+    method: 'POST',
+    idempotencyKey: 'loy_c_cust',
+    body: { name: 'Grace Wanjiru', phone: '254701000222' },
+  });
+  assert.equal(custRes.status, 201);
+  const custId = custRes.data.customer.id as string;
+
+  // Walk-in redemption must fail loudly instead of silently zeroing points
+  const walkinRedeem = await apiJson(env, 'tok_loy_c', '/api/v2/commerce/orders', {
+    method: 'POST',
+    idempotencyKey: 'loy_c_walkin_red',
+    body: {
+      channel: 'RETAIL',
+      payment_method: 'cash',
+      loyalty_redeem_points: 5,
+      lines: [{ sku_id: 'sku_sugar', qty: 1 }],
+    },
+  });
+  assert.equal(walkinRedeem.status, 400);
+  assert.equal(walkinRedeem.data.error?.code, 'CUSTOMER_REQUIRED');
+
+  // Direct Commerce order without hitting CRM routes first still auto-seeds loyalty rule and earns points
+  const cashOrder = await apiJson(env, 'tok_loy_c', '/api/v2/commerce/orders', {
+    method: 'POST',
+    idempotencyKey: 'loy_c_cash_1',
+    body: {
+      channel: 'RETAIL',
+      customer_id: custId,
+      payment_method: 'cash',
+      lines: [{ sku_id: 'sku_sugar', qty: 2 }], // 70,000 minor -> 7 default loyalty points
+    },
+  });
+  assert.equal(cashOrder.status, 201);
+  assert.equal(cashOrder.data.order.loyalty_earned_points, 7);
+
+  const seededRuleCount = sqlite
+    .prepare('SELECT COUNT(*) AS cnt FROM loyalty_rules WHERE business_id = ?')
+    .get('biz_loy_c') as { cnt: number };
+  assert.equal(seededRuleCount.cnt, 1);
 });

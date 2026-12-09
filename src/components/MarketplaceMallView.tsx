@@ -189,6 +189,7 @@ const MALL_AISLE_CATEGORIES: MallAisleCategory[] = [
 ];
 
 const SAVED_VOUCHERS_STORAGE_KEY = 'maze_mall_saved_vouchers_v1';
+const LOYALTY_POINTS_STORAGE_KEY = 'maze_mall_loyalty_points_v1';
 
 interface SavedLoyaltyVoucher {
   code: string;
@@ -208,6 +209,20 @@ function loadSavedVouchers(): SavedLoyaltyVoucher[] {
   } catch {
     return [];
   }
+}
+
+function loadSavedLoyaltyPoints(fallbackVoucherCount: number): number {
+  if (typeof window === 'undefined') return Math.max(0, fallbackVoucherCount * 50);
+  try {
+    const raw = localStorage.getItem(LOYALTY_POINTS_STORAGE_KEY);
+    if (raw !== null) {
+      const parsed = Number(raw);
+      if (Number.isFinite(parsed) && parsed >= 0) return Math.floor(parsed);
+    }
+  } catch {
+    // ignore storage issues
+  }
+  return Math.max(0, fallbackVoucherCount * 50);
 }
 
 function extractSkuIdFromListing(listing: VendorListing): string {
@@ -438,6 +453,9 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
   const [savedVouchers, setSavedVouchers] = useState<SavedLoyaltyVoucher[]>(() =>
     loadSavedVouchers()
   );
+  const [loyaltyPointsTotal, setLoyaltyPointsTotal] = useState<number>(() =>
+    loadSavedLoyaltyPoints(loadSavedVouchers().length)
+  );
   const [loyaltyModalOpen, setLoyaltyModalOpen] = useState(false);
   const [claimTarget, setClaimTarget] = useState<VendorListing | null>(null);
   const [claimTab, setClaimTab] = useState<'voucher' | 'message'>('voucher');
@@ -460,6 +478,14 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
       // ignore quota issues
     }
   }, [savedVouchers]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(LOYALTY_POINTS_STORAGE_KEY, String(Math.max(0, loyaltyPointsTotal)));
+    } catch {
+      // ignore quota issues
+    }
+  }, [loyaltyPointsTotal]);
 
   const loadDirectory = useCallback(async () => {
     setLoading(true);
@@ -709,10 +735,20 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
           items: g.items.map((i) => ({ sku_id: i.sku_id, qty: i.qty })),
         })),
       });
+      const orderItemLines = bagGroups.reduce((sum, g) => sum + g.items.length, 0);
+      const earnedOrderPts = Math.max(0, orderItemLines * 10);
       setPlacedOrders(res.orders || []);
       clearMarketplaceCart();
       setCart([]);
-      onNotify?.(`Placed ${res.orders.length} store order(s)`, 'ok');
+      if (earnedOrderPts > 0) {
+        setLoyaltyPointsTotal((prev) => prev + earnedOrderPts);
+      }
+      onNotify?.(
+        earnedOrderPts > 0
+          ? `Placed ${res.orders.length} store order(s) (+${earnedOrderPts} Loyalty Pts)`
+          : `Placed ${res.orders.length} store order(s)`,
+        'ok'
+      );
     } catch (err) {
       setCheckoutError(err instanceof Error ? err.message : 'Unable to submit order.');
     } finally {
@@ -752,6 +788,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
         source_surface: activeStoreSlug ? 'store_mini_page' : 'marketplace_mall',
       });
       setIssuedClaim(res.claim);
+      const isNewVoucher = !savedVouchers.some((v) => v.code === res.claim.code);
       setSavedVouchers((prev) => [
         {
           code: res.claim.code,
@@ -763,7 +800,15 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
         },
         ...prev.filter((v) => v.code !== res.claim.code).slice(0, 19),
       ]);
-      onNotify?.(`Voucher ${res.claim.code} claimed (+50 Loyalty Pts)`, 'ok');
+      if (isNewVoucher) {
+        setLoyaltyPointsTotal((prev) => prev + 50);
+      }
+      onNotify?.(
+        isNewVoucher
+          ? `Voucher ${res.claim.code} claimed (+50 Loyalty Pts)`
+          : `Voucher ${res.claim.code} ready`,
+        'ok'
+      );
     } catch (err) {
       setClaimError(err instanceof Error ? err.message : 'Unable to generate in-store voucher.');
     } finally {
@@ -962,11 +1007,6 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
     const base = ['All', ...categories];
     return Array.from(new Set(base)).slice(0, 10);
   }, [categories]);
-
-  const loyaltyPointsTotal = useMemo(
-    () => savedVouchers.length * 50 + cart.length * 10,
-    [savedVouchers.length, cart.length]
-  );
 
   return (
     <div className="min-h-screen bg-[#F5F5F4] text-[#0F172A]">
@@ -2299,7 +2339,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   <QrCode className="w-8 h-8 text-[#6B7280] mx-auto" />
                   <p className="text-sm font-semibold text-[#111827]">No claimed vouchers yet</p>
                   <p className="text-xs text-[#6B7280]">
-                    Tap Message on any product to claim a counter voucher and earn 50 Loyalty Points.
+                    Tap Claim on any product to get a counter voucher (+50 pts) or place an order (+10 pts per item).
                   </p>
                 </div>
               ) : (

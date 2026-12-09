@@ -491,7 +491,7 @@ export function validateLoyaltyRedemption(opts: {
         409
       );
     }
-    if (maxAllowedMinor > 0 && valueMinor > maxAllowedMinor) {
+    if (valueMinor > maxAllowedMinor) {
       throw new CrmSalesDomainError(
         'EXCEEDS_LOYALTY_CAP',
         `Redemption value (${valueMinor} minor) exceeds policy limit (${maxAllowedMinor} minor / ${opts.rule.max_redeem_bps} bps).`,

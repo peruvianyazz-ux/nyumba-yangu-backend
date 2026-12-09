@@ -1,4 +1,8 @@
-import { addIsoDays, asIntMinor as crmAsIntMinor } from '../../../src/shared/crmSales/engine.ts';
+import {
+  addIsoDays,
+  asIntMinor as crmAsIntMinor,
+  buildDefaultLoyaltyRule,
+} from '../../../src/shared/crmSales/engine.ts';
 import type { CrmPolicyRuleRow, LoyaltyRuleRow } from '../../../src/shared/crmSales/types.ts';
 import {
   asIntMinor,
@@ -469,8 +473,47 @@ export async function loadCrmLoyaltyContext(
       .first<{ points_balance: number }>()
       .catch(() => null),
   ]);
+  let rules = rulesRes.results || [];
+  if (rules.length === 0) {
+    const countRow = await db
+      .prepare('SELECT COUNT(*) AS cnt FROM loyalty_rules WHERE business_id = ?')
+      .bind(businessId)
+      .first<{ cnt: number }>()
+      .catch(() => ({ cnt: 0 }));
+    if (Number(countRow?.cnt || 0) === 0) {
+      const seed = buildDefaultLoyaltyRule(businessId);
+      await db
+        .prepare(
+          `INSERT OR IGNORE INTO loyalty_rules (
+            id, business_id, rule_name, earn_points_per_unit, earn_unit_minor, redeem_minor_per_point,
+            min_redeem_points, max_redeem_bps, points_expiry_days, effective_from, effective_to,
+            verification_status, active, note, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .bind(
+          seed.id,
+          seed.business_id,
+          seed.rule_name,
+          seed.earn_points_per_unit,
+          seed.earn_unit_minor,
+          seed.redeem_minor_per_point,
+          seed.min_redeem_points,
+          seed.max_redeem_bps,
+          seed.points_expiry_days,
+          seed.effective_from,
+          seed.effective_to,
+          seed.verification_status,
+          1,
+          seed.note ?? null,
+          seed.updated_at
+        )
+        .run()
+        .catch(() => undefined);
+      rules = [seed];
+    }
+  }
   return {
-    rules: rulesRes.results || [],
+    rules,
     crmPolicies: polRes.results || [],
     currentPoints: crmAsIntMinor(acctRow?.points_balance || 0),
   };
