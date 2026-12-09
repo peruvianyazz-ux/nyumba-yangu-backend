@@ -19,7 +19,7 @@ interface JwkRsaKey {
   e?: string;
 }
 
-const DEFAULT_FIREBASE_PROJECT_ID = 'gen-lang-client-0443014867';
+const DEFAULT_FIREBASE_PROJECT_ID = 'maze-nyumba-yangu';
 const GOOGLE_JWK_URL =
   'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
 
