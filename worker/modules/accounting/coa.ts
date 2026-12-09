@@ -70,17 +70,17 @@ async function executeD1Batches(db: Env['DB'], statements: D1Statement[]): Promi
   }
 }
 
-let coaSchemaEnsured = false;
+const ensuredCoaDbs = new WeakSet<Env['DB']>();
 
 export async function ensureCoaSchema(db: Env['DB']): Promise<void> {
-  if (coaSchemaEnsured) return;
+  if (ensuredCoaDbs.has(db)) return;
   try {
     const row = await db
-      .prepare("SELECT value FROM kv_store WHERE key = 'schema:coa_v1' LIMIT 1")
-      .first<{ value: string }>()
+      .prepare("SELECT v FROM kv_store WHERE k = 'schema:coa_v1' LIMIT 1")
+      .first<{ v: string }>()
       .catch(() => null);
-    if (row?.value === '1') {
-      coaSchemaEnsured = true;
+    if (row?.v === '1') {
+      ensuredCoaDbs.add(db);
       return;
     }
   } catch {
@@ -161,13 +161,13 @@ export async function ensureCoaSchema(db: Env['DB']): Promise<void> {
   try {
     await db
       .prepare(
-        "INSERT INTO kv_store (key, value, expires_at) VALUES ('schema:coa_v1', '1', NULL) ON CONFLICT(key) DO UPDATE SET value = '1'"
+        "INSERT INTO kv_store (k, v, expires_at) VALUES ('schema:coa_v1', '1', NULL) ON CONFLICT(k) DO UPDATE SET v = '1'"
       )
       .run();
   } catch {
     // non-fatal in mock D1 tests without kv_store
   }
-  coaSchemaEnsured = true;
+  ensuredCoaDbs.add(db);
 }
 
 async function readJsonBody(request: Request): Promise<Record<string, unknown>> {
@@ -561,7 +561,10 @@ export async function loadBusinessCoaWithRoles(
   ]);
 
   const rawRows = rawRes.results || [];
-  if (rawRows.length === 0) {
+  const existingCodes = new Set(rawRows.map((r) => r.account_code));
+  const hasCoreBaseCoa =
+    existingCodes.has('1010') && existingCodes.has('2010') && existingCodes.has('4010');
+  if (rawRows.length === 0 || !hasCoreBaseCoa) {
     const applied = await applyOnboardingCoaTemplate(db, businessId, businessType);
     return {
       business_type: applied.vertical,

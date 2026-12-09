@@ -1,5 +1,6 @@
 import type { Env } from '../index.ts';
 import { GuardError, errorResponse } from './_shared/guards.ts';
+import { ensureV2Schema } from './_shared/v2SchemaBootstrap.ts';
 import { accountingCoaModule } from './accounting/coa.ts';
 import { accountingPostingModule } from './accounting/posting.ts';
 import { accountingCloseModule } from './accountingClose/routes.ts';
@@ -136,6 +137,9 @@ export class ModuleRouter {
     }
 
     try {
+      if (env?.DB && url.pathname !== '/api/v2/health') {
+        await ensureV2Schema(env.DB);
+      }
       return await matchedHandler({ request, env, url, params });
     } catch (err) {
       if (err instanceof GuardError) {

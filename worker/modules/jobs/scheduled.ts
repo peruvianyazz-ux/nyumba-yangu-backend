@@ -3,6 +3,7 @@ import type { Env } from '../../index.ts';
 import { D1JobBus } from './d1JobBus.ts';
 import { createDefaultJobHandlers, executeJobIdempotently } from './handlers.ts';
 import { escalateDueWorkflowsD1 } from '../workflows/service.ts';
+import { ensureV2Schema } from '../_shared/v2SchemaBootstrap.ts';
 
 export interface ScheduledJobsRunSummary {
   claimed: number;
@@ -204,6 +205,9 @@ export async function runScheduledJobsBatch(
   env: Env,
   opts?: { maxJobs?: number; workerId?: string; nowIso?: string; forceNightlyIntegrity?: boolean }
 ): Promise<ScheduledJobsRunSummary> {
+  if (env?.DB) {
+    await ensureV2Schema(env.DB);
+  }
   const bus = new D1JobBus(env.DB);
   const handlers = createDefaultJobHandlers();
   const nowIso = opts?.nowIso || new Date().toISOString();

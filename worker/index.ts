@@ -2235,6 +2235,7 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
     'ALTER TABLE accounting_periods ADD COLUMN closing_journal_id TEXT',
     'ALTER TABLE accounting_periods ADD COLUMN checklist_snapshot_json TEXT',
     'ALTER TABLE accounting_periods ADD COLUMN opened_next_period_ym TEXT',
+    'ALTER TABLE vendor_etims_billing ADD COLUMN etims_override_reason TEXT',
   ];
   for (const sql of alterColumns) {
     try {
