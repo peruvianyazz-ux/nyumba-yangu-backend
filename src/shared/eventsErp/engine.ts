@@ -13,6 +13,7 @@ import type {
   EventBudgetLineRecord,
   EventBudgetVarianceSummary,
   EventExpenseRecord,
+  EventExpenseStage,
   EventPaymentMethod,
   EventPolicyRuleKey,
   EventPolicyRuleRecord,
@@ -768,6 +769,8 @@ export function buildEventExpenseJournal(opts: {
   input_vat_minor: number;
   total_minor: number;
   payment_method: EventPaymentMethod;
+  expense_stage?: EventExpenseStage;
+  is_unprecedented?: boolean;
   created_by: string;
 }): PostingJournalInput | null {
   if (opts.total_minor <= 0) return null;
@@ -775,12 +778,19 @@ export function buildEventExpenseJournal(opts: {
     opts.payment_method === 'credit'
       ? '2010'
       : paymentMethodAccountCode(opts.payment_method);
+  const stageTag =
+    opts.expense_stage === 'POST_EVENT'
+      ? ' [Post-Event]'
+      : opts.expense_stage === 'DURING_EVENT'
+        ? ' [During Event]'
+        : '';
+  const unprecTag = opts.is_unprecedented ? ' [Unprecedented]' : '';
   const lines = [
     {
       account_code: '5225',
       debit_kes: minorToKesDisplay(opts.net_minor),
       credit_kes: 0,
-      line_memo: `${opts.category}: ${opts.description}`.slice(0, 140),
+      line_memo: `${opts.category}: ${opts.description}${stageTag}${unprecTag}`.slice(0, 140),
       dimension_tag: `event:${opts.event_id}`,
     },
   ];
@@ -797,7 +807,7 @@ export function buildEventExpenseJournal(opts: {
     account_code: crAcct,
     debit_kes: 0,
     credit_kes: minorToKesDisplay(opts.total_minor),
-    line_memo: `Expense settlement (${opts.event_title})`.slice(0, 140),
+    line_memo: `Expense settlement (${opts.event_title})${stageTag}`.slice(0, 140),
     dimension_tag: `event:${opts.event_id}`,
   });
 
@@ -809,11 +819,59 @@ export function buildEventExpenseJournal(opts: {
     entry_date: opts.expense_date,
     source_type: 'EXPENSE',
     source_id: opts.expense_id,
-    memo: `Event expense (${opts.category}): ${opts.description}`,
+    memo: `Event expense (${opts.category}${stageTag}${unprecTag}): ${opts.description}`,
     created_by: opts.created_by,
     lines,
   });
   return toPostingJournalInput(balanced, 'EXPENSE');
+}
+
+export function buildEventExpenseSettlementJournal(opts: {
+  journal_id: string;
+  business_id: string;
+  legal_entity_id?: string;
+  branch_id: string;
+  expense_id: string;
+  event_id: string;
+  event_title: string;
+  description: string;
+  entry_date: string;
+  amount_minor: number;
+  payment_method: EventPaymentMethod;
+  created_by: string;
+}): PostingJournalInput | null {
+  if (opts.amount_minor <= 0) return null;
+  const payAcct = paymentMethodAccountCode(
+    opts.payment_method === 'credit' ? 'mpesa' : opts.payment_method
+  );
+  const balanced = buildBalancedJournalEntry({
+    id: opts.journal_id,
+    business_id: opts.business_id,
+    legal_entity_id: opts.legal_entity_id,
+    branch_id: opts.branch_id,
+    entry_date: opts.entry_date,
+    source_type: 'AP_PAYMENT',
+    source_id: opts.expense_id,
+    memo: `Settle event expense AP: ${opts.description} (${opts.event_title})`,
+    created_by: opts.created_by,
+    lines: [
+      {
+        account_code: '2010',
+        debit_kes: minorToKesDisplay(opts.amount_minor),
+        credit_kes: 0,
+        line_memo: `Clear AP for ${opts.description}`.slice(0, 140),
+        dimension_tag: `event:${opts.event_id}`,
+      },
+      {
+        account_code: payAcct,
+        debit_kes: 0,
+        credit_kes: minorToKesDisplay(opts.amount_minor),
+        line_memo: `Paid via ${opts.payment_method}`.slice(0, 140),
+        dimension_tag: `event:${opts.event_id}`,
+      },
+    ],
+  });
+  return toPostingJournalInput(balanced, 'AP_PAYMENT');
 }
 
 export function buildPromoCampaignSpendJournal(opts: {
@@ -936,6 +994,16 @@ export function computeEventReports(opts: {
     const sponsorRecognizedMinor = evt.revenue_recognized ? sponsorPledgedMinor : 0;
 
     const expensesNetMinor = evtExpenses.reduce((s, x) => s + x.net_minor, 0);
+    const isDuringOrPostExpense = (x: EventExpenseRecord) =>
+      x.expense_stage === 'POST_EVENT' ||
+      x.expense_stage === 'DURING_EVENT' ||
+      (!x.expense_stage && x.expense_date > evt.event_date);
+    const postEventExpensesNetMinor = evtExpenses
+      .filter(isDuringOrPostExpense)
+      .reduce((s, x) => s + x.net_minor, 0);
+    const unprecedentedExpensesNetMinor = evtExpenses
+      .filter((x) => Boolean(x.is_unprecedented))
+      .reduce((s, x) => s + x.net_minor, 0);
     // Avoid double counting vendor bills already booked into expenses; include unpaid/unexpensed vendor contracts separately
     const vendorContractedMinor = evtVendors.reduce((s, v) => s + v.contracted_minor, 0);
     const vendorExpensedMinor = evtExpenses
@@ -977,6 +1045,8 @@ export function computeEventReports(opts: {
       sponsor_collected_minor: sponsorCollectedMinor,
       sponsor_recognized_minor: sponsorRecognizedMinor,
       expenses_net_minor: expensesNetMinor,
+      post_event_expenses_minor: postEventExpensesNetMinor,
+      unprecedented_expenses_minor: unprecedentedExpensesNetMinor,
       vendor_unpaid_committed_minor: additionalVendorCostMinor,
       promo_spend_minor: promoSpendMinor,
       total_cost_minor: totalCostMinor,
@@ -1114,8 +1184,52 @@ export function computeEventReports(opts: {
       };
     });
 
+    const budgetLineIds = new Set(evtBudgetLines.map((b) => b.id));
+    const unbudgetedExpenses = evtExpenses.filter(
+      (x) => !x.budget_line_id || !budgetLineIds.has(x.budget_line_id)
+    );
+    const unbudgetedGroups = new Map<
+      string,
+      { category: string; isUnprecedented: boolean; totalMinor: number }
+    >();
+    for (const ux of unbudgetedExpenses) {
+      const isUnprec = Boolean(ux.is_unprecedented);
+      const key = `${isUnprec ? 'UNPREC' : 'GEN'}:${ux.category || 'Production'}`;
+      const prev = unbudgetedGroups.get(key) || {
+        category: ux.category || 'Production',
+        isUnprecedented: isUnprec,
+        totalMinor: 0,
+      };
+      prev.totalMinor += ux.total_minor;
+      unbudgetedGroups.set(key, prev);
+    }
+    for (const [grpKey, grp] of unbudgetedGroups.entries()) {
+      lineRows.push({
+        budget_line_id: `UNBUDGETED:${evt.id}:${grpKey}`,
+        event_id: evt.id,
+        event_title: evt.title,
+        category: grp.category,
+        line_name: grp.isUnprecedented
+          ? `Unprecedented / Post-Plan (${grp.category})`
+          : `Unallocated Expenses (${grp.category})`,
+        planned_minor: 0,
+        actual_minor: grp.totalMinor,
+        variance_minor: -grp.totalMinor,
+        utilization_bps: 10_000,
+        over_budget: grp.totalMinor > 0,
+        is_unbudgeted: true,
+      });
+    }
+
     const totalPlannedLinesMinor = lineRows.reduce((s, l) => s + l.planned_minor, 0);
     const totalActualExpensesMinor = evtExpenses.reduce((s, x) => s + x.total_minor, 0);
+    const unbudgetedExpensesMinor = unbudgetedExpenses.reduce((s, x) => s + x.total_minor, 0);
+    const postEventExpensesTotalMinor = evtExpenses
+      .filter(isDuringOrPostExpense)
+      .reduce((s, x) => s + x.total_minor, 0);
+    const unprecedentedExpensesTotalMinor = evtExpenses
+      .filter((x) => Boolean(x.is_unprecedented))
+      .reduce((s, x) => s + x.total_minor, 0);
     const refBudgetMinor = evt.budget_minor > 0 ? evt.budget_minor : totalPlannedLinesMinor;
     const totalCommittedOrActual = totalActualExpensesMinor + additionalVendorCostMinor;
     const varianceVsBudget = refBudgetMinor - totalCommittedOrActual;
@@ -1128,6 +1242,9 @@ export function computeEventReports(opts: {
       event_budget_minor: refBudgetMinor,
       total_planned_lines_minor: totalPlannedLinesMinor,
       total_actual_expenses_minor: totalActualExpensesMinor,
+      unbudgeted_expenses_minor: unbudgetedExpensesMinor,
+      post_event_expenses_minor: postEventExpensesTotalMinor,
+      unprecedented_expenses_minor: unprecedentedExpensesTotalMinor,
       vendor_contracted_minor: vendorContractedMinor,
       variance_vs_event_budget_minor: varianceVsBudget,
       utilization_bps: evtUtilBps,

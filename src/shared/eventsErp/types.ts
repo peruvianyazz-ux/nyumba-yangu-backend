@@ -251,6 +251,9 @@ export interface EventBudgetLineRecord {
   updated_at: string;
 }
 
+export type EventExpenseStage = 'PRE_EVENT' | 'DURING_EVENT' | 'POST_EVENT';
+export type EventExpensePaymentStatus = 'PAID' | 'UNPAID' | 'SETTLED';
+
 export interface EventExpenseRecord {
   id: string;
   business_id: string;
@@ -267,6 +270,13 @@ export interface EventExpenseRecord {
   total_minor: number;
   payment_method: EventPaymentMethod;
   payment_reference?: string | null;
+  expense_stage?: EventExpenseStage;
+  is_unprecedented?: number;
+  payment_status?: EventExpensePaymentStatus;
+  settled_at?: string | null;
+  settlement_journal_id?: string | null;
+  settlement_method?: EventPaymentMethod | null;
+  notes?: string | null;
   journal_id?: string | null;
   status: 'POSTED' | 'VOID';
   idempotency_key: string;
@@ -376,6 +386,8 @@ export interface EventProfitabilityRow {
   sponsor_collected_minor: number;
   sponsor_recognized_minor: number;
   expenses_net_minor: number;
+  post_event_expenses_minor: number;
+  unprecedented_expenses_minor: number;
   vendor_unpaid_committed_minor: number;
   promo_spend_minor: number;
   total_cost_minor: number;
@@ -445,6 +457,7 @@ export interface BudgetVarianceLineRow {
   variance_minor: number;
   utilization_bps: number;
   over_budget: boolean;
+  is_unbudgeted?: boolean;
 }
 
 export interface EventBudgetVarianceSummary {
@@ -453,6 +466,9 @@ export interface EventBudgetVarianceSummary {
   event_budget_minor: number;
   total_planned_lines_minor: number;
   total_actual_expenses_minor: number;
+  unbudgeted_expenses_minor: number;
+  post_event_expenses_minor: number;
+  unprecedented_expenses_minor: number;
   vendor_contracted_minor: number;
   variance_vs_event_budget_minor: number;
   utilization_bps: number;

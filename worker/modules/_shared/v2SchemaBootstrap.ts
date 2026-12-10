@@ -1,5 +1,5 @@
 /* eslint-disable */
-// AUTO-GENERATED from migrations/0020..0058 by scripts/generate-v2-schema-bootstrap.ts.
+// AUTO-GENERATED from migrations/0020..0059 by scripts/generate-v2-schema-bootstrap.ts.
 // Ensures Cloudflare D1 databases missing recent migrations automatically bootstrap
 // all ERP, Ledger, and Business v2 tables, columns, indexes, triggers, and seed rules
 // idempotently on first worker module request.
@@ -13,7 +13,7 @@ type BootstrapStep =
   | { kind: 'vendor_sale_uuids_backfill' }
   | { kind: 'jobs_final' };
 
-const V2_SCHEMA_KV_KEY = 'schema:v2_erp_all_v8';
+const V2_SCHEMA_KV_KEY = 'schema:v2_erp_all_v9';
 const MAX_D1_BATCH_STATEMENTS = 80;
 
 const CORE_BASE_DDL_STATEMENTS: readonly string[] = [
@@ -2322,6 +2322,53 @@ const V2_BOOTSTRAP_STEPS: readonly BootstrapStep[] = [
       "CREATE TABLE IF NOT EXISTS event_promo_campaigns ( id TEXT PRIMARY KEY, business_id TEXT NOT NULL, branch_id TEXT NOT NULL DEFAULT 'main', event_id TEXT NOT NULL, campaign_name TEXT NOT NULL, channel TEXT NOT NULL DEFAULT 'Consumer App Featured', promo_code TEXT, discount_bps INTEGER NOT NULL DEFAULT 0, budget_minor INTEGER NOT NULL DEFAULT 0, spend_minor INTEGER NOT NULL DEFAULT 0, consumer_event_id TEXT, boost_requested INTEGER NOT NULL DEFAULT 0, boost_fee_minor INTEGER NOT NULL DEFAULT 0, boost_checkout_request_id TEXT, boost_mpesa_receipt TEXT, boost_status TEXT NOT NULL DEFAULT 'NONE' CHECK ( boost_status IN ('NONE', 'PENDING_STK', 'FEATURED', 'FAILED') ), clicks INTEGER NOT NULL DEFAULT 0, attributed_orders INTEGER NOT NULL DEFAULT 0, attributed_revenue_minor INTEGER NOT NULL DEFAULT 0, start_date TEXT, end_date TEXT, status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK ( status IN ('DRAFT', 'ACTIVE', 'PAUSED', 'COMPLETED') ), journal_id TEXT, idempotency_key TEXT NOT NULL, created_by TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE (business_id, idempotency_key) )",
       "CREATE INDEX IF NOT EXISTS idx_evt_campaigns_event ON event_promo_campaigns (business_id, event_id, created_at DESC)"
     ]
+  },
+  {
+    "kind": "alter",
+    "alters": [
+      {
+        "table": "event_expenses",
+        "column": "expense_stage",
+        "sql": "ALTER TABLE event_expenses ADD COLUMN expense_stage TEXT NOT NULL DEFAULT 'PRE_EVENT' CHECK (expense_stage IN ('PRE_EVENT', 'DURING_EVENT', 'POST_EVENT'))"
+      },
+      {
+        "table": "event_expenses",
+        "column": "is_unprecedented",
+        "sql": "ALTER TABLE event_expenses ADD COLUMN is_unprecedented INTEGER NOT NULL DEFAULT 0"
+      },
+      {
+        "table": "event_expenses",
+        "column": "payment_status",
+        "sql": "ALTER TABLE event_expenses ADD COLUMN payment_status TEXT NOT NULL DEFAULT 'PAID' CHECK (payment_status IN ('PAID', 'UNPAID', 'SETTLED'))"
+      },
+      {
+        "table": "event_expenses",
+        "column": "settled_at",
+        "sql": "ALTER TABLE event_expenses ADD COLUMN settled_at TEXT"
+      },
+      {
+        "table": "event_expenses",
+        "column": "settlement_journal_id",
+        "sql": "ALTER TABLE event_expenses ADD COLUMN settlement_journal_id TEXT"
+      },
+      {
+        "table": "event_expenses",
+        "column": "settlement_method",
+        "sql": "ALTER TABLE event_expenses ADD COLUMN settlement_method TEXT"
+      },
+      {
+        "table": "event_expenses",
+        "column": "notes",
+        "sql": "ALTER TABLE event_expenses ADD COLUMN notes TEXT"
+      }
+    ]
+  },
+  {
+    "kind": "batch",
+    "statements": [
+      "UPDATE event_expenses SET payment_status = 'UNPAID' WHERE payment_method = 'credit' AND payment_status = 'PAID' AND settled_at IS NULL",
+      "CREATE INDEX IF NOT EXISTS idx_evt_expenses_stage ON event_expenses (business_id, event_id, expense_stage, is_unprecedented)"
+    ]
   }
 ];
 
@@ -2414,7 +2461,7 @@ async function runV2Bootstrap(db: Env['DB']): Promise<void> {
   }
 
   try {
-    const [tablesRow, jobsRow, approvalCols] = await Promise.all([
+    const [tablesRow, jobsRow, approvalCols, expenseCols] = await Promise.all([
       db
         .prepare(
           "SELECT COUNT(*) AS cnt FROM sqlite_master WHERE type = 'table' AND name IN ('ar_customers', 'salon_services', 'fleet_vehicles', 'workflow_definitions', 'produce_sourcing_batches', 'approvals', 'hw_contractors', 'warranty_registrations', 'repair_orders', 'fashion_collections', 'linen_fabric_rolls', 'kitchen_set_definitions', 'furniture_custom_orders', 'bookshop_isbn_catalogue', 'bookshop_school_orders', 'erp_events', 'event_qr_tickets')"
@@ -2429,14 +2476,22 @@ async function runV2Bootstrap(db: Env['DB']): Promise<void> {
         .prepare('PRAGMA table_info("approvals")')
         .all<{ name: string }>()
         .catch(() => ({ results: [] as Array<{ name: string }> })),
+      db
+        .prepare('PRAGMA table_info("event_expenses")')
+        .all<{ name: string }>()
+        .catch(() => ({ results: [] as Array<{ name: string }> })),
     ]);
     const hasApprovalWf = (approvalCols.results || []).some(
       (c) => String(c.name).toLowerCase() === 'workflow_instance_id'
     );
+    const hasExpenseStage = (expenseCols.results || []).some(
+      (c) => String(c.name).toLowerCase() === 'expense_stage'
+    );
     if (
       Number(tablesRow?.cnt || 0) === 17 &&
       Boolean(jobsRow?.sql && jobsRow.sql.includes('fixed_asset_depreciation')) &&
-      hasApprovalWf
+      hasApprovalWf &&
+      hasExpenseStage
     ) {
       await db
         .prepare(

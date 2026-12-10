@@ -5,6 +5,7 @@ import type {
   EventBudgetLineRecord,
   EventDeferredScheduleSummary,
   EventExpenseRecord,
+  EventExpenseStage,
   EventGuestRecord,
   EventGuestRsvpStatus,
   EventGuestType,
@@ -181,9 +182,16 @@ export const eventsErpApi = {
       publish_to_consumer?: boolean;
       consumer_event_id?: string;
       consumer_entry_fee_kes?: number;
+      default_ticket_price_minor?: number;
+      default_ticket_name?: string;
+      auto_create_ticket_tier?: boolean;
     }
   ) {
-    return eventsRequest<{ ok: boolean; event: ErpEventRecord }>(
+    return eventsRequest<{
+      ok: boolean;
+      event: ErpEventRecord;
+      default_category?: EventTicketCategoryRecord | null;
+    }>(
       'POST',
       '/api/v2/events-erp/events',
       token,
@@ -466,6 +474,9 @@ export const eventsErpApi = {
       total_minor: number;
       payment_method: EventPaymentMethod;
       payment_reference?: string;
+      expense_stage?: EventExpenseStage;
+      is_unprecedented?: boolean;
+      notes?: string;
     }
   ) {
     return eventsRequest<{ ok: boolean; expense: EventExpenseRecord }>(
@@ -474,6 +485,29 @@ export const eventsErpApi = {
       token,
       payload,
       'evexp'
+    );
+  },
+
+  settleExpense(
+    token: string | null | undefined,
+    expenseId: string,
+    payload: {
+      payment_method: EventPaymentMethod;
+      payment_reference?: string;
+      entry_date?: string;
+    }
+  ) {
+    return eventsRequest<{
+      ok: boolean;
+      expense_id: string;
+      payment_status: string;
+      settlement_journal_id: string;
+    }>(
+      'POST',
+      `/api/v2/events-erp/expenses/${encodeURIComponent(expenseId)}/settle`,
+      token,
+      payload,
+      'evexps'
     );
   },
 

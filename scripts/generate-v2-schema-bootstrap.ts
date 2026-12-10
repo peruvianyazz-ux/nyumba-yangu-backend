@@ -157,7 +157,7 @@ for (const file of files) {
 
 const outPath = path.resolve(process.cwd(), 'worker/modules/_shared/v2SchemaBootstrap.ts');
 const content = `/* eslint-disable */
-// AUTO-GENERATED from migrations/0020..0058 by scripts/generate-v2-schema-bootstrap.ts.
+// AUTO-GENERATED from migrations/0020..0059 by scripts/generate-v2-schema-bootstrap.ts.
 // Ensures Cloudflare D1 databases missing recent migrations automatically bootstrap
 // all ERP, Ledger, and Business v2 tables, columns, indexes, triggers, and seed rules
 // idempotently on first worker module request.
@@ -171,7 +171,7 @@ type BootstrapStep =
   | { kind: 'vendor_sale_uuids_backfill' }
   | { kind: 'jobs_final' };
 
-const V2_SCHEMA_KV_KEY = 'schema:v2_erp_all_v8';
+const V2_SCHEMA_KV_KEY = 'schema:v2_erp_all_v9';
 const MAX_D1_BATCH_STATEMENTS = 80;
 
 const CORE_BASE_DDL_STATEMENTS: readonly string[] = ${JSON.stringify(CORE_BASE_DDL_STATEMENTS, null, 2)};
@@ -347,7 +347,7 @@ async function runV2Bootstrap(db: Env['DB']): Promise<void> {
   }
 
   try {
-    const [tablesRow, jobsRow, approvalCols] = await Promise.all([
+    const [tablesRow, jobsRow, approvalCols, expenseCols] = await Promise.all([
       db
         .prepare(
           "SELECT COUNT(*) AS cnt FROM sqlite_master WHERE type = 'table' AND name IN ('ar_customers', 'salon_services', 'fleet_vehicles', 'workflow_definitions', 'produce_sourcing_batches', 'approvals', 'hw_contractors', 'warranty_registrations', 'repair_orders', 'fashion_collections', 'linen_fabric_rolls', 'kitchen_set_definitions', 'furniture_custom_orders', 'bookshop_isbn_catalogue', 'bookshop_school_orders', 'erp_events', 'event_qr_tickets')"
@@ -362,14 +362,22 @@ async function runV2Bootstrap(db: Env['DB']): Promise<void> {
         .prepare('PRAGMA table_info("approvals")')
         .all<{ name: string }>()
         .catch(() => ({ results: [] as Array<{ name: string }> })),
+      db
+        .prepare('PRAGMA table_info("event_expenses")')
+        .all<{ name: string }>()
+        .catch(() => ({ results: [] as Array<{ name: string }> })),
     ]);
     const hasApprovalWf = (approvalCols.results || []).some(
       (c) => String(c.name).toLowerCase() === 'workflow_instance_id'
     );
+    const hasExpenseStage = (expenseCols.results || []).some(
+      (c) => String(c.name).toLowerCase() === 'expense_stage'
+    );
     if (
       Number(tablesRow?.cnt || 0) === 17 &&
       Boolean(jobsRow?.sql && jobsRow.sql.includes('fixed_asset_depreciation')) &&
-      hasApprovalWf
+      hasApprovalWf &&
+      hasExpenseStage
     ) {
       await db
         .prepare(

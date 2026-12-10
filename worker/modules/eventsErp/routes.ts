@@ -1,5 +1,6 @@
 import {
   buildEventExpenseJournal,
+  buildEventExpenseSettlementJournal,
   buildPromoCampaignSpendJournal,
   buildQrTicketPayload,
   buildSponsorCollectionJournal,
@@ -19,7 +20,9 @@ import type {
   ErpEventStatus,
   EventBudgetLineRecord,
   EventDeferredScheduleSummary,
+  EventExpensePaymentStatus,
   EventExpenseRecord,
+  EventExpenseStage,
   EventGuestRecord,
   EventGuestRsvpStatus,
   EventGuestType,
@@ -224,6 +227,131 @@ async function loadEventsPolicyAndTax(db: Env['DB'], businessId: string, actorUi
   return { policies, taxRules };
 }
 
+const VALID_EXPENSE_STAGES: ReadonlySet<EventExpenseStage> = new Set([
+  'PRE_EVENT',
+  'DURING_EVENT',
+  'POST_EVENT',
+]);
+
+async function syncConsumerEventMetrics(
+  db: Env['DB'],
+  businessId: string,
+  ownerUid: string,
+  eventId: string
+): Promise<void> {
+  const evt = await db
+    .prepare(
+      'SELECT id, consumer_event_id, capacity, budget_minor FROM erp_events WHERE business_id = ? AND id = ? LIMIT 1'
+    )
+    .bind(businessId, eventId)
+    .first<{
+      id: string;
+      consumer_event_id: string | null;
+      capacity: number;
+      budget_minor: number;
+    }>()
+    .catch(() => null);
+  if (!evt || !evt.consumer_event_id) return;
+
+  const [catsAgg, expAgg, vendorsAgg, promoAgg, ordersAgg] = await Promise.all([
+    db
+      .prepare(
+        `SELECT
+           COALESCE(SUM(CASE WHEN active = 1 THEN capacity ELSE 0 END), 0) AS active_cap,
+           COALESCE(SUM(sold_count), 0) AS total_sold,
+           MIN(CASE WHEN active = 1 THEN price_minor END) AS min_price_minor
+         FROM event_ticket_categories
+         WHERE business_id = ? AND event_id = ?`
+      )
+      .bind(businessId, eventId)
+      .first<{ active_cap: number; total_sold: number; min_price_minor: number | null }>()
+      .catch(() => null),
+    db
+      .prepare(
+        `SELECT
+           COALESCE(SUM(net_minor), 0) AS total_net,
+           COALESCE(SUM(CASE WHEN vendor_id IS NOT NULL AND vendor_id != '' THEN net_minor ELSE 0 END), 0) AS vendor_expensed
+         FROM event_expenses
+         WHERE business_id = ? AND event_id = ? AND status != 'VOID'`
+      )
+      .bind(businessId, eventId)
+      .first<{ total_net: number; vendor_expensed: number }>()
+      .catch(() => null),
+    db
+      .prepare(
+        `SELECT COALESCE(SUM(contracted_minor), 0) AS contracted
+         FROM event_vendors
+         WHERE business_id = ? AND event_id = ?`
+      )
+      .bind(businessId, eventId)
+      .first<{ contracted: number }>()
+      .catch(() => null),
+    db
+      .prepare(
+        `SELECT COALESCE(SUM(spend_minor + CASE WHEN boost_status = 'FEATURED' THEN boost_fee_minor ELSE 0 END), 0) AS total_spend
+         FROM event_promo_campaigns
+         WHERE business_id = ? AND event_id = ?`
+      )
+      .bind(businessId, eventId)
+      .first<{ total_spend: number }>()
+      .catch(() => null),
+    db
+      .prepare(
+        `SELECT COUNT(*) AS cnt
+         FROM event_ticket_orders
+         WHERE business_id = ? AND event_id = ?`
+      )
+      .bind(businessId, eventId)
+      .first<{ cnt: number }>()
+      .catch(() => null),
+  ]);
+
+  const totalSeats = Math.max(Number(evt.capacity || 0), Number(catsAgg?.active_cap || 0));
+  const additionalVendorMinor = Math.max(
+    0,
+    Number(vendorsAgg?.contracted || 0) - Number(expAgg?.vendor_expensed || 0)
+  );
+  const totalActualCostMinor =
+    Number(expAgg?.total_net || 0) +
+    additionalVendorMinor +
+    Number(promoAgg?.total_spend || 0);
+  const setupCostKes =
+    totalActualCostMinor > 0
+      ? Math.round(totalActualCostMinor / 100)
+      : Math.round(Number(evt.budget_minor || 0) / 100);
+  const minPriceKes =
+    catsAgg?.min_price_minor !== null && catsAgg?.min_price_minor !== undefined
+      ? Math.max(0, Math.round(Number(catsAgg.min_price_minor) / 100))
+      : null;
+  const hasErpOrders = Number(ordersAgg?.cnt || 0) > 0;
+  const ticketsSold = Number(catsAgg?.total_sold || 0);
+  const nowIso = new Date().toISOString();
+
+  await db
+    .prepare(
+      `UPDATE events
+       SET total_seats = CASE WHEN ? > 0 THEN ? ELSE total_seats END,
+           setup_cost_kes = ?,
+           entry_fee_kes = COALESCE(?, entry_fee_kes),
+           tickets_sold = CASE WHEN ? = 1 THEN ? ELSE tickets_sold END,
+           updated = ?
+       WHERE id = ? AND owner_uid = ?`
+    )
+    .bind(
+      totalSeats,
+      totalSeats,
+      setupCostKes,
+      minPriceKes,
+      hasErpOrders ? 1 : 0,
+      ticketsSold,
+      nowIso,
+      evt.consumer_event_id,
+      ownerUid
+    )
+    .run()
+    .catch(() => undefined);
+}
+
 export const eventsErpModule: WorkerModule = {
   name: 'events_erp',
   register(router) {
@@ -376,7 +504,10 @@ export const eventsErpModule: WorkerModule = {
           .all<{ id: string; name: string; branch_code?: string }>()
           .catch(() => ({ results: [] as Array<{ id: string; name: string; branch_code?: string }> })),
         env.DB.prepare(
-          `SELECT id, title, county, venue, event_date, is_featured, mpesa_receipt, total_seats, tickets_sold
+          `SELECT id, owner_uid, owner_username, title, category, event_type, dress_code,
+                  county, venue, event_date, event_time, entry_fee_kes, total_seats,
+                  tickets_sold, setup_cost_kes, description, organizer_name,
+                  is_featured, mpesa_receipt, created, updated
            FROM events
            WHERE owner_uid = ?
            ORDER BY event_date DESC
@@ -385,25 +516,49 @@ export const eventsErpModule: WorkerModule = {
           .bind(ctx.uid)
           .all<{
             id: string;
+            owner_uid: string;
+            owner_username: string;
             title: string;
+            category: string;
+            event_type: string | null;
+            dress_code: string | null;
             county: string;
             venue: string;
             event_date: string;
-            is_featured: number;
-            mpesa_receipt: string | null;
+            event_time: string | null;
+            entry_fee_kes: number;
             total_seats: number;
             tickets_sold: number;
+            setup_cost_kes: number;
+            description: string | null;
+            organizer_name: string | null;
+            is_featured: number;
+            mpesa_receipt: string | null;
+            created: string | null;
+            updated: string | null;
           }>()
           .catch(() => ({ results: [] as Array<{
             id: string;
+            owner_uid: string;
+            owner_username: string;
             title: string;
+            category: string;
+            event_type: string | null;
+            dress_code: string | null;
             county: string;
             venue: string;
             event_date: string;
-            is_featured: number;
-            mpesa_receipt: string | null;
+            event_time: string | null;
+            entry_fee_kes: number;
             total_seats: number;
             tickets_sold: number;
+            setup_cost_kes: number;
+            description: string | null;
+            organizer_name: string | null;
+            is_featured: number;
+            mpesa_receipt: string | null;
+            created: string | null;
+            updated: string | null;
           }> })),
       ]);
 
@@ -440,13 +595,197 @@ export const eventsErpModule: WorkerModule = {
         return c;
       });
 
-      const events = (eventsRes.results || []).map((ev) => {
+      const events: ErpEventRecord[] = (eventsRes.results || []).map((ev) => {
         const ce = ev.consumer_event_id ? consumerMap.get(ev.consumer_event_id) : undefined;
-        if (ce && ce.is_featured && !ev.consumer_featured) {
-          return { ...ev, consumer_featured: 1 };
+        if (ce) {
+          return {
+            ...ev,
+            consumer_featured: ce.is_featured ? 1 : ev.consumer_featured,
+            capacity: Math.max(ev.capacity || 0, Number(ce.total_seats || 0)),
+          };
         }
         return ev;
       });
+      const categories: EventTicketCategoryRecord[] = [...(catsRes.results || [])];
+
+      // Auto-materialize any events published via "Publish Event & Seats" (/api/events)
+      // into erp_events + a default sellable ticket category so tickets can be sold immediately.
+      const nowIso = new Date().toISOString();
+      const legalEntityId = resolveLegalEntityId(ctx, 'main');
+      const defaultTicketTaxPol = resolveEffectiveEventPolicy(policyTax.policies, {
+        branch_id: 'main',
+        rule_key: 'DEFAULT_TICKET_TAX_TY_CD',
+        as_of_date: nowIso.slice(0, 10),
+      });
+      const defaultTaxTyCd = defaultTicketTaxPol?.text_value || 'B';
+      const erpByConsumerId = new Set(
+        events.map((e) => e.consumer_event_id).filter((x): x is string => Boolean(x))
+      );
+      const catsByEventId = new Map<string, EventTicketCategoryRecord[]>();
+      for (const cat of categories) {
+        const list = catsByEventId.get(cat.event_id) || [];
+        list.push(cat);
+        catsByEventId.set(cat.event_id, list);
+      }
+
+      const materializeStmts: D1Statement[] = [];
+      for (const ce of consumerEventsRes.results || []) {
+        if (erpByConsumerId.has(ce.id)) continue;
+        const cleanSlug = ce.id.replace(/^evt_/, '').replace(/[^a-zA-Z0-9_-]/g, '');
+        const newEventId = `eevt_${cleanSlug || ce.id}`;
+        if (events.some((e) => e.id === newEventId)) {
+          erpByConsumerId.add(ce.id);
+          continue;
+        }
+        const eventCode = `EVT-${(cleanSlug || ce.id).slice(-6).toUpperCase()}`;
+        const capacity = Math.max(0, Math.trunc(Number(ce.total_seats || 0)));
+        const budgetMinor = Math.max(0, Math.round(Number(ce.setup_cost_kes || 0) * 100));
+        const createdIso = ce.created || nowIso;
+        const evRecord: ErpEventRecord = {
+          id: newEventId,
+          business_id: businessId,
+          branch_id: 'main',
+          legal_entity_id: legalEntityId,
+          event_code: eventCode,
+          title: ce.title,
+          event_type: ce.event_type || 'Live Show',
+          category: ce.category || 'Music & Culture',
+          venue: ce.venue,
+          county: ce.county || 'Nairobi',
+          event_date: ce.event_date,
+          end_date: ce.event_date,
+          start_time: ce.event_time || '18:00',
+          end_time: null,
+          capacity,
+          budget_minor: budgetMinor,
+          currency: 'KES',
+          organizer_name: ce.organizer_name || ctx.username || 'Organizer',
+          dress_code: ce.dress_code || null,
+          age_requirement: null,
+          description: ce.description || ce.title,
+          consumer_event_id: ce.id,
+          consumer_published: 1,
+          consumer_featured: ce.is_featured ? 1 : 0,
+          revenue_recognized: 0,
+          recognized_at: null,
+          status: 'ON_SALE',
+          idempotency_key: `sync_ce:${ce.id}`,
+          created_by: actorUid,
+          created_at: createdIso,
+          updated_at: ce.updated || nowIso,
+        };
+        events.unshift(evRecord);
+        erpByConsumerId.add(ce.id);
+
+        materializeStmts.push(
+          env.DB.prepare(
+            `INSERT OR IGNORE INTO erp_events (
+              id, business_id, branch_id, legal_entity_id, event_code, title, event_type, category,
+              venue, county, event_date, end_date, start_time, end_time, capacity, budget_minor,
+              currency, organizer_name, dress_code, age_requirement, description,
+              consumer_event_id, consumer_published, consumer_featured, revenue_recognized, recognized_at,
+              status, idempotency_key, created_by, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, 'KES', ?, ?, NULL, ?, ?, 1, ?, 0, NULL, 'ON_SALE', ?, ?, ?, ?)`
+          ).bind(
+            evRecord.id,
+            businessId,
+            evRecord.branch_id,
+            legalEntityId,
+            evRecord.event_code,
+            evRecord.title,
+            evRecord.event_type,
+            evRecord.category,
+            evRecord.venue,
+            evRecord.county,
+            evRecord.event_date,
+            evRecord.end_date,
+            evRecord.start_time,
+            evRecord.capacity,
+            evRecord.budget_minor,
+            evRecord.organizer_name,
+            evRecord.dress_code,
+            evRecord.description,
+            evRecord.consumer_event_id,
+            evRecord.consumer_featured,
+            evRecord.idempotency_key,
+            actorUid,
+            evRecord.created_at,
+            evRecord.updated_at
+          )
+        );
+      }
+
+      // Ensure every non-cancelled event (with seats or consumer listing) has at least 1 default sellable ticket tier
+      for (const ev of events) {
+        if (ev.status === 'CANCELLED') continue;
+        const existingCats = catsByEventId.get(ev.id) || [];
+        if (existingCats.length > 0) continue;
+        const ce = ev.consumer_event_id ? consumerMap.get(ev.consumer_event_id) : undefined;
+        const tierCap = Math.max(0, ev.capacity || Number(ce?.total_seats || 0));
+        const tierPriceMinor = Math.max(0, Math.round(Number(ce?.entry_fee_kes || 0) * 100));
+        if (tierCap <= 0 && !ce) continue;
+
+        const catId = `evcat_std_${ev.id}`;
+        const winStart = `${(ev.created_at || nowIso).slice(0, 10)}T00:00:00`;
+        const winEnd = `${ev.end_date || ev.event_date}T23:59:59`;
+        const defaultCat: EventTicketCategoryRecord = {
+          id: catId,
+          business_id: businessId,
+          branch_id: ev.branch_id || 'main',
+          event_id: ev.id,
+          code: 'STD',
+          name: tierPriceMinor > 0 ? 'Standard Ticket' : 'General Admission',
+          tier_group: 'Regular',
+          price_minor: tierPriceMinor,
+          capacity: tierCap,
+          sold_count: Math.max(0, Number(ce?.tickets_sold || 0)),
+          refunded_count: 0,
+          sale_window_start: winStart,
+          sale_window_end: winEnd >= winStart ? winEnd : `${nowIso.slice(0, 10)}T23:59:59`,
+          tax_ty_cd: defaultTaxTyCd,
+          tax_inclusive: 1,
+          perks_json: null,
+          sort_order: 0,
+          active: 1,
+          idempotency_key: `default_std:${ev.id}`,
+          created_at: nowIso,
+          updated_at: nowIso,
+        };
+        categories.push(defaultCat);
+        catsByEventId.set(ev.id, [defaultCat]);
+
+        materializeStmts.push(
+          env.DB.prepare(
+            `INSERT OR IGNORE INTO event_ticket_categories (
+              id, business_id, branch_id, event_id, code, name, tier_group, price_minor,
+              capacity, sold_count, refunded_count, sale_window_start, sale_window_end,
+              tax_ty_cd, tax_inclusive, perks_json, sort_order, active, idempotency_key,
+              created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 1, NULL, 0, 1, ?, ?, ?)`
+          ).bind(
+            defaultCat.id,
+            businessId,
+            defaultCat.branch_id,
+            ev.id,
+            defaultCat.code,
+            defaultCat.name,
+            defaultCat.tier_group,
+            defaultCat.price_minor,
+            defaultCat.capacity,
+            defaultCat.sold_count,
+            defaultCat.sale_window_start,
+            defaultCat.sale_window_end,
+            defaultCat.tax_ty_cd,
+            defaultCat.idempotency_key,
+            nowIso,
+            nowIso
+          )
+        );
+      }
+
+      if (materializeStmts.length > 0) {
+        await runBatches(env.DB, materializeStmts).catch(() => undefined);
+      }
 
       return jsonResponse({
         ok: true,
@@ -454,7 +793,7 @@ export const eventsErpModule: WorkerModule = {
         policies: policyTax.policies,
         tax_rules: policyTax.taxRules,
         events,
-        categories: catsRes.results || [],
+        categories,
         orders,
         tickets: ticketsRes.results || [],
         guests: guestsRes.results || [],
@@ -589,14 +928,17 @@ export const eventsErpModule: WorkerModule = {
       }
 
       const existingId = cleanText(body.id, 64);
-      const existing = existingId
-        ? await env.DB.prepare(
-            'SELECT * FROM erp_events WHERE business_id = ? AND id = ? LIMIT 1'
-          )
-            .bind(businessId, existingId)
-            .first<ErpEventRecord>()
-            .catch(() => null)
-        : null;
+      const [existing, policyTax] = await Promise.all([
+        existingId
+          ? env.DB.prepare(
+              'SELECT * FROM erp_events WHERE business_id = ? AND id = ? LIMIT 1'
+            )
+              .bind(businessId, existingId)
+              .first<ErpEventRecord>()
+              .catch(() => null)
+          : Promise.resolve(null),
+        loadEventsPolicyAndTax(env.DB, businessId, effectiveActorUid(ctx)),
+      ]);
 
       const eventId = existing ? existing.id : existingId || nextId('eevt');
       const eventCode =
@@ -618,11 +960,26 @@ export const eventsErpModule: WorkerModule = {
       const ageRequirement = cleanText(body.age_requirement, 64) || existing?.age_requirement || null;
       const description = cleanText(body.description, 600) || existing?.description || null;
       const rawStatus = String(body.status || existing?.status || 'ON_SALE').trim().toUpperCase() as ErpEventStatus;
-      const status: ErpEventStatus = VALID_EVENT_STATUSES.has(rawStatus) ? rawStatus : 'ON_SALE';
+      let status: ErpEventStatus = VALID_EVENT_STATUSES.has(rawStatus) ? rawStatus : 'ON_SALE';
       const publishConsumer =
-        body.publish_to_consumer === true ||
-        body.publish_to_consumer === 1 ||
-        Boolean(existing?.consumer_published);
+        body.publish_to_consumer === false || body.publish_to_consumer === 0
+          ? false
+          : body.publish_to_consumer === true ||
+            body.publish_to_consumer === 1 ||
+            Boolean(existing?.consumer_published) ||
+            !existing;
+
+      const defaultTicketPriceMinor = Math.max(
+        0,
+        Math.trunc(
+          Number(
+            body.default_ticket_price_minor ??
+              (body.consumer_entry_fee_kes !== undefined
+                ? Math.round(Number(body.consumer_entry_fee_kes) * 100)
+                : 0)
+          ) || 0
+        )
+      );
 
       const nowIso = new Date().toISOString();
       const actorUid = effectiveActorUid(ctx);
@@ -632,11 +989,97 @@ export const eventsErpModule: WorkerModule = {
         cleanText(body.consumer_event_id, 64) || existing?.consumer_event_id || null;
       const stmts: D1Statement[] = [];
 
+      const existingCatsAgg = existing
+        ? await env.DB.prepare(
+            'SELECT COUNT(*) AS cnt FROM event_ticket_categories WHERE business_id = ? AND event_id = ?'
+          )
+            .bind(businessId, eventId)
+            .first<{ cnt: number }>()
+            .catch(() => ({ cnt: 0 }))
+        : { cnt: 0 };
+
+      let createdDefaultCategory: EventTicketCategoryRecord | null = null;
+      const shouldAutoCreateTier =
+        Number(existingCatsAgg?.cnt || 0) === 0 &&
+        body.auto_create_ticket_tier !== false &&
+        status !== 'CANCELLED' &&
+        (capacity > 0 || defaultTicketPriceMinor > 0 || publishConsumer);
+
+      if (shouldAutoCreateTier) {
+        if (status === 'DRAFT' || status === 'PUBLISHED') {
+          status = 'ON_SALE';
+        }
+        const defaultTaxPolicy = resolveEffectiveEventPolicy(policyTax.policies, {
+          branch_id: branchId,
+          rule_key: 'DEFAULT_TICKET_TAX_TY_CD',
+          as_of_date: nowIso.slice(0, 10),
+        });
+        const defaultTaxTyCd = defaultTaxPolicy?.text_value || 'B';
+        const winStart = `${nowIso.slice(0, 10)}T00:00:00`;
+        const rawEnd = `${endDate || eventDate}T23:59:59`;
+        const winEnd = rawEnd >= winStart ? rawEnd : `${nowIso.slice(0, 10)}T23:59:59`;
+        createdDefaultCategory = {
+          id: `evcat_std_${eventId}`,
+          business_id: businessId,
+          branch_id: branchId,
+          event_id: eventId,
+          code: 'STD',
+          name:
+            cleanText(body.default_ticket_name, 60) ||
+            (defaultTicketPriceMinor > 0 ? 'Standard Ticket' : 'General Admission'),
+          tier_group: 'Regular',
+          price_minor: defaultTicketPriceMinor,
+          capacity,
+          sold_count: 0,
+          refunded_count: 0,
+          sale_window_start: winStart,
+          sale_window_end: winEnd,
+          tax_ty_cd: defaultTaxTyCd,
+          tax_inclusive: 1,
+          perks_json: null,
+          sort_order: 0,
+          active: 1,
+          idempotency_key: `default_std:${eventId}:${idempotencyKey}`,
+          created_at: nowIso,
+          updated_at: nowIso,
+        };
+        stmts.push(
+          env.DB.prepare(
+            `INSERT OR IGNORE INTO event_ticket_categories (
+              id, business_id, branch_id, event_id, code, name, tier_group, price_minor,
+              capacity, sold_count, refunded_count, sale_window_start, sale_window_end,
+              tax_ty_cd, tax_inclusive, perks_json, sort_order, active, idempotency_key,
+              created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, 1, NULL, 0, 1, ?, ?, ?)`
+          ).bind(
+            createdDefaultCategory.id,
+            businessId,
+            branchId,
+            eventId,
+            createdDefaultCategory.code,
+            createdDefaultCategory.name,
+            createdDefaultCategory.tier_group,
+            createdDefaultCategory.price_minor,
+            createdDefaultCategory.capacity,
+            createdDefaultCategory.sale_window_start,
+            createdDefaultCategory.sale_window_end,
+            createdDefaultCategory.tax_ty_cd,
+            createdDefaultCategory.idempotency_key,
+            nowIso,
+            nowIso
+          )
+        );
+      }
+
       if (publishConsumer) {
         consumerEventId = consumerEventId || `evt_${eventId.replace(/^eevt_/, '')}`;
         const minEntryKes = Math.max(
           0,
-          Math.round(Number(body.consumer_entry_fee_kes ?? 0))
+          Math.round(
+            body.consumer_entry_fee_kes !== undefined
+              ? Number(body.consumer_entry_fee_kes)
+              : defaultTicketPriceMinor / 100
+          )
         );
         stmts.push(
           env.DB.prepare(
@@ -654,8 +1097,9 @@ export const eventsErpModule: WorkerModule = {
               venue = excluded.venue,
               event_date = excluded.event_date,
               event_time = excluded.event_time,
+              entry_fee_kes = CASE WHEN excluded.entry_fee_kes > 0 THEN excluded.entry_fee_kes ELSE events.entry_fee_kes END,
               total_seats = excluded.total_seats,
-              setup_cost_kes = excluded.setup_cost_kes,
+              setup_cost_kes = MAX(COALESCE(events.setup_cost_kes, 0), excluded.setup_cost_kes),
               description = excluded.description,
               organizer_name = excluded.organizer_name,
               updated = excluded.updated,
@@ -781,7 +1225,11 @@ export const eventsErpModule: WorkerModule = {
         updated_at: nowIso,
       };
 
-      const result = { ok: true, event: savedEvent };
+      const result = {
+        ok: true,
+        event: savedEvent,
+        default_category: createdDefaultCategory,
+      };
       stmts.push(
         buildIdempotencyStatement(
           env.DB,
@@ -795,6 +1243,7 @@ export const eventsErpModule: WorkerModule = {
       );
 
       await runBatches(env.DB, stmts);
+      await syncConsumerEventMetrics(env.DB, businessId, ctx.uid, eventId);
       await appendAuditEventD1(env.DB, {
         businessId,
         branchId,
@@ -962,6 +1411,30 @@ export const eventsErpModule: WorkerModule = {
           nowIso
         ),
       ]);
+
+      // Promote DRAFT/PUBLISHED -> ON_SALE when active ticket tier exists & sync capacity/price to consumer events
+      if (active) {
+        const catStats = await env.DB.prepare(
+          `SELECT COALESCE(SUM(capacity), 0) AS total_cap
+           FROM event_ticket_categories
+           WHERE business_id = ? AND event_id = ? AND active = 1`
+        )
+          .bind(businessId, eventId)
+          .first<{ total_cap: number }>()
+          .catch(() => null);
+        const totalCap = Math.max(0, Number(catStats?.total_cap || 0));
+        await env.DB.prepare(
+          `UPDATE erp_events
+           SET capacity = CASE WHEN ? > capacity OR capacity = 0 THEN ? ELSE capacity END,
+               status = CASE WHEN status IN ('DRAFT', 'PUBLISHED') THEN 'ON_SALE' ELSE status END,
+               updated_at = ?
+           WHERE business_id = ? AND id = ?`
+        )
+          .bind(totalCap, totalCap, nowIso, businessId, eventId)
+          .run()
+          .catch(() => undefined);
+      }
+      await syncConsumerEventMetrics(env.DB, businessId, ctx.uid, eventId);
 
       return jsonResponse(result, existing ? 200 : 201);
     });
@@ -2344,6 +2817,7 @@ export const eventsErpModule: WorkerModule = {
       );
 
       await runBatches(env.DB, stmts);
+      await syncConsumerEventMetrics(env.DB, businessId, ctx.uid, eventId);
       return jsonResponse(result, 201);
     });
 
@@ -2588,11 +3062,33 @@ export const eventsErpModule: WorkerModule = {
       const vendorId = cleanText(body.vendor_id, 64);
       const paymentMethod = parsePaymentMethod(body.payment_method, 'mpesa');
       const paymentReference = cleanText(body.payment_reference, 64);
+      const rawStage = cleanText(body.expense_stage, 24)?.toUpperCase() as EventExpenseStage | null;
+      const inferredStage: EventExpenseStage =
+        expenseDate > evt.event_date || evt.status === 'COMPLETED' || evt.revenue_recognized === 1
+          ? 'POST_EVENT'
+          : expenseDate === evt.event_date || evt.status === 'CHECKIN_OPEN'
+            ? 'DURING_EVENT'
+            : 'PRE_EVENT';
+      const expenseStage: EventExpenseStage =
+        rawStage && VALID_EXPENSE_STAGES.has(rawStage) ? rawStage : inferredStage;
+      const isUnprecedented =
+        body.is_unprecedented === true || body.is_unprecedented === 1
+          ? 1
+          : body.is_unprecedented === false || body.is_unprecedented === 0
+            ? 0
+            : (expenseStage === 'POST_EVENT' || expenseStage === 'DURING_EVENT') && !budgetLineId
+              ? 1
+              : 0;
+      const paymentStatus: EventExpensePaymentStatus =
+        paymentMethod === 'credit' ? 'UNPAID' : 'PAID';
+      const notes = cleanText(body.notes, 240);
 
       const stmts: D1Statement[] = [];
       let journalId: string | null = null;
       await ensureEventCoaAccounts(env.DB, businessId);
 
+      // Unprecedented during-event and post-event expenses always post cleanly to GL
+      // even after the event date or after deferred ticket revenue has been recognized.
       const expJ = buildEventExpenseJournal({
         journal_id: nextId('j_evx'),
         business_id: businessId,
@@ -2608,6 +3104,8 @@ export const eventsErpModule: WorkerModule = {
         input_vat_minor: pricing.tax_minor,
         total_minor: pricing.total_minor,
         payment_method: paymentMethod,
+        expense_stage: expenseStage,
+        is_unprecedented: Boolean(isUnprecedented),
         created_by: actorUid,
       });
       if (expJ) {
@@ -2637,6 +3135,13 @@ export const eventsErpModule: WorkerModule = {
         total_minor: pricing.total_minor,
         payment_method: paymentMethod,
         payment_reference: paymentReference,
+        expense_stage: expenseStage,
+        is_unprecedented: isUnprecedented,
+        payment_status: paymentStatus,
+        settled_at: paymentStatus === 'PAID' ? nowIso : null,
+        settlement_journal_id: null,
+        settlement_method: paymentStatus === 'PAID' ? paymentMethod : null,
+        notes,
         journal_id: journalId,
         status: 'POSTED',
         idempotency_key: idempotencyKey,
@@ -2650,9 +3155,10 @@ export const eventsErpModule: WorkerModule = {
           `INSERT INTO event_expenses (
             id, business_id, branch_id, event_id, budget_line_id, vendor_id, category,
             description, expense_date, tax_ty_cd, net_minor, input_vat_minor, total_minor,
-            payment_method, payment_reference, journal_id, status, idempotency_key,
-            created_by, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'POSTED', ?, ?, ?, ?)`
+            payment_method, payment_reference, expense_stage, is_unprecedented, payment_status,
+            settled_at, settlement_journal_id, settlement_method, notes,
+            journal_id, status, idempotency_key, created_by, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, 'POSTED', ?, ?, ?, ?)`
         ).bind(
           expense.id,
           businessId,
@@ -2669,6 +3175,12 @@ export const eventsErpModule: WorkerModule = {
           pricing.total_minor,
           paymentMethod,
           paymentReference,
+          expenseStage,
+          isUnprecedented,
+          paymentStatus,
+          expense.settled_at,
+          expense.settlement_method,
+          notes,
           journalId,
           idempotencyKey,
           actorUid,
@@ -2700,8 +3212,136 @@ export const eventsErpModule: WorkerModule = {
         )
       );
       await runBatches(env.DB, stmts);
+      await syncConsumerEventMetrics(env.DB, businessId, ctx.uid, eventId);
+      await appendAuditEventD1(env.DB, {
+        businessId,
+        branchId: evt.branch_id,
+        actorUid,
+        actorRole: ctx.role,
+        eventType: isUnprecedented ? 'events_erp.unprecedented_expense_logged' : 'events_erp.expense_logged',
+        entityType: 'event_expense',
+        entityId: expenseId,
+        payload: {
+          event_id: eventId,
+          expense_stage: expenseStage,
+          is_unprecedented: Boolean(isUnprecedented),
+          total_minor: pricing.total_minor,
+        },
+      }).catch(() => undefined);
 
       return jsonResponse(result, 201);
+    });
+
+    router.post('/api/v2/events-erp/expenses/:id/settle', async ({ request, env, params }) => {
+      const ctx = await requireBusiness(request, env);
+      const body = await readJsonBody(request);
+      const businessId = resolveBusinessId(ctx, body.business_id);
+      requirePermission(ctx, 'ledger.post');
+      const idempotencyKey = requireIdempotencyKey(request, body);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
+
+      const exp = await env.DB.prepare(
+        'SELECT * FROM event_expenses WHERE business_id = ? AND id = ? LIMIT 1'
+      )
+        .bind(businessId, params.id)
+        .first<EventExpenseRecord>();
+      if (!exp) throw new GuardError(404, 'EXPENSE_NOT_FOUND', 'Event expense not found.');
+      if (exp.status === 'VOID') {
+        throw new GuardError(409, 'EXPENSE_VOIDED', 'Cannot settle a voided expense.');
+      }
+      if (exp.payment_status === 'PAID' || exp.payment_status === 'SETTLED') {
+        throw new GuardError(409, 'EXPENSE_ALREADY_SETTLED', 'This expense has already been paid/settled.');
+      }
+
+      const evt = await env.DB.prepare(
+        'SELECT id, title, branch_id FROM erp_events WHERE business_id = ? AND id = ? LIMIT 1'
+      )
+        .bind(businessId, exp.event_id)
+        .first<{ id: string; title: string; branch_id: string }>();
+
+      const settleMethod = parsePaymentMethod(body.payment_method, 'mpesa');
+      if (settleMethod === 'credit') {
+        throw new GuardError(400, 'INVALID_SETTLEMENT_METHOD', 'Choose cash, mpesa, or bank to settle AP.');
+      }
+      const nowIso = new Date().toISOString();
+      const entryDate = cleanText(body.entry_date, 16) || nowIso.slice(0, 10);
+      const paymentRef = cleanText(body.payment_reference, 64) || exp.payment_reference || null;
+      const actorUid = effectiveActorUid(ctx);
+      const stmts: D1Statement[] = [];
+      let settlementJournalId: string | null = null;
+
+      await ensureEventCoaAccounts(env.DB, businessId);
+      const settleJ = buildEventExpenseSettlementJournal({
+        journal_id: nextId('j_evxs'),
+        business_id: businessId,
+        legal_entity_id: resolveLegalEntityId(ctx, exp.branch_id),
+        branch_id: exp.branch_id,
+        expense_id: exp.id,
+        event_id: exp.event_id,
+        event_title: evt?.title || exp.event_id,
+        description: exp.description,
+        entry_date: entryDate,
+        amount_minor: exp.total_minor,
+        payment_method: settleMethod,
+        created_by: actorUid,
+      });
+      if (settleJ) {
+        const built = await buildJournalStatementsForBusiness(
+          env.DB,
+          businessId,
+          settleJ,
+          idempotencyKey
+        );
+        settlementJournalId = built.journal_id;
+        stmts.push(...built.statements);
+      }
+
+      stmts.push(
+        env.DB.prepare(
+          `UPDATE event_expenses
+           SET payment_status = 'SETTLED',
+               settled_at = ?,
+               settlement_journal_id = COALESCE(?, settlement_journal_id),
+               settlement_method = ?,
+               payment_reference = COALESCE(?, payment_reference),
+               updated_at = ?
+           WHERE business_id = ? AND id = ?`
+        ).bind(
+          nowIso,
+          settlementJournalId,
+          settleMethod,
+          paymentRef,
+          nowIso,
+          businessId,
+          exp.id
+        )
+      );
+
+      const updatedExpense: EventExpenseRecord = {
+        ...exp,
+        payment_status: 'SETTLED',
+        settled_at: nowIso,
+        settlement_journal_id: settlementJournalId,
+        settlement_method: settleMethod,
+        payment_reference: paymentRef,
+        updated_at: nowIso,
+      };
+      const result = { ok: true, expense: updatedExpense };
+      stmts.push(
+        buildIdempotencyStatement(
+          env.DB,
+          businessId,
+          idempotencyKey,
+          'event_expenses',
+          exp.id,
+          result,
+          nowIso
+        )
+      );
+      await runBatches(env.DB, stmts);
+
+      return jsonResponse(result);
     });
 
     // -----------------------------------------------------------------------
@@ -3138,6 +3778,7 @@ export const eventsErpModule: WorkerModule = {
       );
 
       await runBatches(env.DB, stmts);
+      await syncConsumerEventMetrics(env.DB, businessId, ctx.uid, eventId);
       return jsonResponse(result, 201);
     });
 
@@ -3277,6 +3918,7 @@ export const eventsErpModule: WorkerModule = {
       );
 
       await runBatches(env.DB, stmts);
+      await syncConsumerEventMetrics(env.DB, businessId, ctx.uid, cmp.event_id);
       return jsonResponse(result);
     });
   },

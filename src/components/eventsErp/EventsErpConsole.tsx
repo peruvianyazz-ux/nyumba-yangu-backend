@@ -35,6 +35,8 @@ import {
 import type {
   ErpEventRecord,
   ErpEventStatus,
+  EventExpenseRecord,
+  EventExpenseStage,
   EventPaymentMethod,
   EventPolicyRuleKey,
   EventPromoCampaignRecord,
@@ -195,6 +197,10 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
   const [exTaxTyCd, setExTaxTyCd] = useState('B');
   const [exPaymentMethod, setExPaymentMethod] = useState<EventPaymentMethod>('mpesa');
   const [exDate, setExDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [exStage, setExStage] = useState<EventExpenseStage>('PRE_EVENT');
+  const [exIsUnprecedented, setExIsUnprecedented] = useState(false);
+  const [exNotes, setExNotes] = useState('');
+  const [exSettleMethods, setExSettleMethods] = useState<Record<string, EventPaymentMethod>>({});
 
   // Promo & Boost Form
   const [cmName, setCmName] = useState('');
@@ -246,6 +252,22 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
     if (!data || data.events.length === 0) return null;
     return data.events.find((e) => e.id === selectedEventId) || data.events[0] || null;
   }, [data, selectedEventId]);
+
+  useEffect(() => {
+    if (!activeEvent) return;
+    const today = new Date().toISOString().slice(0, 10);
+    if (
+      activeEvent.status === 'COMPLETED' ||
+      activeEvent.revenue_recognized ||
+      activeEvent.event_date < today
+    ) {
+      setExStage('POST_EVENT');
+    } else if (activeEvent.event_date === today) {
+      setExStage('DURING_EVENT');
+    } else {
+      setExStage('PRE_EVENT');
+    }
+  }, [activeEvent?.id, activeEvent?.event_date, activeEvent?.status, activeEvent?.revenue_recognized]);
 
   const eventCategories = useMemo(
     () =>
@@ -387,14 +409,20 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
         status: evStatus,
         publish_to_consumer: evPublishConsumer,
         consumer_entry_fee_kes: Math.max(0, Math.round(Number(evConsumerFeeKes) || 0)),
+        default_ticket_price_minor: kesToMinorInt(Math.max(0, Number(evConsumerFeeKes) || 0)),
+        default_ticket_name: 'Standard Ticket',
+        auto_create_ticket_tier: true,
       });
       setSelectedEventId(res.event.id);
       resetEventForm();
       await loadBootstrap();
+      onRefreshErp?.();
       onNotify(
         editingEventId
           ? `Updated event "${res.event.title}".`
-          : `Created event "${res.event.title}".`
+          : res.default_category
+            ? `Created event "${res.event.title}" with default ticket tier "${res.default_category.name}" ready for sales.`
+            : `Created event "${res.event.title}".`
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Failed to save event', 'err');
@@ -663,14 +691,39 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
         tax_inclusive: true,
         total_minor: kesToMinorInt(Number(exTotalKes) || 0),
         payment_method: exPaymentMethod,
+        expense_stage: exStage,
+        is_unprecedented: exIsUnprecedented,
+        notes: exNotes.trim() || undefined,
       });
       setExDescription('');
       setExTotalKes('');
+      setExNotes('');
+      setExIsUnprecedented(false);
       await loadBootstrap();
       onRefreshErp?.();
-      onNotify('Event expense posted against budget and double-entry ledger.');
+      onNotify(
+        `${exStage === 'POST_EVENT' ? 'Post-event' : exStage === 'DURING_EVENT' ? 'During-event' : 'Pre-event'} expense posted to budget, P&L, and double-entry ledger.`
+      );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Failed to post expense', 'err');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSettleExpense = async (exp: EventExpenseRecord) => {
+    setBusy(true);
+    try {
+      const method = exSettleMethods[exp.id] || 'mpesa';
+      await eventsErpApi.settleExpense(sessionToken, exp.id, {
+        payment_method: method,
+        entry_date: new Date().toISOString().slice(0, 10),
+      });
+      await loadBootstrap();
+      onRefreshErp?.();
+      onNotify(`Settled unpaid expense "${exp.description}" via ${method.toUpperCase()}.`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to settle expense', 'err');
     } finally {
       setBusy(false);
     }
@@ -1049,16 +1102,19 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                         />
                         Sync listing to Consumer App Events
                       </label>
-                      {evPublishConsumer && (
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[11px] font-medium text-slate-500">
+                          Standard Ticket (KES)
+                        </span>
                         <input
                           type="number"
                           min="0"
                           value={evConsumerFeeKes}
                           onChange={(e) => setEvConsumerFeeKes(e.target.value)}
-                          placeholder="Listing fee KES"
+                          placeholder="Ticket KES"
                           className="w-28 px-2.5 py-1.5 rounded border border-slate-300 font-mono"
                         />
-                      )}
+                      </div>
                     </div>
                     <button
                       type="submit"
@@ -1125,6 +1181,35 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                                 >
                                   {isSel ? 'Active' : 'Select'}
                                 </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedEventId(ev.id);
+                                    setSubTab('tickets');
+                                  }}
+                                  className="px-2.5 py-1 rounded border border-fuchsia-300 bg-fuchsia-50 font-semibold text-fuchsia-900 hover:bg-fuchsia-100"
+                                >
+                                  Sell Tickets
+                                </button>
+                                {!isReadOnlyRole && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const today = new Date().toISOString().slice(0, 10);
+                                      setSelectedEventId(ev.id);
+                                      setExStage(
+                                        ev.status === 'COMPLETED' || ev.revenue_recognized || ev.event_date < today
+                                          ? 'POST_EVENT'
+                                          : 'DURING_EVENT'
+                                      );
+                                      setExIsUnprecedented(true);
+                                      setSubTab('budget_expenses');
+                                    }}
+                                    className="px-2.5 py-1 rounded border border-amber-300 bg-amber-50 font-semibold text-amber-900 hover:bg-amber-100"
+                                  >
+                                    + Log During/Post Expense
+                                  </button>
+                                )}
                                 {!isReadOnlyRole && (
                                   <button
                                     type="button"
@@ -1995,16 +2080,26 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
 
                     {!isReadOnlyRole && (
                       <section className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
-                        <h3 className="text-sm font-bold text-slate-900">
-                          Post Event Expense Against Budget
-                        </h3>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <h3 className="text-sm font-bold text-slate-900">
+                            Post Event Expense (Pre / During / Post-Event)
+                          </h3>
+                          {(activeEvent.status === 'COMPLETED' || activeEvent.revenue_recognized) && (
+                            <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold">
+                              POST-EVENT ADJUSTMENT ENABLED
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-slate-500">
+                          Unplanned expenses occurring during or after the event automatically post to GL (5225 / 1350), update Budget Variance, P&amp;L Net Profit, and Business Summary costs.
+                        </p>
                         <form onSubmit={handleCreateExpense} className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
                           <select
                             value={exBudgetLineId}
                             onChange={(e) => setExBudgetLineId(e.target.value)}
                             className="px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
                           >
-                            <option value="">General Budget (No line)</option>
+                            <option value="">Unbudgeted / General Budget</option>
                             {eventBudgetLines.map((bl) => (
                               <option key={bl.id} value={bl.id}>
                                 {bl.line_name} ({bl.category})
@@ -2022,6 +2117,16 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                                 {v.vendor_name}
                               </option>
                             ))}
+                          </select>
+                          <select
+                            aria-label="Expense Stage"
+                            value={exStage}
+                            onChange={(e) => setExStage(e.target.value as EventExpenseStage)}
+                            className="px-2.5 py-2 rounded-lg border border-slate-300 bg-white font-semibold"
+                          >
+                            <option value="PRE_EVENT">Stage: Pre-Event Prep</option>
+                            <option value="DURING_EVENT">Stage: During Event / Gate Day</option>
+                            <option value="POST_EVENT">Stage: Post-Event / After Event</option>
                           </select>
                           <input
                             type="text"
@@ -2072,6 +2177,22 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                             <option value="bank">Bank (1030)</option>
                             <option value="credit">On Credit AP (2010)</option>
                           </select>
+                          <input
+                            type="text"
+                            value={exNotes}
+                            onChange={(e) => setExNotes(e.target.value)}
+                            placeholder="Reason / incident notes (optional)"
+                            className="sm:col-span-2 px-2.5 py-2 rounded-lg border border-slate-300"
+                          />
+                          <label className="sm:col-span-3 inline-flex items-center gap-2 font-medium text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={exIsUnprecedented}
+                              onChange={(e) => setExIsUnprecedented(e.target.checked)}
+                              className="rounded border-amber-400"
+                            />
+                            Unprecedented / Unplanned Expense (flag separately in P&amp;L &amp; Budget Variance)
+                          </label>
                           <button
                             type="submit"
                             disabled={busy}
@@ -2088,10 +2209,19 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                   {activeEventBudgetSummary && (
                     <section className="rounded-xl border border-slate-200 bg-white p-4 space-y-3 text-xs">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <h4 className="text-sm font-bold text-slate-900">
-                          Budget Burn vs Planned ({fmtKesMinor(activeEventBudgetSummary.total_actual_expenses_minor)} /{' '}
-                          {fmtKesMinor(activeEventBudgetSummary.event_budget_minor)})
-                        </h4>
+                        <div className="space-y-0.5">
+                          <h4 className="text-sm font-bold text-slate-900">
+                            Budget Burn vs Planned ({fmtKesMinor(activeEventBudgetSummary.total_actual_expenses_minor)} /{' '}
+                            {fmtKesMinor(activeEventBudgetSummary.event_budget_minor)})
+                          </h4>
+                          {(activeEventBudgetSummary.post_event_expenses_minor > 0 ||
+                            activeEventBudgetSummary.unprecedented_expenses_minor > 0) && (
+                            <p className="text-[11px] text-amber-800 font-medium">
+                              Includes {fmtKesMinor(activeEventBudgetSummary.post_event_expenses_minor)} post-event ·{' '}
+                              {fmtKesMinor(activeEventBudgetSummary.unprecedented_expenses_minor)} unprecedented
+                            </p>
+                          )}
+                        </div>
                         <span
                           className={`px-2 py-0.5 rounded font-bold ${
                             activeEventBudgetSummary.over_budget
@@ -2105,12 +2235,21 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                       </div>
                       <div className="space-y-2">
                         {activeEventBudgetSummary.lines.map((line) => {
-                          const pct = Math.min(100, Math.round(line.utilization_bps / 100));
+                          const pct = line.is_unbudgeted
+                            ? 100
+                            : Math.min(100, Math.round(line.utilization_bps / 100));
                           return (
                             <div key={line.budget_line_id} className="space-y-1">
-                              <div className="flex justify-between font-medium">
-                                <span>
-                                  {line.line_name} ({line.category})
+                              <div className="flex flex-wrap justify-between gap-2 font-medium">
+                                <span className="inline-flex items-center gap-1.5">
+                                  <span>
+                                    {line.line_name} ({line.category})
+                                  </span>
+                                  {line.is_unbudgeted && (
+                                    <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold">
+                                      UNBUDGETED / UNPRECEDENTED
+                                    </span>
+                                  )}
                                 </span>
                                 <span className="font-mono">
                                   {fmtKesMinor(line.actual_minor)} / {fmtKesMinor(line.planned_minor)}
@@ -2141,33 +2280,108 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                         <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
                           <tr>
                             <th className="py-2 px-3 text-left font-semibold">Date</th>
+                            <th className="py-2 px-3 text-left font-semibold">Stage / Flag</th>
                             <th className="py-2 px-3 text-left font-semibold">Category</th>
                             <th className="py-2 px-3 text-left font-semibold">Description</th>
+                            <th className="py-2 px-3 text-left font-semibold">Payment</th>
                             <th className="py-2 px-3 text-right font-semibold">Net</th>
                             <th className="py-2 px-3 text-right font-semibold">Input VAT</th>
                             <th className="py-2 px-3 text-right font-semibold">Total</th>
+                            <th className="py-2 px-3 text-right font-semibold">Action</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100 tabular-nums">
-                          {eventExpenses.map((ex) => (
-                            <tr key={ex.id}>
-                              <td className="py-2 px-3 font-mono">{ex.expense_date}</td>
-                              <td className="py-2 px-3">{ex.category}</td>
-                              <td className="py-2 px-3 font-medium text-slate-900">{ex.description}</td>
-                              <td className="py-2 px-3 text-right font-mono">
-                                {fmtKesMinor(ex.net_minor)}
-                              </td>
-                              <td className="py-2 px-3 text-right font-mono text-slate-500">
-                                {fmtKesMinor(ex.input_vat_minor)}
-                              </td>
-                              <td className="py-2 px-3 text-right font-mono font-bold">
-                                {fmtKesMinor(ex.total_minor)}
-                              </td>
-                            </tr>
-                          ))}
+                          {eventExpenses.map((ex) => {
+                            const stage = ex.expense_stage || 'PRE_EVENT';
+                            const payStatus =
+                              ex.payment_status ||
+                              (ex.payment_method === 'credit' ? 'UNPAID' : 'PAID');
+                            return (
+                              <tr key={ex.id}>
+                                <td className="py-2 px-3 font-mono">{ex.expense_date}</td>
+                                <td className="py-2 px-3">
+                                  <div className="flex flex-wrap gap-1">
+                                    <span
+                                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                        stage === 'POST_EVENT'
+                                          ? 'bg-fuchsia-100 text-fuchsia-900'
+                                          : stage === 'DURING_EVENT'
+                                            ? 'bg-sky-100 text-sky-900'
+                                            : 'bg-slate-100 text-slate-700'
+                                      }`}
+                                    >
+                                      {stage}
+                                    </span>
+                                    {Boolean(ex.is_unprecedented) && (
+                                      <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold">
+                                        UNPRECEDENTED
+                                      </span>
+                                    )}
+                                  </div>
+                                </td>
+                                <td className="py-2 px-3">{ex.category}</td>
+                                <td className="py-2 px-3 font-medium text-slate-900">
+                                  {ex.description}
+                                  {ex.notes ? (
+                                    <span className="block text-[10px] text-slate-500 font-normal">
+                                      {ex.notes}
+                                    </span>
+                                  ) : null}
+                                </td>
+                                <td className="py-2 px-3">
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                      payStatus === 'UNPAID'
+                                        ? 'bg-rose-100 text-rose-800'
+                                        : 'bg-emerald-100 text-emerald-800'
+                                    }`}
+                                  >
+                                    {payStatus} ({(ex.settlement_method || ex.payment_method).toUpperCase()})
+                                  </span>
+                                </td>
+                                <td className="py-2 px-3 text-right font-mono">
+                                  {fmtKesMinor(ex.net_minor)}
+                                </td>
+                                <td className="py-2 px-3 text-right font-mono text-slate-500">
+                                  {fmtKesMinor(ex.input_vat_minor)}
+                                </td>
+                                <td className="py-2 px-3 text-right font-mono font-bold">
+                                  {fmtKesMinor(ex.total_minor)}
+                                </td>
+                                <td className="py-2 px-3 text-right">
+                                  {!isReadOnlyRole && payStatus === 'UNPAID' && (
+                                    <div className="inline-flex items-center gap-1">
+                                      <select
+                                        value={exSettleMethods[ex.id] || 'mpesa'}
+                                        onChange={(e) =>
+                                          setExSettleMethods((prev) => ({
+                                            ...prev,
+                                            [ex.id]: e.target.value as EventPaymentMethod,
+                                          }))
+                                        }
+                                        className="px-1.5 py-1 rounded border border-slate-300 bg-white text-[11px]"
+                                      >
+                                        <option value="mpesa">M-Pesa</option>
+                                        <option value="bank">Bank</option>
+                                        <option value="cash">Cash</option>
+                                      </select>
+                                      <button
+                                        type="button"
+                                        disabled={busy}
+                                        onClick={() => void handleSettleExpense(ex)}
+                                        className="px-2 py-1 rounded bg-[#0F5132] hover:bg-[#0B3D26] text-white font-bold text-[11px]"
+                                      >
+                                        Settle AP
+                                      </button>
+                                    </div>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
                           {eventExpenses.length === 0 && (
                             <tr>
-                              <td colSpan={6} className="py-6 text-center text-slate-500">
+                              <td colSpan={9} className="py-6 text-center text-slate-500">
                                 No expenses posted yet.
                               </td>
                             </tr>
@@ -2415,6 +2629,12 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                           </td>
                           <td className="py-2 px-3 text-right font-mono text-rose-700">
                             {fmtKesMinor(row.total_cost_minor)}
+                            {(row.post_event_expenses_minor > 0 || row.unprecedented_expenses_minor > 0) && (
+                              <span className="block text-[10px] font-normal text-amber-800">
+                                Post: {fmtKesMinor(row.post_event_expenses_minor)} · Unplan:{' '}
+                                {fmtKesMinor(row.unprecedented_expenses_minor)}
+                              </span>
+                            )}
                           </td>
                           <td className="py-2 px-3 text-right font-mono font-bold">
                             {fmtKesMinor(row.net_profit_minor)}
@@ -2543,12 +2763,24 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                       <tbody className="divide-y divide-slate-100 tabular-nums">
                         {reports.budget_variance.map((bv) => (
                           <tr key={bv.event_id}>
-                            <td className="py-2 px-3 font-medium text-slate-900">{bv.event_title}</td>
+                            <td className="py-2 px-3 font-medium text-slate-900">
+                              {bv.event_title}
+                              {bv.unbudgeted_expenses_minor > 0 && (
+                                <span className="block text-[10px] text-amber-800">
+                                  Unbudgeted: {fmtKesMinor(bv.unbudgeted_expenses_minor)}
+                                </span>
+                              )}
+                            </td>
                             <td className="py-2 px-3 text-right font-mono">
                               {fmtKesMinor(bv.event_budget_minor)}
                             </td>
                             <td className="py-2 px-3 text-right font-mono">
                               {fmtKesMinor(bv.total_actual_expenses_minor)}
+                              {bv.post_event_expenses_minor > 0 && (
+                                <span className="block text-[10px] text-fuchsia-800">
+                                  Post-event: {fmtKesMinor(bv.post_event_expenses_minor)}
+                                </span>
+                              )}
                             </td>
                             <td
                               className={`py-2 px-3 text-right font-mono font-bold ${

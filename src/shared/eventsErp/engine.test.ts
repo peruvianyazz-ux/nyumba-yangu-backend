@@ -3,6 +3,7 @@ import test from 'node:test';
 import type { TaxRateRuleRow } from '../migration/normalizeVendorState.ts';
 import {
   buildEventExpenseJournal,
+  buildEventExpenseSettlementJournal,
   buildPromoCampaignSpendJournal,
   buildQrTicketPayload,
   buildSponsorCollectionJournal,
@@ -419,6 +420,46 @@ test('all event financial journals balance cleanly (deferred sales, deferred/rec
   assertJournalBalanced(jExpense);
   assert.ok(jExpense!.lines.some((l) => l.account_code === '1350' && l.debit_minor === 8_000));
 
+  const jPostExpense = buildEventExpenseJournal({
+    journal_id: 'j_ex_post',
+    business_id: 'b1',
+    branch_id: 'main',
+    expense_id: 'ex_post',
+    event_id: 'evt_1',
+    event_title: 'Jazz Night',
+    category: 'Emergency Cleanup',
+    description: 'Storm damage generator hire',
+    expense_date: '2026-07-21',
+    net_minor: 25_000,
+    input_vat_minor: 0,
+    total_minor: 25_000,
+    payment_method: 'credit',
+    expense_stage: 'POST_EVENT',
+    is_unprecedented: true,
+    created_by: 'u1',
+  });
+  assertJournalBalanced(jPostExpense);
+  assert.ok(jPostExpense!.memo.includes('[Post-Event]'));
+  assert.ok(jPostExpense!.memo.includes('[Unprecedented]'));
+  assert.ok(jPostExpense!.lines.some((l) => l.account_code === '2010' && l.credit_minor === 25_000));
+
+  const jSettleExpense = buildEventExpenseSettlementJournal({
+    journal_id: 'j_ex_settle',
+    business_id: 'b1',
+    branch_id: 'main',
+    expense_id: 'ex_post',
+    event_id: 'evt_1',
+    event_title: 'Jazz Night',
+    description: 'Storm damage generator hire',
+    entry_date: '2026-07-23',
+    amount_minor: 25_000,
+    payment_method: 'mpesa',
+    created_by: 'u1',
+  });
+  assertJournalBalanced(jSettleExpense);
+  assert.ok(jSettleExpense!.lines.some((l) => l.account_code === '2010' && l.debit_minor === 25_000));
+  assert.ok(jSettleExpense!.lines.some((l) => l.account_code === '1020' && l.credit_minor === 25_000));
+
   const jPromo = buildPromoCampaignSpendJournal({
     journal_id: 'j_pr_1',
     business_id: 'b1',
@@ -732,3 +773,132 @@ test('computeEventReports produces accurate Profitability, Ticket Sales Velocity
   assert.equal(bv.over_budget, false);
   assert.equal(bv.lines[0].variance_minor, 50_000);
 });
+
+test('computeEventReports incorporates unprecedented post-event expenses on completed events into P&L and unbudgeted variance lines', () => {
+  const evt: ErpEventRecord = {
+    id: 'evt_done',
+    business_id: 'b1',
+    branch_id: 'main',
+    event_code: 'EVT-DONE',
+    title: 'Coastal Gala',
+    event_type: 'Gala',
+    category: 'Corporate',
+    venue: 'Diani',
+    county: 'Kwale',
+    event_date: '2026-08-01',
+    start_time: '19:00',
+    capacity: 100,
+    budget_minor: 500_000,
+    currency: 'KES',
+    consumer_published: 1,
+    consumer_featured: 0,
+    revenue_recognized: 1,
+    recognized_at: '2026-08-01T23:00:00Z',
+    status: 'COMPLETED',
+    idempotency_key: 'k_evt_done',
+    created_by: 'u1',
+    created_at: '2026-07-01T00:00:00Z',
+    updated_at: '2026-08-05T00:00:00Z',
+  };
+
+  const budgetLines: EventBudgetLineRecord[] = [
+    {
+      id: 'bl_planned',
+      business_id: 'b1',
+      branch_id: 'main',
+      event_id: 'evt_done',
+      category: 'Catering',
+      line_name: 'Dinner Buffet',
+      planned_minor: 500_000,
+      actual_minor: 450_000,
+      idempotency_key: 'k_bl',
+      created_by: 'u1',
+      created_at: '2026-07-01T00:00:00Z',
+      updated_at: '2026-08-01T00:00:00Z',
+    },
+  ];
+
+  const expenses: EventExpenseRecord[] = [
+    {
+      id: 'ex_planned',
+      business_id: 'b1',
+      branch_id: 'main',
+      event_id: 'evt_done',
+      budget_line_id: 'bl_planned',
+      category: 'Catering',
+      description: 'Initial Buffet Deposit',
+      expense_date: '2026-07-25',
+      tax_ty_cd: 'D',
+      net_minor: 450_000,
+      input_vat_minor: 0,
+      total_minor: 450_000,
+      payment_method: 'mpesa',
+      expense_stage: 'PRE_EVENT',
+      is_unprecedented: 0,
+      payment_status: 'PAID',
+      status: 'POSTED',
+      idempotency_key: 'k_ex1',
+      created_by: 'u1',
+      created_at: '2026-07-25T00:00:00Z',
+      updated_at: '2026-07-25T00:00:00Z',
+    },
+    {
+      id: 'ex_unplanned',
+      business_id: 'b1',
+      branch_id: 'main',
+      event_id: 'evt_done',
+      budget_line_id: null,
+      category: 'Overtime & Repairs',
+      description: 'Post-event venue cleanup & generator fuel',
+      expense_date: '2026-08-03',
+      tax_ty_cd: 'D',
+      net_minor: 200_000,
+      input_vat_minor: 0,
+      total_minor: 200_000,
+      payment_method: 'credit',
+      expense_stage: 'POST_EVENT',
+      is_unprecedented: 1,
+      payment_status: 'UNPAID',
+      status: 'POSTED',
+      idempotency_key: 'k_ex2',
+      created_by: 'u1',
+      created_at: '2026-08-03T00:00:00Z',
+      updated_at: '2026-08-03T00:00:00Z',
+    },
+  ];
+
+  const bundle = computeEventReports({
+    events: [evt],
+    categories: [],
+    orders: [],
+    tickets: [],
+    sponsors: [],
+    vendors: [],
+    budget_lines: budgetLines,
+    expenses,
+    refunds: [],
+    campaigns: [],
+    nowIso: '2026-08-05T10:00:00',
+  });
+
+  const prof = bundle.profitability[0];
+  assert.equal(prof.expenses_net_minor, 650_000);
+  assert.equal(prof.post_event_expenses_minor, 200_000);
+  assert.equal(prof.unprecedented_expenses_minor, 200_000);
+  assert.equal(prof.total_cost_minor, 650_000);
+  assert.equal(prof.net_profit_minor, -650_000);
+
+  const bv = bundle.budget_variance[0];
+  assert.equal(bv.total_actual_expenses_minor, 650_000);
+  assert.equal(bv.unbudgeted_expenses_minor, 200_000);
+  assert.equal(bv.post_event_expenses_minor, 200_000);
+  assert.equal(bv.unprecedented_expenses_minor, 200_000);
+  assert.equal(bv.over_budget, true);
+  assert.equal(bv.variance_vs_event_budget_minor, -150_000);
+  const unbudgetedLine = bv.lines.find((l) => l.is_unbudgeted);
+  assert.ok(unbudgetedLine);
+  assert.equal(unbudgetedLine.actual_minor, 200_000);
+  assert.equal(unbudgetedLine.planned_minor, 0);
+  assert.equal(unbudgetedLine.over_budget, true);
+});
+
