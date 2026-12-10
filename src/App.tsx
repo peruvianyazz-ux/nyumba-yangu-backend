@@ -1294,21 +1294,21 @@ export default function App() {
       ) : (
         <div className="warm-bento-canvas min-h-screen text-[#111827] flex flex-col pb-[calc(5.75rem+env(safe-area-inset-bottom,0px))] lg:pb-8">
           {/* Top Bar */}
-          <header className="sticky top-0 z-30 safe-top maze-header-shell bg-[#FFFFFF] border-b border-[#E5E7EB]">
+          <header className="sticky top-0 z-30 safe-top maze-header-shell bg-white/95 backdrop-blur-md border-b border-[#E2E8F0]">
             <div className="maze-header-inner">
               {/* Zone 1: Brand Left */}
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex items-center gap-2.5 shrink-0">
                 <img
                   src="/icon.png"
                   alt="Maze®"
-                  className="w-8 h-8 sm:w-9 sm:h-9 rounded-[8px] border border-[#E5E7EB] object-cover shrink-0"
+                  className="w-8 h-8 sm:w-9 sm:h-9 rounded-[10px] border border-[#E2E8F0] object-cover shrink-0 shadow-xs"
                   referrerPolicy="no-referrer"
                 />
                 <div className="min-w-0">
-                  <span className="text-sm sm:text-base font-semibold tracking-tight text-[#111827] whitespace-nowrap block leading-tight">
+                  <span className="text-sm sm:text-base font-bold tracking-tight text-[#0F172A] whitespace-nowrap block leading-tight">
                     Maze®
                   </span>
-                  <span className="hidden xl:block text-[11px] text-[#6B7280] leading-none whitespace-nowrap">
+                  <span className="hidden xl:block text-[11px] font-medium text-[#64748B] leading-none whitespace-nowrap">
                     Nyumba Yangu
                   </span>
                 </div>
@@ -1317,7 +1317,7 @@ export default function App() {
               {/* Zone 2: Flexible Center Nav */}
               <div className="hidden lg:flex maze-header-center">
                 <nav
-                  className="mx-auto flex items-center gap-1 rounded-[8px] p-1 w-max bg-[#F6F6F4] border border-[#E5E7EB]"
+                  className="mx-auto flex items-center gap-1 rounded-[10px] p-1 w-max bg-[#F1F5F9]/85 border border-[#E2E8F0]"
                   aria-label="Primary navigation"
                 >
                   {DESKTOP_NAV_ITEMS.map((item) => {
@@ -1327,10 +1327,10 @@ export default function App() {
                         key={item.id}
                         type="button"
                         onClick={() => selectMainTab(item.id)}
-                        className={`maze-nav-pill inline-flex items-center rounded-[6px] font-semibold transition-colors min-h-[36px] ${
+                        className={`maze-nav-pill inline-flex items-center rounded-[7px] font-semibold transition-all duration-150 min-h-[36px] ${
                           active
-                            ? 'bg-[#0F5132] text-white'
-                            : 'text-[#111827] hover:bg-[#FFFFFF]'
+                            ? 'bg-[#0F5132] text-white shadow-xs'
+                            : 'text-[#334155] hover:bg-[#FFFFFF] hover:text-[#0F172A]'
                         }`}
                       >
                         {item.icon}
@@ -1963,7 +1963,7 @@ export default function App() {
           {/* Mobile Bottom Navigation */}
           <nav
             aria-label="Mobile navigation"
-            className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-[#FFFFFF] border-t border-[#E5E7EB] px-2 pt-1.5 safe-bottom grid grid-cols-5 gap-1"
+            className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-[#E2E8F0] px-2 pt-1.5 safe-bottom grid grid-cols-5 gap-1 shadow-[0_-4px_16px_rgba(15,23,42,0.04)]"
           >
             {MOBILE_NAV_ITEMS.map((item) => {
               const active = activeTab === item.id;
@@ -1972,10 +1972,13 @@ export default function App() {
                   key={item.id}
                   type="button"
                   onClick={() => selectMainTab(item.id)}
-                  className={`min-h-[48px] rounded-[6px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors ${
-                    active ? 'text-[#0F5132] bg-[#ECFDF5]' : 'text-[#6B7280]'
+                  className={`relative min-h-[48px] rounded-[8px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors ${
+                    active ? 'text-[#0F5132] bg-[#ECFDF5]/90' : 'text-[#64748B] hover:text-[#0F172A]'
                   }`}
                 >
+                  {active && (
+                    <span className="absolute top-0 inset-x-3 h-[2.5px] rounded-b-full bg-[#0F5132]" />
+                  )}
                   {item.icon}
                   <span>{item.label}</span>
                 </button>

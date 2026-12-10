@@ -81,6 +81,37 @@ function formatMessageTime(iso: string): string {
   });
 }
 
+function getCalendarDayKey(iso?: string): string {
+  if (!iso) return '';
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return '';
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+}
+
+function formatChatDateChip(iso?: string): string {
+  if (!iso) return '';
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return '';
+  const now = new Date();
+  if (
+    dt.getFullYear() === now.getFullYear() &&
+    dt.getMonth() === now.getMonth() &&
+    dt.getDate() === now.getDate()
+  ) {
+    return 'Today';
+  }
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (
+    dt.getFullYear() === yesterday.getFullYear() &&
+    dt.getMonth() === yesterday.getMonth() &&
+    dt.getDate() === yesterday.getDate()
+  ) {
+    return 'Yesterday';
+  }
+  return dt.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
 function formatListTime(iso?: string): string {
   if (!iso) return '';
   const dt = new Date(iso);
@@ -166,48 +197,48 @@ function renderStatusTicks(opts: {
 
 const CHAT_THEMES = {
   consumer: {
-    shellBg: 'linear-gradient(165deg, #060e20 0%, #0d1d3c 52%, #132d5e 100%)',
-    shadow: 'shadow-blue-950/65',
-    auraTop: 'radial-gradient(circle, rgba(56,189,248,0.42) 0%, rgba(37,99,235,0.12) 55%, rgba(15,23,42,0) 75%)',
-    sidebarBg: 'rgba(6, 13, 30, 0.56)',
-    headerBg: 'rgba(255, 255, 255, 0.05)',
-    activeRowBg: 'rgba(59, 130, 246, 0.24)',
-    activeRowBorder: 'rgba(96, 165, 250, 0.55)',
-    unreadPill: 'bg-sky-400 text-slate-950',
-    unreadTime: 'text-sky-300',
-    accentText: 'text-sky-200',
-    accentSub: 'text-blue-200/75',
-    myBubbleBg: 'linear-gradient(135deg, #2563eb 0%, #0284c7 100%)',
-    myBubbleBorder: '1px solid rgba(147, 197, 253, 0.38)',
-    otherBubbleBg: 'rgba(255, 255, 255, 0.11)',
-    otherBubbleBorder: '1px solid rgba(255, 255, 255, 0.16)',
-    composerBg: 'rgba(37, 99, 235, 0.18)',
-    composerBorder: '1px solid rgba(147, 197, 253, 0.34)',
-    sendBtnBg: 'linear-gradient(135deg, #38bdf8 0%, #2563eb 100%)',
-    plusFabBg: 'linear-gradient(135deg, #38bdf8 0%, #2563eb 100%)',
-    badgeLabel: 'Maze Consumer Chat',
+    shellBg: '#090D16',
+    shadow: 'shadow-slate-950/75',
+    auraTop: 'radial-gradient(circle, rgba(56,189,248,0.22) 0%, rgba(79,70,229,0.08) 55%, rgba(9,13,22,0) 75%)',
+    sidebarBg: '#0D1320',
+    headerBg: 'rgba(13, 19, 32, 0.92)',
+    activeRowBg: 'rgba(37, 99, 235, 0.18)',
+    activeRowBorder: 'rgba(56, 189, 248, 0.42)',
+    unreadPill: 'bg-[#38BDF8] text-slate-950',
+    unreadTime: 'text-[#38BDF8]',
+    accentText: 'text-sky-300',
+    accentSub: 'text-slate-300/75',
+    myBubbleBg: 'linear-gradient(135deg, #2563EB 0%, #4F46E5 100%)',
+    myBubbleBorder: '1px solid rgba(129, 140, 248, 0.30)',
+    otherBubbleBg: '#162033',
+    otherBubbleBorder: '1px solid rgba(255, 255, 255, 0.09)',
+    composerBg: '#11192A',
+    composerBorder: '1px solid rgba(148, 163, 184, 0.22)',
+    sendBtnBg: 'linear-gradient(135deg, #0EA5E9 0%, #2563EB 100%)',
+    plusFabBg: 'linear-gradient(135deg, #38BDF8 0%, #2563EB 100%)',
+    badgeLabel: 'Maze Direct & Stores',
   },
   business: {
-    shellBg: 'linear-gradient(165deg, #06110d 0%, #0a1f17 52%, #103226 100%)',
-    shadow: 'shadow-emerald-950/70',
-    auraTop: 'radial-gradient(circle, rgba(16,185,129,0.38) 0%, rgba(5,150,105,0.10) 55%, rgba(6,17,13,0) 75%)',
-    sidebarBg: 'rgba(5, 16, 12, 0.58)',
-    headerBg: 'rgba(255, 255, 255, 0.045)',
-    activeRowBg: 'rgba(16, 185, 129, 0.22)',
-    activeRowBorder: 'rgba(52, 211, 153, 0.50)',
-    unreadPill: 'bg-[#25D366] text-slate-950',
-    unreadTime: 'text-emerald-300',
-    accentText: 'text-emerald-200',
-    accentSub: 'text-emerald-200/75',
-    myBubbleBg: 'linear-gradient(135deg, #16a34a 0%, #047857 100%)',
-    myBubbleBorder: '1px solid rgba(110, 231, 183, 0.36)',
-    otherBubbleBg: 'rgba(255, 255, 255, 0.10)',
-    otherBubbleBorder: '1px solid rgba(167, 243, 208, 0.16)',
-    composerBg: 'rgba(16, 185, 129, 0.16)',
-    composerBorder: '1px solid rgba(110, 231, 183, 0.32)',
-    sendBtnBg: 'linear-gradient(135deg, #22c55e 0%, #059669 100%)',
-    plusFabBg: 'linear-gradient(135deg, #25D366 0%, #059669 100%)',
-    badgeLabel: 'Maze Business Chat',
+    shellBg: '#0B141A',
+    shadow: 'shadow-emerald-950/75',
+    auraTop: 'radial-gradient(circle, rgba(37,211,102,0.16) 0%, rgba(5,150,105,0.06) 55%, rgba(11,20,26,0) 75%)',
+    sidebarBg: '#111B21',
+    headerBg: 'rgba(17, 27, 33, 0.94)',
+    activeRowBg: 'rgba(37, 211, 102, 0.14)',
+    activeRowBorder: 'rgba(37, 211, 102, 0.40)',
+    unreadPill: 'bg-[#25D366] text-[#052E16]',
+    unreadTime: 'text-[#25D366]',
+    accentText: 'text-emerald-300',
+    accentSub: 'text-slate-300/75',
+    myBubbleBg: '#005C4B',
+    myBubbleBorder: '1px solid rgba(37, 211, 102, 0.24)',
+    otherBubbleBg: '#202C33',
+    otherBubbleBorder: '1px solid rgba(255, 255, 255, 0.08)',
+    composerBg: '#202C33',
+    composerBorder: '1px solid rgba(255, 255, 255, 0.12)',
+    sendBtnBg: '#00A884',
+    plusFabBg: '#00A884',
+    badgeLabel: 'Maze Business Inbox',
   },
 } as const;
 
@@ -234,6 +265,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
   const [sendError, setSendError] = useState<string | null>(null);
   const [mediaNotice, setMediaNotice] = useState<string | null>(null);
   const [inboxMode, setInboxMode] = useState<'threads' | 'search'>('threads');
+  const [inboxFilter, setInboxFilter] = useState<'all' | 'unread' | 'stores'>('all');
   const [mobilePane, setMobilePane] = useState<'list' | 'chat'>('list');
   const [listFilter, setListFilter] = useState('');
   const [userQuery, setUserQuery] = useState('');
@@ -387,14 +419,17 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
 
   const filteredThreads = useMemo(() => {
     const q = listFilter.trim().toLowerCase();
-    if (!q) return threads;
-    return threads.filter(
-      (t) =>
+    return threads.filter((t) => {
+      if (inboxFilter === 'unread' && (t.unread || 0) <= 0) return false;
+      if (inboxFilter === 'stores' && t.role !== 'vendor' && t.kind !== 'announcement') return false;
+      if (!q) return true;
+      return (
         t.username.toLowerCase().includes(q) ||
         (t.shop_name || '').toLowerCase().includes(q) ||
         (t.last?.body || '').toLowerCase().includes(q)
-    );
-  }, [threads, listFilter]);
+      );
+    });
+  }, [threads, listFilter, inboxFilter]);
 
   if (!open) return null;
 
@@ -748,8 +783,8 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
             </div>
           </div>
 
-          {/* Search Pill Bar (WhatsApp-style) */}
-          <div className="px-3 py-2.5 border-b border-white/10 shrink-0">
+          {/* Search Pill Bar + WhatsApp/IG Inbox Filter Chips */}
+          <div className="px-3 py-2.5 border-b border-white/10 shrink-0 space-y-2">
             <div className="relative">
               <Search className="w-4 h-4 text-white/55 absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
@@ -757,8 +792,33 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                 value={listFilter}
                 onChange={(e) => setListFilter(e.target.value)}
                 placeholder="Search chats or announcements..."
-                className="w-full min-h-[40px] rounded-full border border-white/15 bg-white/[0.08] pl-10 pr-3.5 text-xs sm:text-sm text-white placeholder:text-white/50 focus:border-white/40 focus:outline-none"
+                className="w-full min-h-[38px] rounded-full border border-white/12 bg-white/[0.07] pl-10 pr-3.5 text-xs sm:text-sm text-white placeholder:text-white/50 focus:border-white/35 focus:outline-none"
               />
+            </div>
+            <div className="flex items-center gap-1.5" role="tablist" aria-label="Chat inbox filters">
+              {([
+                { id: 'all', label: 'All' },
+                { id: 'unread', label: totalUnread > 0 ? `Unread (${totalUnread})` : 'Unread' },
+                { id: 'stores', label: 'Stores' },
+              ] as const).map((tab) => {
+                const active = inboxFilter === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setInboxFilter(tab.id)}
+                    className={`px-3 py-1 rounded-full text-[11px] font-semibold transition-colors ${
+                      active
+                        ? 'bg-white text-[#0F172A]'
+                        : 'bg-white/[0.07] text-white/75 hover:bg-white/[0.12] hover:text-white'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -800,7 +860,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                     key={id}
                     type="button"
                     onClick={() => handleOpenThread(id)}
-                    className="w-full text-left px-3 py-2.5 rounded-2xl flex items-center gap-3 transition-all border"
+                    className="w-full text-left px-3 py-2.5 rounded-[14px] flex items-center gap-3 transition-all border"
                     style={
                       selected
                         ? {
@@ -823,6 +883,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                       size="chat"
                       verified={t.role === 'vendor'}
                       role={t.role || (t.kind === 'support' && !isAdmin ? 'admin' : 'consumer')}
+                      ring={isAnn || t.role === 'vendor' ? 'story' : 'none'}
                     />
 
                     <div className="min-w-0 flex-1">
@@ -978,6 +1039,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                     activeThreadSummary?.role ||
                     (isAnnouncements || (!isPeerThread && !isAdmin) ? 'admin' : 'consumer')
                   }
+                  ring={isAnnouncements || activeThreadSummary?.role === 'vendor' ? 'story' : 'none'}
                 />
               )}
 
@@ -1100,21 +1162,37 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
             </div>
           )}
 
-          {/* Messages Feed */}
-          <div className="relative z-10 flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 space-y-3.5">
+          {/* Messages Feed (WhatsApp Doodle Wallpaper + IG DM Greeting + Date Separator Chips) */}
+          <div className="maze-chat-doodle relative z-10 flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 space-y-3">
             {combined.length === 0 ? (
               <div className="h-full flex flex-col items-center justify-center text-center px-4 py-8">
-                {/* Live 3D Dotted Particle Wave Energy Sphere */}
-                <EnergyOrb
-                  size="lg"
-                  active={sending || loading || Boolean(draft.trim())}
-                  className="mb-5"
-                />
+                {isPeerThread ? (
+                  <div className="mb-4">
+                    <StoreAvatar
+                      icon={activeThreadSummary?.icon || activeSearchPeer?.icon}
+                      name={headerTitle}
+                      size="lg"
+                      verified={
+                        activeThreadSummary?.role === 'vendor' || activeSearchPeer?.role === 'vendor'
+                      }
+                      role={activeThreadSummary?.role || activeSearchPeer?.role || 'consumer'}
+                      ring="story"
+                    />
+                  </div>
+                ) : (
+                  <EnergyOrb
+                    size="lg"
+                    active={sending || loading || Boolean(draft.trim())}
+                    className="mb-5"
+                  />
+                )}
 
                 <h4 className="text-xl sm:text-2xl font-bold tracking-tight text-white">
                   {isAnnouncements
                     ? 'Official Maze Announcements'
-                    : 'How can I help you today?'}
+                    : isPeerThread
+                      ? headerTitle
+                      : 'How can I help you today?'}
                 </h4>
                 <p className="text-xs sm:text-sm text-white/75 mt-2 max-w-sm leading-relaxed">
                   {isAnnouncements
@@ -1125,24 +1203,57 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                       ? 'Send your message below to start the direct chat with this vendor or member.'
                       : `Send a message to ${activeThreadSummary?.shop_name || activeThreadSummary?.username || 'Maze Support'} below, or tap Find User / Store to start chatting with multiple stores & members.`}
                 </p>
+
+                {!isAnnouncements && (
+                  <div className="mt-5 flex flex-wrap items-center justify-center gap-2 max-w-md">
+                    {(isPeerThread
+                      ? ['Is this item in stock today?', 'What is delivery fee & ETA?', 'Share wholesale price']
+                      : ['Check order or payment status', 'How do I verify my storefront?', 'Report a pricing issue']
+                    ).map((prompt) => (
+                      <button
+                        key={prompt}
+                        type="button"
+                        onClick={() => {
+                          setDraft(prompt);
+                          composerInputRef.current?.focus();
+                        }}
+                        className="px-3 py-1.5 rounded-full border border-white/18 bg-white/[0.08] hover:bg-white/[0.15] text-[11px] font-medium text-white/90 transition-colors"
+                      >
+                        {prompt}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             ) : (
-              combined.map((msg) => {
+              combined.map((msg, idx) => {
+                const msgIso = msg.received || msg.created;
+                const dayKey = getCalendarDayKey(msgIso);
+                const prevDayKey =
+                  idx > 0 ? getCalendarDayKey(combined[idx - 1].received || combined[idx - 1].created) : '';
+                const showDateChip = Boolean(dayKey && dayKey !== prevDayKey);
+
                 if (msg.from === 'system') {
                   return (
-                    <div
-                      key={msg.id}
-                      className="mx-auto max-w-md rounded-2xl border border-amber-300/35 bg-amber-500/15 backdrop-blur-md px-4 py-3 text-xs text-amber-50"
-                    >
-                      <div className="flex items-center gap-1.5 font-semibold text-amber-300 mb-1">
-                        <ShieldAlert className="w-3.5 h-3.5" />
-                        Moderation Notice
+                    <React.Fragment key={msg.id}>
+                      {showDateChip && (
+                        <div className="flex justify-center my-2">
+                          <span className="px-3 py-1 rounded-full bg-black/45 border border-white/10 text-[11px] font-medium text-white/75">
+                            {formatChatDateChip(msgIso)}
+                          </span>
+                        </div>
+                      )}
+                      <div className="mx-auto max-w-md rounded-2xl border border-amber-300/35 bg-amber-500/15 backdrop-blur-md px-4 py-3 text-xs text-amber-50">
+                        <div className="flex items-center gap-1.5 font-semibold text-amber-300 mb-1">
+                          <ShieldAlert className="w-3.5 h-3.5" />
+                          Moderation Notice
+                        </div>
+                        <p className="leading-relaxed whitespace-pre-wrap">{msg.body}</p>
+                        <p className="mt-1.5 text-[11px] text-amber-200/75 font-mono">
+                          {formatMessageTime(msgIso)}
+                        </p>
                       </div>
-                      <p className="leading-relaxed whitespace-pre-wrap">{msg.body}</p>
-                      <p className="mt-1.5 text-[11px] text-amber-200/75 font-mono">
-                        {formatMessageTime(msg.received || msg.created)}
-                      </p>
-                    </div>
+                    </React.Fragment>
                   );
                 }
 
@@ -1173,91 +1284,97 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                     'Maze';
 
                 return (
-                  <div
-                    key={msg.id}
-                    className={`flex items-end gap-2.5 ${mine ? 'justify-end' : 'justify-start'}`}
-                  >
-                    {!mine && (
-                      <StoreAvatar
-                        icon={incomingIcon}
-                        name={incomingDisplayName}
-                        size="sm"
-                        verified={incomingRole === 'vendor' || isAnnouncements || (!isPeerThread && !isAdmin)}
-                        role={incomingRole}
-                        className="mb-0.5"
-                      />
+                  <React.Fragment key={msg.id}>
+                    {showDateChip && (
+                      <div className="flex justify-center my-2">
+                        <span className="px-3 py-1 rounded-full bg-black/45 border border-white/10 text-[11px] font-medium text-white/75">
+                          {formatChatDateChip(msgIso)}
+                        </span>
+                      </div>
                     )}
                     <div
-                      className={`max-w-[80%] rounded-2xl px-4 py-2.5 text-sm shadow-md ${
-                        mine ? 'text-white rounded-br-sm' : 'text-white rounded-bl-sm'
-                      }`}
-                      style={
-                        mine
-                          ? {
-                              background: theme.myBubbleBg,
-                              border: theme.myBubbleBorder,
-                            }
-                          : {
-                              background: theme.otherBubbleBg,
-                              backdropFilter: 'blur(14px)',
-                              WebkitBackdropFilter: 'blur(14px)',
-                              border: theme.otherBubbleBorder,
-                            }
-                      }
+                      className={`flex items-end gap-2 ${mine ? 'justify-end' : 'justify-start'}`}
                     >
                       {!mine && (
-                        <p className={`text-[11px] font-bold ${theme.accentText} mb-0.5 flex items-center gap-1`}>
-                          <span>{incomingDisplayName}</span>
-                          {incomingRole === 'vendor' && (
-                            <BadgeCheck className="w-3 h-3 text-emerald-400 shrink-0" />
-                          )}
-                          {isAnnouncements && (
-                            <span className="px-1.5 py-0.2 rounded bg-cyan-400/20 text-cyan-200 text-[9px] font-bold">
-                              ADMIN
-                            </span>
-                          )}
-                        </p>
-                      )}
-                      {msg.attachments && msg.attachments.length > 0 && (
-                        <ChatMediaBubble
-                          attachments={msg.attachments}
-                          appMode={appMode}
-                          onRemoveLocalMessage={
-                            msg.localOnly
-                              ? () => handleRemoveLocalMessage(activeThreadId, msg.id)
-                              : undefined
-                          }
-                          onRetryAttachment={
-                            msg.localOnly
-                              ? (attId) => void handleRetryLocalAttachment(activeThreadId, msg.id, attId)
-                              : undefined
-                          }
+                        <StoreAvatar
+                          icon={incomingIcon}
+                          name={incomingDisplayName}
+                          size="sm"
+                          verified={incomingRole === 'vendor' || isAnnouncements || (!isPeerThread && !isAdmin)}
+                          role={incomingRole}
+                          className="mb-0.5"
                         />
                       )}
-                      {msg.body && (
-                        <p className="whitespace-pre-wrap leading-relaxed text-white">{msg.body}</p>
-                      )}
-                      <div className="mt-1 flex items-center justify-end gap-1.5 text-[11px] text-white/75">
-                        <span>{formatMessageTime(msg.created || msg.received)}</span>
-                        {mine &&
-                          (msg.localOnly ? (
-                            <span
-                              className="inline-flex items-center gap-1 text-amber-200"
-                              title="Local browser preview only — not delivered to recipient"
-                            >
-                              <HardDrive className="w-3 h-3" />
-                              <span>Local only</span>
-                            </span>
-                          ) : (
-                            renderStatusTicks({
-                              queued: msg.queued,
-                              delivered: msg.delivered,
-                              read: msg.read,
-                            })
-                          ))}
+                      <div
+                        className={`max-w-[80%] rounded-[16px] px-3.5 py-2 text-sm shadow-sm ${
+                          mine ? 'text-white rounded-tr-[4px]' : 'text-white rounded-tl-[4px]'
+                        }`}
+                        style={
+                          mine
+                            ? {
+                                background: theme.myBubbleBg,
+                                border: theme.myBubbleBorder,
+                              }
+                            : {
+                                background: theme.otherBubbleBg,
+                                border: theme.otherBubbleBorder,
+                              }
+                        }
+                      >
+                        {!mine && (
+                          <p className={`text-[11px] font-bold ${theme.accentText} mb-0.5 flex items-center gap-1`}>
+                            <span>{incomingDisplayName}</span>
+                            {incomingRole === 'vendor' && (
+                              <BadgeCheck className="w-3 h-3 text-emerald-400 shrink-0" />
+                            )}
+                            {isAnnouncements && (
+                              <span className="px-1.5 py-0.2 rounded bg-cyan-400/20 text-cyan-200 text-[9px] font-bold">
+                                ADMIN
+                              </span>
+                            )}
+                          </p>
+                        )}
+                        {msg.attachments && msg.attachments.length > 0 && (
+                          <ChatMediaBubble
+                            attachments={msg.attachments}
+                            appMode={appMode}
+                            onRemoveLocalMessage={
+                              msg.localOnly
+                                ? () => handleRemoveLocalMessage(activeThreadId, msg.id)
+                                : undefined
+                            }
+                            onRetryAttachment={
+                              msg.localOnly
+                                ? (attId) => void handleRetryLocalAttachment(activeThreadId, msg.id, attId)
+                                : undefined
+                            }
+                          />
+                        )}
+                        {msg.body && (
+                          <p className="whitespace-pre-wrap leading-relaxed text-white">{msg.body}</p>
+                        )}
+                        <div className="mt-1 flex items-center justify-end gap-1.5 text-[10.5px] text-white/70">
+                          <span>{formatMessageTime(msg.created || msg.received)}</span>
+                          {mine &&
+                            (msg.localOnly ? (
+                              <span
+                                className="inline-flex items-center gap-1 text-amber-200"
+                                title="Local browser preview only — not delivered to recipient"
+                              >
+                                <HardDrive className="w-3 h-3" />
+                                <span>Local only</span>
+                              </span>
+                            ) : (
+                              renderStatusTicks({
+                                queued: msg.queued,
+                                delivered: msg.delivered,
+                                read: msg.read,
+                              })
+                            ))}
+                        </div>
                       </div>
                     </div>
-                  </div>
+                  </React.Fragment>
                 );
               })
             )}

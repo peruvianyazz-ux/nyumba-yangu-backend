@@ -320,15 +320,16 @@ export interface StoreAvatarProps {
   size?: 'xs' | 'sm' | 'chat' | 'md' | 'lg';
   verified?: boolean;
   role?: 'consumer' | 'vendor' | 'admin';
+  ring?: 'none' | 'story';
   className?: string;
 }
 
 const SIZE_MAP = {
-  xs: { box: 'w-7 h-7 rounded-[9px]', icon: 'w-3.5 h-3.5', text: 'text-[10px]', badge: 'w-3 h-3 -bottom-0.5 -right-0.5' },
-  sm: { box: 'w-9 h-9 rounded-[11px]', icon: 'w-4 h-4', text: 'text-xs', badge: 'w-3.5 h-3.5 -bottom-0.5 -right-0.5' },
-  chat: { box: 'w-10 h-10 rounded-[12px]', icon: 'w-5 h-5', text: 'text-xs', badge: 'w-4 h-4 -bottom-1 -right-1' },
-  md: { box: 'w-12 h-12 rounded-[14px]', icon: 'w-6 h-6', text: 'text-sm', badge: 'w-4 h-4 -bottom-1 -right-1' },
-  lg: { box: 'w-14 h-14 rounded-[14px]', icon: 'w-7 h-7', text: 'text-base', badge: 'w-4 h-4 -bottom-1 -right-1' },
+  xs: { box: 'w-7 h-7 rounded-[9px]', ringBox: 'rounded-[11px]', innerRingBox: 'rounded-[9.5px]', icon: 'w-3.5 h-3.5', text: 'text-[10px]', badge: 'w-3 h-3 -bottom-0.5 -right-0.5' },
+  sm: { box: 'w-9 h-9 rounded-[11px]', ringBox: 'rounded-[13px]', innerRingBox: 'rounded-[11.5px]', icon: 'w-4 h-4', text: 'text-xs', badge: 'w-3.5 h-3.5 -bottom-0.5 -right-0.5' },
+  chat: { box: 'w-10 h-10 rounded-[12px]', ringBox: 'rounded-[14px]', innerRingBox: 'rounded-[12.5px]', icon: 'w-5 h-5', text: 'text-xs', badge: 'w-4 h-4 -bottom-1 -right-1' },
+  md: { box: 'w-12 h-12 rounded-[14px]', ringBox: 'rounded-[16px]', innerRingBox: 'rounded-[14.5px]', icon: 'w-6 h-6', text: 'text-sm', badge: 'w-4 h-4 -bottom-1 -right-1' },
+  lg: { box: 'w-14 h-14 rounded-[14px]', ringBox: 'rounded-[16px]', innerRingBox: 'rounded-[14.5px]', icon: 'w-7 h-7', text: 'text-base', badge: 'w-4 h-4 -bottom-1 -right-1' },
 };
 
 export const StoreAvatar: React.FC<StoreAvatarProps> = ({
@@ -337,6 +338,7 @@ export const StoreAvatar: React.FC<StoreAvatarProps> = ({
   size = 'md',
   verified = false,
   role,
+  ring = 'none',
   className = '',
 }) => {
   const [imgFailed, setImgFailed] = useState(false);
@@ -353,47 +355,57 @@ export const StoreAvatar: React.FC<StoreAvatarProps> = ({
   const isAnnouncements = icon === 'icon:maze-announcements';
   const isSupport = icon === 'icon:maze-support' || role === 'admin';
 
+  const avatarVisual = isCustomWebp ? (
+    <img
+      src={icon!}
+      alt={cleanName}
+      onError={() => setImgFailed(true)}
+      className={`${dims.box} object-cover border border-white/25 bg-white shadow-sm`}
+      referrerPolicy="no-referrer"
+    />
+  ) : preset ? (
+    <div
+      className={`${dims.box} bg-gradient-to-br ${preset.gradient} text-white flex items-center justify-center shadow-sm border border-white/20`}
+      aria-label={preset.label}
+    >
+      {preset.renderIcon(dims.icon)}
+    </div>
+  ) : isAnnouncements ? (
+    <div
+      className={`${dims.box} bg-gradient-to-br from-cyan-400 via-blue-600 to-violet-600 text-white flex items-center justify-center shadow-sm border border-cyan-200/40`}
+    >
+      <Megaphone className={dims.icon} />
+    </div>
+  ) : isSupport ? (
+    <div
+      className={`${dims.box} bg-gradient-to-br from-blue-500 to-indigo-700 text-white flex items-center justify-center shadow-sm border border-white/25`}
+    >
+      <Sparkles className={dims.icon} />
+    </div>
+  ) : role === 'vendor' ? (
+    <div
+      className={`${dims.box} bg-gradient-to-br from-emerald-500 to-teal-700 text-white flex items-center justify-center shadow-sm border border-white/20`}
+    >
+      <Store className={dims.icon} />
+    </div>
+  ) : (
+    <div
+      className={`${dims.box} bg-gradient-to-br from-slate-600 to-slate-800 text-white font-bold ${dims.text} flex items-center justify-center shadow-sm border border-white/20`}
+    >
+      {initials}
+    </div>
+  );
+
   return (
     <div className={`relative inline-flex shrink-0 ${className}`}>
-      {isCustomWebp ? (
-        <img
-          src={icon!}
-          alt={cleanName}
-          onError={() => setImgFailed(true)}
-          className={`${dims.box} object-cover border border-white/25 bg-white shadow-sm`}
-          referrerPolicy="no-referrer"
-        />
-      ) : preset ? (
-        <div
-          className={`${dims.box} bg-gradient-to-br ${preset.gradient} text-white flex items-center justify-center shadow-sm border border-white/20`}
-          aria-label={preset.label}
-        >
-          {preset.renderIcon(dims.icon)}
-        </div>
-      ) : isAnnouncements ? (
-        <div
-          className={`${dims.box} bg-gradient-to-br from-cyan-400 via-blue-600 to-violet-600 text-white flex items-center justify-center shadow-sm border border-cyan-200/40`}
-        >
-          <Megaphone className={dims.icon} />
-        </div>
-      ) : isSupport ? (
-        <div
-          className={`${dims.box} bg-gradient-to-br from-blue-500 to-indigo-700 text-white flex items-center justify-center shadow-sm border border-white/25`}
-        >
-          <Sparkles className={dims.icon} />
-        </div>
-      ) : role === 'vendor' ? (
-        <div
-          className={`${dims.box} bg-gradient-to-br from-emerald-500 to-teal-700 text-white flex items-center justify-center shadow-sm border border-white/20`}
-        >
-          <Store className={dims.icon} />
+      {ring === 'story' ? (
+        <div className={`maze-ig-ring ${dims.ringBox}`}>
+          <div className={`bg-[#0B141A] p-[1.5px] ${dims.innerRingBox}`}>
+            {avatarVisual}
+          </div>
         </div>
       ) : (
-        <div
-          className={`${dims.box} bg-gradient-to-br from-slate-600 to-slate-800 text-white font-bold ${dims.text} flex items-center justify-center shadow-sm border border-white/20`}
-        >
-          {initials}
-        </div>
+        avatarVisual
       )}
 
       {verified && (

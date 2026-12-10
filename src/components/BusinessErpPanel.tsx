@@ -1004,10 +1004,10 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
   }, [moduleFilterQuery]);
 
   return (
-    <div className="max-w-6xl w-full mx-auto space-y-4 sm:space-y-5">
-      {/* Crisp Compact ERP Header & Controls */}
-      <div className="sticky top-[54px] lg:static z-20 rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] p-3 sm:p-4 space-y-3">
-        {/* Title & Period Info Row — rolls up cleanly on mobile scroll-down */}
+    <div className="max-w-[1400px] w-full mx-auto space-y-4 sm:space-y-5">
+      {/* Global-Class ERP Command Bar */}
+      <div className="sticky top-[54px] lg:static z-20 rounded-[10px] border border-[#E2E8F0] bg-[#FFFFFF] p-3.5 sm:p-4 space-y-3 shadow-xs">
+        {/* Title, Breadcrumb & Period Controls — rolls up cleanly on mobile scroll-down */}
         <div
           className={`flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 transition-all duration-200 overflow-hidden lg:overflow-visible ${
             erpHeaderCollapsed
@@ -1017,11 +1017,14 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
         >
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-base sm:text-lg font-bold text-[#0F172A] truncate">
-                Accounting &amp; ERP
+              <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-[5px] bg-[#0F5132]/10 text-[#0F5132] text-[10px] font-bold uppercase tracking-wider">
+                ERP
+              </span>
+              <h2 className="text-base sm:text-lg font-bold tracking-tight text-[#0F172A] truncate">
+                {activeModuleMeta.label}
               </h2>
               {isReadOnlyRole && (
-                <span className="px-2 py-0.5 rounded-[4px] bg-[#F5F5F4] border border-[#E2E8F0] text-[10px] font-semibold text-[#64748B]">
+                <span className="px-2 py-0.5 rounded-[4px] bg-[#F1F5F9] border border-[#E2E8F0] text-[10px] font-semibold text-[#64748B]">
                   Read-Only
                 </span>
               )}
@@ -1032,7 +1035,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
               )}
             </div>
             <p className="text-xs text-[#64748B] truncate mt-0.5">
-              {activeModuleMeta.label} · {ERP_ROLE_PRESETS[roleView].label}
+              Accounting &amp; Operations · {ERP_CATEGORIES.find((c) => c.id === activeCategory)?.label || 'Workspace'} · {ERP_ROLE_PRESETS[roleView].label}
             </p>
           </div>
 
@@ -1042,13 +1045,13 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
               aria-label="Accounting Period"
               value={periodYm}
               onChange={(e) => setPeriodYm(e.target.value)}
-              className="px-2.5 py-1.5 rounded-[6px] border border-[#E2E8F0] text-xs font-mono bg-[#FFFFFF] text-[#0F172A] min-h-[36px]"
+              className="px-2.5 py-1.5 rounded-[7px] border border-[#E2E8F0] text-xs font-mono bg-[#F8FAFC] text-[#0F172A] min-h-[36px] focus:outline-none focus:border-[#0F5132]"
             />
             <select
               aria-label="Display Currency"
               value={currency}
               onChange={(e) => setCurrency(e.target.value as ErpCurrencyCode)}
-              className="px-2.5 py-1.5 rounded-[6px] border border-[#E2E8F0] text-xs font-semibold bg-[#FFFFFF] text-[#0F172A] min-h-[36px]"
+              className="px-2.5 py-1.5 rounded-[7px] border border-[#E2E8F0] text-xs font-bold bg-[#F8FAFC] text-[#0F172A] min-h-[36px]"
             >
               {CURRENCIES.map((c) => (
                 <option key={c} value={c}>
@@ -1059,7 +1062,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
             <button
               type="button"
               onClick={() => void loadErp(true)}
-              className="px-2.5 py-1.5 rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF] hover:bg-[#F5F5F4] text-xs font-semibold text-[#0F172A] inline-flex items-center gap-1.5 min-h-[36px]"
+              className="px-3 py-1.5 rounded-[7px] border border-[#E2E8F0] bg-[#FFFFFF] hover:bg-[#F8FAFC] text-xs font-semibold text-[#0F172A] inline-flex items-center gap-1.5 min-h-[36px] transition-colors"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
               <span className="hidden sm:inline">Refresh</span>
@@ -1068,7 +1071,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
               <button
                 type="button"
                 onClick={() => setJournalModalOpen(true)}
-                className="px-3 py-1.5 rounded-[6px] bg-[#0F5132] hover:bg-[#0B3D26] text-white text-xs font-semibold inline-flex items-center gap-1.5 min-h-[36px]"
+                className="px-3.5 py-1.5 rounded-[7px] bg-[#0F5132] hover:bg-[#0B3D26] text-white text-xs font-bold inline-flex items-center gap-1.5 min-h-[36px] shadow-xs transition-colors"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Journal
@@ -1077,15 +1080,15 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
           </div>
         </div>
 
-        {/* Always-Visible Role Filter + Drawer Actions Strip */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E2E8F0]">
+        {/* Always-Visible Role Filter + Mobile Drawer Trigger & Category Switcher */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-[#E2E8F0]">
           <div className="flex items-center gap-2 min-w-0 flex-1 sm:flex-none">
             <select
               aria-label="ERP Role View"
               value={roleView}
               disabled={isReadOnlyRole}
               onChange={(e) => handleChangeRoleView(e.target.value as ErpRoleView)}
-              className="px-2.5 py-1.5 rounded-[6px] border border-[#E2E8F0] bg-[#F5F5F4] text-xs font-semibold text-[#0F172A] min-h-[36px] max-w-[175px] truncate disabled:opacity-75"
+              className="px-2.5 py-1.5 rounded-[7px] border border-[#E2E8F0] bg-[#F8FAFC] text-xs font-semibold text-[#0F172A] min-h-[36px] max-w-[185px] truncate disabled:opacity-75"
             >
               {Object.entries(ERP_ROLE_PRESETS).map(([key, preset]) => (
                 <option key={key} value={key}>
@@ -1097,7 +1100,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
             <button
               type="button"
               onClick={() => setModulesDrawerOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF] hover:bg-[#F5F5F4] text-xs font-semibold text-[#0F172A] min-h-[36px] whitespace-nowrap"
+              className="lg:hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[7px] border border-[#E2E8F0] bg-[#FFFFFF] hover:bg-[#F8FAFC] text-xs font-semibold text-[#0F172A] min-h-[36px] whitespace-nowrap"
             >
               <LayoutGrid className="w-3.5 h-3.5 text-[#0F5132]" />
               <span>Modules</span>
@@ -1110,10 +1113,10 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
                 <button
                   type="button"
                   onClick={() => setWorkspaceTab(targetTab)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] border text-xs font-semibold min-h-[36px] whitespace-nowrap transition-colors ${
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[7px] border text-xs font-semibold min-h-[36px] whitespace-nowrap transition-colors ${
                     workspaceTab === targetTab
                       ? 'bg-[#ECFDF5] border-[#0F5132] text-[#0F5132]'
-                      : 'bg-[#FFFFFF] border-[#E2E8F0] hover:bg-[#F5F5F4] text-[#0F172A]'
+                      : 'bg-[#FFFFFF] border-[#E2E8F0] hover:bg-[#F8FAFC] text-[#0F172A]'
                   }`}
                 >
                   <PrimaryIcon className="w-3.5 h-3.5 text-[#0F5132]" />
@@ -1126,7 +1129,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
               <button
                 type="button"
                 onClick={() => setWidgetsDrawerOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] border border-[#A7F3D0] bg-[#ECFDF5] hover:bg-[#D1FAE5] text-xs font-semibold text-[#0F5132] min-h-[36px] whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[7px] border border-[#A7F3D0] bg-[#ECFDF5] hover:bg-[#D1FAE5] text-xs font-semibold text-[#0F5132] min-h-[36px] whitespace-nowrap transition-colors"
               >
                 <SlidersHorizontal className="w-3.5 h-3.5" />
                 <span>Widgets ({visibleWidgets.length})</span>
@@ -1134,8 +1137,8 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
             )}
           </div>
 
-          {/* 5 Category Tabs */}
-          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar w-full lg:w-auto">
+          {/* Mobile 5 Category Tabs (Desktop uses Left Navigation Rail) */}
+          <div className="lg:hidden flex items-center gap-1 overflow-x-auto no-scrollbar w-full">
             {ERP_CATEGORIES.map((cat) => {
               const isCatActive = activeCategory === cat.id;
               return (
@@ -1149,10 +1152,10 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
                       setWorkspaceTab(firstInCat.id);
                     }
                   }}
-                  className={`px-2.5 py-1.5 rounded-[6px] text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                  className={`px-2.5 py-1.5 rounded-[7px] text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
                     isCatActive
                       ? 'bg-[#0F172A] text-white'
-                      : 'text-[#64748B] hover:text-[#0F172A] hover:bg-[#F5F5F4]'
+                      : 'text-[#64748B] hover:text-[#0F172A] hover:bg-[#F8FAFC]'
                   }`}
                 >
                   {cat.label}
@@ -1162,17 +1165,17 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
           </div>
         </div>
 
-        {/* Sub-Tabs for Active Category (max 2–4 clean pills, never 14) */}
+        {/* Mobile Sub-Tabs for Active Category */}
         <nav
           aria-label="Category Modules"
-          className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-1"
+          className="lg:hidden flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-1"
         >
           {categoryModules.map((wt) => (
             <button
               key={wt.id}
               type="button"
               onClick={() => setWorkspaceTab(wt.id)}
-              className={`px-3 py-1.5 rounded-[6px] border text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+              className={`px-3 py-1.5 rounded-[7px] border text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
                 workspaceTab === wt.id
                   ? 'bg-[#ECFDF5] border-[#0F5132] text-[#0F5132]'
                   : 'bg-[#FFFFFF] border-[#E2E8F0] text-[#64748B] hover:text-[#0F172A]'
@@ -1184,6 +1187,79 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
         </nav>
       </div>
 
+      {/* Desktop 2-Column Enterprise Layout: Persistent Left Rail + Main Module Stage */}
+      <div className="lg:grid lg:grid-cols-[248px_1fr] lg:gap-5 items-start">
+        <aside
+          aria-label="ERP Workspace Navigation"
+          className="hidden lg:flex flex-col sticky top-20 rounded-[10px] border border-[#E2E8F0] bg-[#FFFFFF] p-2.5 space-y-3 max-h-[calc(100vh-6rem)] overflow-y-auto shadow-xs"
+        >
+          {(() => {
+            const PrimaryIcon = verticalBlueprint.primaryIcon;
+            const targetTab = verticalBlueprint.primaryErpTab;
+            const active = workspaceTab === targetTab;
+            return (
+              <button
+                type="button"
+                onClick={() => {
+                  const mod = WORKSPACE_TABS.find((t) => t.id === targetTab);
+                  if (mod) setActiveCategory(mod.category);
+                  setWorkspaceTab(targetTab);
+                }}
+                className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-[8px] border text-left text-xs font-bold transition-all ${
+                  active
+                    ? 'bg-[#ECFDF5] border-[#0F5132] text-[#0F5132]'
+                    : 'bg-[#F8FAFC] border-[#E2E8F0] text-[#0F172A] hover:border-[#0F5132]/50'
+                }`}
+              >
+                <PrimaryIcon className="w-4 h-4 text-[#0F5132] shrink-0" />
+                <div className="min-w-0 flex-1">
+                  <span className="block truncate">{verticalBlueprint.moreTileTitle}</span>
+                  <span className="block text-[10px] font-medium text-[#64748B] truncate">
+                    Industry Specialty
+                  </span>
+                </div>
+              </button>
+            );
+          })()}
+
+          {ERP_CATEGORIES.map((cat) => {
+            const mods = WORKSPACE_TABS.filter((t) => t.category === cat.id);
+            return (
+              <div key={cat.id} className="space-y-1">
+                <p className="px-2.5 pt-1 text-[10px] font-bold uppercase tracking-wider text-[#64748B]">
+                  {cat.label}
+                </p>
+                <div className="space-y-0.5">
+                  {mods.map((mod) => {
+                    const active = workspaceTab === mod.id;
+                    return (
+                      <button
+                        key={mod.id}
+                        type="button"
+                        onClick={() => {
+                          setActiveCategory(cat.id);
+                          setWorkspaceTab(mod.id);
+                        }}
+                        className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[7px] text-xs font-semibold text-left transition-colors ${
+                          active
+                            ? 'bg-[#ECFDF5] text-[#0F5132] font-bold'
+                            : 'text-[#334155] hover:bg-[#F8FAFC] hover:text-[#0F172A]'
+                        }`}
+                      >
+                        <span className="truncate">{mod.shortLabel}</span>
+                        {active && (
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#0F5132] shrink-0" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </aside>
+
+        <div className="min-w-0 space-y-4 sm:space-y-5">
       {workspaceTab === 'close' && (
         <AccountingCloseConsole
           sessionToken={sessionToken}
@@ -1843,14 +1919,14 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
                   {statementTab === 'pnl' && (
                     <table className="w-full text-xs">
                       <thead>
-                        <tr className="border-b border-slate-200 text-slate-500">
-                          <th className="py-2 text-left font-semibold">Account</th>
-                          <th className="py-2 text-right font-semibold">Amount ({currency})</th>
+                        <tr className="border-b border-[#E2E8F0] text-[11px] uppercase tracking-wider text-[#64748B]">
+                          <th className="py-2.5 text-left font-bold">Account</th>
+                          <th className="py-2.5 text-right font-bold">Amount ({currency})</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
                         {erp.statements.profit_and_loss.revenue_lines.map((l) => (
-                          <tr key={l.account_code}>
+                          <tr key={l.account_code} className="hover:bg-[#F8FAFC] transition-colors">
                             <td className="py-2 text-slate-800">
                               <span className="font-mono text-slate-500 mr-2">{l.account_code}</span>
                               {l.name}
@@ -1867,7 +1943,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
                           </td>
                         </tr>
                         {erp.statements.profit_and_loss.cogs_lines.map((l) => (
-                          <tr key={l.account_code}>
+                          <tr key={l.account_code} className="hover:bg-[#F8FAFC] transition-colors">
                             <td className="py-2 text-slate-800">
                               <span className="font-mono text-slate-500 mr-2">{l.account_code}</span>
                               {l.name}
@@ -1884,7 +1960,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
                           </td>
                         </tr>
                         {erp.statements.profit_and_loss.expense_lines.map((l) => (
-                          <tr key={l.account_code}>
+                          <tr key={l.account_code} className="hover:bg-[#F8FAFC] transition-colors">
                             <td className="py-2 text-slate-800">
                               <span className="font-mono text-slate-500 mr-2">{l.account_code}</span>
                               {l.name}
@@ -2648,6 +2724,8 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
         </>
         )
       )}
+        </div>
+      </div>
 
       {/* ---------------- ALL ERP MODULES SLIDE-OVER DRAWER ---------------- */}
       {modulesDrawerOpen && (

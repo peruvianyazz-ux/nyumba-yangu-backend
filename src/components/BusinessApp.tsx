@@ -7320,11 +7320,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
   return (
     <div className="min-h-screen warm-bento-canvas text-[#111827] flex flex-col pb-[calc(5.75rem+env(safe-area-inset-bottom,0px))] lg:pb-8">
-      {/* Top Bar: Flat 1px-bordered 3-Zone Navigation (Proportional, zero right-edge clipping) */}
-      <header className="sticky top-0 z-30 safe-top maze-header-shell bg-[#FFFFFF] border-b border-[#E2E8F0]">
+      {/* Top Bar: Crisp 3-Zone Navigation */}
+      <header className="sticky top-0 z-30 safe-top maze-header-shell bg-white/95 backdrop-blur-md border-b border-[#E2E8F0]">
         <div className="maze-header-inner">
           {/* Zone 1: Brand Left */}
-          <div className="flex items-center gap-2 min-w-0 flex-1 lg:flex-none">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1 lg:flex-none">
             {profile.icon ? (
               <StoreAvatar
                 icon={profile.icon}
@@ -7337,15 +7337,15 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
               <img
                 src="/business-icon.png"
                 alt="Maze® Business"
-                className="w-8 h-8 sm:w-9 sm:h-9 rounded-[6px] border border-[#E2E8F0] object-cover shrink-0"
+                className="w-8 h-8 sm:w-9 sm:h-9 rounded-[10px] border border-[#E2E8F0] object-cover shrink-0 shadow-xs"
                 referrerPolicy="no-referrer"
               />
             )}
             <div className="min-w-0 flex-1">
-              <span className="text-[13px] sm:text-base font-semibold tracking-tight text-[#0F172A] truncate block leading-tight">
+              <span className="text-[13px] sm:text-base font-bold tracking-tight text-[#0F172A] truncate block leading-tight">
                 {vertical.appTitle}
               </span>
-              <span className="hidden xl:block text-[11px] text-[#64748B] leading-none truncate max-w-[175px]">
+              <span className="hidden xl:block text-[11px] font-medium text-[#64748B] leading-none truncate max-w-[185px]">
                 {profile.shop_name ||
                   (locationComplete
                     ? `${profile.town}, ${profile.county}`
@@ -7358,7 +7358,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           {!isCashierLocked && (
             <div className="hidden lg:flex maze-header-center">
               <nav
-                className="mx-auto flex items-center gap-1 rounded-[8px] p-1 w-max bg-[#F5F5F4] border border-[#E2E8F0]"
+                className="mx-auto flex items-center gap-1 rounded-[10px] p-1 w-max bg-[#F1F5F9]/85 border border-[#E2E8F0]"
                 aria-label="Business navigation"
               >
                 {DESKTOP_NAV_ITEMS.map((item) => {
@@ -7373,16 +7373,16 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           ? { backgroundColor: vertical.theme.primaryHex }
                           : undefined
                       }
-                      className={`maze-nav-pill inline-flex items-center rounded-[6px] font-medium transition-colors duration-150 min-h-[36px] ${
+                      className={`maze-nav-pill inline-flex items-center rounded-[7px] font-semibold transition-all duration-150 min-h-[36px] ${
                         active
-                          ? 'text-white'
-                          : 'text-[#0F172A] hover:bg-[#FFFFFF]'
+                          ? 'text-white shadow-xs'
+                          : 'text-[#334155] hover:bg-[#FFFFFF] hover:text-[#0F172A]'
                       }`}
                     >
                       {item.icon}
                       <span>{item.label}</span>
                       {typeof item.badge === 'number' && item.badge > 0 && (
-                        <span className="ml-1 inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-[4px] bg-[#E85D04] text-white text-[10px] font-mono font-semibold tabular-nums">
+                        <span className="ml-1 inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-[4px] bg-[#E85D04] text-white text-[10px] font-mono font-bold tabular-nums">
                           {item.badge}
                         </span>
                       )}
@@ -12534,7 +12534,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       Add at least one item in Inventory or Purchases before ringing up sales.
                     </p>
                   ) : (
-                    <>
+                    <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+                      {/* LEFT PANE: Barcode Scan + Instant Mode + Visual Quick-Tap SKU Catalog */}
+                      <div className="xl:col-span-7 space-y-4">
                       {/* Barcode / Product Reference Code / Search Bar */}
                       <div className="space-y-2 relative">
                         <form onSubmit={handleScanLookup} className="flex flex-col sm:flex-row sm:flex-wrap gap-2">
@@ -12550,7 +12552,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   ? 'Scan barcode, type SKU reference code (e.g. SKU-001) or item name to queue in cart...'
                                   : `Type ${vertical.fields.codeLabel} or ${vertical.fields.nameLabel.toLowerCase()} & press Enter to queue...`
                               }
-                              className="w-full rounded-xl border border-slate-300 bg-white/90 pl-9 pr-3 py-2 text-sm min-h-[42px]"
+                              className="w-full rounded-[9px] border border-[#CBD5E1] bg-white pl-9 pr-3 py-2 text-sm min-h-[42px] focus:outline-none focus:border-[#0F5132]"
                             />
                           </div>
                           <button
@@ -12561,7 +12563,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                               borderColor: vertical.theme.tintBorderCss,
                               color: vertical.theme.tintTextHex,
                             }}
-                            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl border hover:opacity-90 text-xs font-bold min-h-[42px]"
+                            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-[9px] border hover:opacity-90 text-xs font-bold min-h-[42px]"
                           >
                             <ScanBarcode className="w-4 h-4" />
                             Camera Scan
@@ -12569,7 +12571,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           <button
                             type="submit"
                             style={{ background: vertical.theme.primaryHex }}
-                            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl hover:opacity-90 text-white text-xs font-semibold min-h-[42px]"
+                            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-[9px] hover:opacity-90 text-white text-xs font-bold min-h-[42px]"
                           >
                             <Plus className="w-4 h-4" />
                             Queue to Cart
@@ -12577,7 +12579,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         </form>
 
                         {scanSuggestions.length > 0 && (
-                          <div className="rounded-xl border border-slate-200 bg-white shadow-md divide-y divide-slate-100 max-h-56 overflow-y-auto">
+                          <div className="rounded-[10px] border border-[#E2E8F0] bg-white shadow-lg divide-y divide-slate-100 max-h-56 overflow-y-auto">
                             {scanSuggestions.map((match) => (
                               <button
                                 key={match.id}
@@ -12588,7 +12590,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   setScanInput('');
                                   onNotify(`Queued ${match.name} (${match.sku_code}) to cart`);
                                 }}
-                                className="w-full px-3 py-2 text-left hover:bg-slate-50 flex items-center justify-between gap-2 text-xs"
+                                className="w-full px-3 py-2 text-left hover:bg-[#F8FAFC] flex items-center justify-between gap-2 text-xs"
                               >
                                 <div className="flex items-center gap-2.5 min-w-0">
                                   <ProductThumbnail
@@ -12606,7 +12608,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     </p>
                                   </div>
                                 </div>
-                                <span className="font-bold text-[#2EAB48] shrink-0 tabular-nums">
+                                <span className="font-bold text-[#0F5132] shrink-0 tabular-nums font-mono">
                                   {formatMoney(match.sell_price)} +
                                 </span>
                               </button>
@@ -12614,12 +12616,12 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           </div>
                         )}
 
-                        <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+                        <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-600 cursor-pointer">
                           <input
                             type="checkbox"
                             checked={instantDeductOnScan}
                             onChange={(e) => setInstantDeductOnScan(e.target.checked)}
-                            className="rounded border-slate-300 text-[#2EAB48]"
+                            className="rounded border-slate-300 text-[#0F5132]"
                           />
                           Bypass cart &amp; ring up 1 unit instantly on barcode scan (leave unchecked to queue multi-item cart for 1 receipt)
                         </label>
@@ -12627,21 +12629,26 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
                       {/* Tap-to-Queue Quick SKU Tiles (No cost_price or profit ever exposed here) */}
                       <div>
-                        <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500 mb-2">
-                          Quick Tap SKU Tiles (Adds to Customer Cart)
-                        </p>
-                        <div className="maze-bento-grid-sm">
-                          {skus.slice(0, 15).map((sku) => {
+                        <div className="flex items-center justify-between gap-2 mb-2">
+                          <p className="text-[11px] font-bold uppercase tracking-wider text-[#64748B]">
+                            Quick Tap SKU Catalog (Tap to Add to Ticket)
+                          </p>
+                          <span className="text-[11px] font-mono text-[#64748B] tabular-nums">
+                            Showing {Math.min(18, skus.length)} of {skus.length}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                          {skus.slice(0, 18).map((sku) => {
                             const outOfStock = Number(sku.units_remaining || 0) <= 0;
                             return (
                               <button
                                 key={sku.id}
                                 type="button"
                                 onClick={() => addSkuToSaleCart(sku)}
-                                className={`text-left rounded-[8px] border p-2.5 transition-colors min-h-[68px] flex items-center gap-2.5 ${
+                                className={`text-left rounded-[10px] border p-2.5 transition-all min-h-[72px] flex items-center gap-2.5 active:scale-[0.98] ${
                                   outOfStock
-                                    ? 'border-[#E5E7EB] bg-[#F6F6F4] text-[#6B7280]'
-                                    : 'border-[#E5E7EB] bg-[#FFFFFF] hover:border-[#0F5132]'
+                                    ? 'border-[#E5E7EB] bg-[#F8FAFC] text-[#6B7280]'
+                                    : 'border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] hover:shadow-xs'
                                 }`}
                               >
                                 <ProductThumbnail
@@ -12651,14 +12658,14 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   size="sm"
                                 />
                                 <div className="min-w-0 flex-1">
-                                  <p className="text-xs font-bold text-slate-900 truncate">
+                                  <p className="text-xs font-bold text-[#0F172A] truncate">
                                     {sku.name}
                                   </p>
-                                  <div className="flex items-center justify-between gap-1 mt-1 text-[11px]">
-                                    <span className="font-bold text-[#2EAB48] tabular-nums">
+                                  <div className="flex items-center justify-between gap-1 mt-1 text-[11px] font-mono tabular-nums">
+                                    <span className="font-bold text-[#0F5132]">
                                       {formatMoney(sku.sell_price)}
                                     </span>
-                                    <span className="text-slate-500 tabular-nums">
+                                    <span className="text-[#64748B]">
                                       {formatQty(sku.units_remaining)} left
                                     </span>
                                   </div>
@@ -12668,31 +12675,46 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           })}
                         </div>
                       </div>
+                      </div>
+
+                      {/* RIGHT PANE: Sticky Live Receipt Ticket + Tenders + Totals */}
+                      <div className="xl:col-span-5 xl:sticky xl:top-20 rounded-[12px] border border-[#E2E8F0] bg-[#F8FAFC] p-3.5 sm:p-4 space-y-3 shadow-xs">
+                        <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#E2E8F0]">
+                          <div className="flex items-center gap-2">
+                            <Receipt className="w-4 h-4 text-[#0F5132]" />
+                            <h4 className="text-xs font-bold uppercase tracking-wider text-[#0F172A]">
+                              Active Receipt Ticket
+                            </h4>
+                          </div>
+                          <span className="px-2 py-0.5 rounded-[5px] bg-white border border-[#E2E8F0] text-[11px] font-mono font-bold text-[#0F172A] tabular-nums">
+                            {saleRows.filter((r) => r.sku_id).length} line(s)
+                          </span>
+                        </div>
 
                       {/* Cart Lines + Redeem ORD / CLM Code + 7 Kenya POS Payment Channels */}
-                      <form onSubmit={handleSubmitSales} className="space-y-3 pt-1 border-t border-slate-200">
-                        <div className="rounded-xl border border-slate-200 bg-white p-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <form onSubmit={handleSubmitSales} className="space-y-3">
+                        <div className="rounded-[9px] border border-[#E2E8F0] bg-white p-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                           <div className="flex items-center gap-2 flex-1 min-w-0">
                             <Ticket className="w-4 h-4 text-slate-500 shrink-0" />
                             <input
                               type="text"
                               value={redeemCodeInput}
                               onChange={(e) => setRedeemCodeInput(e.target.value.toUpperCase())}
-                              placeholder="Redeem ORD-XXXX order or CLM-XXXX promo voucher code..."
+                              placeholder="Redeem ORD-XXXX or CLM-XXXX voucher..."
                               aria-label="Redeem ORD or CLM Code"
-                              className="w-full min-w-0 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-mono uppercase"
+                              className="w-full min-w-0 rounded-[7px] border border-[#E2E8F0] px-2.5 py-1.5 text-xs font-mono uppercase"
                             />
                             <button
                               type="button"
                               disabled={redeemCodeBusy || !redeemCodeInput.trim()}
                               onClick={() => void handleRedeemCode()}
-                              className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-50 shrink-0"
+                              className="px-3 py-1.5 rounded-[7px] bg-[#0F172A] text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-50 shrink-0"
                             >
                               {redeemCodeBusy ? 'Checking...' : 'Apply'}
                             </button>
                           </div>
                           {activeRedeemInfo && (
-                            <div className="flex items-center gap-2 text-xs text-[#248F3B] font-semibold">
+                            <div className="flex items-center gap-2 text-xs text-[#0F5132] font-semibold">
                               <span>{activeRedeemInfo.label}</span>
                               <button
                                 type="button"
@@ -12705,6 +12727,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                             </div>
                           )}
                         </div>
+                        <div className="space-y-2 max-h-[340px] xl:overflow-y-auto pr-0.5">
                         {saleRows.map((row) => {
                           const rowSku = skus.find((s) => s.id === row.sku_id);
                           const rowBundle = rowSku ? itemModelBySku[rowSku.id] || null : null;
@@ -12749,14 +12772,14 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           return (
                             <div
                               key={row.localId}
-                              className="space-y-2 p-3 rounded-xl bg-slate-50 border border-slate-200"
+                              className="space-y-2 p-2.5 rounded-[9px] bg-white border border-[#E2E8F0]"
                             >
-                              <div className="grid grid-cols-1 md:grid-cols-12 gap-2 items-end">
-                                <div className="md:col-span-5">
-                                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                              <div className="grid grid-cols-12 gap-2 items-end">
+                                <div className="col-span-12">
+                                  <label className="block text-[10px] font-bold uppercase tracking-wide text-[#64748B] mb-1">
                                     Product / SKU{' '}
                                     {rowSku && (
-                                      <span className="ml-1 font-mono text-[10px] text-slate-500">
+                                      <span className="ml-1 font-mono text-[10px] text-[#0F5132]">
                                         [Tax {rowTaxBand}]
                                       </span>
                                     )}
@@ -12801,7 +12824,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                           )
                                         );
                                       }}
-                                      className="w-full min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs min-h-[38px]"
+                                      className="w-full min-w-0 flex-1 rounded-[7px] border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs min-h-[36px]"
                                     >
                                       <option value="">Select product...</option>
                                       {skus.map((s) => (
@@ -12814,8 +12837,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   </div>
                                 </div>
 
-                                <div className="md:col-span-2">
-                                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                <div className="col-span-4">
+                                  <label className="block text-[10px] font-semibold text-[#64748B] mb-1 truncate">
                                     Qty ({rowResolved?.sell_unit || rowSku?.unit || 'unit'})
                                   </label>
                                   <input
@@ -12832,13 +12855,13 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                         )
                                       )
                                     }
-                                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs tabular-nums min-h-[38px]"
+                                    className="w-full rounded-[7px] border border-[#CBD5E1] bg-white px-2 py-1.5 text-xs font-mono tabular-nums min-h-[36px]"
                                   />
                                 </div>
 
-                                <div className="md:col-span-2">
-                                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                                    Unit Price (KES)
+                                <div className="col-span-4">
+                                  <label className="block text-[10px] font-semibold text-[#64748B] mb-1 truncate">
+                                    Price (KES)
                                   </label>
                                   <input
                                     type="number"
@@ -12854,17 +12877,17 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                         )
                                       )
                                     }
-                                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs tabular-nums min-h-[38px]"
+                                    className="w-full rounded-[7px] border border-[#CBD5E1] bg-white px-2 py-1.5 text-xs font-mono tabular-nums min-h-[36px]"
                                   />
                                 </div>
 
-                                <div className="md:col-span-2">
-                                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                <div className="col-span-3">
+                                  <label className="block text-[10px] font-semibold text-[#64748B] mb-1">
                                     Note
                                   </label>
                                   <input
                                     type="text"
-                                    placeholder="Receipt note"
+                                    placeholder="Note"
                                     value={row.note}
                                     onChange={(e) =>
                                       setSaleRows((prev) =>
@@ -12873,11 +12896,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                         )
                                       )
                                     }
-                                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs min-h-[38px]"
+                                    className="w-full rounded-[7px] border border-[#CBD5E1] bg-white px-2 py-1.5 text-xs min-h-[36px]"
                                   />
                                 </div>
 
-                                <div className="md:col-span-1 flex justify-end">
+                                <div className="col-span-1 flex justify-end">
                                   <button
                                     type="button"
                                     disabled={saleRows.length <= 1}
@@ -12909,9 +12932,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                       );
                                     }}
                                     aria-label="Remove sale line"
-                                    className="p-2 rounded-xl border border-slate-300 bg-white text-slate-500 hover:text-[#D92B2B] disabled:opacity-40 min-h-[38px]"
+                                    className="p-1.5 rounded-[7px] border border-[#E2E8F0] bg-white text-slate-500 hover:text-[#DC2626] disabled:opacity-40 min-h-[36px]"
                                   >
-                                    <Trash2 className="w-4 h-4" />
+                                    <Trash2 className="w-3.5 h-3.5" />
                                   </button>
                                 </div>
                               </div>
@@ -13046,9 +13069,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                             </div>
                           );
                         })}
+                        </div>
 
                         {/* Payment Method Selection (7 Kenya Channels) */}
-                        <div className="rounded-xl border border-slate-200 bg-[#F5F7FA] p-3.5 space-y-3">
+                        <div className="rounded-[10px] border border-[#E2E8F0] bg-white p-3 space-y-3">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="text-xs font-bold uppercase tracking-wide text-slate-600">
                               Payment Method (KRA {ETIMS_PAYMENT_LABELS[salePaymentMethod].kraLabel})
@@ -14386,43 +14410,49 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           </div>
                         </div>
 
-                        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => setSaleRows((prev) => [...prev, emptySaleRow()])}
-                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[40px]"
-                            >
-                              <Plus className="w-4 h-4" />
-                              Add Sale Line
-                            </button>
-                            {saleRows.some((r) => r.sku_id) && (
+                        <div className="space-y-2.5 pt-2 border-t border-[#E2E8F0]">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
                               <button
                                 type="button"
-                                onClick={() => setSaleRows([emptySaleRow()])}
-                                className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-medium text-slate-500 hover:text-slate-800 min-h-[40px]"
+                                onClick={() => setSaleRows((prev) => [...prev, emptySaleRow()])}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[7px] border border-[#CBD5E1] bg-white text-xs font-semibold text-[#0F172A] hover:bg-[#F8FAFC] min-h-[36px]"
                               >
-                                Clear Cart
+                                <Plus className="w-3.5 h-3.5" />
+                                Add Sale Line
                               </button>
-                            )}
+                              {saleRows.some((r) => r.sku_id) && (
+                                <button
+                                  type="button"
+                                  onClick={() => setSaleRows([emptySaleRow()])}
+                                  className="px-2.5 py-1.5 rounded-[7px] border border-[#E2E8F0] bg-white text-xs font-medium text-slate-500 hover:text-[#DC2626] min-h-[36px]"
+                                >
+                                  Clear Cart
+                                </button>
+                              )}
+                            </div>
+                            <div className="text-right font-mono tabular-nums">
+                              <span className="block text-[10px] font-bold uppercase tracking-wider text-[#64748B]">
+                                Cart Total
+                              </span>
+                              <span className="text-base font-extrabold text-[#0F172A]">
+                                {formatMoney(saleDraftTotal)}
+                              </span>
+                            </div>
                           </div>
-                          <div className="flex items-center gap-3">
-                            <span className="text-sm font-bold text-slate-900 tabular-nums">
-                              Cart Total: {formatMoney(saleDraftTotal)}
-                            </span>
-                            <button
-                              type="submit"
-                              disabled={saving}
-                              style={{ background: vertical.theme.primaryHex }}
-                              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl hover:opacity-90 text-white text-sm font-semibold min-h-[42px]"
-                            >
-                              <Receipt className="w-4 h-4" />
-                              {saving ? 'Recording...' : 'Complete Sale & Issue 1 Receipt'}
-                            </button>
-                          </div>
+                          <button
+                            type="submit"
+                            disabled={saving}
+                            style={{ background: vertical.theme.primaryHex }}
+                            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-[9px] hover:opacity-95 text-white text-sm font-bold min-h-[44px] shadow-xs transition-opacity"
+                          >
+                            <Receipt className="w-4 h-4" />
+                            {saving ? 'Recording...' : 'Complete Sale & Issue 1 Receipt'}
+                          </button>
                         </div>
                       </form>
-                    </>
+                      </div>
+                    </div>
                   )}
                 </section>
 
@@ -18430,7 +18460,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       {!isCashierLocked && (
         <nav
           aria-label="Business mobile navigation"
-          className={`lg:hidden fixed bottom-0 inset-x-0 z-30 bg-[#FFFFFF] border-t border-[#E5E7EB] px-2 pt-1.5 safe-bottom grid ${
+          className={`lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-[#E2E8F0] px-2 pt-1.5 safe-bottom grid shadow-[0_-4px_16px_rgba(15,23,42,0.04)] ${
             isReadOnlyFinanceRole ? 'grid-cols-2' : 'grid-cols-5'
           } gap-1`}
         >
@@ -18449,10 +18479,16 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       }
                     : undefined
                 }
-                className={`min-h-[48px] rounded-[6px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors ${
-                  active ? '' : 'text-[#6B7280]'
+                className={`relative min-h-[48px] rounded-[8px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors ${
+                  active ? '' : 'text-[#64748B] hover:text-[#0F172A]'
                 }`}
               >
+                {active && (
+                  <span
+                    className="absolute top-0 inset-x-3 h-[2.5px] rounded-b-full"
+                    style={{ backgroundColor: vertical.theme.primaryHex }}
+                  />
+                )}
                 {item.icon}
                 <span>{item.label}</span>
               </button>

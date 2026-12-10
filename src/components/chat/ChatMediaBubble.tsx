@@ -62,7 +62,7 @@ export const ChatMediaBubble: React.FC<ChatMediaBubbleProps> = ({
             return (
               <div
                 key={att.id}
-                className="group relative rounded-xl overflow-hidden border border-white/15 bg-black/30"
+                className="group relative rounded-[12px] overflow-hidden border border-white/12 bg-black/30"
               >
                 {mediaUrl ? (
                   <button
@@ -78,7 +78,7 @@ export const ChatMediaBubble: React.FC<ChatMediaBubbleProps> = ({
                         images.length === 1 ? 'max-h-64' : 'h-32'
                       }`}
                     />
-                    <span className="absolute top-2 right-2 p-1.5 rounded-full bg-black/55 text-white opacity-85 group-hover:opacity-100 transition-opacity">
+                    <span className="absolute top-2 right-2 p-1.5 rounded-full bg-black/60 text-white opacity-85 group-hover:opacity-100 transition-opacity">
                       <Maximize2 className="w-3.5 h-3.5" />
                     </span>
                   </button>
@@ -86,9 +86,9 @@ export const ChatMediaBubble: React.FC<ChatMediaBubbleProps> = ({
                   <div className="p-4 text-xs text-white/70">Image preview unavailable</div>
                 )}
 
-                <div className="px-2.5 py-1.5 bg-black/45 flex items-center justify-between gap-2 text-[11px] text-white/85">
+                <div className="px-2.5 py-1.5 bg-black/55 backdrop-blur-xs flex items-center justify-between gap-2 text-[11px] text-white/90">
                   <span className="truncate">{att.name}</span>
-                  <span className="shrink-0 text-white/65">{formatFileSize(att.sizeBytes)}</span>
+                  <span className="shrink-0 text-white/65 tabular-nums">{formatFileSize(att.sizeBytes)}</span>
                 </div>
                 <AttachmentStatusFooter
                   attachment={att}
@@ -108,7 +108,7 @@ export const ChatMediaBubble: React.FC<ChatMediaBubbleProps> = ({
           return (
             <div
               key={att.id}
-              className="rounded-xl overflow-hidden border border-white/15 bg-black/35"
+              className="rounded-[12px] overflow-hidden border border-white/12 bg-black/35"
             >
               {mediaUrl ? (
                 <video
@@ -124,13 +124,13 @@ export const ChatMediaBubble: React.FC<ChatMediaBubbleProps> = ({
                   <span>Video preview unavailable</span>
                 </div>
               )}
-              <div className="px-2.5 py-1.5 bg-black/45 flex items-center justify-between gap-2 text-[11px] text-white/85">
+              <div className="px-2.5 py-1.5 bg-black/55 backdrop-blur-xs flex items-center justify-between gap-2 text-[11px] text-white/90">
                 <span className="truncate flex items-center gap-1.5">
                   <Film className="w-3.5 h-3.5 text-sky-300 shrink-0" />
                   <span className="truncate">{att.name}</span>
                 </span>
                 <div className="flex items-center gap-2 shrink-0">
-                  <span className="text-white/65">{formatFileSize(att.sizeBytes)}</span>
+                  <span className="text-white/65 tabular-nums">{formatFileSize(att.sizeBytes)}</span>
                   {mediaUrl && (
                     <button
                       type="button"
@@ -175,7 +175,7 @@ export const ChatMediaBubble: React.FC<ChatMediaBubbleProps> = ({
         return (
           <div
             key={att.id}
-            className="rounded-xl border border-white/15 bg-black/25 px-3 py-2.5 space-y-1.5"
+            className="rounded-[12px] border border-white/12 bg-black/25 px-3 py-2.5 space-y-1.5"
           >
             <div className="flex items-center justify-between gap-2.5">
               <div className="flex items-center gap-2.5 min-w-0">
