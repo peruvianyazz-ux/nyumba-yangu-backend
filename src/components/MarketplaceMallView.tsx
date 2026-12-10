@@ -1894,7 +1894,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                                     <ProductCardMedia
                                       imageUrl={item.image_url}
                                       title={item.product}
-                                      category={item.category}
+                                      category={item.business_type || item.category}
                                       hasDeal={pr.hasDeal}
                                       promoLabel={item.promo_label}
                                       discountPct={pr.discountPct}
@@ -2263,7 +2263,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                             <ProductCardMedia
                               imageUrl={deal.image_url}
                               title={deal.product}
-                              category={deal.category}
+                              category={deal.business_type || deal.category}
                               hasDeal={pr.hasDeal}
                               promoLabel={deal.promo_label}
                               discountPct={pr.discountPct}
@@ -2437,7 +2437,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                                 <ProductCardMedia
                                   imageUrl={item.image_url}
                                   title={item.product}
-                                  category={item.category}
+                                  category={item.business_type || item.category}
                                   hasDeal={pr.hasDeal}
                                   promoLabel={item.promo_label}
                                   discountPct={pr.discountPct}

@@ -6284,3 +6284,51 @@ test('Maze Mall supports dense mobile multi-column shelf and flashy promo saving
   assert.equal(bizSrc.includes('Current Promo Price (KES)'), true);
 });
 
+test('Travelling & Transport products default to the attached bus interior thumbnail when no custom photo is set', async () => {
+  const {
+    DEFAULT_TRAVEL_TRANSPORT_THUMBNAIL,
+    getProductVisual,
+  } = await import('../src/lib/productVisuals.ts');
+  const {
+    isCustomVendorUploadUrl,
+    resolveRenderableMediaUrl,
+  } = await import('../src/components/ProductThumbnail.tsx');
+
+  const expectedPath = '/assets/aistudio/WhatsApp_Image_2026-12-01_at_16.50.55__1__a6cc4a3b.jpeg';
+  assert.equal(DEFAULT_TRAVEL_TRANSPORT_THUMBNAIL, expectedPath);
+  assert.equal(
+    fs.existsSync(
+      path.join(process.cwd(), 'public', 'assets/aistudio/WhatsApp_Image_2026-12-01_at_16.50.55__1__a6cc4a3b.jpeg')
+    ),
+    true
+  );
+  assert.equal(isCustomVendorUploadUrl(expectedPath), true);
+  assert.equal(resolveRenderableMediaUrl(expectedPath), expectedPath);
+
+  const byDept = getProductVisual('Nairobi CBD -> Nakuru (Express Shuttle)', 'Travelling & Transport');
+  assert.equal(byDept.department, 'Travelling & Transport');
+  assert.equal(byDept.defaultImageUrl, expectedPath);
+
+  const byRouteDept = getProductVisual('Westlands -> JKIA', 'Travelling & Transport');
+  assert.equal(byRouteDept.defaultImageUrl, expectedPath);
+
+  const byKeyword = getProductVisual('Madaraka Express SGR Ticket');
+  assert.equal(byKeyword.department, 'Travelling & Transport');
+  assert.equal(byKeyword.defaultImageUrl, expectedPath);
+
+  const bySacco = getProductVisual('2NK SACCO Nairobi to Nyeri');
+  assert.equal(bySacco.department, 'Travelling & Transport');
+  assert.equal(bySacco.defaultImageUrl, expectedPath);
+
+  const nonTransport = getProductVisual('Mwea Pishori Aromatic Rice 5kg', 'Shopping');
+  assert.equal(nonTransport.department, 'Shopping');
+  assert.equal(nonTransport.defaultImageUrl, undefined);
+
+  const thumbSrc = fs.readFileSync(
+    path.join(process.cwd(), 'src/components/ProductThumbnail.tsx'),
+    'utf8'
+  );
+  assert.equal(thumbSrc.includes('visual.defaultImageUrl'), true);
+});
+
+

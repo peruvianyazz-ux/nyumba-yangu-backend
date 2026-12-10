@@ -79,12 +79,16 @@ export type ProductIconKey =
   | 'real_estate_home'
   | 'basket';
 
+export const DEFAULT_TRAVEL_TRANSPORT_THUMBNAIL =
+  '/assets/aistudio/WhatsApp_Image_2026-12-01_at_16.50.55__1__a6cc4a3b.jpeg';
+
 export interface ProductVisualSpec {
   iconKey: ProductIconKey;
   label: string;
   department: DepartmentTone;
   frameClass: string;
   badgeClass: string;
+  defaultImageUrl?: string;
 }
 
 const DEPARTMENT_STYLES: Record<
@@ -722,7 +726,7 @@ const KEYWORD_RULES: KeywordVisualRule[] = [
 
   // 3. Transport, Furniture, School, Services & Events
   {
-    pattern: /\b(matatu|sgr|bus fare|shuttle|boda|tuktuk|coach|stage fare|express fare)\b/i,
+    pattern: /\b(matatu|sgr|bus fare|bus ticket|shuttle|boda|tuktuk|tuk-tuk|coach|stage fare|express fare|sacco)\b/i,
     iconKey: 'transport_bus',
     label: 'Kenya Transport',
     department: 'Travelling & Transport',
@@ -1023,6 +1027,24 @@ const DEPARTMENT_FALLBACK_ICON: Record<DepartmentTone, { iconKey: ProductIconKey
   'Pharmacy & Chemists': { iconKey: 'medicine', label: 'Pharmacy & Chemists' },
 };
 
+function buildVisualSpec(
+  iconKey: ProductIconKey,
+  label: string,
+  department: DepartmentTone
+): ProductVisualSpec {
+  const style = DEPARTMENT_STYLES[department];
+  return {
+    iconKey,
+    label,
+    department,
+    frameClass: style.frameClass,
+    badgeClass: style.badgeClass,
+    ...(department === 'Travelling & Transport' || iconKey === 'transport_bus'
+      ? { defaultImageUrl: DEFAULT_TRAVEL_TRANSPORT_THUMBNAIL }
+      : {}),
+  };
+}
+
 export function getProductVisual(
   title: string,
   department?: string | null
@@ -1034,14 +1056,7 @@ export function getProductVisual(
   for (const rule of PHRASE_VISUAL_RULES) {
     if (rule.regex.test(cleanTitle)) {
       const dept = explicitDept || rule.department;
-      const style = DEPARTMENT_STYLES[dept];
-      return {
-        iconKey: rule.iconKey,
-        label: rule.label,
-        department: dept,
-        frameClass: style.frameClass,
-        badgeClass: style.badgeClass,
-      };
+      return buildVisualSpec(rule.iconKey, rule.label, dept);
     }
   }
 
@@ -1049,26 +1064,12 @@ export function getProductVisual(
   for (const rule of KEYWORD_RULES) {
     if (rule.pattern.test(cleanTitle)) {
       const dept = explicitDept || rule.department || mapRawDepartment(department, cleanTitle);
-      const style = DEPARTMENT_STYLES[dept];
-      return {
-        iconKey: rule.iconKey,
-        label: rule.label,
-        department: dept,
-        frameClass: style.frameClass,
-        badgeClass: style.badgeClass,
-      };
+      return buildVisualSpec(rule.iconKey, rule.label, dept);
     }
   }
 
   // 3. Department illustration fallback (never blank)
   const dept = explicitDept || mapRawDepartment(department, cleanTitle);
   const fallback = DEPARTMENT_FALLBACK_ICON[dept];
-  const style = DEPARTMENT_STYLES[dept];
-  return {
-    iconKey: fallback.iconKey,
-    label: fallback.label,
-    department: dept,
-    frameClass: style.frameClass,
-    badgeClass: style.badgeClass,
-  };
+  return buildVisualSpec(fallback.iconKey, fallback.label, dept);
 }

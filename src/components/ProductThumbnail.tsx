@@ -1346,31 +1346,45 @@ export const ProductThumbnail: React.FC<ProductThumbnailProps> = ({
   className = '',
 }) => {
   const [imgFailed, setImgFailed] = useState(false);
+  const [defaultImgFailed, setDefaultImgFailed] = useState(false);
 
   useEffect(() => {
     setImgFailed(false);
   }, [imageUrl]);
 
   const visual = getProductVisual(title, department);
+
+  useEffect(() => {
+    setDefaultImgFailed(false);
+  }, [visual.defaultImageUrl]);
+
   const palette = getCategoryPastelPalette(visual.iconKey, department);
   const dims = SIZE_CLASSES[size];
 
   const validImageUrl = !imgFailed ? resolveRenderableMediaUrl(imageUrl) : null;
+  const defaultThumbUrl = !defaultImgFailed ? resolveRenderableMediaUrl(visual.defaultImageUrl) : null;
+  const displayImageUrl = validImageUrl || defaultThumbUrl;
 
   return (
     <div
       title={`${title} · ${visual.label}`}
       className={`relative shrink-0 overflow-hidden border flex items-center justify-center ${dims.box} ${
-        validImageUrl ? visual.frameClass : `${palette.bgClass} border-black/10`
+        displayImageUrl ? visual.frameClass : `${palette.bgClass} border-black/10`
       } ${className}`}
     >
-      {validImageUrl ? (
+      {displayImageUrl ? (
         <img
-          src={validImageUrl}
+          src={displayImageUrl}
           alt={title}
           loading="lazy"
           referrerPolicy="no-referrer"
-          onError={() => setImgFailed(true)}
+          onError={() => {
+            if (validImageUrl && displayImageUrl === validImageUrl) {
+              setImgFailed(true);
+            } else {
+              setDefaultImgFailed(true);
+            }
+          }}
           className="w-full h-full object-cover crisp-studio-img"
         />
       ) : (
@@ -1395,26 +1409,40 @@ export const ProductStudioImage: React.FC<{
   imgClassName = 'h-full w-full object-contain crisp-studio-img transition-transform duration-200 group-hover:scale-[1.03]',
 }) => {
   const [imgFailed, setImgFailed] = useState(false);
+  const [defaultImgFailed, setDefaultImgFailed] = useState(false);
 
   useEffect(() => {
     setImgFailed(false);
   }, [imageUrl]);
 
   const visual = getProductVisual(title, department);
+
+  useEffect(() => {
+    setDefaultImgFailed(false);
+  }, [visual.defaultImageUrl]);
+
   const validImageUrl = !imgFailed ? resolveRenderableMediaUrl(imageUrl) : null;
+  const defaultThumbUrl = !defaultImgFailed ? resolveRenderableMediaUrl(visual.defaultImageUrl) : null;
+  const displayImageUrl = validImageUrl || defaultThumbUrl;
 
   return (
     <div
       className={`relative flex items-center justify-center overflow-hidden bg-white ${className}`}
     >
-      {validImageUrl ? (
+      {displayImageUrl ? (
         <img
-          src={validImageUrl}
+          src={displayImageUrl}
           alt={title}
           loading="lazy"
           decoding="async"
           referrerPolicy="no-referrer"
-          onError={() => setImgFailed(true)}
+          onError={() => {
+            if (validImageUrl && displayImageUrl === validImageUrl) {
+              setImgFailed(true);
+            } else {
+              setDefaultImgFailed(true);
+            }
+          }}
           className={imgClassName}
         />
       ) : (
@@ -1453,6 +1481,7 @@ export const ProductPhotoField: React.FC<{
   const [draftUrl, setDraftUrl] = useState('');
   const activeUrl = (imageUrl || '').trim() || (resolvedFallbackUrl || '').trim() || undefined;
   const hasCustom = Boolean((imageUrl || '').trim() && isCustomVendorUploadUrl(imageUrl));
+  const visual = getProductVisual(title || 'Item', department);
 
   const processPhotoFile = async (file: File) => {
     setBusy(true);
@@ -1511,7 +1540,9 @@ export const ProductPhotoField: React.FC<{
                 ? '800px WebP / 4K photo attached (synced to Mall & POS)'
                 : activeUrl
                   ? 'Matched photo from catalog / store'
-                  : 'Auto icon shown until you attach a photo or URL'}
+                  : visual.defaultImageUrl
+                    ? 'Default category thumbnail shown until you attach a photo or URL'
+                    : 'Auto icon shown until you attach a photo or URL'}
             </p>
             {localError && <p className="text-[11px] text-[#D92B2B] mt-0.5">{localError}</p>}
           </div>
