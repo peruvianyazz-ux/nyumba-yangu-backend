@@ -61,6 +61,10 @@ import {
   type SchoolBookshopSubTab,
 } from './schoolBookshop/SchoolBookshopConsole.tsx';
 import {
+  EventsErpConsole,
+  type EventsErpSubTab,
+} from './eventsErp/EventsErpConsole.tsx';
+import {
   VerticalErpQuickStrip,
   getVerticalBlueprint,
   type VerticalErpModuleId,
@@ -151,7 +155,8 @@ type ErpWorkspaceTab =
   | 'warranty'
   | 'apparel_fashion'
   | 'home_kitchen_furniture'
-  | 'school_bookshop';
+  | 'school_bookshop'
+  | 'events_planners';
 
 type ErpCategoryId = 'overview' | 'ledgers' | 'operations' | 'compliance' | 'planning';
 type ErpRoleView = 'owner' | 'accountant' | 'inventory' | 'sales' | 'auditor';
@@ -328,6 +333,13 @@ const WORKSPACE_TABS: ReadonlyArray<{
     shortLabel: 'School & Bookshop',
     category: 'operations',
     description: 'ISBN file import catalogue (CBC levels), course & class booklists, stationery stock, publisher consignment & settlements, bulk school quotes & orders, term demand markers & edition obsolescence write-downs',
+  },
+  {
+    id: 'events_planners',
+    label: 'Events & Planners ERP',
+    shortLabel: 'Events & Planners',
+    category: 'operations',
+    description: 'Event venues, capacity & budgets, timed ticket sale windows, deferred ticket revenue (2300), offline QR gate & guest list, sponsors, production vendors, refunds, consumer app boosts & P&L',
   },
   {
     id: 'procurement',
@@ -607,6 +619,16 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
         : undefined,
     nonce: requestedVerticalLink?.nonce || 0,
   }));
+  const [eventsPlannersSubTabReq, setEventsPlannersSubTabReq] = useState<{
+    subTab: EventsErpSubTab | undefined;
+    nonce: number;
+  }>(() => ({
+    subTab:
+      requestedVerticalLink?.erpTab === 'events_planners'
+        ? (requestedVerticalLink.subTab as EventsErpSubTab | undefined)
+        : undefined,
+    nonce: requestedVerticalLink?.nonce || 0,
+  }));
   const [statementTab, setStatementTab] = useState<StatementTab>('pnl');
 
   useEffect(() => {
@@ -645,6 +667,11 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
     } else if (requestedVerticalLink.erpTab === 'school_bookshop') {
       setSchoolBookshopSubTabReq({
         subTab: requestedVerticalLink.subTab as SchoolBookshopSubTab | undefined,
+        nonce: requestedVerticalLink.nonce,
+      });
+    } else if (requestedVerticalLink.erpTab === 'events_planners') {
+      setEventsPlannersSubTabReq({
+        subTab: requestedVerticalLink.subTab as EventsErpSubTab | undefined,
         nonce: requestedVerticalLink.nonce,
       });
     }
@@ -1535,6 +1562,20 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
         />
       )}
 
+      {workspaceTab === 'events_planners' && (
+        <EventsErpConsole
+          sessionToken={sessionToken}
+          businessUid={businessUid}
+          shopName={shopName}
+          county={county}
+          isReadOnlyRole={isReadOnlyRole}
+          initialSubTab={eventsPlannersSubTabReq.subTab}
+          requestedNonce={eventsPlannersSubTabReq.nonce}
+          onNotify={onNotify}
+          onRefreshErp={() => void loadErp(true)}
+        />
+      )}
+
       {workspaceTab === 'procurement' && (
         <ProcurementConsole
           sessionToken={sessionToken}
@@ -1702,6 +1743,11 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
               } else if (erpTab === 'school_bookshop') {
                 setSchoolBookshopSubTabReq((prev) => ({
                   subTab: subTab as SchoolBookshopSubTab | undefined,
+                  nonce: prev.nonce + 1,
+                }));
+              } else if (erpTab === 'events_planners') {
+                setEventsPlannersSubTabReq((prev) => ({
+                  subTab: subTab as EventsErpSubTab | undefined,
                   nonce: prev.nonce + 1,
                 }));
               }

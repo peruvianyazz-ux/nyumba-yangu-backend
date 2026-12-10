@@ -21,8 +21,10 @@ import {
   Hammer,
   Layers,
   MapPin,
+  Megaphone,
   Package,
   Pill,
+  QrCode,
   Receipt,
   Ruler,
   Scale,
@@ -51,7 +53,8 @@ export type VerticalErpModuleId =
   | 'fixed_assets'
   | 'crm_sales'
   | 'home_kitchen_furniture'
-  | 'school_bookshop';
+  | 'school_bookshop'
+  | 'events_planners';
 
 export interface VerticalShortcutLink {
   id: string;
@@ -333,17 +336,22 @@ export const VERTICAL_BLUEPRINTS: Record<BusinessVerticalId, VerticalWorkspaceBl
   },
   'Events & Planners': {
     verticalId: 'Events & Planners',
-    primaryErpTab: 'projects',
-    deskTitle: 'Event Production, Gear Hire & Ticketing Desk',
+    primaryErpTab: 'events_planners',
+    deskTitle: 'Events, Ticketing, Deferred Revenue & QR Gate Desk',
     deskSubtitle:
-      'Budget tents/sound/lighting gear hires, track crew setups, manage seat-tier tickets & event P&L.',
-    moreTileTitle: 'Events Budget, Gear & Gate',
-    compactLabel: 'Events & Gear',
+      'Manage venue capacities & budgets, timed ticket sale windows, deferred ticket revenue (2300), offline QR gate check-ins, VIP guest lists, sponsors, production vendors, promo boosts & P&L.',
+    moreTileTitle: 'Events, Tickets, QR Gate & Sponsors',
+    compactLabel: 'Events Studio',
     primaryIcon: Ticket,
-    intakeTabLabel: 'Crew, Gear & Setup',
+    intakeTabLabel: 'Events, Gear & QR Gate',
     shortcuts: [
-      { id: 'ev_prj', label: 'Event Budgets & Crew Costs', shortLabel: 'Event Budgets', erpTab: 'projects', icon: Ticket },
-      { id: 'ev_flt', label: 'Crew Transport & Logistics', shortLabel: 'Logistics Fleet', erpTab: 'fleet', subTab: 'fleet_drivers', icon: Truck },
+      { id: 'ev_ovw', label: 'Events & Deferred Revenue', shortLabel: 'Events & Deferral', erpTab: 'events_planners', subTab: 'overview', icon: Calendar },
+      { id: 'ev_tkt', label: 'Ticket Tiers, Windows & Refunds', shortLabel: 'Tickets & Refunds', erpTab: 'events_planners', subTab: 'tickets', icon: Ticket },
+      { id: 'ev_qr', label: 'Offline QR Gate & Guest List', shortLabel: 'QR Gate & Guests', erpTab: 'events_planners', subTab: 'checkin_guests', icon: QrCode },
+      { id: 'ev_spn', label: 'Sponsors & Production Vendors', shortLabel: 'Sponsors & Vendors', erpTab: 'events_planners', subTab: 'sponsors_vendors', icon: Award },
+      { id: 'ev_bdg', label: 'Event Budgets & Expenses', shortLabel: 'Budget & Expenses', erpTab: 'events_planners', subTab: 'budget_expenses', icon: Receipt },
+      { id: 'ev_prm', label: 'Promo Campaigns & Consumer Boost', shortLabel: 'Promos & Boost', erpTab: 'events_planners', subTab: 'promotions', icon: Megaphone },
+      { id: 'ev_rep', label: 'Profitability, Velocity & Variance', shortLabel: 'Reports & Policies', erpTab: 'events_planners', subTab: 'reports_policies', icon: BarChart3 },
     ],
   },
   'Home Accessories': {
