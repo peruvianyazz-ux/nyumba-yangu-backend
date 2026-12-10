@@ -3,16 +3,20 @@ import {
   Activity,
   Award,
   BarChart3,
+  BookOpen,
   Building2,
   Bus,
+  Calendar,
   CalendarClock,
   Car,
   ClipboardCheck,
   Compass,
   Cpu,
+  FileSpreadsheet,
   Flame,
   Fuel,
   Gem,
+  GraduationCap,
   Grid3X3,
   Hammer,
   Layers,
@@ -47,7 +51,8 @@ export type VerticalErpModuleId =
   | 'projects'
   | 'fixed_assets'
   | 'crm_sales'
-  | 'home_kitchen_furniture';
+  | 'home_kitchen_furniture'
+  | 'school_bookshop';
 
 export interface VerticalShortcutLink {
   id: string;
@@ -358,16 +363,21 @@ export const VERTICAL_BLUEPRINTS: Record<BusinessVerticalId, VerticalWorkspaceBl
   },
   School: {
     verticalId: 'School',
-    primaryErpTab: 'apparel_fashion',
-    deskTitle: 'Uniform Size Grid, Term Drops & Booklist Desk',
+    primaryErpTab: 'school_bookshop',
+    deskTitle: 'School & Bookshop — CBC ISBNs, Class Catalogues, Consignment & Bulk Quotes',
     deskSubtitle:
-      'Track uniform sizes by house/colour, term-opening bundles, bulk school quotes & layaways.',
-    moreTileTitle: 'Uniform Sizes & Term Bundles',
-    primaryIcon: Ruler,
-    intakeTabLabel: 'Uniform & Term Intake',
+      'Import publisher ISBNs (CSV/TSV/JSON only), map CBC grade & course booklists, track stationery & term-peak demand, settle publisher consignment stock, flag obsolete editions & issue bulk school quotes.',
+    moreTileTitle: 'ISBNs, Course Lists & Consignment',
+    primaryIcon: BookOpen,
+    intakeTabLabel: 'ISBNs, Class Lists & Term Stock',
     shortcuts: [
-      { id: 'sc_grid', label: 'Uniform Size × Colour Grid', shortLabel: 'Uniform Grid', erpTab: 'apparel_fashion', subTab: 'grid', icon: Grid3X3 },
-      { id: 'sc_com', label: 'School Booklist & Term Promos', shortLabel: 'Booklist Quotes', erpTab: 'commerce', icon: ClipboardCheck },
+      { id: 'sc_isbn', label: 'ISBN File Import & CBC Catalogue', shortLabel: 'ISBN Catalogue', erpTab: 'school_bookshop', subTab: 'isbn_catalogue', icon: BookOpen },
+      { id: 'sc_course', label: 'Course & Class Booklists', shortLabel: 'Class Booklists', erpTab: 'school_bookshop', subTab: 'course_catalogues', icon: GraduationCap },
+      { id: 'sc_stat', label: 'Stationery & Pack Stock', shortLabel: 'Stationery Stock', erpTab: 'school_bookshop', subTab: 'stationery_stock', icon: Package },
+      { id: 'sc_consign', label: 'Consignment & Publisher Settlements', shortLabel: 'Consignment', erpTab: 'school_bookshop', subTab: 'consignment', icon: Truck },
+      { id: 'sc_orders', label: 'Bulk School Quotes & Orders', shortLabel: 'School Orders', erpTab: 'school_bookshop', subTab: 'school_orders', icon: FileSpreadsheet },
+      { id: 'sc_term', label: 'Term Demand & Edition Obsolescence', shortLabel: 'Term & Obsolescence', erpTab: 'school_bookshop', subTab: 'term_obsolescence', icon: Calendar },
+      { id: 'sc_grid', label: 'Uniform Size × House Matrix', shortLabel: 'Uniform Grid', erpTab: 'apparel_fashion', subTab: 'grid', icon: Grid3X3 },
     ],
   },
   Shopping: {

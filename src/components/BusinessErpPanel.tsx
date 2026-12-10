@@ -57,6 +57,10 @@ import {
   type HlkfSubTab,
 } from './homeKitchenFurniture/HomeKitchenFurnitureConsole.tsx';
 import {
+  SchoolBookshopConsole,
+  type SchoolBookshopSubTab,
+} from './schoolBookshop/SchoolBookshopConsole.tsx';
+import {
   VerticalErpQuickStrip,
   getVerticalBlueprint,
   type VerticalErpModuleId,
@@ -146,7 +150,8 @@ type ErpWorkspaceTab =
   | 'hardware'
   | 'warranty'
   | 'apparel_fashion'
-  | 'home_kitchen_furniture';
+  | 'home_kitchen_furniture'
+  | 'school_bookshop';
 
 type ErpCategoryId = 'overview' | 'ledgers' | 'operations' | 'compliance' | 'planning';
 type ErpRoleView = 'owner' | 'accountant' | 'inventory' | 'sales' | 'auditor';
@@ -316,6 +321,13 @@ const WORKSPACE_TABS: ReadonlyArray<{
     shortLabel: 'Home · Kitchen · Furniture',
     category: 'operations',
     description: 'Fabric roll/metre cutting & offcuts, bedding sets, custom curtain orders, kitchen sets & breakage tracking, custom furniture BOM/WIP/job costing, delivery & warranty, and profitability/variance reports',
+  },
+  {
+    id: 'school_bookshop',
+    label: 'School & Bookshop ERP',
+    shortLabel: 'School & Bookshop',
+    category: 'operations',
+    description: 'ISBN file import catalogue (CBC levels), course & class booklists, stationery stock, publisher consignment & settlements, bulk school quotes & orders, term demand markers & edition obsolescence write-downs',
   },
   {
     id: 'procurement',
@@ -585,6 +597,16 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
         : undefined,
     nonce: requestedVerticalLink?.nonce || 0,
   }));
+  const [schoolBookshopSubTabReq, setSchoolBookshopSubTabReq] = useState<{
+    subTab: SchoolBookshopSubTab | undefined;
+    nonce: number;
+  }>(() => ({
+    subTab:
+      requestedVerticalLink?.erpTab === 'school_bookshop'
+        ? (requestedVerticalLink.subTab as SchoolBookshopSubTab | undefined)
+        : undefined,
+    nonce: requestedVerticalLink?.nonce || 0,
+  }));
   const [statementTab, setStatementTab] = useState<StatementTab>('pnl');
 
   useEffect(() => {
@@ -618,6 +640,11 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
     } else if (requestedVerticalLink.erpTab === 'home_kitchen_furniture') {
       setHlkfSubTabReq({
         subTab: requestedVerticalLink.subTab as HlkfSubTab | undefined,
+        nonce: requestedVerticalLink.nonce,
+      });
+    } else if (requestedVerticalLink.erpTab === 'school_bookshop') {
+      setSchoolBookshopSubTabReq({
+        subTab: requestedVerticalLink.subTab as SchoolBookshopSubTab | undefined,
         nonce: requestedVerticalLink.nonce,
       });
     }
@@ -1457,6 +1484,18 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
         />
       )}
 
+      {workspaceTab === 'school_bookshop' && (
+        <SchoolBookshopConsole
+          sessionToken={sessionToken}
+          businessUid={businessUid}
+          isReadOnlyRole={isReadOnlyRole}
+          initialSubTab={schoolBookshopSubTabReq.subTab}
+          requestedNonce={schoolBookshopSubTabReq.nonce}
+          onNotify={onNotify}
+          onRefreshErp={() => void loadErp(true)}
+        />
+      )}
+
       {workspaceTab === 'procurement' && (
         <ProcurementConsole
           sessionToken={sessionToken}
@@ -1619,6 +1658,11 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
               } else if (erpTab === 'home_kitchen_furniture') {
                 setHlkfSubTabReq((prev) => ({
                   subTab: subTab as HlkfSubTab | undefined,
+                  nonce: prev.nonce + 1,
+                }));
+              } else if (erpTab === 'school_bookshop') {
+                setSchoolBookshopSubTabReq((prev) => ({
+                  subTab: subTab as SchoolBookshopSubTab | undefined,
                   nonce: prev.nonce + 1,
                 }));
               }

@@ -5,17 +5,22 @@ import {
   Award,
   BarChart3,
   BedDouble,
+  BookOpen,
   Building2,
   Bus,
+  Calendar,
   CalendarClock,
   Car,
   CheckCircle2,
   ClipboardCheck,
   Compass,
   Cpu,
+  Download,
+  FileSpreadsheet,
   Flame,
   Fuel,
   Gem,
+  GraduationCap,
   Grid3X3,
   Hammer,
   Layers,
@@ -32,6 +37,7 @@ import {
   Tag,
   Ticket,
   Truck,
+  Upload,
   Utensils,
   Wifi,
   Wrench,
@@ -42,10 +48,16 @@ import {
   type HomeKitchenFurnitureBootstrapResponse,
 } from '../../lib/homeKitchenFurnitureApi.ts';
 import {
+  schoolBookshopApi,
+  type SchoolBookshopBootstrapResponse,
+} from '../../lib/schoolBookshopApi.ts';
+import {
   computeCurtainFabricRequirement,
   minorIntToKes,
   resolveEffectiveHlkfPolicy,
 } from '../../shared/homeKitchenFurniture/engine.ts';
+import { parseIsbnImportFile } from '../../shared/schoolBookshop/engine.ts';
+import type { IsbnImportParseResult } from '../../shared/schoolBookshop/types.ts';
 import type { BusinessVerticalConfig, BusinessVerticalId } from '../../shared/businessVerticals.ts';
 import type { FleetFuelType, FleetVehicleClass, FleetVehicleRecord } from '../../shared/fleet/types.ts';
 import type { VendorSku } from '../../shared/types.ts';
@@ -176,6 +188,99 @@ export const VerticalIntakeWorkspace: React.FC<VerticalIntakeWorkspaceProps> = (
       void loadHlkfWorkbench();
     }
   }, [isHlkfPrimary, loadHlkfWorkbench]);
+
+  // School & Bookshop live workbench state (ISBN import file, CBC lists, consignment, bulk school quotes)
+  const isSchoolPrimary = vertical.id === 'School';
+  const [schoolData, setSchoolData] = useState<SchoolBookshopBootstrapResponse | null>(null);
+  const [schoolLoading, setSchoolLoading] = useState(false);
+  const [quickImportFileName, setQuickImportFileName] = useState('');
+  const [quickImportPreview, setQuickImportPreview] = useState<IsbnImportParseResult | null>(null);
+  const [quickImporting, setQuickImporting] = useState(false);
+
+  const loadSchoolWorkbench = useCallback(async () => {
+    if (!sessionToken || !isSchoolPrimary) return;
+    setSchoolLoading(true);
+    try {
+      const res = await schoolBookshopApi.bootstrap(sessionToken);
+      setSchoolData(res);
+    } catch {
+      // Non-blocking while offline or before provisioning
+    } finally {
+      setSchoolLoading(false);
+    }
+  }, [isSchoolPrimary, sessionToken]);
+
+  useEffect(() => {
+    if (isSchoolPrimary) {
+      void loadSchoolWorkbench();
+    }
+  }, [isSchoolPrimary, loadSchoolWorkbench]);
+
+  const handleQuickIsbnFilePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = parseIsbnImportFile({ filename: file.name, content: text });
+      setQuickImportFileName(file.name);
+      setQuickImportPreview(parsed);
+      if (parsed.valid_rows.length === 0) {
+        onNotify(
+          `Parsed ${file.name}: 0 valid ISBN rows (${parsed.errors.length} validation errors).`,
+          'err'
+        );
+      } else {
+        onNotify(
+          `Parsed ${parsed.valid_rows.length} valid ISBN rows from ${file.name} (${parsed.errors.length} skipped).`,
+          'ok'
+        );
+      }
+    } catch {
+      onNotify('Unable to read the selected ISBN import file.', 'err');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleQuickIsbnImportCommit = async () => {
+    if (!sessionToken || !quickImportPreview || quickImportPreview.valid_rows.length === 0) return;
+    setQuickImporting(true);
+    try {
+      const res = await schoolBookshopApi.importIsbnBatch(sessionToken, {
+        branch_id: 'main',
+        filename: quickImportFileName || 'isbn_import.csv',
+        file_format: quickImportPreview.file_format,
+        total_rows: quickImportPreview.total_rows,
+        skipped_rows: quickImportPreview.errors.length,
+        rows: quickImportPreview.valid_rows,
+      });
+      onNotify(
+        `Imported ${res.imported_count} ISBN entries from ${quickImportFileName}.`,
+        'ok'
+      );
+      setQuickImportPreview(null);
+      setQuickImportFileName('');
+      await loadSchoolWorkbench();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to commit ISBN import.', 'err');
+    } finally {
+      setQuickImporting(false);
+    }
+  };
+
+  const downloadIsbnHeaderTemplate = () => {
+    const headerOnly =
+      'isbn_13,title,publisher,author,edition,publication_year,academic_level,cbc_grade,subject,unit_cost_kes,sell_price_kes,stock_qty,reorder_level,is_consignment,term_demand_marker,obsolescence_status,superseded_by_isbn\n';
+    const blob = new Blob([headerOnly], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'maze_isbn_import_template.csv';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
 
   const curtainEstimate = useMemo(() => {
     const today = new Date().toISOString().slice(0, 10);
@@ -734,22 +839,74 @@ export const VerticalIntakeWorkspace: React.FC<VerticalIntakeWorkspaceProps> = (
       case 'School':
         return [
           {
+            id: 'sc_isbn',
+            title: 'ISBN Import File & CBC Academic Catalogue',
+            badge: 'File Import Only',
+            description:
+              'Import publisher CSV/TSV/JSON files with validated ISBN-10/ISBN-13, publisher, author, edition, and Kenyan CBC grade levels (PP1–Grade 12 & University).',
+            actionLabel: 'Open ISBN Catalogue',
+            icon: BookOpen,
+            onAction: () => onOpenErpModule('school_bookshop', 'isbn_catalogue'),
+          },
+          {
+            id: 'sc_course',
+            title: 'Course & Class-Based Booklists',
+            badge: 'CBC & Courses',
+            description:
+              'Build class, grade, or college course book & stationery lists, spot obsolete editions before ordering, and convert lists into bulk school quotes in 1 click.',
+            actionLabel: 'Open Class Booklists',
+            icon: GraduationCap,
+            onAction: () => onOpenErpModule('school_bookshop', 'course_catalogues'),
+          },
+          {
+            id: 'sc_stationery',
+            title: 'Stationery Stock & Term-Pack Inventory',
+            badge: 'Packs & Units',
+            description:
+              'Manage exercise books, geometrical sets, scientific calculators, and art supplies with pack-size conversions, reorder alerts, and term demand tags.',
+            actionLabel: 'Open Stationery Stock',
+            icon: Package,
+            onAction: () => onOpenErpModule('school_bookshop', 'stationery_stock'),
+          },
+          {
+            id: 'sc_consign',
+            title: 'Publisher Consignment Stock & Settlements',
+            badge: 'GL 2015 Payable',
+            description:
+              'Receive publisher consignment batches without tying up cash, log consignment sales & returns, and settle publisher payable (2015) cleanly.',
+            actionLabel: 'Open Consignment Desk',
+            icon: Truck,
+            onAction: () => onOpenErpModule('school_bookshop', 'consignment'),
+          },
+          {
+            id: 'sc_orders',
+            title: 'Bulk School Quotations & Institutional Orders',
+            badge: 'Quotes & Deposits',
+            description:
+              'Issue formal school & county tenders/quotes, collect term deposits to Customer Deposits (2310), fulfill stock, and post balanced GL journals.',
+            actionLabel: 'Open Bulk School Orders',
+            icon: FileSpreadsheet,
+            onAction: () => onOpenErpModule('school_bookshop', 'school_orders'),
+          },
+          {
+            id: 'sc_term',
+            title: 'Term Peak Demand & Edition Obsolescence',
+            badge: 'Terms & GL 5105',
+            description:
+              'Plan Term 1 / Term 2 / Term 3 demand peaks via effective-dated multipliers, flag superseded editions, link replacement ISBNs, and post GL write-downs (5105).',
+            actionLabel: 'Open Term & Obsolescence',
+            icon: Calendar,
+            onAction: () => onOpenErpModule('school_bookshop', 'term_obsolescence'),
+          },
+          {
             id: 'sc_grid',
             title: 'Uniform Size × House Colour Matrix',
             badge: 'Schoolwear',
-            description: 'Manage uniform sizes across shirts, sweaters, blazers, and PE kits in a single 2D size × colour matrix.',
+            description:
+              'Manage uniform sizes across shirts, sweaters, blazers, and PE kits in a single 2D size × colour matrix.',
             actionLabel: 'Open Uniform Size Matrix',
             icon: Grid3X3,
             onAction: () => onOpenErpModule('apparel_fashion', 'grid'),
-          },
-          {
-            id: 'sc_book',
-            title: 'Term Booklist Bundles & Parent Layaways',
-            badge: 'Back-to-School',
-            description: 'Prepare school booklist quotes, parent installment holds, and term-opening promotions.',
-            actionLabel: 'Open Promos & Layaways',
-            icon: ClipboardCheck,
-            onAction: () => onOpenErpModule('commerce'),
           },
         ];
 
@@ -1372,6 +1529,201 @@ export const VerticalIntakeWorkspace: React.FC<VerticalIntakeWorkspaceProps> = (
               >
                 <BarChart3 className="w-3.5 h-3.5" />
                 Profitability &amp; Cost Variances
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Dedicated School & Bookshop Inline Workbench (ISBN File Import, CBC Booklists, Consignment & Bulk Quotes) */}
+        {isSchoolPrimary && (
+          <div className="rounded-xl border border-blue-200 bg-blue-50/45 p-4 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-lg bg-[#1D4ED8] text-white flex items-center justify-center">
+                  <BookOpen className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    School &amp; Bookshop Command — ISBN File Import, CBC Booklists, Consignment &amp; Bulk Orders
+                  </h3>
+                  <p className="text-[11px] text-slate-600">
+                    ISBN entries are loaded strictly from verified CSV/TSV/JSON import files (zero scraped or invented titles). Track class catalogues, stationery packs, publisher consignment settlements &amp; term obsolescence.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => void loadSchoolWorkbench()}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+              >
+                <RefreshCw className={`w-3 h-3 ${schoolLoading ? 'animate-spin' : ''}`} />
+                Sync Bookshop
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
+              <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+                <p className="text-[10px] font-bold uppercase text-slate-500">Imported ISBNs</p>
+                <p className="text-base font-bold text-slate-900 font-mono tabular-nums">
+                  {schoolData?.isbn_catalogue.length ?? 0} titles
+                </p>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+                <p className="text-[10px] font-bold uppercase text-slate-500">Class Booklists</p>
+                <p className="text-base font-bold text-slate-900 font-mono tabular-nums">
+                  {schoolData?.course_catalogues.length ?? 0} lists
+                </p>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+                <p className="text-[10px] font-bold uppercase text-slate-500">Stationery SKUs</p>
+                <p className="text-base font-bold text-slate-900 font-mono tabular-nums">
+                  {schoolData?.stationery_items.length ?? 0} items
+                </p>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+                <p className="text-[10px] font-bold uppercase text-slate-500">Consignment Payable</p>
+                <p className="text-base font-bold text-[#1D4ED8] font-mono tabular-nums">
+                  KES {minorIntToKes(
+                    schoolData?.report.consignment_summary.publisher_payable_due_minor ?? 0
+                  ).toLocaleString('en-KE')}
+                </p>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+                <p className="text-[10px] font-bold uppercase text-slate-500">School Orders/Quotes</p>
+                <p className="text-base font-bold text-slate-900 font-mono tabular-nums">
+                  {schoolData?.school_orders.length ?? 0} orders
+                </p>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+                <p className="text-[10px] font-bold uppercase text-slate-500">Obsolescence Alerts</p>
+                <p className="text-base font-bold text-amber-700 font-mono tabular-nums">
+                  {schoolData?.isbn_catalogue.filter((i) => i.obsolescence_status !== 'CURRENT').length ?? 0} flagged
+                </p>
+              </div>
+            </div>
+
+            {/* Quick ISBN Import File Strip (File-Only Import, Header-Only Template) */}
+            <div className="rounded-lg border border-blue-200/80 bg-white p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-bold text-slate-900">
+                    Quick ISBN File Import (.csv, .tsv, .json)
+                  </p>
+                  <p className="text-[11px] text-slate-600">
+                    Validates ISBN-10/ISBN-13 check digits, publisher, author, edition &amp; CBC academic level strictly from your file.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={downloadIsbnHeaderTemplate}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] font-semibold text-slate-700 whitespace-nowrap"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Header Template (CSV)
+                  </button>
+                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1D4ED8] hover:bg-[#1E40AF] text-white text-[11px] font-semibold cursor-pointer whitespace-nowrap">
+                    <Upload className="w-3.5 h-3.5" />
+                    Select ISBN File
+                    <input
+                      type="file"
+                      accept=".csv,.tsv,.txt,.json"
+                      onChange={(e) => void handleQuickIsbnFilePick(e)}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+              </div>
+
+              {quickImportPreview && (
+                <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="space-y-0.5">
+                    <p className="font-bold text-slate-900">
+                      {quickImportFileName} · {quickImportPreview.valid_rows.length} valid rows ·{' '}
+                      <span className={quickImportPreview.errors.length > 0 ? 'text-rose-700' : 'text-emerald-700'}>
+                        {quickImportPreview.errors.length} errors
+                      </span>
+                    </p>
+                    {quickImportPreview.errors[0] && (
+                      <p className="text-[11px] text-rose-700">
+                        Row {quickImportPreview.errors[0].row_number}: {quickImportPreview.errors[0].reason}
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuickImportPreview(null);
+                        setQuickImportFileName('');
+                      }}
+                      className="px-2.5 py-1 rounded border border-slate-300 bg-white text-[11px] font-semibold text-slate-700"
+                    >
+                      Clear
+                    </button>
+                    {quickImportPreview.valid_rows.length > 0 && (
+                      <button
+                        type="button"
+                        disabled={quickImporting}
+                        onClick={() => void handleQuickIsbnImportCommit()}
+                        className="px-3 py-1 rounded bg-[#0F5132] hover:bg-[#0B3D26] text-white text-[11px] font-semibold disabled:opacity-50 whitespace-nowrap"
+                      >
+                        {quickImporting ? 'Importing...' : `Commit ${quickImportPreview.valid_rows.length} ISBNs`}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-blue-200/70">
+              <button
+                type="button"
+                onClick={() => onOpenErpModule('school_bookshop', 'isbn_catalogue')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1D4ED8] text-white text-xs font-semibold hover:bg-[#1E40AF] whitespace-nowrap"
+              >
+                <BookOpen className="w-3.5 h-3.5" />
+                ISBN Catalogue
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenErpModule('school_bookshop', 'course_catalogues')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50 whitespace-nowrap"
+              >
+                <GraduationCap className="w-3.5 h-3.5" />
+                CBC &amp; Class Booklists
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenErpModule('school_bookshop', 'stationery_stock')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50 whitespace-nowrap"
+              >
+                <Package className="w-3.5 h-3.5" />
+                Stationery Stock
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenErpModule('school_bookshop', 'consignment')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50 whitespace-nowrap"
+              >
+                <Truck className="w-3.5 h-3.5" />
+                Consignment &amp; Settlements
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenErpModule('school_bookshop', 'school_orders')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50 whitespace-nowrap"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                Bulk School Orders
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenErpModule('school_bookshop', 'term_obsolescence')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50 whitespace-nowrap"
+              >
+                <Calendar className="w-3.5 h-3.5" />
+                Term Demand &amp; Obsolescence
               </button>
             </div>
           </div>
