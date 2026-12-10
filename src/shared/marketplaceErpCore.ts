@@ -155,29 +155,48 @@ export function buildStorefrontDirectoryAndDeals(opts: {
   });
 
   const qLower = String(opts.q || '').trim().toLowerCase();
+  const qTokens = qLower ? qLower.split(/\s+/).filter(Boolean) : [];
   const catLower = String(opts.category || '').trim().toLowerCase();
   const countyLower = String(opts.county || '').trim().toLowerCase();
   const townLower = String(opts.town || '').trim().toLowerCase();
 
-  const filteredListings = enrichedListings.filter((l) => {
-    if (opts.dealsOnly && !(l.promo_price && l.promo_price < l.price)) return false;
-    if (catLower && catLower !== 'all') {
-      const cat = String(l.category || '').toLowerCase();
-      const bt = String(l.business_type || '').toLowerCase();
-      if (!cat.includes(catLower) && !bt.includes(catLower)) return false;
+  const scoreListingRelevance = (l: VendorListing): number => {
+    if (!qTokens.length) return 0;
+    const title = String(l.product || '').toLowerCase();
+    const brandCat = `${l.brand || ''} ${l.category || ''} ${l.business_type || ''} ${l.item_mode || ''}`.toLowerCase();
+    let score = 0;
+    if (title.startsWith(qLower)) score += 100;
+    else if (title.includes(qLower)) score += 70;
+    for (const tok of qTokens) {
+      if (title.includes(tok)) score += 30;
+      else if (brandCat.includes(tok)) score += 15;
+      else score += 5;
     }
-    if (countyLower && countyLower !== 'all' && String(l.county || '').toLowerCase() !== countyLower) {
-      return false;
-    }
-    if (townLower && !String(l.town || '').toLowerCase().includes(townLower)) {
-      return false;
-    }
-    if (qLower) {
-      const hay = `${l.product} ${l.brand || ''} ${l.category} ${l.shop_name} ${l.county} ${l.town} ${l.specs || ''}`.toLowerCase();
-      if (!hay.includes(qLower)) return false;
-    }
-    return true;
-  });
+    return score;
+  };
+
+  const filteredListings = enrichedListings
+    .filter((l) => {
+      if (opts.dealsOnly && !(l.promo_price && l.promo_price < l.price)) return false;
+      if (catLower && catLower !== 'all') {
+        const cat = String(l.category || '').toLowerCase();
+        const bt = String(l.business_type || '').toLowerCase();
+        if (!cat.includes(catLower) && !bt.includes(catLower)) return false;
+      }
+      if (countyLower && countyLower !== 'all' && String(l.county || '').toLowerCase() !== countyLower) {
+        return false;
+      }
+      if (townLower && !String(l.town || '').toLowerCase().includes(townLower)) {
+        return false;
+      }
+      if (qTokens.length > 0) {
+        const customText = l.custom_fields ? Object.values(l.custom_fields).join(' ') : '';
+        const hay = `${l.product} ${l.brand || ''} ${l.category} ${l.business_type || ''} ${l.item_mode || ''} ${l.shop_name} ${l.county} ${l.town} ${l.specs || ''} ${customText}`.toLowerCase();
+        if (!qTokens.every((tok) => hay.includes(tok))) return false;
+      }
+      return true;
+    })
+    .sort((a, b) => (qTokens.length > 0 ? scoreListingRelevance(b) - scoreListingRelevance(a) : 0));
 
   const flashDeals = filteredListings
     .filter((l) => Boolean(l.promo_price && l.promo_price < l.price))
@@ -220,9 +239,9 @@ export function buildStorefrontDirectoryAndDeals(opts: {
     .filter((st) => {
       if (countyLower && countyLower !== 'all' && st.county.toLowerCase() !== countyLower) return false;
       if (townLower && !st.town.toLowerCase().includes(townLower)) return false;
-      if (qLower) {
-        const hay = `${st.shop_name} ${st.business_type} ${st.county} ${st.town}`.toLowerCase();
-        if (!hay.includes(qLower) && !filteredListings.some((l) => l.vendor_uid === st.business_id)) {
+      if (qTokens.length > 0) {
+        const hay = `${st.shop_name} ${st.business_type} ${st.county} ${st.town} ${st.exact_location || ''}`.toLowerCase();
+        if (!qTokens.every((tok) => hay.includes(tok)) && !filteredListings.some((l) => l.vendor_uid === st.business_id)) {
           return false;
         }
       }

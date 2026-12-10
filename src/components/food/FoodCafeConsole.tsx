@@ -1153,7 +1153,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
             <div className="lg:col-span-5 space-y-4">
               <form onSubmit={handleSaveRecipe} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
                 <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wide">
-                  Create Recipe (BOM Engine Costing)
+                  Create Recipe (BOM Costing)
                 </h3>
                 <div className="grid grid-cols-2 gap-2">
                   <input

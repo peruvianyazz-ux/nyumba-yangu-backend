@@ -7497,14 +7497,14 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         className={`bg-[#FFFFFF] text-xs text-[#64748B] transition-all duration-200 overflow-hidden ${
           locationBannerCollapsed && !editingLocation && locationComplete
             ? 'max-h-0 opacity-0 py-0 border-b-0 lg:max-h-24 lg:opacity-100 lg:py-2 lg:border-b lg:border-[#E2E8F0]'
-            : 'max-h-28 opacity-100 px-3 sm:px-4 py-1.5 sm:py-2 border-b border-[#E2E8F0]'
+            : 'max-h-36 opacity-100 px-3 sm:px-4 py-2 border-b border-[#E2E8F0]'
         }`}
       >
-        <div className="maze-container flex flex-wrap items-center justify-between gap-2">
-          <div className="inline-flex items-center gap-1.5 min-w-0 flex-1">
+        <div className="maze-container flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+          <div className="inline-flex items-center gap-1.5 min-w-0 basis-full sm:basis-auto sm:flex-1">
             <MapPin className="w-3.5 h-3.5 shrink-0" style={{ color: vertical.theme.primaryHex }} />
             <span
-              className="px-1.5 py-0.5 rounded-[4px] text-[10.5px] font-semibold border bg-[#F8FAFC] shrink-0"
+              className="px-1.5 py-0.5 rounded-[4px] text-[10.5px] font-semibold border bg-[#F8FAFC] whitespace-nowrap shrink-0"
               style={{
                 borderColor: vertical.theme.tintBorderCss,
                 color: vertical.theme.tintTextHex,
@@ -7528,12 +7528,12 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
             )}
           </div>
           {!isCashierLocked && (
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center justify-end gap-1.5 ml-auto shrink-0">
               {IS_UNIFIED_FLAVOR && onSwitchToHousehold && (
                 <button
                   type="button"
                   onClick={onSwitchToHousehold}
-                  className="sm:hidden inline-flex items-center gap-1 px-2 py-1 rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF] text-[11px] font-semibold text-[#334155]"
+                  className="sm:hidden inline-flex items-center gap-1 px-2.5 py-1 rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF] text-[11px] font-semibold text-[#334155] whitespace-nowrap"
                 >
                   <ArrowLeftRight className="w-3 h-3" />
                   Home
@@ -7542,7 +7542,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
               <button
                 type="button"
                 onClick={() => selectTab('more')}
-                className="px-2 py-1 rounded-[6px] border bg-[#FFFFFF] hover:bg-[#F8FAFC] font-semibold text-[11px] transition-colors"
+                className="px-2.5 py-1 rounded-[6px] border bg-[#FFFFFF] hover:bg-[#F8FAFC] font-semibold text-[11px] whitespace-nowrap transition-colors"
                 style={{
                   borderColor: vertical.theme.tintBorderCss,
                   color: vertical.theme.tintTextHex,
@@ -7554,7 +7554,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                 type="button"
                 onClick={() => setEditingLocation((v) => !v)}
                 style={{ background: vertical.theme.primaryHex }}
-                className="px-2.5 py-1 rounded-[6px] hover:opacity-90 text-white font-semibold text-[11px] transition-opacity"
+                className="px-2.5 py-1 rounded-[6px] hover:opacity-90 text-white font-semibold text-[11px] whitespace-nowrap transition-opacity"
               >
                 {editingLocation ? 'Close' : locationComplete ? 'Edit Shop' : 'Set Location'}
               </button>
@@ -15230,7 +15230,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
                               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#6B7280] pt-2 border-t border-[#E5E7EB]">
                                 <span
-                                  className={`px-2 py-0.5 rounded-[4px] text-[11px] font-mono font-medium tabular-nums ${pillClass}`}
+                                  className={`px-2 py-0.5 rounded-[5px] text-[11px] font-sans font-semibold tracking-normal leading-tight ${pillClass}`}
                                 >
                                   {stockBadge.label}
                                 </span>

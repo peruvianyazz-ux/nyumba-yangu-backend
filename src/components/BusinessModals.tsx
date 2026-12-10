@@ -4091,7 +4091,7 @@ export const CardEcrSetupModal: React.FC<CardEcrSetupModalProps> = ({
                   className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-semibold"
                 >
                   <option value="sandbox">Sandbox (Includes Test Simulator Tap)</option>
-                  <option value="production">Production (Live Smart PDQ)</option>
+                  <option value="production">Production (Live PDQ)</option>
                 </select>
               </div>
 

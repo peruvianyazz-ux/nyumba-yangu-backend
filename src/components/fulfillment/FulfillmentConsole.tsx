@@ -304,7 +304,7 @@ export const FulfillmentConsole: React.FC<FulfillmentConsoleProps> = ({
             Fulfillment, Picking, Packing &amp; Dispatch Tracking
           </h3>
           <p className="text-xs text-slate-500">
-            Reusable Phase-2 logistics engine: Pick Lists, Pack Lists, Delivery Notes, GIT/COGS GL posting &amp; Proof of Delivery.
+            Pick Lists, Pack Lists, Delivery Notes, GIT/COGS GL posting &amp; Proof of Delivery.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -319,7 +319,7 @@ export const FulfillmentConsole: React.FC<FulfillmentConsoleProps> = ({
                   : 'bg-slate-100 border-slate-300 text-slate-700'
               }`}
             >
-              Engine: {engineEnabled ? 'ON' : 'OFF'}
+              Fulfillment: {engineEnabled ? 'ON' : 'OFF'}
             </button>
           )}
           <button

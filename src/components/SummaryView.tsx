@@ -74,11 +74,11 @@ export const SummaryView: React.FC<SummaryViewProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Spend Analytics & Statements Studio Hero */}
+      {/* Spend Analytics & Statements Hero */}
       <div className="relative rounded-3xl overflow-hidden shadow-md min-h-[172px] flex items-center">
         <img
           src={CONSUMER_GALLERY_BANNERS.boutiqueBags}
-          alt="Household spending insights and A4 statement studio"
+          alt="Household spending summary and A4 statement overview"
           className="absolute inset-0 w-full h-full object-cover object-center"
           referrerPolicy="no-referrer"
         />
@@ -89,7 +89,7 @@ export const SummaryView: React.FC<SummaryViewProps> = ({
         <div className="relative z-10 w-full p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="max-w-xl">
             <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-sky-300">
-              Spend Analytics &amp; Statements Studio
+              Spend Analytics &amp; Statements
             </p>
             <h2 className="mt-1 text-xl sm:text-2xl font-bold text-white tracking-tight">
               Monthly Spend: {formatMoney(summary.month_spent)}

@@ -5,7 +5,6 @@ import {
   Info,
   MapPin,
   Plus,
-  Sparkles,
   Ticket,
   Trash2,
   Users,
@@ -337,7 +336,7 @@ export const EventsSection: React.FC<EventsSectionProps> = ({
                     <div className="flex items-center gap-1.5 flex-wrap">
                       {ev.is_featured && (
                         <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-400/90 backdrop-blur-md text-slate-950 text-[10px] font-extrabold tracking-wide shadow-sm">
-                          <Sparkles className="w-3 h-3" />
+                          <Ticket className="w-3 h-3" />
                           FEATURED
                         </span>
                       )}
@@ -856,7 +855,7 @@ export const EventsSection: React.FC<EventsSectionProps> = ({
                   <div className="flex flex-wrap items-center gap-1.5">
                     {ev.is_featured && (
                       <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[10px] font-extrabold tracking-wide">
-                        <Sparkles className="w-3 h-3" />
+                        <Ticket className="w-3 h-3" />
                         FEATURED
                       </span>
                     )}

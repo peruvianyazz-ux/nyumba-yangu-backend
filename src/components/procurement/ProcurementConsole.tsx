@@ -11,7 +11,6 @@ import {
   Scale,
   Settings2,
   ShoppingCart,
-  Sparkles,
   Trash2,
 } from 'lucide-react';
 import {
@@ -1780,7 +1779,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
           <div className="lg:col-span-7 rounded-xl border border-slate-200 bg-white p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-emerald-700" />
+                <ClipboardList className="w-4 h-4 text-emerald-700" />
                 <div>
                   <h4 className="text-sm font-bold text-slate-900">Reorder-Driven Draft PO Suggestions</h4>
                   <p className="text-xs text-slate-500">

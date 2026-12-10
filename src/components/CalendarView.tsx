@@ -733,10 +733,10 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
             <div>
               <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-blue-200">
-                Home Pantry &amp; Spend Studio
+                Pantry &amp; Household Ledger
               </p>
               <h2 className="mt-1 text-lg sm:text-xl font-extrabold text-white tracking-tight">
-                {MONTH_NAMES[viewMonth]} {viewYear} Household Pulse
+                {MONTH_NAMES[viewMonth]} {viewYear} Household Overview
               </h2>
               <p className="mt-0.5 text-xs text-blue-100/90 tabular-nums">
                 {data.products.length} tracked items · {data.purchases.length} purchases logged ·{' '}

@@ -498,7 +498,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
 
   return (
     <div className="space-y-5">
-      {/* Vibrant Spend & Receipt Studio Editorial Hero */}
+      {/* Receipts & Spend Ledger Hero */}
       <div className="relative overflow-hidden rounded-3xl border border-blue-400/25 bg-[#0F172A] shadow-md shadow-[#1F5FCF]/10">
         <img
           src={CONSUMER_GALLERY_BANNERS.cartAisle}
@@ -512,7 +512,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
           <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
             <div>
               <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-sky-300">
-                Receipts &amp; Spend Studio
+                Receipts &amp; Spend Ledger
               </p>
               <h2 className="mt-1 text-lg sm:text-xl font-extrabold text-white tracking-tight">
                 Purchases &amp; Subscriptions

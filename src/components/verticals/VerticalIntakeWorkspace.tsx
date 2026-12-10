@@ -33,7 +33,6 @@ import {
   Scale,
   Scissors,
   ShieldCheck,
-  Sparkles,
   Tag,
   Ticket,
   Truck,
@@ -628,7 +627,7 @@ export const VerticalIntakeWorkspace: React.FC<VerticalIntakeWorkspaceProps> = (
             badge: 'Consumables',
             description: 'Log shampoos, braids, oils, and clinic consumables without mixing service revenue with retail shelf items.',
             actionLabel: 'Log Consumables Intake',
-            icon: Sparkles,
+            icon: Scissors,
             onAction: onOpenDirectRestock,
           },
         ];
@@ -788,7 +787,7 @@ export const VerticalIntakeWorkspace: React.FC<VerticalIntakeWorkspaceProps> = (
           {
             id: 'ha_bed',
             title: 'Bedding Size Sets & Custom Curtain Orders',
-            badge: 'Custom Studio',
+            badge: 'Bespoke Orders',
             description: 'Track 3x6–7x7 bedding sets (thread count & GSM) and custom measured orders with deposits & final journals.',
             actionLabel: 'Open Bedding & Orders',
             icon: BedDouble,
@@ -915,7 +914,7 @@ export const VerticalIntakeWorkspace: React.FC<VerticalIntakeWorkspaceProps> = (
         return [
           {
             id: 'sh_com',
-            title: 'Promo Pricing, Loyalty & Margin Engine',
+            title: 'Promo Pricing, Loyalty & Margins',
             badge: 'Retail Ops',
             description: 'Launch weekend promos, customer loyalty points, layaways, and category margin reports.',
             actionLabel: 'Open Retail Commerce',
@@ -1182,7 +1181,7 @@ export const VerticalIntakeWorkspace: React.FC<VerticalIntakeWorkspaceProps> = (
                 </div>
                 <div>
                   <h3 className="text-sm font-bold text-slate-900">
-                    Home &amp; Linen Studio — Rolls, Offcuts, Bedding Sets &amp; Custom Orders
+                    Home &amp; Linen Desk — Rolls, Offcuts, Bedding Sets &amp; Custom Orders
                   </h3>
                   <p className="text-[11px] text-slate-600">
                     Calculate curtain fabric metres live, monitor roll/offcut yield, and manage 3x6–7x7 bedding sets &amp; deposits.
@@ -1544,7 +1543,7 @@ export const VerticalIntakeWorkspace: React.FC<VerticalIntakeWorkspaceProps> = (
                 </div>
                 <div>
                   <h3 className="text-sm font-bold text-slate-900">
-                    School &amp; Bookshop Command — ISBN File Import, CBC Booklists, Consignment &amp; Bulk Orders
+                    School &amp; Bookshop Desk — ISBN File Import, CBC Booklists, Consignment &amp; Bulk Orders
                   </h3>
                   <p className="text-[11px] text-slate-600">
                     ISBN entries are loaded strictly from verified CSV/TSV/JSON import files (zero scraped or invented titles). Track class catalogues, stationery packs, publisher consignment settlements &amp; term obsolescence.

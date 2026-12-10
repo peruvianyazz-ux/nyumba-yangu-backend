@@ -1171,7 +1171,7 @@ export function getStockAvailabilityBadge(
     return {
       tier: 'out',
       label: 'Out of Stock',
-      badgeClass: 'bg-slate-100 text-slate-600 border border-slate-200',
+      badgeClass: 'bg-[#475569] text-white',
     };
   }
 
@@ -1179,7 +1179,7 @@ export function getStockAvailabilityBadge(
     return {
       tier: 'exact',
       label: `Stock left: ${formatQty(available)}`,
-      badgeClass: 'bg-[#ECF9F0] text-[#248F3B] border border-[#BCE6C6]',
+      badgeClass: 'bg-[#15803D] text-white',
     };
   }
 
@@ -1189,7 +1189,7 @@ export function getStockAvailabilityBadge(
     return {
       tier: 'critical',
       label: `Only ${formatQty(available)} left`,
-      badgeClass: 'bg-gradient-to-r from-red-50 to-orange-50 text-red-700 border border-red-200',
+      badgeClass: 'bg-[#EA580C] text-white',
     };
   }
 
@@ -1200,7 +1200,7 @@ export function getStockAvailabilityBadge(
     return {
       tier: 'moderate',
       label: 'Low Stock',
-      badgeClass: 'bg-amber-50 text-amber-800 border border-amber-200',
+      badgeClass: 'bg-[#D97706] text-white',
     };
   }
 
@@ -1208,7 +1208,7 @@ export function getStockAvailabilityBadge(
   return {
     tier: 'healthy',
     label: 'In Stock',
-    badgeClass: 'bg-[#ECF9F0] text-[#248F3B] border border-[#BCE6C6]',
+    badgeClass: 'bg-[#15803D] text-white',
   };
 }
 

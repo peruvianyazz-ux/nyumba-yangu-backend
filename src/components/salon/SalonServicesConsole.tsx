@@ -9,7 +9,6 @@ import {
   Plus,
   RefreshCw,
   Scissors,
-  Sparkles,
   TrendingUp,
   UserCheck,
   Users,
@@ -583,7 +582,7 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
       <div className="flex flex-wrap gap-1.5 border-b border-[#E2E8F0] pb-2">
         {[
           { id: 'appointments', label: 'Appointments & POS', icon: CalendarClock },
-          { id: 'catalogue', label: 'Services & Backbar', icon: Sparkles },
+          { id: 'catalogue', label: 'Services & Backbar', icon: Scissors },
           { id: 'staff_stations', label: 'Staff, Chairs & Commissions', icon: Users },
           { id: 'packages_history', label: 'Packages & Client History', icon: Layers },
           { id: 'analytics_rules', label: 'Profitability & Tax Rules', icon: TrendingUp },

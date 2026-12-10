@@ -29,7 +29,6 @@ import {
   Scissors,
   ShieldCheck,
   ShoppingBag,
-  Sparkles,
   Tag,
   Ticket,
   Truck,
@@ -69,6 +68,7 @@ export interface VerticalWorkspaceBlueprint {
   deskTitle: string;
   deskSubtitle: string;
   moreTileTitle: string;
+  compactLabel: string;
   primaryIcon: React.ComponentType<{ className?: string }>;
   intakeTabLabel: string;
   shortcuts: VerticalShortcutLink[];
@@ -82,6 +82,7 @@ export const VERTICAL_BLUEPRINTS: Record<BusinessVerticalId, VerticalWorkspaceBl
     deskSubtitle:
       '2D Size×Colour bulk grids, style & season drops, multi-branch stock, markdown schedules, size sell-through & bespoke orders.',
     moreTileTitle: 'Size Grid, Collections & Markdowns',
+    compactLabel: 'Size Grid',
     primaryIcon: Grid3X3,
     intakeTabLabel: 'Size Grid & Stock Intake',
     shortcuts: [
@@ -99,6 +100,7 @@ export const VERTICAL_BLUEPRINTS: Record<BusinessVerticalId, VerticalWorkspaceBl
     deskSubtitle:
       'Gemstone & precious-metal specs, R2 authenticity certs, custom measurement orders, jewellery repairs, insurance valuations & high-value approvals.',
     moreTileTitle: 'Jewellery Vault, Bespoke & R2 Certs',
+    compactLabel: 'Jewellery Vault',
     primaryIcon: Gem,
     intakeTabLabel: 'Vault, Bespoke & Intake',
     shortcuts: [
@@ -116,6 +118,7 @@ export const VERTICAL_BLUEPRINTS: Record<BusinessVerticalId, VerticalWorkspaceBl
     deskSubtitle:
       'Register cars, vans, matatus, coaches, lorries & transport equipment, manage routes/stages, offline seat-map ticketing, fuel, tyres & driver commissions.',
     moreTileTitle: 'Vehicles, Routes & Ticketing',
+    compactLabel: 'Fleet & Tickets',
     primaryIcon: Bus,
     intakeTabLabel: 'Fleet, Cars & Equipment',
     shortcuts: [
@@ -133,6 +136,7 @@ export const VERTICAL_BLUEPRINTS: Record<BusinessVerticalId, VerticalWorkspaceBl
     deskSubtitle:
       'Length/area/volume/weight pricing, cutting & offcuts, contractor credit, BOQs, quotes, stock holds, deliveries & progress billing.',
     moreTileTitle: 'BOQ, Cutting & Contractors',
+    compactLabel: 'BOQ & Cutting',
     primaryIcon: Ruler,
     intakeTabLabel: 'Hardware & Yard Intake',
     shortcuts: [
@@ -150,6 +154,7 @@ export const VERTICAL_BLUEPRINTS: Record<BusinessVerticalId, VerticalWorkspaceBl
     deskSubtitle:
       'Register IMEI/serial inventory, issue warranties, grade refurbished devices (Grade A/B/C), run tech repairs & file supplier RMA claims.',
     moreTileTitle: 'IMEI, Warranty & Repairs',
+    compactLabel: 'IMEI & Repairs',
     primaryIcon: Cpu,
     intakeTabLabel: 'Serial / IMEI Intake',
     shortcuts: [
@@ -165,6 +170,7 @@ export const VERTICAL_BLUEPRINTS: Record<BusinessVerticalId, VerticalWorkspaceBl
     deskSubtitle:
       'Track serialized power tools, equipment hire contracts, calibration schedules, spare parts & warranty claims.',
     moreTileTitle: 'Tool Serials, Hire & Repairs',
+    compactLabel: 'Tools & Hire',
     primaryIcon: Hammer,
     intakeTabLabel: 'Tools & Hire Assets',
     shortcuts: [
@@ -179,6 +185,7 @@ export const VERTICAL_BLUEPRINTS: Record<BusinessVerticalId, VerticalWorkspaceBl
     deskSubtitle:
       'Manage recipe BOMs with auto ingredient deduction, dine-in tables, split bills, kitchen display tickets & daily menu engineering.',
     moreTileTitle: 'Kitchen KDS, Recipes & Tables',
+    compactLabel: 'Kitchen & Tables',
     primaryIcon: Utensils,
     intakeTabLabel: 'Ingredients & Prep',
     shortcuts: [
@@ -193,6 +200,7 @@ export const VERTICAL_BLUEPRINTS: Record<BusinessVerticalId, VerticalWorkspaceBl
     deskSubtitle:
       'Per-kg weighing scale checkout, quality grades, farm/broker intake batches, shelf freshness & wastage (5105) tracking.',
     moreTileTitle: 'Weighing Scale & Fresh Batches',
+    compactLabel: 'Scale & Fresh',
     primaryIcon: Scale,
     intakeTabLabel: 'Farm Batch & Scale',
     shortcuts: [
@@ -207,11 +215,12 @@ export const VERTICAL_BLUEPRINTS: Record<BusinessVerticalId, VerticalWorkspaceBl
     deskSubtitle:
       'Manage appointments, staff schedules, client deposits, service packages, stylist commissions & back-bar consumable usage.',
     moreTileTitle: 'Bookings, Chairs & Commissions',
-    primaryIcon: Sparkles,
+    compactLabel: 'Bookings & Chairs',
+    primaryIcon: Scissors,
     intakeTabLabel: 'Consumables & Kits',
     shortcuts: [
       { id: 'sv_cal', label: 'Bookings & Staff Calendar', shortLabel: 'Appointments', erpTab: 'salon', icon: CalendarClock },
-      { id: 'sv_com', label: 'Packages & Commissions', shortLabel: 'Commissions', erpTab: 'salon', icon: Sparkles },
+      { id: 'sv_com', label: 'Packages & Commissions', shortLabel: 'Commissions', erpTab: 'salon', icon: Award },
     ],
   },
   'Real Estate': {
@@ -221,6 +230,7 @@ export const VERTICAL_BLUEPRINTS: Record<BusinessVerticalId, VerticalWorkspaceBl
     deskSubtitle:
       'Track property portfolios, tenancy contracts, maintenance projects, rent receivables & landlord statements.',
     moreTileTitle: 'Properties, Leases & Projects',
+    compactLabel: 'Properties & Leases',
     primaryIcon: Building2,
     intakeTabLabel: 'Units, Leases & Ops',
     shortcuts: [
@@ -236,6 +246,7 @@ export const VERTICAL_BLUEPRINTS: Record<BusinessVerticalId, VerticalWorkspaceBl
     deskSubtitle:
       'Manage recurring fiber/hotspot customer contracts, router/ONT serial stock, installation tickets & billing.',
     moreTileTitle: 'Subscribers, CPE & Support',
+    compactLabel: 'Subscribers & CPE',
     primaryIcon: Wifi,
     intakeTabLabel: 'Routers, CPE & Links',
     shortcuts: [
@@ -250,6 +261,7 @@ export const VERTICAL_BLUEPRINTS: Record<BusinessVerticalId, VerticalWorkspaceBl
     deskSubtitle:
       'Track solar inverter/battery serials & warranties, LPG cylinder swaps, and fuel/delivery vehicle routes.',
     moreTileTitle: 'Solar Serials, LPG & Delivery',
+    compactLabel: 'Solar & LPG',
     primaryIcon: Flame,
     intakeTabLabel: 'Cylinders & Solar Kits',
     shortcuts: [
@@ -264,6 +276,7 @@ export const VERTICAL_BLUEPRINTS: Record<BusinessVerticalId, VerticalWorkspaceBl
     deskSubtitle:
       'Manage distributor price lists, volume discounts, sales rep commissions, van loadouts & margin analytics.',
     moreTileTitle: 'Price Tiers & Van Routes',
+    compactLabel: 'Tiers & Routes',
     primaryIcon: Truck,
     intakeTabLabel: 'Depot & Bulk Intake',
     shortcuts: [
@@ -278,6 +291,7 @@ export const VERTICAL_BLUEPRINTS: Record<BusinessVerticalId, VerticalWorkspaceBl
     deskSubtitle:
       'Track FEFO expiry batches, repack bulk sacks/doses cleanly, monitor withdrawals & log farm inputs.',
     moreTileTitle: 'FEFO Batches & Farm Desk',
+    compactLabel: 'Agro & Batches',
     primaryIcon: Package,
     intakeTabLabel: 'Batch & Vet Intake',
     shortcuts: [
@@ -292,6 +306,7 @@ export const VERTICAL_BLUEPRINTS: Record<BusinessVerticalId, VerticalWorkspaceBl
     deskSubtitle:
       'Enforce FEFO batch picking, box-to-strip-to-tablet conversions, expiry quarantine & pharmacist margin controls.',
     moreTileTitle: 'FEFO Batches & Dispensary',
+    compactLabel: 'FEFO Dispensary',
     primaryIcon: Pill,
     intakeTabLabel: 'Batch & FEFO Intake',
     shortcuts: [
@@ -306,6 +321,7 @@ export const VERTICAL_BLUEPRINTS: Record<BusinessVerticalId, VerticalWorkspaceBl
     deskSubtitle:
       'Build custom furniture via timber/upholstery BOM & WIP (1345), track production stages, schedule installations, activate warranties & report variances.',
     moreTileTitle: 'Custom Builds, BOM & Warranties',
+    compactLabel: 'Custom Builds',
     primaryIcon: Hammer,
     intakeTabLabel: 'Workshop & Custom Builds',
     shortcuts: [
@@ -322,6 +338,7 @@ export const VERTICAL_BLUEPRINTS: Record<BusinessVerticalId, VerticalWorkspaceBl
     deskSubtitle:
       'Budget tents/sound/lighting gear hires, track crew setups, manage seat-tier tickets & event P&L.',
     moreTileTitle: 'Events Budget, Gear & Gate',
+    compactLabel: 'Events & Gear',
     primaryIcon: Ticket,
     intakeTabLabel: 'Crew, Gear & Setup',
     shortcuts: [
@@ -336,6 +353,7 @@ export const VERTICAL_BLUEPRINTS: Record<BusinessVerticalId, VerticalWorkspaceBl
     deskSubtitle:
       'Sell curtain/fabric items by roll or metre with offcut yield tracking, 3x6–7x7 bedding sets, window-measured custom orders & deposit profitability.',
     moreTileTitle: 'Rolls, Offcuts & Bedding Sets',
+    compactLabel: 'Rolls & Bedding',
     primaryIcon: Scissors,
     intakeTabLabel: 'Rolls, Bedding & Curtains',
     shortcuts: [
@@ -352,6 +370,7 @@ export const VERTICAL_BLUEPRINTS: Record<BusinessVerticalId, VerticalWorkspaceBl
     deskSubtitle:
       'Manage kitchen sets with component-level stock & costing rollups, assemble/unpack sets, track breakage write-offs/claims & hospitality price tiers.',
     moreTileTitle: 'Kitchen Sets & Breakage Log',
+    compactLabel: 'Sets & Breakage',
     primaryIcon: Utensils,
     intakeTabLabel: 'Sets, Components & Breakage',
     shortcuts: [
@@ -368,6 +387,7 @@ export const VERTICAL_BLUEPRINTS: Record<BusinessVerticalId, VerticalWorkspaceBl
     deskSubtitle:
       'Import publisher ISBNs (CSV/TSV/JSON only), map CBC grade & course booklists, track stationery & term-peak demand, settle publisher consignment stock, flag obsolete editions & issue bulk school quotes.',
     moreTileTitle: 'ISBNs, Course Lists & Consignment',
+    compactLabel: 'Booklists & ISBN',
     primaryIcon: BookOpen,
     intakeTabLabel: 'ISBNs, Class Lists & Term Stock',
     shortcuts: [
@@ -387,6 +407,7 @@ export const VERTICAL_BLUEPRINTS: Record<BusinessVerticalId, VerticalWorkspaceBl
     deskSubtitle:
       'Run promo pricing, loyalty & layaways, multi-branch stock transfers & retail margin reports.',
     moreTileTitle: 'Promotions, Loyalty & Margin',
+    compactLabel: 'Promos & Margin',
     primaryIcon: ShoppingBag,
     intakeTabLabel: 'Stock & Promo Intake',
     shortcuts: [

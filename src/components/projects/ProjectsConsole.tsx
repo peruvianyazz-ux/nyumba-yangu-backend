@@ -246,7 +246,7 @@ export const ProjectsConsole: React.FC<ProjectsConsoleProps> = ({
             Projects: Budgets, Milestones, Labour/Materials &amp; Profitability
           </h3>
           <p className="text-xs text-slate-500">
-            Reusable Phase-2 project costing engine with WIP (1345) accumulation, milestone AR billing (1100/4020) &amp; real-time margin tracking.
+            Track project costing with WIP (1345) accumulation, milestone AR billing (1100/4020) &amp; live margin reporting.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -261,7 +261,7 @@ export const ProjectsConsole: React.FC<ProjectsConsoleProps> = ({
                   : 'bg-slate-100 border-slate-300 text-slate-700'
               }`}
             >
-              Engine: {engineEnabled ? 'ON' : 'OFF'}
+              Projects: {engineEnabled ? 'ON' : 'OFF'}
             </button>
           )}
           <button

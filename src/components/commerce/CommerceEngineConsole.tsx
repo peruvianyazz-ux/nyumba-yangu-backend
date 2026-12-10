@@ -644,7 +644,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
       <div className="border border-slate-200 bg-white rounded-lg p-3 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-semibold text-slate-900">
-            Retail &amp; Wholesale Commerce Engine
+            Retail &amp; Wholesale Commerce
           </h2>
           <p className="text-xs text-slate-500">
             Multi-level pricing, consumer publishing switch, promos &amp; coupons, credit limits, van route accounting, returns &amp; margin analytics.

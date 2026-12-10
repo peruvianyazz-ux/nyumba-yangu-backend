@@ -308,25 +308,31 @@ function getStockPillBadge(listing: VendorListing, hasDeal: boolean): {
   label: string;
   className: string;
 } {
+  if (Number(listing.units_remaining ?? 0) <= 0) {
+    return {
+      label: 'Out of Stock',
+      className: 'bg-[#475569] text-white',
+    };
+  }
   if (listing.units_remaining > 0 && listing.units_remaining <= 5) {
     return {
       label: 'Few Left',
-      className: 'bg-[#E85D04] text-white',
+      className: 'bg-[#EA580C] text-white',
     };
   }
   if (hasDeal) {
     return {
       label: 'Deal',
-      className: 'bg-[#0F5132] text-white',
+      className: 'bg-[#15803D] text-white',
     };
   }
   return {
     label: 'In Stock',
-    className: 'bg-[#0F5132] text-white',
+    className: 'bg-[#15803D] text-white',
   };
 }
 
-const ProductStudioImageBox: React.FC<{
+const ProductCardMedia: React.FC<{
   imageUrl?: string | null;
   title: string;
   category?: string;
@@ -342,13 +348,13 @@ const ProductStudioImageBox: React.FC<{
   return (
     <div className="relative h-28 sm:h-auto sm:aspect-square w-full bg-[#FFFFFF] p-1.5 sm:p-3 border-b border-[#E5E7EB] flex items-center justify-center overflow-hidden">
       <span
-        className={`absolute top-1.5 left-1.5 sm:top-2 sm:left-2 z-10 px-1.5 sm:px-2 py-0.5 rounded-[4px] text-[10px] font-semibold ${stockBadge.className}`}
+        className={`absolute top-1.5 left-1.5 sm:top-2 sm:left-2 z-10 px-2 py-0.5 rounded-[5px] text-[10.5px] font-sans font-semibold tracking-normal leading-tight shadow-xs ${stockBadge.className}`}
       >
         {stockBadge.label}
       </span>
 
       {hasDeal && discountPct > 0 && (
-        <span className="absolute top-1.5 right-1.5 sm:top-2 sm:right-2 z-10 px-1.5 sm:px-2 py-0.5 rounded-[4px] bg-[#DC2626] text-white text-[10px] font-semibold font-mono tabular-nums">
+        <span className="absolute top-1.5 right-1.5 sm:top-2 sm:right-2 z-10 px-1.5 sm:px-2 py-0.5 rounded-[4px] bg-[#DC2626] text-white text-[10px] font-mono font-semibold tabular-nums">
           -{discountPct}%
         </span>
       )}
@@ -416,6 +422,22 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
   const [selectedCounty, setSelectedCounty] = useState('All');
   const [selectedTown, setSelectedTown] = useState('');
   const [dealsOnly, setDealsOnly] = useState(false);
+  const [promoBrowseExpanded, setPromoBrowseExpanded] = useState(false);
+
+  const isSearchOrFilterActive = Boolean(
+    query.trim() ||
+      activeAisleId ||
+      selectedCategory !== 'All' ||
+      dealsOnly ||
+      selectedCounty !== 'All' ||
+      selectedTown.trim()
+  );
+
+  useEffect(() => {
+    if (!isSearchOrFilterActive) {
+      setPromoBrowseExpanded(false);
+    }
+  }, [isSearchOrFilterActive]);
 
   // Campaign Carousel state
   const [campaignSlideIdx, setCampaignSlideIdx] = useState(0);
@@ -1204,24 +1226,34 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
             </div>
           </div>
 
-          <div className="w-full md:flex-1 max-w-2xl flex items-center gap-1.5">
+          <div className="w-full md:flex-1 max-w-2xl flex items-center gap-1.5 min-w-0">
             <div className="relative flex items-center flex-1 min-w-0">
               <Search className="w-4 h-4 text-[#64748B] absolute left-3.5 pointer-events-none" />
               <input
-                type="search"
+                type="text"
+                inputMode="search"
+                enterKeyHint="search"
                 value={query}
                 onChange={(e) => {
                   setQuery(e.target.value);
+                  setPromoBrowseExpanded(false);
                   if (activeStoreSlug) exitStoreToMall();
                 }}
-                placeholder="Search products, promos, or stores..."
-                className="w-full pl-10 pr-20 py-2 rounded-[9px] border border-[#CBD5E1] bg-[#F8FAFC] focus:bg-[#FFFFFF] text-sm text-[#0F172A] placeholder:text-[#64748B] focus:outline-none focus:border-[#0F5132] min-h-[42px] transition-colors"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    setPromoBrowseExpanded(false);
+                    void loadDirectory();
+                  }
+                }}
+                placeholder="Search products, services, promos, or stores..."
+                className="w-full pl-10 pr-[5.75rem] py-2 rounded-[9px] border border-[#CBD5E1] bg-[#F8FAFC] focus:bg-[#FFFFFF] text-sm text-[#0F172A] placeholder:text-[#64748B] focus:outline-none focus:border-[#0F5132] min-h-[42px] transition-colors"
               />
               {query && (
                 <button
                   type="button"
                   onClick={() => setQuery('')}
-                  className="absolute right-14 p-1 text-[#64748B] hover:text-[#0F172A]"
+                  className="absolute right-[4.35rem] p-1.5 rounded-[5px] text-[#64748B] hover:text-[#0F172A] hover:bg-[#E2E8F0]/60 transition-colors"
                   aria-label="Clear search"
                 >
                   <X className="w-4 h-4" />
@@ -1229,8 +1261,11 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
               )}
               <button
                 type="button"
-                onClick={() => void loadDirectory()}
-                className="absolute right-1.5 px-3.5 py-1.5 rounded-[6px] bg-[#0F5132] hover:bg-[#0B3D26] text-white text-xs font-bold min-h-[32px] transition-colors"
+                onClick={() => {
+                  setPromoBrowseExpanded(false);
+                  void loadDirectory();
+                }}
+                className="absolute right-1.5 px-3.5 py-1.5 rounded-[6px] bg-[#0F5132] hover:bg-[#0B3D26] text-white text-xs font-bold min-h-[32px] whitespace-nowrap shrink-0 transition-colors"
               >
                 Find
               </button>
@@ -1452,7 +1487,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                             className="group rounded-[8px] border border-[#E5E7EB] bg-[#FFFFFF] overflow-hidden flex flex-col justify-between transition-colors hover:border-[#0F5132]"
                           >
                             <div>
-                              <ProductStudioImageBox
+                              <ProductCardMedia
                                 imageUrl={item.image_url}
                                 title={item.product}
                                 category={item.category}
@@ -1502,262 +1537,317 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
         ) : (
           /* ---------------- MAIN MAZE MALL DIRECTORY ---------------- */
           <>
-            {/* ---------------- (b) CATEGORIES GRID (LEFT 2/3) + STACKED PROMO BANNERS (RIGHT 1/3) ---------------- */}
-            <section className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 sm:gap-4 items-stretch">
-              <div className="lg:col-span-8 rounded-[10px] border border-[#E5E7EB] bg-[#FFFFFF] p-4 sm:p-5 flex flex-col justify-between space-y-3 sm:space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h1 className="text-base sm:text-lg font-bold tracking-tight text-[#0F172A]">
-                      Shop by Supermarket Department
-                    </h1>
-                    <p className="text-[11px] sm:text-xs text-[#64748B]">
-                      Direct store pricing with M-Pesa Till, STK Push &amp; Counter Pickup
-                    </p>
-                  </div>
-                  {(activeAisleId || dealsOnly || selectedCategory !== 'All' || query) && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveAisleId(null);
-                        setSelectedCategory('All');
-                        setQuery('');
-                        setDealsOnly(false);
-                      }}
-                      className="px-3 py-1 rounded-[7px] border border-[#E5E7EB] text-xs font-semibold text-[#0F172A] hover:bg-[#F8FAFC]"
-                    >
-                      Show All
-                    </button>
-                  )}
-                </div>
-
-                <div className="flex overflow-x-auto pb-1 sm:pb-0 sm:grid sm:grid-cols-5 gap-2 sm:gap-2.5">
-                  {MALL_AISLE_CATEGORIES.map((aisle) => {
-                    const isActive = activeAisleId === aisle.id;
-                    return (
-                      <button
-                        key={aisle.id}
-                        type="button"
-                        onClick={() => handleSelectAisle(aisle)}
-                        className={`group min-w-[96px] sm:min-w-0 shrink-0 rounded-[9px] border p-2.5 sm:p-3 text-left transition-all flex flex-col justify-between min-h-[76px] sm:min-h-[96px] ${
-                          isActive
-                            ? 'bg-[#FFF7ED] border-[#E85D04] shadow-xs'
-                            : `bg-[#FFFFFF] hover:bg-[#F8FAFC] ${aisle.accentBorder}`
-                        }`}
-                      >
-                        <div
-                          className={`w-8 h-8 sm:w-9 sm:h-9 rounded-[7px] flex items-center justify-center transition-transform group-hover:scale-105 ${aisle.accentBg} ${aisle.accentText}`}
-                        >
-                          {aisle.icon}
-                        </div>
-                        <div className="mt-1.5 sm:mt-2">
-                          <p className="text-[11px] sm:text-xs font-bold text-[#0F172A] leading-tight truncate">
-                            {aisle.label}
-                          </p>
-                          <p className="hidden sm:block text-[10px] text-[#64748B] truncate mt-0.5">
-                            {aisle.sublabel}
-                          </p>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Right 1/3: Two Stacked Supermarket Flyer Promo Cards */}
-              <div className="lg:col-span-4 grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-col gap-2.5 sm:gap-3 justify-between">
-                {sponsoredPromoPair.map((card) => (
-                  <div
-                    key={card.id}
-                    className="relative flex-1 rounded-[10px] border border-[#E5E7EB] bg-[#FFFFFF] hover:border-[#0F5132]/40 p-3.5 sm:p-4 overflow-hidden flex items-center justify-between gap-3 min-h-[116px] sm:min-h-[144px] transition-colors"
-                  >
-                    <div className="min-w-0 flex-1 space-y-1.5">
-                      <span className={`inline-block px-2 py-0.5 rounded-[5px] text-[10px] font-bold uppercase tracking-wide ${card.badgeClass}`}>
-                        {card.badge}
-                      </span>
-                      <h2 className="text-xs sm:text-sm font-bold leading-snug line-clamp-2 text-[#0F172A]">
-                        {card.title}
-                      </h2>
-                      {card.savings && card.savings.hasPromo && (
-                        <div className="inline-flex flex-wrap items-center gap-1.5 font-mono tabular-nums">
-                          <span className="px-1.5 py-0.5 rounded-[4px] bg-[#DC2626] text-white text-xs font-bold">
-                            {formatKesAmount(card.savings.current)}
-                          </span>
-                          {card.savings.hasDiscount && (
-                            <>
-                              <span className="text-[11px] text-[#6B7280] line-through">
-                                {formatKesAmount(card.savings.original)}
-                              </span>
-                              <span className="px-1.5 py-0.5 rounded-[4px] bg-[#ECFDF5] border border-[#BBF7D0] text-[#0F5132] text-[10px] font-bold">
-                                Save {formatKesAmount(card.savings.savedAmount)}
-                              </span>
-                            </>
-                          )}
-                        </div>
-                      )}
-                      <p className="text-[11px] text-[#64748B] line-clamp-1">{card.subtitle}</p>
-                      <div className="pt-0.5">
-                        <button
-                          type="button"
-                          onClick={card.onShop}
-                          className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-[7px] text-xs font-bold transition-colors ${card.ctaClass}`}
-                        >
-                          <span>Shop Deal</span>
-                          <ChevronRight className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                    <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-[8px] overflow-hidden border border-[#E5E7EB] bg-[#F8FAFC] shrink-0 p-1">
-                      <img
-                        src={card.imageUrl}
-                        alt={card.title}
-                        referrerPolicy="no-referrer"
-                        className="crisp-studio-img w-full h-full object-cover rounded-[6px]"
-                      />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </section>
-
-            {/* ---------------- (c) 3-COLUMN FEATURED OFFERS CAROUSEL ---------------- */}
-            <section className="space-y-2.5 sm:space-y-3">
-              <div className="flex items-center justify-between gap-3">
-                <h2 className="text-sm sm:text-base font-bold text-[#0F172A] tracking-tight">
-                  Weekly Supermarket Circulars &amp; Featured Offers
-                </h2>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    aria-label="Previous campaign slide"
-                    onClick={() =>
-                      setCampaignSlideIdx(
-                        (i) => (i - 1 + campaignSlides.length) % campaignSlides.length
-                      )
-                    }
-                    className="w-7 h-7 sm:w-8 sm:h-8 rounded-[7px] border border-[#E5E7EB] bg-[#FFFFFF] hover:bg-[#F8FAFC] flex items-center justify-center text-[#0F172A]"
-                  >
-                    <ChevronLeft className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Next campaign slide"
-                    onClick={() =>
-                      setCampaignSlideIdx((i) => (i + 1) % campaignSlides.length)
-                    }
-                    className="w-7 h-7 sm:w-8 sm:h-8 rounded-[7px] border border-[#E5E7EB] bg-[#FFFFFF] hover:bg-[#F8FAFC] flex items-center justify-center text-[#0F172A]"
-                  >
-                    <ChevronRight className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-
-              <div className="flex overflow-x-auto snap-x snap-mandatory pb-1 md:pb-0 md:grid md:grid-cols-3 gap-3 sm:gap-4">
-                {orderedCampaignSlides.map((slide) => (
-                  <div
-                    key={slide.id}
-                    className="w-[calc(100vw-2.25rem)] max-w-[330px] sm:w-[300px] md:w-auto md:min-w-0 snap-start shrink-0 min-w-0 rounded-[10px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132]/40 p-3.5 sm:p-4 flex items-center justify-between gap-2.5 sm:gap-3 overflow-hidden transition-colors"
-                  >
-                    <div className="min-w-0 flex-1 space-y-1.5 overflow-hidden">
-                      <h3 className="text-sm sm:text-base font-bold text-[#0F172A] leading-tight truncate">
-                        {slide.title}
-                      </h3>
-                      <p className="text-[11px] sm:text-xs text-[#64748B] line-clamp-2 break-words">{slide.subtitle}</p>
-                      <div className="pt-0.5">
-                        <button
-                          type="button"
-                          onClick={slide.onAction}
-                          className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-[7px] text-xs font-bold transition-colors ${slide.ctaClass}`}
-                        >
-                          <span>{slide.ctaLabel}</span>
-                          <ArrowRight className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                    <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-[8px] overflow-hidden border border-[#E2E8F0] bg-[#F8FAFC] shrink-0 p-1">
-                      <img
-                        src={slide.imageUrl}
-                        alt={slide.title}
-                        className="crisp-studio-img w-full h-full object-cover rounded-[6px]"
-                      />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </section>
-
-            {/* Quick Category Buttons + Deals Filter Strip */}
-            <section className="flex flex-wrap items-center justify-between gap-2 border-y border-[#E5E7EB] py-3">
-              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-                {navCategories.map((cat) => {
-                  const active = selectedCategory === cat;
-                  return (
-                    <button
-                      key={cat}
-                      type="button"
-                      onClick={() => {
-                        setSelectedCategory(cat);
-                        setActiveAisleId(null);
-                      }}
-                      className={`px-3.5 py-1.5 rounded-[7px] border text-xs font-semibold whitespace-nowrap shrink-0 transition-colors min-h-[34px] ${
-                        active
-                          ? 'bg-[#0F5132] border-[#0F5132] text-white shadow-xs'
-                          : 'bg-[#FFFFFF] border-[#E5E7EB] text-[#334155] hover:bg-[#F8FAFC] hover:text-[#0F172A]'
-                      }`}
-                    >
-                      {cat}
-                    </button>
-                  );
-                })}
-              </div>
-              <button
-                type="button"
-                onClick={() => setDealsOnly((cur) => !cur)}
-                className={`px-3.5 py-1.5 rounded-[7px] border text-xs font-bold inline-flex items-center gap-1.5 transition-colors min-h-[34px] shrink-0 ${
-                  dealsOnly
-                    ? 'bg-[#DC2626] border-[#DC2626] text-white shadow-xs'
-                    : 'bg-[#FFFFFF] border-[#DC2626] text-[#DC2626] hover:bg-[#FEF2F2]'
-                }`}
+            {/* Compact Rolled-Up Search & Filter Bar when user searches/filters */}
+            {isSearchOrFilterActive && (
+              <section
+                aria-label="Active search results controls"
+                className="rounded-[10px] border border-[#BBF7D0] bg-[#FFFFFF] px-3.5 py-2.5 sm:px-4 sm:py-3 flex flex-wrap items-center justify-between gap-2 shadow-xs"
               >
-                <Tag className="w-3.5 h-3.5" />
-                {dealsOnly ? 'Showing Flash Deals Only' : 'Filter Promo Deals'}
-              </button>
-            </section>
-
-            {/* Flash Deals Highlight Row */}
-            {flashDeals.length > 0 && (
-              <section id="mall-flash-strip" className="space-y-3 sm:space-y-4">
-                <div className="flex items-baseline justify-between gap-4">
-                  <h2 className="text-base sm:text-lg font-bold tracking-tight text-[#0F172A]">
-                    Flash Deals &amp; Price Drops
-                  </h2>
-                  <span className="text-xs font-bold text-[#DC2626] font-mono tabular-nums">
-                    {flashDeals.length} active offers
+                <div className="min-w-0 flex flex-wrap items-center gap-2 text-xs">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-[#15803D] text-white font-semibold whitespace-nowrap shrink-0">
+                    <Search className="w-3.5 h-3.5" />
+                    {query.trim()
+                      ? `Results for "${query.trim()}"`
+                      : dealsOnly
+                        ? 'Flash Deals Filter'
+                        : selectedCategory !== 'All'
+                          ? selectedCategory
+                          : selectedCounty !== 'All'
+                            ? `${selectedTown ? `${selectedTown}, ` : ''}${selectedCounty}`
+                            : 'Filtered Results'}
+                  </span>
+                  <span className="text-[#334155] font-medium">
+                    {listings.length} item{listings.length === 1 ? '' : 's'}
+                    {stores.length > 0 ? ` · ${stores.length} store${stores.length === 1 ? '' : 's'}` : ''}
                   </span>
                 </div>
+                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setPromoBrowseExpanded((v) => !v)}
+                    className="px-3 py-1.5 rounded-[7px] border border-[#CBD5E1] bg-[#F8FAFC] hover:bg-[#F1F5F9] text-xs font-semibold text-[#0F172A] whitespace-nowrap transition-colors"
+                  >
+                    {promoBrowseExpanded ? 'Hide Departments' : 'Departments & Circulars'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuery('');
+                      setSelectedCategory('All');
+                      setActiveAisleId(null);
+                      setSelectedCounty('All');
+                      setSelectedTown('');
+                      setDealsOnly(false);
+                      setPromoBrowseExpanded(false);
+                    }}
+                    className="px-3 py-1.5 rounded-[7px] bg-[#E85D04] hover:bg-[#C2410C] text-white text-xs font-semibold whitespace-nowrap transition-colors"
+                  >
+                    Clear Filters
+                  </button>
+                </div>
+              </section>
+            )}
 
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2 sm:gap-4">
-                  {flashDeals.slice(0, 12).map((deal) => {
-                    const pr = effectiveListingUnitPrice(deal);
-                    const stockBadge = getStockPillBadge(deal, true);
-                    const storeSlug =
-                      deal.store_slug ||
-                      storeByUid.get(deal.vendor_uid)?.store_slug ||
-                      deal.vendor_uid;
-                    return (
-                      <article
-                        key={`deal_${deal.id}`}
-                        className="group rounded-[10px] border border-[#E5E7EB] bg-[#FFFFFF] overflow-hidden flex flex-col justify-between transition-all hover:border-[#E85D04] hover:shadow-xs"
+            {/* Upper Promotional & Department Sections — automatically rolled up while searching/filtering */}
+            {(!isSearchOrFilterActive || promoBrowseExpanded) && (
+              <>
+                {/* ---------------- (b) CATEGORIES GRID (LEFT 2/3) + STACKED PROMO BANNERS (RIGHT 1/3) ---------------- */}
+                <section className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 sm:gap-4 items-stretch">
+                  <div className="lg:col-span-8 rounded-[10px] border border-[#E5E7EB] bg-[#FFFFFF] p-4 sm:p-5 flex flex-col justify-between space-y-3 sm:space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h1 className="text-base sm:text-lg font-bold tracking-tight text-[#0F172A]">
+                          Shop by Supermarket Department
+                        </h1>
+                        <p className="text-[11px] sm:text-xs text-[#64748B]">
+                          Direct store pricing with M-Pesa Till, STK Push &amp; Counter Pickup
+                        </p>
+                      </div>
+                      {(activeAisleId || dealsOnly || selectedCategory !== 'All' || query) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveAisleId(null);
+                            setSelectedCategory('All');
+                            setQuery('');
+                            setDealsOnly(false);
+                            setPromoBrowseExpanded(false);
+                          }}
+                          className="px-3 py-1 rounded-[7px] border border-[#E5E7EB] text-xs font-semibold text-[#0F172A] hover:bg-[#F8FAFC] whitespace-nowrap shrink-0"
+                        >
+                          Show All
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="flex overflow-x-auto pb-1 sm:pb-0 sm:grid sm:grid-cols-5 gap-2 sm:gap-2.5">
+                      {MALL_AISLE_CATEGORIES.map((aisle) => {
+                        const isActive = activeAisleId === aisle.id;
+                        return (
+                          <button
+                            key={aisle.id}
+                            type="button"
+                            onClick={() => handleSelectAisle(aisle)}
+                            className={`group min-w-[96px] sm:min-w-0 shrink-0 rounded-[9px] border p-2.5 sm:p-3 text-left transition-all flex flex-col justify-between min-h-[76px] sm:min-h-[96px] ${
+                              isActive
+                                ? 'bg-[#FFF7ED] border-[#E85D04] shadow-xs'
+                                : `bg-[#FFFFFF] hover:bg-[#F8FAFC] ${aisle.accentBorder}`
+                            }`}
+                          >
+                            <div
+                              className={`w-8 h-8 sm:w-9 sm:h-9 rounded-[7px] flex items-center justify-center transition-transform group-hover:scale-105 ${aisle.accentBg} ${aisle.accentText}`}
+                            >
+                              {aisle.icon}
+                            </div>
+                            <div className="mt-1.5 sm:mt-2">
+                              <p className="text-[11px] sm:text-xs font-bold text-[#0F172A] leading-tight truncate">
+                                {aisle.label}
+                              </p>
+                              <p className="hidden sm:block text-[10px] text-[#64748B] truncate mt-0.5">
+                                {aisle.sublabel}
+                              </p>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Right 1/3: Two Stacked Supermarket Flyer Promo Cards */}
+                  <div className="lg:col-span-4 grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-col gap-2.5 sm:gap-3 justify-between">
+                    {sponsoredPromoPair.map((card) => (
+                      <div
+                        key={card.id}
+                        className="relative flex-1 rounded-[10px] border border-[#E5E7EB] bg-[#FFFFFF] hover:border-[#0F5132]/40 p-3.5 sm:p-4 overflow-hidden flex items-center justify-between gap-3 min-h-[116px] sm:min-h-[144px] transition-colors"
                       >
-                        <div>
-                          <ProductStudioImageBox
-                            imageUrl={deal.image_url}
-                            title={deal.product}
-                            category={deal.category}
-                            hasDeal={pr.hasDeal}
-                            discountPct={pr.discountPct}
-                            stockBadge={stockBadge}
-                            onQuickAdd={() => handleAddToBag(deal)}
+                        <div className="min-w-0 flex-1 space-y-1.5">
+                          <span className={`inline-block px-2 py-0.5 rounded-[5px] text-[10px] font-bold uppercase tracking-wide ${card.badgeClass}`}>
+                            {card.badge}
+                          </span>
+                          <h2 className="text-xs sm:text-sm font-bold leading-snug line-clamp-2 text-[#0F172A]">
+                            {card.title}
+                          </h2>
+                          {card.savings && card.savings.hasPromo && (
+                            <div className="inline-flex flex-wrap items-center gap-1.5 font-mono tabular-nums">
+                              <span className="px-1.5 py-0.5 rounded-[4px] bg-[#DC2626] text-white text-xs font-bold">
+                                {formatKesAmount(card.savings.current)}
+                              </span>
+                              {card.savings.hasDiscount && (
+                                <>
+                                  <span className="text-[11px] text-[#6B7280] line-through">
+                                    {formatKesAmount(card.savings.original)}
+                                  </span>
+                                  <span className="px-1.5 py-0.5 rounded-[4px] bg-[#ECFDF5] border border-[#BBF7D0] text-[#0F5132] text-[10px] font-bold">
+                                    Save {formatKesAmount(card.savings.savedAmount)}
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                          )}
+                          <p className="text-[11px] text-[#64748B] line-clamp-1">{card.subtitle}</p>
+                          <div className="pt-0.5">
+                            <button
+                              type="button"
+                              onClick={card.onShop}
+                              className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-[7px] text-xs font-bold whitespace-nowrap transition-colors ${card.ctaClass}`}
+                            >
+                              <span>Shop Deal</span>
+                              <ChevronRight className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                        <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-[8px] overflow-hidden border border-[#E5E7EB] bg-[#F8FAFC] shrink-0 p-1">
+                          <img
+                            src={card.imageUrl}
+                            alt={card.title}
+                            referrerPolicy="no-referrer"
+                            className="crisp-studio-img w-full h-full object-cover rounded-[6px]"
                           />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+
+                {/* ---------------- (c) 3-COLUMN FEATURED OFFERS CAROUSEL ---------------- */}
+                <section className="space-y-2.5 sm:space-y-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <h2 className="text-sm sm:text-base font-bold text-[#0F172A] tracking-tight">
+                      Weekly Supermarket Circulars &amp; Featured Offers
+                    </h2>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        aria-label="Previous campaign slide"
+                        onClick={() =>
+                          setCampaignSlideIdx(
+                            (i) => (i - 1 + campaignSlides.length) % campaignSlides.length
+                          )
+                        }
+                        className="w-7 h-7 sm:w-8 sm:h-8 rounded-[7px] border border-[#E5E7EB] bg-[#FFFFFF] hover:bg-[#F8FAFC] flex items-center justify-center text-[#0F172A]"
+                      >
+                        <ChevronLeft className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Next campaign slide"
+                        onClick={() =>
+                          setCampaignSlideIdx((i) => (i + 1) % campaignSlides.length)
+                        }
+                        className="w-7 h-7 sm:w-8 sm:h-8 rounded-[7px] border border-[#E5E7EB] bg-[#FFFFFF] hover:bg-[#F8FAFC] flex items-center justify-center text-[#0F172A]"
+                      >
+                        <ChevronRight className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex overflow-x-auto snap-x snap-mandatory pb-1 md:pb-0 md:grid md:grid-cols-3 gap-3 sm:gap-4">
+                    {orderedCampaignSlides.map((slide) => (
+                      <div
+                        key={slide.id}
+                        className="w-[calc(100vw-2.25rem)] max-w-[330px] sm:w-[300px] md:w-auto md:min-w-0 snap-start shrink-0 min-w-0 rounded-[10px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132]/40 p-3.5 sm:p-4 flex items-center justify-between gap-2.5 sm:gap-3 overflow-hidden transition-colors"
+                      >
+                        <div className="min-w-0 flex-1 space-y-1.5 overflow-hidden">
+                          <h3 className="text-sm sm:text-base font-bold text-[#0F172A] leading-tight truncate">
+                            {slide.title}
+                          </h3>
+                          <p className="text-[11px] sm:text-xs text-[#64748B] line-clamp-2 break-words">{slide.subtitle}</p>
+                          <div className="pt-0.5">
+                            <button
+                              type="button"
+                              onClick={slide.onAction}
+                              className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-[7px] text-xs font-bold whitespace-nowrap transition-colors ${slide.ctaClass}`}
+                            >
+                              <span>{slide.ctaLabel}</span>
+                              <ArrowRight className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                        <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-[8px] overflow-hidden border border-[#E2E8F0] bg-[#F8FAFC] shrink-0 p-1">
+                          <img
+                            src={slide.imageUrl}
+                            alt={slide.title}
+                            className="crisp-studio-img w-full h-full object-cover rounded-[6px]"
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+
+                {/* Quick Category Buttons + Deals Filter Strip */}
+                <section className="flex flex-wrap items-center justify-between gap-2 border-y border-[#E5E7EB] py-3">
+                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 max-w-full">
+                    {navCategories.map((cat) => {
+                      const active = selectedCategory === cat;
+                      return (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => {
+                            setSelectedCategory(cat);
+                            setActiveAisleId(null);
+                          }}
+                          className={`px-3.5 py-1.5 rounded-[7px] border text-xs font-semibold whitespace-nowrap shrink-0 transition-colors min-h-[34px] ${
+                            active
+                              ? 'bg-[#0F5132] border-[#0F5132] text-white shadow-xs'
+                              : 'bg-[#FFFFFF] border-[#E5E7EB] text-[#334155] hover:bg-[#F8FAFC] hover:text-[#0F172A]'
+                          }`}
+                        >
+                          {cat}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setDealsOnly((cur) => !cur)}
+                    className={`px-3.5 py-1.5 rounded-[7px] border text-xs font-bold inline-flex items-center gap-1.5 transition-colors min-h-[34px] shrink-0 whitespace-nowrap ${
+                      dealsOnly
+                        ? 'bg-[#DC2626] border-[#DC2626] text-white shadow-xs'
+                        : 'bg-[#FFFFFF] border-[#DC2626] text-[#DC2626] hover:bg-[#FEF2F2]'
+                    }`}
+                  >
+                    <Tag className="w-3.5 h-3.5" />
+                    {dealsOnly ? 'Showing Flash Deals Only' : 'Filter Promo Deals'}
+                  </button>
+                </section>
+
+                {/* Flash Deals Highlight Row */}
+                {flashDeals.length > 0 && (
+                  <section id="mall-flash-strip" className="space-y-3 sm:space-y-4">
+                    <div className="flex items-baseline justify-between gap-4">
+                      <h2 className="text-base sm:text-lg font-bold tracking-tight text-[#0F172A]">
+                        Flash Deals &amp; Price Drops
+                      </h2>
+                      <span className="text-xs font-bold text-[#DC2626] font-mono tabular-nums">
+                        {flashDeals.length} active offers
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2 sm:gap-4">
+                      {flashDeals.slice(0, 12).map((deal) => {
+                        const pr = effectiveListingUnitPrice(deal);
+                        const stockBadge = getStockPillBadge(deal, true);
+                        const storeSlug =
+                          deal.store_slug ||
+                          storeByUid.get(deal.vendor_uid)?.store_slug ||
+                          deal.vendor_uid;
+                        return (
+                          <article
+                            key={`deal_${deal.id}`}
+                            className="group rounded-[10px] border border-[#E5E7EB] bg-[#FFFFFF] overflow-hidden flex flex-col justify-between transition-all hover:border-[#E85D04] hover:shadow-xs"
+                          >
+                            <div>
+                              <ProductCardMedia
+                                imageUrl={deal.image_url}
+                                title={deal.product}
+                                category={deal.category}
+                                hasDeal={pr.hasDeal}
+                                discountPct={pr.discountPct}
+                                stockBadge={stockBadge}
+                                onQuickAdd={() => handleAddToBag(deal)}
+                              />
                           <div className="p-2.5 sm:p-3 space-y-1">
                             <PromoPriceDisplay
                               hasDeal={pr.hasDeal}
@@ -1797,20 +1887,26 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                 </div>
               </section>
             )}
+              </>
+            )}
 
-            {/* ---------------- (d) PRODUCT CARDS CATALOG GRID ---------------- */}
+            {/* ---------------- (d) PRODUCT & SERVICE CATALOG GRID ---------------- */}
             <section id="mall-catalog-grid" className="space-y-3 sm:space-y-4">
-              <div className="flex items-baseline justify-between gap-4">
+              <div className="flex flex-wrap items-baseline justify-between gap-2 sm:gap-4">
                 <div>
                   <h2 className="text-base sm:text-lg font-bold tracking-tight text-[#0F172A]">
-                    {dealsOnly ? 'Discounted Store Offers' : 'Merchant Catalog'}
+                    {query.trim()
+                      ? `Matching Products & Services for "${query.trim()}"`
+                      : dealsOnly
+                        ? 'Discounted Store Offers'
+                        : 'Merchant Catalog'}
                   </h2>
                   <p className="text-[11px] sm:text-xs text-[#64748B] mt-0.5">
                     Tap + to add to bag or Message to claim an in-store voucher
                   </p>
                 </div>
                 <span className="text-xs font-semibold text-[#64748B] font-mono tabular-nums shrink-0">
-                  {listings.length} products
+                  {listings.length} items
                 </span>
               </div>
 
@@ -1819,7 +1915,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((n) => (
                     <div
                       key={n}
-                      className="rounded-[10px] border border-[#E5E7EB] bg-[#FFFFFF] h-56 sm:h-72 animate-pulse"
+                      className="rounded-[10px] border border-[#E5E7EB] bg-[#F8FAFC] h-56 sm:h-72"
                     />
                   ))}
                 </div>
@@ -1836,7 +1932,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                 </div>
               ) : listings.length === 0 ? (
                 <div className="rounded-[10px] border border-[#E5E7EB] bg-[#FFFFFF] p-10 text-center space-y-2">
-                  <p className="text-sm font-semibold text-[#0F172A]">No matching products found</p>
+                  <p className="text-sm font-semibold text-[#0F172A]">No matching products or services found</p>
                   <p className="text-xs text-[#64748B]">
                     Try clearing your search, county, aisle, or Promo Deals filter.
                   </p>
@@ -1849,6 +1945,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                       setSelectedCounty('All');
                       setSelectedTown('');
                       setDealsOnly(false);
+                      setPromoBrowseExpanded(false);
                     }}
                     className="mt-2 px-4 py-2 rounded-[7px] bg-[#E85D04] text-white text-xs font-semibold"
                   >
@@ -1870,7 +1967,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                         className="group rounded-[10px] border border-[#E5E7EB] bg-[#FFFFFF] overflow-hidden flex flex-col justify-between transition-all hover:border-[#0F5132] hover:shadow-xs"
                       >
                         <div>
-                          <ProductStudioImageBox
+                          <ProductCardMedia
                             imageUrl={item.image_url}
                             title={item.product}
                             category={item.category}

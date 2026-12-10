@@ -12,7 +12,6 @@ import {
   RefreshCw,
   ShieldCheck,
   Smartphone,
-  Sparkles,
   Unlink,
 } from 'lucide-react';
 import {
@@ -563,7 +562,7 @@ export const BankReconciliationConsole: React.FC<BankReconciliationConsoleProps>
               onClick={() => void handleAutoMatch()}
               className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
             >
-              <Sparkles className="w-3.5 h-3.5" />
+              <GitCompare className="w-3.5 h-3.5" />
               Auto-Match
             </button>
           </div>

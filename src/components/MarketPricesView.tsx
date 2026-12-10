@@ -1994,10 +1994,14 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                             <span />
                           )}
                           <span
-                            className={`px-1.5 py-0.5 rounded-[4px] text-[10px] font-mono font-semibold tabular-nums whitespace-nowrap shrink-0 ${
+                            className={`px-2 py-0.5 rounded-[5px] text-[10.5px] font-sans font-semibold tracking-normal leading-tight whitespace-nowrap shrink-0 ${
                               rawBadge.tier === 'out'
-                                ? 'bg-[#F8FAFC] text-[#64748B] border border-[#E2E8F0]'
-                                : 'bg-[#ECFDF5] text-[#0F5132] border border-[#BBF7D0]'
+                                ? 'bg-[#475569] text-white'
+                                : rawBadge.tier === 'critical'
+                                  ? 'bg-[#EA580C] text-white'
+                                  : rawBadge.tier === 'moderate'
+                                    ? 'bg-[#D97706] text-white'
+                                    : 'bg-[#15803D] text-white'
                             }`}
                           >
                             {stockLabel}
@@ -4026,7 +4030,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                             </div>
 
                             <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E5E7EB]">
-                              <span className={`px-2 py-0.5 rounded-[4px] text-[11px] font-mono font-semibold ${stockBadge.badgeClass}`}>
+                              <span className={`px-2 py-0.5 rounded-[5px] text-[11px] font-sans font-semibold tracking-normal leading-tight ${stockBadge.badgeClass}`}>
                                 {stockBadge.label}
                               </span>
                               <div className="flex items-center gap-1.5">
@@ -5057,10 +5061,14 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                     </span>
                   )}
                   <span
-                    className={`absolute top-3 right-3 z-10 px-2 py-0.5 rounded-[5px] text-[11px] font-mono font-semibold tabular-nums ${
+                    className={`absolute top-3 right-3 z-10 px-2.5 py-0.5 rounded-[5px] text-[11px] font-sans font-semibold tracking-normal leading-tight ${
                       rawBadge.tier === 'out'
-                        ? 'bg-[#F8FAFC] text-[#64748B] border border-[#E2E8F0]'
-                        : 'bg-[#ECFDF5] text-[#0F5132] border border-[#A7F3D0]'
+                        ? 'bg-[#475569] text-white'
+                        : rawBadge.tier === 'critical'
+                          ? 'bg-[#EA580C] text-white'
+                          : rawBadge.tier === 'moderate'
+                            ? 'bg-[#D97706] text-white'
+                            : 'bg-[#15803D] text-white'
                     }`}
                   >
                     {stockLabel}

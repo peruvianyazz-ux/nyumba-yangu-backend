@@ -268,7 +268,7 @@ export const BomProductionConsole: React.FC<BomProductionConsoleProps> = ({
       <div className="rounded-xl border border-slate-200 bg-white p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h3 className="text-base font-bold text-slate-900">
-            Bill of Materials (BOM) &amp; Production Order Engine
+            Bill of Materials (BOM) &amp; Production Orders
           </h3>
           <p className="text-xs text-slate-500">
             Raw Materials (1300) -&gt; Work-in-Progress (1345) -&gt; Finished Goods (1300) with standard cost variances (5112).
@@ -286,7 +286,7 @@ export const BomProductionConsole: React.FC<BomProductionConsoleProps> = ({
                   : 'bg-slate-100 border-slate-300 text-slate-700'
               }`}
             >
-              Engine: {engineEnabled ? 'ON' : 'OFF'}
+              Production: {engineEnabled ? 'ON' : 'OFF'}
             </button>
           )}
           <button

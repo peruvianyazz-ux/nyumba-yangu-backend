@@ -766,7 +766,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
   const showEventsTab = tab === 'events';
   return (
     <div className="space-y-4">
-      {/* Smart Cart & Trips Studio Hero */}
+      {/* Shopping Trips & Errands Hero */}
       <div className="relative rounded-3xl overflow-hidden shadow-md min-h-[188px] flex items-center">
         <img
           src={CONSUMER_GALLERY_BANNERS.luxuryShoppingBags}
@@ -782,7 +782,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
             <div>
               <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-sky-300">
-                Trips, Errands &amp; Smart Cart Studio
+                Shopping Lists &amp; Errand Trips
               </p>
               <h2 className="mt-1 text-xl sm:text-2xl font-bold text-white tracking-tight">
                 Plan Store Visits &amp; Checklist Budgets
