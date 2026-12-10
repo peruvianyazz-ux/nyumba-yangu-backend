@@ -11,7 +11,6 @@ import {
   Lock,
   Plus,
   RefreshCw,
-  Ruler,
   Search,
   SlidersHorizontal,
   Store,
@@ -46,10 +45,18 @@ import { WorkflowDesignerPanel } from './workflows/WorkflowDesignerPanel.tsx';
 import { ProduceGroceriesConsole } from './produce/ProduceGroceriesConsole.tsx';
 import { FoodCafeConsole } from './food/FoodCafeConsole.tsx';
 import { SalonServicesConsole } from './salon/SalonServicesConsole.tsx';
-import { FleetTransportConsole } from './fleet/FleetTransportConsole.tsx';
+import { FleetTransportConsole, type FleetSubTab } from './fleet/FleetTransportConsole.tsx';
 import { BuildingHardwareConsole, type HardwareSubTab } from './hardware/BuildingHardwareConsole.tsx';
-import { HardwareErpQuickStrip } from './hardware/HardwareMiniappLauncher.tsx';
 import { WarrantyServiceConsole } from './warranty/WarrantyServiceConsole.tsx';
+import {
+  ApparelFashionConsole,
+  type ApparelConsoleSubTab,
+} from './apparelFashion/ApparelFashionConsole.tsx';
+import {
+  VerticalErpQuickStrip,
+  getVerticalBlueprint,
+  type VerticalErpModuleId,
+} from './verticals/VerticalWorkspaceLauncher.tsx';
 import {
   exportBankLoanReadinessDossierPdf,
   exportErpExcelWorkbook,
@@ -93,6 +100,11 @@ interface BusinessErpPanelProps {
   isReadOnlyRole?: boolean;
   mediaStorageMode?: MediaStorageMode;
   requestedHardwareLink?: { subTab?: HardwareSubTab; nonce: number } | null;
+  requestedVerticalLink?: {
+    erpTab: VerticalErpModuleId;
+    subTab?: string;
+    nonce: number;
+  } | null;
   onUpdateProfile: (patch: Partial<VendorProfile>) => Promise<void>;
   onNotify: (msg: string, tone?: 'ok' | 'err') => void;
   onOpenUpgradeTab?: () => void;
@@ -128,7 +140,8 @@ type ErpWorkspaceTab =
   | 'salon'
   | 'fleet'
   | 'hardware'
-  | 'warranty';
+  | 'warranty'
+  | 'apparel_fashion';
 
 type ErpCategoryId = 'overview' | 'ledgers' | 'operations' | 'compliance' | 'planning';
 type ErpRoleView = 'owner' | 'accountant' | 'inventory' | 'sales' | 'auditor';
@@ -284,6 +297,13 @@ const WORKSPACE_TABS: ReadonlyArray<{
     shortLabel: 'Warranty & Repairs',
     category: 'operations',
     description: 'Serial/IMEI capture, warranty registrations, accessory compatibility, repairs, refurb grading, replacements, supplier claims & provisions',
+  },
+  {
+    id: 'apparel_fashion',
+    label: 'Apparel, Fashion & Jewellery',
+    shortLabel: 'Size Grid & Jewellery',
+    category: 'operations',
+    description: '2D Size×Colour bulk grids, style/season collections, markdown schedules, multi-location stock, precious-metal/gem specs, R2 certificates, custom orders, repairs, reservations & high-value approvals',
   },
   {
     id: 'procurement',
@@ -480,6 +500,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
   isReadOnlyRole = false,
   mediaStorageMode = 'd1_inline_webp',
   requestedHardwareLink = null,
+  requestedVerticalLink = null,
   onUpdateProfile,
   onNotify,
   onOpenUpgradeTab,
@@ -497,21 +518,50 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
 
   const [periodYm, setPeriodYm] = useState<string>(() => periodYmFromDate());
   const [currency, setCurrency] = useState<ErpCurrencyCode>('KES');
-  const isBuildingVertical = useMemo(
-    () => normalizeBusinessVerticalId(businessType) === 'Building & Construction',
+  const normalizedVertical = useMemo(
+    () => normalizeBusinessVerticalId(businessType),
     [businessType]
   );
+  const verticalBlueprint = useMemo(
+    () => getVerticalBlueprint(normalizedVertical),
+    [normalizedVertical]
+  );
   const [workspaceTab, setWorkspaceTab] = useState<ErpWorkspaceTab>(() =>
-    requestedHardwareLink
-      ? 'hardware'
-      : ERP_ROLE_PRESETS[loadStoredRoleView(businessUid, isReadOnlyRole)].defaultTab
+    requestedVerticalLink
+      ? requestedVerticalLink.erpTab
+      : requestedHardwareLink
+        ? 'hardware'
+        : ERP_ROLE_PRESETS[loadStoredRoleView(businessUid, isReadOnlyRole)].defaultTab
   );
   const [hardwareSubTabReq, setHardwareSubTabReq] = useState<{
     subTab: HardwareSubTab | null;
     nonce: number;
   }>(() => ({
-    subTab: requestedHardwareLink?.subTab || null,
-    nonce: requestedHardwareLink?.nonce || 0,
+    subTab:
+      requestedVerticalLink?.erpTab === 'hardware'
+        ? (requestedVerticalLink.subTab as HardwareSubTab | undefined) || null
+        : requestedHardwareLink?.subTab || null,
+    nonce: requestedVerticalLink?.nonce || requestedHardwareLink?.nonce || 0,
+  }));
+  const [apparelSubTabReq, setApparelSubTabReq] = useState<{
+    subTab: ApparelConsoleSubTab | undefined;
+    nonce: number;
+  }>(() => ({
+    subTab:
+      requestedVerticalLink?.erpTab === 'apparel_fashion'
+        ? (requestedVerticalLink.subTab as ApparelConsoleSubTab | undefined)
+        : undefined,
+    nonce: requestedVerticalLink?.nonce || 0,
+  }));
+  const [fleetSubTabReq, setFleetSubTabReq] = useState<{
+    subTab: FleetSubTab | undefined;
+    nonce: number;
+  }>(() => ({
+    subTab:
+      requestedVerticalLink?.erpTab === 'fleet'
+        ? (requestedVerticalLink.subTab as FleetSubTab | undefined)
+        : undefined,
+    nonce: requestedVerticalLink?.nonce || 0,
   }));
   const [statementTab, setStatementTab] = useState<StatementTab>('pnl');
 
@@ -524,6 +574,27 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
       });
     }
   }, [requestedHardwareLink]);
+
+  useEffect(() => {
+    if (!requestedVerticalLink?.nonce) return;
+    setWorkspaceTab(requestedVerticalLink.erpTab);
+    if (requestedVerticalLink.erpTab === 'hardware') {
+      setHardwareSubTabReq({
+        subTab: (requestedVerticalLink.subTab as HardwareSubTab | undefined) || null,
+        nonce: requestedVerticalLink.nonce,
+      });
+    } else if (requestedVerticalLink.erpTab === 'apparel_fashion') {
+      setApparelSubTabReq({
+        subTab: requestedVerticalLink.subTab as ApparelConsoleSubTab | undefined,
+        nonce: requestedVerticalLink.nonce,
+      });
+    } else if (requestedVerticalLink.erpTab === 'fleet') {
+      setFleetSubTabReq({
+        subTab: requestedVerticalLink.subTab as FleetSubTab | undefined,
+        nonce: requestedVerticalLink.nonce,
+      });
+    }
+  }, [requestedVerticalLink]);
 
   const activeModuleMeta = useMemo(
     () => WORKSPACE_TABS.find((t) => t.id === workspaceTab) || WORKSPACE_TABS[0],
@@ -890,11 +961,9 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
 
   const categoryModules = useMemo(() => {
     const filtered = WORKSPACE_TABS.filter((t) => t.category === activeCategory);
-    if (isBuildingVertical && activeCategory === 'operations') {
-      return [...filtered].sort((a, b) => (a.id === 'hardware' ? -1 : b.id === 'hardware' ? 1 : 0));
-    }
-    return filtered;
-  }, [activeCategory, isBuildingVertical]);
+    const preferred = verticalBlueprint.primaryErpTab;
+    return [...filtered].sort((a, b) => (a.id === preferred ? -1 : b.id === preferred ? 1 : 0));
+  }, [activeCategory, verticalBlueprint.primaryErpTab]);
 
   const filteredDrawerModules = useMemo(() => {
     const q = moduleFilterQuery.trim().toLowerCase();
@@ -1007,20 +1076,24 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
               <span>Modules</span>
             </button>
 
-            {isBuildingVertical && (
-              <button
-                type="button"
-                onClick={() => setWorkspaceTab('hardware')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] border text-xs font-semibold min-h-[36px] whitespace-nowrap transition-colors ${
-                  workspaceTab === 'hardware'
-                    ? 'bg-[#ECFDF5] border-[#0F5132] text-[#0F5132]'
-                    : 'bg-[#FFFFFF] border-[#E2E8F0] hover:bg-[#F5F5F4] text-[#0F172A]'
-                }`}
-              >
-                <Ruler className="w-3.5 h-3.5 text-[#0F5132]" />
-                <span>Hardware &amp; BOQ</span>
-              </button>
-            )}
+            {(() => {
+              const PrimaryIcon = verticalBlueprint.primaryIcon;
+              const targetTab = verticalBlueprint.primaryErpTab;
+              return (
+                <button
+                  type="button"
+                  onClick={() => setWorkspaceTab(targetTab)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] border text-xs font-semibold min-h-[36px] whitespace-nowrap transition-colors ${
+                    workspaceTab === targetTab
+                      ? 'bg-[#ECFDF5] border-[#0F5132] text-[#0F5132]'
+                      : 'bg-[#FFFFFF] border-[#E2E8F0] hover:bg-[#F5F5F4] text-[#0F172A]'
+                  }`}
+                >
+                  <PrimaryIcon className="w-3.5 h-3.5 text-[#0F5132]" />
+                  <span>{verticalBlueprint.moreTileTitle}</span>
+                </button>
+              );
+            })()}
 
             {workspaceTab === 'statements' && (
               <button
@@ -1226,6 +1299,8 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
           sessionToken={sessionToken}
           businessUid={businessUid}
           isReadOnlyRole={isReadOnlyRole}
+          initialSubTab={fleetSubTabReq.subTab}
+          requestedNonce={fleetSubTabReq.nonce}
           onNotify={onNotify}
           onRefreshErp={() => void loadErp(true)}
         />
@@ -1251,6 +1326,17 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
           isReadOnlyRole={isReadOnlyRole}
           onNotify={onNotify}
           onRefreshErp={() => void loadErp(true)}
+        />
+      )}
+
+      {workspaceTab === 'apparel_fashion' && (
+        <ApparelFashionConsole
+          sessionToken={sessionToken}
+          currentActorUid={businessUid}
+          verticalName={normalizedVertical}
+          initialSubTab={apparelSubTabReq.subTab}
+          requestedNonce={apparelSubTabReq.nonce}
+          onNotify={onNotify}
         />
       )}
 
@@ -1394,14 +1480,28 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
         </div>
       ) : (
         <>
-          {isBuildingVertical && (
-            <HardwareErpQuickStrip
-              onSelectSubTab={(subTab) => {
-                setWorkspaceTab('hardware');
-                setHardwareSubTabReq((prev) => ({ subTab, nonce: prev.nonce + 1 }));
-              }}
-            />
-          )}
+          <VerticalErpQuickStrip
+            verticalId={normalizedVertical}
+            onSelectErpModule={(erpTab, subTab) => {
+              setWorkspaceTab(erpTab);
+              if (erpTab === 'hardware') {
+                setHardwareSubTabReq((prev) => ({
+                  subTab: (subTab as HardwareSubTab | undefined) || null,
+                  nonce: prev.nonce + 1,
+                }));
+              } else if (erpTab === 'apparel_fashion') {
+                setApparelSubTabReq((prev) => ({
+                  subTab: subTab as ApparelConsoleSubTab | undefined,
+                  nonce: prev.nonce + 1,
+                }));
+              } else if (erpTab === 'fleet') {
+                setFleetSubTabReq((prev) => ({
+                  subTab: subTab as FleetSubTab | undefined,
+                  nonce: prev.nonce + 1,
+                }));
+              }
+            }}
+          />
 
           {/* ---------------- FREE TIER PREVIEW GATE ---------------- */}
           {accessLevel === 'preview' && (

@@ -8,6 +8,7 @@ export type RuleFlow =
   | 'pos_refund'
   | 'purchase_order'
   | 'stock_adjustment'
+  | 'high_value_stock_adjustment'
   | 'supplier_invoice_payment'
   | 'expense';
 
@@ -342,6 +343,26 @@ export function buildDefaultSeedBusinessRules(
       verification_status: 'NEEDS_VERIFICATION',
       active: 1,
       note: 'Editable example: submitter cannot approve own expense',
+      created_by: businessId,
+      created_at: nowIso,
+      updated_at: nowIso,
+    },
+    {
+      id: `rule_hvstk_${businessId}`,
+      business_id: businessId,
+      branch_id: '*',
+      flow: 'high_value_stock_adjustment',
+      name: 'High-value fashion or jewellery stock adjustment requires supervisor approval',
+      metric: 'high_value_flagged',
+      op: 'gte',
+      threshold: 1,
+      action: 'require_approval',
+      required_approvals: 1,
+      effective_from: '2026-01-01',
+      effective_to: null,
+      verification_status: 'NEEDS_VERIFICATION',
+      active: 1,
+      note: 'Requires manager approval before modifying high-value jewellery, designer bags, or watches',
       created_by: businessId,
       created_at: nowIso,
       updated_at: nowIso,

@@ -353,7 +353,13 @@ import { SummaryView } from './SummaryView.tsx';
 import { WholesaleDeskPanel, type WholesaleDeskTab } from './WholesaleDeskPanel.tsx';
 import { BusinessErpPanel } from './BusinessErpPanel.tsx';
 import type { HardwareSubTab } from './hardware/BuildingHardwareConsole.tsx';
-import { HardwareMoreGridCard, HardwareQuickAccessBar } from './hardware/HardwareMiniappLauncher.tsx';
+import { VerticalIntakeWorkspace } from './verticals/VerticalIntakeWorkspace.tsx';
+import {
+  VerticalMoreGridCard,
+  VerticalQuickAccessBar,
+  getVerticalBlueprint,
+  type VerticalErpModuleId,
+} from './verticals/VerticalWorkspaceLauncher.tsx';
 import { BranchStaffRoleManager } from './orgRbac/BranchStaffRoleManager.tsx';
 import {
   GovernanceCenterModal,
@@ -648,8 +654,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const [declineB2bReason, setDeclineB2bReason] = useState<string>('');
   const [loadedB2bOrder, setLoadedB2bOrder] = useState<B2bRestockOrder | null>(null);
   const [purchasesSubTab, setPurchasesSubTab] = useState<
-    'receive' | 'followup' | 'direct' | 'history'
-  >('receive');
+    'vertical_desk' | 'receive' | 'followup' | 'direct' | 'history'
+  >('vertical_desk');
   const [selectedReceiveOrderId, setSelectedReceiveOrderId] = useState<string>('');
   const [receiveDraftDate, setReceiveDraftDate] = useState<string>(todayIsoDate());
   const [receiveDraftPaymentStatus, setReceiveDraftPaymentStatus] = useState<'paid' | 'credit'>(
@@ -798,6 +804,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   }>({ open: false, tab: 'quote' });
   const [hardwareDeskLink, setHardwareDeskLink] = useState<{
     subTab?: HardwareSubTab;
+    nonce: number;
+  } | null>(null);
+  const [verticalDeskLink, setVerticalDeskLink] = useState<{
+    erpTab: VerticalErpModuleId;
+    subTab?: string;
     nonce: number;
   } | null>(null);
 
@@ -7149,6 +7160,104 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           sales: 'B2B / Van POS',
           market: 'B2B Market',
         };
+      case 'Clothes & Shoes':
+        return {
+          purchases: 'Size Grid & Drops',
+          inventory: 'Sizes & Colours',
+          sales: 'Boutique POS',
+          market: 'Fashion Market',
+        };
+      case 'Fashion':
+        return {
+          purchases: 'Vault & Bespoke',
+          inventory: 'Jewellery & Couture',
+          sales: 'Atelier POS',
+          market: 'Luxury Market',
+        };
+      case 'Building & Construction':
+        return {
+          purchases: 'Hardware & Yard',
+          inventory: 'Timber & Steel',
+          sales: 'Counter & BOQ',
+          market: 'B2B Yard Market',
+        };
+      case 'Electronics':
+        return {
+          purchases: 'Serial / IMEI Desk',
+          inventory: 'IMEI & Devices',
+          sales: 'Tech POS',
+          market: 'Tech Distributors',
+        };
+      case 'Utilities & Tools':
+        return {
+          purchases: 'Tools & Hire',
+          inventory: 'Tools & Spares',
+          sales: 'Hire & Counter',
+          market: 'Industrial Supply',
+        };
+      case 'Real Estate':
+        return {
+          purchases: 'Units & Leases',
+          inventory: 'Property Units',
+          sales: 'Rent & Receipts',
+          market: 'Materials & Vendors',
+        };
+      case 'ISPs':
+        return {
+          purchases: 'Routers & CPE',
+          inventory: 'CPE & Fiber Stock',
+          sales: 'Plans & Billing',
+          market: 'Network Suppliers',
+        };
+      case 'Energy':
+        return {
+          purchases: 'Cylinders & Solar',
+          inventory: 'Gas & Solar Stock',
+          sales: 'Refill & Solar POS',
+          market: 'Energy Depots',
+        };
+      case 'Agrovet & Farm':
+        return {
+          purchases: 'Batch & Vet Intake',
+          inventory: 'FEFO & Feeds',
+          sales: 'Agrovet POS',
+          market: 'Agro Suppliers',
+        };
+      case 'Pharmacy & Chemists':
+        return {
+          purchases: 'Batch & FEFO',
+          inventory: 'Dispensary FEFO',
+          sales: 'Dispensary POS',
+          market: 'Pharma Distributors',
+        };
+      case 'Furniture':
+        return {
+          purchases: 'Timber & Orders',
+          inventory: 'Workshop & Stock',
+          sales: 'Showroom POS',
+          market: 'Timber & Fabric',
+        };
+      case 'Home Accessories':
+        return {
+          purchases: 'Decor Drops',
+          inventory: 'Finishes & Sets',
+          sales: 'Showroom POS',
+          market: 'Decor Suppliers',
+        };
+      case 'Kitchen':
+        return {
+          purchases: 'Cookware Intake',
+          inventory: 'Appliances & Sets',
+          sales: 'Kitchen POS',
+          market: 'Cookware Market',
+        };
+      case 'School':
+        return {
+          purchases: 'Uniform & Term',
+          inventory: 'Uniform Sizes',
+          sales: 'School Shop POS',
+          market: 'Uniform Mills',
+        };
       default:
         return {
           purchases: 'Purchases',
@@ -8139,6 +8248,21 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
+                      onClick={() => setPurchasesSubTab('vertical_desk')}
+                      className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors min-h-[38px] ${
+                        purchasesSubTab === 'vertical_desk'
+                          ? 'bg-[#0F172A] text-white shadow-sm'
+                          : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      {(() => {
+                        const VIcon = getVerticalBlueprint(vertical.id).primaryIcon;
+                        return <VIcon className="w-3.5 h-3.5" />;
+                      })()}
+                      <span>{getVerticalBlueprint(vertical.id).intakeTabLabel}</span>
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => setPurchasesSubTab('receive')}
                       className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors min-h-[38px] ${
                         purchasesSubTab === 'receive'
@@ -8220,6 +8344,44 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     {newPoOpen ? 'Close New PO' : 'New B2B Restock PO'}
                   </button>
                 </div>
+
+                {/* BESPOKE VERTICAL WORKSPACE / VEHICLE REGISTRATION / DOMAIN INTAKE */}
+                {purchasesSubTab === 'vertical_desk' && (
+                  <VerticalIntakeWorkspace
+                    vertical={vertical}
+                    sessionToken={session.token}
+                    businessUid={session.uid}
+                    skus={skus}
+                    onOpenErpModule={(erpTab, subTab) => {
+                      setVerticalDeskLink((prev) => ({
+                        erpTab,
+                        subTab,
+                        nonce: (prev?.nonce || 0) + 1,
+                      }));
+                      selectTab('erp');
+                    }}
+                    onOpenItemModelModal={(skuId, itemTab) => {
+                      if (!skuId) return;
+                      setItemModelModalState({
+                        open: true,
+                        skuId,
+                        tab: itemTab || 'variants',
+                      });
+                    }}
+                    onOpenQuickSku={() =>
+                      handleQuickAction({
+                        id: 'vertical_new_sku',
+                        label: `New ${vertical.fields.nameLabel}`,
+                        subtitle: '',
+                        kind: 'quick_sku',
+                        accent: 'primary',
+                      })
+                    }
+                    onOpenDirectRestock={() => setPurchasesSubTab('direct')}
+                    onOpenB2bReceive={() => setPurchasesSubTab('receive')}
+                    onNotify={onNotify}
+                  />
+                )}
 
                 {/* RECEIVE STOCK (MANUAL PURCHASER VERIFICATION WORKFLOW) */}
                 {purchasesSubTab === 'receive' && (
@@ -10245,17 +10407,17 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   </section>
                 )}
 
-                {vertical.id === 'Building & Construction' && (
-                  <HardwareQuickAccessBar
-                    onOpenDesk={(subTab) => {
-                      setHardwareDeskLink((prev) => ({
-                        subTab,
-                        nonce: (prev?.nonce || 0) + 1,
-                      }));
-                      selectTab('erp');
-                    }}
-                  />
-                )}
+                <VerticalQuickAccessBar
+                  verticalId={vertical.id}
+                  onOpenErpModule={(erpTab, subTab) => {
+                    setVerticalDeskLink((prev) => ({
+                      erpTab,
+                      subTab,
+                      nonce: (prev?.nonce || 0) + 1,
+                    }));
+                    selectTab('erp');
+                  }}
+                />
 
                 <section className="bento-glass p-5 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
@@ -12060,11 +12222,13 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   </div>
                 )}
 
-                {vertical.id === 'Building & Construction' && !isCashierLocked && (
-                  <HardwareQuickAccessBar
+                {!isCashierLocked && (
+                  <VerticalQuickAccessBar
+                    verticalId={vertical.id}
                     compact
-                    onOpenDesk={(subTab) => {
-                      setHardwareDeskLink((prev) => ({
+                    onOpenErpModule={(erpTab, subTab) => {
+                      setVerticalDeskLink((prev) => ({
+                        erpTab,
                         subTab,
                         nonce: (prev?.nonce || 0) + 1,
                       }));
@@ -17195,6 +17359,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                 isReadOnlyRole={isReadOnlyFinanceRole}
                 mediaStorageMode={mediaStorageMode}
                 requestedHardwareLink={hardwareDeskLink}
+                requestedVerticalLink={verticalDeskLink}
                 onUpdateProfile={(patch) =>
                   handleSaveProfileControls(patch, 'Storefront & Affiliate settings updated')
                 }
@@ -17358,18 +17523,18 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       </span>
                     </button>
 
-                    {vertical.id === 'Building & Construction' && (
-                      <HardwareMoreGridCard
-                        theme={vertical.theme}
-                        onOpenDesk={() => {
-                          setHardwareDeskLink((prev) => ({
-                            subTab: 'contractors_boq',
-                            nonce: (prev?.nonce || 0) + 1,
-                          }));
-                          selectTab('erp');
-                        }}
-                      />
-                    )}
+                    <VerticalMoreGridCard
+                      verticalId={vertical.id}
+                      theme={vertical.theme}
+                      onOpenErpModule={(erpTab, subTab) => {
+                        setVerticalDeskLink((prev) => ({
+                          erpTab,
+                          subTab,
+                          nonce: (prev?.nonce || 0) + 1,
+                        }));
+                        selectTab('erp');
+                      }}
+                    />
 
                     <button
                       type="button"

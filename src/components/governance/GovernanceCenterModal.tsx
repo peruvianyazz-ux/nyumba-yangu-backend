@@ -70,6 +70,10 @@ const FLOW_METRIC_SUGGESTIONS: Record<RuleFlow, Array<{ metric: string; label: s
   stock_adjustment: [
     { metric: 'stock_adjust_abs_units', label: 'Absolute stock adjustment units' },
   ],
+  high_value_stock_adjustment: [
+    { metric: 'adjustment_value_minor', label: 'High-value adjustment total (minor units)' },
+    { metric: 'stock_adjust_abs_units', label: 'Absolute adjusted qty' },
+  ],
   supplier_invoice_payment: [
     { metric: 'supplier_invoice_unapproved', label: 'Unapproved flag (1 = unapproved)' },
     { metric: 'invoice_total_minor', label: 'Invoice total (minor units)' },

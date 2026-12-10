@@ -57,11 +57,13 @@ interface FleetTransportConsoleProps {
   sessionToken: string;
   businessUid: string;
   isReadOnlyRole?: boolean;
+  initialSubTab?: FleetSubTab;
+  requestedNonce?: number;
   onNotify: (msg: string, tone?: 'ok' | 'err') => void;
   onRefreshErp: () => void;
 }
 
-type FleetSubTab =
+export type FleetSubTab =
   | 'ticketing'
   | 'routes_fares'
   | 'fleet_drivers'
@@ -77,14 +79,22 @@ const fmtKes = (minor: number): string =>
 const fmtPct = (bps: number): string => `${(Number(bps || 0) / 100).toFixed(1)}%`;
 const todayIso = () => new Date().toISOString().slice(0, 10);
 
-const VEHICLE_CLASSES: Array<{ id: FleetVehicleClass; label: string; defaultSeats: number }> = [
-  { id: 'MATATU_14', label: '14-Seater Matatu', defaultSeats: 14 },
-  { id: 'SHUTTLE_11', label: '11-Seater Shuttle', defaultSeats: 11 },
-  { id: 'SHUTTLE_7', label: '7-Seater Shuttle / Noah', defaultSeats: 7 },
-  { id: 'MINIBUS_33', label: '33-Seater Minibus', defaultSeats: 33 },
-  { id: 'COACH_45', label: '45-Seater Coach Bus', defaultSeats: 45 },
-  { id: 'VAN_CARGO', label: 'Cargo / Parcel Van', defaultSeats: 3 },
-  { id: 'BODA', label: 'Boda / Rider', defaultSeats: 1 },
+const VEHICLE_CLASSES: Array<{
+  key: string;
+  id: FleetVehicleClass;
+  label: string;
+  defaultSeats: number;
+  defaultMakeExample: string;
+}> = [
+  { key: 'CAR_SEDAN', id: 'SHUTTLE_7', label: 'Car / Sedan / Executive Cab (4-Seater)', defaultSeats: 4, defaultMakeExample: 'Toyota Fielder / Axio' },
+  { key: 'SUV_CRUISER', id: 'SHUTTLE_7', label: 'SUV / 4x4 Tour Cruiser (7-Seater)', defaultSeats: 7, defaultMakeExample: 'Toyota Noah / Land Cruiser' },
+  { key: 'SHUTTLE_11', id: 'SHUTTLE_11', label: '11-Seater Executive Shuttle', defaultSeats: 11, defaultMakeExample: 'Toyota Hiace Executive' },
+  { key: 'MATATU_14', id: 'MATATU_14', label: '14-Seater Matatu / PSV Van', defaultSeats: 14, defaultMakeExample: 'Toyota Hiace Shark' },
+  { key: 'MINIBUS_33', id: 'MINIBUS_33', label: '33-Seater Minibus / Coaster', defaultSeats: 33, defaultMakeExample: 'Isuzu NQR 33-Seater' },
+  { key: 'COACH_45', id: 'COACH_45', label: '45-Seater Highway Coach', defaultSeats: 45, defaultMakeExample: 'Scania / Isuzu Bus' },
+  { key: 'TRUCK_LORRY', id: 'VAN_CARGO', label: 'Pickup / Cargo Van / Lorry Truck', defaultSeats: 3, defaultMakeExample: 'Isuzu FRR / Toyota Hilux' },
+  { key: 'EQUIPMENT', id: 'VAN_CARGO', label: 'Transport Equipment (Trailer / Forklift / Loader)', defaultSeats: 1, defaultMakeExample: 'Flatbed Trailer / 3T Forklift' },
+  { key: 'BODA', id: 'BODA', label: 'Boda / Motorcycle / Tuk-Tuk', defaultSeats: 2, defaultMakeExample: 'Boxer BM150 / TVS' },
 ];
 
 const FARE_BANDS: FleetFareBand[] = [
@@ -110,10 +120,17 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
   sessionToken,
   businessUid,
   isReadOnlyRole = false,
+  initialSubTab = 'ticketing',
+  requestedNonce,
   onNotify,
   onRefreshErp,
 }) => {
-  const [subTab, setSubTab] = useState<FleetSubTab>('ticketing');
+  const [subTab, setSubTab] = useState<FleetSubTab>(initialSubTab);
+  const [selectedPresetKey, setSelectedPresetKey] = useState<string>('MATATU_14');
+
+  useEffect(() => {
+    if (initialSubTab) setSubTab(initialSubTab);
+  }, [initialSubTab, requestedNonce]);
   const [data, setData] = useState<FleetBootstrapResponse | null>(() =>
     loadFleetWorkspaceSnapshot(businessUid)
   );
@@ -1944,29 +1961,32 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                 className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5 text-xs"
               >
                 <h3 className="font-bold text-slate-900 uppercase tracking-wide">
-                  Register Vehicle
+                  Register Vehicle, Car, Truck or Equipment
                 </h3>
                 <div className="grid grid-cols-2 gap-2">
                   <input
                     type="text"
                     required
-                    placeholder="Number Plate *"
+                    placeholder="Number Plate / Asset Code *"
                     value={vehPlate}
                     onChange={(e) => setVehPlate(e.target.value)}
                     className="px-3 py-2 rounded-lg border border-slate-200 font-mono uppercase"
                   />
                   <select
-                    value={vehClass}
+                    value={selectedPresetKey}
                     onChange={(e) => {
-                      const cls = e.target.value as FleetVehicleClass;
-                      setVehClass(cls);
-                      const spec = VEHICLE_CLASSES.find((c) => c.id === cls);
-                      if (spec) setVehSeats(String(spec.defaultSeats));
+                      const key = e.target.value;
+                      setSelectedPresetKey(key);
+                      const spec = VEHICLE_CLASSES.find((c) => c.key === key);
+                      if (spec) {
+                        setVehClass(spec.id);
+                        setVehSeats(String(spec.defaultSeats));
+                      }
                     }}
                     className="px-3 py-2 rounded-lg border border-slate-200 bg-white"
                   >
                     {VEHICLE_CLASSES.map((c) => (
-                      <option key={c.id} value={c.id}>
+                      <option key={c.key} value={c.key}>
                         {c.label}
                       </option>
                     ))}
@@ -1974,7 +1994,10 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                   <input
                     type="text"
                     required
-                    placeholder="Make & Model"
+                    placeholder={
+                      VEHICLE_CLASSES.find((c) => c.key === selectedPresetKey)?.defaultMakeExample ||
+                      'Make, Model & Equipment Type'
+                    }
                     value={vehMakeModel}
                     onChange={(e) => setVehMakeModel(e.target.value)}
                     className="px-3 py-2 rounded-lg border border-slate-200"

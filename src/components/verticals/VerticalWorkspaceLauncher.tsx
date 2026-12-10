@@ -1,0 +1,494 @@
+import React from 'react';
+import {
+  Activity,
+  Award,
+  BarChart3,
+  Building2,
+  Bus,
+  CalendarClock,
+  Car,
+  ClipboardCheck,
+  Compass,
+  Cpu,
+  Flame,
+  Fuel,
+  Gem,
+  Grid3X3,
+  Hammer,
+  Layers,
+  MapPin,
+  Package,
+  Pill,
+  Receipt,
+  Ruler,
+  Scale,
+  Scissors,
+  ShieldCheck,
+  ShoppingBag,
+  Sparkles,
+  Tag,
+  Ticket,
+  Truck,
+  Utensils,
+  Wifi,
+  Wrench,
+} from 'lucide-react';
+import type { BusinessVerticalId, BusinessVerticalTheme } from '../../shared/businessVerticals.ts';
+
+export type VerticalErpModuleId =
+  | 'apparel_fashion'
+  | 'fleet'
+  | 'hardware'
+  | 'warranty'
+  | 'food'
+  | 'produce'
+  | 'salon'
+  | 'commerce'
+  | 'projects'
+  | 'fixed_assets'
+  | 'crm_sales';
+
+export interface VerticalShortcutLink {
+  id: string;
+  label: string;
+  shortLabel: string;
+  erpTab: VerticalErpModuleId;
+  subTab?: string;
+  icon: React.ComponentType<{ className?: string }>;
+}
+
+export interface VerticalWorkspaceBlueprint {
+  verticalId: BusinessVerticalId;
+  primaryErpTab: VerticalErpModuleId;
+  deskTitle: string;
+  deskSubtitle: string;
+  moreTileTitle: string;
+  primaryIcon: React.ComponentType<{ className?: string }>;
+  intakeTabLabel: string;
+  shortcuts: VerticalShortcutLink[];
+}
+
+export const VERTICAL_BLUEPRINTS: Record<BusinessVerticalId, VerticalWorkspaceBlueprint> = {
+  'Clothes & Shoes': {
+    verticalId: 'Clothes & Shoes',
+    primaryErpTab: 'apparel_fashion',
+    deskTitle: 'Apparel & Footwear Size Matrix Desk',
+    deskSubtitle:
+      '2D Size×Colour bulk grids, style & season drops, multi-branch stock, markdown schedules, size sell-through & bespoke orders.',
+    moreTileTitle: 'Size Grid, Collections & Markdowns',
+    primaryIcon: Grid3X3,
+    intakeTabLabel: 'Size Grid & Stock Intake',
+    shortcuts: [
+      { id: 'cs_grid', label: 'Size × Colour Bulk Grid', shortLabel: 'Size × Colour Grid', erpTab: 'apparel_fashion', subTab: 'grid', icon: Grid3X3 },
+      { id: 'cs_col', label: 'Collections & Markdowns', shortLabel: 'Collections & Promos', erpTab: 'apparel_fashion', subTab: 'collections', icon: Tag },
+      { id: 'cs_bespoke', label: 'Custom Alterations & Deposits', shortLabel: 'Custom Orders', erpTab: 'apparel_fashion', subTab: 'bespoke', icon: Scissors },
+      { id: 'cs_holds', label: 'Branch Holds & Layaways', shortLabel: 'Layaway Holds', erpTab: 'apparel_fashion', subTab: 'holds', icon: ClipboardCheck },
+      { id: 'cs_report', label: 'Size Sell-Through Report', shortLabel: 'Sell-Through Report', erpTab: 'apparel_fashion', subTab: 'controls', icon: BarChart3 },
+    ],
+  },
+  Fashion: {
+    verticalId: 'Fashion',
+    primaryErpTab: 'apparel_fashion',
+    deskTitle: 'Fashion, Couture & Jewellery Vault Desk',
+    deskSubtitle:
+      'Gemstone & precious-metal specs, R2 authenticity certs, custom measurement orders, jewellery repairs, insurance valuations & high-value approvals.',
+    moreTileTitle: 'Jewellery Vault, Bespoke & R2 Certs',
+    primaryIcon: Gem,
+    intakeTabLabel: 'Vault, Bespoke & Intake',
+    shortcuts: [
+      { id: 'fj_specs', label: 'Precious Metal, Gem & R2 Certs', shortLabel: 'Specs & R2 Certs', erpTab: 'apparel_fashion', subTab: 'jewellery', icon: Gem },
+      { id: 'fj_bespoke', label: 'Custom Orders & Repairs', shortLabel: 'Bespoke & Repairs', erpTab: 'apparel_fashion', subTab: 'bespoke', icon: Wrench },
+      { id: 'fj_holds', label: 'Customer Holds & Insurance', shortLabel: 'Valuations & Holds', erpTab: 'apparel_fashion', subTab: 'holds', icon: Award },
+      { id: 'fj_ctrl', label: 'High-Value Stock Approvals', shortLabel: 'High-Value Controls', erpTab: 'apparel_fashion', subTab: 'controls', icon: ShieldCheck },
+      { id: 'fj_grid', label: 'Size × Finish Matrix & Branches', shortLabel: 'Size Grid & Branches', erpTab: 'apparel_fashion', subTab: 'grid', icon: Grid3X3 },
+    ],
+  },
+  'Travelling & Transport': {
+    verticalId: 'Travelling & Transport',
+    primaryErpTab: 'fleet',
+    deskTitle: 'Fleet, Cars, Equipment & SACCO Routes Desk',
+    deskSubtitle:
+      'Register cars, vans, matatus, coaches, lorries & transport equipment, manage routes/stages, offline seat-map ticketing, fuel, tyres & driver commissions.',
+    moreTileTitle: 'Vehicles, Routes & Ticketing',
+    primaryIcon: Bus,
+    intakeTabLabel: 'Fleet, Cars & Equipment',
+    shortcuts: [
+      { id: 'tr_veh', label: 'Register Cars, Buses & Equipment', shortLabel: 'Register Vehicles', erpTab: 'fleet', subTab: 'fleet_drivers', icon: Car },
+      { id: 'tr_tkt', label: 'Seat-Map POS & Offline Tickets', shortLabel: 'Seat Ticketing', erpTab: 'fleet', subTab: 'ticketing', icon: Ticket },
+      { id: 'tr_rt', label: 'Routes, Stages & Variable Fares', shortLabel: 'Routes & Fares', erpTab: 'fleet', subTab: 'routes_fares', icon: Compass },
+      { id: 'tr_fuel', label: 'Fuel Logs, Tyres & Garage Maint', shortLabel: 'Fuel & Maintenance', erpTab: 'fleet', subTab: 'fuel_maint_tyres', icon: Fuel },
+      { id: 'tr_com', label: 'Driver Commissions & Route P&L', shortLabel: 'Commissions & P&L', erpTab: 'fleet', subTab: 'commissions_reports', icon: BarChart3 },
+    ],
+  },
+  'Building & Construction': {
+    verticalId: 'Building & Construction',
+    primaryErpTab: 'hardware',
+    deskTitle: 'Hardware, BOQ & Contractor Desk',
+    deskSubtitle:
+      'Length/area/volume/weight pricing, cutting & offcuts, contractor credit, BOQs, quotes, stock holds, deliveries & progress billing.',
+    moreTileTitle: 'BOQ, Cutting & Contractors',
+    primaryIcon: Ruler,
+    intakeTabLabel: 'Hardware & Yard Intake',
+    shortcuts: [
+      { id: 'hw_units', label: 'Units (m/sqm/kg)', shortLabel: 'Units (m/sqm/kg)', erpTab: 'hardware', subTab: 'items_units', icon: Ruler },
+      { id: 'hw_cut', label: 'Cutting & Offcuts', shortLabel: 'Cutting & Offcuts', erpTab: 'hardware', subTab: 'cutting_offcuts', icon: Scissors },
+      { id: 'hw_boq', label: 'BOQ & Contractors', shortLabel: 'BOQ & Contractors', erpTab: 'hardware', subTab: 'contractors_boq', icon: ClipboardCheck },
+      { id: 'hw_del', label: 'Quotes & Delivery', shortLabel: 'Quotes & Delivery', erpTab: 'hardware', subTab: 'quotes_deliveries', icon: Truck },
+      { id: 'hw_prog', label: 'Progress & Margin', shortLabel: 'Progress & Margin', erpTab: 'hardware', subTab: 'billing_profit', icon: BarChart3 },
+    ],
+  },
+  Electronics: {
+    verticalId: 'Electronics',
+    primaryErpTab: 'warranty',
+    deskTitle: 'Serial/IMEI, Warranty & Repair Bench Desk',
+    deskSubtitle:
+      'Register IMEI/serial inventory, issue warranties, grade refurbished devices (Grade A/B/C), run tech repairs & file supplier RMA claims.',
+    moreTileTitle: 'IMEI, Warranty & Repairs',
+    primaryIcon: Cpu,
+    intakeTabLabel: 'Serial / IMEI Intake',
+    shortcuts: [
+      { id: 'el_ser', label: 'Serial / IMEI Registry', shortLabel: 'Serial / IMEI', erpTab: 'warranty', subTab: 'serials', icon: Cpu },
+      { id: 'el_rep', label: 'Device Repair Bench', shortLabel: 'Repair Bench', erpTab: 'warranty', subTab: 'repairs', icon: Wrench },
+      { id: 'el_ref', label: 'Refurb Grading & Claims', shortLabel: 'Refurb & RMA', erpTab: 'warranty', subTab: 'refurb', icon: ShieldCheck },
+    ],
+  },
+  'Utilities & Tools': {
+    verticalId: 'Utilities & Tools',
+    primaryErpTab: 'warranty',
+    deskTitle: 'Tools, Serialized Rentals & Service Desk',
+    deskSubtitle:
+      'Track serialized power tools, equipment hire contracts, calibration schedules, spare parts & warranty claims.',
+    moreTileTitle: 'Tool Serials, Hire & Repairs',
+    primaryIcon: Hammer,
+    intakeTabLabel: 'Tools & Hire Assets',
+    shortcuts: [
+      { id: 'ut_ser', label: 'Tool Serials & Hire Assets', shortLabel: 'Tool Serials', erpTab: 'warranty', subTab: 'serials', icon: Hammer },
+      { id: 'ut_rep', label: 'Maintenance & Repair Desk', shortLabel: 'Service & Repairs', erpTab: 'warranty', subTab: 'repairs', icon: Wrench },
+    ],
+  },
+  Food: {
+    verticalId: 'Food',
+    primaryErpTab: 'food',
+    deskTitle: 'Kitchen KDS, Recipes & Table Service Desk',
+    deskSubtitle:
+      'Manage recipe BOMs with auto ingredient deduction, dine-in tables, split bills, kitchen display tickets & daily menu engineering.',
+    moreTileTitle: 'Kitchen KDS, Recipes & Tables',
+    primaryIcon: Utensils,
+    intakeTabLabel: 'Ingredients & Prep',
+    shortcuts: [
+      { id: 'fd_kds', label: 'Kitchen Display & Orders', shortLabel: 'Kitchen KDS', erpTab: 'food', icon: Utensils },
+      { id: 'fd_rec', label: 'Recipes BOM & Prep Cost', shortLabel: 'Recipes & Margin', erpTab: 'food', icon: Layers },
+    ],
+  },
+  Groceries: {
+    verticalId: 'Groceries',
+    primaryErpTab: 'produce',
+    deskTitle: 'Fresh Produce Scale, Farm Intake & Spoilage Desk',
+    deskSubtitle:
+      'Per-kg weighing scale checkout, quality grades, farm/broker intake batches, shelf freshness & wastage (5105) tracking.',
+    moreTileTitle: 'Weighing Scale & Fresh Batches',
+    primaryIcon: Scale,
+    intakeTabLabel: 'Farm Batch & Scale',
+    shortcuts: [
+      { id: 'gr_sc', label: 'Weighing Scale & Grades', shortLabel: 'Scale & Grades', erpTab: 'produce', icon: Scale },
+      { id: 'gr_sp', label: 'Freshness & Spoilage Log', shortLabel: 'Freshness & Loss', erpTab: 'produce', icon: Activity },
+    ],
+  },
+  Services: {
+    verticalId: 'Services',
+    primaryErpTab: 'salon',
+    deskTitle: 'Bookings, Chair Calendar & Commissions Desk',
+    deskSubtitle:
+      'Manage appointments, staff schedules, client deposits, service packages, stylist commissions & back-bar consumable usage.',
+    moreTileTitle: 'Bookings, Chairs & Commissions',
+    primaryIcon: Sparkles,
+    intakeTabLabel: 'Consumables & Kits',
+    shortcuts: [
+      { id: 'sv_cal', label: 'Bookings & Staff Calendar', shortLabel: 'Appointments', erpTab: 'salon', icon: CalendarClock },
+      { id: 'sv_com', label: 'Packages & Commissions', shortLabel: 'Commissions', erpTab: 'salon', icon: Sparkles },
+    ],
+  },
+  'Real Estate': {
+    verticalId: 'Real Estate',
+    primaryErpTab: 'projects',
+    deskTitle: 'Property Units, Leases & Project Costing Desk',
+    deskSubtitle:
+      'Track property portfolios, tenancy contracts, maintenance projects, rent receivables & landlord statements.',
+    moreTileTitle: 'Properties, Leases & Projects',
+    primaryIcon: Building2,
+    intakeTabLabel: 'Units, Leases & Ops',
+    shortcuts: [
+      { id: 're_prj', label: 'Developments & Maintenance', shortLabel: 'Property Projects', erpTab: 'projects', icon: Building2 },
+      { id: 're_ast', label: 'Unit Register & Leases', shortLabel: 'Properties & Leases', erpTab: 'fixed_assets', icon: LandmarkStubIcon },
+      { id: 're_crm', label: 'Tenancy Contracts & Rent Billing', shortLabel: 'Tenancy Contracts', erpTab: 'crm_sales', icon: Receipt },
+    ],
+  },
+  ISPs: {
+    verticalId: 'ISPs',
+    primaryErpTab: 'crm_sales',
+    deskTitle: 'Fiber Plans, CPE Serials & Subscriptions Desk',
+    deskSubtitle:
+      'Manage recurring fiber/hotspot customer contracts, router/ONT serial stock, installation tickets & billing.',
+    moreTileTitle: 'Subscribers, CPE & Support',
+    primaryIcon: Wifi,
+    intakeTabLabel: 'Routers, CPE & Links',
+    shortcuts: [
+      { id: 'isp_crm', label: 'Subscriber Plans & Tickets', shortLabel: 'Subscribers & Plans', erpTab: 'crm_sales', icon: Wifi },
+      { id: 'isp_cpe', label: 'Router / ONT Serial & Warranty', shortLabel: 'CPE Serial Stock', erpTab: 'warranty', subTab: 'serials', icon: Cpu },
+    ],
+  },
+  Energy: {
+    verticalId: 'Energy',
+    primaryErpTab: 'warranty',
+    deskTitle: 'LPG Cylinders, Solar Kits & Delivery Fleet Desk',
+    deskSubtitle:
+      'Track solar inverter/battery serials & warranties, LPG cylinder swaps, and fuel/delivery vehicle routes.',
+    moreTileTitle: 'Solar Serials, LPG & Delivery',
+    primaryIcon: Flame,
+    intakeTabLabel: 'Cylinders & Solar Kits',
+    shortcuts: [
+      { id: 'en_war', label: 'Solar Serials & Warranties', shortLabel: 'Solar Serials', erpTab: 'warranty', icon: Flame },
+      { id: 'en_flt', label: 'Delivery Trucks & Fuel', shortLabel: 'Delivery Fleet', erpTab: 'fleet', subTab: 'fleet_drivers', icon: Truck },
+    ],
+  },
+  'Wholesalers & Distributors': {
+    verticalId: 'Wholesalers & Distributors',
+    primaryErpTab: 'commerce',
+    deskTitle: 'Wholesale Tiers, Van Routes & Field Reps Desk',
+    deskSubtitle:
+      'Manage distributor price lists, volume discounts, sales rep commissions, van loadouts & margin analytics.',
+    moreTileTitle: 'Price Tiers & Van Routes',
+    primaryIcon: Truck,
+    intakeTabLabel: 'Depot & Bulk Intake',
+    shortcuts: [
+      { id: 'wh_com', label: 'Price Tiers, Reps & Van Routes', shortLabel: 'Tiers & Van Routes', erpTab: 'commerce', icon: Truck },
+      { id: 'wh_flt', label: 'Distribution Fleet & Fuel', shortLabel: 'Trucks & Fuel', erpTab: 'fleet', subTab: 'fleet_drivers', icon: Fuel },
+    ],
+  },
+  'Agrovet & Farm': {
+    verticalId: 'Agrovet & Farm',
+    primaryErpTab: 'produce',
+    deskTitle: 'Agrovet FEFO Batches, Dosage & Farm Produce Desk',
+    deskSubtitle:
+      'Track FEFO expiry batches, repack bulk sacks/doses cleanly, monitor withdrawals & log farm inputs.',
+    moreTileTitle: 'FEFO Batches & Farm Desk',
+    primaryIcon: Package,
+    intakeTabLabel: 'Batch & Vet Intake',
+    shortcuts: [
+      { id: 'ag_prd', label: 'Agro Batches & Farm Input', shortLabel: 'Batches & Scale', erpTab: 'produce', icon: Package },
+      { id: 'ag_com', label: 'Dealer Tiers & Credit Terms', shortLabel: 'Dealer Pricing', erpTab: 'commerce', icon: Tag },
+    ],
+  },
+  'Pharmacy & Chemists': {
+    verticalId: 'Pharmacy & Chemists',
+    primaryErpTab: 'produce',
+    deskTitle: 'Pharmacy FEFO Expiry, Pack Splits & Controlled Desk',
+    deskSubtitle:
+      'Enforce FEFO batch picking, box-to-strip-to-tablet conversions, expiry quarantine & pharmacist margin controls.',
+    moreTileTitle: 'FEFO Batches & Dispensary',
+    primaryIcon: Pill,
+    intakeTabLabel: 'Batch & FEFO Intake',
+    shortcuts: [
+      { id: 'ph_bat', label: 'FEFO Batches & Expiry Alerts', shortLabel: 'FEFO & Expiry', erpTab: 'produce', icon: Pill },
+      { id: 'ph_crm', label: 'Patient Profiles & Prescriptions', shortLabel: 'Patient Records', erpTab: 'crm_sales', icon: ShieldCheck },
+    ],
+  },
+  Furniture: {
+    verticalId: 'Furniture',
+    primaryErpTab: 'projects',
+    deskTitle: 'Custom Workshop, Timber BOM & Showroom Desk',
+    deskSubtitle:
+      'Track custom furniture workshop builds, customer deposits, upholstery specs & delivery scheduling.',
+    moreTileTitle: 'Custom Builds & Showroom',
+    primaryIcon: Layers,
+    intakeTabLabel: 'Timber & Custom Orders',
+    shortcuts: [
+      { id: 'fu_prj', label: 'Custom Orders & Job Costing', shortLabel: 'Workshop Jobs', erpTab: 'projects', icon: Hammer },
+      { id: 'fu_crm', label: 'Layaways, Quotes & Deposits', shortLabel: 'Quotes & Layaway', erpTab: 'crm_sales', icon: Receipt },
+    ],
+  },
+  'Events & Planners': {
+    verticalId: 'Events & Planners',
+    primaryErpTab: 'projects',
+    deskTitle: 'Event Production, Gear Hire & Ticketing Desk',
+    deskSubtitle:
+      'Budget tents/sound/lighting gear hires, track crew setups, manage seat-tier tickets & event P&L.',
+    moreTileTitle: 'Events Budget, Gear & Gate',
+    primaryIcon: Ticket,
+    intakeTabLabel: 'Crew, Gear & Setup',
+    shortcuts: [
+      { id: 'ev_prj', label: 'Event Budgets & Crew Costs', shortLabel: 'Event Budgets', erpTab: 'projects', icon: Ticket },
+      { id: 'ev_flt', label: 'Crew Transport & Logistics', shortLabel: 'Logistics Fleet', erpTab: 'fleet', subTab: 'fleet_drivers', icon: Truck },
+    ],
+  },
+  'Home Accessories': {
+    verticalId: 'Home Accessories',
+    primaryErpTab: 'apparel_fashion',
+    deskTitle: 'Decor Finishes, Collections & Gift Registry Desk',
+    deskSubtitle:
+      'Organise seasonal home drops, colour/finish variants, markdowns & customer layaways.',
+    moreTileTitle: 'Collections, Finishes & Holds',
+    primaryIcon: Sparkles,
+    intakeTabLabel: 'Decor Collections Intake',
+    shortcuts: [
+      { id: 'ha_col', label: 'Finishes Matrix & Collections', shortLabel: 'Finish Grid & Drops', erpTab: 'apparel_fashion', subTab: 'grid', icon: Grid3X3 },
+      { id: 'ha_md', label: 'Seasonal Promos & Holds', shortLabel: 'Markdowns & Holds', erpTab: 'apparel_fashion', subTab: 'collections', icon: Tag },
+    ],
+  },
+  Kitchen: {
+    verticalId: 'Kitchen',
+    primaryErpTab: 'commerce',
+    deskTitle: 'Cookware Bundles, Warranty & Wholesale Desk',
+    deskSubtitle:
+      'Manage appliance serial warranties, hospitality bulk price tiers & bundle sets.',
+    moreTileTitle: 'Cookware Tiers & Warranty',
+    primaryIcon: Utensils,
+    intakeTabLabel: 'Cookware & Appliance Intake',
+    shortcuts: [
+      { id: 'kt_com', label: 'Catering Price Tiers & Promos', shortLabel: 'Bulk Tiers', erpTab: 'commerce', icon: Tag },
+      { id: 'kt_war', label: 'Appliance Serial Warranties', shortLabel: 'Serial Warranties', erpTab: 'warranty', icon: ShieldCheck },
+    ],
+  },
+  School: {
+    verticalId: 'School',
+    primaryErpTab: 'apparel_fashion',
+    deskTitle: 'Uniform Size Grid, Term Drops & Booklist Desk',
+    deskSubtitle:
+      'Track uniform sizes by house/colour, term-opening bundles, bulk school quotes & layaways.',
+    moreTileTitle: 'Uniform Sizes & Term Bundles',
+    primaryIcon: Ruler,
+    intakeTabLabel: 'Uniform & Term Intake',
+    shortcuts: [
+      { id: 'sc_grid', label: 'Uniform Size × Colour Grid', shortLabel: 'Uniform Grid', erpTab: 'apparel_fashion', subTab: 'grid', icon: Grid3X3 },
+      { id: 'sc_com', label: 'School Booklist & Term Promos', shortLabel: 'Booklist Quotes', erpTab: 'commerce', icon: ClipboardCheck },
+    ],
+  },
+  Shopping: {
+    verticalId: 'Shopping',
+    primaryErpTab: 'commerce',
+    deskTitle: 'Retail Promotions, Loyalty & Multi-Branch Desk',
+    deskSubtitle:
+      'Run promo pricing, loyalty & layaways, multi-branch stock transfers & retail margin reports.',
+    moreTileTitle: 'Promotions, Loyalty & Margin',
+    primaryIcon: ShoppingBag,
+    intakeTabLabel: 'Stock & Promo Intake',
+    shortcuts: [
+      { id: 'sh_com', label: 'Promos, Loyalty & Margin', shortLabel: 'Promos & Loyalty', erpTab: 'commerce', icon: Tag },
+      { id: 'sh_crm', label: 'Customer 360 & Layaways', shortLabel: 'Customer 360', erpTab: 'crm_sales', icon: ClipboardCheck },
+    ],
+  },
+};
+
+function LandmarkStubIcon({ className }: { className?: string }) {
+  return <MapPin className={className} />;
+}
+
+export function getVerticalBlueprint(verticalId: BusinessVerticalId): VerticalWorkspaceBlueprint {
+  return VERTICAL_BLUEPRINTS[verticalId] || VERTICAL_BLUEPRINTS.Shopping;
+}
+
+export const VerticalQuickAccessBar: React.FC<{
+  verticalId: BusinessVerticalId;
+  compact?: boolean;
+  onOpenErpModule: (erpTab: VerticalErpModuleId, subTab?: string) => void;
+}> = ({ verticalId, compact = false, onOpenErpModule }) => {
+  const bp = getVerticalBlueprint(verticalId);
+  return (
+    <section
+      aria-label={`${verticalId} specialized tools`}
+      className={
+        compact
+          ? 'rounded-2xl border border-slate-300/80 bg-slate-50/90 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-800'
+          : 'bg-[#FFFFFF] border border-[#E5E7EB] rounded-[8px] p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3'
+      }
+    >
+      <div className="min-w-0 space-y-0.5">
+        <p className="text-xs font-semibold text-[#111827]">{bp.deskTitle}</p>
+        <p className="text-xs text-[#6B7280]">{bp.deskSubtitle}</p>
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        {bp.shortcuts.map((link, idx) => {
+          const Icon = link.icon;
+          return (
+            <button
+              key={link.id}
+              type="button"
+              onClick={() => onOpenErpModule(link.erpTab, link.subTab)}
+              className={
+                idx === 0
+                  ? 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-[#111827] text-white text-xs font-semibold hover:bg-[#1F2937] transition-colors'
+                  : 'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[6px] border border-[#E5E7EB] bg-[#FFFFFF] text-[#111827] text-xs font-semibold hover:bg-[#F6F6F4] transition-colors'
+              }
+            >
+              <Icon className="w-3.5 h-3.5 shrink-0" />
+              <span>{link.shortLabel}</span>
+            </button>
+          );
+        })}
+      </div>
+    </section>
+  );
+};
+
+export const VerticalMoreGridCard: React.FC<{
+  verticalId: BusinessVerticalId;
+  theme: BusinessVerticalTheme;
+  onOpenErpModule: (erpTab: VerticalErpModuleId, subTab?: string) => void;
+}> = ({ verticalId, theme, onOpenErpModule }) => {
+  const bp = getVerticalBlueprint(verticalId);
+  const Icon = bp.primaryIcon;
+  return (
+    <button
+      type="button"
+      onClick={() => onOpenErpModule(bp.primaryErpTab, bp.shortcuts[0]?.subTab)}
+      className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start gap-2 text-left transition-colors"
+    >
+      <div
+        className="w-8 h-8 rounded-[6px] border flex items-center justify-center"
+        style={{
+          background: theme.tintBgCss,
+          borderColor: theme.tintBorderCss,
+        }}
+      >
+        <Icon className="w-4 h-4" />
+      </div>
+      <span className="text-xs font-semibold text-[#0F172A] leading-snug">
+        {bp.moreTileTitle}
+      </span>
+    </button>
+  );
+};
+
+export const VerticalErpQuickStrip: React.FC<{
+  verticalId: BusinessVerticalId;
+  onSelectErpModule: (erpTab: VerticalErpModuleId, subTab?: string) => void;
+}> = ({ verticalId, onSelectErpModule }) => {
+  const bp = getVerticalBlueprint(verticalId);
+  return (
+    <section
+      aria-label={`${verticalId} ERP workspace shortcuts`}
+      className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+    >
+      <div className="min-w-0 space-y-0.5">
+        <h3 className="text-sm font-bold text-[#0F172A]">{bp.deskTitle}</h3>
+        <p className="text-xs text-[#64748B]">{bp.deskSubtitle}</p>
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        {bp.shortcuts.map((link) => {
+          const Icon = link.icon;
+          return (
+            <button
+              key={link.id}
+              type="button"
+              onClick={() => onSelectErpModule(link.erpTab, link.subTab)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF] hover:bg-[#ECFDF5] hover:border-[#0F5132] text-xs font-semibold text-[#0F172A] hover:text-[#0F5132] transition-colors"
+            >
+              <Icon className="w-3.5 h-3.5 shrink-0" />
+              <span>{link.label}</span>
+            </button>
+          );
+        })}
+      </div>
+    </section>
+  );
+};
