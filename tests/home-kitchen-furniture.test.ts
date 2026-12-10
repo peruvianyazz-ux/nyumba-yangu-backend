@@ -1,0 +1,553 @@
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import test from 'node:test';
+import workerApp from '../worker/index.ts';
+
+function sha256Hex(value: string): string {
+  return crypto.createHash('sha256').update(value).digest('hex');
+}
+
+function createSqliteD1Adapter(sqlite: DatabaseSync) {
+  const wrapStmt = (sql: string, bound: unknown[] = []) => ({
+    sql,
+    bound,
+    bind(...values: unknown[]) {
+      return wrapStmt(sql, values);
+    },
+    async first<T = Record<string, unknown>>(colName?: string): Promise<T | null> {
+      const stmt = sqlite.prepare(sql);
+      const row = stmt.get(...(bound as never[])) as Record<string, unknown> | undefined;
+      if (!row) return null;
+      if (colName) return (row[colName] ?? null) as T;
+      return { ...row } as T;
+    },
+    async all<T = Record<string, unknown>>(): Promise<{ results: T[] }> {
+      const stmt = sqlite.prepare(sql);
+      const rows = stmt.all(...(bound as never[])) as Array<Record<string, unknown>>;
+      return { results: rows.map((r) => ({ ...r }) as T) };
+    },
+    async run(): Promise<{ success: boolean; meta?: { changes?: number } }> {
+      const stmt = sqlite.prepare(sql);
+      const info = stmt.run(...(bound as never[])) as { changes?: number };
+      return { success: true, meta: { changes: Number(info?.changes ?? 0) } };
+    },
+  });
+
+  return {
+    prepare(sql: string) {
+      return wrapStmt(sql, []);
+    },
+    async batch(statements: Array<ReturnType<typeof wrapStmt>>) {
+      const results: Array<{ success: boolean; results?: unknown[]; meta?: { changes?: number } }> = [];
+      sqlite.exec('BEGIN');
+      try {
+        for (const st of statements) {
+          const isSelect = /^\s*(SELECT|WITH|PRAGMA)\b/i.test(st.sql);
+          const hasReturning = /\bRETURNING\b/i.test(st.sql);
+          if (isSelect || hasReturning) {
+            const rows = sqlite.prepare(st.sql).all(...(st.bound as never[])) as Array<Record<string, unknown>>;
+            results.push({ success: true, results: rows.map((r) => ({ ...r })) });
+          } else {
+            const info = sqlite
+              .prepare(st.sql)
+              .run(...((Array.isArray(st.bound) ? st.bound : []) as never[])) as { changes?: number };
+            results.push({ success: true, meta: { changes: Number(info?.changes ?? 0) } });
+          }
+        }
+        sqlite.exec('COMMIT');
+        return results;
+      } catch (err) {
+        sqlite.exec('ROLLBACK');
+        throw err;
+      }
+    },
+  };
+}
+
+function createMigratedTestEnv() {
+  const sqlite = new DatabaseSync(':memory:');
+  const migDir = path.join(process.cwd(), 'migrations');
+  const files = fs
+    .readdirSync(migDir)
+    .filter((f) => f.endsWith('.sql'))
+    .sort();
+  for (const file of files) {
+    const sql = fs.readFileSync(path.join(migDir, file), 'utf8');
+    sqlite.exec(sql);
+  }
+  const db = createSqliteD1Adapter(sqlite);
+  const env = { DB: db } as unknown as Parameters<typeof workerApp.fetch>[1];
+  return { sqlite, db, env };
+}
+
+function seedTenant(
+  sqlite: DatabaseSync,
+  opts: { uid: string; username: string; token: string; businessType: string }
+) {
+  const nowIso = new Date().toISOString();
+  const nowSec = Math.floor(Date.now() / 1000);
+  const shopName = `${opts.username} Studio`;
+  const vendorProfile = JSON.stringify({
+    shop_name: shopName,
+    county: 'Nairobi',
+    town: 'Westlands',
+    business_type: opts.businessType,
+    tax_regime: 'vat_registered',
+    branch_ids: ['main'],
+  });
+  const paidUntil = new Date(Date.now() + 90 * 86_400_000).toISOString();
+  const statePayload = JSON.stringify({
+    skus: [],
+    sales: [],
+    restocks: [],
+    dispatches: [],
+    subscription_tier: 'enterprise',
+    subscription_billing: 'monthly',
+    subscription_paid_until: paidUntil,
+  });
+
+  sqlite
+    .prepare(
+      `INSERT INTO users (
+        uid, username, salt, iterations, hash, admin, role, msg_visible,
+        vendor_profile, approved, email, email_verified, pending, created, created_ts
+      ) VALUES (?, ?, 'salt', 100000, 'hash', 0, 'vendor', 1, ?, 1, ?, 1, 0, ?, ?)`
+    )
+    .run(opts.uid, opts.username, vendorProfile, `${opts.uid}@example.com`, nowIso, nowSec);
+
+  sqlite
+    .prepare(
+      `INSERT INTO sessions (digest, id, uid, expires, device_label, created, last_seen)
+       VALUES (?, ?, ?, ?, 'test-suite', ?, ?)`
+    )
+    .run(sha256Hex(opts.token), `sess_${opts.uid}`, opts.uid, nowSec + 86_400, nowIso, nowIso);
+
+  sqlite
+    .prepare(
+      `INSERT INTO vendor_states (uid, payload, updated, state_mode, sync_rev)
+       VALUES (?, ?, ?, 'dual', 1)`
+    )
+    .run(opts.uid, statePayload, nowIso);
+
+  sqlite
+    .prepare(
+      `INSERT INTO organisations (id, owner_uid, name, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?)`
+    )
+    .run(`org_${opts.uid}`, opts.uid, shopName, nowIso, nowIso);
+
+  sqlite
+    .prepare(
+      `INSERT INTO legal_entities (id, organisation_id, business_id, legal_name, is_default, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 1, ?, ?)`
+    )
+    .run(`ent_${opts.uid}`, `org_${opts.uid}`, opts.uid, shopName, nowIso, nowIso);
+
+  sqlite
+    .prepare(
+      `INSERT INTO businesses (id, owner_uid, organisation_id, legal_entity_id, business_type, display_name, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(opts.uid, opts.uid, `org_${opts.uid}`, `ent_${opts.uid}`, opts.businessType, shopName, nowIso, nowIso);
+
+  sqlite
+    .prepare(
+      `INSERT INTO branches (business_id, id, legal_entity_id, code, name, is_default, active, created_at, updated_at)
+       VALUES (?, 'main', ?, 'MAIN', 'Main Showroom', 1, 1, ?, ?)`
+    )
+    .run(opts.uid, `ent_${opts.uid}`, nowIso, nowIso);
+
+  const seedSkus = [
+    { id: `${opts.uid}_sku_pot24`, code: 'KT-POT24', name: '24cm Granite Casserole', cat: 'Kitchen', unit: 'piece', cost: 280_000, sell: 460_000, qty: 10 },
+    { id: `${opts.uid}_sku_lid24`, code: 'KT-LID24', name: '24cm Glass Lid', cat: 'Kitchen', unit: 'piece', cost: 85_000, sell: 160_000, qty: 6 },
+    { id: `${opts.uid}_sku_mvule`, code: 'FR-MVL', name: 'Seasoned Mvule Plank', cat: 'Furniture', unit: 'plank', cost: 450_000, sell: 700_000, qty: 30 },
+  ];
+  for (const s of seedSkus) {
+    sqlite
+      .prepare(
+        `INSERT INTO vendor_skus (
+          business_id, id, branch_id, sku_code, name, category, unit,
+          cost_price_minor, sell_price_minor, updated_at
+        ) VALUES (?, ?, 'main', ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(opts.uid, s.id, s.code, s.name, s.cat, s.unit, s.cost, s.sell, nowIso);
+
+    sqlite
+      .prepare(
+        `INSERT INTO vendor_stock_levels (
+          business_id, sku_id, branch_id, warehouse_id, qty, initial_qty, updated_at
+        ) VALUES (?, ?, 'main', 'default', ?, ?, ?)`
+      )
+      .run(opts.uid, s.id, s.qty, s.qty, nowIso);
+  }
+}
+
+async function apiCall(
+  env: Parameters<typeof workerApp.fetch>[1],
+  token: string,
+  method: 'GET' | 'POST',
+  pathname: string,
+  body?: unknown,
+  idemKey?: string
+) {
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${token}`,
+  };
+  if (method === 'POST') {
+    headers['Content-Type'] = 'application/json';
+    headers['Idempotency-Key'] = idemKey || `idem_${crypto.randomUUID()}`;
+  }
+  const res = await workerApp.fetch(
+    new Request(`https://maze.local${pathname}`, {
+      method,
+      headers,
+      body: method === 'POST' ? JSON.stringify(body ?? {}) : undefined,
+    }),
+    env
+  );
+  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  return { status: res.status, data };
+}
+
+test('E2E Home & Linen, Kitchen & Furniture flows: rolls/offcuts, kitchen sets/breakage, furniture BOM/WIP/warranty, reports & tenancy', async () => {
+  const { sqlite, env } = createMigratedTestEnv();
+  const tokenA = 'tok_hlkf_tenant_a';
+  const tokenB = 'tok_hlkf_tenant_b';
+  seedTenant(sqlite, { uid: 'biz_hlkf_a', username: 'nyumba_living', token: tokenA, businessType: 'Furniture' });
+  seedTenant(sqlite, { uid: 'biz_hlkf_b', username: 'other_decor', token: tokenB, businessType: 'Home Accessories' });
+
+  // 1. Bootstrap seeds NEEDS_VERIFICATION policies; verify updating a policy works
+  const boot1 = await apiCall(env, tokenA, 'GET', '/api/v2/home-kitchen-furniture/bootstrap');
+  assert.equal(boot1.status, 200);
+  const policies = boot1.data.policies as Array<{ rule_key: string; verification_status: string }>;
+  assert.ok(policies.length >= 8);
+  assert.ok(policies.every((p) => p.verification_status === 'NEEDS_VERIFICATION'));
+
+  const polSave = await apiCall(env, tokenA, 'POST', '/api/v2/home-kitchen-furniture/policies', {
+    rule_key: 'FURNITURE_WARRANTY_RESERVE_BPS',
+    value_int: 200,
+    unit: 'bps',
+    effective_from: '2026-01-01',
+    verification_status: 'VERIFIED',
+    notes: '2% structural warranty reserve verified by management',
+  });
+  assert.equal(polSave.status, 201);
+
+  // 2. Home & Linen: Create roll, cut with reusable offcut + counter sale GL, create bedding set, create & complete custom curtain order
+  const rollRes = await apiCall(
+    env,
+    tokenA,
+    'POST',
+    '/api/v2/home-kitchen-furniture/rolls',
+    {
+      roll_code: 'ROLL-LIN-01',
+      item_name: 'Ivory Jacquard Blackout',
+      fabric_type: 'Blackout Linen',
+      sell_mode: 'BOTH',
+      width_cm: 150,
+      initial_length_cm: 2000,
+      cost_per_metre_minor: 90_000,
+      sell_price_per_metre_minor: 180_000,
+      sell_price_per_roll_minor: 3_200_000,
+    },
+    'idem_roll_create_1'
+  );
+  assert.equal(rollRes.status, 201);
+  const roll = rollRes.data.roll as { id: string };
+
+  // Idempotency replay on roll creation returns cached result without creating duplicate
+  const rollReplay = await apiCall(
+    env,
+    tokenA,
+    'POST',
+    '/api/v2/home-kitchen-furniture/rolls',
+    {
+      roll_code: 'ROLL-LIN-01',
+      item_name: 'Ivory Jacquard Blackout',
+      fabric_type: 'Blackout Linen',
+      sell_mode: 'BOTH',
+      width_cm: 150,
+      initial_length_cm: 2000,
+      cost_per_metre_minor: 90_000,
+      sell_price_per_metre_minor: 180_000,
+    },
+    'idem_roll_create_1'
+  );
+  assert.equal(rollReplay.status, 200);
+  assert.equal((rollReplay.data.roll as { id: string }).id, roll.id);
+
+  const cutRes = await apiCall(env, tokenA, 'POST', `/api/v2/home-kitchen-furniture/rolls/${roll.id}/cut`, {
+    cut_length_cm: 800,
+    scrap_cm: 25,
+    create_offcut_roll: true,
+    offcut_length_cm: 120,
+    record_counter_sale: true,
+    payment_method: 'mpesa',
+  });
+  assert.equal(cutRes.status, 201);
+  assert.ok(cutRes.data.offcut_roll);
+  assert.equal((cutRes.data.offcut_roll as { status: string; remaining_length_cm: number }).status, 'OFFCUT');
+  assert.equal((cutRes.data.offcut_roll as { remaining_length_cm: number }).remaining_length_cm, 120);
+  assert.ok(cutRes.data.journal_id);
+
+  const bedRes = await apiCall(env, tokenA, 'POST', '/api/v2/home-kitchen-furniture/bedding-sets', {
+    name: 'Sultan Hotel Duvet Set',
+    bed_size: '6x6 King',
+    dimensions_label: '180 x 190 cm',
+    material: '100% Egyptian Cotton',
+    thread_count: 350,
+    gsm: 140,
+    pieces_count: 6,
+    pieces_breakdown: '1 Duvet Cover, 1 Fitted Sheet, 4 Pillowcases',
+    stock_qty: 12,
+    cost_minor: 750_000,
+    sell_price_minor: 1_350_000,
+  });
+  assert.equal(bedRes.status, 201);
+
+  const lcoCreate = await apiCall(env, tokenA, 'POST', '/api/v2/home-kitchen-furniture/custom-orders', {
+    order_category: 'CURTAINS',
+    customer_name: 'Wanjiku Mwangi',
+    roll_id: roll.id,
+    width_cm: 240,
+    drop_cm: 260,
+    fullness_ratio_bps: 20_000,
+    panels_count: 2,
+    quoted_total_minor: 2_200_000,
+    deposit_paid_minor: 1_000_000,
+    payment_method: 'mpesa',
+  });
+  assert.equal(lcoCreate.status, 201);
+  const lco = lcoCreate.data.order as { id: string; deposit_journal_id: string; required_metres_milli: number };
+  assert.ok(lco.deposit_journal_id);
+  assert.ok(lco.required_metres_milli > 10_000);
+
+  const lcoComplete = await apiCall(env, tokenA, 'POST', `/api/v2/home-kitchen-furniture/custom-orders/${lco.id}/status`, {
+    status: 'COMPLETED',
+    actual_material_cost_minor: 950_000,
+    actual_labour_cost_minor: 250_000,
+    final_payment_method: 'bank',
+  });
+  assert.equal(lcoComplete.status, 200);
+  assert.ok((lcoComplete.data.order as { completion_journal_id: string }).completion_journal_id);
+
+  // 3. Kitchen: Create set with real component SKUs, assemble 2 sets, disassemble 1, log breakage supplier claim
+  const ksetRes = await apiCall(env, tokenA, 'POST', '/api/v2/home-kitchen-furniture/kitchen-sets', {
+    name: 'Prestige Granite 4-Piece Set',
+    category_tag: 'Cookware Set',
+    material: 'Die-Cast Granite',
+    heat_compatibility: 'Induction + Gas',
+    set_sell_price_minor: 1_100_000,
+    components: [
+      {
+        component_sku_id: 'biz_hlkf_a_sku_pot24',
+        component_name: '24cm Granite Casserole',
+        qty_per_set: 2,
+        unit_cost_minor: 280_000,
+        loose_sell_price_minor: 460_000,
+      },
+      {
+        component_sku_id: 'biz_hlkf_a_sku_lid24',
+        component_name: '24cm Glass Lid',
+        qty_per_set: 2,
+        unit_cost_minor: 85_000,
+        loose_sell_price_minor: 160_000,
+      },
+    ],
+  });
+  assert.equal(ksetRes.status, 201);
+  const kset = ksetRes.data.kitchen_set as { id: string; total_component_cost_minor: number };
+  assert.equal(kset.total_component_cost_minor, 730_000);
+
+  const asmRes = await apiCall(env, tokenA, 'POST', `/api/v2/home-kitchen-furniture/kitchen-sets/${kset.id}/assemble`, {
+    action: 'ASSEMBLE',
+    qty: 2,
+  });
+  assert.equal(asmRes.status, 200);
+  assert.equal(asmRes.data.assembled_stock_qty, 2);
+
+  const disRes = await apiCall(env, tokenA, 'POST', `/api/v2/home-kitchen-furniture/kitchen-sets/${kset.id}/assemble`, {
+    action: 'DISASSEMBLE',
+    qty: 1,
+  });
+  assert.equal(disRes.status, 200);
+  assert.equal(disRes.data.assembled_stock_qty, 1);
+
+  const brkRes = await apiCall(env, tokenA, 'POST', '/api/v2/home-kitchen-furniture/kitchen-breakage', {
+    set_id: kset.id,
+    component_sku_id: 'biz_hlkf_a_sku_lid24',
+    item_name: '24cm Glass Lid',
+    qty_broken: 1,
+    reason: 'SUPPLIER_DEFECT',
+    resolution_action: 'SUPPLIER_CLAIM',
+    unit_cost_minor: 85_000,
+  });
+  assert.equal(brkRes.status, 201);
+  assert.ok((brkRes.data.breakage_log as { journal_id: string }).journal_id);
+
+  // Verify 1140 debit journal posted for supplier claim
+  const claimLines = sqlite
+    .prepare(
+      `SELECT account_code, debit_minor, credit_minor FROM journal_lines WHERE business_id = ? AND account_code = '1140'`
+    )
+    .all('biz_hlkf_a') as Array<{ account_code: string; debit_minor: number }>;
+  assert.ok(claimLines.some((l) => l.debit_minor === 85_000));
+
+  // 4. Furniture: Custom BOM + Production Order + Project + Deposit -> Stage WIP -> Delivery -> Completion + Variance + Warranty
+  const furnCreate = await apiCall(env, tokenA, 'POST', '/api/v2/home-kitchen-furniture/furniture-orders', {
+    customer_name: 'Dr. Otieno',
+    customer_phone: '0712345678',
+    piece_name: 'L-Shaped Chesterfield Sofa',
+    piece_category: 'SOFA',
+    dimensions_label: '300 x 210 x 85 cm',
+    primary_material: 'Mvule Hardwood Frame',
+    finish_option: 'Walnut Stain + Matte Lacquer',
+    upholstery_option: 'Emerald Belgian Velvet',
+    upholstery_colour: 'Emerald',
+    qty: 1,
+    quoted_price_minor: 14_000_000,
+    installation_fee_minor: 500_000,
+    deposit_paid_minor: 6_000_000,
+    payment_method: 'bank',
+    warranty_months: 24,
+    materials: [
+      {
+        material_sku_id: 'biz_hlkf_a_sku_mvule',
+        material_sku_name: 'Seasoned Mvule Plank',
+        qty_per_batch_milli: 10_000, // 10 planks
+        unit: 'plank',
+        std_unit_cost_minor: 450_000, // 4,500,000 std material
+      },
+    ],
+    operations: [
+      {
+        operation_name: 'Joinery & Upholstery',
+        work_centre: 'Workshop Bay 1',
+        std_hours_milli: 20_000, // 20 hrs
+        labour_rate_minor_per_hr: 100_000, // 2,000,000 std labour
+        overhead_bps: 1500, // 300,000 std overhead
+      },
+    ],
+  });
+  assert.equal(furnCreate.status, 201);
+  const furn = furnCreate.data.furniture_order as {
+    id: string;
+    bom_id: string;
+    production_order_id: string;
+    project_id: string;
+    deposit_journal_id: string;
+  };
+  assert.ok(furn.bom_id);
+  assert.ok(furn.production_order_id);
+  assert.ok(furn.project_id);
+  assert.ok(furn.deposit_journal_id);
+
+  // Stage 1: Timber cutting with actual material slightly higher than std (usage variance)
+  const stg1 = await apiCall(env, tokenA, 'POST', `/api/v2/home-kitchen-furniture/furniture-orders/${furn.id}/stage`, {
+    to_stage: 'TIMBER_CUTTING',
+    assigned_staff: 'Fundi Peter',
+    hours_milli: 10_000,
+    hourly_rate_minor: 100_000,
+    labour_cost_minor: 1_000_000,
+    overhead_cost_minor: 150_000,
+    materials_used: [
+      {
+        material_sku_id: 'biz_hlkf_a_sku_mvule',
+        qty: 12,
+        unit_cost_minor: 450_000,
+      },
+    ],
+  });
+  assert.equal(stg1.status, 200);
+  assert.equal(stg1.data.stage, 'TIMBER_CUTTING');
+  assert.ok((stg1.data.wip_added_minor as number) > 5_000_000);
+
+  // Stage 2: Upholstery labour & overhead
+  const stg2 = await apiCall(env, tokenA, 'POST', `/api/v2/home-kitchen-furniture/furniture-orders/${furn.id}/stage`, {
+    to_stage: 'UPHOLSTERY',
+    assigned_staff: 'Upholsterer Grace',
+    hours_milli: 12_000,
+    hourly_rate_minor: 100_000,
+    labour_cost_minor: 1_200_000,
+    overhead_cost_minor: 200_000,
+  });
+  assert.equal(stg2.status, 200);
+
+  // Schedule Delivery & Installation
+  const delRes = await apiCall(env, tokenA, 'POST', `/api/v2/home-kitchen-furniture/furniture-orders/${furn.id}/schedule-delivery`, {
+    scheduled_delivery_date: '2026-05-02',
+    delivery_time_slot: '10:00 - 13:00',
+    delivery_address: 'Runda Estate, House 14',
+    installer_crew_name: 'Crew Alpha',
+    vehicle_reg: 'KDL 908M',
+    installation_required: true,
+  });
+  assert.equal(delRes.status, 200);
+  assert.equal(delRes.data.stage, 'DELIVERY_SCHEDULED');
+
+  // Complete & Install -> closes BOM, posts Variance, closes Project, settles Revenue + 2% Warranty Reserve, creates Warranty Registration
+  const cmpRes = await apiCall(env, tokenA, 'POST', `/api/v2/home-kitchen-furniture/furniture-orders/${furn.id}/complete`, {
+    installed_date: '2026-05-02',
+    pod_signed_by: 'Dr. Otieno',
+    final_payment_method: 'mpesa',
+  });
+  assert.equal(cmpRes.status, 200);
+  assert.equal(cmpRes.data.stage, 'INSTALLED_COMPLETED');
+  assert.ok(cmpRes.data.warranty_registration_id);
+  assert.equal(cmpRes.data.warranty_start_date, '2026-05-02');
+  assert.equal(cmpRes.data.warranty_end_date, '2028-05-02');
+  assert.ok((cmpRes.data.total_variance_minor as number) > 0);
+
+  // Confirm warranty_registrations row & warranty reserve 2400 GL line exist
+  const wRow = sqlite
+    .prepare('SELECT id, status, warranty_months FROM warranty_registrations WHERE business_id = ? AND id = ?')
+    .get('biz_hlkf_a', String(cmpRes.data.warranty_registration_id)) as { status: string; warranty_months: number } | undefined;
+  assert.equal(wRow?.status, 'ACTIVE');
+  assert.equal(wRow?.warranty_months, 24);
+
+  const reserveGl = sqlite
+    .prepare(`SELECT credit_minor FROM journal_lines WHERE business_id = ? AND account_code = '2400'`)
+    .all('biz_hlkf_a') as Array<{ credit_minor: number }>;
+  assert.ok(reserveGl.some((l) => l.credit_minor === 290_000)); // 2% of 14.5M
+
+  // 5. Consolidated Profitability & Variance Report
+  const repRes = await apiCall(env, tokenA, 'GET', '/api/v2/home-kitchen-furniture/reports');
+  assert.equal(repRes.status, 200);
+  const report = repRes.data.report as {
+    custom_order_profitability: { order_count: number; total_revenue_minor: number };
+    manufacturing_variances: { order_count: number; alert_count: number };
+    kitchen_sets_summary: { sets_count: number; breakage_incidents_count: number };
+    linen_yield_summary: { usable_offcuts_count: number };
+  };
+  assert.equal(report.custom_order_profitability.order_count, 2);
+  assert.equal(report.manufacturing_variances.order_count, 1);
+  assert.equal(report.manufacturing_variances.alert_count, 1);
+  assert.equal(report.kitchen_sets_summary.sets_count, 1);
+  assert.equal(report.kitchen_sets_summary.breakage_incidents_count, 1);
+  assert.equal(report.linen_yield_summary.usable_offcuts_count, 1);
+
+  // 6. Verify every GL journal posted for Tenant A is strictly balanced
+  const unbalanced = sqlite
+    .prepare(
+      `SELECT journal_id, SUM(debit_minor) AS dr, SUM(credit_minor) AS cr
+       FROM journal_lines WHERE business_id = ?
+       GROUP BY journal_id HAVING dr != cr`
+    )
+    .all('biz_hlkf_a') as Array<unknown>;
+  assert.equal(unbalanced.length, 0);
+
+  // 7. Tenant Isolation: Tenant B cannot see Tenant A's records or mutate Tenant A's furniture order
+  const bootB = await apiCall(env, tokenB, 'GET', '/api/v2/home-kitchen-furniture/bootstrap');
+  assert.equal(bootB.status, 200);
+  assert.equal((bootB.data.rolls as unknown[]).length, 0);
+  assert.equal((bootB.data.furniture_orders as unknown[]).length, 0);
+  assert.equal((bootB.data.kitchen_sets as unknown[]).length, 0);
+
+  const crossTenantCut = await apiCall(env, tokenB, 'POST', `/api/v2/home-kitchen-furniture/rolls/${roll.id}/cut`, {
+    cut_length_cm: 100,
+  });
+  assert.equal(crossTenantCut.status, 404);
+});

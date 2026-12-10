@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   Award,
   BarChart3,
+  BedDouble,
   Building2,
   Bus,
   CalendarClock,
@@ -35,6 +37,15 @@ import {
   Wrench,
 } from 'lucide-react';
 import { fleetApi } from '../../lib/fleetApi.ts';
+import {
+  homeKitchenFurnitureApi,
+  type HomeKitchenFurnitureBootstrapResponse,
+} from '../../lib/homeKitchenFurnitureApi.ts';
+import {
+  computeCurtainFabricRequirement,
+  minorIntToKes,
+  resolveEffectiveHlkfPolicy,
+} from '../../shared/homeKitchenFurniture/engine.ts';
 import type { BusinessVerticalConfig, BusinessVerticalId } from '../../shared/businessVerticals.ts';
 import type { FleetFuelType, FleetVehicleClass, FleetVehicleRecord } from '../../shared/fleet/types.ts';
 import type { VendorSku } from '../../shared/types.ts';
@@ -133,6 +144,58 @@ export const VerticalIntakeWorkspace: React.FC<VerticalIntakeWorkspaceProps> = (
       void loadFleetVehicles();
     }
   }, [isFleetPrimary, loadFleetVehicles]);
+
+  // Home & Linen, Kitchen & Furniture live workbench state
+  const isHlkfPrimary =
+    vertical.id === 'Home Accessories' ||
+    vertical.id === 'Kitchen' ||
+    vertical.id === 'Furniture';
+  const [hlkfData, setHlkfData] = useState<HomeKitchenFurnitureBootstrapResponse | null>(null);
+  const [hlkfLoading, setHlkfLoading] = useState(false);
+  const [estWinWidthCm, setEstWinWidthCm] = useState('240');
+  const [estWinDropCm, setEstWinDropCm] = useState('260');
+  const [estFullness, setEstFullness] = useState('2.2');
+  const [estPanels, setEstPanels] = useState('2');
+  const [estFabricWidthCm, setEstFabricWidthCm] = useState('150');
+
+  const loadHlkfWorkbench = useCallback(async () => {
+    if (!sessionToken || !isHlkfPrimary) return;
+    setHlkfLoading(true);
+    try {
+      const res = await homeKitchenFurnitureApi.bootstrap(sessionToken);
+      setHlkfData(res);
+    } catch {
+      // Non-blocking while offline or before provisioning
+    } finally {
+      setHlkfLoading(false);
+    }
+  }, [isHlkfPrimary, sessionToken]);
+
+  useEffect(() => {
+    if (isHlkfPrimary) {
+      void loadHlkfWorkbench();
+    }
+  }, [isHlkfPrimary, loadHlkfWorkbench]);
+
+  const curtainEstimate = useMemo(() => {
+    const today = new Date().toISOString().slice(0, 10);
+    const hemRule = hlkfData
+      ? resolveEffectiveHlkfPolicy(hlkfData.policies, {
+          branch_id: 'main',
+          rule_key: 'CURTAIN_HEM_ALLOWANCE_CM',
+          as_of_date: today,
+        })
+      : null;
+    const hemCm = hemRule ? hemRule.value_int : 20;
+    return computeCurtainFabricRequirement({
+      window_width_cm: Math.max(20, Number(estWinWidthCm || 240)),
+      window_drop_cm: Math.max(20, Number(estWinDropCm || 260)),
+      fullness_ratio_bps: Math.round(Math.max(1, Number(estFullness || 2)) * 10_000),
+      hem_allowance_cm: hemCm,
+      panels_count: Math.max(1, Math.round(Number(estPanels || 2))),
+      fabric_width_cm: Math.max(50, Number(estFabricWidthCm || 150)),
+    });
+  }, [estFabricWidthCm, estFullness, estPanels, estWinDropCm, estWinWidthCm, hlkfData]);
 
   const handlePresetChange = (nextKey: string) => {
     setPresetKey(nextKey);
@@ -557,21 +620,30 @@ export const VerticalIntakeWorkspace: React.FC<VerticalIntakeWorkspaceProps> = (
         return [
           {
             id: 'fu_job',
-            title: 'Custom Workshop Builds & Timber Costing',
-            badge: 'Workshop Jobs',
-            description: 'Track sofa, bed, and cabinetry orders from customer deposit through timber/fabric costing to delivery.',
-            actionLabel: 'Open Workshop Projects',
+            title: 'Custom Manufacturing (BOM · WIP · Job Costing)',
+            badge: 'Workshop Pipeline',
+            description: 'Configure timber/material, finishes & upholstery swatches, advance workshop stages, and post WIP journals.',
+            actionLabel: 'Open Workshop Pipeline',
             icon: Hammer,
-            onAction: () => onOpenErpModule('projects'),
+            onAction: () => onOpenErpModule('home_kitchen_furniture', 'furniture_workshop'),
           },
           {
-            id: 'fu_lay',
-            title: 'Showroom Quotes, Deposits & Layaways',
-            badge: 'Sales & Holds',
-            description: 'Issue customer quotes, collect installment deposits, and schedule showroom dispatches.',
-            actionLabel: 'Open Quotes & Layaways',
-            icon: Receipt,
-            onAction: () => onOpenErpModule('crm_sales'),
+            id: 'fu_del',
+            title: 'Delivery, Installation & Structural Warranty',
+            badge: 'Dispatch & Care',
+            description: 'Schedule installer crews & vehicles, record POD handover, trigger variance posting, and issue warranty cover.',
+            actionLabel: 'Open Delivery & Warranty',
+            icon: Truck,
+            onAction: () => onOpenErpModule('home_kitchen_furniture', 'furniture_delivery_warranty'),
+          },
+          {
+            id: 'fu_var',
+            title: 'Custom Profitability & Manufacturing Variances',
+            badge: 'Cost Intelligence',
+            description: 'Compare quoted vs actual material, carpentry labour, and overhead variances across every bespoke job.',
+            actionLabel: 'Open Variance Reports',
+            icon: BarChart3,
+            onAction: () => onOpenErpModule('home_kitchen_furniture', 'reports_policies'),
           },
         ];
 
@@ -600,27 +672,54 @@ export const VerticalIntakeWorkspace: React.FC<VerticalIntakeWorkspaceProps> = (
       case 'Home Accessories':
         return [
           {
+            id: 'ha_roll',
+            title: 'Fabric Rolls, Metre Cuts & Offcut Yield',
+            badge: 'Rolls & Metres',
+            description: 'Sell curtain/upholstery fabric by roll or metre, log offcut remnants back into inventory, and track cut yield %.',
+            actionLabel: 'Open Rolls & Offcuts',
+            icon: Scissors,
+            onAction: () => onOpenErpModule('home_kitchen_furniture', 'rolls_offcuts'),
+          },
+          {
+            id: 'ha_bed',
+            title: 'Bedding Size Sets & Custom Curtain Orders',
+            badge: 'Custom Studio',
+            description: 'Track 3x6–7x7 bedding sets (thread count & GSM) and custom measured orders with deposits & final journals.',
+            actionLabel: 'Open Bedding & Orders',
+            icon: BedDouble,
+            onAction: () => onOpenErpModule('home_kitchen_furniture', 'bedding_orders'),
+          },
+          {
             id: 'ha_grid',
             title: 'Finish × Colour Variants & Decor Drops',
             badge: 'Collections',
-            description: 'Organise ceramic, linen, lighting, and decor collections by finish/colour matrix and seasonal promo pricing.',
+            description: 'Organise ceramic, linen, lighting, and decor collections by finish/colour matrix and seasonal markdown pricing.',
             actionLabel: 'Open Finish Grid & Drops',
             icon: Grid3X3,
             onAction: () => onOpenErpModule('apparel_fashion', 'grid'),
-          },
-          {
-            id: 'ha_md',
-            title: 'Markdown Scheduling & Gift Holds',
-            badge: 'Showroom',
-            description: 'Schedule end-of-season markdowns and hold reserved sets for bridal or home-staging clients.',
-            actionLabel: 'Open Markdowns & Holds',
-            icon: Tag,
-            onAction: () => onOpenErpModule('apparel_fashion', 'collections'),
           },
         ];
 
       case 'Kitchen':
         return [
+          {
+            id: 'kt_sets',
+            title: 'Kitchen Sets, Component Stock & Costing',
+            badge: 'Set Assembly',
+            description: 'Manage cookware, knife, and dinnerware sets with component cost rollup, loose vs set margin, and instant assembly.',
+            actionLabel: 'Open Kitchen Sets',
+            icon: Utensils,
+            onAction: () => onOpenErpModule('home_kitchen_furniture', 'kitchen_sets'),
+          },
+          {
+            id: 'kt_brk',
+            title: 'Breakage, Replacements & Supplier Claims',
+            badge: 'Loss Control',
+            description: 'Log chipped/cracked items from sets, replenish from loose stock or open supplier credit claims with GL posting.',
+            actionLabel: 'Open Breakage Desk',
+            icon: AlertTriangle,
+            onAction: () => onOpenErpModule('home_kitchen_furniture', 'kitchen_breakage'),
+          },
           {
             id: 'kt_ser',
             title: 'Kitchen Appliance Serials & Warranties',
@@ -629,15 +728,6 @@ export const VerticalIntakeWorkspace: React.FC<VerticalIntakeWorkspaceProps> = (
             actionLabel: 'Open Appliance Warranties',
             icon: ShieldCheck,
             onAction: () => onOpenErpModule('warranty'),
-          },
-          {
-            id: 'kt_bulk',
-            title: 'Hospitality Bulk Tiers & Gift Bundles',
-            badge: 'Commercial Sales',
-            description: 'Run hotel/restaurant bulk tiers and multi-piece cookware bundles.',
-            actionLabel: 'Open Pricing & Promos',
-            icon: Utensils,
-            onAction: () => onOpenErpModule('commerce'),
           },
         ];
 
@@ -920,6 +1010,368 @@ export const VerticalIntakeWorkspace: React.FC<VerticalIntakeWorkspaceProps> = (
               >
                 <Bus className="w-3.5 h-3.5" />
                 Drivers, Crew &amp; NTSA Alerts
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Dedicated Home & Linen Inline Workbench (Rolls, Offcuts, Yield Estimator & Custom Orders) */}
+        {vertical.id === 'Home Accessories' && (
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-4 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-lg bg-[#ECFDF5] border border-[#A7F3D0] flex items-center justify-center text-[#0F5132]">
+                  <Scissors className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Home &amp; Linen Studio — Rolls, Offcuts, Bedding Sets &amp; Custom Orders
+                  </h3>
+                  <p className="text-[11px] text-slate-600">
+                    Calculate curtain fabric metres live, monitor roll/offcut yield, and manage 3x6–7x7 bedding sets &amp; deposits.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => void loadHlkfWorkbench()}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <RefreshCw className={`w-3 h-3 ${hlkfLoading ? 'animate-spin' : ''}`} />
+                Sync Linen Desk
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+              <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+                <p className="text-[10px] font-bold uppercase text-slate-500">Active Rolls / Offcuts</p>
+                <p className="text-base font-bold text-slate-900 font-mono">
+                  {hlkfData?.rolls.filter((r) => r.status === 'ACTIVE').length ?? 0} rolls ·{' '}
+                  {hlkfData?.rolls.filter((r) => r.status === 'OFFCUT').length ?? 0} offcuts
+                </p>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+                <p className="text-[10px] font-bold uppercase text-slate-500">Stock Metres On Floor</p>
+                <p className="text-base font-bold text-[#0F5132] font-mono">
+                  {((hlkfData?.rolls.reduce((s, r) => s + r.remaining_length_cm, 0) ?? 0) / 100).toFixed(1)} m
+                </p>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+                <p className="text-[10px] font-bold uppercase text-slate-500">Bedding Size Sets</p>
+                <p className="text-base font-bold text-slate-900 font-mono">
+                  {hlkfData?.bedding_sets.length ?? 0} sets ({hlkfData?.bedding_sets.reduce((s, b) => s + b.stock_qty, 0) ?? 0} units)
+                </p>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+                <p className="text-[10px] font-bold uppercase text-slate-500">Custom Linen Orders</p>
+                <p className="text-base font-bold text-slate-900 font-mono">
+                  {hlkfData?.linen_orders.filter((o) => o.status !== 'CANCELLED' && o.status !== 'COMPLETED').length ?? 0} active
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-slate-200 bg-white p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-900 inline-flex items-center gap-1.5">
+                  <Ruler className="w-3.5 h-3.5 text-[#0F5132]" />
+                  Live Curtain Metre &amp; Yield Calculator
+                </span>
+                <span className="text-[11px] font-mono font-bold text-[#0F5132]">
+                  Need {(curtainEstimate.required_metres_milli / 1000).toFixed(2)} m · {curtainEstimate.drops_needed} drops @{' '}
+                  {curtainEstimate.cut_length_per_drop_cm} cm · Yield {(curtainEstimate.estimated_yield_bps / 100).toFixed(1)}%
+                </span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
+                <label className="block">
+                  <span className="block text-[10px] font-semibold text-slate-500 mb-0.5">Window Width (cm)</span>
+                  <input
+                    type="number"
+                    min="40"
+                    value={estWinWidthCm}
+                    onChange={(e) => setEstWinWidthCm(e.target.value)}
+                    className="w-full px-2 py-1.5 rounded border border-slate-300 font-mono"
+                  />
+                </label>
+                <label className="block">
+                  <span className="block text-[10px] font-semibold text-slate-500 mb-0.5">Window Drop (cm)</span>
+                  <input
+                    type="number"
+                    min="40"
+                    value={estWinDropCm}
+                    onChange={(e) => setEstWinDropCm(e.target.value)}
+                    className="w-full px-2 py-1.5 rounded border border-slate-300 font-mono"
+                  />
+                </label>
+                <label className="block">
+                  <span className="block text-[10px] font-semibold text-slate-500 mb-0.5">Fullness (×)</span>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="1"
+                    max="3.5"
+                    value={estFullness}
+                    onChange={(e) => setEstFullness(e.target.value)}
+                    className="w-full px-2 py-1.5 rounded border border-slate-300 font-mono"
+                  />
+                </label>
+                <label className="block">
+                  <span className="block text-[10px] font-semibold text-slate-500 mb-0.5">Panels</span>
+                  <input
+                    type="number"
+                    min="1"
+                    max="8"
+                    value={estPanels}
+                    onChange={(e) => setEstPanels(e.target.value)}
+                    className="w-full px-2 py-1.5 rounded border border-slate-300 font-mono"
+                  />
+                </label>
+                <label className="block">
+                  <span className="block text-[10px] font-semibold text-slate-500 mb-0.5">Fabric Width (cm)</span>
+                  <input
+                    type="number"
+                    min="60"
+                    value={estFabricWidthCm}
+                    onChange={(e) => setEstFabricWidthCm(e.target.value)}
+                    className="w-full px-2 py-1.5 rounded border border-slate-300 font-mono"
+                  />
+                </label>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-emerald-200/70">
+              <button
+                type="button"
+                onClick={() => onOpenErpModule('home_kitchen_furniture', 'rolls_offcuts')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+              >
+                <Scissors className="w-3.5 h-3.5" />
+                Cut Roll &amp; Track Offcuts
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenErpModule('home_kitchen_furniture', 'bedding_orders')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50"
+              >
+                <BedDouble className="w-3.5 h-3.5" />
+                Bedding Sets &amp; Custom Orders
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenErpModule('home_kitchen_furniture', 'reports_policies')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50"
+              >
+                <BarChart3 className="w-3.5 h-3.5" />
+                Custom-Order Profitability
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Dedicated Kitchen Inline Workbench (Sets Component Costing, Assembly & Breakage) */}
+        {vertical.id === 'Kitchen' && (
+          <div className="rounded-xl border border-amber-200 bg-amber-50/40 p-4 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-lg bg-amber-100 border border-amber-300 flex items-center justify-center text-amber-800">
+                  <Utensils className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Kitchen Sets &amp; Breakage Control — Component Costing &amp; Claims
+                  </h3>
+                  <p className="text-[11px] text-slate-600">
+                    Check buildable set stock vs loose cookware pieces, monitor component bottlenecks, and resolve breakages.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => void loadHlkfWorkbench()}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <RefreshCw className={`w-3 h-3 ${hlkfLoading ? 'animate-spin' : ''}`} />
+                Sync Kitchen Desk
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+              <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+                <p className="text-[10px] font-bold uppercase text-slate-500">Defined Kitchen Sets</p>
+                <p className="text-base font-bold text-slate-900 font-mono">
+                  {hlkfData?.kitchen_sets.length ?? 0} sets
+                </p>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+                <p className="text-[10px] font-bold uppercase text-slate-500">Assembled Ready</p>
+                <p className="text-base font-bold text-[#0F5132] font-mono">
+                  {hlkfData?.kitchen_sets.reduce((s, k) => s + k.assembled_stock_qty, 0) ?? 0} boxed
+                </p>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+                <p className="text-[10px] font-bold uppercase text-slate-500">Buildable From Loose</p>
+                <p className="text-base font-bold text-slate-900 font-mono">
+                  {hlkfData?.kitchen_sets.reduce((s, k) => s + (k.buildable_sets ?? 0), 0) ?? 0} sets
+                </p>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+                <p className="text-[10px] font-bold uppercase text-slate-500">Breakage Loss Logged</p>
+                <p className="text-base font-bold text-rose-700 font-mono">
+                  KES {minorIntToKes(hlkfData?.breakage_logs.reduce((s, b) => s + b.total_cost_minor, 0) ?? 0).toLocaleString('en-KE')}
+                </p>
+              </div>
+            </div>
+
+            {(hlkfData?.kitchen_sets.length ?? 0) > 0 && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
+                {hlkfData!.kitchen_sets.slice(0, 4).map((ks) => (
+                  <div key={ks.id} className="rounded-lg border border-slate-200 bg-white p-2.5 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-bold text-slate-900 truncate">{ks.name}</p>
+                      <p className="text-[11px] text-slate-600 truncate">
+                        Cost KES {minorIntToKes(ks.total_component_cost_minor).toLocaleString('en-KE')} · Set Price KES {minorIntToKes(ks.set_sell_price_minor).toLocaleString('en-KE')}
+                        {ks.bottleneck_component ? ` · Bottleneck: ${ks.bottleneck_component}` : ''}
+                      </p>
+                    </div>
+                    <span className="px-2 py-0.5 rounded bg-emerald-50 text-[#0F5132] font-mono text-[10px] font-bold shrink-0">
+                      {ks.assembled_stock_qty} ready / +{ks.buildable_sets ?? 0} buildable
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-amber-200/70">
+              <button
+                type="button"
+                onClick={() => onOpenErpModule('home_kitchen_furniture', 'kitchen_sets')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+              >
+                <Utensils className="w-3.5 h-3.5" />
+                Manage Sets &amp; Assemble Stock
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenErpModule('home_kitchen_furniture', 'kitchen_breakage')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50"
+              >
+                <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />
+                Log Breakage &amp; Replacement
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenErpModule('warranty')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50"
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                Appliance Serial Warranties
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Dedicated Furniture Inline Workbench (Custom BOM/WIP, Stages, Delivery & Warranties) */}
+        {vertical.id === 'Furniture' && (
+          <div className="rounded-xl border border-slate-200 bg-slate-50/85 p-4 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center">
+                  <Hammer className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Bespoke Furniture Workshop — BOM, WIP, Stages, Delivery &amp; Warranty
+                  </h3>
+                  <p className="text-[11px] text-slate-600">
+                    Track timber, finish &amp; upholstery builds across 9 production stages with live WIP balances, installation crews &amp; structural warranties.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => void loadHlkfWorkbench()}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <RefreshCw className={`w-3 h-3 ${hlkfLoading ? 'animate-spin' : ''}`} />
+                Sync Workshop
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+              <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+                <p className="text-[10px] font-bold uppercase text-slate-500">Active Custom Builds</p>
+                <p className="text-base font-bold text-slate-900 font-mono">
+                  {hlkfData?.furniture_orders.filter((o) => o.stage !== 'INSTALLED_COMPLETED' && o.stage !== 'CANCELLED').length ?? 0} jobs
+                </p>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+                <p className="text-[10px] font-bold uppercase text-slate-500">Workshop WIP Balance</p>
+                <p className="text-base font-bold text-[#0F5132] font-mono">
+                  KES {minorIntToKes(
+                    hlkfData?.furniture_orders
+                      .filter((o) => o.stage !== 'INSTALLED_COMPLETED' && o.stage !== 'CANCELLED')
+                      .reduce((s, o) => s + o.actual_material_minor + o.actual_labour_minor + o.actual_overhead_minor, 0) ?? 0
+                  ).toLocaleString('en-KE')}
+                </p>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+                <p className="text-[10px] font-bold uppercase text-slate-500">Scheduled Deliveries</p>
+                <p className="text-base font-bold text-slate-900 font-mono">
+                  {hlkfData?.furniture_orders.filter((o) => o.stage === 'DELIVERY_SCHEDULED').length ?? 0} dispatches
+                </p>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+                <p className="text-[10px] font-bold uppercase text-slate-500">Installed &amp; Warranted</p>
+                <p className="text-base font-bold text-slate-900 font-mono">
+                  {hlkfData?.furniture_orders.filter((o) => o.stage === 'INSTALLED_COMPLETED').length ?? 0} pieces
+                </p>
+              </div>
+            </div>
+
+            {(hlkfData?.furniture_orders.length ?? 0) > 0 && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
+                {hlkfData!.furniture_orders.slice(0, 4).map((fo) => (
+                  <div key={fo.id} className="rounded-lg border border-slate-200 bg-white p-2.5 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-bold text-slate-900 truncate">
+                        {fo.order_no} · {fo.piece_name}
+                      </p>
+                      <p className="text-[11px] text-slate-600 truncate">
+                        {fo.customer_name} · {fo.primary_material} / {fo.finish_option}
+                        {fo.upholstery_option ? ` · ${fo.upholstery_option}` : ''}
+                      </p>
+                    </div>
+                    <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-800 font-mono text-[10px] font-bold shrink-0">
+                      {fo.stage.replace(/_/g, ' ')}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-200">
+              <button
+                type="button"
+                onClick={() => onOpenErpModule('home_kitchen_furniture', 'furniture_workshop')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+              >
+                <Hammer className="w-3.5 h-3.5" />
+                Workshop BOM, Stages &amp; Costing
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenErpModule('home_kitchen_furniture', 'furniture_delivery_warranty')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50"
+              >
+                <Truck className="w-3.5 h-3.5" />
+                Delivery, Installation &amp; Warranty
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenErpModule('home_kitchen_furniture', 'reports_policies')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50"
+              >
+                <BarChart3 className="w-3.5 h-3.5" />
+                Profitability &amp; Cost Variances
               </button>
             </div>
           </div>

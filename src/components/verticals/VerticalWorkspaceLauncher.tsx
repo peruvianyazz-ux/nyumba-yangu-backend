@@ -46,7 +46,8 @@ export type VerticalErpModuleId =
   | 'commerce'
   | 'projects'
   | 'fixed_assets'
-  | 'crm_sales';
+  | 'crm_sales'
+  | 'home_kitchen_furniture';
 
 export interface VerticalShortcutLink {
   id: string;
@@ -295,16 +296,18 @@ export const VERTICAL_BLUEPRINTS: Record<BusinessVerticalId, VerticalWorkspaceBl
   },
   Furniture: {
     verticalId: 'Furniture',
-    primaryErpTab: 'projects',
-    deskTitle: 'Custom Workshop, Timber BOM & Showroom Desk',
+    primaryErpTab: 'home_kitchen_furniture',
+    deskTitle: 'Furniture Custom Manufacturing, BOM & Installation Desk',
     deskSubtitle:
-      'Track custom furniture workshop builds, customer deposits, upholstery specs & delivery scheduling.',
-    moreTileTitle: 'Custom Builds & Showroom',
-    primaryIcon: Layers,
-    intakeTabLabel: 'Timber & Custom Orders',
+      'Build custom furniture via timber/upholstery BOM & WIP (1345), track production stages, schedule installations, activate warranties & report variances.',
+    moreTileTitle: 'Custom Builds, BOM & Warranties',
+    primaryIcon: Hammer,
+    intakeTabLabel: 'Workshop & Custom Builds',
     shortcuts: [
-      { id: 'fu_prj', label: 'Custom Orders & Job Costing', shortLabel: 'Workshop Jobs', erpTab: 'projects', icon: Hammer },
-      { id: 'fu_crm', label: 'Layaways, Quotes & Deposits', shortLabel: 'Quotes & Layaway', erpTab: 'crm_sales', icon: Receipt },
+      { id: 'fu_wrk', label: 'Custom Builds, BOM & Stages', shortLabel: 'Workshop & BOM', erpTab: 'home_kitchen_furniture', subTab: 'furniture_workshop', icon: Hammer },
+      { id: 'fu_del', label: 'Delivery, Install & Warranties', shortLabel: 'Delivery & Warranty', erpTab: 'home_kitchen_furniture', subTab: 'furniture_delivery_warranty', icon: Truck },
+      { id: 'fu_var', label: 'Order Profit & Mfg Variances', shortLabel: 'Profit & Variances', erpTab: 'home_kitchen_furniture', subTab: 'reports_policies', icon: BarChart3 },
+      { id: 'fu_prj', label: 'Job Costing Projects', shortLabel: 'Job Costing', erpTab: 'projects', icon: Layers },
     ],
   },
   'Events & Planners': {
@@ -323,30 +326,34 @@ export const VERTICAL_BLUEPRINTS: Record<BusinessVerticalId, VerticalWorkspaceBl
   },
   'Home Accessories': {
     verticalId: 'Home Accessories',
-    primaryErpTab: 'apparel_fashion',
-    deskTitle: 'Decor Finishes, Collections & Gift Registry Desk',
+    primaryErpTab: 'home_kitchen_furniture',
+    deskTitle: 'Home & Linen: Rolls, Offcuts, Bedding & Custom Curtains',
     deskSubtitle:
-      'Organise seasonal home drops, colour/finish variants, markdowns & customer layaways.',
-    moreTileTitle: 'Collections, Finishes & Holds',
-    primaryIcon: Sparkles,
-    intakeTabLabel: 'Decor Collections Intake',
+      'Sell curtain/fabric items by roll or metre with offcut yield tracking, 3x6–7x7 bedding sets, window-measured custom orders & deposit profitability.',
+    moreTileTitle: 'Rolls, Offcuts & Bedding Sets',
+    primaryIcon: Scissors,
+    intakeTabLabel: 'Rolls, Bedding & Curtains',
     shortcuts: [
-      { id: 'ha_col', label: 'Finishes Matrix & Collections', shortLabel: 'Finish Grid & Drops', erpTab: 'apparel_fashion', subTab: 'grid', icon: Grid3X3 },
-      { id: 'ha_md', label: 'Seasonal Promos & Holds', shortLabel: 'Markdowns & Holds', erpTab: 'apparel_fashion', subTab: 'collections', icon: Tag },
+      { id: 'ha_roll', label: 'Fabric Rolls & Offcut Yield', shortLabel: 'Rolls & Offcuts', erpTab: 'home_kitchen_furniture', subTab: 'rolls_offcuts', icon: Scissors },
+      { id: 'ha_bed', label: 'Bedding Sets & Custom Curtains', shortLabel: 'Bedding & Curtains', erpTab: 'home_kitchen_furniture', subTab: 'bedding_orders', icon: Ruler },
+      { id: 'ha_rep', label: 'Custom Order Profitability', shortLabel: 'Order Profitability', erpTab: 'home_kitchen_furniture', subTab: 'reports_policies', icon: BarChart3 },
+      { id: 'ha_grid', label: 'Finish × Colour Grid', shortLabel: 'Finish Grid', erpTab: 'apparel_fashion', subTab: 'grid', icon: Grid3X3 },
     ],
   },
   Kitchen: {
     verticalId: 'Kitchen',
-    primaryErpTab: 'commerce',
-    deskTitle: 'Cookware Bundles, Warranty & Wholesale Desk',
+    primaryErpTab: 'home_kitchen_furniture',
+    deskTitle: 'Kitchen Sets, Component Costing & Breakage Desk',
     deskSubtitle:
-      'Manage appliance serial warranties, hospitality bulk price tiers & bundle sets.',
-    moreTileTitle: 'Cookware Tiers & Warranty',
+      'Manage kitchen sets with component-level stock & costing rollups, assemble/unpack sets, track breakage write-offs/claims & hospitality price tiers.',
+    moreTileTitle: 'Kitchen Sets & Breakage Log',
     primaryIcon: Utensils,
-    intakeTabLabel: 'Cookware & Appliance Intake',
+    intakeTabLabel: 'Sets, Components & Breakage',
     shortcuts: [
-      { id: 'kt_com', label: 'Catering Price Tiers & Promos', shortLabel: 'Bulk Tiers', erpTab: 'commerce', icon: Tag },
-      { id: 'kt_war', label: 'Appliance Serial Warranties', shortLabel: 'Serial Warranties', erpTab: 'warranty', icon: ShieldCheck },
+      { id: 'kt_sets', label: 'Component Sets & Assembly', shortLabel: 'Sets & Costing', erpTab: 'home_kitchen_furniture', subTab: 'kitchen_sets', icon: Utensils },
+      { id: 'kt_brk', label: 'Breakage & Supplier Claims', shortLabel: 'Breakage Tracker', erpTab: 'home_kitchen_furniture', subTab: 'kitchen_breakage', icon: ShieldCheck },
+      { id: 'kt_rep', label: 'Costing & Policy Rules', shortLabel: 'Reports & Policies', erpTab: 'home_kitchen_furniture', subTab: 'reports_policies', icon: BarChart3 },
+      { id: 'kt_com', label: 'Catering Bulk Tiers', shortLabel: 'Bulk Tiers', erpTab: 'commerce', icon: Tag },
     ],
   },
   School: {

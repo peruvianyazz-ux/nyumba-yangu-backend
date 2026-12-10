@@ -53,6 +53,10 @@ import {
   type ApparelConsoleSubTab,
 } from './apparelFashion/ApparelFashionConsole.tsx';
 import {
+  HomeKitchenFurnitureConsole,
+  type HlkfSubTab,
+} from './homeKitchenFurniture/HomeKitchenFurnitureConsole.tsx';
+import {
   VerticalErpQuickStrip,
   getVerticalBlueprint,
   type VerticalErpModuleId,
@@ -141,7 +145,8 @@ type ErpWorkspaceTab =
   | 'fleet'
   | 'hardware'
   | 'warranty'
-  | 'apparel_fashion';
+  | 'apparel_fashion'
+  | 'home_kitchen_furniture';
 
 type ErpCategoryId = 'overview' | 'ledgers' | 'operations' | 'compliance' | 'planning';
 type ErpRoleView = 'owner' | 'accountant' | 'inventory' | 'sales' | 'auditor';
@@ -304,6 +309,13 @@ const WORKSPACE_TABS: ReadonlyArray<{
     shortLabel: 'Size Grid & Jewellery',
     category: 'operations',
     description: '2D Size×Colour bulk grids, style/season collections, markdown schedules, multi-location stock, precious-metal/gem specs, R2 certificates, custom orders, repairs, reservations & high-value approvals',
+  },
+  {
+    id: 'home_kitchen_furniture',
+    label: 'Home, Linen, Kitchen & Furniture',
+    shortLabel: 'Home · Kitchen · Furniture',
+    category: 'operations',
+    description: 'Fabric roll/metre cutting & offcuts, bedding sets, custom curtain orders, kitchen sets & breakage tracking, custom furniture BOM/WIP/job costing, delivery & warranty, and profitability/variance reports',
   },
   {
     id: 'procurement',
@@ -563,6 +575,16 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
         : undefined,
     nonce: requestedVerticalLink?.nonce || 0,
   }));
+  const [hlkfSubTabReq, setHlkfSubTabReq] = useState<{
+    subTab: HlkfSubTab | undefined;
+    nonce: number;
+  }>(() => ({
+    subTab:
+      requestedVerticalLink?.erpTab === 'home_kitchen_furniture'
+        ? (requestedVerticalLink.subTab as HlkfSubTab | undefined)
+        : undefined,
+    nonce: requestedVerticalLink?.nonce || 0,
+  }));
   const [statementTab, setStatementTab] = useState<StatementTab>('pnl');
 
   useEffect(() => {
@@ -591,6 +613,11 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
     } else if (requestedVerticalLink.erpTab === 'fleet') {
       setFleetSubTabReq({
         subTab: requestedVerticalLink.subTab as FleetSubTab | undefined,
+        nonce: requestedVerticalLink.nonce,
+      });
+    } else if (requestedVerticalLink.erpTab === 'home_kitchen_furniture') {
+      setHlkfSubTabReq({
+        subTab: requestedVerticalLink.subTab as HlkfSubTab | undefined,
         nonce: requestedVerticalLink.nonce,
       });
     }
@@ -1340,6 +1367,20 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
         />
       )}
 
+      {workspaceTab === 'home_kitchen_furniture' && (
+        <HomeKitchenFurnitureConsole
+          sessionToken={sessionToken}
+          businessUid={businessUid}
+          verticalName={normalizedVertical}
+          skus={skus}
+          isReadOnlyRole={isReadOnlyRole}
+          initialSubTab={hlkfSubTabReq.subTab}
+          requestedNonce={hlkfSubTabReq.nonce}
+          onNotify={onNotify}
+          onRefreshErp={() => void loadErp(true)}
+        />
+      )}
+
       {workspaceTab === 'procurement' && (
         <ProcurementConsole
           sessionToken={sessionToken}
@@ -1497,6 +1538,11 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
               } else if (erpTab === 'fleet') {
                 setFleetSubTabReq((prev) => ({
                   subTab: subTab as FleetSubTab | undefined,
+                  nonce: prev.nonce + 1,
+                }));
+              } else if (erpTab === 'home_kitchen_furniture') {
+                setHlkfSubTabReq((prev) => ({
+                  subTab: subTab as HlkfSubTab | undefined,
                   nonce: prev.nonce + 1,
                 }));
               }
