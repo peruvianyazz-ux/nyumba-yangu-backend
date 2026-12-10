@@ -375,6 +375,8 @@ app.get(
       authDomain?: string;
       projectId?: string;
       appId?: string;
+      storageBucket?: string;
+      messagingSenderId?: string;
       firestoreDatabaseId?: string;
     } = {};
     try {
@@ -395,6 +397,12 @@ app.get(
       authDomain,
       projectId,
       ...(matchesFallbackProject && fallback.appId ? { appId: fallback.appId } : {}),
+      ...(matchesFallbackProject && fallback.storageBucket
+        ? { storageBucket: fallback.storageBucket }
+        : {}),
+      ...(matchesFallbackProject && fallback.messagingSenderId
+        ? { messagingSenderId: fallback.messagingSenderId }
+        : {}),
       ...(matchesFallbackProject && fallback.firestoreDatabaseId
         ? { firestoreDatabaseId: fallback.firestoreDatabaseId }
         : {}),

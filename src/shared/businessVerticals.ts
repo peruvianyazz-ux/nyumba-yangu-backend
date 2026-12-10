@@ -630,7 +630,8 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
     quickActions: [
       { id: 'bld_add', label: 'Add Yard Material', subtitle: 'Cement, timber, steel & pipes', kind: 'quick_sku', accent: 'primary', prefill: { category: 'Building & Construction', unit: 'piece' } },
       { id: 'bld_pos', label: 'Contractor Dispatch POS', subtitle: 'Cash, M-Pesa & site loads', kind: 'pos_checkout', accent: 'amber' },
-      { id: 'bld_depot', label: 'Log Depot Lorry Delivery', subtitle: 'Update yard stock & rates', kind: 'quick_expense', accent: 'slate', prefill: { category: 'Building & Construction', unit: 'bag', expense_mode: 'resale_stock' } },
+      { id: 'bld_boq_quotes', label: 'BOQ, Quotes & Credit', subtitle: 'Contractor accounts, reserves & billing', kind: 'hardware_erp_desk', accent: 'slate', prefill: { sub_tab: 'contractors_boq' } },
+      { id: 'bld_cut_units', label: 'Cutting, Units & Dispatch', subtitle: 'm/ft/sqm/m3, offcuts & deliveries', kind: 'hardware_erp_desk', accent: 'slate', prefill: { sub_tab: 'cutting_offcuts' } },
     ],
     theme: {
       primaryHex: '#D97706',

@@ -1768,6 +1768,7 @@ export interface VerticalQuickAction {
     | 'transport_dispatch'
     | 'wholesale_bulk_quote'
     | 'wholesale_van_load'
+    | 'hardware_erp_desk'
     | 'quick_sku'
     | 'quick_expense'
     | 'scan_barcode'
@@ -1779,6 +1780,7 @@ export interface VerticalQuickAction {
     category?: string;
     unit?: string;
     item_mode?: string;
+    sub_tab?: string;
     expense_mode?: VendorExpenseMode;
     custom_fields?: Record<string, string>;
   };

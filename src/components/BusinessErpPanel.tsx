@@ -11,6 +11,7 @@ import {
   Lock,
   Plus,
   RefreshCw,
+  Ruler,
   Search,
   SlidersHorizontal,
   Store,
@@ -46,6 +47,8 @@ import { ProduceGroceriesConsole } from './produce/ProduceGroceriesConsole.tsx';
 import { FoodCafeConsole } from './food/FoodCafeConsole.tsx';
 import { SalonServicesConsole } from './salon/SalonServicesConsole.tsx';
 import { FleetTransportConsole } from './fleet/FleetTransportConsole.tsx';
+import { BuildingHardwareConsole, type HardwareSubTab } from './hardware/BuildingHardwareConsole.tsx';
+import { HardwareErpQuickStrip } from './hardware/HardwareMiniappLauncher.tsx';
 import {
   exportBankLoanReadinessDossierPdf,
   exportErpExcelWorkbook,
@@ -59,6 +62,7 @@ import {
   parseAndReconcileMpesaCsv,
   periodYmFromDate,
 } from '../shared/erpAccounting.ts';
+import { normalizeBusinessVerticalId } from '../shared/businessVerticals.ts';
 import { normalizeStoreSlug } from '../shared/marketplaceErpCore.ts';
 import type {
   BusinessAffiliateRoiResponse,
@@ -87,6 +91,7 @@ interface BusinessErpPanelProps {
   isStoreApp: boolean;
   isReadOnlyRole?: boolean;
   mediaStorageMode?: MediaStorageMode;
+  requestedHardwareLink?: { subTab?: HardwareSubTab; nonce: number } | null;
   onUpdateProfile: (patch: Partial<VendorProfile>) => Promise<void>;
   onNotify: (msg: string, tone?: 'ok' | 'err') => void;
   onOpenUpgradeTab?: () => void;
@@ -120,7 +125,8 @@ type ErpWorkspaceTab =
   | 'produce'
   | 'food'
   | 'salon'
-  | 'fleet';
+  | 'fleet'
+  | 'hardware';
 
 type ErpCategoryId = 'overview' | 'ledgers' | 'operations' | 'compliance' | 'planning';
 type ErpRoleView = 'owner' | 'accountant' | 'inventory' | 'sales' | 'auditor';
@@ -262,6 +268,13 @@ const WORKSPACE_TABS: ReadonlyArray<{
     shortLabel: 'Fleet & Routes',
     category: 'operations',
     description: 'Vehicles, drivers, expiry alerts, fuel, tyres, maintenance, SACCO fares, offline seat-map ticketing & route profitability',
+  },
+  {
+    id: 'hardware',
+    label: 'Building, Hardware & Contractors',
+    shortLabel: 'Hardware & BOQ',
+    category: 'operations',
+    description: 'Length/area/volume/weight pricing, cutting & offcuts, contractor credit, BOQs, quotes, stock holds, deliveries, supplier quotes & project margin',
   },
   {
     id: 'procurement',
@@ -457,6 +470,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
   isStoreApp,
   isReadOnlyRole = false,
   mediaStorageMode = 'd1_inline_webp',
+  requestedHardwareLink = null,
   onUpdateProfile,
   onNotify,
   onOpenUpgradeTab,
@@ -474,10 +488,33 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
 
   const [periodYm, setPeriodYm] = useState<string>(() => periodYmFromDate());
   const [currency, setCurrency] = useState<ErpCurrencyCode>('KES');
-  const [workspaceTab, setWorkspaceTab] = useState<ErpWorkspaceTab>(() =>
-    ERP_ROLE_PRESETS[loadStoredRoleView(businessUid, isReadOnlyRole)].defaultTab
+  const isBuildingVertical = useMemo(
+    () => normalizeBusinessVerticalId(businessType) === 'Building & Construction',
+    [businessType]
   );
+  const [workspaceTab, setWorkspaceTab] = useState<ErpWorkspaceTab>(() =>
+    requestedHardwareLink
+      ? 'hardware'
+      : ERP_ROLE_PRESETS[loadStoredRoleView(businessUid, isReadOnlyRole)].defaultTab
+  );
+  const [hardwareSubTabReq, setHardwareSubTabReq] = useState<{
+    subTab: HardwareSubTab | null;
+    nonce: number;
+  }>(() => ({
+    subTab: requestedHardwareLink?.subTab || null,
+    nonce: requestedHardwareLink?.nonce || 0,
+  }));
   const [statementTab, setStatementTab] = useState<StatementTab>('pnl');
+
+  useEffect(() => {
+    if (requestedHardwareLink?.nonce) {
+      setWorkspaceTab('hardware');
+      setHardwareSubTabReq({
+        subTab: requestedHardwareLink.subTab || null,
+        nonce: requestedHardwareLink.nonce,
+      });
+    }
+  }, [requestedHardwareLink]);
 
   const activeModuleMeta = useMemo(
     () => WORKSPACE_TABS.find((t) => t.id === workspaceTab) || WORKSPACE_TABS[0],
@@ -842,10 +879,13 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
   const storeShareUrl =
     typeof window !== 'undefined' ? `${window.location.origin}/store/${storeSlug}` : `/store/${storeSlug}`;
 
-  const categoryModules = useMemo(
-    () => WORKSPACE_TABS.filter((t) => t.category === activeCategory),
-    [activeCategory]
-  );
+  const categoryModules = useMemo(() => {
+    const filtered = WORKSPACE_TABS.filter((t) => t.category === activeCategory);
+    if (isBuildingVertical && activeCategory === 'operations') {
+      return [...filtered].sort((a, b) => (a.id === 'hardware' ? -1 : b.id === 'hardware' ? 1 : 0));
+    }
+    return filtered;
+  }, [activeCategory, isBuildingVertical]);
 
   const filteredDrawerModules = useMemo(() => {
     const q = moduleFilterQuery.trim().toLowerCase();
@@ -957,6 +997,21 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
               <LayoutGrid className="w-3.5 h-3.5 text-[#0F5132]" />
               <span>Modules</span>
             </button>
+
+            {isBuildingVertical && (
+              <button
+                type="button"
+                onClick={() => setWorkspaceTab('hardware')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] border text-xs font-semibold min-h-[36px] whitespace-nowrap transition-colors ${
+                  workspaceTab === 'hardware'
+                    ? 'bg-[#ECFDF5] border-[#0F5132] text-[#0F5132]'
+                    : 'bg-[#FFFFFF] border-[#E2E8F0] hover:bg-[#F5F5F4] text-[#0F172A]'
+                }`}
+              >
+                <Ruler className="w-3.5 h-3.5 text-[#0F5132]" />
+                <span>Hardware &amp; BOQ</span>
+              </button>
+            )}
 
             {workspaceTab === 'statements' && (
               <button
@@ -1167,6 +1222,19 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
         />
       )}
 
+      {workspaceTab === 'hardware' && (
+        <BuildingHardwareConsole
+          sessionToken={sessionToken}
+          businessUid={businessUid}
+          skus={skus}
+          isReadOnlyRole={isReadOnlyRole}
+          requestedSubTab={hardwareSubTabReq.subTab}
+          requestNonce={hardwareSubTabReq.nonce}
+          onNotify={onNotify}
+          onRefreshErp={() => void loadErp(true)}
+        />
+      )}
+
       {workspaceTab === 'procurement' && (
         <ProcurementConsole
           sessionToken={sessionToken}
@@ -1307,6 +1375,15 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
         </div>
       ) : (
         <>
+          {isBuildingVertical && (
+            <HardwareErpQuickStrip
+              onSelectSubTab={(subTab) => {
+                setWorkspaceTab('hardware');
+                setHardwareSubTabReq((prev) => ({ subTab, nonce: prev.nonce + 1 }));
+              }}
+            />
+          )}
+
           {/* ---------------- FREE TIER PREVIEW GATE ---------------- */}
           {accessLevel === 'preview' && (
             <section className="rounded-xl border border-slate-200 bg-white p-6 space-y-5">

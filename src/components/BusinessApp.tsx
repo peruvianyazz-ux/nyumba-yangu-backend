@@ -352,6 +352,8 @@ import { SponsoredAdBanner } from './SponsoredAdBanner.tsx';
 import { SummaryView } from './SummaryView.tsx';
 import { WholesaleDeskPanel, type WholesaleDeskTab } from './WholesaleDeskPanel.tsx';
 import { BusinessErpPanel } from './BusinessErpPanel.tsx';
+import type { HardwareSubTab } from './hardware/BuildingHardwareConsole.tsx';
+import { HardwareMoreGridCard, HardwareQuickAccessBar } from './hardware/HardwareMiniappLauncher.tsx';
 import { BranchStaffRoleManager } from './orgRbac/BranchStaffRoleManager.tsx';
 import {
   GovernanceCenterModal,
@@ -794,6 +796,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     open: boolean;
     tab: WholesaleDeskTab;
   }>({ open: false, tab: 'quote' });
+  const [hardwareDeskLink, setHardwareDeskLink] = useState<{
+    subTab?: HardwareSubTab;
+    nonce: number;
+  } | null>(null);
 
   // KRA eTIMS, Multi-Tenant Shop Daraja STK & Offline POS Batches
   const [etimsConfig, setEtimsConfig] = useState<EtimsVendorConfig>(() => defaultEtimsConfig());
@@ -3212,6 +3218,14 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     }
     if (action.kind === 'wholesale_van_load') {
       setWholesaleDeskState({ open: true, tab: 'van' });
+      return;
+    }
+    if (action.kind === 'hardware_erp_desk') {
+      setHardwareDeskLink((prev) => ({
+        subTab: action.prefill?.sub_tab as HardwareSubTab | undefined,
+        nonce: (prev?.nonce || 0) + 1,
+      }));
+      setTab('erp');
       return;
     }
     if (action.kind === 'quick_sku') {
@@ -8103,7 +8117,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                               qa.kind === 'transport_add_route' ||
                               qa.kind === 'wholesale_van_load' ? (
                               <Truck className="w-3.5 h-3.5" />
-                            ) : qa.kind === 'wholesale_bulk_quote' ? (
+                            ) : qa.kind === 'wholesale_bulk_quote' ||
+                              qa.kind === 'hardware_erp_desk' ? (
                               <BarChart3 className="w-3.5 h-3.5" />
                             ) : (
                               <Plus className="w-3.5 h-3.5" />
@@ -10230,6 +10245,18 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   </section>
                 )}
 
+                {vertical.id === 'Building & Construction' && (
+                  <HardwareQuickAccessBar
+                    onOpenDesk={(subTab) => {
+                      setHardwareDeskLink((prev) => ({
+                        subTab,
+                        nonce: (prev?.nonce || 0) + 1,
+                      }));
+                      selectTab('erp');
+                    }}
+                  />
+                )}
+
                 <section className="bento-glass p-5 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
@@ -12031,6 +12058,19 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       </button>
                     </div>
                   </div>
+                )}
+
+                {vertical.id === 'Building & Construction' && !isCashierLocked && (
+                  <HardwareQuickAccessBar
+                    compact
+                    onOpenDesk={(subTab) => {
+                      setHardwareDeskLink((prev) => ({
+                        subTab,
+                        nonce: (prev?.nonce || 0) + 1,
+                      }));
+                      selectTab('erp');
+                    }}
+                  />
                 )}
 
                 {loadedB2bOrder && (
@@ -17154,6 +17194,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                 isStoreApp={isStoreApp}
                 isReadOnlyRole={isReadOnlyFinanceRole}
                 mediaStorageMode={mediaStorageMode}
+                requestedHardwareLink={hardwareDeskLink}
                 onUpdateProfile={(patch) =>
                   handleSaveProfileControls(patch, 'Storefront & Affiliate settings updated')
                 }
@@ -17316,6 +17357,19 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         Accounting &amp; ERP
                       </span>
                     </button>
+
+                    {vertical.id === 'Building & Construction' && (
+                      <HardwareMoreGridCard
+                        theme={vertical.theme}
+                        onOpenDesk={() => {
+                          setHardwareDeskLink((prev) => ({
+                            subTab: 'contractors_boq',
+                            nonce: (prev?.nonce || 0) + 1,
+                          }));
+                          selectTab('erp');
+                        }}
+                      />
+                    )}
 
                     <button
                       type="button"

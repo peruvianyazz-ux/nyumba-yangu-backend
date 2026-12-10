@@ -11,10 +11,12 @@ import {
   getDoc,
   getDocFromServer,
   getFirestore,
+  initializeFirestore,
   serverTimestamp,
   setDoc,
   updateDoc,
   type Firestore,
+  type FirestoreSettings,
 } from 'firebase/firestore';
 import { resolveApiUrl } from './api.ts';
 
@@ -23,6 +25,8 @@ interface RuntimeFirebaseConfigResponse {
   authDomain?: string;
   projectId?: string;
   appId?: string;
+  storageBucket?: string;
+  messagingSenderId?: string;
   firestoreDatabaseId?: string;
 }
 
@@ -62,6 +66,8 @@ async function fetchRuntimeFirebaseOptions(): Promise<{
   const authDomain = (remote?.authDomain || '').trim();
   const projectId = (remote?.projectId || '').trim();
   const appId = (remote?.appId || '').trim();
+  const storageBucket = (remote?.storageBucket || '').trim();
+  const messagingSenderId = (remote?.messagingSenderId || '').trim();
   const firestoreDatabaseId = (remote?.firestoreDatabaseId || '').trim() || undefined;
 
   if (!apiKey || !authDomain || !projectId) {
@@ -76,6 +82,8 @@ async function fetchRuntimeFirebaseOptions(): Promise<{
       authDomain,
       projectId,
       ...(appId ? { appId } : {}),
+      ...(storageBucket ? { storageBucket } : {}),
+      ...(messagingSenderId ? { messagingSenderId } : {}),
     },
     firestoreDatabaseId,
   };
@@ -87,13 +95,23 @@ export async function ensureFirebaseInitialized(): Promise<InitializedFirebaseSe
       const { options, firestoreDatabaseId } = await fetchRuntimeFirebaseOptions();
       const app: FirebaseApp = getApps().length > 0 ? getApps()[0] : initializeApp(options);
       const authInstance = getAuth(app);
+      const firestoreSettings: FirestoreSettings = {
+        experimentalForceLongPolling: true,
+        ignoreUndefinedProperties: true,
+      };
       let dbInstance: Firestore | null = null;
       try {
         dbInstance = firestoreDatabaseId
-          ? getFirestore(app, firestoreDatabaseId)
-          : getFirestore(app);
+          ? initializeFirestore(app, firestoreSettings, firestoreDatabaseId)
+          : initializeFirestore(app, firestoreSettings);
       } catch {
-        dbInstance = null;
+        try {
+          dbInstance = firestoreDatabaseId
+            ? getFirestore(app, firestoreDatabaseId)
+            : getFirestore(app);
+        } catch {
+          dbInstance = null;
+        }
       }
       cachedAuth = authInstance;
       cachedDb = dbInstance;
