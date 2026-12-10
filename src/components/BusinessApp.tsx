@@ -88,7 +88,11 @@ import {
 import { getAppPlatform } from '../lib/appPlatform.ts';
 import { IS_UNIFIED_FLAVOR } from '../lib/appFlavor.ts';
 import { useExtraKenyanCatalog } from '../lib/extraCatalog.ts';
-import { compressMediaForStorageMode } from '../lib/imageCompression.ts';
+import {
+  compressMediaForStorageMode,
+  compressProductPhotoHd,
+  MAX_PRODUCT_PHOTO_DATA_URL_CHARS,
+} from '../lib/imageCompression.ts';
 import {
   computeOfflineBackoffMs,
   enqueueOfflineReceipt,
@@ -346,7 +350,8 @@ import {
   StaffManagerModal,
   type PosReceiptData,
 } from './BusinessModals.tsx';
-import { ProductThumbnail } from './ProductThumbnail.tsx';
+import { CameraPhotoModal } from './CameraPhotoModal.tsx';
+import { ProductThumbnail, resolveRenderableMediaUrl } from './ProductThumbnail.tsx';
 import { LocationSearchSelect } from './LocationSearchSelect.tsx';
 import { SponsoredAdBanner } from './SponsoredAdBanner.tsx';
 import { SummaryView } from './SummaryView.tsx';
@@ -630,6 +635,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
   const [skus, setSkus] = useState<VendorSku[]>([]);
   const [skuDrafts, setSkuDrafts] = useState<SkuDraftRow[]>([]);
+  const [photoCameraState, setPhotoCameraState] = useState<{
+    open: boolean;
+    target: 'sku' | 'ad';
+    rowId?: string;
+  }>({ open: false, target: 'sku' });
   const [deletedSkuIds, setDeletedSkuIds] = useState<string[]>([]);
   const [skuFilter, setSkuFilter] = useState('');
   const [lowStockOnly, setLowStockOnly] = useState(false);
@@ -2139,11 +2149,16 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     try {
       const result = await compressMediaForStorageMode(file, 'product', mediaStorageMode);
       let finalUrl = result.dataUrl;
+      let usedServerUpload = false;
       if (isOnline) {
         const draftRow = skuDrafts.find((d) => d.id === rowId);
-        const canonKey = draftRow
-          ? `${draftRow.sku_code || draftRow.name || rowId}_${session.uid}`.slice(0, 48)
-          : `sku_${rowId}`;
+        const baseCanon = draftRow
+          ? `${draftRow.sku_code || draftRow.name || rowId}_${session.uid}`.replace(/[^a-zA-Z0-9_-]/g, '')
+          : `sku_${rowId}`.replace(/[^a-zA-Z0-9_-]/g, '');
+        const shortHash = (result.sha256 || '').slice(0, 12);
+        const canonKey = shortHash
+          ? `${baseCanon.slice(0, 34)}_${shortHash}`.slice(0, 48)
+          : `${baseCanon.slice(0, 38)}_${Date.now().toString(36)}`.slice(0, 48);
         try {
           const uploaded = await api.uploadMedia(session.token, {
             kind: 'product',
@@ -2152,10 +2167,17 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
             width: result.width,
             height: result.height,
           });
-          if (uploaded?.url) finalUrl = uploaded.url;
+          if (uploaded?.url) {
+            finalUrl = uploaded.url;
+            usedServerUpload = true;
+          }
         } catch {
-          // Retain compressed dataUrl fallback when upload route is temporarily unreachable
+          // Fall back to compact inline dataUrl when upload route is unreachable
         }
+      }
+      if (!usedServerUpload && finalUrl.length > MAX_PRODUCT_PHOTO_DATA_URL_CHARS) {
+        const compact = await compressProductPhotoHd(file);
+        finalUrl = compact.dataUrl;
       }
       setSkuDrafts((prev) =>
         prev.map((d) => (d.id === rowId ? { ...d, image_url: finalUrl } : d))
@@ -2204,7 +2226,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         ...(cleanSpecs ? { specs: cleanSpecs } : {}),
         ...(d.item_mode.trim() ? { item_mode: d.item_mode.trim() } : {}),
         ...(Object.keys(d.custom_fields || {}).length > 0 ? { custom_fields: d.custom_fields } : {}),
-        ...(vertical.allowPhotoUpload && d.image_url ? { image_url: d.image_url } : {}),
+        ...(vertical.allowPhotoUpload ? { image_url: d.image_url || '' } : {}),
         category: d.category,
         unit: d.unit,
         cost_price: Math.max(0, Number(d.cost_price || 0)),
@@ -6826,31 +6848,48 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     }
   };
 
-  const handleAdImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const uploadAdImageFile = async (file: File) => {
     try {
       const compressed = await compressMediaForStorageMode(file, 'banner', mediaStorageMode);
       let finalUrl = compressed.dataUrl;
+      let usedServerUpload = false;
       if (isOnline) {
+        const shortHash = (compressed.sha256 || '').slice(0, 12);
+        const canonId = shortHash
+          ? `ad_${session.uid}_${shortHash}`.slice(0, 64)
+          : `ad_${session.uid}_${Date.now().toString(36)}`.slice(0, 64);
         try {
           const uploaded = await api.uploadMedia(session.token, {
             kind: 'banner',
             data_url: compressed.dataUrl,
-            canonical_id: `ad_${session.uid}_${Date.now().toString(36)}`,
+            canonical_id: canonId,
             width: compressed.width,
             height: compressed.height,
           });
-          if (uploaded?.url) finalUrl = uploaded.url;
+          if (uploaded?.url) {
+            finalUrl = uploaded.url;
+            usedServerUpload = true;
+          }
         } catch {
-          // Retain compressed dataUrl fallback offline
+          // Fall back to compact inline dataUrl offline
         }
+      }
+      if (!usedServerUpload && finalUrl.length > MAX_PRODUCT_PHOTO_DATA_URL_CHARS) {
+        const compact = await compressProductPhotoHd(file, { maxEdge: 600 });
+        finalUrl = compact.dataUrl;
       }
       setAdImage(finalUrl);
       onNotify('Banner image attached & compressed');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Unable to attach banner image', 'err');
     }
+  };
+
+  const handleAdImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    await uploadAdImageFile(file);
   };
 
   // POS Connector handlers
@@ -10826,17 +10865,16 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     size="card"
                                   />
                                   {vertical.allowPhotoUpload && (
-                                    <div className="flex items-center gap-1">
+                                    <div className="flex flex-wrap items-center gap-1">
                                       <label
                                         className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-slate-300 bg-white text-[10px] font-semibold text-slate-700 cursor-pointer hover:bg-slate-50"
                                         title="Upload HD product photo (auto-compressed)"
                                       >
-                                        <Camera className="w-3 h-3" />
-                                        <span>{row.image_url ? 'Swap' : 'Photo'}</span>
+                                        <Upload className="w-3 h-3" />
+                                        <span>{row.image_url ? 'Swap' : 'Upload'}</span>
                                         <input
                                           type="file"
                                           accept="image/*"
-                                          capture="environment"
                                           onChange={(e) => {
                                             const f = e.target.files?.[0];
                                             e.target.value = '';
@@ -10845,6 +10883,22 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                           className="hidden"
                                         />
                                       </label>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setPhotoCameraState({
+                                            open: true,
+                                            target: 'sku',
+                                            rowId: row.id,
+                                          })
+                                        }
+                                        title="Take product photo with camera"
+                                        aria-label="Take product photo"
+                                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-slate-300 bg-white text-[10px] font-semibold text-slate-700 hover:bg-slate-50"
+                                      >
+                                        <Camera className="w-3 h-3 text-[#0F5132]" />
+                                        <span>Take</span>
+                                      </button>
                                       {row.image_url && (
                                         <button
                                           type="button"
@@ -12196,10 +12250,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                                 Units, Variants &amp; Tracking
                                               </button>
                                             )}
-                                            {vertical.allowPhotoUpload && (
+                                             {vertical.allowPhotoUpload && (
                                               <>
                                                 <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold cursor-pointer hover:bg-slate-50">
-                                                  <Camera className="w-3.5 h-3.5" />
+                                                  <Upload className="w-3.5 h-3.5" />
                                                   <span>{row.image_url ? 'Change Photo' : 'Upload Photo'}</span>
                                                   <input
                                                     type="file"
@@ -12207,11 +12261,25 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                                     className="hidden"
                                                     onChange={(e) => {
                                                       const f = e.target.files?.[0];
-                                                      if (f) void handleUploadSkuPhoto(row.id, f);
                                                       e.target.value = '';
+                                                      if (f) void handleUploadSkuPhoto(row.id, f);
                                                     }}
                                                   />
                                                 </label>
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    setPhotoCameraState({
+                                                      open: true,
+                                                      target: 'sku',
+                                                      rowId: row.id,
+                                                    })
+                                                  }
+                                                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold hover:bg-slate-50"
+                                                >
+                                                  <Camera className="w-3.5 h-3.5 text-[#0F5132]" />
+                                                  <span>Take Photo</span>
+                                                </button>
                                                 {row.image_url && (
                                                   <button
                                                     type="button"
@@ -13789,9 +13857,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     alt="Safaricom Dynamic M-Pesa QR"
                                     className="w-24 h-24 rounded-xl border border-slate-200 bg-white p-1"
                                   />
-                                ) : darajaConfig.static_qr_image_url ? (
+                                ) : resolveRenderableMediaUrl(darajaConfig.static_qr_image_url) ? (
                                   <img
-                                    src={darajaConfig.static_qr_image_url}
+                                    src={resolveRenderableMediaUrl(darajaConfig.static_qr_image_url)!}
                                     alt="Shop Lipa na M-Pesa QR Poster"
                                     className="w-24 h-24 rounded-xl border border-slate-200 bg-white object-contain"
                                   />
@@ -15668,21 +15736,52 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           className="w-full rounded-[6px] border border-[#E5E7EB] px-3 py-2 text-xs min-h-[38px]"
                         />
                         <div className="space-y-1.5">
-                          <div className="flex items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
                             <label className="text-[11px] font-semibold text-[#6B7280]">
                               Banner Image (URL or Photo Upload)
                             </label>
-                            <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[6px] border border-[#E5E7EB] bg-[#F6F6F4] text-[11px] font-medium cursor-pointer hover:bg-[#E5E7EB]/60">
-                              <Upload className="w-3 h-3" />
-                              Upload Photo
-                              <input
-                                type="file"
-                                accept="image/*"
-                                onChange={handleAdImageUpload}
-                                className="hidden"
-                              />
-                            </label>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[6px] border border-[#E5E7EB] bg-[#F6F6F4] text-[11px] font-medium cursor-pointer hover:bg-[#E5E7EB]/60">
+                                <Upload className="w-3 h-3" />
+                                Upload Photo
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  onChange={handleAdImageUpload}
+                                  className="hidden"
+                                />
+                              </label>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPhotoCameraState({ open: true, target: 'ad' })
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[6px] border border-[#E5E7EB] bg-white text-[11px] font-medium hover:bg-[#F6F6F4]"
+                              >
+                                <Camera className="w-3 h-3 text-[#0F5132]" />
+                                Take Photo
+                              </button>
+                              {adImage && (
+                                <button
+                                  type="button"
+                                  onClick={() => setAdImage('')}
+                                  className="px-2 py-1.5 rounded-[6px] border border-[#FECACA] bg-white text-[11px] font-medium text-[#DC2626]"
+                                >
+                                  Clear
+                                </button>
+                              )}
+                            </div>
                           </div>
+                          {resolveRenderableMediaUrl(adImage) && (
+                            <div className="h-24 rounded-[6px] overflow-hidden border border-[#E5E7EB] bg-[#F6F6F4]">
+                              <img
+                                src={resolveRenderableMediaUrl(adImage)!}
+                                alt="Promotion banner preview"
+                                className="w-full h-full object-cover crisp-studio-img"
+                                referrerPolicy="no-referrer"
+                              />
+                            </div>
+                          )}
                           <input
                             type="text"
                             placeholder="https://... or compressed uploaded banner"
@@ -20224,6 +20323,27 @@ Body:
           </div>
         </div>
       )}
+      <CameraPhotoModal
+        open={photoCameraState.open}
+        title={
+          photoCameraState.target === 'ad'
+            ? 'Take Promotion Banner Photo'
+            : 'Take Product Photo'
+        }
+        subtitle={
+          photoCameraState.target === 'ad'
+            ? 'Capture a promotional photo for your Sponsored Ad banner'
+            : 'Capture a crisp product photo for your POS & Maze Mall listing'
+        }
+        onClose={() => setPhotoCameraState((s) => ({ ...s, open: false }))}
+        onCapture={async (file) => {
+          if (photoCameraState.target === 'ad') {
+            await uploadAdImageFile(file);
+          } else if (photoCameraState.rowId) {
+            await handleUploadSkuPhoto(photoCameraState.rowId, file);
+          }
+        }}
+      />
     </div>
   );
 };

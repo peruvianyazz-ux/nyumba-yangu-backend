@@ -912,14 +912,17 @@ function otpHash(uid: string, email: string, code: string, purpose = 'verify'): 
 }
 
 const PRESET_ICON_RE = /^icon:[a-z0-9-]{2,40}$/;
-const WEBP_ICON_DATA_RE = /^data:image\/webp;base64,[A-Za-z0-9+/=]{20,12000}$/;
+const COMPACT_ICON_DATA_RE = /^data:image\/(?:webp|jpeg);base64,[A-Za-z0-9+/=]{20,12000}$/;
 
 function sanitizeStoreIcon(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined;
   const trimmed = raw.trim();
   if (!trimmed) return undefined;
   if (PRESET_ICON_RE.test(trimmed)) return trimmed;
-  if (WEBP_ICON_DATA_RE.test(trimmed)) return trimmed;
+  if (COMPACT_ICON_DATA_RE.test(trimmed)) return trimmed;
+  if (/^\/api\/media\/[^\s?#]+$/i.test(trimmed) && !trimmed.includes('..')) {
+    return trimmed.slice(0, 1024);
+  }
   if (trimmed.startsWith('data:image/')) {
     throw new ApiError(400, 'Store logo must be compressed to WebP under 8 KB.');
   }
@@ -12901,21 +12904,22 @@ export class HouseholdStore {
     for (let attempt = 0; attempt < 4; attempt += 1) {
       const raw = await this.kv.get(CANONICAL_MEDIA_KEY);
       const map = decodePayload<Record<string, CanonicalMediaDocEntry>>(raw) || {};
-      const existing = Object.values(map).find(
-        (entry) => entry.canonical_id === canonicalId || entry.content_hash === contentHash
+      const existingByHash = Object.values(map).find(
+        (entry) => entry.content_hash === contentHash
       );
-      if (existing) {
+      if (existingByHash) {
         return {
           ok: true,
           deduplicated: true,
           storage_adapter: preferredMode,
-          media_id: existing.media_id,
-          canonical_id: existing.canonical_id,
-          url: `/api/media/${encodeURIComponent(existing.canonical_id)}`,
-          size_bytes: existing.size_bytes,
+          media_id: existingByHash.media_id,
+          canonical_id: existingByHash.canonical_id,
+          url: `/api/media/${encodeURIComponent(existingByHash.canonical_id)}`,
+          size_bytes: existingByHash.size_bytes,
         };
       }
-      const mediaId = `med_${crypto.randomBytes(6).toString('hex')}`;
+      const existingCanon = map[canonicalId];
+      const mediaId = existingCanon?.media_id || `med_${crypto.randomBytes(6).toString('hex')}`;
       map[canonicalId] = {
         media_id: mediaId,
         canonical_id: canonicalId,

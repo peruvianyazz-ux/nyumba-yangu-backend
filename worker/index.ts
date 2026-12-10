@@ -929,14 +929,17 @@ function formatSessionReply(
 }
 
 const PRESET_ICON_RE = /^icon:[a-z0-9-]{2,40}$/;
-const WEBP_ICON_DATA_RE = /^data:image\/webp;base64,[A-Za-z0-9+/=]{20,12000}$/;
+const COMPACT_ICON_DATA_RE = /^data:image\/(?:webp|jpeg);base64,[A-Za-z0-9+/=]{20,12000}$/;
 
 function sanitizeStoreIcon(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined;
   const trimmed = raw.trim();
   if (!trimmed) return undefined;
   if (PRESET_ICON_RE.test(trimmed)) return trimmed;
-  if (WEBP_ICON_DATA_RE.test(trimmed)) return trimmed;
+  if (COMPACT_ICON_DATA_RE.test(trimmed)) return trimmed;
+  if (/^\/api\/media\/[^\s?#]+$/i.test(trimmed) && !trimmed.includes('..')) {
+    return trimmed.slice(0, 1024);
+  }
   if (trimmed.startsWith('data:image/')) {
     throw new EdgeApiError(400, 'Store logo must be compressed to WebP under 8 KB.');
   }
@@ -6639,13 +6642,14 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           } else {
             await env.DB.prepare(
               `UPDATE vendor_skus
-               SET sell_price_minor = ?, promo_price_minor = ?, promo_label = ?, published = ?, updated_at = ?
+               SET sell_price_minor = ?, promo_price_minor = ?, promo_label = ?, image_url = ?, published = ?, updated_at = ?
                WHERE business_id = ? AND id = ?`
             )
               .bind(
                 kesToMinor(sku.sell_price),
                 sku.promo_price && sku.promo_price > 0 ? kesToMinor(sku.promo_price) : null,
                 sku.promo_label || null,
+                sku.image_url || null,
                 sku.published !== false ? 1 : 0,
                 stamp,
                 user.uid,
@@ -14840,21 +14844,21 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const requestedCanon = String(body.canonical_id || '').trim().slice(0, 120);
         const canonicalId = requestedCanon || `hash_${contentHash.slice(0, 24)}`;
 
-        const existingByCanon = await env.DB
-          .prepare('SELECT media_id, canonical_id, content_hash, r2_key, mime_type, size_bytes FROM canonical_media WHERE canonical_id = ? OR content_hash = ? LIMIT 1')
-          .bind(canonicalId, contentHash)
+        const existingByHash = await env.DB
+          .prepare('SELECT media_id, canonical_id, content_hash, r2_key, mime_type, size_bytes FROM canonical_media WHERE content_hash = ? LIMIT 1')
+          .bind(contentHash)
           .first<{ media_id: string; canonical_id: string; content_hash: string; r2_key: string; mime_type: string; size_bytes: number }>();
         const activePolicies = await getPolicies(env.DB);
         const preferredMode = activePolicies.storage_mode === 'cloudflare_r2' ? 'cloudflare_r2' : 'd1_inline_webp';
-        if (existingByCanon) {
+        if (existingByHash) {
           return json({
             ok: true,
             deduplicated: true,
             storage_adapter: preferredMode,
-            media_id: existingByCanon.media_id,
-            canonical_id: existingByCanon.canonical_id,
-            url: `/api/media/${encodeURIComponent(existingByCanon.canonical_id)}`,
-            size_bytes: existingByCanon.size_bytes,
+            media_id: existingByHash.media_id,
+            canonical_id: existingByHash.canonical_id,
+            url: `/api/media/${encodeURIComponent(existingByHash.canonical_id)}`,
+            size_bytes: existingByHash.size_bytes,
           });
         }
 

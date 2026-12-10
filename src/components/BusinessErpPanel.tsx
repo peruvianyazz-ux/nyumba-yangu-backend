@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Building2,
+  Camera,
   Check,
   Copy,
   Download,
@@ -14,6 +15,7 @@ import {
   Search,
   SlidersHorizontal,
   Store,
+  Trash2,
   Upload,
   X,
 } from 'lucide-react';
@@ -78,7 +80,13 @@ import {
   exportErpExcelWorkbook,
   exportErpPdfStatement,
 } from '../lib/erpExports.ts';
-import { compressMediaForStorageMode } from '../lib/imageCompression.ts';
+import {
+  compressMediaForStorageMode,
+  compressProductPhotoHd,
+  MAX_PRODUCT_PHOTO_DATA_URL_CHARS,
+} from '../lib/imageCompression.ts';
+import { CameraPhotoModal } from './CameraPhotoModal.tsx';
+import { resolveRenderableMediaUrl } from './ProductThumbnail.tsx';
 import { loadClosedErpPeriodCache, saveClosedErpPeriodCache } from '../lib/localCache.ts';
 import {
   computeCashRunwayForecast,
@@ -983,28 +991,46 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
     }
   };
 
-  const handleUploadStoreBanner = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const [bannerCameraOpen, setBannerCameraOpen] = useState(false);
+
+  const uploadStoreBannerFile = async (file: File) => {
     try {
       const compressed = await compressMediaForStorageMode(file, 'banner', mediaStorageMode);
-      const uploaded = await api.uploadMedia(sessionToken, {
-        kind: 'banner',
-        data_url: compressed.dataUrl,
-        canonical_id: `store_banner_${businessUid}`,
-        width: compressed.width,
-        height: compressed.height,
-      });
-      setBannerUrl(uploaded.url || compressed.dataUrl);
+      const shortHash = (compressed.sha256 || '').slice(0, 12);
+      const canonId = shortHash
+        ? `store_banner_${businessUid}_${shortHash}`.slice(0, 80)
+        : `store_banner_${businessUid}_${Date.now().toString(36)}`.slice(0, 80);
+      let finalUrl = compressed.dataUrl;
+      try {
+        const uploaded = await api.uploadMedia(sessionToken, {
+          kind: 'banner',
+          data_url: compressed.dataUrl,
+          canonical_id: canonId,
+          width: compressed.width,
+          height: compressed.height,
+        });
+        if (uploaded?.url) finalUrl = uploaded.url;
+      } catch {
+        if (finalUrl.length > MAX_PRODUCT_PHOTO_DATA_URL_CHARS) {
+          const compact = await compressProductPhotoHd(file, { maxEdge: 600 });
+          finalUrl = compact.dataUrl;
+        }
+      }
+      setBannerUrl(finalUrl);
       onNotify(
-        `Store banner compressed (${Math.max(1, Math.round(compressed.bytes / 1024))} KB) — click Save Storefront Settings`,
+        `Store banner compressed (${Math.max(1, Math.round(compressed.bytes / 1024))} KB) — click Save Settings`,
         'ok'
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Banner upload failed', 'err');
-    } finally {
-      e.target.value = '';
     }
+  };
+
+  const handleUploadStoreBanner = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    await uploadStoreBannerFile(file);
   };
 
   const handleSaveAffiliateStorefront = async (e: React.FormEvent) => {
@@ -1019,7 +1045,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
         store_slug: cleanSlug,
         local_delivery_enabled: localDelivery,
         local_delivery_fee_kes: Math.max(0, Number(deliveryFee || 0)),
-        ...(bannerUrl ? { banner_image_url: bannerUrl } : {}),
+        banner_image_url: bannerUrl.trim(),
       });
       setStoreSlug(cleanSlug);
       onNotify('Storefront & Affiliate settings saved', 'ok');
@@ -2785,6 +2811,25 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
                       />
                     </label>
                     <button
+                      type="button"
+                      onClick={() => setBannerCameraOpen(true)}
+                      className="px-3 py-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-medium text-slate-700 inline-flex items-center gap-1"
+                    >
+                      <Camera className="w-3.5 h-3.5 text-[#0F5132]" />
+                      Take Photo
+                    </button>
+                    {bannerUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setBannerUrl('')}
+                        title="Remove storefront banner"
+                        aria-label="Remove storefront banner"
+                        className="p-2 rounded-lg border border-slate-200 hover:bg-red-50 text-slate-500 hover:text-[#D92B2B]"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    <button
                       type="submit"
                       disabled={affSaving}
                       className="flex-1 px-4 py-2 rounded-lg bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-semibold min-h-[38px]"
@@ -2794,7 +2839,24 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
                   </>
                 )}
               </div>
+              {resolveRenderableMediaUrl(bannerUrl) && (
+                <div className="md:col-span-12 rounded-xl overflow-hidden border border-slate-200 bg-slate-50 h-28 sm:h-32">
+                  <img
+                    src={resolveRenderableMediaUrl(bannerUrl)!}
+                    alt="Storefront banner preview"
+                    className="w-full h-full object-cover crisp-studio-img"
+                    referrerPolicy="no-referrer"
+                  />
+                </div>
+              )}
             </form>
+            <CameraPhotoModal
+              open={bannerCameraOpen}
+              title="Take Storefront Banner Photo"
+              subtitle="Capture a wide storefront photo for Maze Mall"
+              onClose={() => setBannerCameraOpen(false)}
+              onCapture={uploadStoreBannerFile}
+            />
 
             {roi && (
               <div className="space-y-3 pt-3 border-t border-slate-100">

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   AlertTriangle,
+  Camera,
   Check,
   Copy,
   CreditCard,
@@ -42,7 +43,9 @@ import {
 import { formatDisplayDate, formatMoney, formatQty, formatZReportWhatsAppDigest, computeCashDenominationsTotal } from '../shared/summaryCore.ts';
 import { printThermalReceiptDocument, printZReportThermal } from '../lib/pdfGenerator.ts';
 import { ApiHttpError } from '../lib/api.ts';
-import { ProductThumbnail } from './ProductThumbnail.tsx';
+import { compressProductPhotoHd } from '../lib/imageCompression.ts';
+import { CameraPhotoModal } from './CameraPhotoModal.tsx';
+import { ProductThumbnail, resolveRenderableMediaUrl } from './ProductThumbnail.tsx';
 import type {
   BankSettlementStatus,
   BankTransferRail,
@@ -3293,22 +3296,23 @@ export const DarajaSetupWizardModal: React.FC<DarajaSetupWizardModalProps> = ({
       })
     : '';
 
+  const [qrCameraOpen, setQrCameraOpen] = useState(false);
+
+  const handleAttachQrFile = async (file: File) => {
+    setError('');
+    try {
+      const compressed = await compressProductPhotoHd(file);
+      setStaticQrUrl(compressed.dataUrl);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to process static QR poster image.');
+    }
+  };
+
   const handleUploadQrImage = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    if (file.size > 1_500_000) {
-      setError('Static QR poster image must be under 1.5 MB');
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setStaticQrUrl(reader.result);
-        setError('');
-      }
-    };
-    reader.readAsDataURL(file);
+    void handleAttachQrFile(file);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -3482,7 +3486,7 @@ export const DarajaSetupWizardModal: React.FC<DarajaSetupWizardModalProps> = ({
                   <span className="font-semibold text-slate-700">
                     Optional Official Lipa na M-Pesa QR Poster
                   </span>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <label className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 bg-white font-semibold cursor-pointer hover:bg-slate-50">
                       <Upload className="w-3 h-3" />
                       Upload Poster
@@ -3493,6 +3497,14 @@ export const DarajaSetupWizardModal: React.FC<DarajaSetupWizardModalProps> = ({
                         className="hidden"
                       />
                     </label>
+                    <button
+                      type="button"
+                      onClick={() => setQrCameraOpen(true)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 bg-white font-semibold hover:bg-slate-50"
+                    >
+                      <Camera className="w-3 h-3 text-[#0F5132]" />
+                      Take Photo
+                    </button>
                     {staticQrUrl && (
                       <button
                         type="button"
@@ -3505,12 +3517,28 @@ export const DarajaSetupWizardModal: React.FC<DarajaSetupWizardModalProps> = ({
                   </div>
                 </div>
                 {staticQrUrl && (
-                  <p className="text-[11px] text-[#248F3B] font-semibold">
-                    Custom static QR poster attached for Wallet / QR checkout.
-                  </p>
+                  <div className="flex items-center gap-2.5">
+                    {resolveRenderableMediaUrl(staticQrUrl) && (
+                      <img
+                        src={resolveRenderableMediaUrl(staticQrUrl)!}
+                        alt="Attached QR poster preview"
+                        className="w-10 h-10 rounded-lg border border-slate-200 bg-white object-contain shrink-0"
+                      />
+                    )}
+                    <p className="text-[11px] text-[#248F3B] font-semibold">
+                      Custom static QR poster attached for Wallet / QR checkout.
+                    </p>
+                  </div>
                 )}
               </div>
             </div>
+            <CameraPhotoModal
+              open={qrCameraOpen}
+              title="Take QR Poster Photo"
+              subtitle="Capture your printed Lipa na M-Pesa Till or Paybill QR stand"
+              onClose={() => setQrCameraOpen(false)}
+              onCapture={handleAttachQrFile}
+            />
           </div>
 
           {/* Verified Business Mode: Encrypted BYO Safaricom Daraja API */}

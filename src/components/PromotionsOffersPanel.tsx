@@ -16,6 +16,7 @@ import { computePromoSavings } from '../shared/syncCore.ts';
 import { KENYA_COUNTIES, type ConsumerLocationPreference } from '../shared/kenyaLocations.ts';
 import { BUSINESS_VERTICALS, getBusinessVertical } from '../shared/businessVerticals.ts';
 import type { ShoppingTrip, SponsoredAd } from '../shared/types.ts';
+import { resolveRenderableMediaUrl } from './ProductThumbnail.tsx';
 import { StoreAvatar } from './StoreIconPicker.tsx';
 
 interface PromotionsOffersPanelProps {
@@ -347,16 +348,18 @@ export const PromotionsOffersPanel: React.FC<PromotionsOffersPanelProps> = ({
               .filter(Boolean)
               .join(' · ');
 
+            const adImgSrc = resolveRenderableMediaUrl(ad.image_url);
+
             return (
               <article
                 key={ad.id}
                 className="rounded-[8px] border border-[#E5E7EB] bg-[#FFFFFF] overflow-hidden hover:border-[#0F5132]/40 transition-colors flex flex-col justify-between min-w-0"
               >
                 <div>
-                  {ad.image_url && (
+                  {adImgSrc && (
                     <div className="relative h-36 w-full overflow-hidden bg-[#F6F6F4] border-b border-[#E5E7EB]">
                       <img
-                        src={ad.image_url}
+                        src={adImgSrc}
                         alt={ad.title}
                         className="w-full h-full object-cover"
                         referrerPolicy="no-referrer"
@@ -372,7 +375,7 @@ export const PromotionsOffersPanel: React.FC<PromotionsOffersPanelProps> = ({
                   <div className="p-4 space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-1.5">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        {!ad.image_url && (ad.promo_badge || savingsPct) && (
+                        {!adImgSrc && (ad.promo_badge || savingsPct) && (
                           <span className="px-2 py-0.5 rounded-[4px] bg-[#DC2626] text-white font-mono text-[10px] font-bold">
                             {ad.promo_badge || `Save ${savingsPct}%`}
                           </span>
@@ -536,9 +539,9 @@ export const PromotionsOffersPanel: React.FC<PromotionsOffersPanelProps> = ({
             </div>
 
             <div className="p-5 overflow-y-auto space-y-4 text-xs text-[#111827]">
-              {detailAd.image_url && (
+              {resolveRenderableMediaUrl(detailAd.image_url) && (
                 <img
-                  src={detailAd.image_url}
+                  src={resolveRenderableMediaUrl(detailAd.image_url)!}
                   alt={detailAd.title}
                   className="w-full h-44 object-cover rounded-[8px] border border-[#E5E7EB]"
                   referrerPolicy="no-referrer"

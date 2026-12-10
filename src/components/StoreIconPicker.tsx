@@ -1,4 +1,7 @@
 import React, { useRef, useState } from 'react';
+import { decodeImageSource } from '../lib/imageCompression.ts';
+import { CameraPhotoModal } from './CameraPhotoModal.tsx';
+import { resolveRenderableMediaUrl } from './ProductThumbnail.tsx';
 import {
   Apple,
   BadgeCheck,
@@ -8,6 +11,7 @@ import {
   Boxes,
   Building2,
   Calculator,
+  Camera,
   ChefHat,
   Coffee,
   Cross,
@@ -261,56 +265,57 @@ function estimateDataUrlBytes(dataUrl: string): number {
 export async function compressStoreLogoToWebP(
   file: File
 ): Promise<{ dataUrl: string; bytes: number }> {
-  if (!file.type.startsWith('image/')) {
+  if (file.type && !file.type.startsWith('image/')) {
     throw new Error('Select a valid PNG, JPG, or WebP image file.');
   }
 
-  const bitmapUrl = URL.createObjectURL(file);
+  const decoded = await decodeImageSource(file);
   try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error('Could not decode selected image.'));
-      el.src = bitmapUrl;
-    });
-
-    const size = 96;
-    const canvas = document.createElement('canvas');
-    canvas.width = size;
-    canvas.height = size;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('Canvas compression is unavailable in this browser.');
-
-    const minSide = Math.min(img.naturalWidth || img.width, img.naturalHeight || img.height);
-    const sx = Math.max(0, Math.floor(((img.naturalWidth || img.width) - minSide) / 2));
-    const sy = Math.max(0, Math.floor(((img.naturalHeight || img.height) - minSide) / 2));
-
-    ctx.clearRect(0, 0, size, size);
-    ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
-
+    const sizes = [96, 72, 56];
     const qualities = [0.75, 0.65, 0.55, 0.45, 0.35, 0.25];
     let bestDataUrl = '';
     let bestBytes = Infinity;
 
-    for (const q of qualities) {
-      const candidate = canvas.toDataURL('image/webp', q);
-      if (!candidate.startsWith('data:image/webp;base64,')) {
-        throw new Error('WebP encoding is not supported in this browser — pick a preset emblem.');
-      }
-      const bytes = estimateDataUrlBytes(candidate);
-      bestDataUrl = candidate;
-      bestBytes = bytes;
-      if (bytes <= MAX_WEBP_BYTES) {
-        return { dataUrl: candidate, bytes };
+    const minSide = Math.min(decoded.width, decoded.height);
+    const sx = Math.max(0, Math.floor((decoded.width - minSide) / 2));
+    const sy = Math.max(0, Math.floor((decoded.height - minSide) / 2));
+
+    for (const size of sizes) {
+      const canvas = document.createElement('canvas');
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Canvas compression is unavailable in this browser.');
+
+      for (const mime of ['image/webp', 'image/jpeg']) {
+        ctx.clearRect(0, 0, size, size);
+        if (mime === 'image/jpeg') {
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, size, size);
+        }
+        ctx.drawImage(decoded.source, sx, sy, minSide, minSide, 0, 0, size, size);
+
+        for (const q of qualities) {
+          const candidate = canvas.toDataURL(mime, q);
+          if (!candidate.startsWith(`data:${mime};base64,`)) continue;
+          const bytes = estimateDataUrlBytes(candidate);
+          if (bytes < bestBytes) {
+            bestDataUrl = candidate;
+            bestBytes = bytes;
+          }
+          if (bytes <= MAX_WEBP_BYTES) {
+            return { dataUrl: candidate, bytes };
+          }
+        }
       }
     }
 
-    if (bestBytes > MAX_WEBP_BYTES) {
+    if (!bestDataUrl || bestBytes > MAX_WEBP_BYTES) {
       throw new Error('Image is still over 8 KB after compression. Try a simpler logo or choose a preset icon.');
     }
     return { dataUrl: bestDataUrl, bytes: bestBytes };
   } finally {
-    URL.revokeObjectURL(bitmapUrl);
+    decoded.cleanup();
   }
 }
 
@@ -350,14 +355,15 @@ export const StoreAvatar: React.FC<StoreAvatarProps> = ({
     .map((p) => p[0]?.toUpperCase() || '')
     .join('') || 'MZ';
 
-  const isCustomWebp = Boolean(icon && icon.startsWith('data:image/webp;base64,') && !imgFailed);
+  const resolvedCustomUrl =
+    !imgFailed && icon && !icon.startsWith('icon:') ? resolveRenderableMediaUrl(icon) : null;
   const preset = icon ? PRESET_MAP.get(icon) : undefined;
   const isAnnouncements = icon === 'icon:maze-announcements';
   const isSupport = icon === 'icon:maze-support' || role === 'admin';
 
-  const avatarVisual = isCustomWebp ? (
+  const avatarVisual = resolvedCustomUrl ? (
     <img
-      src={icon!}
+      src={resolvedCustomUrl}
       alt={cleanName}
       onError={() => setImgFailed(true)}
       className={`${dims.box} object-cover border border-white/25 bg-white shadow-sm`}
@@ -436,14 +442,15 @@ export const StoreIconPicker: React.FC<StoreIconPickerProps> = ({
   const fileRef = useRef<HTMLInputElement | null>(null);
   const [uploadErr, setUploadErr] = useState('');
   const [compressing, setCompressing] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(false);
 
-  const isCustom = Boolean(value && value.startsWith('data:image/webp;base64,'));
-  const customBytes = isCustom && value ? estimateDataUrlBytes(value) : 0;
+  const isCustom = Boolean(
+    value && !value.startsWith('icon:') && resolveRenderableMediaUrl(value)
+  );
+  const customBytes =
+    isCustom && value && value.startsWith('data:image/') ? estimateDataUrlBytes(value) : 0;
 
-  const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
+  const processLogoFile = async (file: File) => {
     setUploadErr('');
     setCompressing(true);
     try {
@@ -454,6 +461,13 @@ export const StoreIconPicker: React.FC<StoreIconPickerProps> = ({
     } finally {
       setCompressing(false);
     }
+  };
+
+  const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    await processLogoFile(file);
   };
 
   return (
@@ -474,7 +488,7 @@ export const StoreIconPicker: React.FC<StoreIconPickerProps> = ({
             <p className="text-[11px] text-slate-600 leading-snug mt-0.5 break-words">
               Shown in Messages &amp; Vendor Prices ·{' '}
               {isCustom
-                ? `Custom WebP (${(customBytes / 1024).toFixed(1)} KB)`
+                ? `Custom Logo (${customBytes > 0 ? `${(customBytes / 1024).toFixed(1)} KB` : 'Attached'})`
                 : value
                   ? `${PRESET_MAP.get(value)?.label || 'Preset Emblem'} (0 B)`
                   : 'Default Emblem (0 B)'}
@@ -482,11 +496,11 @@ export const StoreIconPicker: React.FC<StoreIconPickerProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <input
             ref={fileRef}
             type="file"
-            accept="image/png,image/jpeg,image/webp"
+            accept="image/png,image/jpeg,image/webp,image/*"
             onChange={handleFile}
             className="hidden"
           />
@@ -498,6 +512,15 @@ export const StoreIconPicker: React.FC<StoreIconPickerProps> = ({
           >
             <Upload className="w-3.5 h-3.5 shrink-0" />
             <span>{compressing ? 'Compressing...' : 'Upload Logo'}</span>
+          </button>
+          <button
+            type="button"
+            disabled={compressing}
+            onClick={() => setCameraOpen(true)}
+            className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 text-xs font-semibold min-h-[36px] whitespace-nowrap shrink-0 transition-colors"
+          >
+            <Camera className="w-3.5 h-3.5 shrink-0 text-[#0F5132]" />
+            <span>Take Photo</span>
           </button>
           {value && (
             <button
@@ -512,6 +535,14 @@ export const StoreIconPicker: React.FC<StoreIconPickerProps> = ({
           )}
         </div>
       </div>
+
+      <CameraPhotoModal
+        open={cameraOpen}
+        title="Take Store Logo Photo"
+        subtitle="Capture a clean photo for your storefront badge"
+        onClose={() => setCameraOpen(false)}
+        onCapture={processLogoFile}
+      />
 
       {uploadErr && (
         <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-xl px-3 py-2">

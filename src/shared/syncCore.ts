@@ -549,6 +549,13 @@ export function cleanImageUrl(url: unknown): string {
   if (text.startsWith('https://') || text.startsWith('http://')) {
     return cleanHttpUrl(text);
   }
+  if (
+    /^\/(?:api\/media|r2|assets)\/[^\s?#]+(?:\?[^\s#]*)?$/i.test(text) &&
+    !text.includes('..') &&
+    !/\.svg(\?|$)/i.test(text)
+  ) {
+    return text.slice(0, 1024);
+  }
   if (/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(text)) {
     if (text.length > 350_000) {
       throw new Error('Uploaded poster image exceeds 250 KB limit');

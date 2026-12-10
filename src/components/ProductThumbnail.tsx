@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { Camera, Trash2 } from 'lucide-react';
+import { Camera, Trash2, Upload } from 'lucide-react';
+import { resolveApiUrl } from '../lib/api.ts';
 import { compressProductPhotoHd } from '../lib/imageCompression.ts';
 import { getProductVisual, type ProductIconKey } from '../lib/productVisuals.ts';
 import { buildCanonicalProductKey, normalizeBarcode } from '../shared/canonicalProduct.ts';
+import { CameraPhotoModal } from './CameraPhotoModal.tsx';
 
 interface ProductThumbnailProps {
   title: string;
@@ -1193,11 +1195,22 @@ export function isCustomVendorUploadUrl(url?: string | null): boolean {
   const trimmed = url.trim();
   if (!trimmed) return false;
   if (/^data:image\/(webp|jpeg|jpg|png|gif);base64,/i.test(trimmed)) return true;
-  if (/^\/(r2|assets)\//i.test(trimmed)) return true;
+  if (/^\/(?:api\/media|r2|assets)\//i.test(trimmed) && !trimmed.includes('..') && !/\.svg(\?|$)/i.test(trimmed)) {
+    return true;
+  }
   if (/^https?:\/\/\S+$/i.test(trimmed) && !/\.svg(\?|$)/i.test(trimmed)) {
     return true;
   }
   return false;
+}
+
+export function resolveRenderableMediaUrl(url?: string | null): string | null {
+  if (!isCustomVendorUploadUrl(url)) return null;
+  const trimmed = url!.trim();
+  if (/^\/(?:api\/media|r2)\//i.test(trimmed)) {
+    return resolveApiUrl(trimmed);
+  }
+  return trimmed;
 }
 
 export interface ThumbnailLookupItem {
@@ -1342,8 +1355,7 @@ export const ProductThumbnail: React.FC<ProductThumbnailProps> = ({
   const palette = getCategoryPastelPalette(visual.iconKey, department);
   const dims = SIZE_CLASSES[size];
 
-  const validImageUrl =
-    imageUrl && !imgFailed && isCustomVendorUploadUrl(imageUrl) ? imageUrl.trim() : null;
+  const validImageUrl = !imgFailed ? resolveRenderableMediaUrl(imageUrl) : null;
 
   return (
     <div
@@ -1389,8 +1401,7 @@ export const ProductStudioImage: React.FC<{
   }, [imageUrl]);
 
   const visual = getProductVisual(title, department);
-  const validImageUrl =
-    imageUrl && !imgFailed && isCustomVendorUploadUrl(imageUrl) ? imageUrl.trim() : null;
+  const validImageUrl = !imgFailed ? resolveRenderableMediaUrl(imageUrl) : null;
 
   return (
     <div
@@ -1438,14 +1449,12 @@ export const ProductPhotoField: React.FC<{
   const [busy, setBusy] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [showUrlInput, setShowUrlInput] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(false);
   const [draftUrl, setDraftUrl] = useState('');
   const activeUrl = (imageUrl || '').trim() || (resolvedFallbackUrl || '').trim() || undefined;
   const hasCustom = Boolean((imageUrl || '').trim() && isCustomVendorUploadUrl(imageUrl));
 
-  const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
+  const processPhotoFile = async (file: File) => {
     setBusy(true);
     setLocalError(null);
     try {
@@ -1458,6 +1467,13 @@ export const ProductPhotoField: React.FC<{
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    await processPhotoFile(file);
   };
 
   const applyExternalUrl = () => {
@@ -1480,8 +1496,8 @@ export const ProductPhotoField: React.FC<{
 
   return (
     <div className="rounded-xl border border-slate-200 bg-slate-50/75 px-3 py-2.5 space-y-2">
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5 min-w-0">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2.5 min-w-0 flex-1">
           <ProductThumbnail
             title={title || 'Item'}
             department={department}
@@ -1495,19 +1511,19 @@ export const ProductPhotoField: React.FC<{
                 ? '800px WebP / 4K photo attached (synced to Mall & POS)'
                 : activeUrl
                   ? 'Matched photo from catalog / store'
-                  : 'Auto icon shown until you attach 800px WebP or 4K URL'}
+                  : 'Auto icon shown until you attach a photo or URL'}
             </p>
             {localError && <p className="text-[11px] text-[#D92B2B] mt-0.5">{localError}</p>}
           </div>
         </div>
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
           <label
             className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-[11px] font-semibold text-slate-700 cursor-pointer ${
               busy ? 'opacity-50 pointer-events-none' : ''
             }`}
           >
-            <Camera className="w-3.5 h-3.5 text-[#1F5FCF]" />
-            <span>{busy ? 'Compressing...' : hasCustom ? 'Change' : 'Photo'}</span>
+            <Upload className="w-3.5 h-3.5 text-[#1F5FCF]" />
+            <span>{busy ? 'Compressing...' : 'Upload'}</span>
             <input
               type="file"
               accept="image/png,image/jpeg,image/webp,image/*"
@@ -1515,6 +1531,15 @@ export const ProductPhotoField: React.FC<{
               className="hidden"
             />
           </label>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => setCameraOpen(true)}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-[11px] font-semibold text-slate-700 disabled:opacity-50"
+          >
+            <Camera className="w-3.5 h-3.5 text-[#0F5132]" />
+            <span>Take Photo</span>
+          </button>
           <button
             type="button"
             onClick={() => {
@@ -1555,6 +1580,13 @@ export const ProductPhotoField: React.FC<{
           </button>
         </div>
       )}
+      <CameraPhotoModal
+        open={cameraOpen}
+        title="Take Product Photo"
+        subtitle={title ? `Capture photo for ${title}` : 'Capture a product photo'}
+        onClose={() => setCameraOpen(false)}
+        onCapture={processPhotoFile}
+      />
     </div>
   );
 };

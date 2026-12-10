@@ -1,3 +1,4 @@
+import { resolveApiUrl } from './api.ts';
 import heroHomePantry from '../assets/images/hero_home_pantry_1796048321710.jpg';
 import heroPosCounter from '../assets/images/hero_pos_counter_1796048322251.jpg';
 import heroFreshMarket from '../assets/images/hero_fresh_market_1796047339987.jpg';
@@ -34,6 +35,12 @@ export function resolveAdBannerImage(
   explicitImage?: string | null
 ): string {
   const trimmed = (explicitImage || '').trim();
+  if (/^\/(?:api\/media|r2)\//i.test(trimmed) && !trimmed.includes('..')) {
+    return resolveApiUrl(trimmed);
+  }
+  if (/^\/assets\//i.test(trimmed) && !trimmed.includes('..') && !/\.svg(\?|$)/i.test(trimmed)) {
+    return trimmed;
+  }
   if (
     /^https?:\/\//i.test(trimmed) ||
     /^data:image\/(png|jpeg|jpg|webp|gif);base64,[a-z0-9+/=]+$/i.test(trimmed)

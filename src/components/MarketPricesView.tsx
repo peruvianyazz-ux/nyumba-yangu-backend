@@ -4817,14 +4817,22 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                       Image URL (Optional)
                     </label>
                     <input
-                      type="url"
+                      type="text"
                       value={adForm.image_url}
                       onChange={(e) => setAdForm((s) => ({ ...s, image_url: e.target.value }))}
-                      placeholder="https://..."
+                      placeholder="https://... or upload/take photo below"
                       className="w-full min-h-[40px] rounded-[6px] border border-[#E5E7EB] px-3 py-2 text-sm"
                     />
                   </div>
                 </div>
+
+                <ProductPhotoField
+                  title={adForm.title || adForm.sponsor || 'Sponsored Ad'}
+                  imageUrl={adForm.image_url}
+                  label="Ad Banner Photo (Upload, Take Photo, or 4K URL)"
+                  onChange={(url) => setAdForm((s) => ({ ...s, image_url: url }))}
+                  onError={(msg) => setAdForm((s) => ({ ...s, error: msg }))}
+                />
 
                 <label className="flex items-center gap-2 text-xs font-medium text-[#111827] cursor-pointer pt-1">
                   <input
@@ -5112,6 +5120,26 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                   </select>
                 </div>
               </div>
+
+              <ProductPhotoField
+                title={verifyModal.product || 'Catalog Item'}
+                department={verifyModal.department}
+                imageUrl={verifyModal.image_url}
+                resolvedFallbackUrl={resolveProductThumbnailUrl({
+                  product: verifyModal.product,
+                  brand: verifyModal.brand,
+                  unit: verifyModal.unit,
+                  barcode: verifyModal.barcode,
+                  vendorListings,
+                  products,
+                  marketPrices: prices,
+                  purchases,
+                  extraCatalog,
+                })}
+                label="Verified Catalog Photo (Optional)"
+                onChange={(url) => setVerifyModal((m) => ({ ...m, image_url: url }))}
+                onError={(msg) => setVerifyModal((m) => ({ ...m, error: msg }))}
+              />
 
               <label className="inline-flex items-center gap-2 text-xs text-[#6B7280] cursor-pointer pt-1">
                 <input

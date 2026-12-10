@@ -5456,6 +5456,21 @@ test('Zero-Card D1 Inline WebP uploadCanonicalMedia deduplicates identical bytes
   assert.equal(fetched.mime_type, 'image/webp');
   assert.ok(fetched.bytes.length > 0);
 
+  // Swapping photo on an existing canonical_id with DIFFERENT bytes must update instead of returning stale bytes
+  const updatedWebpBase64 = Buffer.from('RIFF\x1b\x00\x00\x00WEBPVP8 \x0f\x00\x00\x00\x31\x02\x00\x9d\x01\x2a\x02\x00\x02\x00').toString('base64');
+  const updated = await store.uploadCanonicalMedia(vendor, {
+    kind: 'product',
+    data_url: `data:image/webp;base64,${updatedWebpBase64}`,
+    canonical_id: 'canon_milk_500ml',
+    width: 500,
+    height: 500,
+  });
+  assert.equal(updated.deduplicated, false);
+  assert.equal(updated.canonical_id, 'canon_milk_500ml');
+  const refetched = await store.getCanonicalMedia('canon_milk_500ml');
+  assert.ok(refetched);
+  assert.equal(refetched.bytes.toString('base64'), updatedWebpBase64);
+
   // Oversize payload (>105KB) must reject with 413
   const hugeBase64 = Buffer.alloc(110 * 1024, 0x41).toString('base64');
   await assert.rejects(
@@ -5466,6 +5481,48 @@ test('Zero-Card D1 Inline WebP uploadCanonicalMedia deduplicates identical bytes
       }),
     (err: unknown) => (err as { status?: number })?.status === 413
   );
+});
+
+test('Uploaded /api/media/ URLs render instead of default thumbnails and CameraPhotoModal is wired across apps', async () => {
+  const thumbMod = await import('../src/components/ProductThumbnail.tsx');
+  assert.equal(thumbMod.isCustomVendorUploadUrl('/api/media/sku_milk_123'), true);
+  assert.equal(thumbMod.isCustomVendorUploadUrl('/r2/media/sku_milk_123.webp'), true);
+  assert.equal(thumbMod.isCustomVendorUploadUrl('/api/media/../bad'), false);
+  assert.equal(thumbMod.isCustomVendorUploadUrl('/assets/icon.svg'), false);
+  assert.equal(
+    thumbMod.resolveProductThumbnailUrl({
+      product: 'Fresh Whole Milk',
+      imageUrl: '/api/media/sku_milk_123',
+    }),
+    '/api/media/sku_milk_123'
+  );
+  assert.equal(
+    thumbMod.resolveProductThumbnailUrl({
+      product: 'Fresh Whole Milk',
+      vendorListings: [
+        {
+          id: 'vl_1',
+          product: 'Fresh Whole Milk',
+          image_url: '/api/media/vl_milk_1',
+        },
+      ],
+    }),
+    '/api/media/vl_milk_1'
+  );
+
+  const visualAssetsSrc = fs.readFileSync(path.join(process.cwd(), 'src/lib/visualAssets.ts'), 'utf8');
+  assert.equal(visualAssetsSrc.includes('api\\/media|r2'), true);
+
+  const bizAppSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/BusinessApp.tsx'), 'utf8');
+  assert.equal(bizAppSrc.includes('CameraPhotoModal'), true);
+  assert.equal(bizAppSrc.includes('capture="environment"'), false);
+
+  const erpPanelSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/BusinessErpPanel.tsx'), 'utf8');
+  assert.equal(erpPanelSrc.includes('CameraPhotoModal'), true);
+
+  const modalsSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/BusinessModals.tsx'), 'utf8');
+  assert.equal(modalsSrc.includes('compressProductPhotoHd'), true);
+  assert.equal(modalsSrc.includes('CameraPhotoModal'), true);
 });
 
 test('Play Store & Microsoft Store billing compliance guards plus Admin SaaS ERP wiring', () => {

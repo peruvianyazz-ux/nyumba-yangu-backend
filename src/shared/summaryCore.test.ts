@@ -282,6 +282,10 @@ test('analyzeSkuIntelligence and summarizeShiftPayments calculate benchmarks, co
 test('cleanImageUrl and normalizeAd reject XSS SVG URIs and enforce live status gating', () => {
   assert.throws(() => cleanImageUrl('data:image/svg+xml;base64,PHN2Zz4='));
   assert.throws(() => cleanImageUrl('javascript:alert(1)'));
+  assert.throws(() => cleanImageUrl('/api/media/../secret.webp'));
+  assert.throws(() => cleanImageUrl('/assets/icon.svg'));
+  assert.equal(cleanImageUrl('/api/media/ad_banner_123'), '/api/media/ad_banner_123');
+  assert.equal(cleanImageUrl('/r2/media/sku_1.webp'), '/r2/media/sku_1.webp');
   assert.ok(cleanImageUrl('data:image/jpeg;base64,/9j/4AAQSkZJRg==').startsWith('data:image/jpeg'));
 
   const unpaidAd = normalizeAd(

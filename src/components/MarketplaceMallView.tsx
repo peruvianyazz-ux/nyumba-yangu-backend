@@ -55,7 +55,7 @@ import type {
   VendorListing,
 } from '../shared/types.ts';
 import { QrSvgGraphic } from './BusinessModals.tsx';
-import { ProductStudioImage, resolveProductThumbnailUrl } from './ProductThumbnail.tsx';
+import { ProductStudioImage, resolveProductThumbnailUrl, resolveRenderableMediaUrl } from './ProductThumbnail.tsx';
 import { SponsoredAdBanner } from './SponsoredAdBanner.tsx';
 import { StoreAvatar } from './StoreIconPicker.tsx';
 
@@ -922,7 +922,8 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
           badge: 'Promo',
           badgeClass: 'bg-[#DC2626] text-white',
           cardBgClass: 'bg-gradient-to-br from-[#0284C7] via-[#0EA5E9] to-[#0369A1] text-white border-[#0369A1]',
-          imageUrl: topFlash?.image_url || MALL_CAMPAIGN_BANNERS.flash,
+          imageUrl:
+            resolveRenderableMediaUrl(topFlash?.image_url) || MALL_CAMPAIGN_BANNERS.flash,
           ctaClass: 'bg-[#FFFFFF] hover:bg-[#F0F9FF] text-[#0369A1]',
           savings:
             topFlashPricing && topFlashPricing.hasDeal
@@ -944,7 +945,8 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
           badge: 'Verified Shop',
           badgeClass: 'bg-[#F59E0B] text-[#0F172A]',
           cardBgClass: 'bg-gradient-to-br from-[#0D9488] via-[#14B8A6] to-[#0F5132] text-white border-[#0F5132]',
-          imageUrl: stores[0]?.banner_image_url || MALL_CAMPAIGN_BANNERS.bundles,
+          imageUrl:
+            resolveRenderableMediaUrl(stores[0]?.banner_image_url) || MALL_CAMPAIGN_BANNERS.bundles,
           ctaClass: 'bg-[#FFFFFF] hover:bg-[#ECFDF5] text-[#0F5132]',
           onShop: () => {
             if (stores[0]) openStore(stores[0].store_slug);
@@ -1718,10 +1720,10 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
             ) : (
               <>
                 <div className="rounded-[8px] border border-[#E5E7EB] bg-[#FFFFFF] overflow-hidden">
-                  {storeDetail.banner_image_url && (
+                  {resolveRenderableMediaUrl(storeDetail.banner_image_url) && (
                     <div className="h-44 sm:h-52 w-full bg-[#F6F6F4] overflow-hidden border-b border-[#E5E7EB]">
                       <img
-                        src={storeDetail.banner_image_url}
+                        src={resolveRenderableMediaUrl(storeDetail.banner_image_url)!}
                         alt={storeDetail.shop_name}
                         referrerPolicy="no-referrer"
                         className="crisp-studio-img w-full h-full object-cover"

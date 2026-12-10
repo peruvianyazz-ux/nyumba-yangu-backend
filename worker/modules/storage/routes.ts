@@ -485,10 +485,10 @@ export const storageModule: WorkerModule = {
       const requestedCanon = String(body.canonical_id || '').trim().slice(0, 120);
       const canonicalId = requestedCanon || `hash_${contentHash.slice(0, 24)}`;
 
-      const existingByCanon = await env.DB.prepare(
-        'SELECT media_id, canonical_id, content_hash, r2_key, mime_type, size_bytes, storage_backend FROM canonical_media WHERE canonical_id = ? OR content_hash = ? LIMIT 1'
+      const existingByHash = await env.DB.prepare(
+        'SELECT media_id, canonical_id, content_hash, r2_key, mime_type, size_bytes, storage_backend FROM canonical_media WHERE content_hash = ? LIMIT 1'
       )
-        .bind(canonicalId, contentHash)
+        .bind(contentHash)
         .first<{
           media_id: string;
           canonical_id: string;
@@ -500,15 +500,15 @@ export const storageModule: WorkerModule = {
         }>();
 
       const r2Active = hasR2Binding(env);
-      if (existingByCanon) {
+      if (existingByHash) {
         return jsonResponse({
           ok: true,
           deduplicated: true,
-          storage_adapter: existingByCanon.storage_backend === 'r2' || r2Active ? 'cloudflare_r2' : 'd1_inline_webp',
-          media_id: existingByCanon.media_id,
-          canonical_id: existingByCanon.canonical_id,
-          url: `/api/media/${encodeURIComponent(existingByCanon.canonical_id)}`,
-          size_bytes: existingByCanon.size_bytes,
+          storage_adapter: existingByHash.storage_backend === 'r2' || r2Active ? 'cloudflare_r2' : 'd1_inline_webp',
+          media_id: existingByHash.media_id,
+          canonical_id: existingByHash.canonical_id,
+          url: `/api/media/${encodeURIComponent(existingByHash.canonical_id)}`,
+          size_bytes: existingByHash.size_bytes,
         });
       }
 

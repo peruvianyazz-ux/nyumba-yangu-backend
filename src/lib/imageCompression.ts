@@ -36,13 +36,20 @@ export function pickCompressedDimensionSteps(
 ): Array<{ width: number; height: number; qualities: number[] }> {
   const safeW = Math.max(1, Math.round(srcWidth));
   const safeH = Math.max(1, Math.round(srcHeight));
-  const edges = [maxEdge, 640, 480, 360].filter((edge, idx, arr) => idx === 0 || edge < arr[idx - 1]);
+  const edges = [maxEdge, 640, 480, 360, 280, 220, 160, 120].filter(
+    (edge, idx, arr) => idx === 0 || edge < arr[idx - 1]
+  );
   return edges.map((edge, idx) => {
     const scale = Math.min(1, edge / Math.max(safeW, safeH));
     return {
       width: Math.max(1, Math.round(safeW * scale)),
       height: Math.max(1, Math.round(safeH * scale)),
-      qualities: idx === 0 ? [0.85, 0.74, 0.6, 0.45] : [0.64, 0.5, 0.38],
+      qualities:
+        idx === 0
+          ? [0.85, 0.74, 0.6, 0.45]
+          : idx <= 3
+            ? [0.64, 0.5, 0.38]
+            : [0.5, 0.36, 0.24, 0.16],
     };
   });
 }
@@ -66,12 +73,36 @@ export function sanitizeCustomFields(
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
-export async function compressProductPhotoHd(
-  file: Blob,
-  opts?: { maxEdge?: number; maxBytes?: number }
-): Promise<{ dataUrl: string; width: number; height: number; bytes: number; mime: string }> {
-  const maxEdge = opts?.maxEdge ?? MAX_PRODUCT_PHOTO_EDGE;
-  const maxBytes = opts?.maxBytes ?? MAX_PRODUCT_PHOTO_BYTES;
+interface DecodedImageSource {
+  source: CanvasImageSource;
+  width: number;
+  height: number;
+  cleanup: () => void;
+}
+
+export async function decodeImageSource(file: Blob): Promise<DecodedImageSource> {
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bitmap = await createImageBitmap(file);
+      if (bitmap.width > 0 && bitmap.height > 0) {
+        return {
+          source: bitmap,
+          width: bitmap.width,
+          height: bitmap.height,
+          cleanup: () => {
+            try {
+              bitmap.close();
+            } catch {
+              // ignore
+            }
+          },
+        };
+      }
+      bitmap.close();
+    } catch {
+      // Fall back to HTMLImageElement decoding below
+    }
+  }
 
   const objectUrl = URL.createObjectURL(file);
   try {
@@ -81,12 +112,66 @@ export async function compressProductPhotoHd(
       el.onerror = () => reject(new Error('Could not decode selected product image.'));
       el.src = objectUrl;
     });
+    return {
+      source: img,
+      width: img.naturalWidth || img.width || MAX_PRODUCT_PHOTO_EDGE,
+      height: img.naturalHeight || img.height || MAX_PRODUCT_PHOTO_EDGE,
+      cleanup: () => {
+        URL.revokeObjectURL(objectUrl);
+      },
+    };
+  } catch (err) {
+    URL.revokeObjectURL(objectUrl);
+    throw err;
+  }
+}
 
-    const steps = pickCompressedDimensionSteps(
-      img.naturalWidth || img.width || maxEdge,
-      img.naturalHeight || img.height || maxEdge,
-      maxEdge
-    );
+function renderCanvasForMime(
+  ctx: CanvasRenderingContext2D,
+  source: CanvasImageSource,
+  width: number,
+  height: number,
+  mime: string
+) {
+  ctx.clearRect(0, 0, width, height);
+  if (mime === 'image/jpeg') {
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, width, height);
+  }
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(source, 0, 0, width, height);
+}
+
+async function sha256FromDataUrl(dataUrl: string): Promise<string> {
+  try {
+    const resp = await fetch(dataUrl);
+    const blob = await resp.blob();
+    return sha256HexOfBlob(blob);
+  } catch {
+    const comma = dataUrl.indexOf(',');
+    const raw = comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl;
+    return sha256HexOfBlob(new Blob([raw]));
+  }
+}
+
+export async function compressProductPhotoHd(
+  file: Blob,
+  opts?: { maxEdge?: number; maxBytes?: number }
+): Promise<{
+  dataUrl: string;
+  sha256: string;
+  width: number;
+  height: number;
+  bytes: number;
+  mime: string;
+}> {
+  const maxEdge = opts?.maxEdge ?? MAX_PRODUCT_PHOTO_EDGE;
+  const maxBytes = opts?.maxBytes ?? MAX_PRODUCT_PHOTO_BYTES;
+
+  const decoded = await decodeImageSource(file);
+  try {
+    const steps = pickCompressedDimensionSteps(decoded.width, decoded.height, maxEdge);
 
     const canvas = document.createElement('canvas');
     const ctx = canvas.getContext('2d');
@@ -104,12 +189,9 @@ export async function compressProductPhotoHd(
     for (const step of steps) {
       canvas.width = step.width;
       canvas.height = step.height;
-      ctx.clearRect(0, 0, step.width, step.height);
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(img, 0, 0, step.width, step.height);
 
       for (const mime of mimes) {
+        renderCanvasForMime(ctx, decoded.source, step.width, step.height, mime);
         for (const q of step.qualities) {
           const url = canvas.toDataURL(mime, q);
           if (!url.startsWith(`data:${mime}`)) continue;
@@ -122,8 +204,10 @@ export async function compressProductPhotoHd(
             bestMime = mime;
           }
           if (bytes <= maxBytes && url.length <= MAX_PRODUCT_PHOTO_DATA_URL_CHARS) {
+            const sha256 = await sha256FromDataUrl(url);
             return {
               dataUrl: url,
+              sha256,
               width: step.width,
               height: step.height,
               bytes,
@@ -138,15 +222,17 @@ export async function compressProductPhotoHd(
       throw new Error('Photo could not be compressed below sync limit.');
     }
 
+    const sha256 = await sha256FromDataUrl(bestDataUrl);
     return {
       dataUrl: bestDataUrl,
+      sha256,
       width: bestWidth,
       height: bestHeight,
       bytes: bestBytes,
       mime: bestMime,
     };
   } finally {
-    URL.revokeObjectURL(objectUrl);
+    decoded.cleanup();
   }
 }
 
@@ -191,23 +277,16 @@ export async function compressToWebpUnderLimit(
   const maxW = opts?.maxWidth ?? (kind === 'banner' ? 1200 : 800);
   const maxH = opts?.maxHeight ?? (kind === 'banner' ? 400 : 800);
 
-  const objectUrl = URL.createObjectURL(file);
+  const decoded = await decodeImageSource(file);
   try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error('Could not decode selected image.'));
-      el.src = objectUrl;
-    });
-
-    const natW = Math.max(1, img.naturalWidth || img.width || maxW);
-    const natH = Math.max(1, img.naturalHeight || img.height || maxH);
+    const natW = Math.max(1, decoded.width || maxW);
+    const natH = Math.max(1, decoded.height || maxH);
     const canvas = document.createElement('canvas');
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('Image compression context unavailable.');
 
-    const scaleSteps = [1, 0.85, 0.72, 0.58, 0.45];
-    const qualitySteps = [0.82, 0.72, 0.6, 0.48, 0.36, 0.28];
+    const scaleSteps = [1, 0.85, 0.72, 0.58, 0.45, 0.35, 0.25, 0.18];
+    const qualitySteps = [0.82, 0.72, 0.6, 0.48, 0.36, 0.28, 0.2];
     let bestUrl = '';
     let bestBytes = Number.POSITIVE_INFINITY;
     let bestW = maxW;
@@ -220,12 +299,9 @@ export async function compressToWebpUnderLimit(
       const targetH = Math.max(32, Math.round(natH * baseScale));
       canvas.width = targetW;
       canvas.height = targetH;
-      ctx.clearRect(0, 0, targetW, targetH);
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(img, 0, 0, targetW, targetH);
 
       for (const mime of ['image/webp', 'image/jpeg']) {
+        renderCanvasForMime(ctx, decoded.source, targetW, targetH, mime);
         for (const q of qualitySteps) {
           const url = canvas.toDataURL(mime, q);
           if (!url.startsWith(`data:${mime}`)) continue;
@@ -271,7 +347,7 @@ export async function compressToWebpUnderLimit(
       mime: bestMime,
     };
   } finally {
-    URL.revokeObjectURL(objectUrl);
+    decoded.cleanup();
   }
 }
 

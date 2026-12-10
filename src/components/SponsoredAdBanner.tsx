@@ -14,7 +14,11 @@ import {
 import { formatKes, isAdLive, sortLiveAds } from '../shared/summaryCore.ts';
 import { computePromoSavings, getAdTierSpec } from '../shared/syncCore.ts';
 import type { SponsoredAd, VendorListing } from '../shared/types.ts';
-import { isCustomVendorUploadUrl, ProductStudioImage, ProductThumbnail } from './ProductThumbnail.tsx';
+import {
+  ProductStudioImage,
+  ProductThumbnail,
+  resolveRenderableMediaUrl,
+} from './ProductThumbnail.tsx';
 
 interface SponsoredAdBannerProps {
   ads: SponsoredAd[];
@@ -88,8 +92,7 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
     ? 'bg-[#0F5132] hover:bg-[#0B3D26] text-white'
     : 'bg-[#E03A26] hover:bg-[#C82E1C] text-white';
   const accentTextClass = 'text-[#0F5132]';
-  const selectedImg =
-    selectedAd && isCustomVendorUploadUrl(selectedAd.image_url) ? selectedAd.image_url.trim() : null;
+  const selectedImg = selectedAd ? resolveRenderableMediaUrl(selectedAd.image_url) : null;
   const selectedLink = selectedAd ? safeExternalUrl(selectedAd.link_url) : null;
 
   type CombinedPromoCard =
