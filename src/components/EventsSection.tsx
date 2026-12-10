@@ -734,95 +734,130 @@ export const EventsSection: React.FC<EventsSectionProps> = ({
           </div>
         </div>
       )}
-      {/* Log Sold Tickets Modal */}
-      {ticketModalEvent && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-3 sm:p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Log Sold Tickets"
-        >
-          <div className="bento-glass w-full max-w-md overflow-hidden shadow-2xl border border-white/90">
-            <div className="px-5 py-4 border-b border-slate-200/80 flex items-center justify-between bg-white/85">
-              <div>
-                <h3 className="text-base font-bold text-slate-900">Log Sold Tickets</h3>
-                <p className="text-xs text-slate-500 truncate max-w-[260px]">{ticketModalEvent.title}</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setTicketModalEvent(null)}
-                className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900"
-                aria-label="Close ticket modal"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveTickets} className="p-5 space-y-3.5 text-xs">
-              <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 flex items-center justify-between">
-                <span className="text-slate-600 font-medium">Capacity / Slots Left</span>
-                <span className="font-bold text-slate-900 tabular-nums">
-                  {Math.max(
-                    0,
-                    Number(ticketModalEvent.total_seats || 0) -
-                      Math.max(0, Math.round(Number(ticketSoldInput) || 0))
-                  )}{' '}
-                  left / {ticketModalEvent.total_seats || 0} seats
-                </span>
-              </div>
-
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">
-                  Total Tickets Sold (0–{ticketModalEvent.total_seats || 0})
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  max={ticketModalEvent.total_seats || undefined}
-                  value={ticketSoldInput}
-                  onChange={(e) => setTicketSoldInput(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 tabular-nums"
-                />
-              </div>
-
-              {Number(ticketModalEvent.entry_fee_kes || 0) > 0 && (
-                <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2 flex items-center justify-between text-emerald-900">
-                  <span className="font-semibold">Ticket Revenue Collected</span>
-                  <strong className="font-bold tabular-nums">
-                    {formatKes(
-                      Math.max(0, Math.round(Number(ticketSoldInput) || 0)) *
-                        Number(ticketModalEvent.entry_fee_kes || 0)
-                    )}
-                  </strong>
+      {/* Log Sold Tickets Modal (Simple & Accessible Counter) */}
+      {ticketModalEvent && (() => {
+        const totalCap = Math.max(0, Number(ticketModalEvent.total_seats || 0));
+        const currentSold = Math.max(
+          0,
+          totalCap > 0
+            ? Math.min(totalCap, Math.round(Number(ticketSoldInput) || 0))
+            : Math.round(Number(ticketSoldInput) || 0)
+        );
+        const stepSold = (delta: number) => {
+          const next = totalCap > 0
+            ? Math.max(0, Math.min(totalCap, currentSold + delta))
+            : Math.max(0, currentSold + delta);
+          setTicketSoldInput(String(next));
+        };
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-3 sm:p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="log-tickets-modal-title"
+          >
+            <div className="bento-glass w-full max-w-md overflow-hidden shadow-2xl border border-white/90 bg-white">
+              <div className="px-5 py-4 border-b border-slate-200/80 flex items-center justify-between bg-white/85">
+                <div>
+                  <h3 id="log-tickets-modal-title" className="text-base font-bold text-slate-900">
+                    Sell / Log Tickets
+                  </h3>
+                  <p className="text-xs text-slate-500 truncate max-w-[260px]">{ticketModalEvent.title}</p>
                 </div>
-              )}
-
-              {ticketErr && (
-                <p className="rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700 font-medium">
-                  {ticketErr}
-                </p>
-              )}
-
-              <div className="pt-1 flex items-center justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setTicketModalEvent(null)}
-                  className="px-4 py-2 rounded-xl border border-slate-300 bg-white font-semibold text-slate-700"
+                  className="p-2 rounded-lg text-slate-500 hover:text-slate-900 min-w-[40px] min-h-[40px] flex items-center justify-center"
+                  aria-label="Close ticket modal"
                 >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={ticketBusy}
-                  className={`px-4 py-2 rounded-xl font-bold disabled:opacity-60 ${primaryBtn}`}
-                >
-                  {ticketBusy ? 'Updating...' : 'Save Tickets Sold'}
+                  <X className="w-5 h-5" />
                 </button>
               </div>
-            </form>
+
+              <form onSubmit={handleSaveTickets} className="p-5 space-y-4 text-xs">
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="rounded-xl bg-slate-50 border border-slate-200 p-3 flex items-center justify-between"
+                >
+                  <span className="text-slate-600 font-medium">Capacity / Slots Left</span>
+                  <span className="font-bold text-slate-900 tabular-nums">
+                    {Math.max(0, totalCap - currentSold)} left / {totalCap} seats
+                  </span>
+                </div>
+
+                <div className="space-y-2">
+                  <label htmlFor="community-tickets-sold-input" className="block font-semibold text-slate-800">
+                    Total Tickets Sold (0–{totalCap || 'Unlimited'})
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => stepSold(-1)}
+                      aria-label="Subtract 1 ticket"
+                      className="min-w-[44px] min-h-[44px] rounded-xl border border-slate-300 bg-white hover:bg-slate-50 font-bold text-slate-800"
+                    >
+                      −1
+                    </button>
+                    <input
+                      id="community-tickets-sold-input"
+                      type="number"
+                      min="0"
+                      max={totalCap || undefined}
+                      value={ticketSoldInput}
+                      onChange={(e) => setTicketSoldInput(e.target.value)}
+                      className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 bg-white text-center text-base font-bold text-slate-900 tabular-nums"
+                    />
+                    {[1, 2, 5, 10].map((inc) => (
+                      <button
+                        key={inc}
+                        type="button"
+                        onClick={() => stepSold(inc)}
+                        aria-label={`Add ${inc} ticket${inc > 1 ? 's' : ''}`}
+                        className="min-w-[44px] min-h-[44px] px-2 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 font-bold text-emerald-900"
+                      >
+                        +{inc}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {Number(ticketModalEvent.entry_fee_kes || 0) > 0 && (
+                  <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 flex items-center justify-between text-emerald-950">
+                    <span className="font-semibold">Ticket Revenue Collected</span>
+                    <strong className="text-sm font-extrabold tabular-nums">
+                      {formatKes(currentSold * Number(ticketModalEvent.entry_fee_kes || 0))}
+                    </strong>
+                  </div>
+                )}
+
+                {ticketErr && (
+                  <p role="alert" className="rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700 font-medium">
+                    {ticketErr}
+                  </p>
+                )}
+
+                <div className="pt-1 flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setTicketModalEvent(null)}
+                    className="px-4 py-2.5 rounded-xl border border-slate-300 bg-white font-semibold text-slate-700 min-h-[44px]"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={ticketBusy}
+                    className={`px-5 py-2.5 rounded-xl font-bold disabled:opacity-60 min-h-[44px] ${primaryBtn}`}
+                  >
+                    {ticketBusy ? 'Updating...' : 'Save Sold Tickets'}
+                  </button>
+                </div>
+              </form>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Full Event Details Modal */}
       {detailEvent && (() => {

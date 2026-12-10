@@ -353,13 +353,16 @@ const VERTICAL_ADDONS_AND_ROLES: Record<
     roleOverrides: { security_deposits: '2310' },
   },
   'Utilities & Tools': {
-    description: 'Power tools, water pumps, generators, electrical & plumbing gear',
+    description: 'Power tools, equipment rentals, water pumps, generators, electrical & plumbing gear',
     addons: [
       { account_code: '1120', name: 'Contractor Tool Installment Receivables', account_type: 'ASSET', normal_side: 'DEBIT', parent_code: '1100', subtype: 'receivable', tags: ['vertical', 'tools', 'installment'], system_role: 'installment_receivables' },
       { account_code: '1210', name: 'Industrial Tools, Pumps & Spare Parts', account_type: 'ASSET', normal_side: 'DEBIT', parent_code: '1300', subtype: 'inventory', tags: ['vertical', 'tools', 'spares'] },
-      { account_code: '4025', name: 'Tool Hire & Calibration Service Revenue', account_type: 'REVENUE', normal_side: 'CREDIT', parent_code: '4020', subtype: 'operating_revenue', tags: ['vertical', 'tools', 'hire'] },
+      { account_code: '2310', name: 'Tool & Equipment Rental Deposits Held', account_type: 'LIABILITY', normal_side: 'CREDIT', parent_code: '2300', subtype: 'deposit', tags: ['vertical', 'tools', 'deposits'], system_role: 'security_deposits' },
+      { account_code: '4025', name: 'Tool & Equipment Hire Revenue', account_type: 'REVENUE', normal_side: 'CREDIT', parent_code: '4020', subtype: 'operating_revenue', tags: ['vertical', 'tools', 'hire'] },
+      { account_code: '4027', name: 'Rental Damage, Cleaning & Late Fee Revenue', account_type: 'REVENUE', normal_side: 'CREDIT', parent_code: '4020', subtype: 'operating_revenue', tags: ['vertical', 'tools', 'damage_fees'] },
+      { account_code: '5235', name: 'Equipment Maintenance & Repairs Expense', account_type: 'EXPENSE', normal_side: 'DEBIT', parent_code: '5230', subtype: 'fixed_opex', tags: ['vertical', 'tools', 'maintenance'] },
     ],
-    roleOverrides: { installment_receivables: '1120' },
+    roleOverrides: { installment_receivables: '1120', security_deposits: '2310' },
   },
   'Real Estate': {
     description: 'Landlords, estate agencies, serviced apartments, and property managers',

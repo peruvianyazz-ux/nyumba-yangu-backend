@@ -51,6 +51,15 @@ import {
   type SchoolBookshopBootstrapResponse,
 } from '../../lib/schoolBookshopApi.ts';
 import {
+  equipmentRentalApi,
+  type EquipmentRentalBootstrapResponse,
+} from '../../lib/equipmentRentalApi.ts';
+import {
+  computeEquipmentRentalReports,
+  kesToMinorInt,
+  resolveEffectiveRentalPolicy,
+} from '../../shared/equipmentRental/engine.ts';
+import {
   computeCurtainFabricRequirement,
   minorIntToKes,
   resolveEffectiveHlkfPolicy,
@@ -214,6 +223,89 @@ export const VerticalIntakeWorkspace: React.FC<VerticalIntakeWorkspaceProps> = (
       void loadSchoolWorkbench();
     }
   }, [isSchoolPrimary, loadSchoolWorkbench]);
+
+  // Tools & Equipment Rental live workbench state (for Utilities & Tools)
+  const isToolsRentalPrimary = vertical.id === 'Utilities & Tools';
+  const [rentalData, setRentalData] = useState<EquipmentRentalBootstrapResponse | null>(null);
+  const [rentalLoading, setRentalLoading] = useState(false);
+  const [qToolName, setQToolName] = useState('');
+  const [qToolSerial, setQToolSerial] = useState('');
+  const [qToolCategory, setQToolCategory] = useState('Power Tools');
+  const [qToolDailyKes, setQToolDailyKes] = useState('1800');
+  const [qToolDepositKes, setQToolDepositKes] = useState('5000');
+  const [qToolSaving, setQToolSaving] = useState(false);
+
+  const loadToolsRentalWorkbench = useCallback(async () => {
+    if (!sessionToken || !isToolsRentalPrimary) return;
+    setRentalLoading(true);
+    try {
+      const res = await equipmentRentalApi.bootstrap(sessionToken);
+      setRentalData(res);
+    } catch {
+      // Non-blocking while offline or before provisioning
+    } finally {
+      setRentalLoading(false);
+    }
+  }, [isToolsRentalPrimary, sessionToken]);
+
+  useEffect(() => {
+    if (isToolsRentalPrimary) {
+      void loadToolsRentalWorkbench();
+    }
+  }, [isToolsRentalPrimary, loadToolsRentalWorkbench]);
+
+  const rentalReports = useMemo(() => {
+    if (!rentalData) return null;
+    const today = new Date().toISOString().slice(0, 10);
+    const start = new Date(Date.now() - 29 * 86_400_000).toISOString().slice(0, 10);
+    const leadRule = resolveEffectiveRentalPolicy(rentalData.policies, {
+      branch_id: 'main',
+      rule_key: 'MAINTENANCE_ALERT_LEAD_HOURS',
+      as_of_date: today,
+    });
+    return computeEquipmentRentalReports({
+      equipment: rentalData.equipment,
+      contracts: rentalData.contracts,
+      consumables: rentalData.consumables,
+      maintenance_logs: rentalData.maintenance_logs,
+      fixed_assets: rentalData.fixed_assets,
+      lead_hours: leadRule?.value_int ?? 25,
+      window_start_date: start,
+      window_end_date: today,
+    });
+  }, [rentalData]);
+
+  const handleQuickRegisterTool = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!qToolName.trim() || !qToolSerial.trim()) {
+      onNotify('Enter tool name and serial number.', 'err');
+      return;
+    }
+    const dailyMinor = kesToMinorInt(Number(qToolDailyKes || 0));
+    setQToolSaving(true);
+    try {
+      await equipmentRentalApi.saveEquipment(sessionToken, {
+        name: qToolName.trim(),
+        serial_no: qToolSerial.trim().toUpperCase(),
+        category: qToolCategory,
+        hourly_rate_minor: Math.round(dailyMinor / 5),
+        daily_rate_minor: dailyMinor,
+        weekly_rate_minor: dailyMinor * 5,
+        deposit_minor: kesToMinorInt(Number(qToolDepositKes || 0)),
+        meter_unit: 'HOURS',
+        maintenance_interval_meter: 100,
+        maintenance_interval_days: 90,
+      });
+      onNotify(`Registered ${qToolName.trim()} (${qToolSerial.trim().toUpperCase()}) for rental.`, 'ok');
+      setQToolName('');
+      setQToolSerial('');
+      await loadToolsRentalWorkbench();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to register rental tool.', 'err');
+    } finally {
+      setQToolSaving(false);
+    }
+  };
 
   const handleQuickIsbnFilePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -503,22 +595,40 @@ export const VerticalIntakeWorkspace: React.FC<VerticalIntakeWorkspaceProps> = (
       case 'Utilities & Tools':
         return [
           {
-            id: 'ut_ser',
-            title: 'Serialized Power Tools & Hire Assets',
-            badge: 'Rental & Sales',
-            description: 'Assign serial numbers to grinders, generators, and drills for both outright sales and daily equipment hire.',
-            actionLabel: 'Manage Tool Serials',
+            id: 'ut_reg',
+            title: 'Serialized Tool & Equipment Register',
+            badge: 'Hour / Day / Week',
+            description: 'Register power tools, generators, compactors & scaffolding with serial numbers, H/D/W hire rates, hour meters & Fixed Asset depreciation links.',
+            actionLabel: 'Open Equipment Register',
             icon: Hammer,
-            onAction: openSerials,
+            onAction: () => onOpenErpModule('equipment_rental', 'register'),
+          },
+          {
+            id: 'ut_cnt',
+            title: 'Rental Contracts, Deposits (2310) & Returns',
+            badge: 'Escrow & Inspections',
+            description: 'Book or check out gear, hold customer deposits in liability 2310, sell blades/PPE alongside, inspect returns & settle damage or late fees.',
+            actionLabel: 'Open Contracts & Returns',
+            icon: ClipboardCheck,
+            onAction: () => onOpenErpModule('equipment_rental', 'contracts'),
+          },
+          {
+            id: 'ut_cal',
+            title: '14-Day Fleet Availability Calendar',
+            badge: 'Booking Matrix',
+            description: 'Spot open vs active-out vs scheduled-maintenance windows across every serialized tool before promising site delivery.',
+            actionLabel: 'Open Availability Calendar',
+            icon: Calendar,
+            onAction: () => onOpenErpModule('equipment_rental', 'calendar'),
           },
           {
             id: 'ut_srv',
-            title: 'Tool Calibration & Repair Workshop',
-            badge: 'Service Bench',
-            description: 'Track spare parts consumed during tool servicing, labour fees, and manufacturer warranty claims.',
-            actionLabel: 'Open Service & Warranty',
+            title: 'Preventive Service, Meters & Yield Reports',
+            badge: 'GL 5235 & Yield',
+            description: 'Track hour-meter service intervals, workshop repair costs (5235), tool utilisation %, net rental yield & customer warranty claims.',
+            actionLabel: 'Open Maintenance & Yield',
             icon: Wrench,
-            onAction: () => onOpenErpModule('warranty'),
+            onAction: () => onOpenErpModule('equipment_rental', 'maintenance'),
           },
         ];
 
@@ -1723,6 +1833,163 @@ export const VerticalIntakeWorkspace: React.FC<VerticalIntakeWorkspaceProps> = (
               >
                 <Calendar className="w-3.5 h-3.5" />
                 Term Demand &amp; Obsolescence
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Dedicated Tools & Equipment Rental Inline Workbench (Utilities & Tools Custom Experience) */}
+        {isToolsRentalPrimary && (
+          <div className="rounded-xl border border-[#FDBA74] bg-orange-50/45 p-4 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-lg bg-[#C2410C] text-white flex items-center justify-center">
+                  <Hammer className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-stone-900">
+                    Tools &amp; Equipment Rental Workshop — Serials, H/D/W Rates, Deposits &amp; Service
+                  </h3>
+                  <p className="text-[11px] text-stone-600">
+                    Register serialized hire assets, monitor live deposits held (2310) &amp; meter service alerts, and launch contracts or calendars in 1 click.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => void loadToolsRentalWorkbench()}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-stone-200 bg-white text-[11px] font-semibold text-stone-700 hover:bg-stone-50"
+              >
+                <RefreshCw className={`w-3 h-3 ${rentalLoading ? 'animate-spin' : ''}`} />
+                Sync Rental Fleet ({rentalData?.equipment.length ?? 0})
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+              <div className="rounded-lg border border-stone-200 bg-white p-2.5">
+                <p className="text-[10px] font-bold uppercase text-stone-500">Fleet Out / Ready</p>
+                <p className="text-base font-bold text-stone-900 font-mono">
+                  {rentalReports?.totals.rented_out_count ?? 0} out · {rentalReports?.totals.available_count ?? 0} ready
+                </p>
+              </div>
+              <div className="rounded-lg border border-stone-200 bg-white p-2.5">
+                <p className="text-[10px] font-bold uppercase text-stone-500">Deposits Held (2310)</p>
+                <p className="text-base font-bold text-[#C2410C] font-mono">
+                  KES {minorIntToKes(rentalReports?.totals.active_deposits_held_minor ?? 0).toLocaleString('en-KE')}
+                </p>
+              </div>
+              <div className="rounded-lg border border-stone-200 bg-white p-2.5">
+                <p className="text-[10px] font-bold uppercase text-stone-500">30d Utilisation &amp; Yield</p>
+                <p className="text-base font-bold text-[#0F5132] font-mono">
+                  {rentalReports?.totals.avg_utilisation_pct ?? 0}% util · {rentalReports?.totals.fleet_net_yield_pct ?? 0}% yield
+                </p>
+              </div>
+              <div className="rounded-lg border border-stone-200 bg-white p-2.5">
+                <p className="text-[10px] font-bold uppercase text-stone-500">Service Meter Alerts</p>
+                <p className="text-base font-bold text-rose-700 font-mono">
+                  {rentalReports?.totals.overdue_maintenance_count ?? 0} overdue · {rentalReports?.totals.due_soon_maintenance_count ?? 0} soon
+                </p>
+              </div>
+            </div>
+
+            <form onSubmit={handleQuickRegisterTool} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2 text-xs">
+              <input
+                type="text"
+                required
+                value={qToolName}
+                onChange={(e) => setQToolName(e.target.value)}
+                placeholder="Tool / Machine Name *"
+                className="lg:col-span-2 px-2.5 py-2 rounded-lg border border-stone-300 bg-white"
+              />
+              <input
+                type="text"
+                required
+                value={qToolSerial}
+                onChange={(e) => setQToolSerial(e.target.value.toUpperCase())}
+                placeholder="Serial No *"
+                className="px-2.5 py-2 rounded-lg border border-stone-300 bg-white font-mono uppercase"
+              />
+              <select
+                value={qToolCategory}
+                onChange={(e) => setQToolCategory(e.target.value)}
+                className="px-2.5 py-2 rounded-lg border border-stone-300 bg-white"
+              >
+                <option value="Power Tools">Power Tools</option>
+                <option value="Generators & Power">Generators &amp; Power</option>
+                <option value="Compressors & Welding">Compressors &amp; Welding</option>
+                <option value="Concrete & Compaction">Concrete &amp; Compaction</option>
+                <option value="Scaffolding & Ladders">Scaffolding &amp; Ladders</option>
+              </select>
+              <div className="grid grid-cols-2 gap-1.5">
+                <input
+                  type="number"
+                  min="0"
+                  value={qToolDailyKes}
+                  onChange={(e) => setQToolDailyKes(e.target.value)}
+                  placeholder="Day KES"
+                  title="Daily rate KES"
+                  className="px-2 py-2 rounded-lg border border-stone-300 bg-white font-mono"
+                />
+                <input
+                  type="number"
+                  min="0"
+                  value={qToolDepositKes}
+                  onChange={(e) => setQToolDepositKes(e.target.value)}
+                  placeholder="Dep KES"
+                  title="Deposit KES"
+                  className="px-2 py-2 rounded-lg border border-stone-300 bg-white font-mono"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={qToolSaving}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-[#C2410C] hover:bg-[#9A3412] disabled:opacity-50 text-white font-bold"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>{qToolSaving ? 'Adding...' : 'Quick Add Tool'}</span>
+              </button>
+            </form>
+
+            <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-[#FDBA74]/60">
+              <button
+                type="button"
+                onClick={() => onOpenErpModule('equipment_rental', 'register')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#292524] text-white text-xs font-semibold hover:bg-stone-800"
+              >
+                <Hammer className="w-3.5 h-3.5" />
+                Equipment Register &amp; Assets
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenErpModule('equipment_rental', 'calendar')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-stone-200 bg-white text-stone-800 text-xs font-semibold hover:bg-stone-50"
+              >
+                <Calendar className="w-3.5 h-3.5" />
+                Availability Calendar
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenErpModule('equipment_rental', 'contracts')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-stone-200 bg-white text-stone-800 text-xs font-semibold hover:bg-stone-50"
+              >
+                <ClipboardCheck className="w-3.5 h-3.5" />
+                Contracts, Deposits &amp; Returns
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenErpModule('equipment_rental', 'maintenance')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-stone-200 bg-white text-stone-800 text-xs font-semibold hover:bg-stone-50"
+              >
+                <Wrench className="w-3.5 h-3.5" />
+                Maintenance &amp; Meters
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenErpModule('equipment_rental', 'reports')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-stone-200 bg-white text-stone-800 text-xs font-semibold hover:bg-stone-50"
+              >
+                <BarChart3 className="w-3.5 h-3.5" />
+                Utilisation &amp; Yield Reports
               </button>
             </div>
           </div>

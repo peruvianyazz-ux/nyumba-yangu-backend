@@ -54,7 +54,8 @@ export type VerticalErpModuleId =
   | 'crm_sales'
   | 'home_kitchen_furniture'
   | 'school_bookshop'
-  | 'events_planners';
+  | 'events_planners'
+  | 'equipment_rental';
 
 export interface VerticalShortcutLink {
   id: string;
@@ -168,17 +169,20 @@ export const VERTICAL_BLUEPRINTS: Record<BusinessVerticalId, VerticalWorkspaceBl
   },
   'Utilities & Tools': {
     verticalId: 'Utilities & Tools',
-    primaryErpTab: 'warranty',
-    deskTitle: 'Tools, Serialized Rentals & Service Desk',
+    primaryErpTab: 'equipment_rental',
+    deskTitle: 'Tools, Serialized Equipment Rental & Maintenance Desk',
     deskSubtitle:
-      'Track serialized power tools, equipment hire contracts, calibration schedules, spare parts & warranty claims.',
-    moreTileTitle: 'Tool Serials, Hire & Repairs',
-    compactLabel: 'Tools & Hire',
+      'Manage serialized power tools & site plant, hour/day/week hire rates, availability calendar, liability deposits (2310), return inspections, consumables, meter maintenance, fixed-asset depreciation & yield reports.',
+    moreTileTitle: 'Equipment Hire, Serials & Yield',
+    compactLabel: 'Tools & Rental',
     primaryIcon: Hammer,
-    intakeTabLabel: 'Tools & Hire Assets',
+    intakeTabLabel: 'Rental Fleet & Tools',
     shortcuts: [
-      { id: 'ut_ser', label: 'Tool Serials & Hire Assets', shortLabel: 'Tool Serials', erpTab: 'warranty', subTab: 'serials', icon: Hammer },
-      { id: 'ut_rep', label: 'Maintenance & Repair Desk', shortLabel: 'Service & Repairs', erpTab: 'warranty', subTab: 'repairs', icon: Wrench },
+      { id: 'ut_reg', label: 'Equipment Register & Serials', shortLabel: 'Equipment Register', erpTab: 'equipment_rental', subTab: 'register', icon: Hammer },
+      { id: 'ut_cal', label: '14-Day Availability Calendar', shortLabel: 'Availability Calendar', erpTab: 'equipment_rental', subTab: 'calendar', icon: Calendar },
+      { id: 'ut_cnt', label: 'Contracts, Deposits & Returns', shortLabel: 'Contracts & Returns', erpTab: 'equipment_rental', subTab: 'contracts', icon: ClipboardCheck },
+      { id: 'ut_mnt', label: 'Maintenance & Meter Alerts', shortLabel: 'Maintenance & Meters', erpTab: 'equipment_rental', subTab: 'maintenance', icon: Wrench },
+      { id: 'ut_rep', label: 'Utilisation, Yield & Policies', shortLabel: 'Yield & Utilisation', erpTab: 'equipment_rental', subTab: 'reports', icon: BarChart3 },
     ],
   },
   Food: {

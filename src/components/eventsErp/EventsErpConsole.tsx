@@ -4,10 +4,15 @@ import {
   Award,
   BarChart3,
   Calendar,
+  Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Copy,
   CreditCard,
   DollarSign,
   Megaphone,
+  Minus,
   Plus,
   QrCode,
   Receipt,
@@ -40,6 +45,7 @@ import type {
   EventPaymentMethod,
   EventPolicyRuleKey,
   EventPromoCampaignRecord,
+  EventQrTicketRecord,
   EventSponsorRecord,
   EventTicketOrderRecord,
   EventVendorRecord,
@@ -139,17 +145,17 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
   const [catPriceKes, setCatPriceKes] = useState('2500');
   const [catCapacity, setCatCapacity] = useState('100');
   const [catWindowStart, setCatWindowStart] = useState(
-    () => `${new Date().toISOString().slice(0, 10)}T00:00:00`
+    () => `${new Date().toISOString().slice(0, 10)}T00:00`
   );
   const [catWindowEnd, setCatWindowEnd] = useState(
-    () => `${new Date(Date.now() + 30 * 86400_000).toISOString().slice(0, 10)}T23:59:59`
+    () => `${new Date(Date.now() + 30 * 86400_000).toISOString().slice(0, 10)}T23:59`
   );
   const [catTaxTyCd, setCatTaxTyCd] = useState('B');
   const [catPerks, setCatPerks] = useState('Priority Entry, Welcome Drink');
 
-  // Ticket Order Form
+  // Ticket Order Form (Express Accessible Sell)
   const [ordCategoryId, setOrdCategoryId] = useState('');
-  const [ordQty, setOrdQty] = useState('2');
+  const [ordQty, setOrdQty] = useState('1');
   const [ordBuyerName, setOrdBuyerName] = useState('');
   const [ordBuyerPhone, setOrdBuyerPhone] = useState('');
   const [ordPaymentMethod, setOrdPaymentMethod] = useState<EventPaymentMethod>('mpesa');
@@ -157,6 +163,12 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
   const [ordPromoCode, setOrdPromoCode] = useState('');
   const [ordSeatPrefix, setOrdSeatPrefix] = useState('');
   const [ordAddGuest, setOrdAddGuest] = useState(true);
+  const [ordShowOptional, setOrdShowOptional] = useState(false);
+  const [lastIssuedReceipt, setLastIssuedReceipt] = useState<{
+    order: EventTicketOrderRecord;
+    tickets: EventQrTicketRecord[];
+  } | null>(null);
+  const [copiedOrderId, setCopiedOrderId] = useState('');
 
   // Refund Form
   const [refundOrderTarget, setRefundOrderTarget] = useState<EventTicketOrderRecord | null>(null);
@@ -449,6 +461,13 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
     }
   };
 
+  const normalizeWindowDatetime = (raw: string, fallbackTime: string): string => {
+    const clean = String(raw || '').trim();
+    if (!clean) return `${new Date().toISOString().slice(0, 10)}T${fallbackTime}`;
+    if (clean.length === 16) return `${clean}:00`;
+    return clean;
+  };
+
   const handleSaveCategory = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeEvent || !catName.trim()) return;
@@ -458,21 +477,24 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
         .split(',')
         .map((p) => p.trim())
         .filter(Boolean);
-      await eventsErpApi.saveTicketCategory(sessionToken, {
+      const saved = await eventsErpApi.saveTicketCategory(sessionToken, {
         event_id: activeEvent.id,
         name: catName.trim(),
         tier_group: catTierGroup.trim() || 'Regular',
         price_minor: kesToMinorInt(Number(catPriceKes) || 0),
         capacity: Math.max(0, Math.trunc(Number(catCapacity) || 0)),
-        sale_window_start: catWindowStart,
-        sale_window_end: catWindowEnd,
+        sale_window_start: normalizeWindowDatetime(catWindowStart, '00:00:00'),
+        sale_window_end: normalizeWindowDatetime(catWindowEnd, '23:59:59'),
         tax_ty_cd: catTaxTyCd,
         tax_inclusive: true,
         perks,
       });
       setCatName('');
+      if (saved?.category?.id) {
+        setOrdCategoryId(saved.category.id);
+      }
       await loadBootstrap();
-      onNotify('Ticket category and sale window saved.');
+      onNotify('Ticket tier saved and ready for immediate sales.');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Failed to save ticket category', 'err');
     } finally {
@@ -480,8 +502,41 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
     }
   };
 
+  const handleQuickCreateDefaultTier = async () => {
+    if (!activeEvent) return;
+    setBusy(true);
+    try {
+      const priceKes = Math.max(0, Number(evConsumerFeeKes) || 1500);
+      const todayStart = `${new Date().toISOString().slice(0, 10)}T00:00:00`;
+      const endDate = activeEvent.event_date >= todayStart.slice(0, 10)
+        ? `${activeEvent.event_date}T23:59:59`
+        : `${new Date(Date.now() + 30 * 86400_000).toISOString().slice(0, 10)}T23:59:59`;
+      const saved = await eventsErpApi.saveTicketCategory(sessionToken, {
+        event_id: activeEvent.id,
+        name: 'Standard Ticket',
+        tier_group: 'Regular',
+        price_minor: kesToMinorInt(priceKes),
+        capacity: Math.max(10, activeEvent.capacity || 200),
+        sale_window_start: todayStart,
+        sale_window_end: endDate,
+        tax_ty_cd: 'B',
+        tax_inclusive: true,
+        perks: ['General Admission', 'QR Gate Pass'],
+      });
+      if (saved?.category?.id) {
+        setOrdCategoryId(saved.category.id);
+      }
+      await loadBootstrap();
+      onNotify(`Created "Standard Ticket" (${fmtKesMinor(kesToMinorInt(priceKes))}). Ready to sell!`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to create standard tier', 'err');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const selectedCategory = useMemo(
-    () => eventCategories.find((c) => c.id === ordCategoryId) || null,
+    () => eventCategories.find((c) => c.id === ordCategoryId) || eventCategories[0] || null,
     [eventCategories, ordCategoryId]
   );
 
@@ -493,35 +548,72 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
     });
   }, [ordQty, selectedCategory]);
 
+  const parsedOrderQty = Math.max(1, Math.min(50, Math.trunc(Number(ordQty) || 1)));
+  const estimatedOrderTotalMinor = selectedCategory
+    ? selectedCategory.price_minor * parsedOrderQty
+    : 0;
+
+  const stepOrderQty = (delta: number) => {
+    const maxAllowed = selectedWindowStatus
+      ? Math.max(1, Math.min(50, selectedWindowStatus.remaining || 50))
+      : 50;
+    const next = Math.max(1, Math.min(maxAllowed, parsedOrderQty + delta));
+    setOrdQty(String(next));
+  };
+
   const handleCreateOrder = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeEvent || !ordCategoryId || !ordBuyerName.trim()) return;
+    if (!activeEvent || !selectedCategory) return;
+    const buyer = ordBuyerName.trim() || 'Walk-in Guest';
     setBusy(true);
     try {
       const res = await eventsErpApi.createTicketOrder(sessionToken, {
         event_id: activeEvent.id,
-        category_id: ordCategoryId,
-        buyer_name: ordBuyerName.trim(),
+        category_id: selectedCategory.id,
+        buyer_name: buyer,
         buyer_phone: ordBuyerPhone.trim() || undefined,
-        qty: Math.max(1, Math.trunc(Number(ordQty) || 1)),
+        qty: parsedOrderQty,
         payment_method: ordPaymentMethod,
         payment_reference: ordPaymentRef.trim() || undefined,
         promo_code: ordPromoCode.trim() || undefined,
         seat_prefix: ordSeatPrefix.trim() || undefined,
         add_to_guest_list: ordAddGuest,
       });
+      setLastIssuedReceipt({ order: res.order, tickets: res.tickets });
       setOrdBuyerName('');
       setOrdBuyerPhone('');
       setOrdPaymentRef('');
+      setOrdQty('1');
       await loadBootstrap();
       onRefreshErp?.();
       onNotify(
-        `Issued ${res.tickets.length} QR pass(es) (${res.order.order_no}). Revenue posted to Deferred Revenue (${res.order.deferred_status}).`
+        `Sold ${res.tickets.length} ticket(s) (${res.order.order_no}) to ${buyer}. QR pass ready.`
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Failed to issue ticket order', 'err');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleCopyTicketPass = async (order: EventTicketOrderRecord, tickets: EventQrTicketRecord[]) => {
+    if (!activeEvent) return;
+    const lines = [
+      `${activeEvent.title} — ${activeEvent.event_date} ${activeEvent.start_time}`,
+      `Venue: ${activeEvent.venue} (${activeEvent.county})`,
+      `Order: ${order.order_no} · Buyer: ${order.buyer_name} · Total: ${fmtKesMinor(order.total_minor)}`,
+      ...tickets.map(
+        (t, idx) =>
+          `Pass ${idx + 1}: ${t.ticket_code}${t.seat_label ? ` (${t.seat_label})` : ''} | QR: ${t.qr_token}`
+      ),
+    ];
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      setCopiedOrderId(order.id);
+      setTimeout(() => setCopiedOrderId(''), 2500);
+      onNotify('Copied ticket pass details to clipboard.');
+    } catch {
+      onNotify('Pass summary ready on screen.', 'ok');
     }
   };
 
@@ -1314,277 +1406,581 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
           {subTab === 'tickets' && (
             <div className="space-y-5">
               {!activeEvent ? (
-                <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-xs text-slate-500">
-                  Create or select an event first to manage ticket tiers, sale windows, and refunds.
+                <div className="rounded-xl border border-slate-200 bg-white p-8 text-center space-y-3">
+                  <p className="text-sm font-semibold text-slate-700">
+                    Create or select an event first to start selling QR tickets.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setSubTab('overview')}
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-[#A21CAF] text-white text-xs font-bold min-h-[44px]"
+                  >
+                    <Plus className="w-4 h-4" />
+                    Go to Events &amp; Create Event
+                  </button>
                 </div>
               ) : (
                 <>
-                  <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
-                    {/* Ticket Category & Sale Window Creator */}
-                    {!isReadOnlyRole && (
-                      <section className="xl:col-span-5 rounded-xl border border-slate-200 bg-white p-4 space-y-3">
-                        <h3 className="text-sm font-bold text-slate-900">
-                          Ticket Category &amp; Sale Window — {activeEvent.title}
+                  {/* Express Tap-to-Sell Ticket Counter (Simple & Accessible 3-Step Flow) */}
+                  <section
+                    aria-label="Express Ticket Selling Counter"
+                    className="rounded-xl border-2 border-fuchsia-200 bg-gradient-to-br from-white via-fuchsia-50/30 to-emerald-50/30 p-4 sm:p-5 space-y-4"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-[#A21CAF]">
+                          Simple Ticket Counter · {activeEvent.title}
+                        </p>
+                        <h3 className="text-base font-extrabold text-slate-900">
+                          Sell Tickets in 3 Taps (Auto QR Pass &amp; Deferred Revenue)
                         </h3>
-                        <form onSubmit={handleSaveCategory} className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                          <div className="sm:col-span-2">
-                            <label className="block font-medium text-slate-600 mb-1">Category Name *</label>
+                      </div>
+                      {selectedWindowStatus && (
+                        <span
+                          role="status"
+                          className={`px-3 py-1 rounded-lg text-xs font-bold ${
+                            selectedWindowStatus.allowed
+                              ? 'bg-emerald-100 text-emerald-900'
+                              : 'bg-amber-100 text-amber-900'
+                          }`}
+                        >
+                          {selectedWindowStatus.allowed ? 'ON SALE' : selectedWindowStatus.window_status} ·{' '}
+                          {selectedWindowStatus.remaining} seats left
+                        </span>
+                      )}
+                    </div>
+
+                    {eventCategories.length === 0 ? (
+                      <div className="rounded-xl border border-dashed border-fuchsia-300 bg-white p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div>
+                          <p className="text-sm font-bold text-slate-900">
+                            No ticket tiers set up for "{activeEvent.title}" yet
+                          </p>
+                          <p className="text-xs text-slate-600">
+                            Create a ready-to-sell Standard Ticket tier in one click or customize tiers below.
+                          </p>
+                        </div>
+                        {!isReadOnlyRole && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleQuickCreateDefaultTier()}
+                            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#A21CAF] hover:bg-[#86198F] text-white text-xs font-bold min-h-[44px] shrink-0"
+                          >
+                            <Ticket className="w-4 h-4" />
+                            Create Standard Ticket Tier (KES {Math.max(0, Number(evConsumerFeeKes) || 1500).toLocaleString('en-KE')})
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      <form onSubmit={handleCreateOrder} className="space-y-4">
+                        {/* Step 1: Visual Tier Cards */}
+                        <div className="space-y-1.5">
+                          <span className="block text-xs font-bold text-slate-800">
+                            1. Select Ticket Tier
+                          </span>
+                          <div
+                            role="radiogroup"
+                            aria-label="Ticket Tiers"
+                            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5"
+                          >
+                            {eventCategories.map((cat) => {
+                              const w = evaluateTicketSaleWindow(cat, {
+                                qty: 1,
+                                nowIso: new Date().toISOString(),
+                              });
+                              const isSelected = selectedCategory?.id === cat.id;
+                              return (
+                                <button
+                                  key={cat.id}
+                                  type="button"
+                                  role="radio"
+                                  aria-checked={isSelected}
+                                  onClick={() => setOrdCategoryId(cat.id)}
+                                  className={`text-left rounded-xl border-2 p-3.5 min-h-[76px] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A21CAF] ${
+                                    isSelected
+                                      ? 'border-[#A21CAF] bg-fuchsia-50 shadow-sm'
+                                      : 'border-slate-200 bg-white hover:border-fuchsia-300'
+                                  }`}
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-sm font-extrabold text-slate-900 truncate">
+                                      {cat.name}
+                                    </span>
+                                    <span
+                                      className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                                        w.allowed
+                                          ? 'bg-emerald-100 text-emerald-800'
+                                          : 'bg-amber-100 text-amber-900'
+                                      }`}
+                                    >
+                                      {w.remaining > 0 ? `${w.remaining} left` : 'SOLD OUT'}
+                                    </span>
+                                  </div>
+                                  <div className="flex items-baseline justify-between gap-2 mt-1.5">
+                                    <span className="text-base font-mono font-extrabold text-[#A21CAF]">
+                                      {fmtKesMinor(cat.price_minor)}
+                                    </span>
+                                    <span className="text-[11px] text-slate-500">
+                                      {cat.sold_count}/{cat.capacity} sold
+                                    </span>
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {/* Step 2 & 3: Quantity Stepper, Buyer & Payment */}
+                        <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+                          <div className="md:col-span-4 space-y-1.5">
+                            <label htmlFor="express-ticket-qty" className="block text-xs font-bold text-slate-800">
+                              2. Quantity
+                            </label>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                aria-label="Decrease ticket quantity"
+                                onClick={() => stepOrderQty(-1)}
+                                className="min-w-[44px] min-h-[44px] rounded-lg border border-slate-300 bg-white hover:bg-slate-50 flex items-center justify-center text-slate-800 font-bold focus-visible:ring-2 focus-visible:ring-[#A21CAF]"
+                              >
+                                <Minus className="w-4 h-4" />
+                              </button>
+                              <input
+                                id="express-ticket-qty"
+                                type="number"
+                                min="1"
+                                max="50"
+                                required
+                                value={ordQty}
+                                onChange={(e) => setOrdQty(e.target.value)}
+                                className="w-16 min-h-[44px] px-2 rounded-lg border border-slate-300 bg-white text-center text-sm font-mono font-extrabold text-slate-900"
+                              />
+                              <button
+                                type="button"
+                                aria-label="Increase ticket quantity"
+                                onClick={() => stepOrderQty(1)}
+                                className="min-w-[44px] min-h-[44px] rounded-lg border border-slate-300 bg-white hover:bg-slate-50 flex items-center justify-center text-slate-800 font-bold focus-visible:ring-2 focus-visible:ring-[#A21CAF]"
+                              >
+                                <Plus className="w-4 h-4" />
+                              </button>
+                              {[1, 2, 5].map((preset) => (
+                                <button
+                                  key={preset}
+                                  type="button"
+                                  onClick={() => setOrdQty(String(preset))}
+                                  className={`min-h-[44px] px-2.5 rounded-lg border text-xs font-bold ${
+                                    parsedOrderQty === preset
+                                      ? 'border-[#A21CAF] bg-fuchsia-100 text-[#4A044E]'
+                                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                                  }`}
+                                >
+                                  {preset}x
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div className="md:col-span-4 space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <label htmlFor="express-buyer-name" className="block text-xs font-bold text-slate-800">
+                                Buyer Name
+                              </label>
+                              <button
+                                type="button"
+                                onClick={() => setOrdBuyerName('Walk-in Guest')}
+                                className="text-[11px] font-bold text-[#A21CAF] hover:underline"
+                              >
+                                Use Walk-in Guest
+                              </button>
+                            </div>
                             <input
+                              id="express-buyer-name"
                               type="text"
-                              required
-                              value={catName}
-                              onChange={(e) => setCatName(e.target.value)}
-                              placeholder="e.g. Early Bird VIP"
-                              className="w-full px-3 py-2 rounded-lg border border-slate-300"
+                              value={ordBuyerName}
+                              onChange={(e) => setOrdBuyerName(e.target.value)}
+                              placeholder="Full Name (defaults to Walk-in Guest)"
+                              className="w-full min-h-[44px] px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900"
                             />
                           </div>
-                          <div>
-                            <label className="block font-medium text-slate-600 mb-1">Tier Group</label>
-                            <input
-                              type="text"
-                              value={catTierGroup}
-                              onChange={(e) => setCatTierGroup(e.target.value)}
-                              className="w-full px-3 py-2 rounded-lg border border-slate-300"
-                            />
+
+                          <div className="md:col-span-4 space-y-1.5">
+                            <span className="block text-xs font-bold text-slate-800">
+                              3. Payment Method
+                            </span>
+                            <div className="grid grid-cols-3 gap-1.5">
+                              {([
+                                ['mpesa', 'M-Pesa'],
+                                ['cash', 'Cash'],
+                                ['bank', 'Bank/Card'],
+                              ] as Array<[EventPaymentMethod, string]>).map(([method, label]) => (
+                                <button
+                                  key={method}
+                                  type="button"
+                                  aria-pressed={ordPaymentMethod === method}
+                                  onClick={() => setOrdPaymentMethod(method)}
+                                  className={`min-h-[44px] px-2 rounded-lg border text-xs font-bold transition-colors ${
+                                    ordPaymentMethod === method
+                                      ? 'border-[#0F5132] bg-[#0F5132] text-white'
+                                      : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
+                                  }`}
+                                >
+                                  {label}
+                                </button>
+                              ))}
+                            </div>
                           </div>
+                        </div>
+
+                        {/* Optional Extra Fields (Collapsible for Clean Counter UX) */}
+                        <div>
+                          <button
+                            type="button"
+                            aria-expanded={ordShowOptional}
+                            onClick={() => setOrdShowOptional((p) => !p)}
+                            className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 py-1"
+                          >
+                            {ordShowOptional ? (
+                              <ChevronUp className="w-4 h-4" />
+                            ) : (
+                              <ChevronDown className="w-4 h-4" />
+                            )}
+                            Optional details (Phone, M-Pesa Ref, Promo Code, Seat Prefix, Corporate Credit)
+                          </button>
+                          {ordShowOptional && (
+                            <div className="mt-2.5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 text-xs bg-white rounded-xl border border-slate-200 p-3">
+                              <div>
+                                <label htmlFor="ord-phone" className="block font-medium text-slate-600 mb-1">
+                                  Buyer Phone
+                                </label>
+                                <input
+                                  id="ord-phone"
+                                  type="tel"
+                                  value={ordBuyerPhone}
+                                  onChange={(e) => setOrdBuyerPhone(e.target.value)}
+                                  placeholder="0712..."
+                                  className="w-full min-h-[38px] px-2.5 rounded-lg border border-slate-300"
+                                />
+                              </div>
+                              <div>
+                                <label htmlFor="ord-ref" className="block font-medium text-slate-600 mb-1">
+                                  M-Pesa / Bank Ref
+                                </label>
+                                <input
+                                  id="ord-ref"
+                                  type="text"
+                                  value={ordPaymentRef}
+                                  onChange={(e) => setOrdPaymentRef(e.target.value)}
+                                  placeholder="Receipt code"
+                                  className="w-full min-h-[38px] px-2.5 rounded-lg border border-slate-300 font-mono"
+                                />
+                              </div>
+                              <div>
+                                <label htmlFor="ord-promo" className="block font-medium text-slate-600 mb-1">
+                                  Promo Code
+                                </label>
+                                <input
+                                  id="ord-promo"
+                                  type="text"
+                                  value={ordPromoCode}
+                                  onChange={(e) => setOrdPromoCode(e.target.value)}
+                                  placeholder="Optional code"
+                                  className="w-full min-h-[38px] px-2.5 rounded-lg border border-slate-300 uppercase"
+                                />
+                              </div>
+                              <div>
+                                <label htmlFor="ord-seat" className="block font-medium text-slate-600 mb-1">
+                                  Seat / Zone Prefix
+                                </label>
+                                <input
+                                  id="ord-seat"
+                                  type="text"
+                                  value={ordSeatPrefix}
+                                  onChange={(e) => setOrdSeatPrefix(e.target.value)}
+                                  placeholder="e.g. VIP-A"
+                                  className="w-full min-h-[38px] px-2.5 rounded-lg border border-slate-300"
+                                />
+                              </div>
+                              <div className="flex flex-col justify-between gap-1.5">
+                                <button
+                                  type="button"
+                                  aria-pressed={ordPaymentMethod === 'credit'}
+                                  onClick={() => setOrdPaymentMethod('credit')}
+                                  className={`px-2.5 py-1.5 rounded-lg border text-xs font-bold ${
+                                    ordPaymentMethod === 'credit'
+                                      ? 'border-amber-600 bg-amber-100 text-amber-950'
+                                      : 'border-slate-300 bg-slate-50 text-slate-700'
+                                  }`}
+                                >
+                                  Corporate Credit (AR 1100)
+                                </button>
+                                <label className="inline-flex items-center gap-2 font-medium text-slate-700 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={ordAddGuest}
+                                    onChange={(e) => setOrdAddGuest(e.target.checked)}
+                                    className="rounded border-slate-300"
+                                  />
+                                  Add to Guest List
+                                </label>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Checkout Footer */}
+                        <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-fuchsia-200/80">
                           <div>
-                            <label className="block font-medium text-slate-600 mb-1">Price (KES, Tax Incl)</label>
-                            <input
-                              type="number"
-                              min="0"
-                              value={catPriceKes}
-                              onChange={(e) => setCatPriceKes(e.target.value)}
-                              className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono"
-                            />
+                            <p className="text-xs text-slate-600">
+                              Total for {parsedOrderQty} × {selectedCategory?.name || 'Ticket'} ({ordPaymentMethod.toUpperCase()})
+                            </p>
+                            <p className="text-2xl font-mono font-extrabold text-slate-900 tabular-nums">
+                              {fmtKesMinor(estimatedOrderTotalMinor)}
+                            </p>
                           </div>
-                          <div>
-                            <label className="block font-medium text-slate-600 mb-1">Tier Capacity</label>
-                            <input
-                              type="number"
-                              min="0"
-                              value={catCapacity}
-                              onChange={(e) => setCatCapacity(e.target.value)}
-                              className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono"
-                            />
-                          </div>
-                          <div>
-                            <label className="block font-medium text-slate-600 mb-1">VAT Tax Code</label>
-                            <select
-                              value={catTaxTyCd}
-                              onChange={(e) => setCatTaxTyCd(e.target.value)}
-                              className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white"
+                          {!isReadOnlyRole && (
+                            <button
+                              type="submit"
+                              disabled={busy || !selectedWindowStatus?.allowed}
+                              className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-[#0F5132] hover:bg-[#0B3D26] disabled:opacity-50 text-white text-sm font-extrabold min-h-[48px] shadow-sm focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#0F5132]"
                             >
-                              <option value="B">B (Standard 16% VAT)</option>
-                              <option value="E">E (8% Special)</option>
-                              <option value="C">C (Zero-Rated 0%)</option>
-                              <option value="D">D (Exempt 0%)</option>
-                            </select>
+                              <Ticket className="w-4 h-4" />
+                              {busy ? 'Issuing Ticket...' : `Sell & Issue ${parsedOrderQty} QR Ticket${parsedOrderQty > 1 ? 's' : ''}`}
+                            </button>
+                          )}
+                        </div>
+                      </form>
+                    )}
+
+                    {/* Instant Confirmation & Shareable QR Pass Card */}
+                    {lastIssuedReceipt && (
+                      <div
+                        role="status"
+                        aria-live="polite"
+                        className="rounded-xl border-2 border-emerald-300 bg-emerald-50 p-4 space-y-3 text-xs"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 text-emerald-950 font-extrabold text-sm">
+                            <CheckCircle2 className="w-5 h-5 text-emerald-700" />
+                            <span>
+                              Tickets Issued · {lastIssuedReceipt.order.order_no} ({lastIssuedReceipt.order.buyer_name})
+                            </span>
                           </div>
-                          <div>
-                            <label className="block font-medium text-slate-600 mb-1">Sale Window Start</label>
-                            <input
-                              type="text"
-                              value={catWindowStart}
-                              onChange={(e) => setCatWindowStart(e.target.value)}
-                              className="w-full px-2.5 py-2 rounded-lg border border-slate-300 font-mono"
-                            />
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleCopyTicketPass(
+                                  lastIssuedReceipt.order,
+                                  lastIssuedReceipt.tickets
+                                )
+                              }
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-400 bg-white text-emerald-900 font-bold min-h-[36px]"
+                            >
+                              {copiedOrderId === lastIssuedReceipt.order.id ? (
+                                <Check className="w-3.5 h-3.5" />
+                              ) : (
+                                <Copy className="w-3.5 h-3.5" />
+                              )}
+                              {copiedOrderId === lastIssuedReceipt.order.id ? 'Copied!' : 'Copy Pass Text'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setSubTab('checkin_guests')}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#4A044E] text-white font-bold min-h-[36px]"
+                            >
+                              <QrCode className="w-3.5 h-3.5" />
+                              QR Gate Check-In
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setLastIssuedReceipt(null)}
+                              className="px-2.5 py-1.5 rounded-lg text-emerald-900 font-semibold hover:underline"
+                            >
+                              Dismiss
+                            </button>
                           </div>
-                          <div>
-                            <label className="block font-medium text-slate-600 mb-1">Sale Window End</label>
-                            <input
-                              type="text"
-                              value={catWindowEnd}
-                              onChange={(e) => setCatWindowEnd(e.target.value)}
-                              className="w-full px-2.5 py-2 rounded-lg border border-slate-300 font-mono"
-                            />
-                          </div>
-                          <div className="sm:col-span-2">
-                            <label className="block font-medium text-slate-600 mb-1">Perks (comma-separated)</label>
-                            <input
-                              type="text"
-                              value={catPerks}
-                              onChange={(e) => setCatPerks(e.target.value)}
-                              className="w-full px-3 py-2 rounded-lg border border-slate-300"
-                            />
-                          </div>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                          {lastIssuedReceipt.tickets.map((t) => (
+                            <div
+                              key={t.id}
+                              className="rounded-lg border border-emerald-200 bg-white p-2.5 space-y-1"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-mono font-extrabold text-slate-900">
+                                  {t.ticket_code}
+                                </span>
+                                {t.seat_label && (
+                                  <span className="px-1.5 py-0.5 rounded bg-fuchsia-50 text-fuchsia-900 font-bold text-[10px]">
+                                    {t.seat_label}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-[11px] text-slate-600 truncate">
+                                Holder: {t.holder_name}
+                              </p>
+                              <p className="text-[10px] font-mono text-slate-500 truncate">
+                                QR Token: {t.qr_token}
+                              </p>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </section>
+
+                  {/* Ticket Categories & Accessible Sale Window Editor */}
+                  {!isReadOnlyRole && (
+                    <section className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="text-sm font-bold text-slate-900">
+                          Manage Ticket Tiers &amp; Sale Windows — {activeEvent.title}
+                        </h3>
+                        <div className="flex flex-wrap gap-1.5 text-[11px]">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const nowLocal = new Date().toISOString().slice(0, 16);
+                              const evEnd = `${activeEvent.event_date}T23:59`;
+                              setCatWindowStart(nowLocal);
+                              setCatWindowEnd(evEnd >= nowLocal ? evEnd : nowLocal);
+                            }}
+                            className="px-2.5 py-1 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 font-semibold text-slate-700"
+                          >
+                            Preset: Open Now → Event Day
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const start = new Date().toISOString().slice(0, 16);
+                              const end = new Date(Date.now() + 7 * 86400_000).toISOString().slice(0, 16);
+                              setCatWindowStart(start);
+                              setCatWindowEnd(end);
+                            }}
+                            className="px-2.5 py-1 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 font-semibold text-slate-700"
+                          >
+                            Preset: 7-Day Early Bird
+                          </button>
+                        </div>
+                      </div>
+                      <form onSubmit={handleSaveCategory} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+                        <div>
+                          <label htmlFor="cat-name" className="block font-medium text-slate-600 mb-1">
+                            Category Name *
+                          </label>
+                          <input
+                            id="cat-name"
+                            type="text"
+                            required
+                            value={catName}
+                            onChange={(e) => setCatName(e.target.value)}
+                            placeholder="e.g. Early Bird VIP"
+                            className="w-full min-h-[40px] px-3 rounded-lg border border-slate-300"
+                          />
+                        </div>
+                        <div>
+                          <label htmlFor="cat-group" className="block font-medium text-slate-600 mb-1">
+                            Tier Group
+                          </label>
+                          <input
+                            id="cat-group"
+                            type="text"
+                            value={catTierGroup}
+                            onChange={(e) => setCatTierGroup(e.target.value)}
+                            className="w-full min-h-[40px] px-3 rounded-lg border border-slate-300"
+                          />
+                        </div>
+                        <div>
+                          <label htmlFor="cat-price" className="block font-medium text-slate-600 mb-1">
+                            Price (KES, Tax Incl)
+                          </label>
+                          <input
+                            id="cat-price"
+                            type="number"
+                            min="0"
+                            value={catPriceKes}
+                            onChange={(e) => setCatPriceKes(e.target.value)}
+                            className="w-full min-h-[40px] px-3 rounded-lg border border-slate-300 font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label htmlFor="cat-cap" className="block font-medium text-slate-600 mb-1">
+                            Tier Capacity
+                          </label>
+                          <input
+                            id="cat-cap"
+                            type="number"
+                            min="0"
+                            value={catCapacity}
+                            onChange={(e) => setCatCapacity(e.target.value)}
+                            className="w-full min-h-[40px] px-3 rounded-lg border border-slate-300 font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label htmlFor="cat-tax" className="block font-medium text-slate-600 mb-1">
+                            VAT Tax Code
+                          </label>
+                          <select
+                            id="cat-tax"
+                            value={catTaxTyCd}
+                            onChange={(e) => setCatTaxTyCd(e.target.value)}
+                            className="w-full min-h-[40px] px-3 rounded-lg border border-slate-300 bg-white"
+                          >
+                            <option value="B">B (Standard 16% VAT)</option>
+                            <option value="E">E (8% Special)</option>
+                            <option value="C">C (Zero-Rated 0%)</option>
+                            <option value="D">D (Exempt 0%)</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label htmlFor="cat-win-start" className="block font-medium text-slate-600 mb-1">
+                            Sale Window Start
+                          </label>
+                          <input
+                            id="cat-win-start"
+                            type="datetime-local"
+                            value={catWindowStart.slice(0, 16)}
+                            onChange={(e) => setCatWindowStart(e.target.value)}
+                            className="w-full min-h-[40px] px-2.5 rounded-lg border border-slate-300 font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label htmlFor="cat-win-end" className="block font-medium text-slate-600 mb-1">
+                            Sale Window End
+                          </label>
+                          <input
+                            id="cat-win-end"
+                            type="datetime-local"
+                            value={catWindowEnd.slice(0, 16)}
+                            onChange={(e) => setCatWindowEnd(e.target.value)}
+                            className="w-full min-h-[40px] px-2.5 rounded-lg border border-slate-300 font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label htmlFor="cat-perks" className="block font-medium text-slate-600 mb-1">
+                            Perks (comma-separated)
+                          </label>
+                          <input
+                            id="cat-perks"
+                            type="text"
+                            value={catPerks}
+                            onChange={(e) => setCatPerks(e.target.value)}
+                            className="w-full min-h-[40px] px-3 rounded-lg border border-slate-300"
+                          />
+                        </div>
+                        <div className="sm:col-span-2 lg:col-span-4 flex justify-end">
                           <button
                             type="submit"
                             disabled={busy}
-                            className="sm:col-span-2 px-4 py-2 rounded-lg bg-[#A21CAF] hover:bg-[#86198F] text-white font-bold"
+                            className="px-5 py-2.5 rounded-lg bg-[#A21CAF] hover:bg-[#86198F] text-white font-bold min-h-[42px]"
                           >
-                            {busy ? 'Saving...' : 'Save Ticket Category'}
+                            {busy ? 'Saving...' : 'Add / Save Ticket Tier'}
                           </button>
-                        </form>
-                      </section>
-                    )}
-
-                    {/* Sell Tickets (Deferred Revenue + QR Pass Issuance) */}
-                    <section className={`${isReadOnlyRole ? 'xl:col-span-12' : 'xl:col-span-7'} rounded-xl border border-slate-200 bg-white p-4 space-y-3`}>
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <h3 className="text-sm font-bold text-slate-900">
-                          Sell Tickets &amp; Issue QR Passes (Deferred Until {activeEvent.event_date})
-                        </h3>
-                        {selectedWindowStatus && (
-                          <span
-                            className={`px-2 py-0.5 rounded text-[11px] font-bold ${
-                              selectedWindowStatus.allowed
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : 'bg-amber-100 text-amber-800'
-                            }`}
-                          >
-                            Window: {selectedWindowStatus.window_status} · {selectedWindowStatus.remaining} left
-                          </span>
-                        )}
-                      </div>
-
-                      {eventCategories.length === 0 ? (
-                        <p className="py-6 text-center text-xs text-slate-500">
-                          Add at least one ticket category with a sale window to start selling QR tickets.
-                        </p>
-                      ) : (
-                        <form onSubmit={handleCreateOrder} className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
-                          <div className="sm:col-span-2">
-                            <label className="block font-medium text-slate-600 mb-1">Ticket Category *</label>
-                            <select
-                              value={ordCategoryId}
-                              onChange={(e) => setOrdCategoryId(e.target.value)}
-                              className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white"
-                            >
-                              {eventCategories.map((c) => (
-                                <option key={c.id} value={c.id}>
-                                  {c.name} — {fmtKesMinor(c.price_minor)} ({c.sold_count}/{c.capacity} sold)
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-                          <div>
-                            <label className="block font-medium text-slate-600 mb-1">Quantity *</label>
-                            <input
-                              type="number"
-                              min="1"
-                              max="50"
-                              required
-                              value={ordQty}
-                              onChange={(e) => setOrdQty(e.target.value)}
-                              className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono"
-                            />
-                          </div>
-                          <div>
-                            <label className="block font-medium text-slate-600 mb-1">Buyer Name *</label>
-                            <input
-                              type="text"
-                              required
-                              value={ordBuyerName}
-                              onChange={(e) => setOrdBuyerName(e.target.value)}
-                              placeholder="Full Name"
-                              className="w-full px-3 py-2 rounded-lg border border-slate-300"
-                            />
-                          </div>
-                          <div>
-                            <label className="block font-medium text-slate-600 mb-1">Buyer Phone</label>
-                            <input
-                              type="text"
-                              value={ordBuyerPhone}
-                              onChange={(e) => setOrdBuyerPhone(e.target.value)}
-                              placeholder="0712..."
-                              className="w-full px-3 py-2 rounded-lg border border-slate-300"
-                            />
-                          </div>
-                          <div>
-                            <label className="block font-medium text-slate-600 mb-1">Payment Method</label>
-                            <select
-                              value={ordPaymentMethod}
-                              onChange={(e) => setOrdPaymentMethod(e.target.value as EventPaymentMethod)}
-                              className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white"
-                            >
-                              <option value="mpesa">M-Pesa (1020)</option>
-                              <option value="cash">Cash (1010)</option>
-                              <option value="bank">Bank / Card (1030)</option>
-                              <option value="credit">Corporate Credit AR (1100)</option>
-                            </select>
-                          </div>
-                          <div>
-                            <label className="block font-medium text-slate-600 mb-1">M-Pesa / Ref</label>
-                            <input
-                              type="text"
-                              value={ordPaymentRef}
-                              onChange={(e) => setOrdPaymentRef(e.target.value)}
-                              placeholder="Receipt code"
-                              className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono"
-                            />
-                          </div>
-                          <div>
-                            <label className="block font-medium text-slate-600 mb-1">Promo Code</label>
-                            <input
-                              type="text"
-                              value={ordPromoCode}
-                              onChange={(e) => setOrdPromoCode(e.target.value)}
-                              placeholder="Optional code"
-                              className="w-full px-3 py-2 rounded-lg border border-slate-300 uppercase"
-                            />
-                          </div>
-                          <div>
-                            <label className="block font-medium text-slate-600 mb-1">Seat / Zone Prefix</label>
-                            <input
-                              type="text"
-                              value={ordSeatPrefix}
-                              onChange={(e) => setOrdSeatPrefix(e.target.value)}
-                              placeholder="e.g. VIP-A"
-                              className="w-full px-3 py-2 rounded-lg border border-slate-300"
-                            />
-                          </div>
-                          <div className="sm:col-span-3 flex flex-wrap items-center justify-between gap-2 pt-1">
-                            <label className="inline-flex items-center gap-2 font-medium text-slate-700 cursor-pointer">
-                              <input
-                                type="checkbox"
-                                checked={ordAddGuest}
-                                onChange={(e) => setOrdAddGuest(e.target.checked)}
-                                className="rounded border-slate-300"
-                              />
-                              Mirror buyer onto Event Guest List
-                            </label>
-                            {!isReadOnlyRole && (
-                              <button
-                                type="submit"
-                                disabled={busy || !selectedWindowStatus?.allowed}
-                                className="px-4 py-2 rounded-lg bg-[#0F5132] hover:bg-[#0B3D26] disabled:opacity-50 text-white font-bold"
-                              >
-                                {busy ? 'Issuing...' : 'Issue QR Tickets & Defer Revenue'}
-                              </button>
-                            )}
-                          </div>
-                        </form>
-                      )}
-
-                      {/* Categories Summary */}
-                      {eventCategories.length > 0 && (
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-slate-100 text-xs">
-                          {eventCategories.map((c) => {
-                            const w = evaluateTicketSaleWindow(c, {
-                              qty: 1,
-                              nowIso: new Date().toISOString(),
-                            });
-                            return (
-                              <div key={c.id} className="rounded-lg border border-slate-200 p-2.5 space-y-1">
-                                <div className="flex items-center justify-between gap-1">
-                                  <span className="font-bold text-slate-900 truncate">{c.name}</span>
-                                  <span className="px-1.5 py-0.5 rounded bg-slate-100 text-[10px] font-bold">
-                                    {w.window_status}
-                                  </span>
-                                </div>
-                                <p className="font-mono font-semibold text-fuchsia-800">
-                                  {fmtKesMinor(c.price_minor)} · {c.sold_count}/{c.capacity}
-                                </p>
-                                <p className="text-[10px] text-slate-500 font-mono">
-                                  {c.sale_window_start.slice(0, 10)} → {c.sale_window_end.slice(0, 10)}
-                                </p>
-                              </div>
-                            );
-                          })}
                         </div>
-                      )}
+                      </form>
                     </section>
-                  </div>
+                  )}
 
                   {/* Ticket Orders & Refund Ledger */}
                   <section className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">

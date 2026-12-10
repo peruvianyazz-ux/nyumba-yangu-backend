@@ -65,6 +65,10 @@ import {
   type EventsErpSubTab,
 } from './eventsErp/EventsErpConsole.tsx';
 import {
+  EquipmentRentalConsole,
+  type EquipmentRentalSubTab,
+} from './equipmentRental/EquipmentRentalConsole.tsx';
+import {
   VerticalErpQuickStrip,
   getVerticalBlueprint,
   type VerticalErpModuleId,
@@ -156,7 +160,8 @@ type ErpWorkspaceTab =
   | 'apparel_fashion'
   | 'home_kitchen_furniture'
   | 'school_bookshop'
-  | 'events_planners';
+  | 'events_planners'
+  | 'equipment_rental';
 
 type ErpCategoryId = 'overview' | 'ledgers' | 'operations' | 'compliance' | 'planning';
 type ErpRoleView = 'owner' | 'accountant' | 'inventory' | 'sales' | 'auditor';
@@ -340,6 +345,13 @@ const WORKSPACE_TABS: ReadonlyArray<{
     shortLabel: 'Events & Planners',
     category: 'operations',
     description: 'Event venues, capacity & budgets, timed ticket sale windows, deferred ticket revenue (2300), offline QR gate & guest list, sponsors, production vendors, refunds, consumer app boosts & P&L',
+  },
+  {
+    id: 'equipment_rental',
+    label: 'Tools & Equipment Rental',
+    shortLabel: 'Tools & Rental',
+    category: 'operations',
+    description: 'Serialized tools & equipment register, hour/day/week rates, availability calendar, deposit liabilities (2310), contracts, return inspections, consumables, meter maintenance, fixed-asset depreciation & yield reports',
   },
   {
     id: 'procurement',
@@ -629,6 +641,16 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
         : undefined,
     nonce: requestedVerticalLink?.nonce || 0,
   }));
+  const [equipmentRentalSubTabReq, setEquipmentRentalSubTabReq] = useState<{
+    subTab: EquipmentRentalSubTab | undefined;
+    nonce: number;
+  }>(() => ({
+    subTab:
+      requestedVerticalLink?.erpTab === 'equipment_rental'
+        ? (requestedVerticalLink.subTab as EquipmentRentalSubTab | undefined)
+        : undefined,
+    nonce: requestedVerticalLink?.nonce || 0,
+  }));
   const [statementTab, setStatementTab] = useState<StatementTab>('pnl');
 
   useEffect(() => {
@@ -672,6 +694,11 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
     } else if (requestedVerticalLink.erpTab === 'events_planners') {
       setEventsPlannersSubTabReq({
         subTab: requestedVerticalLink.subTab as EventsErpSubTab | undefined,
+        nonce: requestedVerticalLink.nonce,
+      });
+    } else if (requestedVerticalLink.erpTab === 'equipment_rental') {
+      setEquipmentRentalSubTabReq({
+        subTab: requestedVerticalLink.subTab as EquipmentRentalSubTab | undefined,
         nonce: requestedVerticalLink.nonce,
       });
     }
@@ -1576,6 +1603,21 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
         />
       )}
 
+      {workspaceTab === 'equipment_rental' && (
+        <EquipmentRentalConsole
+          sessionToken={sessionToken}
+          businessUid={businessUid}
+          shopName={shopName}
+          skus={skus}
+          isReadOnlyRole={isReadOnlyRole}
+          initialSubTab={equipmentRentalSubTabReq.subTab}
+          requestedNonce={equipmentRentalSubTabReq.nonce}
+          onNotify={onNotify}
+          onRefreshErp={() => void loadErp(true)}
+          onOpenFixedAssets={() => setWorkspaceTab('fixed_assets')}
+        />
+      )}
+
       {workspaceTab === 'procurement' && (
         <ProcurementConsole
           sessionToken={sessionToken}
@@ -1748,6 +1790,11 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
               } else if (erpTab === 'events_planners') {
                 setEventsPlannersSubTabReq((prev) => ({
                   subTab: subTab as EventsErpSubTab | undefined,
+                  nonce: prev.nonce + 1,
+                }));
+              } else if (erpTab === 'equipment_rental') {
+                setEquipmentRentalSubTabReq((prev) => ({
+                  subTab: subTab as EquipmentRentalSubTab | undefined,
                   nonce: prev.nonce + 1,
                 }));
               }

@@ -2134,7 +2134,12 @@ export type ErpJournalSourceType =
   | 'REPAIR_ORDER'
   | 'WARRANTY_REPLACEMENT'
   | 'REFURB_GRADING'
-  | 'SUPPLIER_WARRANTY_CLAIM';
+  | 'SUPPLIER_WARRANTY_CLAIM'
+  | 'RENTAL_DEPOSIT_HOLD'
+  | 'RENTAL_SETTLEMENT'
+  | 'RENTAL_DEPOSIT_REFUND'
+  | 'RENTAL_CONSUMABLE_SALE'
+  | 'RENTAL_MAINTENANCE';
 
 export interface JournalEntryRecord {
   id: string;
