@@ -532,15 +532,17 @@ export function resolveConsumerPublishedSkuPrice(opts: {
   as_of_date: string;
 }): {
   visible: boolean;
+  regular_price_minor: number;
+  promo_price_minor: number | null;
   published_price_minor: number;
   wholesale_tiers: Array<{ min_qty: number; unit_price_minor: number }>;
 } {
   const settings = opts.publish_settings;
   if (settings && Number(settings.hide_out_of_stock || 0) === 1 && Number(opts.units_remaining || 0) <= 0) {
-    return { visible: false, published_price_minor: 0, wholesale_tiers: [] };
+    return { visible: false, regular_price_minor: 0, promo_price_minor: null, published_price_minor: 0, wholesale_tiers: [] };
   }
   if (settings && Number(settings.publish_consumer_prices ?? 1) === 0) {
-    return { visible: false, published_price_minor: 0, wholesale_tiers: [] };
+    return { visible: false, regular_price_minor: 0, promo_price_minor: null, published_price_minor: 0, wholesale_tiers: [] };
   }
 
   const level = opts.published_level;
@@ -559,31 +561,34 @@ export function resolveConsumerPublishedSkuPrice(opts: {
   // Check explicit hide override on base (qty <= 1) tier
   const baseTier = levelTiers.find((t) => Number(t.tier_min_qty || 1) <= 1);
   if (baseTier && baseTier.publish_override === 0) {
-    return { visible: false, published_price_minor: 0, wholesale_tiers: [] };
+    return { visible: false, regular_price_minor: 0, promo_price_minor: null, published_price_minor: 0, wholesale_tiers: [] };
   }
   if (level && Number(level.publish_to_consumer || 0) === 0 && baseTier?.publish_override !== 1) {
-    return { visible: false, published_price_minor: 0, wholesale_tiers: [] };
+    return { visible: false, regular_price_minor: 0, promo_price_minor: null, published_price_minor: 0, wholesale_tiers: [] };
   }
 
-  let unitMinor = Math.max(0, asIntMinor(opts.base_sell_price_minor));
+  let regularMinor = Math.max(0, asIntMinor(opts.base_sell_price_minor));
   if (baseTier) {
-    unitMinor =
+    regularMinor =
       baseTier.discount_bps > 0
         ? Math.round((baseTier.unit_price_minor * (10000 - Math.min(10000, baseTier.discount_bps))) / 10000)
         : asIntMinor(baseTier.unit_price_minor);
   } else if (level && level.adjustment_bps !== 0) {
-    unitMinor = Math.max(0, Math.round((unitMinor * (10000 + level.adjustment_bps)) / 10000));
+    regularMinor = Math.max(0, Math.round((regularMinor * (10000 + level.adjustment_bps)) / 10000));
   }
 
+  let unitMinor = regularMinor;
+  let effectivePromoMinor: number | null = null;
   const showPromo = settings ? Number(settings.publish_promo_prices ?? 1) === 1 : true;
   if (
     showPromo &&
     opts.promo_price_minor !== null &&
     opts.promo_price_minor !== undefined &&
     opts.promo_price_minor > 0 &&
-    opts.promo_price_minor < unitMinor
+    opts.promo_price_minor < regularMinor
   ) {
-    unitMinor = asIntMinor(opts.promo_price_minor);
+    effectivePromoMinor = asIntMinor(opts.promo_price_minor);
+    unitMinor = effectivePromoMinor;
   }
 
   const wholesaleTiers =
@@ -599,6 +604,8 @@ export function resolveConsumerPublishedSkuPrice(opts: {
 
   return {
     visible: true,
+    regular_price_minor: regularMinor,
+    promo_price_minor: effectivePromoMinor,
     published_price_minor: unitMinor,
     wholesale_tiers: wholesaleTiers,
   };

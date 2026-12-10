@@ -29,6 +29,7 @@ import {
   validateUsernamePolicy,
 } from '../src/shared/usernamePolicy.ts';
 import {
+  computeBufferedPublicUnits,
   computeCashDenominationsTotal,
   isAdLive,
   optimizeConsumerBasket,
@@ -568,9 +569,14 @@ interface VendorListingRow {
   category: string;
   unit: string;
   price: number;
+  promo_price?: number | null;
+  promo_label?: string | null;
+  promo_discount_pct?: number | null;
+  promo_ends_at?: string | null;
   units_remaining: number;
   initial_stock?: number | null;
   stock_display_mode?: string | null;
+  has_safety_buffer?: number | null;
   updated: string;
 }
 
@@ -1894,6 +1900,33 @@ async function syncTouchedVendorListingsEdge(
       );
       continue;
     }
+    const safetyBuffer =
+      sku.stock_safety_buffer !== undefined
+        ? Math.max(0, Math.round(sku.stock_safety_buffer))
+        : Math.max(0, Math.round(profile?.stock_safety_buffer ?? 0));
+    const publicUnits = computeBufferedPublicUnits(sku.units_remaining, safetyBuffer);
+    const hasSafetyBuffer = safetyBuffer > 0 ? 1 : 0;
+    const promoPriceVal =
+      typeof sku.promo_price === 'number' &&
+      Number.isFinite(sku.promo_price) &&
+      sku.promo_price > 0 &&
+      sku.promo_price < sku.sell_price
+        ? Math.round(sku.promo_price * 100) / 100
+        : null;
+    const promoPctVal =
+      promoPriceVal && sku.sell_price > 0
+        ? sku.promo_discount_pct && sku.promo_discount_pct > 0
+          ? Math.round(sku.promo_discount_pct)
+          : Math.max(1, Math.min(95, Math.round(((sku.sell_price - promoPriceVal) / sku.sell_price) * 100)))
+        : null;
+    const promoLabelVal =
+      promoPriceVal || sku.promo_label
+        ? String(sku.promo_label || '').trim().slice(0, 40) || null
+        : null;
+    const promoEndsAtVal =
+      promoPriceVal && sku.promo_ends_at
+        ? String(sku.promo_ends_at).trim().slice(0, 32) || null
+        : null;
     if (upsertNew) {
       const canonicalKey =
         (sku.canonical_key || '').trim() || buildCanonicalProductKey(sku.name, sku.brand, sku.unit);
@@ -1901,7 +1934,7 @@ async function syncTouchedVendorListingsEdge(
       stmts.push(
         db
           .prepare(
-            'INSERT OR REPLACE INTO vendor_listings (id, vendor_uid, vendor_username, vendor_icon, business_type, verified_b2b_supplier, shop_name, county, town, exact_location, contact_info, allow_message, product, brand, barcode, canonical_key, specs, item_mode, custom_fields, image_url, category, unit, price, units_remaining, initial_stock, stock_display_mode, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+            'INSERT OR REPLACE INTO vendor_listings (id, vendor_uid, vendor_username, vendor_icon, business_type, verified_b2b_supplier, shop_name, county, town, exact_location, contact_info, allow_message, product, brand, barcode, canonical_key, specs, item_mode, custom_fields, image_url, category, unit, price, promo_price, promo_label, promo_discount_pct, promo_ends_at, units_remaining, initial_stock, stock_display_mode, has_safety_buffer, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
           )
           .bind(
             listingId,
@@ -1927,9 +1960,14 @@ async function syncTouchedVendorListingsEdge(
             sku.category,
             sku.unit,
             sku.sell_price,
-            Math.max(0, sku.units_remaining),
-            sku.initial_stock ?? Math.max(0, sku.units_remaining),
+            promoPriceVal,
+            promoLabelVal,
+            promoPctVal,
+            promoEndsAtVal,
+            publicUnits,
+            sku.initial_stock ?? publicUnits,
             displayMode,
+            hasSafetyBuffer,
             sku.updated || stamp
           )
       );
@@ -1937,12 +1975,17 @@ async function syncTouchedVendorListingsEdge(
       stmts.push(
         db
           .prepare(
-            'UPDATE vendor_listings SET units_remaining = ?, initial_stock = ?, price = ?, updated = ? WHERE vendor_uid = ? AND id = ?'
+            'UPDATE vendor_listings SET units_remaining = ?, initial_stock = ?, price = ?, promo_price = ?, promo_label = ?, promo_discount_pct = ?, promo_ends_at = ?, has_safety_buffer = ?, updated = ? WHERE vendor_uid = ? AND id = ?'
           )
           .bind(
-            Math.max(0, sku.units_remaining),
-            sku.initial_stock ?? Math.max(0, sku.units_remaining),
+            publicUnits,
+            sku.initial_stock ?? publicUnits,
             sku.sell_price,
+            promoPriceVal,
+            promoLabelVal,
+            promoPctVal,
+            promoEndsAtVal,
+            hasSafetyBuffer,
             sku.updated || stamp,
             user.uid,
             listingId
@@ -2023,10 +2066,36 @@ async function rebuildVendorListings(db: D1Database, user: DbUserRow, skus: Vend
       const canonicalKey =
         (sku.canonical_key || '').trim() || buildCanonicalProductKey(sku.name, sku.brand, sku.unit);
       const bizType = normalizeBusinessVerticalId(profile?.business_type || sku.category);
+      const safetyBuffer =
+        sku.stock_safety_buffer !== undefined
+          ? Math.max(0, Math.round(sku.stock_safety_buffer))
+          : Math.max(0, Math.round(profile?.stock_safety_buffer ?? 0));
+      const publicUnits = computeBufferedPublicUnits(sku.units_remaining, safetyBuffer);
+      const promoPriceVal =
+        typeof sku.promo_price === 'number' &&
+        Number.isFinite(sku.promo_price) &&
+        sku.promo_price > 0 &&
+        sku.promo_price < sku.sell_price
+          ? Math.round(sku.promo_price * 100) / 100
+          : null;
+      const promoPctVal =
+        promoPriceVal && sku.sell_price > 0
+          ? sku.promo_discount_pct && sku.promo_discount_pct > 0
+            ? Math.round(sku.promo_discount_pct)
+            : Math.max(1, Math.min(95, Math.round(((sku.sell_price - promoPriceVal) / sku.sell_price) * 100)))
+          : null;
+      const promoLabelVal =
+        promoPriceVal || sku.promo_label
+          ? String(sku.promo_label || '').trim().slice(0, 40) || null
+          : null;
+      const promoEndsAtVal =
+        promoPriceVal && sku.promo_ends_at
+          ? String(sku.promo_ends_at).trim().slice(0, 32) || null
+          : null;
       stmts.push(
         db
           .prepare(
-            'INSERT OR REPLACE INTO vendor_listings (id, vendor_uid, vendor_username, vendor_icon, business_type, verified_b2b_supplier, shop_name, county, town, exact_location, contact_info, allow_message, product, brand, barcode, canonical_key, specs, item_mode, custom_fields, image_url, category, unit, price, units_remaining, initial_stock, stock_display_mode, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+            'INSERT OR REPLACE INTO vendor_listings (id, vendor_uid, vendor_username, vendor_icon, business_type, verified_b2b_supplier, shop_name, county, town, exact_location, contact_info, allow_message, product, brand, barcode, canonical_key, specs, item_mode, custom_fields, image_url, category, unit, price, promo_price, promo_label, promo_discount_pct, promo_ends_at, units_remaining, initial_stock, stock_display_mode, has_safety_buffer, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
           )
           .bind(
             `${user.uid}:${sku.id}`,
@@ -2052,9 +2121,14 @@ async function rebuildVendorListings(db: D1Database, user: DbUserRow, skus: Vend
             sku.category,
             sku.unit,
             sku.sell_price,
-            Math.max(0, sku.units_remaining),
-            sku.initial_stock ?? Math.max(0, sku.units_remaining),
+            promoPriceVal,
+            promoLabelVal,
+            promoPctVal,
+            promoEndsAtVal,
+            publicUnits,
+            sku.initial_stock ?? publicUnits,
             displayMode,
+            safetyBuffer > 0 ? 1 : 0,
             sku.updated || stamp
           )
       );
@@ -2081,9 +2155,24 @@ const NATIVE_ALLOWED_ORIGINS = new Set([
   'maze://app',
 ]);
 
+function isAllowedCorsOrigin(origin: string | null): boolean {
+  if (!origin) return false;
+  if (NATIVE_ALLOWED_ORIGINS.has(origin)) return true;
+  try {
+    const parsed = new URL(origin);
+    if (parsed.protocol === 'https:') return true;
+    if (parsed.protocol === 'http:' && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')) {
+      return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
 function withCors(req: Request, res: Response): Response {
   const origin = req.headers.get('origin');
-  if (!origin || !NATIVE_ALLOWED_ORIGINS.has(origin)) return res;
+  if (!origin || !isAllowedCorsOrigin(origin)) return res;
   const headers = new Headers(res.headers);
   headers.set('Access-Control-Allow-Origin', origin);
   headers.set('Vary', 'Origin');
@@ -2091,7 +2180,7 @@ function withCors(req: Request, res: Response): Response {
   headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
   headers.set(
     'Access-Control-Allow-Headers',
-    'Content-Type, Authorization, X-Requested-With, X-Store-Key, X-File-Mime'
+    'Content-Type, Authorization, X-Requested-With, X-Store-Key, X-File-Mime, Idempotency-Key, X-Staff-Role, X-Business-Id'
   );
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 }
@@ -2102,7 +2191,7 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
 
   try {
     const [schemaMarker, ledgerMarker] = await Promise.all([
-      kvGet(db, 'schema:extended_v13'),
+      kvGet(db, 'schema:extended_v14'),
       kvGet(db, 'schema:extended_ledger_v1'),
     ]);
     if (schemaMarker === '1' && ledgerMarker === '1') {
@@ -2181,6 +2270,11 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
     'ALTER TABLE vendor_listings ADD COLUMN custom_fields TEXT',
     'ALTER TABLE vendor_listings ADD COLUMN image_url TEXT',
     'ALTER TABLE vendor_listings ADD COLUMN verified_b2b_supplier INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE vendor_listings ADD COLUMN promo_price REAL',
+    'ALTER TABLE vendor_listings ADD COLUMN promo_label TEXT',
+    'ALTER TABLE vendor_listings ADD COLUMN promo_discount_pct REAL',
+    'ALTER TABLE vendor_listings ADD COLUMN promo_ends_at TEXT',
+    'ALTER TABLE vendor_listings ADD COLUMN has_safety_buffer INTEGER NOT NULL DEFAULT 0',
     'ALTER TABLE ads ADD COLUMN owner_business_type TEXT',
     'ALTER TABLE ads ADD COLUMN verified_b2b_supplier INTEGER NOT NULL DEFAULT 0',
     'ALTER TABLE ads ADD COLUMN ad_tier TEXT',
@@ -2338,7 +2432,7 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
     await kvSet(db, 'migration:purge_legacy_pitch_v1', '1', null);
   }
   try {
-    await kvSet(db, 'schema:extended_v13', '1', null);
+    await kvSet(db, 'schema:extended_v14', '1', null);
     await kvSet(db, 'schema:extended_ledger_v1', '1', null);
   } catch {
     // Non-fatal if kv_store write fails during bootstrap
@@ -5519,7 +5613,16 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             category: r.category,
             unit: r.unit,
             price: r.price,
+            ...(typeof r.promo_price === 'number' && r.promo_price > 0 && r.promo_price < r.price
+              ? { promo_price: r.promo_price }
+              : {}),
+            ...(r.promo_label ? { promo_label: r.promo_label } : {}),
+            ...(typeof r.promo_discount_pct === 'number' && r.promo_discount_pct > 0
+              ? { promo_discount_pct: r.promo_discount_pct }
+              : {}),
+            ...(r.promo_ends_at ? { promo_ends_at: r.promo_ends_at } : {}),
             units_remaining: r.units_remaining,
+            ...(r.has_safety_buffer ? { has_safety_buffer: true } : {}),
             ...(r.initial_stock !== undefined && r.initial_stock !== null
               ? { initial_stock: r.initial_stock }
               : {}),
@@ -6451,6 +6554,37 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               String(r.pkg_unit_cd || existingSku?.pkg_unit_cd || '').trim().toUpperCase().slice(0, 5) || undefined;
             const qtyUnitCd =
               String(r.qty_unit_cd || existingSku?.qty_unit_cd || '').trim().toUpperCase().slice(0, 5) || undefined;
+            const skuSafetyBuffer =
+              r.stock_safety_buffer !== undefined &&
+              r.stock_safety_buffer !== '' &&
+              Number.isFinite(Number(r.stock_safety_buffer))
+                ? Math.max(0, Math.min(500, Math.round(Number(r.stock_safety_buffer))))
+                : undefined;
+            const rawPromoPrice =
+              r.promo_price !== undefined &&
+              r.promo_price !== null &&
+              r.promo_price !== '' &&
+              Number.isFinite(Number(r.promo_price))
+                ? Math.round(Number(r.promo_price) * 100) / 100
+                : undefined;
+            const promoPriceNum =
+              rawPromoPrice !== undefined && rawPromoPrice > 0 && rawPromoPrice < sell
+                ? rawPromoPrice
+                : undefined;
+            const promoDiscountPct =
+              promoPriceNum && sell > 0
+                ? r.promo_discount_pct !== undefined &&
+                  r.promo_discount_pct !== '' &&
+                  Number.isFinite(Number(r.promo_discount_pct)) &&
+                  Number(r.promo_discount_pct) > 0
+                  ? Math.max(1, Math.min(95, Math.round(Number(r.promo_discount_pct))))
+                  : Math.max(1, Math.min(95, Math.round(((sell - promoPriceNum) / sell) * 100)))
+                : undefined;
+            const promoLabel = String(r.promo_label || '').trim().slice(0, 40) || undefined;
+            const promoEndsAt =
+              promoPriceNum && r.promo_ends_at
+                ? String(r.promo_ends_at).trim().slice(0, 32) || undefined
+                : undefined;
             const sku: VendorSku = {
               id,
               sku_code: skuCode,
@@ -6466,11 +6600,21 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               unit: cleanUnit,
               cost_price: cost,
               sell_price: sell,
+              ...(promoPriceNum ? { promo_price: promoPriceNum } : {}),
+              ...(promoDiscountPct ? { promo_discount_pct: promoDiscountPct } : {}),
+              ...(promoLabel ? { promo_label: promoLabel } : {}),
+              ...(promoEndsAt ? { promo_ends_at: promoEndsAt } : {}),
               units_remaining: roundedUnits,
+              ...(skuSafetyBuffer !== undefined ? { stock_safety_buffer: skuSafetyBuffer } : {}),
               initial_stock: initialStock,
               reorder_level: Math.max(0, Math.round(reorder)),
               published: r.published === undefined ? true : Boolean(r.published),
               contact_info: String(r.contact_info || '').trim().slice(0, 80) || undefined,
+              ...(r.linked_event_id
+                ? { linked_event_id: String(r.linked_event_id).trim().slice(0, 64) }
+                : existingSku?.linked_event_id
+                  ? { linked_event_id: existingSku.linked_event_id }
+                  : {}),
               ...(taxTyCd ? { tax_ty_cd: taxTyCd } : {}),
               ...(explicitTaxOverride !== undefined ? { tax_override: explicitTaxOverride } : {}),
               ...(itemClsCd ? { item_cls_cd: itemClsCd } : {}),
@@ -6484,6 +6628,33 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           }
           return { changed: true, result: undefined };
         });
+        // Best-effort sync to normalized vendor_skus if business has normalized rows
+        for (const tid of touchedIds) {
+          const sku = state.skus.find((x) => x.id === tid);
+          if (!sku) {
+            await env.DB.prepare('UPDATE vendor_skus SET deleted_at = ?, updated_at = ? WHERE business_id = ? AND id = ?')
+              .bind(stamp, stamp, user.uid, tid)
+              .run()
+              .catch(() => undefined);
+          } else {
+            await env.DB.prepare(
+              `UPDATE vendor_skus
+               SET sell_price_minor = ?, promo_price_minor = ?, promo_label = ?, published = ?, updated_at = ?
+               WHERE business_id = ? AND id = ?`
+            )
+              .bind(
+                kesToMinor(sku.sell_price),
+                sku.promo_price && sku.promo_price > 0 ? kesToMinor(sku.promo_price) : null,
+                sku.promo_label || null,
+                sku.published !== false ? 1 : 0,
+                stamp,
+                user.uid,
+                sku.id
+              )
+              .run()
+              .catch(() => undefined);
+          }
+        }
         await upsertVendorQuotaSnapshotEdge(env.DB, user.uid, { skuCount: state.skus.length });
         const vendor_rev = await syncTouchedVendorListingsEdge(env.DB, user, state.skus, touchedIds, true);
         return json({ skus: state.skus, vendor_rev, state_version: version });
@@ -15129,6 +15300,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             vendor_username: r.vendor_username,
             vendor_icon: r.vendor_icon || undefined,
             business_type: r.business_type || undefined,
+            verified_b2b_supplier: Boolean(r.verified_b2b_supplier),
             shop_name: r.shop_name,
             county: r.county,
             town: r.town,
@@ -15146,7 +15318,16 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             category: r.category,
             unit: r.unit,
             price: Number(r.price || 0),
+            ...(typeof r.promo_price === 'number' && r.promo_price > 0 && r.promo_price < Number(r.price || 0)
+              ? { promo_price: Number(r.promo_price) }
+              : {}),
+            ...(r.promo_label ? { promo_label: r.promo_label } : {}),
+            ...(typeof r.promo_discount_pct === 'number' && r.promo_discount_pct > 0
+              ? { promo_discount_pct: Number(r.promo_discount_pct) }
+              : {}),
+            ...(r.promo_ends_at ? { promo_ends_at: r.promo_ends_at } : {}),
             units_remaining: Number(r.units_remaining || 0),
+            ...(r.has_safety_buffer ? { has_safety_buffer: true } : {}),
             initial_stock: r.initial_stock ?? undefined,
             stock_display_mode: r.stock_display_mode === 'relative' ? 'relative' : 'exact',
             updated: r.updated,
@@ -15182,32 +15363,56 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           username: v.username,
           profile: parseVendorProfile(v.vendor_profile),
         }));
-        const listings: VendorListing[] = (listingsRes.results || []).map((r) => ({
-          id: r.id,
-          vendor_uid: r.vendor_uid,
-          vendor_username: r.vendor_username,
-          vendor_icon: r.vendor_icon || undefined,
-          business_type: r.business_type || undefined,
-          shop_name: r.shop_name,
-          county: r.county,
-          town: r.town,
-          exact_location: r.exact_location,
-          contact_info: r.contact_info || undefined,
-          allow_message: Boolean(r.allow_message),
-          product: r.product,
-          brand: r.brand || undefined,
-          specs: r.specs || undefined,
-          image_url: r.image_url || undefined,
-          category: r.category,
-          unit: r.unit,
-          price: Number(r.price || 0),
-          units_remaining: Number(r.units_remaining || 0),
-          stock_display_mode: r.stock_display_mode === 'relative' ? 'relative' : 'exact',
-          updated: r.updated,
-        }));
+        const listings: VendorListing[] = (listingsRes.results || []).map((r) => {
+          let customFields: Record<string, string> | undefined;
+          try {
+            customFields = r.custom_fields ? (JSON.parse(r.custom_fields) as Record<string, string>) : undefined;
+          } catch {
+            customFields = undefined;
+          }
+          return {
+            id: r.id,
+            vendor_uid: r.vendor_uid,
+            vendor_username: r.vendor_username,
+            vendor_icon: r.vendor_icon || undefined,
+            business_type: r.business_type || undefined,
+            verified_b2b_supplier: Boolean(r.verified_b2b_supplier),
+            shop_name: r.shop_name,
+            county: r.county,
+            town: r.town,
+            exact_location: r.exact_location,
+            contact_info: r.contact_info || undefined,
+            allow_message: Boolean(r.allow_message),
+            product: r.product,
+            brand: r.brand || undefined,
+            barcode: r.barcode || undefined,
+            canonical_key: r.canonical_key || undefined,
+            specs: r.specs || undefined,
+            item_mode: r.item_mode || undefined,
+            custom_fields: customFields,
+            image_url: r.image_url || undefined,
+            category: r.category,
+            unit: r.unit,
+            price: Number(r.price || 0),
+            ...(typeof r.promo_price === 'number' && r.promo_price > 0 && r.promo_price < Number(r.price || 0)
+              ? { promo_price: Number(r.promo_price) }
+              : {}),
+            ...(r.promo_label ? { promo_label: r.promo_label } : {}),
+            ...(typeof r.promo_discount_pct === 'number' && r.promo_discount_pct > 0
+              ? { promo_discount_pct: Number(r.promo_discount_pct) }
+              : {}),
+            ...(r.promo_ends_at ? { promo_ends_at: r.promo_ends_at } : {}),
+            units_remaining: Number(r.units_remaining || 0),
+            ...(r.has_safety_buffer ? { has_safety_buffer: true } : {}),
+            initial_stock: r.initial_stock ?? undefined,
+            stock_display_mode: r.stock_display_mode === 'relative' ? 'relative' : 'exact',
+            updated: r.updated,
+          };
+        });
+        const publishedListings = await applyCommercePublishFilterToListings(env.DB, listings);
         const dir = buildStorefrontDirectoryAndDeals({
           vendors,
-          listings,
+          listings: publishedListings,
           ads: sortLiveAds(ads.filter((a) => isAdLive(a))),
         });
         const store =

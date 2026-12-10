@@ -908,7 +908,7 @@ test('Worker concurrent sign-in succeeds for admin and dev1 without cross-reques
   // First request fails mid-DDL without poisoning module-level shared promises for subsequent requests
   const failedInitResp = await workerApp.fetch(new Request('https://example.workers.dev/api/policies'), env);
   assert.equal(failedInitResp.status, 500);
-  assert.equal(kv.get('schema:extended_v13'), undefined);
+  assert.equal(kv.get('schema:extended_v14'), undefined);
 
   // Burst concurrent sign-ins for admin and dev1 must all resolve independently
   const [adminRes, dev1Res, policiesRes] = await Promise.all([
@@ -944,7 +944,7 @@ test('Worker concurrent sign-in succeeds for admin and dev1 without cross-reques
   assert.ok(dev1Json.token);
 
   assert.equal(policiesRes.status, 200);
-  assert.equal(kv.get('schema:extended_v13')?.v, '1');
+  assert.equal(kv.get('schema:extended_v14')?.v, '1');
 
   // Guard against re-introducing cross-request promise caches in Worker code
   const workerSource = fs.readFileSync(path.join(process.cwd(), 'worker/index.ts'), 'utf8');

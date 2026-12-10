@@ -60,12 +60,21 @@ async function commerceRequest<T>(
     headers['Idempotency-Key'] = nextIdempotencyKey(idempotencyPrefix);
   }
 
-  const res = await fetch(resolveApiUrl(path), {
-    method,
-    headers,
-    credentials: 'include',
-    body: method === 'POST' ? JSON.stringify(body ?? {}) : undefined,
-  });
+  let res: Response;
+  try {
+    res = await fetch(resolveApiUrl(path), {
+      method,
+      headers,
+      credentials: 'include',
+      body: method === 'POST' ? JSON.stringify(body ?? {}) : undefined,
+    });
+  } catch {
+    throw new ApiHttpError(
+      0,
+      'Unable to reach server — check your internet connection and retry.',
+      'NETWORK_ERROR'
+    );
+  }
 
   const text = await res.text();
   let parsed: Record<string, unknown> = {};
@@ -155,6 +164,8 @@ export async function getConsumerPricesPreview(token?: string | null) {
       base_sell_price_minor: number;
       units_remaining: number;
       visible: boolean;
+      regular_price_minor?: number;
+      promo_price_minor?: number | null;
       published_price_minor: number;
       wholesale_tiers: Array<{ min_qty: number; unit_price_minor: number }>;
     }>;
@@ -335,6 +346,20 @@ export async function upsertPromotion(
     token,
     payload,
     'promo'
+  );
+}
+
+export async function togglePromotion(
+  token: string | null,
+  id: string,
+  active: boolean
+) {
+  return commerceRequest<{ ok: boolean; id: string; active: number }>(
+    'POST',
+    '/api/v2/commerce/promotions/toggle',
+    token,
+    { id, active },
+    'promotgl'
   );
 }
 

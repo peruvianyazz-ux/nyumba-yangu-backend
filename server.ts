@@ -325,18 +325,24 @@ const NATIVE_ALLOWED_ORIGINS = new Set([
   'maze://app',
 ]);
 
+function isAllowedNodeCorsOrigin(origin: string | undefined): boolean {
+  if (!origin) return false;
+  if (NATIVE_ALLOWED_ORIGINS.has(origin)) return true;
+  return /^https:\/\/[a-zA-Z0-9.-]+(:\d+)?$/.test(origin) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+}
+
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   const origin = req.header('origin');
-  if (origin && NATIVE_ALLOWED_ORIGINS.has(origin)) {
-    res.setHeader('Access-Control-Allow-Origin', origin);
+  if (isAllowedNodeCorsOrigin(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin!);
     res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Credentials', 'true');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
     res.setHeader(
       'Access-Control-Allow-Headers',
-      'Content-Type, Authorization, X-Requested-With, X-Store-Key, X-File-Mime'
+      'Content-Type, Authorization, X-Requested-With, X-Store-Key, X-File-Mime, Idempotency-Key, X-Staff-Role, X-Business-Id'
     );
   }
   if (req.method === 'OPTIONS') {
@@ -346,12 +352,27 @@ app.use((req, res, next) => {
   next();
 });
 
+app.all(
+  /^\/api\/v2\/commerce\/.*/,
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    const result = await store.handleCommerceRequest(
+      user,
+      req.method.toUpperCase(),
+      req.path,
+      (req.query || {}) as Record<string, unknown>,
+      body
+    );
+    res.status(result.status).json(result.payload);
+  })
+);
+
 app.use((req, res, next) => {
   if (req.path === '/api/v2' || req.path.startsWith('/api/v2/')) {
     res.status(501).json({
       error: {
         code: 'NOT_IMPLEMENTED',
-        message: 'v2 API routes are served only by Cloudflare Workers. Run `npm run dev:worker` (wrangler dev) instead.',
+        message: 'This v2 API route is served only by Cloudflare Workers.',
       },
     });
     return;

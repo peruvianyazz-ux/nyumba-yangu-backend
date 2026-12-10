@@ -31,6 +31,7 @@ import {
   listSkuPrices,
   listTerritories,
   quoteCommercePrice,
+  togglePromotion,
   updateCustomerCommercialProfile,
   updatePublishSwitch,
   upsertCoupon,
@@ -111,6 +112,8 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
       base_sell_price_minor: number;
       units_remaining: number;
       visible: boolean;
+      regular_price_minor?: number;
+      promo_price_minor?: number | null;
       published_price_minor: number;
       wholesale_tiers: Array<{ min_qty: number; unit_price_minor: number }>;
     }>
@@ -220,21 +223,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [
-        swRes,
-        prevRes,
-        lvlRes,
-        tierRes,
-        cpRes,
-        custRes,
-        promoRes,
-        cpnRes,
-        ordRes,
-        rsnRes,
-        retRes,
-        terrRes,
-        repRes,
-      ] = await Promise.all([
+      const results = await Promise.allSettled([
         getPublishSwitch(sessionToken),
         getConsumerPricesPreview(sessionToken),
         listPriceLevels(sessionToken),
@@ -250,32 +239,48 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
         listSalesReps(sessionToken),
       ]);
 
-      setPublishSetting(swRes.effective || null);
-      if (swRes.effective) {
-        setPubEnabled(Number(swRes.effective.publish_consumer_prices) === 1);
-        setPubLevelId(swRes.effective.published_price_level_id || '');
-        setPubPromos(Number(swRes.effective.publish_promo_prices) === 1);
-        setPubTiers(Number(swRes.effective.publish_wholesale_tiers) === 1);
-        setPubHideOos(Number(swRes.effective.hide_out_of_stock) === 1);
-      }
-      setConsumerPreview(prevRes.items || []);
-      setPriceLevels(lvlRes.price_levels || []);
-      setSkuTiers(tierRes.sku_prices || []);
-      setCustomerPrices(cpRes.customer_prices || []);
-      setCustomers(custRes.customers || []);
-      setPromotions(promoRes.promotions || []);
-      setCoupons(cpnRes.coupons || []);
-      setOrders(ordRes.orders || []);
-      setReasonCodes(rsnRes.reason_codes || []);
-      setReturnsList(retRes.returns || []);
-      setTerritories(terrRes.territories || []);
-      setReps(repRes.reps || []);
+      const [
+        swRes,
+        prevRes,
+        lvlRes,
+        tierRes,
+        cpRes,
+        custRes,
+        promoRes,
+        cpnRes,
+        ordRes,
+        rsnRes,
+        retRes,
+        terrRes,
+        repRes,
+      ] = results;
 
-      if (!retReasonCode && rsnRes.reason_codes && rsnRes.reason_codes.length > 0) {
-        setRetReasonCode(rsnRes.reason_codes[0].reason_code);
+      if (swRes.status === 'fulfilled' && swRes.value.effective) {
+        setPublishSetting(swRes.value.effective);
+        setPubEnabled(Number(swRes.value.effective.publish_consumer_prices) === 1);
+        setPubLevelId(swRes.value.effective.published_price_level_id || '');
+        setPubPromos(Number(swRes.value.effective.publish_promo_prices) === 1);
+        setPubTiers(Number(swRes.value.effective.publish_wholesale_tiers) === 1);
+        setPubHideOos(Number(swRes.value.effective.hide_out_of_stock) === 1);
       }
-      if (!tierLevelId && lvlRes.price_levels && lvlRes.price_levels.length > 0) {
-        setTierLevelId(lvlRes.price_levels[0].id);
+      if (prevRes.status === 'fulfilled') setConsumerPreview(prevRes.value.items || []);
+      if (lvlRes.status === 'fulfilled') setPriceLevels(lvlRes.value.price_levels || []);
+      if (tierRes.status === 'fulfilled') setSkuTiers(tierRes.value.sku_prices || []);
+      if (cpRes.status === 'fulfilled') setCustomerPrices(cpRes.value.customer_prices || []);
+      if (custRes.status === 'fulfilled') setCustomers(custRes.value.customers || []);
+      if (promoRes.status === 'fulfilled') setPromotions(promoRes.value.promotions || []);
+      if (cpnRes.status === 'fulfilled') setCoupons(cpnRes.value.coupons || []);
+      if (ordRes.status === 'fulfilled') setOrders(ordRes.value.orders || []);
+      if (rsnRes.status === 'fulfilled') setReasonCodes(rsnRes.value.reason_codes || []);
+      if (retRes.status === 'fulfilled') setReturnsList(retRes.value.returns || []);
+      if (terrRes.status === 'fulfilled') setTerritories(terrRes.value.territories || []);
+      if (repRes.status === 'fulfilled') setReps(repRes.value.reps || []);
+
+      if (rsnRes.status === 'fulfilled' && !retReasonCode && rsnRes.value.reason_codes?.length) {
+        setRetReasonCode(rsnRes.value.reason_codes[0].reason_code);
+      }
+      if (lvlRes.status === 'fulfilled' && !tierLevelId && lvlRes.value.price_levels?.length) {
+        setTierLevelId(lvlRes.value.price_levels[0].id);
       }
       if (skus.length > 0) {
         if (!tierSkuId) setTierSkuId(skus[0].id);
@@ -283,6 +288,13 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
         if (ordLines.length === 1 && !ordLines[0].sku_id) {
           setOrdLines([{ sku_id: skus[0].id, qty: '1' }]);
         }
+      }
+
+      const firstFailure = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+      const allFailed = results.every((r) => r.status === 'rejected');
+      if (allFailed && firstFailure) {
+        const msg = firstFailure.reason instanceof Error ? firstFailure.reason.message : 'Unable to load commerce data.';
+        onNotify(msg, 'err');
       }
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Failed to load commerce workspace.', 'err');
@@ -325,6 +337,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
         'ok'
       );
       await loadAll();
+      onRefreshErp?.();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Failed to update publish switch.', 'err');
     } finally {
@@ -542,7 +555,18 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
 
   const handleCreatePromo = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!promoCode.trim() || !promoName.trim()) return;
+    if (!promoCode.trim() || !promoName.trim()) {
+      onNotify('Enter both a promo code and offer name.', 'err');
+      return;
+    }
+    if (promoEnd < promoStart) {
+      onNotify('End date must be on or after the start date.', 'err');
+      return;
+    }
+    if (promoScope !== 'ALL' && !promoScopeRef.trim()) {
+      onNotify(`Select or enter a target ${promoScope.toLowerCase()} for this promotion.`, 'err');
+      return;
+    }
     setBusy(true);
     try {
       await upsertPromotion(sessionToken, {
@@ -562,10 +586,26 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
       });
       setPromoCode('');
       setPromoName('');
-      onNotify('Date-bounded promotion saved.', 'ok');
+      onNotify('Promotion saved & synced to live Mall listings.', 'ok');
       await loadAll();
+      onRefreshErp?.();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Failed to save promotion.', 'err');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleTogglePromo = async (promo: PromotionRecord) => {
+    setBusy(true);
+    try {
+      const nextActive = Number(promo.active) !== 1;
+      await togglePromotion(sessionToken, promo.id, nextActive);
+      onNotify(nextActive ? `${promo.promo_code} activated.` : `${promo.promo_code} paused.`, 'ok');
+      await loadAll();
+      onRefreshErp?.();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not update promotion status.', 'err');
     } finally {
       setBusy(false);
     }
@@ -1555,7 +1595,10 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
               </select>
               <select
                 value={promoScope}
-                onChange={(e) => setPromoScope(e.target.value as PromotionScopeType)}
+                onChange={(e) => {
+                  setPromoScope(e.target.value as PromotionScopeType);
+                  setPromoScopeRef('');
+                }}
                 className="border border-slate-300 rounded px-2.5 py-1.5 text-xs"
               >
                 <option value="ALL">All SKUs</option>
@@ -1563,33 +1606,99 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                 <option value="SKU">Specific SKU</option>
                 <option value="PRICE_LEVEL">Price Level</option>
               </select>
-              <input
-                value={promoScopeRef}
-                onChange={(e) => setPromoScopeRef(e.target.value)}
-                placeholder="Scope Ref (if not ALL)"
-                className="border border-slate-300 rounded px-2.5 py-1.5 text-xs"
-              />
-              <input
-                type="number"
-                value={promoDiscBps}
-                onChange={(e) => setPromoDiscBps(e.target.value)}
-                placeholder="Discount bps (1000 = 10%)"
-                className="border border-slate-300 rounded px-2.5 py-1.5 text-xs"
-              />
-              <input
-                type="number"
-                value={promoDiscMinor}
-                onChange={(e) => setPromoDiscMinor(e.target.value)}
-                placeholder="Fixed minor"
-                className="border border-slate-300 rounded px-2.5 py-1.5 text-xs"
-              />
-              <input
-                type="number"
-                value={promoMinQty}
-                onChange={(e) => setPromoMinQty(e.target.value)}
-                placeholder="Min Qty"
-                className="border border-slate-300 rounded px-2.5 py-1.5 text-xs"
-              />
+              {promoScope === 'SKU' ? (
+                <select
+                  value={promoScopeRef}
+                  onChange={(e) => setPromoScopeRef(e.target.value)}
+                  className="border border-slate-300 rounded px-2.5 py-1.5 text-xs"
+                  required
+                >
+                  <option value="">Choose Product SKU...</option>
+                  {skus.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name} (KES {s.sell_price})
+                    </option>
+                  ))}
+                </select>
+              ) : promoScope === 'CATEGORY' ? (
+                <select
+                  value={promoScopeRef}
+                  onChange={(e) => setPromoScopeRef(e.target.value)}
+                  className="border border-slate-300 rounded px-2.5 py-1.5 text-xs"
+                  required
+                >
+                  <option value="">Choose Category...</option>
+                  {Array.from(new Set(skus.map((s) => s.category).filter(Boolean))).map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+              ) : promoScope === 'PRICE_LEVEL' ? (
+                <select
+                  value={promoScopeRef}
+                  onChange={(e) => setPromoScopeRef(e.target.value)}
+                  className="border border-slate-300 rounded px-2.5 py-1.5 text-xs"
+                  required
+                >
+                  <option value="">Choose Price Level...</option>
+                  {priceLevels.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.level_code} — {l.name}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  value={promoScopeRef}
+                  onChange={(e) => setPromoScopeRef(e.target.value)}
+                  placeholder="Applies to all active SKUs"
+                  disabled
+                  className="border border-slate-200 bg-slate-50 text-slate-400 rounded px-2.5 py-1.5 text-xs"
+                />
+              )}
+              <label className="block">
+                <span className="block text-[10px] font-medium text-slate-500 mb-0.5">Discount % (e.g. 15)</span>
+                <input
+                  type="number"
+                  step="0.5"
+                  min="0"
+                  max="95"
+                  value={promoDiscBps ? String(Number(promoDiscBps) / 100) : '0'}
+                  onChange={(e) => {
+                    const pct = Math.max(0, Math.min(95, Number(e.target.value || 0)));
+                    setPromoDiscBps(String(Math.round(pct * 100)));
+                  }}
+                  placeholder="10"
+                  className="w-full border border-slate-300 rounded px-2.5 py-1.5 text-xs"
+                />
+              </label>
+              <label className="block">
+                <span className="block text-[10px] font-medium text-slate-500 mb-0.5">Fixed Off KES (optional)</span>
+                <input
+                  type="number"
+                  step="1"
+                  min="0"
+                  value={promoDiscMinor ? String(Number(promoDiscMinor) / 100) : '0'}
+                  onChange={(e) => {
+                    const kes = Math.max(0, Number(e.target.value || 0));
+                    setPromoDiscMinor(String(Math.round(kes * 100)));
+                  }}
+                  placeholder="0"
+                  className="w-full border border-slate-300 rounded px-2.5 py-1.5 text-xs"
+                />
+              </label>
+              <label className="block col-span-2">
+                <span className="block text-[10px] font-medium text-slate-500 mb-0.5">Minimum Quantity</span>
+                <input
+                  type="number"
+                  min="1"
+                  value={promoMinQty}
+                  onChange={(e) => setPromoMinQty(e.target.value)}
+                  placeholder="Min Qty"
+                  className="w-full border border-slate-300 rounded px-2.5 py-1.5 text-xs"
+                />
+              </label>
               {promoType === 'BUY_X_GET_Y' && (
                 <>
                   <input
@@ -1608,50 +1717,78 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                   />
                 </>
               )}
-              <input
-                type="date"
-                value={promoStart}
-                onChange={(e) => setPromoStart(e.target.value)}
-                className="border border-slate-300 rounded px-2.5 py-1.5 text-xs"
-              />
-              <input
-                type="date"
-                value={promoEnd}
-                onChange={(e) => setPromoEnd(e.target.value)}
-                className="border border-slate-300 rounded px-2.5 py-1.5 text-xs"
-              />
+              <label className="block">
+                <span className="block text-[10px] font-medium text-slate-500 mb-0.5">Start Date</span>
+                <input
+                  type="date"
+                  value={promoStart}
+                  onChange={(e) => setPromoStart(e.target.value)}
+                  className="w-full border border-slate-300 rounded px-2.5 py-1.5 text-xs"
+                />
+              </label>
+              <label className="block">
+                <span className="block text-[10px] font-medium text-slate-500 mb-0.5">End Date</span>
+                <input
+                  type="date"
+                  value={promoEnd}
+                  onChange={(e) => setPromoEnd(e.target.value)}
+                  className="w-full border border-slate-300 rounded px-2.5 py-1.5 text-xs"
+                />
+              </label>
               <button
                 type="submit"
                 disabled={busy || isReadOnlyRole}
-                className="col-span-2 px-3 py-1.5 text-xs font-medium rounded bg-slate-900 text-white hover:bg-slate-800"
+                className="col-span-2 px-3 py-2 text-xs font-semibold rounded bg-[#ea580c] text-white hover:bg-[#c2410c] disabled:opacity-50"
               >
                 Save Promotion
               </button>
             </form>
 
             <div className="space-y-1.5 max-h-56 overflow-y-auto">
-              {promotions.map((p) => (
-                <div
-                  key={p.id}
-                  className="flex items-center justify-between border border-slate-200 rounded px-2.5 py-1.5 text-xs"
-                >
-                  <div>
-                    <div className="font-semibold text-slate-900">
-                      {p.promo_code} — {p.name}
+              {promotions.map((p) => {
+                const isActive = Number(p.active) === 1;
+                const targetName =
+                  p.scope_type === 'SKU'
+                    ? skus.find((s) => s.id === p.scope_ref)?.name || p.scope_ref
+                    : p.scope_ref;
+                return (
+                  <div
+                    key={p.id}
+                    className="flex items-center justify-between gap-2 border border-slate-200 rounded px-2.5 py-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-semibold text-slate-900 truncate">
+                        {p.promo_code} — {p.name}
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        {p.start_date} to {p.end_date} &middot; {p.scope_type}
+                        {targetName ? `: ${targetName}` : ''}
+                      </div>
                     </div>
-                    <div className="text-[11px] text-slate-500">
-                      {p.start_date} to {p.end_date} &middot; {p.promo_type} ({p.scope_type})
+                    <div className="flex items-center gap-2 shrink-0">
+                      <div className="tabular-nums font-semibold text-[#dc2626]">
+                        {p.promo_type === 'FIXED_MINOR'
+                          ? fmtKes(p.discount_minor)
+                          : p.promo_type === 'BUY_X_GET_Y'
+                            ? `Buy ${p.buy_qty} Get ${p.get_qty}`
+                            : `${(p.discount_bps / 100).toFixed(1)}% off`}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busy || isReadOnlyRole}
+                        onClick={() => handleTogglePromo(p)}
+                        className={`px-2 py-1 rounded text-[11px] font-semibold ${
+                          isActive
+                            ? 'bg-[#15803d] text-white hover:bg-[#166534]'
+                            : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
+                        }`}
+                      >
+                        {isActive ? 'Live' : 'Paused'}
+                      </button>
                     </div>
                   </div>
-                  <div className="tabular-nums font-medium text-slate-800">
-                    {p.promo_type === 'FIXED_MINOR'
-                      ? fmtKes(p.discount_minor)
-                      : p.promo_type === 'BUY_X_GET_Y'
-                        ? `Buy ${p.buy_qty} Get ${p.get_qty}`
-                        : `${(p.discount_bps / 100).toFixed(1)}%`}
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
 

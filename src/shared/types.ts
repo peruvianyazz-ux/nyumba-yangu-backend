@@ -394,7 +394,9 @@ export interface VendorSku {
   cost_price: number;
   sell_price: number;
   promo_price?: number;
+  promo_discount_pct?: number;
   promo_label?: string;
+  promo_ends_at?: string;
   units_remaining: number;
   stock_safety_buffer?: number;
   initial_stock?: number;

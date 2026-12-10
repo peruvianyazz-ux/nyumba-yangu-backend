@@ -175,6 +175,10 @@ import {
   normalizeStoreSlug,
 } from '../src/shared/marketplaceErpCore.ts';
 import {
+  applyNodeCommercePromotionsToListings,
+  handleNodeCommerceRoute,
+} from './commerceStore.ts';
+import {
   ANNOUNCEMENTS_THREAD_ID,
   type ActiveSessionInfo,
   type AdminAccountSummary,
@@ -5073,10 +5077,17 @@ export class HouseholdStore {
                 category: sku.category,
                 unit: sku.unit,
                 price: sku.sell_price,
-                ...(typeof sku.promo_price === 'number' && sku.promo_price > 0
-                  ? { promo_price: sku.promo_price }
+                ...(typeof sku.promo_price === 'number' && sku.promo_price > 0 && sku.promo_price < sku.sell_price
+                  ? {
+                      promo_price: sku.promo_price,
+                      promo_discount_pct:
+                        typeof sku.promo_discount_pct === 'number' && sku.promo_discount_pct > 0
+                          ? Math.max(1, Math.min(95, Math.round(sku.promo_discount_pct)))
+                          : Math.max(1, Math.min(95, Math.round(((sku.sell_price - sku.promo_price) / sku.sell_price) * 100))),
+                    }
                   : {}),
                 ...(sku.promo_label ? { promo_label: sku.promo_label } : {}),
+                ...(sku.promo_ends_at ? { promo_ends_at: sku.promo_ends_at } : {}),
                 units_remaining: publicUnits,
                 ...(sku.initial_stock !== undefined ? { initial_stock: sku.initial_stock } : {}),
                 ...(profile?.stock_display_mode ? { stock_display_mode: profile.stock_display_mode } : {}),
@@ -5214,9 +5225,11 @@ export class HouseholdStore {
       this.cachedVendorListings = hydrated;
     }
 
+    const commerceHydrated = await applyNodeCommercePromotionsToListings(this.kv, hydrated);
+
     const qCanonKey = q ? buildCanonicalProductKey(q) : '';
     const filtered = hasFilter
-      ? hydrated.filter((l) => {
+      ? commerceHydrated.filter((l) => {
           if (b2bOnly && !isWholesaleB2bListing(l)) return false;
           if (canonicalKey && l.canonical_key !== canonicalKey) return false;
           if (category && l.category.toLowerCase() !== category) return false;
@@ -5230,7 +5243,7 @@ export class HouseholdStore {
           }
           return true;
         })
-      : hydrated;
+      : commerceHydrated;
 
     const sorted = [...filtered].sort((a, b) => a.price - b.price || (b.updated || '').localeCompare(a.updated || ''));
     return {
@@ -5527,11 +5540,28 @@ export class HouseholdStore {
           Number.isFinite(Number(r.stock_safety_buffer))
             ? Math.max(0, Math.min(500, Math.round(Number(r.stock_safety_buffer))))
             : undefined;
-        const promoPriceNum =
+        let promoPriceNum =
           r.promo_price !== undefined && r.promo_price !== '' && Number.isFinite(Number(r.promo_price))
-            ? Math.max(0, Number(r.promo_price))
+            ? Math.max(0, Math.round(Number(r.promo_price) * 100) / 100)
             : undefined;
+        let promoDiscountPct =
+          r.promo_discount_pct !== undefined &&
+          r.promo_discount_pct !== '' &&
+          Number.isFinite(Number(r.promo_discount_pct))
+            ? Math.max(1, Math.min(95, Math.round(Number(r.promo_discount_pct))))
+            : undefined;
+        if ((!promoPriceNum || promoPriceNum <= 0) && promoDiscountPct && sell > 0) {
+          promoPriceNum = Math.max(1, Math.round(sell * (1 - promoDiscountPct / 100) * 100) / 100);
+        }
+        if (promoPriceNum && promoPriceNum > 0 && sell > 0 && promoPriceNum >= sell) {
+          promoPriceNum = undefined;
+          promoDiscountPct = undefined;
+        }
+        if (promoPriceNum && promoPriceNum > 0 && sell > promoPriceNum && !promoDiscountPct) {
+          promoDiscountPct = Math.max(1, Math.min(95, Math.round(((sell - promoPriceNum) / sell) * 100)));
+        }
         const promoLabel = String(r.promo_label || '').trim().slice(0, 40) || undefined;
+        const promoEndsAt = String(r.promo_ends_at || '').trim().slice(0, 40) || undefined;
         const sku: VendorSku = {
           id,
           sku_code: skuCode,
@@ -5548,7 +5578,9 @@ export class HouseholdStore {
           cost_price: cost,
           sell_price: sell,
           ...(promoPriceNum && promoPriceNum > 0 ? { promo_price: promoPriceNum } : {}),
+          ...(promoDiscountPct ? { promo_discount_pct: promoDiscountPct } : {}),
           ...(promoLabel ? { promo_label: promoLabel } : {}),
+          ...(promoEndsAt ? { promo_ends_at: promoEndsAt } : {}),
           units_remaining: roundedUnits,
           ...(skuSafetyBuffer !== undefined ? { stock_safety_buffer: skuSafetyBuffer } : {}),
           initial_stock: initialStock,
@@ -13553,7 +13585,12 @@ export class HouseholdStore {
         vendorStates[idx]?.daraja_config?.enabled && vendorStates[idx]?.daraja_secrets_enc
       ),
     }));
-    const listings = feed.changed ? feed.listings : [];
+    const skusByVendor = new Map<string, VendorSku[]>();
+    vendorUsers.forEach((v, idx) => {
+      skusByVendor.set(v.uid, vendorStates[idx]?.skus || []);
+    });
+    const rawListings = feed.changed ? feed.listings : [];
+    const listings = await applyNodeCommercePromotionsToListings(this.kv, rawListings, skusByVendor);
     const ads = sortLiveAds(
       (decodePayload<{ ads?: SponsoredAd[] }>(adsRaw)?.ads || []).filter((a) => isAdLive(a))
     );
@@ -14777,5 +14814,28 @@ export class HouseholdStore {
       await this.syncOrderToBuyerAndSupplier(result.order);
     }
     return { ok: true, ...result };
+  }
+
+  async handleCommerceRequest(
+    user: StoredUserRecord,
+    method: string,
+    routePath: string,
+    query: Record<string, unknown>,
+    body: Record<string, unknown>
+  ) {
+    const state = await this.loadVendorState(user.uid);
+    return handleNodeCommerceRoute({
+      method,
+      path: routePath,
+      query,
+      body,
+      businessId: user.uid,
+      kv: this.kv,
+      skus: state.skus || [],
+      onListingsDirty: async () => {
+        const latest = await this.loadVendorState(user.uid);
+        await this.rebuildPublicVendorListings(user, latest.skus || []);
+      },
+    });
   }
 }

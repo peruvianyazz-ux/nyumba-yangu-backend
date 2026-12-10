@@ -439,6 +439,7 @@ interface SkuDraftRow {
   sell_price: string;
   promo_price: string;
   promo_label: string;
+  promo_ends_at?: string;
   stock_safety_buffer: string;
   units_remaining: string;
   initial_stock?: number;
@@ -494,6 +495,7 @@ function toSkuDraft(s: VendorSku): SkuDraftRow {
     promo_price:
       typeof s.promo_price === 'number' && s.promo_price > 0 ? String(s.promo_price) : '',
     promo_label: s.promo_label || '',
+    promo_ends_at: s.promo_ends_at || '',
     stock_safety_buffer:
       typeof s.stock_safety_buffer === 'number' ? String(s.stock_safety_buffer) : '',
     units_remaining: String(s.units_remaining ?? 0),
@@ -611,6 +613,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [savingSkuId, setSavingSkuId] = useState<string | null>(null);
+  const [justSavedSkuId, setJustSavedSkuId] = useState<string | null>(null);
 
   const [profile, setProfile] = useState<VendorProfile>(
     session.vendor_profile || {
@@ -2167,6 +2171,123 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     }
   };
 
+  const buildSkuUpsertPayload = useCallback(
+    (d: SkuDraftRow): Partial<VendorSku> => {
+      const nextUnits = Math.max(0, Number(d.units_remaining || 0));
+      const initStock =
+        d.isNew || nextUnits > (d.initial_stock ?? 0)
+          ? nextUnits
+          : d.initial_stock ?? nextUnits;
+      const cleanName = d.name.trim();
+      const cleanBrand = d.brand.trim();
+      const sug = suggestCanonicalTitle(cleanName, cleanBrand, d.unit);
+      const cleanSpecs = buildSpecsFromCustomFields(d.custom_fields, d.specs);
+      const sellVal = Math.max(0, Number(d.sell_price || 0));
+      const parsedPromoPrice = Number(d.promo_price);
+      const hasValidPromo =
+        d.promo_price.trim() !== '' &&
+        Number.isFinite(parsedPromoPrice) &&
+        parsedPromoPrice > 0 &&
+        (sellVal <= 0 || parsedPromoPrice < sellVal);
+      const promoDiscountPct =
+        hasValidPromo && sellVal > 0
+          ? Math.max(1, Math.min(95, Math.round(((sellVal - parsedPromoPrice) / sellVal) * 100)))
+          : undefined;
+      const parsedBuffer = Number(d.stock_safety_buffer);
+      return {
+        ...(d.isNew ? {} : { id: d.id }),
+        sku_code: d.sku_code.trim() || cleanName.slice(0, 8).toUpperCase(),
+        barcode: d.barcode.trim(),
+        name: cleanName,
+        brand: cleanBrand,
+        ...(sug.canonicalKey ? { canonical_key: sug.canonicalKey } : {}),
+        ...(cleanSpecs ? { specs: cleanSpecs } : {}),
+        ...(d.item_mode.trim() ? { item_mode: d.item_mode.trim() } : {}),
+        ...(Object.keys(d.custom_fields || {}).length > 0 ? { custom_fields: d.custom_fields } : {}),
+        ...(vertical.allowPhotoUpload && d.image_url ? { image_url: d.image_url } : {}),
+        category: d.category,
+        unit: d.unit,
+        cost_price: Math.max(0, Number(d.cost_price || 0)),
+        sell_price: sellVal,
+        ...(hasValidPromo ? { promo_price: parsedPromoPrice } : {}),
+        ...(promoDiscountPct ? { promo_discount_pct: promoDiscountPct } : {}),
+        ...(d.promo_label.trim() ? { promo_label: d.promo_label.trim() } : {}),
+        ...(d.promo_ends_at?.trim() ? { promo_ends_at: d.promo_ends_at.trim() } : {}),
+        ...(d.stock_safety_buffer.trim() && Number.isFinite(parsedBuffer) && parsedBuffer >= 0
+          ? { stock_safety_buffer: Math.floor(parsedBuffer) }
+          : {}),
+        units_remaining: nextUnits,
+        initial_stock: initStock,
+        reorder_level: Math.max(0, Number(d.reorder_level || 0)),
+        published: d.published,
+        contact_info: d.contact_info.trim(),
+        tax_ty_cd: d.tax_ty_cd || getEtimsVerticalDefaults(d.category).defaultTaxTyCd,
+        tax_override: Boolean(d.tax_override),
+        ...(d.item_cls_cd.trim() ? { item_cls_cd: d.item_cls_cd.trim() } : {}),
+      };
+    },
+    [vertical.allowPhotoUpload]
+  );
+
+  const handleSaveSingleSku = async (rowId: string) => {
+    if (!locationComplete) {
+      setEditingLocation(true);
+      onNotify('Set your Kenyan County, Town, and Exact Location before saving SKUs.', 'err');
+      return;
+    }
+    const targetDraft = skuDrafts.find((r) => r.id === rowId);
+    if (!targetDraft) return;
+    if (!targetDraft.name.trim()) {
+      onNotify('Enter a product name before saving this SKU.', 'err');
+      return;
+    }
+    const sellVal = Math.max(0, Number(targetDraft.sell_price || 0));
+    const promoVal = Number(targetDraft.promo_price);
+    if (targetDraft.promo_price.trim() && Number.isFinite(promoVal) && promoVal > 0 && sellVal > 0 && promoVal >= sellVal) {
+      onNotify('Offer price must be lower than the regular selling price.', 'err');
+      return;
+    }
+    setSavingSkuId(rowId);
+    try {
+      const payload = buildSkuUpsertPayload(targetDraft);
+      const res = await businessStore.bulkSaveSkus(session.token, [payload], []);
+      if (res.state_version) stateVersionRef.current = res.state_version;
+      clearCatalogCache();
+      const savedSkus = res.skus || [];
+      setSkus(savedSkus);
+      const savedMatch =
+        savedSkus.find((s) => !targetDraft.isNew && s.id === targetDraft.id) ||
+        savedSkus.find(
+          (s) =>
+            s.sku_code === payload.sku_code &&
+            s.name.trim().toLowerCase() === (payload.name || '').trim().toLowerCase()
+        ) ||
+        savedSkus[0];
+      if (savedMatch) {
+        setSkuDrafts((prev) =>
+          prev.map((d) => (d.id === rowId ? toSkuDraft(savedMatch) : d))
+        );
+        setJustSavedSkuId(savedMatch.id);
+        window.setTimeout(() => {
+          setJustSavedSkuId((cur) => (cur === savedMatch.id ? null : cur));
+        }, 2600);
+      }
+      if (saleRows.length === 0) {
+        setSaleRows([emptySaleRow()]);
+      }
+      await onRefreshVendorMarket();
+      onNotify(`Saved "${targetDraft.name.trim()}" & synced live price`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to save SKU';
+      if ((err instanceof ApiHttpError && err.status === 402) || /allows up to .* SKUs/i.test(msg)) {
+        setSkuQuotaWarning(msg);
+      }
+      onNotify(msg, 'err');
+    } finally {
+      setSavingSkuId(null);
+    }
+  };
+
   const handleSaveBulkSkus = async () => {
     if (!locationComplete) {
       setEditingLocation(true);
@@ -2180,50 +2301,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     }
     setSaving(true);
     try {
-      const upserts: Partial<VendorSku>[] = validDrafts.map((d) => {
-        const nextUnits = Math.max(0, Number(d.units_remaining || 0));
-        const initStock =
-          d.isNew || nextUnits > (d.initial_stock ?? 0)
-            ? nextUnits
-            : d.initial_stock ?? nextUnits;
-        const cleanName = d.name.trim();
-        const cleanBrand = d.brand.trim();
-        const sug = suggestCanonicalTitle(cleanName, cleanBrand, d.unit);
-        const cleanSpecs = buildSpecsFromCustomFields(d.custom_fields, d.specs);
-        const parsedPromoPrice = Number(d.promo_price);
-        const parsedBuffer = Number(d.stock_safety_buffer);
-        return {
-          ...(d.isNew ? {} : { id: d.id }),
-          sku_code: d.sku_code.trim() || cleanName.slice(0, 8).toUpperCase(),
-          barcode: d.barcode.trim(),
-          name: cleanName,
-          brand: cleanBrand,
-          ...(sug.canonicalKey ? { canonical_key: sug.canonicalKey } : {}),
-          ...(cleanSpecs ? { specs: cleanSpecs } : {}),
-          ...(d.item_mode.trim() ? { item_mode: d.item_mode.trim() } : {}),
-          ...(Object.keys(d.custom_fields || {}).length > 0 ? { custom_fields: d.custom_fields } : {}),
-          ...(vertical.allowPhotoUpload && d.image_url ? { image_url: d.image_url } : {}),
-          category: d.category,
-          unit: d.unit,
-          cost_price: Math.max(0, Number(d.cost_price || 0)),
-          sell_price: Math.max(0, Number(d.sell_price || 0)),
-          ...(d.promo_price.trim() && Number.isFinite(parsedPromoPrice) && parsedPromoPrice > 0
-            ? { promo_price: parsedPromoPrice }
-            : {}),
-          ...(d.promo_label.trim() ? { promo_label: d.promo_label.trim() } : {}),
-          ...(d.stock_safety_buffer.trim() && Number.isFinite(parsedBuffer) && parsedBuffer >= 0
-            ? { stock_safety_buffer: Math.floor(parsedBuffer) }
-            : {}),
-          units_remaining: nextUnits,
-          initial_stock: initStock,
-          reorder_level: Math.max(0, Number(d.reorder_level || 0)),
-          published: d.published,
-          contact_info: d.contact_info.trim(),
-          tax_ty_cd: d.tax_ty_cd || getEtimsVerticalDefaults(d.category).defaultTaxTyCd,
-          tax_override: Boolean(d.tax_override),
-          ...(d.item_cls_cd.trim() ? { item_cls_cd: d.item_cls_cd.trim() } : {}),
-        };
-      });
+      const upserts: Partial<VendorSku>[] = validDrafts.map(buildSkuUpsertPayload);
       const res = await businessStore.bulkSaveSkus(session.token, upserts, deletedSkuIds);
       if (res.state_version) stateVersionRef.current = res.state_version;
       clearCatalogCache();
@@ -11368,6 +11446,35 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   </button>
                                 </div>
                               </div>
+                              <div className="flex items-center justify-between gap-2 pt-1">
+                                <span className="text-[11px] text-[#6B7280]">
+                                  {justSavedSkuId === row.id
+                                    ? 'Synced to storefront & POS'
+                                    : 'Save this item independently'}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleSaveSingleSku(row.id)}
+                                  disabled={saving || savingSkuId === row.id}
+                                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold min-h-[36px] transition-colors ${
+                                    justSavedSkuId === row.id
+                                      ? 'bg-[#15803D] text-white'
+                                      : 'bg-[#0F5132] hover:bg-[#0B3D26] text-white disabled:opacity-60'
+                                  }`}
+                                >
+                                  {justSavedSkuId === row.id ? (
+                                    <>
+                                      <Check className="w-3.5 h-3.5" />
+                                      Saved
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Save className="w-3.5 h-3.5" />
+                                      {savingSkuId === row.id ? 'Saving...' : 'Save SKU'}
+                                    </>
+                                  )}
+                                </button>
+                              </div>
                             </div>
                           );
                         })}
@@ -11405,7 +11512,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                               <th className="py-2 pr-2 text-right">{vertical.fields.stockLabel} &amp; Velocity</th>
                               <th className="py-2 pr-2 text-right">{vertical.fields.alertLabel}</th>
                               <th className="py-2 pr-1 text-center">Pub</th>
-                              <th className="py-2 text-right w-8"><span className="sr-only">Remove</span></th>
+                              <th className="py-2 text-right whitespace-nowrap">Actions</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-100">
@@ -11735,20 +11842,45 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                         className="rounded border-slate-300 text-[#2EAB48]"
                                       />
                                     </td>
-                                    <td className="py-1.5 text-right">
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          if (!row.isNew) {
-                                            setDeletedSkuIds((prev) => [...prev, row.id]);
-                                          }
-                                          setSkuDrafts((prev) => prev.filter((d) => d.id !== row.id));
-                                        }}
-                                        aria-label={`Delete ${row.name || row.sku_code}`}
-                                        className="p-1.5 text-slate-400 hover:text-[#D92B2B]"
-                                      >
-                                        <Trash2 className="w-4 h-4" />
-                                      </button>
+                                    <td className="py-1.5 text-right whitespace-nowrap">
+                                      <div className="inline-flex items-center justify-end gap-1">
+                                        <button
+                                          type="button"
+                                          onClick={() => void handleSaveSingleSku(row.id)}
+                                          disabled={saving || savingSkuId === row.id}
+                                          title="Save this SKU independently"
+                                          className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-bold transition-colors ${
+                                            justSavedSkuId === row.id
+                                              ? 'bg-[#15803D] text-white'
+                                              : 'bg-[#ECFDF5] hover:bg-[#D1FAE5] text-[#0F5132] border border-[#A7F3D0] disabled:opacity-60'
+                                          }`}
+                                        >
+                                          {justSavedSkuId === row.id ? (
+                                            <>
+                                              <Check className="w-3 h-3" />
+                                              Saved
+                                            </>
+                                          ) : (
+                                            <>
+                                              <Save className="w-3 h-3" />
+                                              {savingSkuId === row.id ? '...' : 'Save'}
+                                            </>
+                                          )}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            if (!row.isNew) {
+                                              setDeletedSkuIds((prev) => [...prev, row.id]);
+                                            }
+                                            setSkuDrafts((prev) => prev.filter((d) => d.id !== row.id));
+                                          }}
+                                          aria-label={`Delete ${row.name || row.sku_code}`}
+                                          className="p-1.5 text-slate-400 hover:text-[#D92B2B]"
+                                        >
+                                          <Trash2 className="w-4 h-4" />
+                                        </button>
+                                      </div>
                                     </td>
                                   </tr>
                                   {desktopExpanded && (
@@ -12047,7 +12179,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                               className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono"
                                             />
                                           </div>
-                                          <div className="flex items-end gap-2">
+                                          <div className="flex flex-wrap items-end gap-2">
                                             {!row.isNew && (
                                               <button
                                                 type="button"
@@ -12097,6 +12229,28 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                                 )}
                                               </>
                                             )}
+                                            <button
+                                              type="button"
+                                              onClick={() => void handleSaveSingleSku(row.id)}
+                                              disabled={saving || savingSkuId === row.id}
+                                              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold transition-colors ${
+                                                justSavedSkuId === row.id
+                                                  ? 'bg-[#15803D] text-white'
+                                                  : 'bg-[#0F5132] hover:bg-[#0B3D26] text-white disabled:opacity-60'
+                                              }`}
+                                            >
+                                              {justSavedSkuId === row.id ? (
+                                                <>
+                                                  <Check className="w-3.5 h-3.5" />
+                                                  Saved SKU
+                                                </>
+                                              ) : (
+                                                <>
+                                                  <Save className="w-3.5 h-3.5" />
+                                                  {savingSkuId === row.id ? 'Saving...' : 'Save This SKU'}
+                                                </>
+                                              )}
+                                            </button>
                                           </div>
                                         </div>
                                       </td>

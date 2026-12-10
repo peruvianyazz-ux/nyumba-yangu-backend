@@ -78,6 +78,7 @@ import type { Env } from '../../index.ts';
 import type { WorkerModule } from '../registry.ts';
 import {
   ensureCommerceCoaAccounts,
+  resolveBestActiveCommercePromoForListing,
   syncVendorListingsForPublishSwitch,
 } from './consumerPublish.ts';
 import {
@@ -324,7 +325,7 @@ export const commerceModule: WorkerModule = {
       const branchId = resolveBranchId(ctx, url.searchParams.get('branch_id'));
       const asOf = cleanIsoDate(url.searchParams.get('as_of_date'), todayIsoDate());
 
-      const [settingsRes, levelsRes, tiersRes, skusRes] = await Promise.all([
+      const [settingsRes, levelsRes, tiersRes, promosRes, skusRes] = await Promise.all([
         env.DB.prepare(
           'SELECT * FROM commerce_price_publish_settings WHERE business_id = ? ORDER BY effective_from DESC, updated_at DESC LIMIT 20'
         )
@@ -340,6 +341,12 @@ export const commerceModule: WorkerModule = {
         )
           .bind(businessId)
           .all<SkuPriceTierRecord>(),
+        env.DB.prepare(
+          'SELECT * FROM commerce_promotions WHERE business_id = ? AND active = 1 AND start_date <= ? AND end_date >= ? ORDER BY priority ASC LIMIT 100'
+        )
+          .bind(businessId, asOf, asOf)
+          .all<PromotionRecord>()
+          .catch(() => ({ results: [] as PromotionRecord[] })),
         env.DB.prepare(
           `SELECT s.id, s.sku_code, s.name, s.category, s.sell_price_minor, s.promo_price_minor,
                   COALESCE(l.qty, 0) AS qty
@@ -378,6 +385,8 @@ export const commerceModule: WorkerModule = {
         arr.push(t);
         tiersBySku.set(t.sku_id, arr);
       }
+      const activePromos = promosRes.results || [];
+      const showPromo = activeSwitch ? Number(activeSwitch.publish_promo_prices ?? 1) === 1 : true;
 
       const items = (skusRes.results || []).map((sku) => {
         const resolved = resolveConsumerPublishedSkuPrice({
@@ -390,6 +399,24 @@ export const commerceModule: WorkerModule = {
           sku_tiers: tiersBySku.get(sku.id) || [],
           as_of_date: asOf,
         });
+        const commercePromo = showPromo
+          ? resolveBestActiveCommercePromoForListing({
+              regularPriceMinor: resolved.regular_price_minor,
+              skuId: sku.id,
+              skuCode: sku.sku_code,
+              category: sku.category,
+              publishedLevel,
+              promotions: activePromos,
+              asOfDate: asOf,
+            })
+          : { promoPriceMinor: null, promoLabel: null, promoEndsAt: null };
+        let finalPromoMinor = showPromo ? resolved.promo_price_minor : null;
+        if (
+          commercePromo.promoPriceMinor !== null &&
+          (finalPromoMinor === null || commercePromo.promoPriceMinor < finalPromoMinor)
+        ) {
+          finalPromoMinor = commercePromo.promoPriceMinor;
+        }
         return {
           sku_id: sku.id,
           sku_code: sku.sku_code,
@@ -398,6 +425,8 @@ export const commerceModule: WorkerModule = {
           base_sell_price_minor: sku.sell_price_minor,
           units_remaining: sku.qty,
           ...resolved,
+          promo_price_minor: finalPromoMinor,
+          published_price_minor: finalPromoMinor && finalPromoMinor < resolved.regular_price_minor ? finalPromoMinor : resolved.published_price_minor,
         };
       });
 
@@ -1053,7 +1082,29 @@ export const commerceModule: WorkerModule = {
         ),
         buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'commerce_promotions', promo.id, result, nowIso),
       ]);
+      await syncVendorListingsForPublishSwitch(env.DB, businessId, branchId).catch(() => undefined);
       return jsonResponse(result, 201);
+    });
+
+    router.post('/api/v2/commerce/promotions/toggle', async ({ request, env }) => {
+      const ctx = await requireBusiness(request, env);
+      requirePermission(ctx, 'sales.discount');
+      const body = await readJsonBody(request);
+      const businessId = resolveBusinessId(ctx, body.business_id);
+      const branchId = resolveBranchId(ctx, body.branch_id);
+      const promoId = cleanText(body.id, 64);
+      const active = body.active === false || body.active === 0 ? 0 : 1;
+      if (!promoId) {
+        throw new GuardError(400, 'INVALID_PROMOTION', 'Promotion id is required.');
+      }
+      const nowIso = new Date().toISOString();
+      await env.DB.prepare(
+        'UPDATE commerce_promotions SET active = ?, updated_at = ? WHERE business_id = ? AND id = ?'
+      )
+        .bind(active, nowIso, businessId, promoId)
+        .run();
+      await syncVendorListingsForPublishSwitch(env.DB, businessId, branchId).catch(() => undefined);
+      return jsonResponse({ ok: true, id: promoId, active });
     });
 
     router.get('/api/v2/commerce/coupons', async ({ request, env, url }) => {

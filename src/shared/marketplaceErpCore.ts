@@ -133,24 +133,35 @@ export function buildStorefrontDirectoryAndDeals(opts: {
     slugByUid.set(v.uid, unique);
   }
 
+  const todayIso = new Date().toISOString().slice(0, 10);
   const enrichedListings = opts.listings.map((l) => {
     const v = vendorByUid.get(l.vendor_uid);
     const slug = l.store_slug || slugByUid.get(l.vendor_uid) || normalizeStoreSlug(l.shop_name, l.vendor_username, l.vendor_uid);
     const promo = extractPromoFromCustomFields({ price: l.price, custom_fields: l.custom_fields });
-    const promoPrice = l.promo_price && l.promo_price < l.price ? l.promo_price : promo.promoPrice;
-    const promoPct =
-      l.promo_discount_pct && l.promo_discount_pct > 0
+    const rawEndsAt = l.promo_ends_at || promo.promoEndsAt;
+    const isExpired = Boolean(rawEndsAt && /^\d{4}-\d{2}-\d{2}/.test(rawEndsAt) && rawEndsAt.slice(0, 10) < todayIso);
+    const promoPrice =
+      !isExpired && l.promo_price && l.promo_price > 0 && l.promo_price < l.price
+        ? l.promo_price
+        : !isExpired && promo.promoPrice && promo.promoPrice < l.price
+          ? promo.promoPrice
+          : undefined;
+    const promoPct = promoPrice
+      ? l.promo_discount_pct && l.promo_discount_pct > 0
         ? l.promo_discount_pct
-        : promo.discountPct;
+        : promo.discountPct || Math.max(1, Math.min(95, Math.round(((l.price - promoPrice) / l.price) * 100)))
+      : undefined;
+    const promoLabel = promoPrice
+      ? l.promo_label || l.custom_fields?.promo_label || 'Offer'
+      : undefined;
     return {
       ...l,
       store_slug: slug,
       affiliate_opt_in: Boolean(v?.profile?.affiliate_opt_in ?? l.affiliate_opt_in),
-      ...(promoPrice ? { promo_price: promoPrice } : {}),
-      ...(promoPct ? { promo_discount_pct: promoPct } : {}),
-      ...(l.promo_ends_at || promo.promoEndsAt
-        ? { promo_ends_at: l.promo_ends_at || promo.promoEndsAt }
-        : {}),
+      ...(promoPrice ? { promo_price: promoPrice } : { promo_price: undefined }),
+      ...(promoPct ? { promo_discount_pct: promoPct } : { promo_discount_pct: undefined }),
+      ...(promoLabel ? { promo_label: promoLabel } : { promo_label: undefined }),
+      ...(promoPrice && rawEndsAt ? { promo_ends_at: rawEndsAt } : { promo_ends_at: undefined }),
     };
   });
 
