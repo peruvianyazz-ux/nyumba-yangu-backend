@@ -1388,6 +1388,30 @@ export interface Policies {
   download_urls?: PolicyDownloadUrls;
 }
 
+export type ChatMediaKind = 'image' | 'video' | 'audio' | 'voice' | 'document';
+
+export type ChatMediaDeliveryStatus =
+  | 'staged'
+  | 'uploading'
+  | 'uploaded'
+  | 'local_only'
+  | 'error';
+
+export interface ChatMediaAttachment {
+  id: string;
+  kind: ChatMediaKind;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  durationSec?: number;
+  extension?: string;
+  localObjectUrl?: string;
+  remoteUrl?: string;
+  deliveryStatus: ChatMediaDeliveryStatus;
+  uploadProgress?: number;
+  errorMessage?: string;
+}
+
 export interface ChatMessage {
   id: string;
   thread_id: string;
@@ -1402,6 +1426,8 @@ export interface ChatMessage {
   delivered: string | null;
   read: string | null;
   queued?: boolean;
+  attachments?: ChatMediaAttachment[];
+  localOnly?: boolean;
 }
 
 export const ANNOUNCEMENTS_THREAD_ID = 'group:announcements';

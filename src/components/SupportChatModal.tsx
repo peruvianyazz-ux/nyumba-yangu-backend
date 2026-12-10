@@ -5,8 +5,14 @@ import {
   Check,
   CheckCheck,
   Clock,
+  FileText,
+  HardDrive,
+  Image as ImageIcon,
   Lock,
   Megaphone,
+  Mic,
+  Music,
+  Paperclip,
   Plus,
   RefreshCw,
   Search,
@@ -18,13 +24,32 @@ import {
 } from 'lucide-react';
 import { api } from '../lib/api.ts';
 import {
+  CHAT_ACCEPT_BY_PICKER,
+  createAttachmentId,
+  defaultChatMediaStorageAdapter,
+  probeMediaDuration,
+  revokeAttachmentObjectUrls,
+  stageChatFiles,
+  type ChatMediaStorageAdapter,
+  type StagedMediaEntry,
+} from '../lib/chatMedia.ts';
+import {
   ANNOUNCEMENTS_THREAD_ID,
+  type ChatMediaAttachment,
   type ChatMessage,
   type ChatThreadSummary,
   type SearchableUser,
 } from '../shared/types.ts';
+import { ChatMediaBubble } from './chat/ChatMediaBubble.tsx';
+import { ChatMediaStagingTray } from './chat/ChatMediaStagingTray.tsx';
+import { VoiceNoteRecorderBar, type RecordedVoiceNote } from './chat/VoiceNoteRecorderBar.tsx';
 import { EnergyOrb } from './EnergyOrb.tsx';
 import { StoreAvatar } from './StoreIconPicker.tsx';
+
+interface LocalMediaThreadEntry {
+  msg: ChatMessage;
+  blobs: Record<string, Blob>;
+}
 
 interface SupportChatModalProps {
   open: boolean;
@@ -42,6 +67,7 @@ interface SupportChatModalProps {
   onSelectThread: (threadId: string) => void;
   onRefresh: () => Promise<void>;
   onSendMessage: (body: string) => Promise<void>;
+  mediaStorageAdapter?: ChatMediaStorageAdapter;
 }
 
 function formatMessageTime(iso: string): string {
@@ -201,28 +227,88 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
   onSelectThread,
   onRefresh,
   onSendMessage,
+  mediaStorageAdapter = defaultChatMediaStorageAdapter,
 }) => {
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  const [mediaNotice, setMediaNotice] = useState<string | null>(null);
   const [inboxMode, setInboxMode] = useState<'threads' | 'search'>('threads');
   const [mobilePane, setMobilePane] = useState<'list' | 'chat'>('list');
   const [listFilter, setListFilter] = useState('');
   const [userQuery, setUserQuery] = useState('');
   const [foundUsers, setFoundUsers] = useState<SearchableUser[]>([]);
   const [searchingUsers, setSearchingUsers] = useState(false);
+  const [attachMenuOpen, setAttachMenuOpen] = useState(false);
+  const [recordingVoice, setRecordingVoice] = useState(false);
+  const [stagedEntries, setStagedEntries] = useState<StagedMediaEntry[]>([]);
+  const [uploadingMedia, setUploadingMedia] = useState(false);
+  const [dragOverFeed, setDragOverFeed] = useState(false);
+  const [localMediaByThread, setLocalMediaByThread] = useState<Record<string, LocalMediaThreadEntry[]>>({});
+
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const composerInputRef = useRef<HTMLInputElement | null>(null);
+  const mediaInputRef = useRef<HTMLInputElement | null>(null);
+  const audioInputRef = useRef<HTMLInputElement | null>(null);
+  const docInputRef = useRef<HTMLInputElement | null>(null);
+  const attachMenuWrapRef = useRef<HTMLDivElement | null>(null);
+  const stagedEntriesRef = useRef<StagedMediaEntry[]>([]);
+  const localMediaRef = useRef<Record<string, LocalMediaThreadEntry[]>>({});
   const wasOpenRef = useRef(false);
   const lastDmKeyRef = useRef('');
 
+  stagedEntriesRef.current = stagedEntries;
+  localMediaRef.current = localMediaByThread;
+
   const theme = CHAT_THEMES[appMode];
+  const localThreadMessages = useMemo(
+    () => (localMediaByThread[activeThreadId] || []).map((entry) => entry.msg),
+    [localMediaByThread, activeThreadId]
+  );
+
   const combined = useMemo(() => {
     const seen = new Set(messages.map((m) => m.id));
-    return [...messages, ...queuedMessages.filter((q) => !seen.has(q.id))].sort((a, b) =>
+    const merged = [
+      ...messages,
+      ...queuedMessages.filter((q) => !seen.has(q.id)),
+      ...localThreadMessages,
+    ];
+    return merged.sort((a, b) =>
       String(a.received || a.created || '').localeCompare(String(b.received || b.created || '')),
     );
-  }, [messages, queuedMessages]);
+  }, [messages, queuedMessages, localThreadMessages]);
+
+  // Revoke any remaining temporary blob object URLs on unmount
+  useEffect(() => {
+    return () => {
+      revokeAttachmentObjectUrls(stagedEntriesRef.current.map((e) => e.attachment));
+      const allLocal = Object.values(localMediaRef.current).flat();
+      for (const entry of allLocal) {
+        if (entry.msg.attachments) {
+          revokeAttachmentObjectUrls(entry.msg.attachments);
+        }
+      }
+    };
+  }, []);
+
+  // Close attachment popover when clicking outside or pressing Escape
+  useEffect(() => {
+    if (!attachMenuOpen) return;
+    const handlePointerDown = (ev: MouseEvent) => {
+      if (attachMenuWrapRef.current && !attachMenuWrapRef.current.contains(ev.target as Node)) {
+        setAttachMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setAttachMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [attachMenuOpen]);
 
   // On modal open or direct DM target change: if triggered with a specific topic/peer DM,
   // jump straight to chat pane on mobile and prefill the product inquiry draft;
@@ -232,6 +318,9 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
       wasOpenRef.current = false;
       lastDmKeyRef.current = '';
       setSendError(null);
+      setMediaNotice(null);
+      setAttachMenuOpen(false);
+      setRecordingVoice(false);
       return;
     }
     const dmKey = `${activeThreadId}::${initialTopic || ''}`;
@@ -246,6 +335,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
       }
       setInboxMode('threads');
       setSendError(null);
+      setMediaNotice(null);
       lastDmKeyRef.current = dmKey;
     }
     wasOpenRef.current = true;
@@ -253,6 +343,9 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
 
   useEffect(() => {
     setSendError(null);
+    setMediaNotice(null);
+    setAttachMenuOpen(false);
+    setRecordingVoice(false);
   }, [activeThreadId]);
 
   useEffect(() => {
@@ -321,17 +414,244 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
 
   const handleOpenThread = (tid: string) => {
     setSendError(null);
+    setMediaNotice(null);
     onSelectThread(tid);
     setInboxMode('threads');
     setMobilePane('chat');
   };
 
+  const handleStageSelectedFiles = (fileList: FileList | File[] | null) => {
+    if (!fileList || isReadOnlyChannel) return;
+    const incoming = Array.from(fileList);
+    if (incoming.length === 0) return;
+    setSendError(null);
+    setAttachMenuOpen(false);
+
+    const { staged, errors } = stageChatFiles(incoming, {
+      currentCount: stagedEntries.length,
+    });
+    if (errors.length > 0) {
+      setSendError(errors[0]);
+    }
+    if (staged.length === 0) return;
+
+    setStagedEntries((prev) => [...prev, ...staged]);
+
+    // Probe audio/video duration asynchronously so preview cards & players show length immediately
+    for (const entry of staged) {
+      const { id, kind, localObjectUrl } = entry.attachment;
+      if (localObjectUrl && (kind === 'video' || kind === 'audio' || kind === 'voice')) {
+        void probeMediaDuration(localObjectUrl, kind).then((dur) => {
+          if (!dur) return;
+          setStagedEntries((prev) =>
+            prev.map((item) =>
+              item.attachment.id === id
+                ? { ...item, attachment: { ...item.attachment, durationSec: dur } }
+                : item
+            )
+          );
+        });
+      }
+    }
+  };
+
+  const handleRemoveStagedAttachment = (attachmentId: string) => {
+    setStagedEntries((prev) => {
+      const target = prev.find((e) => e.attachment.id === attachmentId);
+      if (target) {
+        revokeAttachmentObjectUrls([target.attachment]);
+      }
+      return prev.filter((e) => e.attachment.id !== attachmentId);
+    });
+  };
+
+  const handleClearStagedAttachments = () => {
+    setStagedEntries((prev) => {
+      revokeAttachmentObjectUrls(prev.map((e) => e.attachment));
+      return [];
+    });
+  };
+
+  const updateLocalAttachment = (
+    threadId: string,
+    messageId: string,
+    attachmentId: string,
+    patch: Partial<ChatMediaAttachment>
+  ) => {
+    setLocalMediaByThread((prev) => {
+      const list = prev[threadId];
+      if (!list) return prev;
+      return {
+        ...prev,
+        [threadId]: list.map((entry) =>
+          entry.msg.id !== messageId
+            ? entry
+            : {
+                ...entry,
+                msg: {
+                  ...entry.msg,
+                  attachments: (entry.msg.attachments || []).map((att) =>
+                    att.id === attachmentId ? { ...att, ...patch } : att
+                  ),
+                },
+              }
+        ),
+      };
+    });
+  };
+
+  const runAttachmentUploads = async (
+    threadId: string,
+    messageId: string,
+    items: StagedMediaEntry[]
+  ) => {
+    setUploadingMedia(true);
+    let sawDisabledNotice: string | null = null;
+
+    await Promise.all(
+      items.map(async ({ attachment, file }) => {
+        updateLocalAttachment(threadId, messageId, attachment.id, {
+          deliveryStatus: 'uploading',
+          uploadProgress: 5,
+          errorMessage: undefined,
+        });
+        const res = await mediaStorageAdapter.upload(attachment, file, {
+          threadId,
+          onProgress: (pct) => {
+            updateLocalAttachment(threadId, messageId, attachment.id, {
+              deliveryStatus: 'uploading',
+              uploadProgress: pct,
+            });
+          },
+        });
+        updateLocalAttachment(threadId, messageId, attachment.id, {
+          deliveryStatus: res.status,
+          uploadProgress: res.status === 'uploaded' ? 100 : attachment.uploadProgress,
+          remoteUrl: res.remoteUrl,
+          errorMessage: res.errorMessage,
+        });
+        if (!res.ok && res.errorMessage && !sawDisabledNotice) {
+          sawDisabledNotice = res.errorMessage;
+        }
+      })
+    );
+
+    setUploadingMedia(false);
+    if (sawDisabledNotice) {
+      setMediaNotice(sawDisabledNotice);
+    }
+  };
+
+  const dispatchLocalMediaEntries = async (caption: string, entriesToDispatch: StagedMediaEntry[]) => {
+    const threadId = activeThreadId;
+    const messageId = `local_${createAttachmentId()}`;
+    const nowIso = new Date().toISOString();
+    const senderFrom = isAnnouncements
+      ? 'admin'
+      : isPeerThread
+        ? myUid
+        : isAdmin && threadId !== myUid
+          ? 'admin'
+          : 'user';
+
+    const blobs: Record<string, Blob> = {};
+    const attachments: ChatMediaAttachment[] = entriesToDispatch.map((e) => {
+      blobs[e.attachment.id] = e.file;
+      return {
+        ...e.attachment,
+        deliveryStatus: 'uploading',
+        uploadProgress: 0,
+      };
+    });
+
+    const localMsg: ChatMessage = {
+      id: messageId,
+      thread_id: threadId,
+      from: senderFrom,
+      body: caption,
+      created: nowIso,
+      received: nowIso,
+      delivered: null,
+      read: null,
+      localOnly: true,
+      attachments,
+    };
+
+    setLocalMediaByThread((prev) => ({
+      ...prev,
+      [threadId]: [...(prev[threadId] || []), { msg: localMsg, blobs }],
+    }));
+
+    await runAttachmentUploads(threadId, messageId, entriesToDispatch);
+  };
+
+  const handleRetryLocalAttachment = async (
+    threadId: string,
+    messageId: string,
+    attachmentId: string
+  ) => {
+    const entry = (localMediaByThread[threadId] || []).find((x) => x.msg.id === messageId);
+    const att = entry?.msg.attachments?.find((a) => a.id === attachmentId);
+    const blob = entry?.blobs[attachmentId];
+    if (!att || !blob) return;
+    setMediaNotice(null);
+    await runAttachmentUploads(threadId, messageId, [{ attachment: att, file: blob }]);
+  };
+
+  const handleRemoveLocalMessage = (threadId: string, messageId: string) => {
+    setLocalMediaByThread((prev) => {
+      const list = prev[threadId] || [];
+      const target = list.find((x) => x.msg.id === messageId);
+      if (target?.msg.attachments) {
+        revokeAttachmentObjectUrls(target.msg.attachments);
+      }
+      const next = list.filter((x) => x.msg.id !== messageId);
+      return {
+        ...prev,
+        [threadId]: next,
+      };
+    });
+  };
+
+  const handleSendVoiceNote = async (note: RecordedVoiceNote) => {
+    if (isReadOnlyChannel) return;
+    setSendError(null);
+    setMediaNotice(null);
+    const ext = note.mimeType.includes('ogg') ? 'ogg' : note.mimeType.includes('mp4') ? 'm4a' : 'webm';
+    const att: ChatMediaAttachment = {
+      id: createAttachmentId(),
+      kind: 'voice',
+      name: `voice-note-${new Date().toISOString().slice(11, 19).replace(/:/g, '')}.${ext}`,
+      mimeType: note.mimeType,
+      sizeBytes: note.blob.size,
+      durationSec: note.durationSec,
+      extension: ext,
+      localObjectUrl: note.objectUrl,
+      deliveryStatus: 'staged',
+      uploadProgress: 0,
+    };
+    setRecordingVoice(false);
+    await dispatchLocalMediaEntries('', [{ attachment: att, file: note.blob }]);
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isReadOnlyChannel || sending) return;
+    if (isReadOnlyChannel || sending || uploadingMedia) return;
     const text = draft.trim();
-    if (!text) return;
+    const hasStaged = stagedEntries.length > 0;
+    if (!text && !hasStaged) return;
+
     setSendError(null);
+    setMediaNotice(null);
+
+    if (hasStaged) {
+      const batch = stagedEntries;
+      setStagedEntries([]);
+      setDraft('');
+      await dispatchLocalMediaEntries(text, batch);
+      return;
+    }
+
     setSending(true);
     setDraft('');
     try {
@@ -598,7 +918,34 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
           className={`relative z-10 flex flex-col min-h-0 md:h-full md:min-h-0 overflow-hidden flex-1 ${
             mobilePane === 'chat' ? 'flex' : 'hidden md:flex'
           }`}
+          onDragOver={(e) => {
+            if (isReadOnlyChannel) return;
+            if (Array.from(e.dataTransfer.types).includes('Files')) {
+              e.preventDefault();
+              setDragOverFeed(true);
+            }
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+              setDragOverFeed(false);
+            }
+          }}
+          onDrop={(e) => {
+            setDragOverFeed(false);
+            if (isReadOnlyChannel) return;
+            if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+              e.preventDefault();
+              handleStageSelectedFiles(e.dataTransfer.files);
+            }
+          }}
         >
+          {dragOverFeed && (
+            <div className="pointer-events-none absolute inset-3 z-40 rounded-3xl border-2 border-dashed border-sky-300/80 bg-slate-950/75 backdrop-blur-sm flex flex-col items-center justify-center gap-2 text-center p-6">
+              <Paperclip className="w-8 h-8 text-sky-300" />
+              <p className="text-sm font-bold text-white">Drop photos, videos, audio or documents to stage</p>
+              <p className="text-xs text-white/70">Local browser preview only until cloud storage is enabled</p>
+            </div>
+          )}
           {/* Conversation Header */}
           <div
             className="px-3.5 sm:px-5 py-3 border-b border-white/12 backdrop-blur-md flex items-center justify-between gap-2.5 shrink-0"
@@ -871,15 +1218,43 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                           )}
                         </p>
                       )}
-                      <p className="whitespace-pre-wrap leading-relaxed text-white">{msg.body}</p>
+                      {msg.attachments && msg.attachments.length > 0 && (
+                        <ChatMediaBubble
+                          attachments={msg.attachments}
+                          appMode={appMode}
+                          onRemoveLocalMessage={
+                            msg.localOnly
+                              ? () => handleRemoveLocalMessage(activeThreadId, msg.id)
+                              : undefined
+                          }
+                          onRetryAttachment={
+                            msg.localOnly
+                              ? (attId) => void handleRetryLocalAttachment(activeThreadId, msg.id, attId)
+                              : undefined
+                          }
+                        />
+                      )}
+                      {msg.body && (
+                        <p className="whitespace-pre-wrap leading-relaxed text-white">{msg.body}</p>
+                      )}
                       <div className="mt-1 flex items-center justify-end gap-1.5 text-[11px] text-white/75">
                         <span>{formatMessageTime(msg.created || msg.received)}</span>
                         {mine &&
-                          renderStatusTicks({
-                            queued: msg.queued,
-                            delivered: msg.delivered,
-                            read: msg.read,
-                          })}
+                          (msg.localOnly ? (
+                            <span
+                              className="inline-flex items-center gap-1 text-amber-200"
+                              title="Local browser preview only — not delivered to recipient"
+                            >
+                              <HardDrive className="w-3 h-3" />
+                              <span>Local only</span>
+                            </span>
+                          ) : (
+                            renderStatusTicks({
+                              queued: msg.queued,
+                              delivered: msg.delivered,
+                              read: msg.read,
+                            })
+                          ))}
                       </div>
                     </div>
                   </div>
@@ -899,52 +1274,251 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="relative z-10 p-3 sm:p-4 shrink-0 space-y-2">
+              {/* Hidden File Inputs */}
+              <input
+                ref={mediaInputRef}
+                type="file"
+                accept={CHAT_ACCEPT_BY_PICKER.media}
+                multiple
+                className="hidden"
+                aria-hidden="true"
+                onChange={(e) => {
+                  handleStageSelectedFiles(e.target.files);
+                  e.target.value = '';
+                }}
+              />
+              <input
+                ref={audioInputRef}
+                type="file"
+                accept={CHAT_ACCEPT_BY_PICKER.audio}
+                multiple
+                className="hidden"
+                aria-hidden="true"
+                onChange={(e) => {
+                  handleStageSelectedFiles(e.target.files);
+                  e.target.value = '';
+                }}
+              />
+              <input
+                ref={docInputRef}
+                type="file"
+                accept={CHAT_ACCEPT_BY_PICKER.document}
+                multiple
+                className="hidden"
+                aria-hidden="true"
+                onChange={(e) => {
+                  handleStageSelectedFiles(e.target.files);
+                  e.target.value = '';
+                }}
+              />
+
               {sendError && (
                 <div
                   role="alert"
-                  className="rounded-xl border border-red-400/40 bg-red-500/20 px-3 py-1.5 text-xs text-red-100"
+                  className="rounded-xl border border-red-400/40 bg-red-500/20 px-3 py-2 text-xs text-red-100 flex items-center justify-between gap-2"
                 >
-                  {sendError}
+                  <span>{sendError}</span>
+                  <button
+                    type="button"
+                    onClick={() => setSendError(null)}
+                    aria-label="Dismiss error"
+                    className="p-0.5 rounded hover:bg-white/10 shrink-0"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
                 </div>
               )}
-              <div
-                className="flex items-center gap-2 rounded-full px-3 py-1.5 shadow-lg shadow-slate-950/50"
-                style={{
-                  background: theme.composerBg,
-                  backdropFilter: 'blur(16px)',
-                  WebkitBackdropFilter: 'blur(16px)',
-                  border: theme.composerBorder,
-                  boxShadow:
-                    'inset 0 1px 0 rgba(255, 255, 255, 0.15), 0 8px 24px rgba(15, 23, 42, 0.45)',
-                }}
-              >
-                <input
-                  ref={composerInputRef}
-                  type="text"
-                  value={draft}
-                  onChange={(e) => {
-                    setDraft(e.target.value);
-                    if (sendError) setSendError(null);
-                  }}
-                  maxLength={1000}
-                  disabled={isAdmin && !activeThreadId}
-                  placeholder={
-                    isAnnouncements
-                      ? 'Broadcast an official Maze announcement to all users...'
-                      : 'Write a message (queues offline automatically)...'
-                  }
-                  className="flex-1 min-h-[42px] bg-transparent px-3 text-sm text-white placeholder:text-white/60 focus:outline-none disabled:opacity-50"
-                />
-                <button
-                  type="submit"
-                  disabled={sending || !draft.trim() || (isAdmin && !activeThreadId)}
-                  className="min-h-[40px] px-4 rounded-full text-white text-xs sm:text-sm font-semibold disabled:opacity-45 inline-flex items-center gap-1.5 shrink-0 transition-all shadow-sm"
-                  style={{ background: theme.sendBtnBg }}
+
+              {mediaNotice && (
+                <div
+                  role="status"
+                  className="rounded-xl border border-amber-300/35 bg-amber-500/18 px-3 py-2 text-xs text-amber-50 flex items-start justify-between gap-2"
                 >
-                  <Send className="w-3.5 h-3.5" />
-                  {sending ? 'Sending...' : isAnnouncements ? 'Broadcast' : 'Send'}
-                </button>
-              </div>
+                  <div className="flex items-start gap-2 min-w-0">
+                    <HardDrive className="w-3.5 h-3.5 text-amber-300 shrink-0 mt-0.5" />
+                    <span className="leading-snug">{mediaNotice}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setMediaNotice(null)}
+                    aria-label="Dismiss notice"
+                    className="p-0.5 rounded hover:bg-white/10 shrink-0"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
+              <ChatMediaStagingTray
+                entries={stagedEntries}
+                uploading={uploadingMedia}
+                onRemove={handleRemoveStagedAttachment}
+                onClearAll={handleClearStagedAttachments}
+              />
+
+              {recordingVoice ? (
+                <VoiceNoteRecorderBar
+                  appMode={appMode}
+                  disabled={uploadingMedia || (isAdmin && !activeThreadId)}
+                  onCancel={() => setRecordingVoice(false)}
+                  onError={(msg) => setSendError(msg)}
+                  onSendVoiceNote={handleSendVoiceNote}
+                />
+              ) : (
+                <div
+                  className="relative flex items-center gap-1.5 sm:gap-2 rounded-full px-2 sm:px-3 py-1.5 shadow-lg shadow-slate-950/50"
+                  style={{
+                    background: theme.composerBg,
+                    backdropFilter: 'blur(16px)',
+                    WebkitBackdropFilter: 'blur(16px)',
+                    border: theme.composerBorder,
+                    boxShadow:
+                      'inset 0 1px 0 rgba(255, 255, 255, 0.15), 0 8px 24px rgba(15, 23, 42, 0.45)',
+                  }}
+                >
+                  {/* Attachment Picker Trigger & WhatsApp-style Popover */}
+                  <div ref={attachMenuWrapRef} className="relative shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setAttachMenuOpen((o) => !o)}
+                      disabled={uploadingMedia || (isAdmin && !activeThreadId)}
+                      aria-label="Attach media or document"
+                      aria-expanded={attachMenuOpen}
+                      title="Attach photo, video, audio or document"
+                      className="w-9 h-9 sm:w-10 sm:h-10 rounded-full text-white/85 hover:text-white hover:bg-white/12 flex items-center justify-center transition-colors disabled:opacity-45"
+                    >
+                      <Paperclip className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
+                    </button>
+
+                    {attachMenuOpen && (
+                      <div
+                        className="absolute bottom-12 left-0 z-30 w-60 rounded-2xl border border-white/18 bg-slate-950/95 backdrop-blur-xl p-1.5 shadow-2xl space-y-1"
+                        role="menu"
+                        aria-label="Attachment options"
+                      >
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setAttachMenuOpen(false);
+                            mediaInputRef.current?.click();
+                          }}
+                          className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-white/10 flex items-center gap-2.5 text-xs text-white transition-colors"
+                        >
+                          <span className="w-8 h-8 rounded-lg bg-sky-500/20 border border-sky-400/35 text-sky-300 flex items-center justify-center shrink-0">
+                            <ImageIcon className="w-4 h-4" />
+                          </span>
+                          <div>
+                            <p className="font-semibold">Photos &amp; Videos</p>
+                            <p className="text-[10px] text-white/60">JPG, PNG, WEBP, GIF, MP4, WEBM</p>
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setAttachMenuOpen(false);
+                            audioInputRef.current?.click();
+                          }}
+                          className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-white/10 flex items-center gap-2.5 text-xs text-white transition-colors"
+                        >
+                          <span className="w-8 h-8 rounded-lg bg-emerald-500/20 border border-emerald-400/35 text-emerald-300 flex items-center justify-center shrink-0">
+                            <Music className="w-4 h-4" />
+                          </span>
+                          <div>
+                            <p className="font-semibold">Audio File</p>
+                            <p className="text-[10px] text-white/60">MP3, M4A, OGG, WAV, AAC</p>
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setAttachMenuOpen(false);
+                            docInputRef.current?.click();
+                          }}
+                          className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-white/10 flex items-center gap-2.5 text-xs text-white transition-colors"
+                        >
+                          <span className="w-8 h-8 rounded-lg bg-amber-500/20 border border-amber-400/35 text-amber-200 flex items-center justify-center shrink-0">
+                            <FileText className="w-4 h-4" />
+                          </span>
+                          <div>
+                            <p className="font-semibold">Document</p>
+                            <p className="text-[10px] text-white/60">PDF, DOCX, XLSX, CSV</p>
+                          </div>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <input
+                    ref={composerInputRef}
+                    type="text"
+                    value={draft}
+                    onChange={(e) => {
+                      setDraft(e.target.value);
+                      if (sendError) setSendError(null);
+                    }}
+                    onPaste={(e) => {
+                      const files = e.clipboardData?.files;
+                      if (files && files.length > 0) {
+                        e.preventDefault();
+                        handleStageSelectedFiles(files);
+                      }
+                    }}
+                    maxLength={1000}
+                    disabled={isAdmin && !activeThreadId}
+                    placeholder={
+                      stagedEntries.length > 0
+                        ? 'Add a caption (optional)...'
+                        : isAnnouncements
+                          ? 'Broadcast an official Maze announcement to all users...'
+                          : 'Write a message...'
+                    }
+                    className="flex-1 min-w-0 min-h-[42px] bg-transparent px-1.5 sm:px-2.5 text-sm text-white placeholder:text-white/60 focus:outline-none disabled:opacity-50"
+                  />
+
+                  {draft.trim() || stagedEntries.length > 0 ? (
+                    <button
+                      type="submit"
+                      disabled={sending || uploadingMedia || (isAdmin && !activeThreadId)}
+                      className="min-h-[40px] px-3.5 sm:px-4 rounded-full text-white text-xs sm:text-sm font-semibold disabled:opacity-45 inline-flex items-center gap-1.5 shrink-0 transition-all shadow-sm"
+                      style={{ background: theme.sendBtnBg }}
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span>
+                        {uploadingMedia
+                          ? 'Preparing...'
+                          : sending
+                            ? 'Sending...'
+                            : stagedEntries.length > 0
+                              ? 'Preview Send'
+                              : isAnnouncements
+                                ? 'Broadcast'
+                                : 'Send'}
+                      </span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSendError(null);
+                        setAttachMenuOpen(false);
+                        setRecordingVoice(true);
+                      }}
+                      disabled={sending || uploadingMedia || (isAdmin && !activeThreadId)}
+                      aria-label="Record voice note"
+                      title="Record voice note"
+                      className="w-10 h-10 rounded-full text-white flex items-center justify-center shrink-0 transition-all shadow-sm hover:scale-105 disabled:opacity-45"
+                      style={{ background: theme.sendBtnBg }}
+                    >
+                      <Mic className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+              )}
             </form>
           )}
         </section>
