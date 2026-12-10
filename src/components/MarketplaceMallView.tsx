@@ -5,12 +5,14 @@ import {
   Award,
   BadgeCheck,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Copy,
   Download,
   HeartPulse,
   MapPin,
+  Menu,
   MessageCircle,
   Minus,
   Plus,
@@ -40,7 +42,6 @@ import {
   saveMarketplaceCart,
   type MarketplaceCartEntry,
 } from '../lib/localCache.ts';
-import { getProductVisual } from '../lib/productVisuals.ts';
 import { MALL_CAMPAIGN_BANNERS, resolveAdBannerImage } from '../lib/visualAssets.ts';
 import { KENYA_COUNTIES, townsForCounty } from '../shared/kenyaLocations.ts';
 import { computePromoSavings, type PromoSavingsBreakdown } from '../shared/syncCore.ts';
@@ -54,9 +55,9 @@ import type {
   VendorListing,
 } from '../shared/types.ts';
 import { QrSvgGraphic } from './BusinessModals.tsx';
-import { resolveProductThumbnailUrl } from './ProductThumbnail.tsx';
+import { ProductStudioImage, resolveProductThumbnailUrl } from './ProductThumbnail.tsx';
+import { SponsoredAdBanner } from './SponsoredAdBanner.tsx';
 import { StoreAvatar } from './StoreIconPicker.tsx';
-import { useScrollCollapse } from '../hooks/useScrollCollapse.ts';
 
 interface MarketplaceMallViewProps {
   initialStoreSlug?: string | null;
@@ -254,7 +255,7 @@ function extractSkuIdFromListing(listing: VendorListing): string {
 }
 
 function formatKesAmount(val: number): string {
-  return `KES ${Math.round(Number(val || 0)).toLocaleString()}`;
+  return `Ksh ${Math.round(Number(val || 0)).toLocaleString('en-US')}`;
 }
 
 function effectiveListingUnitPrice(listing: VendorListing): {
@@ -291,63 +292,40 @@ const PromoPriceDisplay: React.FC<{
   hasDeal: boolean;
   effective: number;
   regular: number;
-  savedAmount: number;
-}> = ({ hasDeal, effective, regular, savedAmount }) => {
-  if (!hasDeal) {
-    return (
-      <div className="flex items-baseline gap-1.5 font-mono tabular-nums">
-        <span className="text-sm sm:text-base font-bold text-[#0F172A]">
-          {formatKesAmount(effective)}
-        </span>
-      </div>
-    );
-  }
+}> = ({ hasDeal, effective, regular }) => {
   return (
-    <div className="space-y-1 font-mono tabular-nums">
-      <div className="flex flex-wrap items-baseline gap-1.5">
-        <span className="text-sm sm:text-base font-extrabold text-[#E85D04]">
-          {formatKesAmount(effective)}
-        </span>
-        {regular > effective && (
-          <span className="text-[11px] sm:text-xs text-[#94A3B8] line-through font-normal">
-            {formatKesAmount(regular)}
-          </span>
-        )}
-      </div>
-      {savedAmount > 0 && (
-        <span className="inline-flex items-center px-1.5 py-0.5 rounded-[5px] bg-[#ECFDF5] border border-[#BBF7D0] text-[#15803D] text-[10px] font-sans font-bold">
-          Save {formatKesAmount(savedAmount)}
+    <div className="flex items-baseline gap-1.5 flex-wrap tabular-nums">
+      <span className="text-sm sm:text-base font-bold text-gray-900">
+        {formatKesAmount(effective)}
+      </span>
+      {hasDeal && regular > effective && (
+        <span className="text-[11px] text-gray-400 line-through">
+          {formatKesAmount(regular)}
         </span>
       )}
     </div>
   );
 };
 
-function getStockPillBadge(listing: VendorListing, hasDeal: boolean): {
+function getStockPillBadge(listing: VendorListing): {
   label: string;
   className: string;
 } {
   if (Number(listing.units_remaining ?? 0) <= 0) {
     return {
       label: 'Out of Stock',
-      className: 'bg-[#475569] text-white',
+      className: 'bg-[#FEE2E2] text-[#B91C1C]',
     };
   }
   if (listing.units_remaining > 0 && listing.units_remaining <= 5) {
     return {
       label: 'Few Left',
-      className: 'bg-[#EA580C] text-white',
-    };
-  }
-  if (hasDeal) {
-    return {
-      label: 'In Stock',
-      className: 'bg-[#15803D] text-white',
+      className: 'bg-[#FEE2E2] text-[#B91C1C]',
     };
   }
   return {
     label: 'In Stock',
-    className: 'bg-[#15803D] text-white',
+    className: 'bg-[#DCFCE7] text-[#15803D]',
   };
 }
 
@@ -359,56 +337,45 @@ const ProductCardMedia: React.FC<{
   promoLabel?: string;
   discountPct: number;
   stockBadge: { label: string; className: string };
+  justAdded?: boolean;
   onQuickAdd: () => void;
-}> = ({ imageUrl, title, category, hasDeal, promoLabel, discountPct, stockBadge, onQuickAdd }) => {
-  const [imgFailed, setImgFailed] = useState(false);
+}> = ({
+  imageUrl,
+  title,
+  category,
+  hasDeal,
+  promoLabel,
+  discountPct,
+  stockBadge,
+  justAdded = false,
+  onQuickAdd,
+}) => {
   const resolved = resolveProductThumbnailUrl({ product: title, imageUrl: imageUrl || undefined });
-  const visual = getProductVisual(title, category);
-  const topLeftDealLabel =
-    promoLabel && promoLabel.trim().length > 0 && promoLabel.trim().length <= 18
-      ? promoLabel.trim()
-      : "Today's Deal";
+
+  let badgeLabel = stockBadge.label;
+  let badgeClass = stockBadge.className;
+  if (discountPct > 0) {
+    badgeLabel = `${discountPct}% Off`;
+    badgeClass = 'bg-[#FFEDD5] text-[#C2410C]';
+  } else if (hasDeal || (promoLabel && promoLabel.trim())) {
+    badgeLabel = promoLabel?.trim() || 'Deal';
+    badgeClass = 'bg-[#FFEDD5] text-[#C2410C]';
+  }
 
   return (
-    <div className="relative h-28 sm:h-auto sm:aspect-square w-full bg-[#FCFBF8] p-1.5 sm:p-3 border-b border-[#EFECE6] flex items-center justify-center overflow-hidden">
-      {hasDeal ? (
-        <span className="absolute top-1.5 left-1.5 sm:top-2 sm:left-2 z-10 px-2 py-0.5 rounded-full bg-[#DC2626] text-white text-[10.5px] font-sans font-bold tracking-normal leading-tight shadow-xs max-w-[65%] truncate">
-          {topLeftDealLabel}
-        </span>
-      ) : (
-        <span
-          className={`absolute top-1.5 left-1.5 sm:top-2 sm:left-2 z-10 px-2.5 py-0.5 rounded-full text-[10.5px] font-sans font-semibold tracking-normal leading-tight shadow-xs ${stockBadge.className}`}
-        >
-          {stockBadge.label}
-        </span>
-      )}
+    <div className="relative h-28 sm:h-32 w-full bg-white p-2 border-b border-gray-100 flex items-center justify-center overflow-hidden">
+      <span
+        className={`absolute top-1.5 left-1.5 z-10 text-[10px] px-2 py-0.5 font-semibold rounded-full truncate max-w-[75%] ${badgeClass}`}
+      >
+        {badgeLabel}
+      </span>
 
-      {hasDeal && discountPct > 0 && (
-        <span className="absolute top-1.5 right-1.5 sm:top-2 sm:right-2 z-10 px-2 py-0.5 rounded-full bg-[#E85D04] text-white text-[10px] font-sans font-bold tabular-nums shadow-xs">
-          {discountPct}% off
-        </span>
-      )}
-
-      {resolved && !imgFailed ? (
-        <img
-          src={resolved}
-          alt={title}
-          referrerPolicy="no-referrer"
-          loading="lazy"
-          decoding="async"
-          onError={() => setImgFailed(true)}
-          className="crisp-studio-img w-full h-full object-contain"
-        />
-      ) : (
-        <div className="w-full h-full rounded-[8px] bg-[#FAF5EE] border border-[#EDE5D8] flex flex-col items-center justify-center p-2 sm:p-4 text-center">
-          <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-[#FFFFFF] border border-[#E5E7EB] flex items-center justify-center text-[#0F5132] shadow-xs">
-            <ShoppingBag className="w-4 h-4 sm:w-5 sm:h-5" strokeWidth={1.75} />
-          </div>
-          <span className="mt-1 sm:mt-2 text-[10px] sm:text-xs font-medium text-[#6B7280] line-clamp-1 max-w-[16ch]">
-            {category || visual.label || 'Kenyan Merchant'}
-          </span>
-        </div>
-      )}
+      <ProductStudioImage
+        title={title}
+        department={category}
+        imageUrl={resolved || undefined}
+        className="w-full h-full p-0 bg-transparent"
+      />
 
       <button
         type="button"
@@ -418,9 +385,15 @@ const ProductCardMedia: React.FC<{
         }}
         aria-label={`Quick add ${title} to cart`}
         title="Quick add to cart"
-        className="absolute bottom-1.5 right-1.5 sm:bottom-2.5 sm:right-2.5 z-10 w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-[#E85D04] hover:bg-[#C2410C] text-white flex items-center justify-center transition-transform hover:scale-105 shadow-md"
+        className={`absolute bottom-1.5 right-1.5 z-10 w-7 h-7 sm:w-8 sm:h-8 rounded-full text-white flex items-center justify-center shadow-sm hover:scale-105 transition-transform ${
+          justAdded ? 'bg-[#15803D]' : 'bg-[#E03A26]'
+        }`}
       >
-        <Plus className="w-4 h-4 sm:w-5 sm:h-5" strokeWidth={2.5} />
+        {justAdded ? (
+          <Check className="w-3.5 h-3.5" strokeWidth={2.5} />
+        ) : (
+          <Plus className="w-3.5 h-3.5" strokeWidth={2.5} />
+        )}
       </button>
     </div>
   );
@@ -443,9 +416,8 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
   useEffect(() => {
     setActiveStoreSlug(initialStoreSlug || null);
   }, [initialStoreSlug]);
-  const mallBannerCollapsed = useScrollCollapse({ threshold: 48 });
 
-  // Search & Filter states
+  // Search, Filter & Sort states
   const [query, setQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [activeAisleId, setActiveAisleId] = useState<string | null>(null);
@@ -453,6 +425,12 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
   const [selectedTown, setSelectedTown] = useState('');
   const [dealsOnly, setDealsOnly] = useState(false);
   const [promoBrowseExpanded, setPromoBrowseExpanded] = useState(false);
+  const [mallSortBy, setMallSortBy] = useState<
+    'recommended' | 'lowest_price' | 'biggest_discount' | 'nearest_store'
+  >('recommended');
+  const [mallMobileMenuOpen, setMallMobileMenuOpen] = useState(false);
+  const [mallMoreOpen, setMallMoreOpen] = useState(false);
+  const [justAddedListingId, setJustAddedListingId] = useState<string | null>(null);
 
   const isSearchOrFilterActive = Boolean(
     query.trim() ||
@@ -663,6 +641,10 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
       ];
     });
     onNotify?.(`Added ${listing.product} to Bag`, 'ok');
+    setJustAddedListingId(listing.id);
+    window.setTimeout(() => {
+      setJustAddedListingId((cur) => (cur === listing.id ? null : cur));
+    }, 1600);
   };
 
   const updateCartQty = (businessId: string, skuId: string, delta: number) => {
@@ -1070,251 +1052,399 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
     return Array.from(new Set(base)).slice(0, 10);
   }, [categories]);
 
-  const renderInlineRowAdBanner = (rowIdx: number, adPool: SponsoredAd[]) => {
-    const themePalettes = [
-      {
-        bg: 'bg-gradient-to-r from-[#0284C7] via-[#0EA5E9] to-[#0369A1]',
-        cta: 'bg-[#FFFFFF] text-[#0369A1] hover:bg-[#F0F9FF]',
-        pill: 'bg-[#DC2626] text-white',
-      },
-      {
-        bg: 'bg-gradient-to-r from-[#0D9488] via-[#14B8A6] to-[#0F5132]',
-        cta: 'bg-[#FFFFFF] text-[#0F5132] hover:bg-[#ECFDF5]',
-        pill: 'bg-[#F59E0B] text-[#0F172A]',
-      },
-      {
-        bg: 'bg-gradient-to-r from-[#E85D04] via-[#EA580C] to-[#C2410C]',
-        cta: 'bg-[#FFFFFF] text-[#C2410C] hover:bg-[#FFF7ED]',
-        pill: 'bg-[#111827] text-white',
-      },
-      {
-        bg: 'bg-gradient-to-r from-[#0F5132] via-[#15803D] to-[#166534]',
-        cta: 'bg-[#FFFFFF] text-[#0F5132] hover:bg-[#ECFDF5]',
-        pill: 'bg-[#F59E0B] text-[#0F172A]',
-      },
-    ];
-    const theme = themePalettes[rowIdx % themePalettes.length];
+  const sortMallItems = useCallback(
+    (source: VendorListing[]) => {
+      if (mallSortBy === 'lowest_price') {
+        return [...source].sort(
+          (a, b) => effectiveListingUnitPrice(a).effective - effectiveListingUnitPrice(b).effective
+        );
+      }
+      if (mallSortBy === 'biggest_discount') {
+        return [...source].sort((a, b) => {
+          const pa = effectiveListingUnitPrice(a);
+          const pb = effectiveListingUnitPrice(b);
+          if (pb.discountPct !== pa.discountPct) return pb.discountPct - pa.discountPct;
+          if (pb.savedAmount !== pa.savedAmount) return pb.savedAmount - pa.savedAmount;
+          return pa.effective - pb.effective;
+        });
+      }
+      if (mallSortBy === 'nearest_store') {
+        const targetTown = selectedTown.trim().toLowerCase();
+        const targetCounty = selectedCounty !== 'All' ? selectedCounty.toLowerCase() : '';
+        return [...source].sort((a, b) => {
+          const score = (item: VendorListing) => {
+            let s = 0;
+            if (targetTown && item.town?.toLowerCase().includes(targetTown)) s += 10;
+            if (targetCounty && item.county?.toLowerCase() === targetCounty) s += 5;
+            return s;
+          };
+          const diff = score(b) - score(a);
+          if (diff !== 0) return diff;
+          return `${a.county} ${a.town} ${a.shop_name}`.localeCompare(
+            `${b.county} ${b.town} ${b.shop_name}`
+          );
+        });
+      }
+      return source;
+    },
+    [mallSortBy, selectedCounty, selectedTown]
+  );
 
-    if (adPool.length > 0) {
-      const ad = adPool[rowIdx % adPool.length];
-      const matchedStore = stores.find(
-        (s) => s.business_id === ad.owner_uid || s.shop_name === ad.sponsor
-      );
-      const savings = computePromoSavings(ad.original_price_kes, ad.promo_price_kes);
-      const imgUrl = resolveAdBannerImage(
-        ad.title,
-        ad.description,
-        ad.image_url || matchedStore?.banner_image_url
-      );
-      return (
-        <div
-          key={`row-ad-${ad.id}-${rowIdx}`}
-          className={`rounded-[12px] ${theme.bg} text-white px-4 py-3.5 sm:px-6 sm:py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 shadow-sm overflow-hidden`}
-        >
-          <div className="flex items-center gap-3.5 min-w-0 flex-1">
-            <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-[10px] overflow-hidden bg-white p-1 shrink-0 shadow-xs">
-              <img
-                src={imgUrl}
-                alt={ad.title}
-                referrerPolicy="no-referrer"
-                className="crisp-studio-img w-full h-full object-cover rounded-[7px]"
-              />
-            </div>
-            <div className="min-w-0 flex-1 space-y-1">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className={`px-2 py-0.5 rounded-full text-[10px] font-sans font-bold uppercase tracking-wide ${theme.pill}`}>
-                  {ad.promo_badge || (savings.hasDiscount ? `Save ${savings.discountPct}%` : 'Sponsored Offer')}
+  const sortedListings = useMemo(() => sortMallItems(listings), [listings, sortMallItems]);
+  const sortedStoreListings = useMemo(
+    () => sortMallItems(storeListings),
+    [storeListings, sortMallItems]
+  );
+
+  const handlePromoAdMessage = useCallback(
+    (
+      targetUid: string,
+      targetUsername: string,
+      topic?: string,
+      meta?: { shop_name?: string; icon?: string; role?: 'consumer' | 'vendor' | 'admin' }
+    ) => {
+      const matched =
+        listings.find((l) => l.vendor_uid === targetUid) ||
+        storeListings.find((l) => l.vendor_uid === targetUid) ||
+        flashDeals.find((l) => l.vendor_uid === targetUid);
+      if (matched) {
+        if (onMessageStore && isSignedIn) {
+          onMessageStore(matched);
+        } else {
+          openClaimModal(matched, 'message');
+        }
+        return;
+      }
+      onNotify?.(`Open store ${meta?.shop_name || targetUsername} to send an inquiry${topic ? ` (${topic})` : ''}`, 'ok');
+    },
+    [listings, storeListings, flashDeals, onMessageStore, isSignedIn, onNotify]
+  );
+
+  return (
+    <div className="min-h-screen bg-[#F4F5F7] text-[#0F172A]">
+      {/* ADAPTIVE HEADER: Mobile (<768px) compact bar + drawer + stacked search/filters; Desktop (>=768px) clean 2-tier header */}
+      <header className="sticky top-0 z-30 bg-white border-b border-gray-200 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+        {/* Tier 1: Brand + Primary Nav (>=768px) OR Brand + Bag + Hamburger (<768px) */}
+        <div className="max-w-[1440px] mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0 shrink-0">
+            {onBack && (
+              <button
+                type="button"
+                onClick={onBack}
+                className="p-1.5 rounded-lg border border-gray-200 text-gray-800 hover:bg-gray-100 transition-colors shrink-0"
+                title="Back to Maze App"
+              >
+                <ArrowLeft className="w-4 h-4" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={exitStoreToMall}
+              className="flex items-center gap-2 text-left min-w-0"
+            >
+              <div className="w-8 h-8 rounded-[9px] bg-[#E03A26] text-white flex items-center justify-center shrink-0">
+                <Store className="w-4 h-4" />
+              </div>
+              <div className="leading-none min-w-0">
+                <span className="text-sm sm:text-base font-extrabold tracking-tight text-gray-900 block truncate">
+                  Maze<span className="text-[#E03A26]">®</span> Mall
                 </span>
-                <span className="text-[11px] font-semibold text-white/90 truncate">
-                  {ad.shop_name || ad.sponsor}
-                  {ad.county ? ` · ${ad.county}` : ''}
+                <span className="hidden xl:block text-[10px] font-medium text-gray-500 mt-0.5">
+                  Merchant Catalogue
                 </span>
               </div>
-              <h3 className="text-sm sm:text-base font-extrabold leading-snug text-white line-clamp-1">
-                {ad.title}
-              </h3>
-              <p className="text-xs text-white/90 line-clamp-1">{ad.description}</p>
-            </div>
+            </button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            {savings.hasPromo && (
-              <div className="px-2.5 py-1 rounded-[8px] bg-black/20 font-mono tabular-nums flex items-baseline gap-1.5">
-                <span className="text-sm font-extrabold text-white">
-                  {formatKesAmount(savings.current)}
-                </span>
-                {savings.hasDiscount && (
-                  <span className="text-[11px] text-white/75 line-through">
-                    {formatKesAmount(savings.original)}
-                  </span>
-                )}
-              </div>
+          {/* Desktop Primary Nav (>=768px) */}
+          <nav className="hidden md:flex items-center gap-1 lg:gap-1.5" aria-label="Mall navigation">
+            {onBack && (
+              <button
+                type="button"
+                onClick={onBack}
+                className="px-3 py-1.5 rounded-lg text-xs lg:text-sm font-semibold text-gray-700 hover:bg-gray-100 hover:text-gray-900 whitespace-nowrap"
+              >
+                Prices
+              </button>
             )}
             <button
               type="button"
               onClick={() => {
-                if (matchedStore) openStore(matchedStore.store_slug);
-                else {
-                  setDealsOnly(true);
-                  setQuery(ad.sponsor || '');
-                }
+                setDealsOnly(false);
+                if (activeStoreSlug) exitStoreToMall();
+                document.getElementById('mall-catalog-grid')?.scrollIntoView({ behavior: 'smooth' });
               }}
-              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-extrabold whitespace-nowrap shadow-xs transition-colors ${theme.cta}`}
+              className={`px-3 py-1.5 rounded-lg text-xs lg:text-sm font-semibold whitespace-nowrap ${
+                !dealsOnly && !activeStoreSlug
+                  ? 'bg-[#E03A26] text-white shadow-xs'
+                  : 'text-gray-700 hover:bg-gray-100 hover:text-gray-900'
+              }`}
             >
-              <span>Shop Offer</span>
-              <ChevronRight className="w-3.5 h-3.5" />
+              Mall Catalog
             </button>
-          </div>
-        </div>
-      );
-    }
-
-    const dealPool = flashDeals.length > 0 ? flashDeals : [];
-    const deal = dealPool.length > 0 ? dealPool[rowIdx % dealPool.length] : null;
-    const store = !deal && stores.length > 0 ? stores[rowIdx % stores.length] : null;
-    if (!deal && !store) return null;
-
-    if (deal) {
-      const pr = effectiveListingUnitPrice(deal);
-      const slug = deal.store_slug || storeByUid.get(deal.vendor_uid)?.store_slug || deal.vendor_uid;
-      const imgUrl = resolveAdBannerImage(deal.product, deal.category, deal.image_url);
-      return (
-        <div
-          key={`row-deal-${deal.id}-${rowIdx}`}
-          className={`rounded-[12px] ${theme.bg} text-white px-4 py-3.5 sm:px-6 sm:py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 shadow-sm overflow-hidden`}
-        >
-          <div className="flex items-center gap-3.5 min-w-0 flex-1">
-            <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-[10px] overflow-hidden bg-white p-1 shrink-0 shadow-xs">
-              <img
-                src={imgUrl}
-                alt={deal.product}
-                referrerPolicy="no-referrer"
-                className="crisp-studio-img w-full h-full object-contain rounded-[7px]"
-              />
-            </div>
-            <div className="min-w-0 flex-1 space-y-1">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className={`px-2 py-0.5 rounded-full text-[10px] font-sans font-bold uppercase tracking-wide ${theme.pill}`}>
-                  {pr.discountPct > 0 ? `${pr.discountPct}% Off Deal` : (deal.promo_label || 'Store Offer')}
-                </span>
-                <span className="text-[11px] font-semibold text-white/90 truncate">
-                  {deal.shop_name} · {deal.town}
-                </span>
-              </div>
-              <h3 className="text-sm sm:text-base font-extrabold leading-snug text-white line-clamp-1">
-                {deal.product}
-              </h3>
-              <p className="text-xs text-white/90 line-clamp-1">
-                Direct merchant offer · Click &amp; Collect or Local Delivery
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <div className="px-2.5 py-1 rounded-[8px] bg-black/20 font-mono tabular-nums flex items-baseline gap-1.5">
-              <span className="text-sm font-extrabold text-white">
-                {formatKesAmount(pr.effective)}
-              </span>
-              {pr.regular > pr.effective && (
-                <span className="text-[11px] text-white/75 line-through">
-                  {formatKesAmount(pr.regular)}
-                </span>
-              )}
-            </div>
             <button
               type="button"
-              onClick={() => openStore(slug)}
-              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-extrabold whitespace-nowrap shadow-xs transition-colors ${theme.cta}`}
+              onClick={() => {
+                setDealsOnly(true);
+                if (activeStoreSlug) exitStoreToMall();
+                document.getElementById('mall-catalog-grid')?.scrollIntoView({ behavior: 'smooth' });
+              }}
+              className={`px-3 py-1.5 rounded-lg text-xs lg:text-sm font-semibold whitespace-nowrap ${
+                dealsOnly
+                  ? 'bg-[#E03A26] text-white shadow-xs'
+                  : 'text-gray-700 hover:bg-gray-100 hover:text-gray-900'
+              }`}
             >
-              <span>Visit Shop</span>
-              <ChevronRight className="w-3.5 h-3.5" />
+              Promos
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (activeStoreSlug) exitStoreToMall();
+                window.setTimeout(() => {
+                  document.getElementById('mall-stores-directory')?.scrollIntoView({ behavior: 'smooth' });
+                }, 60);
+              }}
+              className="px-3 py-1.5 rounded-lg text-xs lg:text-sm font-semibold text-gray-700 hover:bg-gray-100 hover:text-gray-900 whitespace-nowrap"
+            >
+              Stores
+            </button>
+            <button
+              type="button"
+              onClick={() => setLoyaltyModalOpen(true)}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs lg:text-sm font-semibold text-gray-700 hover:bg-gray-100 hover:text-gray-900 whitespace-nowrap"
+            >
+              <Award className="w-3.5 h-3.5 text-[#E03A26]" />
+              <span>Vouchers</span>
+              {savedVouchers.length > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full bg-[#FFEDD5] text-[#C2410C] text-[10px] font-bold tabular-nums">
+                  {savedVouchers.length}
+                </span>
+              )}
+            </button>
+
+            {/* Desktop More ▾ Dropdown */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setMallMoreOpen((p) => !p)}
+                className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs lg:text-sm font-semibold whitespace-nowrap ${
+                  mallMoreOpen
+                    ? 'bg-gray-900 text-white'
+                    : 'text-gray-700 hover:bg-gray-100 hover:text-gray-900'
+                }`}
+              >
+                <span>More</span>
+                <ChevronDown className={`w-3.5 h-3.5 transition-transform ${mallMoreOpen ? 'rotate-180' : ''}`} />
+              </button>
+              {mallMoreOpen && (
+                <div className="absolute right-0 mt-1.5 w-60 rounded-xl bg-white border border-gray-200 shadow-lg py-2 px-2 z-50 space-y-1.5">
+                  <p className="px-2 text-[10px] font-bold uppercase tracking-wider text-gray-400">
+                    Fulfillment Mode
+                  </p>
+                  <div className="grid grid-cols-2 gap-1 px-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFulfillmentMode('CLICK_COLLECT');
+                        setMallMoreOpen(false);
+                      }}
+                      className={`px-2 py-1.5 rounded-lg text-[11px] font-semibold ${
+                        fulfillmentMode === 'CLICK_COLLECT'
+                          ? 'bg-[#E03A26] text-white'
+                          : 'bg-gray-100 text-gray-700'
+                      }`}
+                    >
+                      Click &amp; Collect
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFulfillmentMode('LOCAL_DELIVERY');
+                        setMallMoreOpen(false);
+                      }}
+                      className={`px-2 py-1.5 rounded-lg text-[11px] font-semibold ${
+                        fulfillmentMode === 'LOCAL_DELIVERY'
+                          ? 'bg-[#E03A26] text-white'
+                          : 'bg-gray-100 text-gray-700'
+                      }`}
+                    >
+                      Local Delivery
+                    </button>
+                  </div>
+                  <div className="border-t border-gray-100 pt-1" />
+                  {onOpenDownloads && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMallMoreOpen(false);
+                        onOpenDownloads();
+                      }}
+                      className="w-full px-2.5 py-1.5 text-left rounded-lg text-xs font-semibold text-gray-700 hover:bg-gray-50 flex items-center gap-2"
+                    >
+                      <Download className="w-3.5 h-3.5 text-gray-500" />
+                      <span>Get Mobile &amp; Desktop App</span>
+                    </button>
+                  )}
+                  {onOpenLogin && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMallMoreOpen(false);
+                        onOpenLogin();
+                      }}
+                      className="w-full px-2.5 py-1.5 text-left rounded-lg text-xs font-semibold text-gray-700 hover:bg-gray-50 flex items-center gap-2"
+                    >
+                      <User className="w-3.5 h-3.5 text-gray-500" />
+                      <span>{isSignedIn && shopperUsername ? `@${shopperUsername}` : 'Sign In / Account'}</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </nav>
+
+          {/* Right Strip: Desktop Account + Mobile Bag & Hamburger */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onOpenLogin && (
+              <button
+                type="button"
+                onClick={onOpenLogin}
+                className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-gray-900 text-white text-xs font-semibold hover:bg-gray-800 transition-colors"
+              >
+                <User className="w-3.5 h-3.5" />
+                <span className="max-w-[85px] truncate">
+                  {isSignedIn && shopperUsername ? `@${shopperUsername}` : 'Sign In'}
+                </span>
+              </button>
+            )}
+
+            {/* Mobile (<768px): Basket / Bag Pill */}
+            <button
+              type="button"
+              onClick={() => {
+                setPlacedOrders(null);
+                setBagOpen(true);
+              }}
+              className="md:hidden inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-[#E03A26] text-white text-xs font-bold shadow-xs tabular-nums"
+            >
+              <ShoppingBag className="w-3.5 h-3.5" />
+              <span>Bag</span>
+              <span className="px-1.5 py-0.2 rounded-full bg-white/25 text-white text-[10px]">
+                {totalBagCount}
+              </span>
+            </button>
+
+            {/* Mobile (<768px): Hamburger Toggle */}
+            <button
+              type="button"
+              onClick={() => setMallMobileMenuOpen((p) => !p)}
+              aria-label={mallMobileMenuOpen ? 'Close navigation drawer' : 'Open navigation drawer'}
+              aria-expanded={mallMobileMenuOpen}
+              className="md:hidden inline-flex items-center justify-center w-9 h-9 rounded-lg border border-gray-200 bg-white text-gray-800"
+            >
+              {mallMobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
             </button>
           </div>
         </div>
-      );
-    }
 
-    if (store) {
-      return (
-        <div
-          key={`row-store-${store.business_id}-${rowIdx}`}
-          className={`rounded-[12px] ${theme.bg} text-white px-4 py-3.5 sm:px-6 sm:py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 shadow-sm overflow-hidden`}
-        >
-          <div className="flex items-center gap-3.5 min-w-0 flex-1">
-            <StoreAvatar name={store.shop_name} icon={store.icon} size="md" />
-            <div className="min-w-0 flex-1 space-y-0.5">
-              <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-sans font-bold uppercase tracking-wide ${theme.pill}`}>
-                Verified Merchant Showcase
-              </span>
-              <h3 className="text-sm sm:text-base font-extrabold leading-snug text-white truncate">
-                {store.shop_name} · {store.town}
-              </h3>
-              <p className="text-xs text-white/90 truncate">
-                {store.business_type} · {store.listing_count} live catalog items
-              </p>
+        {/* Mobile Drawer (<768px) */}
+        {mallMobileMenuOpen && (
+          <div className="md:hidden border-t border-gray-200 bg-white px-3 py-3 space-y-2.5 shadow-lg">
+            <div className="grid grid-cols-2 gap-2">
+              {onBack && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMallMobileMenuOpen(false);
+                    onBack();
+                  }}
+                  className="flex items-center gap-2 px-3 py-2 rounded-xl bg-gray-50 border border-gray-200 text-xs font-semibold text-gray-800"
+                >
+                  <ArrowLeft className="w-4 h-4 text-[#E03A26]" />
+                  <span>Live Prices</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setMallMobileMenuOpen(false);
+                  setLoyaltyModalOpen(true);
+                }}
+                className="flex items-center gap-2 px-3 py-2 rounded-xl bg-gray-50 border border-gray-200 text-xs font-semibold text-gray-800"
+              >
+                <Award className="w-4 h-4 text-[#E03A26]" />
+                <span>Vouchers ({savedVouchers.length})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMallMobileMenuOpen(false);
+                  setDealsOnly((d) => !d);
+                  if (activeStoreSlug) exitStoreToMall();
+                }}
+                className={`flex items-center gap-2 px-3 py-2 rounded-xl border text-xs font-semibold ${
+                  dealsOnly
+                    ? 'bg-[#E03A26] border-[#E03A26] text-white'
+                    : 'bg-gray-50 border-gray-200 text-gray-800'
+                }`}
+              >
+                <Tag className="w-4 h-4" />
+                <span>Promo Deals</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMallMobileMenuOpen(false);
+                  if (activeStoreSlug) exitStoreToMall();
+                  window.setTimeout(() => {
+                    document.getElementById('mall-stores-directory')?.scrollIntoView({ behavior: 'smooth' });
+                  }, 60);
+                }}
+                className="flex items-center gap-2 px-3 py-2 rounded-xl bg-gray-50 border border-gray-200 text-xs font-semibold text-gray-800"
+              >
+                <Store className="w-4 h-4 text-[#E03A26]" />
+                <span>All Stores</span>
+              </button>
+            </div>
+            <div className="flex items-center gap-2 pt-1 border-t border-gray-100">
+              {onOpenLogin && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMallMobileMenuOpen(false);
+                    onOpenLogin();
+                  }}
+                  className="flex-1 px-3 py-2 rounded-xl bg-gray-900 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                >
+                  <User className="w-3.5 h-3.5" />
+                  <span>{isSignedIn && shopperUsername ? `@${shopperUsername}` : 'Sign In'}</span>
+                </button>
+              )}
+              {onOpenDownloads && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMallMobileMenuOpen(false);
+                    onOpenDownloads();
+                  }}
+                  className="flex-1 px-3 py-2 rounded-xl border border-gray-200 bg-white text-xs font-semibold text-gray-800 inline-flex items-center justify-center gap-1.5"
+                >
+                  <Download className="w-3.5 h-3.5 text-[#E03A26]" />
+                  <span>Get App</span>
+                </button>
+              )}
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => openStore(store.store_slug)}
-            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-extrabold whitespace-nowrap shadow-xs transition-colors shrink-0 ${theme.cta}`}
-          >
-            <span>Open Storefront</span>
-            <ChevronRight className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      );
-    }
-    return null;
-  };
+        )}
 
-  return (
-    <div className="min-h-screen bg-[#FBF9F5] text-[#0F172A]">
-      {/* ---------------- (a) TOP UTILITY & DISCOVERY BAR (Naivas / Quickmart Supermarket Aesthetic) ---------------- */}
-      <header className="sticky top-0 z-30 bg-[#FFFFFF] border-b border-[#E2E8F0] shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
-        {/* Top Slim Supermarket Utility Strip — deep forest green */}
-        <div
-          className={`bg-[#0D4A2E] text-white text-[11px] sm:text-xs transition-all duration-200 overflow-hidden md:overflow-visible ${
-            mallBannerCollapsed
-              ? 'max-h-0 opacity-0 md:max-h-24 md:opacity-100'
-              : 'max-h-32 opacity-100'
-          }`}
-        >
-          <div className="max-w-[1320px] mx-auto px-3 sm:px-6 py-1.5 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2 sm:gap-3">
-              {/* Click & Collect / Local Delivery Toggle */}
-              <div
-                role="group"
-                aria-label="Fulfillment Mode"
-                className="inline-flex items-center rounded-[7px] bg-[#093621] p-0.5 border border-[#196E47]"
-              >
-                <button
-                  type="button"
-                  onClick={() => setFulfillmentMode('CLICK_COLLECT')}
-                  className={`px-2.5 py-0.5 rounded-[5px] font-semibold transition-colors ${
-                    fulfillmentMode === 'CLICK_COLLECT'
-                      ? 'bg-[#E85D04] text-white shadow-xs'
-                      : 'text-emerald-100/85 hover:text-white'
-                  }`}
-                >
-                  Click &amp; Collect
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setFulfillmentMode('LOCAL_DELIVERY')}
-                  className={`px-2.5 py-0.5 rounded-[5px] font-semibold transition-colors ${
-                    fulfillmentMode === 'LOCAL_DELIVERY'
-                      ? 'bg-[#E85D04] text-white shadow-xs'
-                      : 'text-emerald-100/85 hover:text-white'
-                  }`}
-                >
-                  Local Delivery
-                </button>
-              </div>
-
-              {/* Town / County Location Selector */}
-              <div className="inline-flex items-center gap-1.5 text-emerald-50">
-                <MapPin className="w-3.5 h-3.5 text-[#FBBF24] shrink-0" />
+        {/* Tier 2 Search & Location Bar: Desktop 1-row (All Counties, All Towns, Search, Bag) & Mobile stacked Search + scrolling pills */}
+        <div className="bg-[#E03A26] text-white">
+          <div className="max-w-[1440px] mx-auto px-3 sm:px-6 py-2.5">
+            {/* Desktop (>=768px): All Counties, All Towns, Search Bar, and Bag Pill on one aligned row */}
+            <div className="hidden md:flex items-center gap-2.5">
+              <div className="inline-flex items-center rounded-lg bg-white text-gray-900 px-2.5 h-10 shrink-0">
+                <MapPin className="w-3.5 h-3.5 text-[#E03A26] mr-1.5 shrink-0" />
                 <select
                   aria-label="Select County"
                   value={selectedCounty}
@@ -1323,20 +1453,169 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                     setSelectedTown('');
                     if (activeStoreSlug) exitStoreToMall();
                   }}
-                  className="bg-transparent text-white font-semibold focus:outline-none cursor-pointer pr-1"
+                  className="bg-transparent text-xs font-semibold text-gray-900 focus:outline-none cursor-pointer pr-1 max-w-[130px] truncate"
                 >
-                  <option value="All" className="text-[#0F172A]">
-                    All 47 Counties
-                  </option>
+                  <option value="All">All Counties</option>
                   {Array.from(new Set([...counties, ...KENYA_COUNTIES.map((k) => k.name)])).map(
                     (c) => (
-                      <option key={c} value={c} className="text-[#0F172A]">
+                      <option key={c} value={c}>
                         {c}
                       </option>
                     )
                   )}
                 </select>
-                {selectedCounty !== 'All' && townOptions.length > 0 && (
+              </div>
+
+              <div className="inline-flex items-center rounded-lg bg-white text-gray-900 px-2.5 h-10 shrink-0">
+                <select
+                  aria-label="Select Town"
+                  value={selectedTown}
+                  onChange={(e) => {
+                    setSelectedTown(e.target.value);
+                    if (activeStoreSlug) exitStoreToMall();
+                  }}
+                  className="bg-transparent text-xs font-semibold text-gray-900 focus:outline-none cursor-pointer pr-1 max-w-[130px] truncate"
+                >
+                  <option value="">All Towns</option>
+                  {townOptions.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="relative flex items-center flex-1 min-w-0">
+                <Search className="w-4 h-4 text-gray-400 absolute left-3 pointer-events-none" />
+                <input
+                  type="text"
+                  inputMode="search"
+                  enterKeyHint="search"
+                  value={query}
+                  onChange={(e) => {
+                    setQuery(e.target.value);
+                    setPromoBrowseExpanded(false);
+                    if (activeStoreSlug) exitStoreToMall();
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      setPromoBrowseExpanded(false);
+                      void loadDirectory();
+                    }
+                  }}
+                  placeholder="Search merchant catalogue, products, services, or promos..."
+                  className="w-full h-10 pl-9 pr-20 rounded-lg bg-white text-sm text-gray-900 placeholder:text-gray-400 focus:outline-none"
+                />
+                {query && (
+                  <button
+                    type="button"
+                    onClick={() => setQuery('')}
+                    className="absolute right-14 p-1 rounded text-gray-400 hover:text-gray-700"
+                    aria-label="Clear search"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPromoBrowseExpanded(false);
+                    void loadDirectory();
+                  }}
+                  className="absolute right-1.5 px-3 py-1 rounded-md bg-[#E03A26] hover:bg-[#C8321F] text-white text-xs font-bold whitespace-nowrap"
+                >
+                  Find
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setPlacedOrders(null);
+                  setBagOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 h-10 rounded-full bg-gray-900 hover:bg-gray-800 text-white text-xs font-bold whitespace-nowrap shrink-0 transition-colors tabular-nums shadow-xs"
+              >
+                <ShoppingBag className="w-4 h-4" />
+                <span>Basket</span>
+                <span className="px-1.5 py-0.5 rounded-full bg-[#E03A26] text-white text-[10px] font-bold leading-none">
+                  {totalBagCount}
+                </span>
+              </button>
+            </div>
+
+            {/* Mobile (<768px): Stacked Search Input + Horizontal-Scrolling Location/Filter Pills */}
+            <div className="md:hidden space-y-2">
+              <div className="relative flex items-center w-full">
+                <Search className="w-4 h-4 text-gray-400 absolute left-3 pointer-events-none" />
+                <input
+                  type="text"
+                  inputMode="search"
+                  enterKeyHint="search"
+                  value={query}
+                  onChange={(e) => {
+                    setQuery(e.target.value);
+                    setPromoBrowseExpanded(false);
+                    if (activeStoreSlug) exitStoreToMall();
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      setPromoBrowseExpanded(false);
+                      void loadDirectory();
+                    }
+                  }}
+                  placeholder="Search merchant products, stores..."
+                  className="w-full h-10 pl-9 pr-16 rounded-lg bg-white text-sm text-gray-900 placeholder:text-gray-400 focus:outline-none"
+                />
+                {query && (
+                  <button
+                    type="button"
+                    onClick={() => setQuery('')}
+                    className="absolute right-12 p-1 rounded text-gray-400 hover:text-gray-700"
+                    aria-label="Clear search"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPromoBrowseExpanded(false);
+                    void loadDirectory();
+                  }}
+                  className="absolute right-1.5 px-2.5 py-1 rounded-md bg-[#E03A26] text-white text-xs font-bold"
+                >
+                  Go
+                </button>
+              </div>
+
+              <div className="flex overflow-x-auto whitespace-nowrap gap-1.5 pb-0.5 no-scrollbar items-center">
+                <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-white text-gray-900 text-xs font-semibold shrink-0">
+                  <MapPin className="w-3 h-3 text-[#E03A26] shrink-0" />
+                  <select
+                    aria-label="Select County"
+                    value={selectedCounty}
+                    onChange={(e) => {
+                      setSelectedCounty(e.target.value);
+                      setSelectedTown('');
+                      if (activeStoreSlug) exitStoreToMall();
+                    }}
+                    className="bg-transparent text-xs font-semibold text-gray-900 focus:outline-none max-w-[115px]"
+                  >
+                    <option value="All">All Counties</option>
+                    {Array.from(new Set([...counties, ...KENYA_COUNTIES.map((k) => k.name)])).map(
+                      (c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      )
+                    )}
+                  </select>
+                </label>
+
+                <label className="inline-flex items-center px-2.5 py-1.5 rounded-full bg-white text-gray-900 text-xs font-semibold shrink-0">
                   <select
                     aria-label="Select Town"
                     value={selectedTown}
@@ -1344,212 +1623,44 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                       setSelectedTown(e.target.value);
                       if (activeStoreSlug) exitStoreToMall();
                     }}
-                    className="bg-transparent text-[#FDE68A] font-semibold focus:outline-none cursor-pointer"
+                    className="bg-transparent text-xs font-semibold text-gray-900 focus:outline-none max-w-[105px]"
                   >
-                    <option value="" className="text-[#0F172A]">
-                      All Towns
-                    </option>
+                    <option value="">All Towns</option>
                     {townOptions.map((t) => (
-                      <option key={t} value={t} className="text-[#0F172A]">
+                      <option key={t} value={t}>
                         {t}
                       </option>
                     ))}
                   </select>
-                )}
+                </label>
+
+                <button
+                  type="button"
+                  onClick={() => setDealsOnly((cur) => !cur)}
+                  className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-bold shrink-0 ${
+                    dealsOnly
+                      ? 'bg-gray-900 text-white'
+                      : 'bg-white/20 text-white border border-white/40'
+                  }`}
+                >
+                  <Tag className="w-3 h-3" />
+                  <span>Deals Only</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setFulfillmentMode((m) =>
+                      m === 'CLICK_COLLECT' ? 'LOCAL_DELIVERY' : 'CLICK_COLLECT'
+                    )
+                  }
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-white/20 text-white border border-white/40 text-xs font-semibold shrink-0"
+                >
+                  <Truck className="w-3 h-3" />
+                  <span>{fulfillmentMode === 'LOCAL_DELIVERY' ? 'Local Delivery' : 'Click & Collect'}</span>
+                </button>
               </div>
             </div>
-
-            <div className="flex items-center gap-2.5 sm:gap-4">
-              {onOpenDownloads && (
-                <button
-                  type="button"
-                  onClick={onOpenDownloads}
-                  className="inline-flex items-center gap-1 text-emerald-100 hover:text-white font-medium transition-colors"
-                >
-                  <Download className="w-3.5 h-3.5 text-[#FDE68A]" />
-                  <span className="hidden xs:inline">Get App</span>
-                </button>
-              )}
-              {onOpenLogin && (
-                <button
-                  type="button"
-                  onClick={onOpenLogin}
-                  className="inline-flex items-center gap-1 text-emerald-50 hover:text-white font-semibold transition-colors"
-                >
-                  <User className="w-3.5 h-3.5 text-emerald-200" />
-                  <span className="max-w-[90px] truncate">
-                    {isSignedIn && shopperUsername ? `@${shopperUsername}` : 'Sign In'}
-                  </span>
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  setPlacedOrders(null);
-                  setBagOpen(true);
-                }}
-                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-[5px] bg-[#E85D04] hover:bg-[#C2410C] text-white font-semibold font-mono tabular-nums transition-colors"
-              >
-                <ShoppingBag className="w-3 h-3" />
-                <span>Cart ({totalBagCount})</span>
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Main Header: Brand Row (collapses on mobile scroll-down) + Always-Pinned Search Bar */}
-        <div className="max-w-[1320px] mx-auto px-3 sm:px-6 py-2.5 sm:py-3 flex flex-wrap md:flex-nowrap items-center justify-between gap-2 sm:gap-5">
-          <div
-            className={`flex items-center justify-between w-full md:w-auto gap-2 shrink-0 transition-all duration-200 overflow-hidden md:overflow-visible ${
-              mallBannerCollapsed
-                ? 'max-h-0 opacity-0 md:max-h-20 md:opacity-100'
-                : 'max-h-20 opacity-100'
-            }`}
-          >
-            <div className="flex items-center gap-2 min-w-0">
-              {onBack && (
-                <button
-                  type="button"
-                  onClick={onBack}
-                  className="p-2 -ml-0.5 rounded-[8px] border border-[#E2E8F0] text-[#0F172A] hover:bg-[#F5F5F4] transition-colors shrink-0"
-                  title="Back to Maze App"
-                >
-                  <ArrowLeft className="w-4 h-4" />
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={exitStoreToMall}
-                className="flex items-center gap-2.5 text-left min-w-0"
-              >
-                <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-[9px] bg-[#0F5132] text-white flex items-center justify-center shrink-0 shadow-xs">
-                  <Store className="w-4 h-4 sm:w-5 sm:h-5" />
-                </div>
-                <div className="leading-none min-w-0">
-                  <span className="text-base sm:text-xl font-extrabold tracking-tight text-[#0F172A] block truncate">
-                    Maze<span className="text-[#0F5132]">®</span>{' '}
-                    <span className="text-[#E85D04]">Mall</span>
-                  </span>
-                  <span className="hidden sm:block text-[11px] font-semibold text-[#64748B] mt-0.5">
-                    Verified Kenyan Stores &amp; Supermarkets
-                  </span>
-                </div>
-              </button>
-            </div>
-
-            <div className="flex md:hidden items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => setLoyaltyModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[8px] border border-[#E2E8F0] bg-[#F8FAFC] text-[#0F172A] text-xs font-semibold min-h-[36px]"
-              >
-                <Award className="w-3.5 h-3.5 text-[#E85D04] shrink-0" />
-                <span className="font-mono tabular-nums font-semibold">
-                  {savedVouchers.length}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setPlacedOrders(null);
-                  setBagOpen(true);
-                }}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[8px] bg-[#E85D04] text-white text-xs font-semibold min-h-[36px] font-mono tabular-nums"
-              >
-                <ShoppingBag className="w-3.5 h-3.5" />
-                <span className="px-1.5 py-0.5 rounded-[4px] bg-[#FFFFFF] text-[#E85D04] text-[10px] font-bold leading-none">
-                  {totalBagCount}
-                </span>
-              </button>
-            </div>
-          </div>
-
-          <div className="w-full md:flex-1 max-w-2xl flex items-center gap-1.5 min-w-0">
-            <div className="relative flex items-center flex-1 min-w-0">
-              <Search className="w-4 h-4 text-[#64748B] absolute left-3.5 pointer-events-none" />
-              <input
-                type="text"
-                inputMode="search"
-                enterKeyHint="search"
-                value={query}
-                onChange={(e) => {
-                  setQuery(e.target.value);
-                  setPromoBrowseExpanded(false);
-                  if (activeStoreSlug) exitStoreToMall();
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    setPromoBrowseExpanded(false);
-                    void loadDirectory();
-                  }
-                }}
-                placeholder="Search products, services, promos, or stores..."
-                className="w-full pl-10 pr-[5.75rem] py-2 rounded-[9px] border border-[#CBD5E1] bg-[#F8FAFC] focus:bg-[#FFFFFF] text-sm text-[#0F172A] placeholder:text-[#64748B] focus:outline-none focus:border-[#0F5132] min-h-[42px] transition-colors"
-              />
-              {query && (
-                <button
-                  type="button"
-                  onClick={() => setQuery('')}
-                  className="absolute right-[4.35rem] p-1.5 rounded-[5px] text-[#64748B] hover:text-[#0F172A] hover:bg-[#E2E8F0]/60 transition-colors"
-                  aria-label="Clear search"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  setPromoBrowseExpanded(false);
-                  void loadDirectory();
-                }}
-                className="absolute right-1.5 px-3.5 py-1.5 rounded-[6px] bg-[#0F5132] hover:bg-[#0B3D26] text-white text-xs font-bold min-h-[32px] whitespace-nowrap shrink-0 transition-colors"
-              >
-                Find
-              </button>
-            </div>
-            {mallBannerCollapsed && (
-              <button
-                type="button"
-                onClick={() => {
-                  setPlacedOrders(null);
-                  setBagOpen(true);
-                }}
-                aria-label="Open Bag"
-                className="md:hidden inline-flex items-center gap-1 px-2.5 min-h-[42px] rounded-[8px] bg-[#E85D04] text-white text-xs font-semibold font-mono tabular-nums shrink-0"
-              >
-                <ShoppingBag className="w-3.5 h-3.5" />
-                <span>{totalBagCount}</span>
-              </button>
-            )}
-          </div>
-
-          <div className="hidden md:flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => setLoyaltyModalOpen(true)}
-              className="inline-flex items-center gap-2 px-3 py-2 rounded-[8px] border border-[#E2E8F0] bg-[#F8FAFC] hover:bg-[#F1F5F9] text-[#0F172A] text-xs font-semibold transition-colors min-h-[42px]"
-            >
-              <Award className="w-4 h-4 text-[#E85D04] shrink-0" />
-              <span>Vouchers:</span>
-              <span className="font-mono tabular-nums font-bold">
-                {savedVouchers.length} ({loyaltyPointsTotal} pts)
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setPlacedOrders(null);
-                setBagOpen(true);
-              }}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[8px] bg-[#E85D04] hover:bg-[#C2410C] text-white text-xs sm:text-sm font-bold transition-colors min-h-[42px] font-mono tabular-nums shadow-xs"
-            >
-              <ShoppingBag className="w-4 h-4" />
-              <span>Bag</span>
-              <span className="px-1.5 py-0.5 rounded-[5px] bg-[#FFFFFF] text-[#E85D04] text-[11px] font-bold leading-none">
-                {totalBagCount}
-              </span>
-            </button>
           </div>
         </div>
       </header>
@@ -1702,32 +1813,82 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   </div>
                 )}
 
-                <div className="space-y-3 sm:space-y-4">
-                  <div className="flex items-center justify-between">
-                    <h2 className="text-base sm:text-lg font-semibold text-[#111827]">Store Catalog</h2>
-                    <span className="text-xs font-semibold text-[#6B7280] font-mono tabular-nums">
-                      {storeListings.length} items available
-                    </span>
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="text-base sm:text-lg font-bold text-gray-900">Store Catalog</h2>
+                    <div className="flex items-center gap-3 text-xs sm:text-sm">
+                      <span className="font-medium text-gray-600 tabular-nums">
+                        Showing <strong className="text-gray-900">{sortedStoreListings.length}</strong> items
+                      </span>
+                      <label className="inline-flex items-center gap-1.5 text-gray-600 shrink-0">
+                        <span className="text-xs font-medium text-gray-500">Sort by:</span>
+                        <select
+                          value={mallSortBy}
+                          onChange={(e) =>
+                            setMallSortBy(
+                              e.target.value as
+                                | 'recommended'
+                                | 'lowest_price'
+                                | 'biggest_discount'
+                                | 'nearest_store'
+                            )
+                          }
+                          aria-label="Sort store catalog"
+                          className="rounded-lg border border-gray-200 bg-white px-2.5 py-1 text-xs font-semibold text-gray-800 focus:outline-none focus:border-[#E03A26] cursor-pointer"
+                        >
+                          <option value="recommended">Recommended</option>
+                          <option value="lowest_price">Lowest Price</option>
+                          <option value="biggest_discount">Biggest Discount</option>
+                          <option value="nearest_store">Nearest Store</option>
+                        </select>
+                      </label>
+                    </div>
                   </div>
 
-                  {storeListings.length === 0 ? (
-                    <div className="rounded-[10px] border border-[#E5E7EB] bg-[#FFFFFF] p-10 text-center text-sm text-[#6B7280]">
+                  {sortedStoreListings.length === 0 ? (
+                    <div className="rounded-xl border border-gray-200 bg-white p-10 text-center text-sm text-gray-500">
                       This merchant has not published catalog items yet.
                     </div>
                   ) : (
                     <div className="space-y-4">
-                      {chunkMallRows(storeListings, 6).map((rowItems, rowIdx, allRows) => (
-                        <React.Fragment key={`store-row-${rowIdx}`}>
-                          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2.5 sm:gap-4">
-                            {rowItems.map((item) => {
-                              const pr = effectiveListingUnitPrice(item);
-                              const stockBadge = getStockPillBadge(item, pr.hasDeal);
-                              return (
-                                <article
-                                  key={item.id}
-                                  className="group rounded-[12px] border border-[#EDE8DF] bg-[#FFFFFF] overflow-hidden flex flex-col justify-between transition-all hover:border-[#0F5132] hover:shadow-sm"
-                                >
-                                  <div>
+                      {chunkMallRows(sortedStoreListings, 18).map((batchItems, batchIdx, allBatches) => {
+                        const adSource = storeAds.length > 0 ? storeAds : ads;
+                        const rotatedAds =
+                          adSource.length > 0
+                            ? Array.from({ length: Math.min(3, adSource.length) }, (_, offset) =>
+                                adSource[(batchIdx * 2 + offset) % adSource.length]
+                              )
+                            : [];
+                        const storePromoPool = sortedStoreListings.filter(
+                          (item) =>
+                            effectiveListingUnitPrice(item).hasDeal ||
+                            Boolean(item.promo_label && item.promo_label.trim())
+                        );
+                        const rotatedPromoListings =
+                          storePromoPool.length > 0
+                            ? Array.from(
+                                { length: Math.min(4, storePromoPool.length) },
+                                (_, offset) =>
+                                  storePromoPool[(batchIdx * 2 + offset) % storePromoPool.length]
+                              )
+                            : [];
+                        const showPromoBand =
+                          (rotatedAds.length > 0 || rotatedPromoListings.length > 0) &&
+                          (batchIdx < allBatches.length - 1 ||
+                            (allBatches.length === 1 && sortedStoreListings.length >= 6));
+
+                        return (
+                          <React.Fragment key={`store-batch-${batchIdx}`}>
+                            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2.5 sm:gap-3.5">
+                              {batchItems.map((item) => {
+                                const pr = effectiveListingUnitPrice(item);
+                                const stockBadge = getStockPillBadge(item);
+                                return (
+                                  <article
+                                    key={item.id}
+                                    onClick={() => openClaimModal(item, 'voucher')}
+                                    className="group rounded-xl border border-[#E5E7EB] bg-white overflow-hidden flex flex-col cursor-pointer hover:shadow-md hover:border-gray-300 transition-all min-w-0"
+                                  >
                                     <ProductCardMedia
                                       imageUrl={item.image_url}
                                       title={item.product}
@@ -1736,50 +1897,46 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                                       promoLabel={item.promo_label}
                                       discountPct={pr.discountPct}
                                       stockBadge={stockBadge}
+                                      justAdded={justAddedListingId === item.id}
                                       onQuickAdd={() => handleAddToBag(item)}
                                     />
-                                    <div className="p-2.5 sm:p-3 space-y-1.5">
-                                      <PromoPriceDisplay
-                                        hasDeal={pr.hasDeal}
-                                        effective={pr.effective}
-                                        regular={pr.regular}
-                                        savedAmount={pr.savedAmount}
-                                      />
-                                      <h3 className="text-xs sm:text-sm font-semibold text-[#111827] line-clamp-2 min-h-[2rem] sm:min-h-[2.5rem] leading-snug">
-                                        {item.product}
-                                      </h3>
-                                      <div className="flex items-center justify-between gap-1.5">
-                                        <div className="flex items-center gap-1 text-[10px] sm:text-xs text-[#6B7280] truncate min-w-0">
-                                          <Store className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-[#0F5132] shrink-0" />
-                                          <span className="font-medium text-[#111827] truncate">
-                                            {storeDetail.shop_name}
-                                          </span>
-                                        </div>
-                                        {pr.hasDeal && (
-                                          <span className={`px-2 py-0.5 rounded-full text-[9.5px] font-sans font-semibold shrink-0 ${stockBadge.className}`}>
-                                            {stockBadge.label}
-                                          </span>
-                                        )}
+                                    <div className="p-2.5 space-y-1 flex-1 flex flex-col justify-between min-w-0">
+                                      <div className="space-y-1">
+                                        <PromoPriceDisplay
+                                          hasDeal={pr.hasDeal}
+                                          effective={pr.effective}
+                                          regular={pr.regular}
+                                        />
+                                        <h3 className="text-xs sm:text-sm font-medium text-gray-800 leading-snug line-clamp-2 min-h-[2.4em] group-hover:text-[#E03A26] transition-colors">
+                                          {item.product}
+                                        </h3>
+                                      </div>
+                                      <div className="text-[11px] text-gray-500 truncate pt-1 border-t border-gray-100 flex items-center gap-1">
+                                        <Store className="w-3 h-3 shrink-0 text-gray-400" />
+                                        <span className="truncate">
+                                          {storeDetail.shop_name}
+                                          {storeDetail.town ? ` · ${storeDetail.town}` : ''}
+                                        </span>
                                       </div>
                                     </div>
-                                  </div>
-                                  <div className="px-2.5 pb-2.5 sm:px-3 sm:pb-3">
-                                    <button
-                                      type="button"
-                                      onClick={() => openClaimModal(item, 'voucher')}
-                                      className="w-full py-1.5 px-2 sm:py-2 sm:px-3 rounded-[8px] border border-[#D1FAE5] bg-[#ECFDF5] hover:bg-[#0F5132] hover:border-[#0F5132] hover:text-white text-[#0F5132] text-xs font-semibold transition-colors min-h-[32px] sm:min-h-[36px] truncate"
-                                    >
-                                      Message
-                                    </button>
-                                  </div>
-                                </article>
-                              );
-                            })}
-                          </div>
-                          {rowIdx < allRows.length - 1 &&
-                            renderInlineRowAdBanner(rowIdx, storeAds.length > 0 ? storeAds : ads)}
-                        </React.Fragment>
-                      ))}
+                                  </article>
+                                );
+                              })}
+                            </div>
+                            {showPromoBand && (
+                              <SponsoredAdBanner
+                                ads={rotatedAds}
+                                promoListings={rotatedPromoListings}
+                                variant="row_break"
+                                themeIndex={batchIdx}
+                                onMessageUser={handlePromoAdMessage}
+                                onSelectPromoListing={(lst) => openClaimModal(lst, 'voucher')}
+                                onQuickAddPromoListing={(lst) => handleAddToBag(lst)}
+                              />
+                            )}
+                          </React.Fragment>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -2022,9 +2179,9 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   </div>
                 </section>
 
-                {/* Quick Category Buttons + Deals Filter Strip */}
-                <section className="flex flex-wrap items-center justify-between gap-2 border-y border-[#E5E7EB] py-3">
-                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 max-w-full">
+                {/* Single-Row Horizontal Category Strip (never wraps into multiple rows) */}
+                <section className="flex items-center justify-between gap-2 border-y border-gray-200 py-1 bg-white px-2 rounded-xl">
+                  <div className="flex overflow-x-auto whitespace-nowrap gap-2 py-2 no-scrollbar flex-1 min-w-0">
                     {navCategories.map((cat) => {
                       const active = selectedCategory === cat;
                       return (
@@ -2035,10 +2192,10 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                             setSelectedCategory(cat);
                             setActiveAisleId(null);
                           }}
-                          className={`px-3.5 py-1.5 rounded-[7px] border text-xs font-semibold whitespace-nowrap shrink-0 transition-colors min-h-[34px] ${
+                          className={`px-3.5 py-1.5 rounded-full border text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
                             active
-                              ? 'bg-[#0F5132] border-[#0F5132] text-white shadow-xs'
-                              : 'bg-[#FFFFFF] border-[#E5E7EB] text-[#334155] hover:bg-[#F8FAFC] hover:text-[#0F172A]'
+                              ? 'bg-[#E03A26] border-[#E03A26] text-white shadow-xs'
+                              : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50 hover:border-gray-300'
                           }`}
                         >
                           {cat}
@@ -2049,29 +2206,29 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setDealsOnly((cur) => !cur)}
-                    className={`px-3.5 py-1.5 rounded-[7px] border text-xs font-bold inline-flex items-center gap-1.5 transition-colors min-h-[34px] shrink-0 whitespace-nowrap ${
+                    className={`hidden sm:inline-flex px-3 py-1.5 rounded-full border text-xs font-bold items-center gap-1.5 transition-colors shrink-0 whitespace-nowrap ${
                       dealsOnly
-                        ? 'bg-[#DC2626] border-[#DC2626] text-white shadow-xs'
-                        : 'bg-[#FFFFFF] border-[#DC2626] text-[#DC2626] hover:bg-[#FEF2F2]'
+                        ? 'bg-[#E03A26] border-[#E03A26] text-white'
+                        : 'bg-white border-red-200 text-[#E03A26] hover:bg-red-50'
                     }`}
                   >
                     <Tag className="w-3.5 h-3.5" />
-                    {dealsOnly ? 'Showing Flash Deals Only' : 'Filter Promo Deals'}
+                    {dealsOnly ? 'Flash Deals Only' : 'Promo Deals'}
                   </button>
                 </section>
 
-                {/* Flash Deals Highlight Showcase Band (Vivid Kenyan Retail Red Showcase) */}
+                {/* Flash Deals Highlight Showcase Band */}
                 {flashDeals.length > 0 && (
                   <section
                     id="mall-flash-strip"
-                    className="rounded-[14px] bg-gradient-to-r from-[#DC2626] via-[#E11D48] to-[#B91C1C] p-4 sm:p-5 space-y-3 sm:space-y-4 shadow-sm"
+                    className="rounded-xl bg-gradient-to-r from-[#E03A26] via-[#DC2626] to-[#B91C1C] p-3.5 sm:p-4 space-y-3 shadow-sm"
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex items-center gap-2.5">
-                        <h2 className="text-base sm:text-lg font-extrabold tracking-tight text-white">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <h2 className="text-sm sm:text-base font-extrabold tracking-tight text-white">
                           Flash Deals &amp; Price Drops
                         </h2>
-                        <span className="px-2.5 py-0.5 rounded-full bg-white/20 text-white text-xs font-bold font-mono tabular-nums">
+                        <span className="px-2 py-0.5 rounded-full bg-white/20 text-white text-[11px] font-bold tabular-nums">
                           {flashDeals.length} active
                         </span>
                       </div>
@@ -2081,16 +2238,16 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                           setDealsOnly(true);
                           document.getElementById('mall-catalog-grid')?.scrollIntoView({ behavior: 'smooth' });
                         }}
-                        className="px-3.5 py-1.5 rounded-full bg-white text-[#DC2626] hover:bg-[#FFF1F2] text-xs font-extrabold whitespace-nowrap shadow-xs transition-colors"
+                        className="px-3 py-1 rounded-full bg-white text-[#E03A26] hover:bg-red-50 text-xs font-extrabold whitespace-nowrap shadow-xs transition-colors"
                       >
                         See More Deals
                       </button>
                     </div>
 
-                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2.5 sm:gap-4">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2.5 sm:gap-3.5">
                       {flashDeals.slice(0, 12).map((deal) => {
                         const pr = effectiveListingUnitPrice(deal);
-                        const stockBadge = getStockPillBadge(deal, true);
+                        const stockBadge = getStockPillBadge(deal);
                         const storeSlug =
                           deal.store_slug ||
                           storeByUid.get(deal.vendor_uid)?.store_slug ||
@@ -2098,53 +2255,44 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                         return (
                           <article
                             key={`deal_${deal.id}`}
-                            className="group rounded-[12px] border border-white/80 bg-[#FFFFFF] overflow-hidden flex flex-col justify-between transition-transform hover:-translate-y-0.5 shadow-sm"
+                            onClick={() => openClaimModal(deal, 'voucher')}
+                            className="group rounded-xl border border-white/80 bg-white overflow-hidden flex flex-col cursor-pointer hover:shadow-md transition-all min-w-0"
                           >
-                            <div>
-                              <ProductCardMedia
-                                imageUrl={deal.image_url}
-                                title={deal.product}
-                                category={deal.category}
-                                hasDeal={pr.hasDeal}
-                                promoLabel={deal.promo_label}
-                                discountPct={pr.discountPct}
-                                stockBadge={stockBadge}
-                                onQuickAdd={() => handleAddToBag(deal)}
-                              />
-                              <div className="p-2.5 sm:p-3 space-y-1.5">
+                            <ProductCardMedia
+                              imageUrl={deal.image_url}
+                              title={deal.product}
+                              category={deal.category}
+                              hasDeal={pr.hasDeal}
+                              promoLabel={deal.promo_label}
+                              discountPct={pr.discountPct}
+                              stockBadge={stockBadge}
+                              justAdded={justAddedListingId === deal.id}
+                              onQuickAdd={() => handleAddToBag(deal)}
+                            />
+                            <div className="p-2.5 space-y-1 flex-1 flex flex-col justify-between min-w-0">
+                              <div className="space-y-1">
                                 <PromoPriceDisplay
                                   hasDeal={pr.hasDeal}
                                   effective={pr.effective}
                                   regular={pr.regular}
-                                  savedAmount={pr.savedAmount}
                                 />
-                                <h3 className="text-xs sm:text-sm font-semibold text-[#0F172A] line-clamp-2 min-h-[2rem] sm:min-h-[2.5rem] leading-snug">
+                                <h3 className="text-xs sm:text-sm font-medium text-gray-800 leading-snug line-clamp-2 min-h-[2.4em] group-hover:text-[#E03A26] transition-colors">
                                   {deal.product}
                                 </h3>
-                                <div className="flex items-center justify-between gap-1.5">
-                                  <button
-                                    type="button"
-                                    onClick={() => openStore(storeSlug)}
-                                    className="flex items-center gap-1 text-[10px] sm:text-xs text-[#64748B] hover:text-[#0F5132] truncate text-left min-w-0"
-                                  >
-                                    <Store className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-[#0F5132] shrink-0" />
-                                    <span className="font-semibold text-[#0F172A] truncate">
-                                      {deal.shop_name}
-                                    </span>
-                                  </button>
-                                  <span className={`px-2 py-0.5 rounded-full text-[9.5px] font-sans font-semibold shrink-0 ${stockBadge.className}`}>
-                                    {stockBadge.label}
-                                  </span>
-                                </div>
                               </div>
-                            </div>
-                            <div className="px-2.5 pb-2.5 sm:px-3 sm:pb-3">
                               <button
                                 type="button"
-                                onClick={() => openClaimModal(deal, 'voucher')}
-                                className="w-full py-1.5 px-2 sm:py-2 sm:px-3 rounded-[8px] border border-[#D1FAE5] bg-[#ECFDF5] hover:bg-[#0F5132] hover:border-[#0F5132] hover:text-white text-[#0F5132] text-xs font-semibold transition-colors min-h-[32px] sm:min-h-[36px] truncate"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openStore(storeSlug);
+                                }}
+                                className="w-full text-left text-[11px] text-gray-500 hover:text-[#E03A26] truncate pt-1 border-t border-gray-100 flex items-center gap-1"
                               >
-                                Message
+                                <Store className="w-3 h-3 shrink-0 text-gray-400" />
+                                <span className="truncate">
+                                  {deal.shop_name}
+                                  {deal.town ? ` · ${deal.town}` : ''}
+                                </span>
                               </button>
                             </div>
                           </article>
@@ -2156,51 +2304,73 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
               </>
             )}
 
-            {/* ---------------- (d) PRODUCT & SERVICE CATALOG GRID ---------------- */}
-            <section id="mall-catalog-grid" className="space-y-3 sm:space-y-4">
-              <div className="flex flex-wrap items-baseline justify-between gap-2 sm:gap-4">
+            {/* ---------------- (d) MERCHANT CATALOG GRID ---------------- */}
+            <section id="mall-catalog-grid" className="space-y-3">
+              {/* Compact Utility & Sort Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h2 className="text-base sm:text-lg font-extrabold tracking-tight text-[#0F172A]">
+                  <h2 className="text-base sm:text-lg font-extrabold tracking-tight text-gray-900">
                     {query.trim()
-                      ? `Matching Products & Services for "${query.trim()}"`
+                      ? `Results for "${query.trim()}"`
                       : dealsOnly
                         ? 'Discounted Store Offers'
-                        : 'Merchant Catalog'}
+                        : 'Merchant Catalogue'}
                   </h2>
-                  <p className="text-[11px] sm:text-xs text-[#64748B] mt-0.5">
-                    Tap + to add to bag or Message to claim an in-store voucher
-                  </p>
                 </div>
-                <span className="text-xs font-semibold text-[#64748B] font-mono tabular-nums shrink-0">
-                  {listings.length} items
-                </span>
+                <div className="flex items-center justify-between sm:justify-end gap-3 w-full sm:w-auto text-xs sm:text-sm">
+                  <span className="font-medium text-gray-600 tabular-nums">
+                    Showing <strong className="text-gray-900">{sortedListings.length}</strong> items
+                  </span>
+                  <label className="inline-flex items-center gap-1.5 text-gray-600 shrink-0">
+                    <span className="text-xs font-medium text-gray-500">Sort by:</span>
+                    <select
+                      value={mallSortBy}
+                      onChange={(e) =>
+                        setMallSortBy(
+                          e.target.value as
+                            | 'recommended'
+                            | 'lowest_price'
+                            | 'biggest_discount'
+                            | 'nearest_store'
+                        )
+                      }
+                      aria-label="Sort merchant catalogue"
+                      className="rounded-lg border border-gray-200 bg-white px-2.5 py-1 text-xs font-semibold text-gray-800 focus:outline-none focus:border-[#E03A26] cursor-pointer"
+                    >
+                      <option value="recommended">Recommended</option>
+                      <option value="lowest_price">Lowest Price</option>
+                      <option value="biggest_discount">Biggest Discount</option>
+                      <option value="nearest_store">Nearest Store</option>
+                    </select>
+                  </label>
+                </div>
               </div>
 
               {loading ? (
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2 sm:gap-4">
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2.5 sm:gap-3.5">
                   {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((n) => (
                     <div
                       key={n}
-                      className="rounded-[12px] border border-[#EDE8DF] bg-[#FFFFFF] h-56 sm:h-72"
+                      className="rounded-xl border border-gray-200 bg-white h-52 sm:h-56"
                     />
                   ))}
                 </div>
               ) : error ? (
-                <div className="rounded-[12px] border border-[#DC2626]/30 bg-[#FFFFFF] p-8 text-center space-y-3">
+                <div className="rounded-xl border border-red-200 bg-white p-8 text-center space-y-3">
                   <p className="text-sm font-semibold text-[#DC2626]">{error}</p>
                   <button
                     type="button"
                     onClick={() => void loadDirectory()}
-                    className="px-4 py-2 rounded-[7px] bg-[#0F5132] text-white text-xs font-semibold"
+                    className="px-4 py-2 rounded-lg bg-[#E03A26] text-white text-xs font-semibold"
                   >
                     Retry
                   </button>
                 </div>
-              ) : listings.length === 0 ? (
-                <div className="rounded-[12px] border border-[#EDE8DF] bg-[#FFFFFF] p-10 text-center space-y-2">
-                  <p className="text-sm font-semibold text-[#0F172A]">No matching products or services found</p>
-                  <p className="text-xs text-[#64748B]">
-                    Try clearing your search, county, aisle, or Promo Deals filter.
+              ) : sortedListings.length === 0 ? (
+                <div className="rounded-xl border border-gray-200 bg-white p-10 text-center space-y-2">
+                  <p className="text-sm font-semibold text-gray-900">No matching products or services found</p>
+                  <p className="text-xs text-gray-500">
+                    Try clearing your search, county, category, or Promo Deals filter.
                   </p>
                   <button
                     type="button"
@@ -2213,29 +2383,55 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                       setDealsOnly(false);
                       setPromoBrowseExpanded(false);
                     }}
-                    className="mt-2 px-4 py-2 rounded-[7px] bg-[#E85D04] text-white text-xs font-semibold"
+                    className="mt-2 px-4 py-2 rounded-lg bg-[#E03A26] text-white text-xs font-semibold"
                   >
                     Reset Filters
                   </button>
                 </div>
               ) : (
                 <div className="space-y-4">
-                  {chunkMallRows(listings, 6).map((rowItems, rowIdx, allRows) => (
-                    <React.Fragment key={`mall-row-${rowIdx}`}>
-                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2.5 sm:gap-4">
-                        {rowItems.map((item) => {
-                          const pr = effectiveListingUnitPrice(item);
-                          const stockBadge = getStockPillBadge(item, pr.hasDeal);
-                          const storeSlug =
-                            item.store_slug ||
-                            storeByUid.get(item.vendor_uid)?.store_slug ||
-                            item.vendor_uid;
-                          return (
-                            <article
-                              key={item.id}
-                              className="group rounded-[12px] border border-[#EDE8DF] bg-[#FFFFFF] overflow-hidden flex flex-col justify-between transition-all hover:border-[#0F5132] hover:shadow-sm"
-                            >
-                              <div>
+                  {chunkMallRows(sortedListings, 18).map((batchItems, batchIdx, allBatches) => {
+                    const rotatedAds =
+                      ads.length > 0
+                        ? Array.from({ length: Math.min(3, ads.length) }, (_, offset) =>
+                            ads[(batchIdx * 2 + offset) % ads.length]
+                          )
+                        : [];
+                    const promoPool =
+                      flashDeals.length > 0
+                        ? flashDeals
+                        : sortedListings.filter(
+                            (l) =>
+                              effectiveListingUnitPrice(l).hasDeal ||
+                              Boolean(l.promo_label && l.promo_label.trim())
+                          );
+                    const rotatedPromoListings =
+                      promoPool.length > 0
+                        ? Array.from({ length: Math.min(4, promoPool.length) }, (_, offset) =>
+                            promoPool[(batchIdx * 2 + offset) % promoPool.length]
+                          )
+                        : [];
+                    const showPromoBand =
+                      (rotatedAds.length > 0 || rotatedPromoListings.length > 0) &&
+                      (batchIdx < allBatches.length - 1 ||
+                        (allBatches.length === 1 && sortedListings.length >= 6));
+
+                    return (
+                      <React.Fragment key={`mall-batch-${batchIdx}`}>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2.5 sm:gap-3.5">
+                          {batchItems.map((item) => {
+                            const pr = effectiveListingUnitPrice(item);
+                            const stockBadge = getStockPillBadge(item);
+                            const storeSlug =
+                              item.store_slug ||
+                              storeByUid.get(item.vendor_uid)?.store_slug ||
+                              item.vendor_uid;
+                            return (
+                              <article
+                                key={item.id}
+                                onClick={() => openClaimModal(item, 'voucher')}
+                                className="group rounded-xl border border-[#E5E7EB] bg-white overflow-hidden flex flex-col cursor-pointer hover:shadow-md hover:border-gray-300 transition-all min-w-0"
+                              >
                                 <ProductCardMedia
                                   imageUrl={item.image_url}
                                   title={item.product}
@@ -2244,54 +2440,53 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                                   promoLabel={item.promo_label}
                                   discountPct={pr.discountPct}
                                   stockBadge={stockBadge}
+                                  justAdded={justAddedListingId === item.id}
                                   onQuickAdd={() => handleAddToBag(item)}
                                 />
-                                <div className="p-2.5 sm:p-3 space-y-1.5">
-                                  <PromoPriceDisplay
-                                    hasDeal={pr.hasDeal}
-                                    effective={pr.effective}
-                                    regular={pr.regular}
-                                    savedAmount={pr.savedAmount}
-                                  />
-                                  <h3 className="text-xs sm:text-sm font-semibold text-[#0F172A] line-clamp-2 min-h-[2rem] sm:min-h-[2.5rem] leading-snug">
-                                    {item.product}
-                                  </h3>
-                                  <div className="flex items-center justify-between gap-1.5">
-                                    <button
-                                      type="button"
-                                      onClick={() => openStore(storeSlug)}
-                                      className="flex items-center gap-1 text-[10px] sm:text-xs text-[#64748B] hover:text-[#0F5132] truncate text-left min-w-0"
-                                    >
-                                      <Store className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-[#0F5132] shrink-0" />
-                                      <span className="font-semibold text-[#0F172A] truncate">
-                                        {item.shop_name}
-                                      </span>
-                                    </button>
-                                    {pr.hasDeal && (
-                                      <span className={`px-2 py-0.5 rounded-full text-[9.5px] font-sans font-semibold shrink-0 ${stockBadge.className}`}>
-                                        {stockBadge.label}
-                                      </span>
-                                    )}
+                                <div className="p-2.5 space-y-1 flex-1 flex flex-col justify-between min-w-0">
+                                  <div className="space-y-1">
+                                    <PromoPriceDisplay
+                                      hasDeal={pr.hasDeal}
+                                      effective={pr.effective}
+                                      regular={pr.regular}
+                                    />
+                                    <h3 className="text-xs sm:text-sm font-medium text-gray-800 leading-snug line-clamp-2 min-h-[2.4em] group-hover:text-[#E03A26] transition-colors">
+                                      {item.product}
+                                    </h3>
                                   </div>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      openStore(storeSlug);
+                                    }}
+                                    className="w-full text-left text-[11px] text-gray-500 hover:text-[#E03A26] truncate pt-1 border-t border-gray-100 flex items-center gap-1"
+                                  >
+                                    <Store className="w-3 h-3 shrink-0 text-gray-400" />
+                                    <span className="truncate">
+                                      {item.shop_name}
+                                      {item.town ? ` · ${item.town}` : ''}
+                                    </span>
+                                  </button>
                                 </div>
-                              </div>
-                              <div className="px-2.5 pb-2.5 sm:px-3 sm:pb-3">
-                                <button
-                                  type="button"
-                                  onClick={() => openClaimModal(item, 'voucher')}
-                                  className="w-full py-1.5 px-2 sm:py-2 sm:px-3 rounded-[8px] border border-[#D1FAE5] bg-[#ECFDF5] hover:bg-[#0F5132] hover:border-[#0F5132] hover:text-white text-[#0F5132] text-xs font-semibold transition-colors min-h-[32px] sm:min-h-[36px] truncate"
-                                >
-                                  Message
-                                </button>
-                              </div>
-                            </article>
-                          );
-                        })}
-                      </div>
-                      {(rowIdx < allRows.length - 1 || (allRows.length === 1 && ads.length > 0)) &&
-                        renderInlineRowAdBanner(rowIdx, ads)}
-                    </React.Fragment>
-                  ))}
+                              </article>
+                            );
+                          })}
+                        </div>
+                        {showPromoBand && (
+                          <SponsoredAdBanner
+                            ads={rotatedAds}
+                            promoListings={rotatedPromoListings}
+                            variant="row_break"
+                            themeIndex={batchIdx}
+                            onMessageUser={handlePromoAdMessage}
+                            onSelectPromoListing={(lst) => openClaimModal(lst, 'voucher')}
+                            onQuickAddPromoListing={(lst) => handleAddToBag(lst)}
+                          />
+                        )}
+                      </React.Fragment>
+                    );
+                  })}
                 </div>
               )}
             </section>
@@ -2932,7 +3127,6 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                         hasDeal={effectiveListingUnitPrice(claimTarget).hasDeal}
                         effective={effectiveListingUnitPrice(claimTarget).effective}
                         regular={effectiveListingUnitPrice(claimTarget).regular}
-                        savedAmount={effectiveListingUnitPrice(claimTarget).savedAmount}
                       />
                     </div>
                   </div>

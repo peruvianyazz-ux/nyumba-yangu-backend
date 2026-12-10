@@ -4,14 +4,17 @@ import {
   Briefcase,
   CalendarDays,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
   Download,
   HelpCircle,
   LayoutGrid,
+  Menu,
   MessageSquare,
   Receipt,
   RefreshCw,
   Shield,
+  ShoppingBag,
   ShoppingCart,
   Store,
   User,
@@ -179,8 +182,14 @@ export default function App() {
     scrollViewportToTop(false);
   }, [activeTab, scrollViewportToTop]);
 
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [desktopMoreOpen, setDesktopMoreOpen] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
+
   const selectMainTab = useCallback(
     (nextTab: MainTab) => {
+      setMobileMenuOpen(false);
+      setDesktopMoreOpen(false);
       if (nextTab === 'calendar') {
         setCalendarResetSeq((n) => n + 1);
       }
@@ -192,6 +201,17 @@ export default function App() {
     },
     [activeTab, scrollViewportToTop]
   );
+
+  useEffect(() => {
+    if (!desktopMoreOpen) return;
+    const handleClickOutside = (event: MouseEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(event.target as Node)) {
+        setDesktopMoreOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [desktopMoreOpen]);
   const [syncing, setSyncing] = useState(false);
   const [chatLoading, setChatLoading] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
@@ -1112,6 +1132,11 @@ export default function App() {
     [cache.base, cache.local]
   );
 
+  const basketTripCount = useMemo(
+    () => cache.local.shopping_items.filter((item) => !item.picked).length,
+    [cache.local.shopping_items]
+  );
+
   if (showDownloads) {
     return (
       <DownloadsView
@@ -1207,22 +1232,14 @@ export default function App() {
   const currentThreadId = activeThreadId || (session.admin ? ANNOUNCEMENTS_THREAD_ID : session.uid);
   const hasNewUpdate = isNewerVersion(policies.latest_android_version, APP_VERSION);
 
-  const DESKTOP_NAV_ITEMS: Array<{ id: MainTab; label: string; icon: React.ReactNode }> = [
-    { id: 'calendar', label: 'Calendar', icon: <CalendarDays className="w-4 h-4" strokeWidth={1.75} /> },
-    { id: 'purchases', label: 'Purchases', icon: <Receipt className="w-4 h-4" strokeWidth={1.75} /> },
-    { id: 'planner', label: 'Planner', icon: <ShoppingCart className="w-4 h-4" strokeWidth={1.75} /> },
-    { id: 'summary', label: 'Summary', icon: <BarChart3 className="w-4 h-4" strokeWidth={1.75} /> },
+  const DESKTOP_PRIMARY_TABS: Array<{ id: MainTab; label: string; icon: React.ReactNode }> = [
     { id: 'prices', label: 'Prices', icon: <Store className="w-4 h-4" strokeWidth={1.75} /> },
-    { id: 'more', label: 'More', icon: <LayoutGrid className="w-4 h-4" strokeWidth={1.75} /> },
+    { id: 'planner', label: 'Planner', icon: <ShoppingCart className="w-4 h-4" strokeWidth={1.75} /> },
+    { id: 'purchases', label: 'Purchases', icon: <Receipt className="w-4 h-4" strokeWidth={1.75} /> },
   ];
 
-  const MOBILE_NAV_ITEMS: Array<{ id: MainTab; label: string; icon: React.ReactNode }> = [
-    { id: 'calendar', label: 'Calendar', icon: <CalendarDays className="w-4 h-4" strokeWidth={1.75} /> },
-    { id: 'purchases', label: 'Purchases', icon: <Receipt className="w-4 h-4" strokeWidth={1.75} /> },
-    { id: 'planner', label: 'Planner', icon: <ShoppingCart className="w-4 h-4" strokeWidth={1.75} /> },
-    { id: 'prices', label: 'Prices', icon: <Store className="w-4 h-4" strokeWidth={1.75} /> },
-    { id: 'more', label: 'More', icon: <LayoutGrid className="w-4 h-4" strokeWidth={1.75} /> },
-  ];
+  const moreDropdownActive =
+    desktopMoreOpen || activeTab === 'calendar' || activeTab === 'summary' || activeTab === 'more';
 
   return (
     <>
@@ -1292,72 +1309,74 @@ export default function App() {
           )}
         </React.Suspense>
       ) : (
-        <div className="warm-bento-canvas min-h-screen text-[#111827] flex flex-col pb-[calc(5.75rem+env(safe-area-inset-bottom,0px))] lg:pb-8">
-          {/* Top Bar */}
-          <header className="sticky top-0 z-30 safe-top maze-header-shell bg-white/95 backdrop-blur-md border-b border-[#E2E8F0]">
-            <div className="maze-header-inner">
-              {/* Zone 1: Brand Left */}
-              <div className="flex items-center gap-2.5 shrink-0">
-                <img
-                  src="/icon.png"
-                  alt="Maze®"
-                  className="w-8 h-8 sm:w-9 sm:h-9 rounded-[10px] border border-[#E2E8F0] object-cover shrink-0 shadow-xs"
-                  referrerPolicy="no-referrer"
-                />
-                <div className="min-w-0">
-                  <span className="text-sm sm:text-base font-bold tracking-tight text-[#0F172A] whitespace-nowrap block leading-tight">
-                    Maze®
-                  </span>
-                  <span className="hidden xl:block text-[11px] font-medium text-[#64748B] leading-none whitespace-nowrap">
-                    Nyumba Yangu
-                  </span>
-                </div>
-              </div>
-
-              {/* Zone 2: Flexible Center Nav */}
-              <div className="hidden lg:flex maze-header-center">
-                <nav
-                  className="mx-auto flex items-center gap-1 rounded-[10px] p-1 w-max bg-[#F1F5F9]/85 border border-[#E2E8F0]"
-                  aria-label="Primary navigation"
+        <div className="warm-bento-canvas min-h-screen text-[#111827] flex flex-col pb-8">
+          {/* Adaptive Top Bar (<768px compact bar + drawer; >=768px desktop primary nav + More dropdown) */}
+          <header className="sticky top-0 z-30 safe-top bg-white border-b border-gray-200 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+            <div className="maze-container px-3 sm:px-6 h-14 flex items-center justify-between gap-2">
+              {/* Brand Left */}
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => selectMainTab('prices')}
+                  className="flex items-center gap-2 text-left focus:outline-none"
                 >
-                  {DESKTOP_NAV_ITEMS.map((item) => {
-                    const active = activeTab === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => selectMainTab(item.id)}
-                        className={`maze-nav-pill inline-flex items-center rounded-[7px] font-semibold transition-all duration-150 min-h-[36px] ${
-                          active
-                            ? 'bg-[#0F5132] text-white shadow-xs'
-                            : 'text-[#334155] hover:bg-[#FFFFFF] hover:text-[#0F172A]'
-                        }`}
-                      >
-                        {item.icon}
-                        <span>{item.label}</span>
-                      </button>
-                    );
-                  })}
-                </nav>
+                  <img
+                    src="/icon.png"
+                    alt="Maze®"
+                    className="w-8 h-8 rounded-[9px] border border-gray-200 object-cover shrink-0"
+                    referrerPolicy="no-referrer"
+                  />
+                  <div className="min-w-0">
+                    <span className="text-sm sm:text-base font-extrabold tracking-tight text-gray-900 whitespace-nowrap block leading-tight">
+                      Maze<span className="text-[#E03A26]">®</span>
+                    </span>
+                    <span className="hidden xl:block text-[10px] font-medium text-gray-500 leading-none whitespace-nowrap">
+                      Nyumba Yangu
+                    </span>
+                  </div>
+                </button>
               </div>
 
-              {/* Zone 3: Compact Utility Buttons */}
-              <div className="maze-header-right">
-                {!isOnline && (
-                  <span className="maze-action-pill inline-flex items-center font-semibold text-[#C2410C] bg-[#FFF7ED] border border-[#FED7AA] rounded-[6px]">
-                    <WifiOff className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
-                    <span className="hidden xl:inline">Offline</span>
-                  </span>
-                )}
+              {/* Desktop Primary Nav (>= 768px) */}
+              <nav
+                className="hidden md:flex items-center gap-1 lg:gap-1.5"
+                aria-label="Primary navigation"
+              >
+                {DESKTOP_PRIMARY_TABS.map((item) => {
+                  const active = activeTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => selectMainTab(item.id)}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs lg:text-sm font-semibold whitespace-nowrap transition-colors ${
+                        active
+                          ? 'bg-[#E03A26] text-white shadow-xs'
+                          : 'text-gray-700 hover:bg-gray-100 hover:text-gray-900'
+                      }`}
+                    >
+                      {item.icon}
+                      <span>{item.label}</span>
+                      {item.id === 'planner' && basketTripCount > 0 && (
+                        <span
+                          className={`ml-0.5 px-1.5 py-0.2 rounded-full text-[10px] font-bold tabular-nums ${
+                            active ? 'bg-white/20 text-white' : 'bg-[#FFEDD5] text-[#C2410C]'
+                          }`}
+                        >
+                          {basketTripCount}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
 
                 {!IS_BUSINESS_FLAVOR && (
                   <button
                     type="button"
                     onClick={() => openMarketplaceMall(null)}
-                    title="Browse Maze® Multi-Vendor Mall"
-                    className="hidden sm:inline-flex maze-action-pill items-center rounded-[6px] border border-[#E5E7EB] bg-[#FFFFFF] font-semibold text-[#111827] hover:bg-[#F6F6F4] min-h-[36px] transition-colors"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs lg:text-sm font-semibold text-gray-700 hover:bg-gray-100 hover:text-gray-900 whitespace-nowrap transition-colors"
                   >
-                    <Store className="w-3.5 h-3.5 shrink-0 text-[#E85D04]" strokeWidth={1.75} />
+                    <ShoppingBag className="w-4 h-4 text-[#E03A26]" strokeWidth={1.75} />
                     <span>Mall</span>
                   </button>
                 )}
@@ -1366,14 +1385,148 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => navigatePortal('vendor')}
-                    title="Switch to Maze® Business"
-                    className="hidden sm:inline-flex maze-action-pill items-center rounded-[6px] border border-[#A7F3D0] bg-[#ECFDF5] font-semibold text-[#0F5132] hover:bg-[#D1FAE5] min-h-[36px] transition-colors"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs lg:text-sm font-semibold text-gray-700 hover:bg-gray-100 hover:text-gray-900 whitespace-nowrap transition-colors"
                   >
-                    <Briefcase className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+                    <Briefcase className="w-4 h-4 text-emerald-700" strokeWidth={1.75} />
                     <span>Business</span>
                   </button>
                 )}
 
+                {/* Desktop More ▾ Dropdown */}
+                <div className="relative" ref={moreMenuRef}>
+                  <button
+                    type="button"
+                    onClick={() => setDesktopMoreOpen((prev) => !prev)}
+                    aria-expanded={desktopMoreOpen}
+                    className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs lg:text-sm font-semibold whitespace-nowrap transition-colors ${
+                      moreDropdownActive
+                        ? 'bg-gray-900 text-white'
+                        : 'text-gray-700 hover:bg-gray-100 hover:text-gray-900'
+                    }`}
+                  >
+                    <span>
+                      {activeTab === 'calendar'
+                        ? 'Calendar'
+                        : activeTab === 'summary'
+                          ? 'Summary'
+                          : 'More'}
+                    </span>
+                    <ChevronDown className={`w-3.5 h-3.5 transition-transform ${desktopMoreOpen ? 'rotate-180' : ''}`} />
+                  </button>
+
+                  {desktopMoreOpen && (
+                    <div className="absolute right-0 mt-1.5 w-56 rounded-xl bg-white border border-gray-200 shadow-lg py-1.5 z-50">
+                      <button
+                        type="button"
+                        onClick={() => selectMainTab('calendar')}
+                        className={`w-full px-3.5 py-2 text-left text-xs font-semibold flex items-center gap-2.5 transition-colors ${
+                          activeTab === 'calendar'
+                            ? 'bg-red-50 text-[#E03A26]'
+                            : 'text-gray-700 hover:bg-gray-50'
+                        }`}
+                      >
+                        <CalendarDays className="w-4 h-4 shrink-0" />
+                        <span>Calendar</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => selectMainTab('summary')}
+                        className={`w-full px-3.5 py-2 text-left text-xs font-semibold flex items-center gap-2.5 transition-colors ${
+                          activeTab === 'summary'
+                            ? 'bg-red-50 text-[#E03A26]'
+                            : 'text-gray-700 hover:bg-gray-50'
+                        }`}
+                      >
+                        <BarChart3 className="w-4 h-4 shrink-0" />
+                        <span>Summary &amp; Reports</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => selectMainTab('more')}
+                        className={`w-full px-3.5 py-2 text-left text-xs font-semibold flex items-center gap-2.5 transition-colors ${
+                          activeTab === 'more'
+                            ? 'bg-red-50 text-[#E03A26]'
+                            : 'text-gray-700 hover:bg-gray-50'
+                        }`}
+                      >
+                        <LayoutGrid className="w-4 h-4 shrink-0" />
+                        <span>Shortcuts &amp; Tools</span>
+                      </button>
+                      <div className="my-1 border-t border-gray-100" />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDesktopMoreOpen(false);
+                          setPermissionsModalOpen(true);
+                        }}
+                        className="w-full px-3.5 py-2 text-left text-xs font-semibold text-gray-700 hover:bg-gray-50 flex items-center gap-2.5"
+                      >
+                        <Shield className="w-4 h-4 shrink-0 text-gray-500" />
+                        <span>Permissions</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDesktopMoreOpen(false);
+                          openDownloads();
+                        }}
+                        className="w-full px-3.5 py-2 text-left text-xs font-semibold text-gray-700 hover:bg-gray-50 flex items-center gap-2.5"
+                      >
+                        <Download className="w-4 h-4 shrink-0 text-gray-500" />
+                        <span>Get Apps</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDesktopMoreOpen(false);
+                          setAccountModal({ open: true, tab: 'help' });
+                        }}
+                        className="w-full px-3.5 py-2 text-left text-xs font-semibold text-gray-700 hover:bg-gray-50 flex items-center gap-2.5"
+                      >
+                        <HelpCircle className="w-4 h-4 shrink-0 text-gray-500" />
+                        <span>Help &amp; Guides</span>
+                      </button>
+                      {session.admin && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDesktopMoreOpen(false);
+                            setAccountModal({ open: true, tab: 'admin' });
+                          }}
+                          className="w-full px-3.5 py-2 text-left text-xs font-semibold text-emerald-700 hover:bg-emerald-50 flex items-center gap-2.5"
+                        >
+                          <Shield className="w-4 h-4 shrink-0" />
+                          <span>Admin Console</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </nav>
+
+              {/* Right Utility Strip: Mobile (<768px) shows Basket/Trip + Hamburger; Desktop (>=768px) shows Sync/Messages/Account */}
+              <div className="flex items-center gap-1.5 shrink-0">
+                {!isOnline && (
+                  <span className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-[#C2410C] bg-[#FFF7ED] border border-[#FED7AA] rounded-lg">
+                    <WifiOff className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+                    <span className="hidden xl:inline">Offline</span>
+                  </span>
+                )}
+
+                {/* Mobile (< 768px): Basket / Trip pill button */}
+                <button
+                  type="button"
+                  onClick={() => selectMainTab('planner')}
+                  className="md:hidden inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-[#E03A26] text-white text-xs font-bold shadow-xs hover:bg-[#C8321F] transition-colors"
+                >
+                  <ShoppingCart className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
+                  <span>Trip</span>
+                  <span className="px-1.5 py-0.2 rounded-full bg-white/25 text-white text-[10px] tabular-nums">
+                    {basketTripCount}
+                  </span>
+                </button>
+
+                {/* Desktop Sync, Messages, Install & Account */}
                 <button
                   type="button"
                   onClick={() => {
@@ -1383,18 +1536,18 @@ export default function App() {
                   disabled={syncing || !isOnline}
                   aria-label={syncing ? 'Syncing' : pendingCount > 0 ? `Sync (${pendingCount})` : 'Synced'}
                   title={syncing ? 'Syncing...' : pendingCount > 0 ? `Sync (${pendingCount} pending)` : 'Cloud Synced — Click to refresh'}
-                  className={`maze-action-pill inline-flex items-center rounded-[6px] border font-semibold disabled:opacity-50 min-h-[36px] transition-colors font-mono tabular-nums ${
+                  className={`hidden md:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold disabled:opacity-50 transition-colors tabular-nums ${
                     pendingCount > 0
                       ? 'border-[#FED7AA] bg-[#FFF7ED] text-[#C2410C] hover:bg-[#FFEDD5]'
-                      : 'border-[#A7F3D0] bg-[#ECFDF5] text-[#0F5132] hover:bg-[#D1FAE5]'
+                      : 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
                   }`}
                 >
                   {syncing ? (
-                    <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#0F5132] shrink-0" strokeWidth={1.75} />
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" strokeWidth={1.75} />
                   ) : (
                     <CheckCircle2 className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
                   )}
-                  <span className="hidden xl:inline font-sans">
+                  <span className="hidden xl:inline">
                     {syncing ? 'Syncing' : pendingCount > 0 ? `Sync (${pendingCount})` : 'Synced'}
                   </span>
                 </button>
@@ -1408,12 +1561,12 @@ export default function App() {
                   }}
                   aria-label="Messages"
                   title="Messages & Support"
-                  className="relative maze-action-pill inline-flex items-center rounded-[6px] border border-[#E5E7EB] bg-[#FFFFFF] font-semibold text-[#111827] hover:bg-[#F6F6F4] min-h-[36px] transition-colors"
+                  className="relative inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-gray-200 bg-white text-xs font-semibold text-gray-800 hover:bg-gray-50 transition-colors"
                 >
-                  <MessageSquare className="w-4 h-4 text-[#0F5132] shrink-0" strokeWidth={1.75} />
+                  <MessageSquare className="w-4 h-4 text-gray-700 shrink-0" strokeWidth={1.75} />
                   <span className="hidden xl:inline">Messages</span>
                   {hasUnreadChat && (
-                    <span className="px-1.5 py-0.5 rounded-[4px] bg-[#DC2626] text-white text-[10px] font-bold leading-none" aria-label="Unread messages">
+                    <span className="px-1.5 py-0.5 rounded bg-[#E03A26] text-white text-[10px] font-bold leading-none" aria-label="Unread messages">
                       New
                     </span>
                   )}
@@ -1425,9 +1578,9 @@ export default function App() {
                     onClick={install}
                     aria-label="Install App"
                     title="Install Maze® App"
-                    className="hidden sm:inline-flex maze-action-pill items-center rounded-[6px] border border-[#E5E7EB] bg-[#FFFFFF] font-semibold text-[#111827] hover:bg-[#F6F6F4] min-h-[36px] transition-colors"
+                    className="hidden lg:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-gray-200 bg-white text-xs font-semibold text-gray-800 hover:bg-gray-50 transition-colors"
                   >
-                    <Download className="w-3.5 h-3.5 shrink-0 text-[#0F5132]" strokeWidth={1.75} />
+                    <Download className="w-3.5 h-3.5 shrink-0 text-[#E03A26]" strokeWidth={1.75} />
                     <span className="hidden 2xl:inline">Install App</span>
                   </button>
                 )}
@@ -1436,17 +1589,132 @@ export default function App() {
                   type="button"
                   onClick={() => setAccountModal({ open: true, tab: 'account' })}
                   title={session.admin ? 'Admin & Account Settings' : 'Account Settings'}
-                  className="maze-action-pill shrink-0 inline-flex items-center rounded-[6px] bg-[#111827] border border-[#111827] text-white font-semibold hover:bg-[#1F2937] min-h-[36px] transition-colors"
+                  className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-gray-900 text-white text-xs font-semibold hover:bg-gray-800 transition-colors shrink-0"
                 >
                   {session.admin ? (
-                    <Shield className="w-3.5 h-3.5 text-[#A7F3D0] shrink-0" strokeWidth={1.75} />
+                    <Shield className="w-3.5 h-3.5 text-emerald-300 shrink-0" strokeWidth={1.75} />
                   ) : (
                     <User className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
                   )}
-                  <span className="max-w-[72px] sm:max-w-[96px] truncate">{session.username}</span>
+                  <span className="max-w-[78px] truncate">{session.username}</span>
+                </button>
+
+                {/* Mobile (< 768px): Hamburger Drawer Toggle */}
+                <button
+                  type="button"
+                  onClick={() => setMobileMenuOpen((prev) => !prev)}
+                  aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+                  aria-expanded={mobileMenuOpen}
+                  className="md:hidden inline-flex items-center justify-center w-9 h-9 rounded-lg border border-gray-200 bg-white text-gray-800 hover:bg-gray-50 transition-colors"
+                >
+                  {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
                 </button>
               </div>
             </div>
+
+            {/* Mobile Slide-Down Navigation Drawer (< 768px) */}
+            {mobileMenuOpen && (
+              <div className="md:hidden border-t border-gray-200 bg-white px-3 py-3 space-y-2 shadow-lg">
+                <div className="grid grid-cols-2 gap-2">
+                  {[
+                    { id: 'prices' as MainTab, label: 'Prices', icon: <Store className="w-4 h-4" /> },
+                    { id: 'planner' as MainTab, label: `Planner (${basketTripCount})`, icon: <ShoppingCart className="w-4 h-4" /> },
+                    { id: 'purchases' as MainTab, label: 'Purchases', icon: <Receipt className="w-4 h-4" /> },
+                    { id: 'calendar' as MainTab, label: 'Calendar', icon: <CalendarDays className="w-4 h-4" /> },
+                    { id: 'summary' as MainTab, label: 'Summary', icon: <BarChart3 className="w-4 h-4" /> },
+                    { id: 'more' as MainTab, label: 'More & Tools', icon: <LayoutGrid className="w-4 h-4" /> },
+                  ].map((item) => {
+                    const active = activeTab === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => selectMainTab(item.id)}
+                        className={`flex items-center gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold border transition-colors ${
+                          active
+                            ? 'bg-[#E03A26] border-[#E03A26] text-white'
+                            : 'bg-gray-50 border-gray-200 text-gray-800 hover:bg-gray-100'
+                        }`}
+                      >
+                        {item.icon}
+                        <span className="truncate">{item.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex flex-wrap gap-2 pt-1 border-t border-gray-100">
+                  {!IS_BUSINESS_FLAVOR && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        openMarketplaceMall(null);
+                      }}
+                      className="flex-1 min-w-[110px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-orange-200 bg-orange-50 text-xs font-bold text-[#C2410C]"
+                    >
+                      <ShoppingBag className="w-3.5 h-3.5" />
+                      <span>Mall</span>
+                    </button>
+                  )}
+
+                  {IS_UNIFIED_FLAVOR && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        navigatePortal('vendor');
+                      }}
+                      className="flex-1 min-w-[110px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50 text-xs font-bold text-emerald-800"
+                    >
+                      <Briefcase className="w-3.5 h-3.5" />
+                      <span>Business</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      setAccountModal({ open: true, tab: 'account' });
+                    }}
+                    className="flex-1 min-w-[110px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-gray-900 text-white text-xs font-semibold"
+                  >
+                    <User className="w-3.5 h-3.5" />
+                    <span className="truncate">{session.username}</span>
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 text-xs text-gray-600 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      syncNow(false);
+                      refreshMarket(false);
+                      setMobileMenuOpen(false);
+                    }}
+                    disabled={syncing || !isOnline}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-gray-200 bg-white font-semibold"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
+                    <span>{syncing ? 'Syncing...' : pendingCount > 0 ? `Sync (${pendingCount})` : 'Sync Now'}</span>
+                  </button>
+                  {!isInstalled && isInstallable && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        void install();
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-gray-200 bg-white font-semibold text-[#E03A26]"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Install App</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
           </header>
 
           {/* Platform-Neutral Update Notice (collapses on mobile scroll-down) */}
@@ -1959,32 +2227,6 @@ export default function App() {
               </div>
             )}
           </main>
-
-          {/* Mobile Bottom Navigation */}
-          <nav
-            aria-label="Mobile navigation"
-            className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-[#E2E8F0] px-2 pt-1.5 safe-bottom grid grid-cols-5 gap-1 shadow-[0_-4px_16px_rgba(15,23,42,0.04)]"
-          >
-            {MOBILE_NAV_ITEMS.map((item) => {
-              const active = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => selectMainTab(item.id)}
-                  className={`relative min-h-[48px] rounded-[8px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors ${
-                    active ? 'text-[#0F5132] bg-[#ECFDF5]/90' : 'text-[#64748B] hover:text-[#0F172A]'
-                  }`}
-                >
-                  {active && (
-                    <span className="absolute top-0 inset-x-3 h-[2.5px] rounded-b-full bg-[#0F5132]" />
-                  )}
-                  {item.icon}
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
-          </nav>
         </div>
       )}
 
@@ -2238,7 +2480,7 @@ export default function App() {
 
       {/* Toast Notification */}
       {toast && (
-        <div className="fixed bottom-20 lg:bottom-6 right-4 sm:right-6 z-50 max-w-sm">
+        <div className="fixed bottom-4 lg:bottom-6 right-4 sm:right-6 z-50 max-w-sm">
           <div
             role="status"
             className={`rounded-[8px] border px-4 py-3 text-xs sm:text-sm font-medium bg-[#FFFFFF] flex items-center gap-2.5 ${

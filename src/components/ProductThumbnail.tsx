@@ -19,6 +19,396 @@ const SIZE_CLASSES = {
   lg: { box: 'w-14 h-14 rounded-xl', px: 38 },
 };
 
+export interface CategoryPastelPalette {
+  bgHex: string;
+  bgClass: string;
+  ringHex: string;
+  accentHex: string;
+}
+
+export function getCategoryPastelPalette(
+  iconKey: ProductIconKey,
+  department?: string | null
+): CategoryPastelPalette {
+  const dept = (department || '').toLowerCase();
+  if (
+    iconKey === 'soap' ||
+    iconKey === 'tissue' ||
+    iconKey === 'toothpaste' ||
+    iconKey === 'diaper' ||
+    iconKey === 'water' ||
+    iconKey === 'milk' ||
+    iconKey === 'drink' ||
+    iconKey === 'fish' ||
+    iconKey === 'phone' ||
+    iconKey === 'tv_screen' ||
+    iconKey === 'kettle' ||
+    iconKey === 'transport_bus' ||
+    iconKey === 'tile' ||
+    dept.includes('electronic') ||
+    dept.includes('isp') ||
+    dept.includes('transport')
+  ) {
+    return {
+      bgHex: '#E0F2FE',
+      bgClass: 'bg-[#E0F2FE]',
+      ringHex: '#BAE6FD',
+      accentHex: '#0284C7',
+    };
+  }
+  if (
+    iconKey === 'tomato' ||
+    iconKey === 'onion' ||
+    iconKey === 'greens' ||
+    iconKey === 'banana' ||
+    iconKey === 'mango_fruit' ||
+    iconKey === 'medicine' ||
+    iconKey === 'tea' ||
+    iconKey === 'jembe' ||
+    iconKey === 'basket' ||
+    dept.includes('produce') ||
+    dept.includes('fresh') ||
+    dept.includes('pharmacy')
+  ) {
+    return {
+      bgHex: '#DCFCE7',
+      bgClass: 'bg-[#DCFCE7]',
+      ringHex: '#BBF7D0',
+      accentHex: '#15803D',
+    };
+  }
+  if (
+    iconKey === 'shirt' ||
+    iconKey === 'trousers' ||
+    iconKey === 'dress' ||
+    iconKey === 'jacket' ||
+    iconKey === 'bag' ||
+    iconKey === 'sneaker' ||
+    iconKey === 'boot' ||
+    iconKey === 'sandal' ||
+    iconKey === 'heel' ||
+    iconKey === 'watch_jewel' ||
+    iconKey === 'service_scissors' ||
+    iconKey === 'real_estate_home' ||
+    dept.includes('fashion') ||
+    dept.includes('clothes') ||
+    dept.includes('cosmetic') ||
+    dept.includes('lotion') ||
+    dept.includes('salon')
+  ) {
+    return {
+      bgHex: '#F3E8FF',
+      bgClass: 'bg-[#F3E8FF]',
+      ringHex: '#E9D5FF',
+      accentHex: '#7E22CE',
+    };
+  }
+  if (
+    iconKey === 'burger' ||
+    iconKey === 'pizza' ||
+    iconKey === 'chicken' ||
+    iconKey === 'fries' ||
+    iconKey === 'pilau' ||
+    iconKey === 'chapati' ||
+    iconKey === 'pastry' ||
+    iconKey === 'tea_coffee' ||
+    iconKey === 'spice' ||
+    iconKey === 'peanut_butter' ||
+    iconKey === 'honey_jam' ||
+    iconKey === 'gas' ||
+    iconKey === 'sausage' ||
+    iconKey === 'meat' ||
+    iconKey === 'hammer' ||
+    iconKey === 'drill' ||
+    iconKey === 'timber' ||
+    iconKey === 'lock' ||
+    dept.includes('food') ||
+    dept.includes('bakery') ||
+    dept.includes('cafe') ||
+    dept.includes('hardware')
+  ) {
+    return {
+      bgHex: '#FFEDD5',
+      bgClass: 'bg-[#FFEDD5]',
+      ringHex: '#FED7AA',
+      accentHex: '#C2410C',
+    };
+  }
+  return {
+    bgHex: '#FEF3C7',
+    bgClass: 'bg-[#FEF3C7]',
+    ringHex: '#FDE68A',
+    accentHex: '#B45309',
+  };
+}
+
+/**
+ * Rich, multi-layered 120x90 category & product SVG illustrations rendered 100% client-side.
+ * Zero Cloudflare R2 bandwidth and zero D1 reads.
+ */
+function renderStudioProductSvg(
+  iconKey: ProductIconKey,
+  title: string,
+  department?: string | null
+): React.ReactNode {
+  const palette = getCategoryPastelPalette(iconKey, department);
+  const lowerTitle = title.toLowerCase();
+  const isLotionOrSerum = /\b(lotion|cream|vaseline|moisturiz|oil|serum|shampoo|conditioner|body|hair)\b/.test(
+    lowerTitle
+  );
+  const isSnackPouch = /\b(crisp|chips|snack|biscuit|cookie|popcorn|nuts|cracker|sweet|candy)\b/.test(
+    lowerTitle
+  );
+  const isGlassJar = /\b(jam|honey|peanut|butter|sauce|mayo|pickle|coffee|nescafe|coffee\s+jar)\b/.test(
+    lowerTitle
+  );
+  const isSoapBar =
+    iconKey === 'soap' &&
+    !/\b(liquid|detergent|wash|bleach|jik|omo|persil|ariel|bottle|pump)\b/.test(lowerTitle);
+
+  const effectiveVisual = isLotionOrSerum
+    ? 'lotion_pump'
+    : isSnackPouch
+      ? 'snack_pouch'
+      : isGlassJar && iconKey !== 'cooking_oil'
+        ? 'checkered_jar'
+        : isSoapBar
+          ? 'soap_bar'
+          : iconKey;
+
+  const renderGraphic = (): React.ReactNode => {
+    switch (effectiveVisual) {
+      case 'snack_pouch':
+        return (
+          <g>
+            {/* Layer 1: Ground shadow & decorative crunch arcs */}
+            <ellipse cx="60" cy="79" rx="28" ry="4.5" fill="#D97706" opacity="0.16" />
+            <circle cx="24" cy="24" r="5" fill="#FDE68A" />
+            <circle cx="96" cy="27" r="4" fill="#FED7AA" />
+            {/* Layer 2: Foil snack pouch silhouette */}
+            <path
+              d="M37 14h46l-3 8c3 12 3 32 0 44l3 8H37l3-8c-3-12-3-32 0-44l-3-8z"
+              fill="#F59E0B"
+              stroke="#92400E"
+              strokeWidth="2.2"
+              strokeLinejoin="round"
+            />
+            {/* Top/bottom crimps */}
+            <path d="M38 17h44M38 71h44" stroke="#B45309" strokeWidth="2" strokeDasharray="3 2" />
+            {/* Layer 3: Inner warm cream label band + crisp waves */}
+            <rect x="41" y="25" width="38" height="36" rx="6" fill="#FFFBEB" stroke="#D97706" strokeWidth="1.6" />
+            <path d="M46 37c4-4 8 4 14 0s10 4 14 0" fill="none" stroke="#E03A26" strokeWidth="3.2" strokeLinecap="round" />
+            <circle cx="52" cy="49" r="4.5" fill="#FBBF24" stroke="#B45309" strokeWidth="1.4" />
+            <circle cx="65" cy="48" r="5.5" fill="#F59E0B" stroke="#B45309" strokeWidth="1.4" />
+            {/* Layer 4: Specular highlight */}
+            <path d="M43 24v38" stroke="#FFFFFF" strokeWidth="2.4" strokeLinecap="round" opacity="0.55" />
+          </g>
+        );
+
+      case 'soap_bar':
+        return (
+          <g>
+            {/* Layer 1: Shadow & floating iridescent soap bubbles */}
+            <ellipse cx="60" cy="75" rx="30" ry="5" fill="#0284C7" opacity="0.18" />
+            <circle cx="26" cy="29" r="7.5" fill="#FFFFFF" stroke="#38BDF8" strokeWidth="1.8" />
+            <circle cx="23.5" cy="26.5" r="2" fill="#BAE6FD" />
+            <circle cx="92" cy="23" r="6" fill="#FFFFFF" stroke="#0EA5E9" strokeWidth="1.8" />
+            <circle cx="97" cy="36" r="3.8" fill="#E0F2FE" stroke="#38BDF8" strokeWidth="1.5" />
+            <circle cx="34" cy="18" r="3.5" fill="#BAE6FD" stroke="#0284C7" strokeWidth="1.3" />
+            {/* Layer 2: Sculpted 3D soap bar base */}
+            <rect x="27" y="39" width="66" height="31" rx="14" fill="#0284C7" stroke="#075985" strokeWidth="2.2" />
+            {/* Layer 3: Sculpted upper bevel */}
+            <rect x="27" y="31" width="66" height="29" rx="13" fill="#38BDF8" stroke="#0369A1" strokeWidth="2.2" />
+            <rect x="36" y="37" width="48" height="17" rx="8.5" fill="#BAE6FD" stroke="#0284C7" strokeWidth="1.5" />
+            {/* Layer 4: Glossy curved highlight */}
+            <path d="M40 35c10-2 28-2 38 0" stroke="#FFFFFF" strokeWidth="2.6" strokeLinecap="round" opacity="0.85" />
+            <circle cx="60" cy="45.5" r="3.5" fill="#FFFFFF" opacity="0.7" />
+          </g>
+        );
+
+      case 'lotion_pump':
+        return (
+          <g>
+            {/* Layer 1: Ground shadow & botanical accent */}
+            <ellipse cx="60" cy="79" rx="22" ry="4.5" fill="#7E22CE" opacity="0.16" />
+            <circle cx="88" cy="34" r="6" fill="#E9D5FF" />
+            <circle cx="31" cy="28" r="4.5" fill="#DDD6FE" />
+            {/* Layer 2: Pump dispenser neck & nozzle */}
+            <path d="M55 20h10v8H55z" fill="#E9D5FF" stroke="#6B21A8" strokeWidth="1.8" />
+            <path d="M53 14h16c4 0 8 2 10 5l-5 2c-2-1-4-2-7-2H53v-5z" fill="#9333EA" stroke="#581C87" strokeWidth="1.8" strokeLinejoin="round" />
+            <rect x="57" y="16" width="6" height="5" fill="#6B21A8" />
+            {/* Layer 3: Bottle body */}
+            <path
+              d="M42 32c0-4 5-7 12-7h12c7 0 12 3 12 7v37c0 5-4 8-10 8H52c-6 0-10-3-10-8V32z"
+              fill="#C084FC"
+              stroke="#6B21A8"
+              strokeWidth="2.2"
+            />
+            <rect x="46" y="38" width="28" height="27" rx="5" fill="#FAF5FF" stroke="#9333EA" strokeWidth="1.6" />
+            {/* Layer 4: Droplet emblem & specular streak */}
+            <path d="M60 44c3.5 4.2 5.5 6.8 5.5 9.2a5.5 5.5 0 01-11 0c0-2.4 2-5 5.5-9.2z" fill="#A855F7" />
+            <path d="M45 34v32" stroke="#FFFFFF" strokeWidth="2.5" strokeLinecap="round" opacity="0.65" />
+          </g>
+        );
+
+      case 'checkered_jar':
+      case 'honey_jam':
+      case 'peanut_butter':
+        return (
+          <g>
+            {/* Layer 1: Shadow & warm accent */}
+            <ellipse cx="60" cy="79" rx="25" ry="4.5" fill="#B45309" opacity="0.16" />
+            {/* Layer 2: Glass jar body */}
+            <rect x="37" y="27" width="46" height="49" rx="11" fill="#FDE68A" stroke="#92400E" strokeWidth="2.2" />
+            <rect x="40" y="31" width="40" height="41" rx="8" fill="#F59E0B" opacity="0.72" />
+            {/* Layer 3: Checkered gingham lid */}
+            <rect x="39" y="14" width="42" height="12" rx="4" fill="#FFFFFF" stroke="#991B1B" strokeWidth="2" />
+            <rect x="41" y="15.5" width="7.5" height="4.5" fill="#E03A26" />
+            <rect x="56" y="15.5" width="7.5" height="4.5" fill="#E03A26" />
+            <rect x="71" y="15.5" width="7.5" height="4.5" fill="#E03A26" />
+            <rect x="48.5" y="20" width="7.5" height="4.5" fill="#E03A26" />
+            <rect x="63.5" y="20" width="7.5" height="4.5" fill="#E03A26" />
+            {/* Layer 4: Cream front label & glass gloss */}
+            <rect x="43" y="38" width="34" height="24" rx="4" fill="#FFFBEB" stroke="#B45309" strokeWidth="1.6" />
+            <circle cx="56" cy="50" r="4.5" fill="#D97706" />
+            <circle cx="64" cy="50" r="4.5" fill="#B45309" />
+            <path d="M41 33v32" stroke="#FFFFFF" strokeWidth="2.4" strokeLinecap="round" opacity="0.7" />
+          </g>
+        );
+
+      case 'rice':
+      case 'pilau':
+      case 'beans':
+        return (
+          <g>
+            {/* Layer 1: Shadow & rising steam wisps */}
+            <ellipse cx="60" cy="77" rx="30" ry="5" fill="#9A3412" opacity="0.16" />
+            <path d="M46 13c0 4 4 5 4 9M60 10c0 4 4 5 4 9M74 13c0 4 4 5 4 9" stroke="#94A3B8" strokeWidth="2.6" strokeLinecap="round" fill="none" />
+            {/* Layer 2: Mound of grains/meal */}
+            <path d="M29 45c0-13 13-21 31-21s31 8 31 21H29z" fill={effectiveVisual === 'beans' ? '#FDE047' : '#FFFBEB'} stroke="#B45309" strokeWidth="2.2" />
+            {/* Grain details */}
+            <ellipse cx="48" cy="36" rx="4" ry="2.2" transform="rotate(-18 48 36)" fill={effectiveVisual === 'beans' ? '#EAB308' : '#FFFFFF'} stroke="#CBD5E1" strokeWidth="1" />
+            <ellipse cx="62" cy="32" rx="4" ry="2.2" transform="rotate(15 62 32)" fill={effectiveVisual === 'beans' ? '#FACC15' : '#FFFFFF'} stroke="#CBD5E1" strokeWidth="1" />
+            <ellipse cx="73" cy="38" rx="4" ry="2.2" transform="rotate(24 73 38)" fill={effectiveVisual === 'beans' ? '#CA8A04' : '#FFFFFF'} stroke="#CBD5E1" strokeWidth="1" />
+            {effectiveVisual === 'pilau' && (
+              <>
+                <circle cx="54" cy="40" r="2.6" fill="#16A34A" />
+                <circle cx="67" cy="40" r="2.6" fill="#B45309" />
+              </>
+            )}
+            {/* Layer 3: Steaming vermilion/terracotta bowl */}
+            <path d="M24 45h72c0 17-14 29-36 29S24 62 24 45z" fill={effectiveVisual === 'beans' ? '#C2410C' : '#E03A26'} stroke="#7C2D12" strokeWidth="2.4" strokeLinejoin="round" />
+            <rect x="44" y="72" width="32" height="5" rx="2.5" fill="#7C2D12" />
+            {/* Layer 4: Decorative bowl stripe & rim highlight */}
+            <path d="M32 53h56" stroke="#FEF3C7" strokeWidth="2.6" strokeLinecap="round" />
+            <path d="M28 48h64" stroke="#FFFFFF" strokeWidth="1.6" strokeLinecap="round" opacity="0.45" />
+          </g>
+        );
+
+      case 'flour':
+        return (
+          <g>
+            <ellipse cx="60" cy="79" rx="24" ry="4.5" fill="#92400E" opacity="0.16" />
+            <path d="M43 13h34l-4 8h9c6 0 10 6 10 17v27c0 7-5 11-12 11H40c-7 0-12-4-12-11V38c0-11 4-17 10-17h9l-4-8z" fill="#FFFFFF" stroke="#B45309" strokeWidth="2.2" strokeLinejoin="round" />
+            <rect x="41" y="18" width="38" height="7" rx="3" fill="#F59E0B" stroke="#92400E" strokeWidth="1.6" />
+            <rect x="36" y="32" width="48" height="34" rx="6" fill="#FFFBEB" stroke="#F59E0B" strokeWidth="2" />
+            <path d="M60 59V39" stroke="#B45309" strokeWidth="2.2" strokeLinecap="round" />
+            <ellipse cx="54.5" cy="44" rx="4" ry="2.2" transform="rotate(-30 54.5 44)" fill="#F59E0B" />
+            <ellipse cx="65.5" cy="44" rx="4" ry="2.2" transform="rotate(30 65.5 44)" fill="#F59E0B" />
+            <ellipse cx="54.5" cy="51.5" rx="4" ry="2.2" transform="rotate(-30 54.5 51.5)" fill="#D97706" />
+            <ellipse cx="65.5" cy="51.5" rx="4" ry="2.2" transform="rotate(30 65.5 51.5)" fill="#D97706" />
+            <path d="M33 34v28" stroke="#FFFFFF" strokeWidth="2.2" strokeLinecap="round" opacity="0.7" />
+          </g>
+        );
+
+      case 'cooking_oil':
+        return (
+          <g>
+            <ellipse cx="60" cy="79" rx="24" ry="4.5" fill="#B45309" opacity="0.16" />
+            <rect x="50" y="10" width="20" height="8" rx="3" fill="#E03A26" stroke="#991B1B" strokeWidth="2" />
+            <path d="M37 28c0-7 5-11 12-11h22c7 0 12 4 12 11v38c0 7-5 11-12 11H49c-7 0-12-4-12-11V28z" fill="#FBBF24" stroke="#B45309" strokeWidth="2.3" />
+            <rect x="65" y="25" width="9" height="17" rx="4" fill="#FEF3C7" stroke="#B45309" strokeWidth="1.8" />
+            <path d="M55 41c5 6 7.5 10 7.5 13.5a7.5 7.5 0 01-15 0c0-3.5 2.5-7.5 7.5-13.5z" fill="#FEF08A" stroke="#D97706" strokeWidth="1.8" />
+            <path d="M43 31v32" stroke="#FFFFFF" strokeWidth="2.6" strokeLinecap="round" opacity="0.6" />
+          </g>
+        );
+
+      case 'milk':
+        return (
+          <g>
+            <ellipse cx="60" cy="79" rx="22" ry="4.5" fill="#1D4ED8" opacity="0.16" />
+            <rect x="44" y="10" width="32" height="7" rx="2" fill="#2563EB" stroke="#1E40AF" strokeWidth="1.8" />
+            <path d="M44 17h32l8 12v46H36V29l8-12z" fill="#FFFFFF" stroke="#1D4ED8" strokeWidth="2.2" strokeLinejoin="round" />
+            <path d="M36 29h48" stroke="#1D4ED8" strokeWidth="2" />
+            <rect x="38" y="38" width="44" height="24" fill="#3B82F6" />
+            <path d="M60 42c4.5 5 6.5 8 6.5 10.8a6.5 6.5 0 01-13 0c0-2.8 2-5.8 6.5-10.8z" fill="#EFF6FF" />
+            <path d="M41 32v38" stroke="#FFFFFF" strokeWidth="2.2" strokeLinecap="round" opacity="0.65" />
+          </g>
+        );
+
+      case 'soap':
+        return (
+          <g>
+            <ellipse cx="60" cy="79" rx="23" ry="4.5" fill="#0284C7" opacity="0.16" />
+            <circle cx="88" cy="24" r="5" fill="#FFFFFF" stroke="#0284C7" strokeWidth="1.6" />
+            <circle cx="95" cy="34" r="3.2" fill="#BAE6FD" stroke="#0284C7" strokeWidth="1.4" />
+            <rect x="48" y="11" width="24" height="10" rx="3" fill="#0284C7" stroke="#075985" strokeWidth="2" />
+            <rect x="37" y="21" width="46" height="54" rx="11" fill="#38BDF8" stroke="#0369A1" strokeWidth="2.2" />
+            <rect x="42" y="33" width="36" height="28" rx="6" fill="#E0F2FE" stroke="#0284C7" strokeWidth="1.8" />
+            <circle cx="60" cy="47" r="7" fill="#0EA5E9" />
+            <path d="M42 26v42" stroke="#FFFFFF" strokeWidth="2.5" strokeLinecap="round" opacity="0.65" />
+          </g>
+        );
+
+      case 'tomato':
+      case 'greens':
+      case 'onion':
+      case 'potato':
+      case 'banana':
+      case 'mango_fruit':
+        return (
+          <g>
+            <ellipse cx="60" cy="79" rx="28" ry="4.5" fill="#15803D" opacity="0.16" />
+            <g transform="translate(28, 12) scale(1)">
+              {renderInlineProductSvg(iconKey, 64)}
+            </g>
+          </g>
+        );
+
+      default:
+        return (
+          <g>
+            <ellipse cx="60" cy="78" rx="26" ry="4.5" fill={palette.accentHex} opacity="0.16" />
+            <g transform="translate(28, 12)">{renderInlineProductSvg(iconKey, 64)}</g>
+          </g>
+        );
+    }
+  };
+
+  return (
+    <svg
+      viewBox="0 0 120 90"
+      className="w-full h-full max-w-[132px] max-h-[98px] select-none"
+      aria-hidden="true"
+    >
+      {/* Layer 0: Pastel rounded category card backdrop */}
+      <rect
+        x="4"
+        y="4"
+        width="112"
+        height="82"
+        rx="16"
+        fill={palette.bgHex}
+        stroke={palette.ringHex}
+        strokeWidth="1.5"
+      />
+      <circle cx="20" cy="18" r="10" fill="#FFFFFF" opacity="0.45" />
+      <circle cx="99" cy="71" r="12" fill="#FFFFFF" opacity="0.38" />
+      {renderGraphic()}
+    </svg>
+  );
+}
+
 function renderInlineProductSvg(iconKey: ProductIconKey, px: number): React.ReactNode {
   const common = {
     viewBox: '0 0 64 64',
@@ -949,6 +1339,7 @@ export const ProductThumbnail: React.FC<ProductThumbnailProps> = ({
   }, [imageUrl]);
 
   const visual = getProductVisual(title, department);
+  const palette = getCategoryPastelPalette(visual.iconKey, department);
   const dims = SIZE_CLASSES[size];
 
   const validImageUrl =
@@ -957,7 +1348,9 @@ export const ProductThumbnail: React.FC<ProductThumbnailProps> = ({
   return (
     <div
       title={`${title} · ${visual.label}`}
-      className={`relative shrink-0 overflow-hidden border flex items-center justify-center ${dims.box} ${visual.frameClass} ${className}`}
+      className={`relative shrink-0 overflow-hidden border flex items-center justify-center ${dims.box} ${
+        validImageUrl ? visual.frameClass : `${palette.bgClass} border-black/10`
+      } ${className}`}
     >
       {validImageUrl ? (
         <img
@@ -986,8 +1379,7 @@ export const ProductStudioImage: React.FC<{
   title,
   department,
   imageUrl,
-  svgPx = 76,
-  className = 'h-40 w-full p-3 bg-white',
+  className = 'h-28 sm:h-32 w-full p-2 bg-white',
   imgClassName = 'h-full w-full object-contain crisp-studio-img transition-transform duration-200 group-hover:scale-[1.03]',
 }) => {
   const [imgFailed, setImgFailed] = useState(false);
@@ -1016,10 +1408,10 @@ export const ProductStudioImage: React.FC<{
         />
       ) : (
         <div
-          className="flex items-center justify-center w-24 h-24 rounded-2xl bg-slate-50/85 border border-slate-100"
+          className="w-full h-full flex items-center justify-center"
           aria-label={visual.label || title}
         >
-          {renderInlineProductSvg(visual.iconKey, svgPx)}
+          {renderStudioProductSvg(visual.iconKey, title, department)}
         </div>
       )}
     </div>

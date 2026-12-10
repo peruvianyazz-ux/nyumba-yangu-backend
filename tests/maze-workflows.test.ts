@@ -5701,11 +5701,11 @@ test('Consumer Vendor Prices uses Crisp Supermarket header, 6-col/2-col grid, an
     'utf8'
   );
 
-  // Flat Supermarket Header + Sub-bar (DESIGN.md)
-  assert.equal(viewSrc.includes('bg-[#DC2626]'), true);
-  assert.equal(viewSrc.includes('Search products, promos, stores, or towns...'), true);
+  // Warm Vermilion Supermarket Header + Sub-bar
+  assert.equal(viewSrc.includes('bg-[#E03A26]'), true);
+  assert.equal(viewSrc.includes('Search products, stores, or towns...'), true);
   assert.equal(viewSrc.includes('Active Deals Only'), true);
-  assert.equal(viewSrc.includes('bg-[#E85D04]'), true);
+  assert.equal(viewSrc.includes('Sort by:'), true);
 
   // 6-col desktop / 2-col mobile uncluttered product card grid
   assert.equal(
@@ -6205,12 +6205,12 @@ test('Maze Mall supports dense mobile multi-column shelf and flashy promo saving
     'utf8'
   );
 
-  // Mobile density in Maze Mall (2-col on phones, up to 6-col on desktop + compact mobile aisle strip)
+  // Mobile density in Maze Mall (2-col on phones, up to 6-col on desktop + compact image stage)
   assert.equal(
-    mallSrc.includes('grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2 sm:gap-4'),
+    mallSrc.includes('grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2.5 sm:gap-3.5'),
     true
   );
-  assert.equal(mallSrc.includes('h-28 sm:h-auto sm:aspect-square'), true);
+  assert.equal(mallSrc.includes('h-28 sm:h-32'), true);
   assert.equal(mallSrc.includes('PromoPriceDisplay'), true);
 
   // Cancelled secondary ink initial price + flat red promo badge + Save KES amount

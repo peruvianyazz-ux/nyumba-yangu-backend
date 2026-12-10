@@ -19,7 +19,7 @@
     overflow-x: hidden;
     -webkit-overflow-scrolling: touch;
     font-family: var(--font-sans);
-    background: #F6F7F5;
+    background: #F4F5F7;
     color: #0F172A;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -150,7 +150,7 @@
 }
 
 .warm-bento-canvas {
-  background: #F6F7F5;
+  background: #F4F5F7;
   color: #0F172A;
 }
 
