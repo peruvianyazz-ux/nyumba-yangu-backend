@@ -49,6 +49,7 @@ import { SalonServicesConsole } from './salon/SalonServicesConsole.tsx';
 import { FleetTransportConsole } from './fleet/FleetTransportConsole.tsx';
 import { BuildingHardwareConsole, type HardwareSubTab } from './hardware/BuildingHardwareConsole.tsx';
 import { HardwareErpQuickStrip } from './hardware/HardwareMiniappLauncher.tsx';
+import { WarrantyServiceConsole } from './warranty/WarrantyServiceConsole.tsx';
 import {
   exportBankLoanReadinessDossierPdf,
   exportErpExcelWorkbook,
@@ -126,7 +127,8 @@ type ErpWorkspaceTab =
   | 'food'
   | 'salon'
   | 'fleet'
-  | 'hardware';
+  | 'hardware'
+  | 'warranty';
 
 type ErpCategoryId = 'overview' | 'ledgers' | 'operations' | 'compliance' | 'planning';
 type ErpRoleView = 'owner' | 'accountant' | 'inventory' | 'sales' | 'auditor';
@@ -275,6 +277,13 @@ const WORKSPACE_TABS: ReadonlyArray<{
     shortLabel: 'Hardware & BOQ',
     category: 'operations',
     description: 'Length/area/volume/weight pricing, cutting & offcuts, contractor credit, BOQs, quotes, stock holds, deliveries, supplier quotes & project margin',
+  },
+  {
+    id: 'warranty',
+    label: 'Warranty, Serials & Repairs',
+    shortLabel: 'Warranty & Repairs',
+    category: 'operations',
+    description: 'Serial/IMEI capture, warranty registrations, accessory compatibility, repairs, refurb grading, replacements, supplier claims & provisions',
   },
   {
     id: 'procurement',
@@ -1230,6 +1239,16 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
           isReadOnlyRole={isReadOnlyRole}
           requestedSubTab={hardwareSubTabReq.subTab}
           requestNonce={hardwareSubTabReq.nonce}
+          onNotify={onNotify}
+          onRefreshErp={() => void loadErp(true)}
+        />
+      )}
+
+      {workspaceTab === 'warranty' && (
+        <WarrantyServiceConsole
+          sessionToken={sessionToken}
+          skus={skus}
+          isReadOnlyRole={isReadOnlyRole}
           onNotify={onNotify}
           onRefreshErp={() => void loadErp(true)}
         />

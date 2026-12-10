@@ -41,6 +41,7 @@ import { foodModule } from './food/routes.ts';
 import { salonModule } from './salon/routes.ts';
 import { fleetModule } from './fleet/routes.ts';
 import { hardwareModule } from './hardware/routes.ts';
+import { warrantyModule } from './warranty/routes.ts';
 
 // Architecture rule: pure logic lives in src/shared, I/O lives only in worker modules.
 
@@ -214,3 +215,4 @@ registerModule(foodModule);
 registerModule(salonModule);
 registerModule(fleetModule);
 registerModule(hardwareModule);
+registerModule(warrantyModule);

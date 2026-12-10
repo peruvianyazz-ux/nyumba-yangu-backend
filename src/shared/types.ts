@@ -2102,7 +2102,11 @@ export type ErpJournalSourceType =
   | 'FLEET_TYRE_PURCHASE'
   | 'FLEET_STAGE_LEVY'
   | 'FLEET_COMMISSION_ACCRUAL'
-  | 'FLEET_COMMISSION_PAYOUT';
+  | 'FLEET_COMMISSION_PAYOUT'
+  | 'REPAIR_ORDER'
+  | 'WARRANTY_REPLACEMENT'
+  | 'REFURB_GRADING'
+  | 'SUPPLIER_WARRANTY_CLAIM';
 
 export interface JournalEntryRecord {
   id: string;
