@@ -58,7 +58,8 @@ export type VerticalErpModuleId =
   | 'school_bookshop'
   | 'events_planners'
   | 'equipment_rental'
-  | 'real_estate';
+  | 'real_estate'
+  | 'isp';
 
 export interface VerticalShortcutLink {
   id: string;
@@ -244,6 +245,7 @@ export const VERTICAL_BLUEPRINTS: Record<BusinessVerticalId, VerticalWorkspaceBl
     primaryIcon: Building2,
     intakeTabLabel: 'Properties, Leases & Meters',
     shortcuts: [
+      { id: 're_board', label: 'Visual Occupancy & Unit Board', shortLabel: 'Occupancy Board', erpTab: 'real_estate', subTab: 'occupancy_board', icon: Grid3X3 },
       { id: 're_prop', label: 'Properties, Units & Listings', shortLabel: 'Properties & Listings', erpTab: 'real_estate', subTab: 'properties', icon: Building2 },
       { id: 're_lease', label: 'Tenants, Leases & Deposits (2310)', shortLabel: 'Leases & Deposits', erpTab: 'real_estate', subTab: 'leases', icon: KeyRound },
       { id: 're_bill', label: 'Rent Jobs, Meters & Arrears', shortLabel: 'Billing & Meters', erpTab: 'real_estate', subTab: 'billing', icon: Gauge },
@@ -253,17 +255,20 @@ export const VERTICAL_BLUEPRINTS: Record<BusinessVerticalId, VerticalWorkspaceBl
   },
   ISPs: {
     verticalId: 'ISPs',
-    primaryErpTab: 'crm_sales',
-    deskTitle: 'Fiber Plans, CPE Serials & Subscriptions Desk',
+    primaryErpTab: 'isp',
+    deskTitle: 'ISP & Fibre Subscribers, Deferred Billing, CPE & Network Desk',
     deskSubtitle:
-      'Manage recurring fiber/hotspot customer contracts, router/ONT serial stock, installation tickets & billing.',
-    moreTileTitle: 'Subscribers, CPE & Support',
-    compactLabel: 'Subscribers & CPE',
+      'Manage bandwidth plans, subscriber PPPoE/estate records, recurring & install billing with deferred revenue (2300), ONT serials, hotspot webhooks, SLA tickets, outages & ARPU/utilisation.',
+    moreTileTitle: 'Subscribers, Deferred Billing & CPE',
+    compactLabel: 'ISP & Fibre ERP',
     primaryIcon: Wifi,
-    intakeTabLabel: 'Routers, CPE & Links',
+    intakeTabLabel: 'Subscribers, CPE & Links',
     shortcuts: [
-      { id: 'isp_crm', label: 'Subscriber Plans & Tickets', shortLabel: 'Subscribers & Plans', erpTab: 'crm_sales', icon: Wifi },
-      { id: 'isp_cpe', label: 'Router / ONT Serial & Warranty', shortLabel: 'CPE Serial Stock', erpTab: 'warranty', subTab: 'serials', icon: Cpu },
+      { id: 'isp_sub', label: 'Plans & Subscribers', shortLabel: 'Plans & Subs', erpTab: 'isp', subTab: 'subscribers', icon: Wifi },
+      { id: 'isp_bill', label: 'Recurring & Deferred Billing (2300)', shortLabel: 'Billing & Deferral', erpTab: 'isp', subTab: 'billing_deferred', icon: Receipt },
+      { id: 'isp_cpe', label: 'Router / ONT Serial Stock', shortLabel: 'ONT & Routers', erpTab: 'isp', subTab: 'cpe_inventory', icon: Cpu },
+      { id: 'isp_hs', label: 'Hotspot & MikroTik/RADIUS Webhooks', shortLabel: 'Hotspot & Webhooks', erpTab: 'isp', subTab: 'hotspot_webhooks', icon: KeyRound },
+      { id: 'isp_tkt', label: 'SLA Tickets, Outages & Reports', shortLabel: 'SLA & Reports', erpTab: 'isp', subTab: 'tickets_outages', icon: BarChart3 },
     ],
   },
   Energy: {

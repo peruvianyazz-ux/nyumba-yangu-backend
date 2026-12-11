@@ -382,8 +382,14 @@ const VERTICAL_ADDONS_AND_ROLES: Record<
   ISPs: {
     description: 'WISP & fiber internet providers, hotspots, and CPE equipment billing',
     addons: [
+      { account_code: '1215', name: 'Router, ONT & CPE Stock', account_type: 'ASSET', normal_side: 'DEBIT', parent_code: '1300', subtype: 'inventory', tags: ['vertical', 'isp', 'cpe'] },
       { account_code: '1520', name: 'Fiber, CPE & Router Network Assets', account_type: 'ASSET', normal_side: 'DEBIT', parent_code: '1500', subtype: 'fixed_asset', tags: ['vertical', 'isp', 'network'] },
       { account_code: '2310', name: 'Router & CPE Customer Deposits Held', account_type: 'LIABILITY', normal_side: 'CREDIT', parent_code: '2300', subtype: 'deposit', tags: ['vertical', 'isp', 'deposits'], system_role: 'security_deposits' },
+      { account_code: '4035', name: 'Fiber & Broadband Recurring Revenue', account_type: 'REVENUE', normal_side: 'CREDIT', parent_code: '4020', subtype: 'operating_revenue', tags: ['vertical', 'isp', 'recurring'] },
+      { account_code: '4036', name: 'Installation & Activation Fee Revenue', account_type: 'REVENUE', normal_side: 'CREDIT', parent_code: '4020', subtype: 'operating_revenue', tags: ['vertical', 'isp', 'installation'] },
+      { account_code: '4037', name: 'Hotspot Voucher Revenue', account_type: 'REVENUE', normal_side: 'CREDIT', parent_code: '4020', subtype: 'operating_revenue', tags: ['vertical', 'isp', 'hotspot'] },
+      { account_code: '4038', name: 'SLA & Outage Customer Credits', account_type: 'REVENUE', normal_side: 'DEBIT', parent_code: '4030', subtype: 'contra_revenue', tags: ['vertical', 'isp', 'credits'] },
+      { account_code: '5025', name: 'CPE Hardware COGS', account_type: 'EXPENSE', normal_side: 'DEBIT', parent_code: '5010', subtype: 'cogs', tags: ['vertical', 'isp', 'cpe_cogs'] },
       { account_code: '5235', name: 'Upstream Bandwidth & Backhaul Transit', account_type: 'EXPENSE', normal_side: 'DEBIT', parent_code: '5230', subtype: 'fixed_opex', tags: ['vertical', 'isp', 'bandwidth'] },
     ],
     roleOverrides: { security_deposits: '2310' },

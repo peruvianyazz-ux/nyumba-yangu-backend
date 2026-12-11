@@ -883,21 +883,39 @@ export const VerticalIntakeWorkspace: React.FC<VerticalIntakeWorkspaceProps> = (
         return [
           {
             id: 'isp_sub',
-            title: 'Fiber Plans, Billing & Support Tickets',
-            badge: 'Subscriber CRM',
-            description: 'Manage PPPOE/hotspot customer contracts, monthly recurring billing, and installation support tickets.',
-            actionLabel: 'Open Subscriber Plans & CRM',
+            title: 'Bandwidth Plans, Subscribers & Deferred Billing (2300)',
+            badge: 'ISP ERP Core',
+            description: 'Manage PPPoE/fiber subscriber contracts, recurring billing with deferred revenue schedules, and installation fees.',
+            actionLabel: 'Open Plans & Subscribers',
             icon: Wifi,
-            onAction: () => onOpenErpModule('crm_sales'),
+            onAction: () => onOpenErpModule('isp', 'subscribers'),
           },
           {
             id: 'isp_cpe',
-            title: 'ONT / Router Serial & MAC Intake',
+            title: 'ONT / Router Serial & MAC Inventory',
             badge: 'CPE Hardware',
-            description: 'Track Mikrotik/TP-Link/Huawei router serial numbers issued to client installations and warranty claims.',
-            actionLabel: 'Register CPE Serials',
+            description: 'Track Huawei, MikroTik & TP-Link router/ONT serial numbers assigned to subscribers and fault returns.',
+            actionLabel: 'Open CPE Serial Registry',
             icon: Cpu,
-            onAction: openSerials,
+            onAction: () => onOpenErpModule('isp', 'cpe_inventory'),
+          },
+          {
+            id: 'isp_hs',
+            title: 'Hotspot Vouchers & MikroTik/RADIUS Webhooks',
+            badge: 'HMAC Provisioning',
+            description: 'Issue hotspot voucher batches and dispatch signed vendor-neutral webhooks without router vendor lock-in.',
+            actionLabel: 'Open Hotspot & Webhooks',
+            icon: KeyRound,
+            onAction: () => onOpenErpModule('isp', 'hotspot_webhooks'),
+          },
+          {
+            id: 'isp_sla',
+            title: 'SLA Service Tickets, Outages & ARPU Reports',
+            badge: 'NOC & Analytics',
+            description: 'Monitor SLA timers, log outages with automatic customer credits, and inspect ARPU, churn & POP utilisation.',
+            actionLabel: 'Open SLA, Outages & Reports',
+            icon: BarChart3,
+            onAction: () => onOpenErpModule('isp', 'tickets_outages'),
           },
         ];
 
@@ -2074,11 +2092,104 @@ export const VerticalIntakeWorkspace: React.FC<VerticalIntakeWorkspaceProps> = (
               </div>
             </form>
 
+            {/* Live Property Portfolio Snapshot: Vacant Units Ready to Lease + Arrears / Expiry Watch */}
+            {reData && (reData.units.length > 0 || (reReports?.arrears.length ?? 0) > 0 || (reReports?.lease_expiry_alerts.length ?? 0) > 0) && (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 text-xs">
+                <div className="rounded-lg border border-stone-200 bg-white p-3 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-stone-900">
+                      Vacant Units Ready to Lease ({reData.units.filter((u) => u.occupancy_status === 'VACANT').length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onOpenErpModule('real_estate', 'occupancy_board')}
+                      className="text-[11px] font-bold text-[#0F5132] hover:underline"
+                    >
+                      Open Unit Board
+                    </button>
+                  </div>
+                  <div className="divide-y divide-stone-100">
+                    {reData.units
+                      .filter((u) => u.occupancy_status === 'VACANT')
+                      .slice(0, 4)
+                      .map((u) => {
+                        const prop = reData.properties.find((p) => p.id === u.property_id);
+                        return (
+                          <div key={u.id} className="py-1.5 flex items-center justify-between gap-2">
+                            <span className="truncate text-stone-800">
+                              <strong>{u.unit_name}</strong> · {prop?.name || 'Property'}
+                            </span>
+                            <span className="font-mono font-semibold text-amber-800 shrink-0 tabular-nums">
+                              KES {reMinorToKesDisplay(u.monthly_rent_minor).toLocaleString('en-KE')}/mo
+                            </span>
+                          </div>
+                        );
+                      })}
+                    {reData.units.filter((u) => u.occupancy_status === 'VACANT').length === 0 && (
+                      <p className="text-[11px] text-emerald-700 py-1">
+                        100% of rentable units are currently occupied or reserved.
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-stone-200 bg-white p-3 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-stone-900">
+                      Arrears &amp; Lease Expiry Watch
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onOpenErpModule('real_estate', 'billing')}
+                      className="text-[11px] font-bold text-[#0F5132] hover:underline"
+                    >
+                      Collect / Remind
+                    </button>
+                  </div>
+                  <div className="divide-y divide-stone-100">
+                    {(reReports?.arrears || []).slice(0, 2).map((a) => (
+                      <div key={a.invoice_id} className="py-1.5 flex items-center justify-between gap-2">
+                        <span className="truncate text-stone-800">
+                          <strong>{a.tenant_name}</strong> · {a.unit_name}
+                        </span>
+                        <span className="font-mono font-bold text-rose-700 shrink-0 tabular-nums">
+                          KES {reMinorToKesDisplay(a.balance_minor).toLocaleString('en-KE')} ({a.days_overdue}d)
+                        </span>
+                      </div>
+                    ))}
+                    {(reReports?.lease_expiry_alerts || []).slice(0, 2).map((al) => (
+                      <div key={al.lease_id} className="py-1.5 flex items-center justify-between gap-2">
+                        <span className="truncate text-stone-800">
+                          Lease ends {al.end_date}: <strong>{al.tenant_name}</strong>
+                        </span>
+                        <span className="font-mono font-semibold text-amber-800 shrink-0">
+                          {al.days_remaining <= 0 ? 'EXPIRED' : `${al.days_remaining}d left`}
+                        </span>
+                      </div>
+                    ))}
+                    {(reReports?.arrears.length ?? 0) === 0 && (reReports?.lease_expiry_alerts.length ?? 0) === 0 && (
+                      <p className="text-[11px] text-slate-500 py-1">
+                        No open rent arrears or upcoming lease expiries in window.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-emerald-200/70">
               <button
                 type="button"
-                onClick={() => onOpenErpModule('real_estate', 'properties')}
+                onClick={() => onOpenErpModule('real_estate', 'occupancy_board')}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0F5132] text-white text-xs font-semibold hover:bg-[#0B3D26]"
+              >
+                <Grid3X3 className="w-3.5 h-3.5" />
+                Occupancy &amp; Unit Board
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenErpModule('real_estate', 'properties')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-stone-200 bg-white text-stone-800 text-xs font-semibold hover:bg-stone-50"
               >
                 <Building2 className="w-3.5 h-3.5" />
                 Properties, Units &amp; Listings
@@ -2277,7 +2388,7 @@ export const VerticalIntakeWorkspace: React.FC<VerticalIntakeWorkspaceProps> = (
         )}
 
         {/* Quick Catalog Item Selector for Variant Matrix / Units / Batches / Serials */}
-        {!isFleetPrimary && (
+        {!isFleetPrimary && !isRealEstatePrimary && vertical.id !== 'ISPs' && (
           <div className="rounded-xl border border-slate-200 bg-slate-50/75 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
             <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
               <span className="font-bold text-slate-800">Active Item Model:</span>

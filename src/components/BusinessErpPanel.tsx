@@ -75,6 +75,10 @@ import {
   type RealEstateSubTab,
 } from './realEstate/RealEstateConsole.tsx';
 import {
+  IspFibreConsole,
+  type IspConsoleSubTab,
+} from './isp/IspFibreConsole.tsx';
+import {
   VerticalErpQuickStrip,
   getVerticalBlueprint,
   type VerticalErpModuleId,
@@ -174,7 +178,8 @@ type ErpWorkspaceTab =
   | 'school_bookshop'
   | 'events_planners'
   | 'equipment_rental'
-  | 'real_estate';
+  | 'real_estate'
+  | 'isp';
 
 type ErpCategoryId = 'overview' | 'ledgers' | 'operations' | 'compliance' | 'planning';
 type ErpRoleView = 'owner' | 'accountant' | 'inventory' | 'sales' | 'auditor';
@@ -372,6 +377,13 @@ const WORKSPACE_TABS: ReadonlyArray<{
     shortLabel: 'Real Estate',
     category: 'operations',
     description: 'Property & unit register, sale-only listings, tenants, leases, deposit liabilities (2310), automated rent jobs, meter utilities, service charge allocation, maintenance, arrears reminders, landlord statements & NOI/yield/tax',
+  },
+  {
+    id: 'isp',
+    label: 'ISP & Fibre Operations',
+    shortLabel: 'ISP & Fibre',
+    category: 'operations',
+    description: 'Subscriber records, bandwidth plans, recurring & installation billing with deferred revenue schedules (2300), ONT/router serial tracking, vendor-neutral hotspot webhooks, SLA tickets, outage auto-credits & ARPU/churn/utilisation reports',
   },
   {
     id: 'procurement',
@@ -681,6 +693,16 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
         : undefined,
     nonce: requestedVerticalLink?.nonce || 0,
   }));
+  const [ispSubTabReq, setIspSubTabReq] = useState<{
+    subTab: IspConsoleSubTab | undefined;
+    nonce: number;
+  }>(() => ({
+    subTab:
+      requestedVerticalLink?.erpTab === 'isp'
+        ? (requestedVerticalLink.subTab as IspConsoleSubTab | undefined)
+        : undefined,
+    nonce: requestedVerticalLink?.nonce || 0,
+  }));
   const [statementTab, setStatementTab] = useState<StatementTab>('pnl');
 
   useEffect(() => {
@@ -734,6 +756,11 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
     } else if (requestedVerticalLink.erpTab === 'real_estate') {
       setRealEstateSubTabReq({
         subTab: requestedVerticalLink.subTab as RealEstateSubTab | undefined,
+        nonce: requestedVerticalLink.nonce,
+      });
+    } else if (requestedVerticalLink.erpTab === 'isp') {
+      setIspSubTabReq({
+        subTab: requestedVerticalLink.subTab as IspConsoleSubTab | undefined,
         nonce: requestedVerticalLink.nonce,
       });
     }
@@ -1684,6 +1711,18 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
         />
       )}
 
+      {workspaceTab === 'isp' && (
+        <IspFibreConsole
+          sessionToken={sessionToken}
+          shopName={shopName}
+          isReadOnlyRole={isReadOnlyRole}
+          initialSubTab={ispSubTabReq.subTab}
+          requestedNonce={ispSubTabReq.nonce}
+          onNotify={onNotify}
+          onRefreshErp={() => void loadErp(true)}
+        />
+      )}
+
       {workspaceTab === 'procurement' && (
         <ProcurementConsole
           sessionToken={sessionToken}
@@ -1866,6 +1905,11 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
               } else if (erpTab === 'real_estate') {
                 setRealEstateSubTabReq((prev) => ({
                   subTab: subTab as RealEstateSubTab | undefined,
+                  nonce: prev.nonce + 1,
+                }));
+              } else if (erpTab === 'isp') {
+                setIspSubTabReq((prev) => ({
+                  subTab: subTab as IspConsoleSubTab | undefined,
                   nonce: prev.nonce + 1,
                 }));
               }

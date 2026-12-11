@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   FileText,
   Gauge,
+  Grid3X3,
   Home,
   KeyRound,
   Landmark,
@@ -21,6 +22,8 @@ import {
   Wallet,
   Wrench,
 } from 'lucide-react';
+import { RealEstateOccupancyBoard } from './RealEstateOccupancyBoard.tsx';
+import { RealEstateLandlordStatementPreview } from './RealEstateLandlordStatementPreview.tsx';
 import {
   realEstateApi,
   type RealEstateBootstrapResponse,
@@ -50,6 +53,7 @@ import type {
 } from '../../shared/realEstate/types.ts';
 
 export type RealEstateSubTab =
+  | 'occupancy_board'
   | 'properties'
   | 'leases'
   | 'billing'
@@ -130,11 +134,12 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
   onNotify,
   onRefreshErp,
 }) => {
-  const [subTab, setSubTab] = useState<RealEstateSubTab>(initialSubTab || 'properties');
+  const [subTab, setSubTab] = useState<RealEstateSubTab>(initialSubTab || 'occupancy_board');
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [data, setData] = useState<RealEstateBootstrapResponse | null>(null);
   const [periodYm, setPeriodYm] = useState(() => new Date().toISOString().slice(0, 7));
+  const [previewStatementId, setPreviewStatementId] = useState<string | null>(null);
 
   useEffect(() => {
     if (initialSubTab) {
@@ -610,6 +615,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
   );
 
   const tabs: Array<{ id: RealEstateSubTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+    { id: 'occupancy_board', label: 'Occupancy Board', icon: Grid3X3 },
     { id: 'properties', label: 'Properties, Units & Listings', icon: Building2 },
     { id: 'leases', label: 'Tenants, Leases & Deposits', icon: KeyRound },
     { id: 'billing', label: 'Rent Jobs, Meters & Arrears', icon: Receipt },
@@ -738,6 +744,42 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
           })}
         </div>
       </div>
+
+      {/* TAB 0: VISUAL OCCUPANCY & UNIT BOARD */}
+      {subTab === 'occupancy_board' && (
+        <RealEstateOccupancyBoard
+          properties={data?.properties || []}
+          units={data?.units || []}
+          leases={data?.leases || []}
+          tenants={data?.tenants || []}
+          invoices={data?.invoices || []}
+          leaseExpiryAlertDays={data?.policy.lease_expiry_alert_days ?? 60}
+          isReadOnlyRole={isReadOnlyRole}
+          onStartLeaseForUnit={(u) => {
+            setLeaseUnitId(u.id);
+            setLeaseRentKes(String(minorToKesDisplay(u.monthly_rent_minor)));
+            setLeaseSvcKes(String(minorToKesDisplay(u.service_charge_minor)));
+            setLeaseDepPaidKes(String(minorToKesDisplay(u.deposit_required_minor)));
+            setSubTab('leases');
+          }}
+          onCollectInvoiceForUnit={(inv) => {
+            setPayInvoiceId(inv.id);
+            setPayAmountKes(String(minorToKesDisplay(inv.balance_minor)));
+            setSubTab('billing');
+          }}
+          onSendSmsReminder={(invId) => handleSendReminder(invId, 'SMS')}
+          onLogMeterForUnit={(u) => {
+            setMtrUnitId(u.id);
+            setSubTab('billing');
+          }}
+          onLogMaintenanceForUnit={(u) => {
+            setMntPropId(u.property_id);
+            setMntUnitId(u.id);
+            setSubTab('maintenance_landlords');
+          }}
+          onManageProperties={() => setSubTab('properties')}
+        />
+      )}
 
       {/* TAB 1: PROPERTIES, UNITS & LISTINGS */}
       {subTab === 'properties' && (
@@ -2009,33 +2051,59 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                         {fmtKes(s.net_payable_minor)}
                       </td>
                       <td className="py-2">
-                        {s.status === 'SETTLED' ? (
-                          <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 text-[10px] font-bold">
-                            SETTLED ({s.settlement_method})
-                          </span>
-                        ) : (
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <button
                             type="button"
                             onClick={() =>
-                              void runAction(async () => {
-                                await realEstateApi.settleLandlordStatement(
-                                  s.id,
-                                  { settlement_method: 'bank', settlement_reference: `PAY_${s.statement_no}` },
-                                  sessionToken
-                                );
-                              }, `Remittance settled for ${s.statement_no}`)
+                              setPreviewStatementId((prev) => (prev === s.id ? null : s.id))
                             }
-                            className="px-2 py-1 rounded bg-[#0F5132] text-white font-semibold"
+                            className="px-2 py-1 rounded border border-slate-300 bg-white hover:bg-slate-50 font-semibold text-slate-700"
                           >
-                            Settle Bank Payout
+                            {previewStatementId === s.id ? 'Hide' : 'Preview'}
                           </button>
-                        )}
+                          {s.status === 'SETTLED' ? (
+                            <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 text-[10px] font-bold">
+                              SETTLED ({s.settlement_method})
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void runAction(async () => {
+                                  await realEstateApi.settleLandlordStatement(
+                                    s.id,
+                                    { settlement_method: 'bank', settlement_reference: `PAY_${s.statement_no}` },
+                                    sessionToken
+                                  );
+                                }, `Remittance settled for ${s.statement_no}`)
+                              }
+                              className="px-2 py-1 rounded bg-[#0F5132] text-white font-semibold"
+                            >
+                              Settle Bank Payout
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
+            {previewStatementId && (() => {
+              const stmt = (data?.landlord_statements || []).find(
+                (item) => item.id === previewStatementId
+              );
+              if (!stmt) return null;
+              return (
+                <RealEstateLandlordStatementPreview
+                  statement={stmt}
+                  landlord={landlordsById.get(stmt.landlord_id)}
+                  property={propsById.get(stmt.property_id)}
+                  agencyName={shopName}
+                  onClose={() => setPreviewStatementId(null)}
+                />
+              );
+            })()}
           </div>
 
           {/* Maintenance Log Table */}
