@@ -44,6 +44,7 @@ import { ComplianceDashboardConsole } from './compliance/ComplianceDashboardCons
 import { AnalyticsConsole } from './analytics/AnalyticsConsole.tsx';
 import type { ComplianceStaffHeaders } from '../lib/complianceApi.ts';
 import { TreasuryFxConsole } from './treasuryFx/TreasuryFxConsole.tsx';
+import { CashRunwayExtensionPanel } from './cashFlow/CashRunwayExtensionPanel.tsx';
 import { WarehouseOperationsConsole } from './warehouse/WarehouseOperationsConsole.tsx';
 import { FranchiseConsole } from './franchise/FranchiseConsole.tsx';
 import { DocumentVaultConsole } from './vault/DocumentVaultConsole.tsx';
@@ -2867,6 +2868,18 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
                       </p>
                     </div>
                   </div>
+
+                  <CashRunwayExtensionPanel
+                    sessionToken={sessionToken}
+                    businessUid={businessUid}
+                    currency={currency}
+                    fallbackStartingCashMinor={Math.round(projectedRunway.starting_cash_kes * 100)}
+                    fallbackDailyInflowMinor={Math.round(projectedRunway.avg_daily_inflow_kes * 100)}
+                    fallbackDailyOutflowMinor={Math.round(projectedRunway.avg_daily_outflow_kes * 100)}
+                    isReadOnlyRole={isReadOnlyRole}
+                    onNotify={onNotify}
+                    onRefreshErp={() => void loadErp()}
+                  />
                 </section>
                 )}
 
