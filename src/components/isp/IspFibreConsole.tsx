@@ -5,6 +5,7 @@ import {
   BarChart3,
   CheckCircle2,
   Cpu,
+  Grid3X3,
   KeyRound,
   LifeBuoy,
   Network,
@@ -19,6 +20,7 @@ import {
   Webhook,
   Wifi,
 } from 'lucide-react';
+import { IspZoneSubscriberBoard } from './IspZoneSubscriberBoard.tsx';
 import { ispApi } from '../../lib/ispApi.ts';
 import {
   evaluateTicketSla,
@@ -41,6 +43,7 @@ import type {
 } from '../../shared/isp/types.ts';
 
 export type IspConsoleSubTab =
+  | 'noc_board'
   | 'subscribers'
   | 'billing_deferred'
   | 'cpe_inventory'
@@ -73,7 +76,7 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
   onNotify,
   onRefreshErp,
 }) => {
-  const [subTab, setSubTab] = useState<IspConsoleSubTab>(initialSubTab || 'subscribers');
+  const [subTab, setSubTab] = useState<IspConsoleSubTab>(initialSubTab || 'noc_board');
   const [data, setData] = useState<IspBootstrapPayload | null>(null);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -662,6 +665,7 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
   const pol = data?.resolved_policy;
 
   const tabs: Array<{ id: IspConsoleSubTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+    { id: 'noc_board', label: 'Zone & NOC Board', icon: Grid3X3 },
     { id: 'subscribers', label: 'Plans & Subscribers', icon: Users },
     { id: 'billing_deferred', label: 'Billing & Deferred (2300)', icon: Receipt },
     { id: 'cpe_inventory', label: 'Router & ONT Serials', icon: Router },
@@ -776,6 +780,41 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
           })}
         </div>
       </section>
+
+      {/* TAB 0: VISUAL ZONE, SUBSCRIBER & POP NOC BOARD */}
+      {subTab === 'noc_board' && (
+        <IspZoneSubscriberBoard
+          plans={data?.plans || []}
+          subscribers={data?.subscribers || []}
+          cpeInventory={data?.cpe_inventory || []}
+          invoices={data?.invoices || []}
+          deferredSchedules={data?.deferred_schedules || []}
+          tickets={data?.tickets || []}
+          popUtilisation={rpt?.pop_utilisation || []}
+          webhooks={data?.webhooks || []}
+          vouchers={data?.vouchers || []}
+          isReadOnlyRole={isReadOnlyRole}
+          onBillSubscriber={(sub) => {
+            setBillSubId(sub.id);
+            setSubTab('billing_deferred');
+          }}
+          onCollectInvoice={(inv) => {
+            setPayInvId(inv.id);
+            setPayAmountKes(String(minorToKesDisplay(inv.balance_minor)));
+            setSubTab('billing_deferred');
+          }}
+          onAssignCpeForSubscriber={() => setSubTab('cpe_inventory')}
+          onOpenTicketForSubscriber={(sub) => {
+            setTktSubId(sub.id);
+            setSubTab('tickets_outages');
+          }}
+          onChangeSubscriberStatus={(subId, nextStatus) =>
+            void handleSubscriberStatus(subId, nextStatus)
+          }
+          onManagePlansAndSubs={() => setSubTab('subscribers')}
+          onOpenHotspotWebhooks={() => setSubTab('hotspot_webhooks')}
+        />
+      )}
 
       {/* TAB 1: PLANS & SUBSCRIBERS */}
       {subTab === 'subscribers' && (
@@ -2064,15 +2103,29 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
                         </span>
                       </p>
                     </div>
-                    <span
-                      className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                        rule.verification_status === 'VERIFIED'
-                          ? 'bg-emerald-50 text-emerald-800'
-                          : 'bg-amber-50 text-amber-800'
-                      }`}
-                    >
-                      {rule.verification_status}
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                          rule.verification_status === 'VERIFIED'
+                            ? 'bg-emerald-50 text-emerald-800'
+                            : 'bg-amber-50 text-amber-800'
+                        }`}
+                      >
+                        {rule.verification_status}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPolKey(rule.rule_key);
+                          setPolValInt(String(rule.value_int));
+                          setPolTextVal(rule.text_value || '');
+                          setPolVerStatus(rule.verification_status);
+                        }}
+                        className="px-2 py-0.5 rounded border border-slate-200 hover:bg-slate-50 font-semibold"
+                      >
+                        Edit
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>

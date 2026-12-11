@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   Activity,
+  AlertTriangle,
   Award,
   BarChart3,
   BookOpen,
@@ -264,11 +265,13 @@ export const VERTICAL_BLUEPRINTS: Record<BusinessVerticalId, VerticalWorkspaceBl
     primaryIcon: Wifi,
     intakeTabLabel: 'Subscribers, CPE & Links',
     shortcuts: [
+      { id: 'isp_board', label: 'Zone & Subscriber NOC Board', shortLabel: 'Zone NOC Board', erpTab: 'isp', subTab: 'noc_board', icon: Grid3X3 },
       { id: 'isp_sub', label: 'Plans & Subscribers', shortLabel: 'Plans & Subs', erpTab: 'isp', subTab: 'subscribers', icon: Wifi },
       { id: 'isp_bill', label: 'Recurring & Deferred Billing (2300)', shortLabel: 'Billing & Deferral', erpTab: 'isp', subTab: 'billing_deferred', icon: Receipt },
       { id: 'isp_cpe', label: 'Router / ONT Serial Stock', shortLabel: 'ONT & Routers', erpTab: 'isp', subTab: 'cpe_inventory', icon: Cpu },
       { id: 'isp_hs', label: 'Hotspot & MikroTik/RADIUS Webhooks', shortLabel: 'Hotspot & Webhooks', erpTab: 'isp', subTab: 'hotspot_webhooks', icon: KeyRound },
-      { id: 'isp_tkt', label: 'SLA Tickets, Outages & Reports', shortLabel: 'SLA & Reports', erpTab: 'isp', subTab: 'tickets_outages', icon: BarChart3 },
+      { id: 'isp_tkt', label: 'SLA Tickets & Outages', shortLabel: 'SLA & Outages', erpTab: 'isp', subTab: 'tickets_outages', icon: AlertTriangle },
+      { id: 'isp_rep', label: 'ARPU, Utilisation & Tax', shortLabel: 'ARPU & Tax', erpTab: 'isp', subTab: 'reports_policies', icon: BarChart3 },
     ],
   },
   Energy: {

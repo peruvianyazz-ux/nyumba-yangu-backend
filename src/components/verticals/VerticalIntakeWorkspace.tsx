@@ -84,6 +84,7 @@ import type { IsbnImportParseResult } from '../../shared/schoolBookshop/types.ts
 import type { BusinessVerticalConfig, BusinessVerticalId } from '../../shared/businessVerticals.ts';
 import type { FleetFuelType, FleetVehicleClass, FleetVehicleRecord } from '../../shared/fleet/types.ts';
 import type { VendorSku } from '../../shared/types.ts';
+import { IspInlineWorkbench } from '../isp/IspInlineWorkbench.tsx';
 import { getVerticalBlueprint, type VerticalErpModuleId } from './VerticalWorkspaceLauncher.tsx';
 
 interface VerticalIntakeWorkspaceProps {
@@ -1206,7 +1207,15 @@ export const VerticalIntakeWorkspace: React.FC<VerticalIntakeWorkspaceProps> = (
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-800"
             >
               <Receipt className="w-3.5 h-3.5" />
-              <span>{vertical.purchaseMode === 'fleet' ? 'Trip / Fuel Log' : 'Direct Expense / Intake'}</span>
+              <span>
+                {vertical.purchaseMode === 'fleet'
+                  ? 'Trip / Fuel Log'
+                  : vertical.id === 'Real Estate'
+                    ? 'Property Opex / Intake'
+                    : vertical.id === 'ISPs'
+                      ? 'Backhaul / Tower Opex'
+                      : 'Direct Expense / Intake'}
+              </span>
             </button>
           </div>
         </div>
@@ -2019,10 +2028,15 @@ export const VerticalIntakeWorkspace: React.FC<VerticalIntakeWorkspaceProps> = (
                 </p>
               </div>
               <div className="rounded-lg border border-stone-200 bg-white p-2.5">
-                <p className="text-[10px] font-bold uppercase text-stone-500">Lease Expiry &amp; Maint</p>
+                <p className="text-[10px] font-bold uppercase text-stone-500">Lease Expiry &amp; NOI</p>
                 <p className="text-base font-bold text-rose-700 font-mono">
                   {(reReports?.totals.expiring_leases_count ?? 0) + (reReports?.totals.expired_leases_count ?? 0)} expiry ·{' '}
-                  {reReports?.totals.open_maintenance_count ?? 0} maint
+                  {reReports?.totals.net_rental_yield_pct ?? 0}% yield
+                </p>
+                <p className="text-[10px] text-stone-500 font-mono">
+                  {reData?.rent_jobs?.[0]
+                    ? `Rent job: ${reData.rent_jobs[0].status}`
+                    : `${reReports?.totals.open_maintenance_count ?? 0} open maint`}
                 </p>
               </div>
             </div>
@@ -2228,6 +2242,15 @@ export const VerticalIntakeWorkspace: React.FC<VerticalIntakeWorkspaceProps> = (
               </button>
             </div>
           </div>
+        )}
+
+        {/* Dedicated ISP & Fibre Inline Workbench (Subscribers, Deferred 2300, CPE Serials, SLA & POP Load) */}
+        {vertical.id === 'ISPs' && (
+          <IspInlineWorkbench
+            sessionToken={sessionToken}
+            onOpenErpModule={onOpenErpModule}
+            onNotify={onNotify}
+          />
         )}
 
         {/* Dedicated Tools & Equipment Rental Inline Workbench (Utilities & Tools Custom Experience) */}

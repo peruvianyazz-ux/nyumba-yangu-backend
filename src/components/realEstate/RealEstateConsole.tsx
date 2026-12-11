@@ -1103,6 +1103,79 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
             </form>
           </div>
 
+          {/* Registered Properties & Estates */}
+          <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+            <h3 className="text-sm font-bold text-slate-900">
+              Property Register ({data?.properties.length ?? 0})
+            </h3>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 text-left text-[11px] uppercase text-slate-500">
+                    <th className="py-2 pr-3">Property</th>
+                    <th className="py-2 pr-3">Mode</th>
+                    <th className="py-2 pr-3">Type &amp; Location</th>
+                    <th className="py-2 pr-3">Landlord / Owner</th>
+                    <th className="py-2 pr-3 text-right">Units</th>
+                    <th className="py-2 pr-3 text-right">Valuation / Asking</th>
+                    <th className="py-2 text-right">Agent %</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {(data?.properties || []).map((p) => {
+                    const unitCount = (data?.units || []).filter((u) => u.property_id === p.id).length;
+                    const landlord = p.landlord_id ? landlordsById.get(p.landlord_id) : undefined;
+                    return (
+                      <tr key={p.id}>
+                        <td className="py-2 pr-3 font-semibold text-slate-900">
+                          {p.name}{' '}
+                          <span className="text-slate-400 font-mono">({p.property_code})</span>
+                        </td>
+                        <td className="py-2 pr-3">
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                              p.listing_mode === 'SALE_LISTING_ONLY'
+                                ? 'bg-indigo-100 text-indigo-900'
+                                : p.listing_mode === 'MIXED'
+                                  ? 'bg-sky-100 text-sky-900'
+                                  : 'bg-emerald-100 text-emerald-900'
+                            }`}
+                          >
+                            {p.listing_mode}
+                          </span>
+                        </td>
+                        <td className="py-2 pr-3 text-slate-600">
+                          {p.property_type} · {p.county || 'Kenya'}
+                          {p.town ? ` (${p.town})` : ''}
+                          {p.lr_title_ref ? ` · ${p.lr_title_ref}` : ''}
+                        </td>
+                        <td className="py-2 pr-3 text-slate-700">
+                          {landlord?.full_name || 'Self-Owned / Agency'}
+                        </td>
+                        <td className="py-2 pr-3 text-right font-mono">{unitCount}</td>
+                        <td className="py-2 pr-3 text-right font-mono">
+                          {p.listing_mode === 'SALE_LISTING_ONLY'
+                            ? `${fmtKes(p.asking_price_minor)} (List)`
+                            : fmtKes(p.market_value_minor)}
+                        </td>
+                        <td className="py-2 text-right font-mono">
+                          {(p.default_agent_commission_bps / 100).toFixed(1)}%
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {(data?.properties || []).length === 0 && (
+                    <tr>
+                      <td colSpan={7} className="py-5 text-center text-slate-500">
+                        No properties registered yet. Add a managed rental or sale-only listing above.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
           {/* Units & Spaces Table */}
           <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
             <h3 className="text-sm font-bold text-slate-900">
@@ -1540,32 +1613,136 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
               </table>
             </div>
           </div>
+          {/* Tenants Directory & Security Deposit Ledger (2310) */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5">
+              <h3 className="text-sm font-bold text-slate-900">
+                Tenants Register ({data?.tenants.length ?? 0})
+              </h3>
+              <div className="divide-y divide-slate-100 text-xs max-h-64 overflow-y-auto">
+                {(data?.tenants || []).map((t) => {
+                  const activeCount = (data?.leases || []).filter(
+                    (l) => l.tenant_id === t.id && l.status === 'ACTIVE'
+                  ).length;
+                  return (
+                    <div key={t.id} className="py-2 flex items-center justify-between gap-2">
+                      <div>
+                        <p className="font-bold text-slate-900">
+                          {t.full_name}{' '}
+                          <span className="font-mono text-[11px] text-slate-400">({t.tenant_code})</span>
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          {[t.phone, t.email, t.national_id_ref && `ID:${t.national_id_ref}`]
+                            .filter(Boolean)
+                            .join(' · ') || 'No contact metadata'}
+                        </p>
+                      </div>
+                      <span className="px-2 py-0.5 rounded bg-slate-100 text-[10px] font-bold text-slate-700">
+                        {activeCount} active lease{activeCount === 1 ? '' : 's'}
+                      </span>
+                    </div>
+                  );
+                })}
+                {(data?.tenants || []).length === 0 && (
+                  <p className="py-4 text-center text-slate-500">No tenants registered yet.</p>
+                )}
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5">
+              <h3 className="text-sm font-bold text-slate-900">
+                Deposit Liability Ledger (2310 · {data?.deposit_movements.length ?? 0})
+              </h3>
+              <div className="divide-y divide-slate-100 text-xs max-h-64 overflow-y-auto">
+                {(data?.deposit_movements || []).slice(0, 15).map((dm) => {
+                  const lease = (data?.leases || []).find((l) => l.id === dm.lease_id);
+                  const tenant = lease ? tenantsById.get(lease.tenant_id) : undefined;
+                  return (
+                    <div key={dm.id} className="py-2 flex items-center justify-between gap-2">
+                      <div>
+                        <p className="font-bold text-slate-900">
+                          {dm.movement_type}{' '}
+                          <span className="font-mono text-[11px] text-slate-500">
+                            · {lease?.lease_no || dm.lease_id}
+                          </span>
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          {tenant?.full_name || 'Tenant'} · {dm.entry_date} · {dm.payment_method.toUpperCase()}
+                        </p>
+                      </div>
+                      <span
+                        className={`font-mono font-bold ${
+                          dm.movement_type === 'HOLD' ? 'text-emerald-800' : 'text-amber-800'
+                        }`}
+                      >
+                        {dm.movement_type === 'HOLD' ? '+' : '-'}
+                        {fmtKes(dm.amount_minor)}
+                      </span>
+                    </div>
+                  );
+                })}
+                {(data?.deposit_movements || []).length === 0 && (
+                  <p className="py-4 text-center text-slate-500">
+                    No deposit liability movements recorded yet.
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
         </div>
       )}
 
       {/* TAB 3: RENT JOBS, METERS, SERVICE CHARGE & ARREARS */}
       {subTab === 'billing' && (
         <div className="space-y-4">
-          {/* Automated Monthly Rent Invoicing Job Bar */}
-          <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-4 flex flex-wrap items-center justify-between gap-3">
-            <div className="space-y-0.5">
-              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
-                <CalendarClock className="w-4 h-4 text-[#0F5132]" />
-                Automated Monthly Rent Invoicing (`jobs` table)
-              </h3>
-              <p className="text-xs text-slate-600">
-                Queues a `real_estate_rent_invoicing` job for {periodYm}, generates idempotent invoices for all unbilled active leases, and posts balanced AR/Revenue journals.
-              </p>
+          {/* Automated Monthly Rent Invoicing Job Bar & Queue History */}
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                  <CalendarClock className="w-4 h-4 text-[#0F5132]" />
+                  Automated Monthly Rent Invoicing (`jobs` table)
+                </h3>
+                <p className="text-xs text-slate-600">
+                  Queues a `real_estate_rent_invoicing` job for {periodYm}, generates idempotent invoices for all unbilled active leases, and posts balanced AR/Revenue journals.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={handleRunMonthlyRentJob}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#0F5132] hover:bg-emerald-900 disabled:opacity-50 text-white text-xs font-bold"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Run {periodYm} Rent Invoicing Job
+              </button>
             </div>
-            <button
-              type="button"
-              disabled={saving}
-              onClick={handleRunMonthlyRentJob}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#0F5132] hover:bg-emerald-900 disabled:opacity-50 text-white text-xs font-bold"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              Run {periodYm} Rent Invoicing Job
-            </button>
+            {(data?.rent_jobs || []).length > 0 && (
+              <div className="flex flex-wrap gap-2 pt-2 border-t border-emerald-200/70 text-[11px]">
+                {(data?.rent_jobs || []).slice(0, 4).map((job) => (
+                  <div
+                    key={job.id}
+                    className="rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5 flex items-center gap-2"
+                  >
+                    <span className="font-mono font-bold text-slate-800">{job.type}</span>
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${
+                        job.status === 'completed'
+                          ? 'bg-emerald-100 text-emerald-900'
+                          : job.status === 'failed' || job.status === 'dead_letter'
+                            ? 'bg-rose-100 text-rose-800'
+                            : 'bg-amber-100 text-amber-900'
+                      }`}
+                    >
+                      {job.status}
+                    </span>
+                    <span className="text-slate-500 font-mono">
+                      {(job.completed_at || job.next_run_at || job.created_at).slice(0, 16)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
@@ -1807,13 +1984,20 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                       <td className="py-2 pr-3 text-right font-mono font-bold text-rose-700">
                         {fmtKes(a.balance_minor)}
                       </td>
-                      <td className="py-2 flex items-center gap-1.5">
+                      <td className="py-2 flex flex-wrap items-center gap-1.5">
                         <button
                           type="button"
                           onClick={() => handleSendReminder(a.invoice_id, 'SMS')}
                           className="px-2 py-1 rounded border border-slate-300 hover:bg-slate-50 font-semibold"
                         >
                           SMS Job
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSendReminder(a.invoice_id, 'WHATSAPP')}
+                          className="px-2 py-1 rounded border border-slate-300 hover:bg-slate-50 font-semibold"
+                        >
+                          WhatsApp
                         </button>
                         <button
                           type="button"
@@ -1834,6 +2018,108 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                   )}
                 </tbody>
               </table>
+            </div>
+          </div>
+
+          {/* Meter Readings Log & Service Charge / Reminder History */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5">
+              <h3 className="text-sm font-bold text-slate-900">
+                Utility Meter Readings ({data?.meter_readings.length ?? 0})
+              </h3>
+              <div className="divide-y divide-slate-100 text-xs max-h-64 overflow-y-auto">
+                {(data?.meter_readings || []).slice(0, 15).map((m) => {
+                  const unit = unitsById.get(m.unit_id);
+                  return (
+                    <div key={m.id} className="py-2 flex items-center justify-between gap-2">
+                      <div>
+                        <p className="font-bold text-slate-900">
+                          {unit?.unit_name || m.unit_id} · {m.utility_type} ({m.period_ym})
+                        </p>
+                        <p className="text-[11px] text-slate-500 font-mono">
+                          {m.previous_reading} → {m.current_reading} ({m.consumption_units} units) ·{' '}
+                          {fmtKes(m.total_charge_minor)}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="px-2 py-0.5 rounded bg-slate-100 text-[10px] font-bold">
+                          {m.status}
+                        </span>
+                        {m.status === 'RECORDED' && !isReadOnlyRole && (
+                          <button
+                            type="button"
+                            disabled={saving}
+                            onClick={() =>
+                              void runAction(async () => {
+                                await realEstateApi.billMeterReading(m.id, undefined, sessionToken);
+                              }, `Billed ${m.utility_type} reading to tenant invoice`)
+                            }
+                            className="px-2 py-1 rounded bg-[#0F5132] text-white text-[11px] font-semibold"
+                          >
+                            Bill Tenant
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+                {(data?.meter_readings || []).length === 0 && (
+                  <p className="py-4 text-center text-slate-500">No meter readings recorded yet.</p>
+                )}
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+              <div className="space-y-2">
+                <h3 className="text-sm font-bold text-slate-900">
+                  Service Charge Allocations ({data?.service_charge_pools.length ?? 0})
+                </h3>
+                <div className="divide-y divide-slate-100 text-xs max-h-32 overflow-y-auto">
+                  {(data?.service_charge_pools || []).slice(0, 8).map((sc) => (
+                    <div key={sc.id} className="py-1.5 flex items-center justify-between gap-2">
+                      <div>
+                        <p className="font-bold text-slate-900">{sc.description}</p>
+                        <p className="text-[11px] text-slate-500">
+                          {propsById.get(sc.property_id)?.name || sc.property_id} · {sc.allocation_method} ·{' '}
+                          {sc.allocated_units_count} units
+                        </p>
+                      </div>
+                      <span className="font-mono font-bold text-slate-900">
+                        {fmtKes(sc.total_pool_minor)}
+                      </span>
+                    </div>
+                  ))}
+                  {(data?.service_charge_pools || []).length === 0 && (
+                    <p className="py-2 text-slate-500">No service charge pools allocated yet.</p>
+                  )}
+                </div>
+              </div>
+
+              <div className="space-y-2 pt-2 border-t border-slate-100">
+                <h3 className="text-sm font-bold text-slate-900">
+                  Dispatched Arrears Reminders ({data?.reminders.length ?? 0})
+                </h3>
+                <div className="divide-y divide-slate-100 text-xs max-h-32 overflow-y-auto">
+                  {(data?.reminders || []).slice(0, 8).map((rem) => (
+                    <div key={rem.id} className="py-1.5 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="font-semibold text-slate-800 truncate">
+                          {rem.channel} → {rem.recipient || tenantsById.get(rem.tenant_id)?.full_name}
+                        </p>
+                        <p className="text-[11px] text-slate-500 font-mono">
+                          {rem.sent_at.slice(0, 16)} · Bal {fmtKes(rem.balance_at_send_minor)}
+                        </p>
+                      </div>
+                      <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 text-[10px] font-bold">
+                        SENT
+                      </span>
+                    </div>
+                  ))}
+                  {(data?.reminders || []).length === 0 && (
+                    <p className="py-2 text-slate-500">No arrears reminders dispatched yet.</p>
+                  )}
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -2363,6 +2649,89 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                 Save Effective-Dated Rule
               </button>
             </form>
+          </div>
+
+          {/* Active Policy Rules & Statutory Tax Assessments Audit */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5">
+              <h3 className="text-sm font-bold text-slate-900">
+                Effective-Dated Policy &amp; Rental Tax Rules ({data?.policy_rules.length ?? 0})
+              </h3>
+              <div className="divide-y divide-slate-100 text-xs max-h-64 overflow-y-auto">
+                {(data?.policy_rules || []).map((rule) => (
+                  <div key={rule.id} className="py-2 flex items-center justify-between gap-2">
+                    <div>
+                      <p className="font-mono font-bold text-slate-900">{rule.rule_key}</p>
+                      <p className="text-[11px] text-slate-500">
+                        From {rule.effective_from} · Value:{' '}
+                        <strong className="font-mono text-slate-800">
+                          {rule.text_value || rule.value_int}
+                        </strong>
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                          rule.verification_status === 'VERIFIED'
+                            ? 'bg-emerald-100 text-emerald-900'
+                            : 'bg-amber-100 text-amber-900'
+                        }`}
+                      >
+                        {rule.verification_status}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPolKey(rule.rule_key);
+                          setPolValInt(String(rule.value_int));
+                          setPolTextVal(rule.text_value || '');
+                          setPolEffectiveFrom(rule.effective_from);
+                          setPolVerStatus(rule.verification_status);
+                        }}
+                        className="px-2 py-1 rounded border border-slate-200 hover:bg-slate-50 font-semibold"
+                      >
+                        Edit
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5">
+              <h3 className="text-sm font-bold text-slate-900">
+                Saved Rental Tax Assessments ({data?.tax_assessments.length ?? 0})
+              </h3>
+              <div className="divide-y divide-slate-100 text-xs max-h-64 overflow-y-auto">
+                {(data?.tax_assessments || []).map((ta) => (
+                  <div key={ta.id} className="py-2 flex items-center justify-between gap-2">
+                    <div>
+                      <p className="font-mono font-bold text-slate-900">
+                        Period {ta.period_ym} · {fmtKes(ta.total_tax_minor)}
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        Res {fmtKes(ta.residential_tax_minor)} · Com {fmtKes(ta.commercial_tax_minor)} ·{' '}
+                        {ta.posted_to_ledger ? 'Posted (5245/2130)' : 'Preview / Saved'}
+                      </p>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                        ta.verification_status === 'VERIFIED'
+                          ? 'bg-emerald-100 text-emerald-900'
+                          : 'bg-amber-100 text-amber-900'
+                      }`}
+                    >
+                      {ta.verification_status}
+                    </span>
+                  </div>
+                ))}
+                {(data?.tax_assessments || []).length === 0 && (
+                  <p className="py-4 text-center text-slate-500">
+                    No tax assessments saved yet. Verify tax rates above and run assessment.
+                  </p>
+                )}
+              </div>
+            </div>
           </div>
         </div>
       )}
