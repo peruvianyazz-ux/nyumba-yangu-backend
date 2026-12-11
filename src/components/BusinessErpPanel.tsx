@@ -40,6 +40,7 @@ import { ReportingPolicyRatiosConsole } from './reporting/ReportingPolicyRatiosC
 import { SupplierLedgerConsole } from './supplierLedger/SupplierLedgerConsole.tsx';
 import { TaxComplianceConsole } from './tax/TaxComplianceConsole.tsx';
 import { ComplianceDashboardConsole } from './compliance/ComplianceDashboardConsole.tsx';
+import { AnalyticsConsole } from './analytics/AnalyticsConsole.tsx';
 import type { ComplianceStaffHeaders } from '../lib/complianceApi.ts';
 import { TreasuryFxConsole } from './treasuryFx/TreasuryFxConsole.tsx';
 import { WarehouseOperationsConsole } from './warehouse/WarehouseOperationsConsole.tsx';
@@ -180,6 +181,7 @@ type ErpWorkspaceTab =
   | 'treasury_fx'
   | 'reporting_ratios'
   | 'budgets_capital'
+  | 'analytics'
   | 'projects'
   | 'cost_accounting'
   | 'franchise'
@@ -468,6 +470,13 @@ const WORKSPACE_TABS: ReadonlyArray<{
     shortLabel: 'Budgets',
     category: 'planning',
     description: 'Department budgets vs actuals & capex appraisal',
+  },
+  {
+    id: 'analytics',
+    label: 'Analytics & Forecasts',
+    shortLabel: 'Analytics',
+    category: 'planning',
+    description: 'Incremental SKU/category/cash rollups, ML quantile forecasts (p10/p50/p90) & scoped API keys',
   },
   {
     id: 'projects',
@@ -1953,6 +1962,18 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
           isReadOnlyRole={isReadOnlyRole}
           onNotify={onNotify}
           onRefreshErp={() => void loadErp(true)}
+        />
+      )}
+
+      {workspaceTab === 'analytics' && (
+        <AnalyticsConsole
+          sessionToken={sessionToken}
+          businessUid={businessUid}
+          shopName={shopName}
+          actorRole={actorRole}
+          staffHeaders={staffHeaders}
+          isReadOnlyRole={isReadOnlyRole}
+          onNotify={onNotify}
         />
       )}
 

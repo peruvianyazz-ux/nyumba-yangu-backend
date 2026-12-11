@@ -50,6 +50,7 @@ import {
 } from './coa.ts';
 import { D1JobBus } from '../jobs/d1JobBus.ts';
 import type { WorkerModule } from '../registry.ts';
+import { enqueueAnalyticsAggregateJob } from '../analytics/aggregateJob.ts';
 
 type D1Statement = ReturnType<Env['DB']['prepare']>;
 
@@ -1730,6 +1731,45 @@ export const accountingPostingModule: WorkerModule = {
         const posted = await postJournal(env.DB, input, idempotencyKey, {
           allowAdjustingInSoftLock: allowSoftLock,
         });
+        if (Array.isArray(posted.lines)) {
+          let cashIn = 0;
+          let cashOut = 0;
+          let mpesaIn = 0;
+          let mpesaOut = 0;
+          let bankIn = 0;
+          let bankOut = 0;
+          for (const ln of posted.lines) {
+            const dr = Number(ln.debit_minor || 0);
+            const cr = Number(ln.credit_minor || 0);
+            if (ln.account_code === '1010') {
+              cashIn += dr;
+              cashOut += cr;
+            } else if (ln.account_code === '1020') {
+              mpesaIn += dr;
+              mpesaOut += cr;
+            } else if (ln.account_code === '1030') {
+              bankIn += dr;
+              bankOut += cr;
+            }
+          }
+          if (cashIn + cashOut + mpesaIn + mpesaOut + bankIn + bankOut > 0) {
+            await enqueueAnalyticsAggregateJob(env.DB, {
+              event_type: 'CASH_JOURNAL_POSTED',
+              event_id: posted.entry.id,
+              business_id: businessId,
+              branch_id: branchId,
+              business_date: entryDate,
+              cash: {
+                cash_in_minor: cashIn,
+                cash_out_minor: cashOut,
+                mpesa_in_minor: mpesaIn,
+                mpesa_out_minor: mpesaOut,
+                bank_in_minor: bankIn,
+                bank_out_minor: bankOut,
+              },
+            });
+          }
+        }
         return jsonResponse({ ok: true, business_id: businessId, posted }, 201);
       } catch (err) {
         rethrowAsGuardError(err);

@@ -55,6 +55,7 @@ import {
 } from '../accounting/posting.ts';
 import { appendAuditEventD1 } from '../governance/enforce.ts';
 import type { WorkerModule } from '../registry.ts';
+import { enqueueAnalyticsAggregateJob } from '../analytics/aggregateJob.ts';
 
 type D1Statement = ReturnType<Env['DB']['prepare']>;
 
@@ -1822,6 +1823,26 @@ export const warehouseModule: WorkerModule = {
           createdAt: nowIso,
         });
 
+        if (plan.line_updates.length > 0) {
+          await enqueueAnalyticsAggregateJob(env.DB, {
+            event_type: 'INVENTORY_MOVEMENT_POSTED',
+            event_id: `trf_rcv_${order.id}_${idempotencyKey}`,
+            business_id: businessId,
+            branch_id: order.to_branch_id,
+            business_date: receiveDate,
+            lines: plan.line_updates.map((lu, idx) => {
+              const prev = resolvedReceiveInputs[idx]?.loaded;
+              return {
+                sku_id: lu.sku_id,
+                category: prev?.state.category || 'General',
+                qty: 0,
+                restocked_qty: lu.qty_received_delta,
+              };
+            }),
+            tx_count_delta: 0,
+          });
+        }
+
         return jsonResponse(payload);
       } catch (err) {
         rethrowDomainOrGuard(err);
@@ -2645,6 +2666,26 @@ export const warehouseModule: WorkerModule = {
           },
           createdAt: nowIso,
         });
+
+        if (plan.adjusted_lines.length > 0) {
+          await enqueueAnalyticsAggregateJob(env.DB, {
+            event_type: 'INVENTORY_MOVEMENT_POSTED',
+            event_id: `stk_${session.id}`,
+            business_id: businessId,
+            branch_id: session.branch_id,
+            business_date: session.count_date,
+            lines: plan.adjusted_lines.map((adj) => {
+              const prev = loadedBySku.get(adj.sku_id);
+              return {
+                sku_id: adj.sku_id,
+                category: prev?.state.category || 'General',
+                qty: 0,
+                adjusted_qty: adj.qty_delta,
+              };
+            }),
+            tx_count_delta: 0,
+          });
+        }
 
         return jsonResponse(payload);
       } catch (err) {

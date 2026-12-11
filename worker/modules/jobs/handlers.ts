@@ -19,6 +19,10 @@ import { releaseDueAccountingSchedules } from '../accountingClose/routes.ts';
 import { runFixedAssetMonthlyDepreciation } from '../fixedAssets/routes.ts';
 import { runRealEstateMonthlyRentInvoicing } from '../realEstate/routes.ts';
 import { WorkerStorageService } from '../storage/service.ts';
+import {
+  ingestForecastsAndModel,
+  processAnalyticsAggregateJob,
+} from '../analytics/aggregateJob.ts';
 
 type D1Statement = ReturnType<Env['DB']['prepare']>;
 
@@ -330,21 +334,61 @@ const affiliateReconcileStub: JobHandler = async ({ env, job, payload, nowIso })
   };
 };
 
-const forecastIngestStub: JobHandler = async ({ job, payload, nowIso }) => {
+const forecastIngestHandler: JobHandler = async ({ env, job, payload, nowIso }) => {
   const source = strOrNull(payload.source, 64) || 'external_batch';
-  const horizonDays = Math.max(1, Math.min(365, Math.trunc(Number(payload.horizon_days || 14))));
+  const modelRaw =
+    payload.model && typeof payload.model === 'object' && !Array.isArray(payload.model)
+      ? (payload.model as Record<string, unknown>)
+      : null;
+  const forecastsRaw = Array.isArray(payload.forecasts) ? payload.forecasts : [];
+
+  if (!modelRaw && forecastsRaw.length === 0) {
+    const horizonDays = Math.max(1, Math.min(365, Math.trunc(Number(payload.horizon_days || 14))));
+    return {
+      output: {
+        handler: 'forecast_ingest',
+        business_id: job.business_id,
+        branch_id: job.branch_id,
+        source,
+        horizon_days: horizonDays,
+        ingested_count: 0,
+        idempotency_key: job.idempotency_key,
+        status: 'NOOP_EMPTY_BATCH',
+        processed_at: nowIso,
+      },
+    };
+  }
+
+  const res = await ingestForecastsAndModel(env.DB, {
+    businessId: job.business_id,
+    defaultBranchId: job.branch_id || 'main',
+    actorUid: 'job:forecast_ingest',
+    modelRaw,
+    forecastsRaw,
+    nowIso,
+  });
+
   return {
     output: {
-      stub: true,
       handler: 'forecast_ingest',
       business_id: job.business_id,
       branch_id: job.branch_id,
       source,
-      horizon_days: horizonDays,
+      model_id: res.model?.model_id || null,
+      model_version: res.model?.version || null,
+      ingested_count: res.ingested_count,
       idempotency_key: job.idempotency_key,
-      status: 'STUB_INGESTED',
+      status: 'INGESTED',
       processed_at: nowIso,
     },
+  };
+};
+
+const analyticsAggregateHandler: JobHandler = async ({ env, job, payload, nowIso }) => {
+  const res = await processAnalyticsAggregateJob(env, job, payload, nowIso);
+  return {
+    output: res.output,
+    statements: res.statements,
   };
 };
 
@@ -521,12 +565,13 @@ export function createDefaultJobHandlers(): Map<JobType, JobHandler> {
     ['report_generate', reportGenerateStub],
     ['stock_sync', stockSyncStub],
     ['affiliate_reconcile', affiliateReconcileStub],
-    ['forecast_ingest', forecastIngestStub],
+    ['forecast_ingest', forecastIngestHandler],
     ['recurring_journal', recurringJournalHandler],
     ['gl_integrity_check', glIntegrityCheckHandler],
     ['schedule_release', scheduleReleaseHandler],
     ['fixed_asset_depreciation', fixedAssetDepreciationHandler],
     ['real_estate_rent_invoicing', realEstateRentInvoicingHandler],
+    ['analytics_aggregate', analyticsAggregateHandler],
   ]);
 }
 

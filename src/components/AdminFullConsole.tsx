@@ -35,6 +35,7 @@ import { AdminSaasErpPanel } from './AdminSaasErpPanel.tsx';
 import { AdminFailedJobsPanel } from './jobs/AdminFailedJobsPanel.tsx';
 import { AdminEtimsRejectionsPanel } from './etims/AdminEtimsRejectionsPanel.tsx';
 import { ComplianceDashboardConsole } from './compliance/ComplianceDashboardConsole.tsx';
+import { AnalyticsConsole } from './analytics/AnalyticsConsole.tsx';
 import { TenantStoragePanel } from './storage/TenantStoragePanel.tsx';
 import { ProductThumbnail } from './ProductThumbnail.tsx';
 import {
@@ -75,6 +76,7 @@ export type AdminConsoleSection =
   | 'jobs'
   | 'etims_rejections'
   | 'compliance_rules'
+  | 'analytics'
   | 'policies';
 
 interface AdminFullConsoleProps {
@@ -136,6 +138,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
   const [stkProfiles, setStkProfiles] = useState<PlatformStkProfile[]>([]);
   const [testAccountsStatus, setTestAccountsStatus] = useState<TestAccountsStatusResponse | null>(null);
   const [complianceTargetUid, setComplianceTargetUid] = useState<string>(session.uid);
+  const [analyticsTargetUid, setAnalyticsTargetUid] = useState<string>('*');
 
   // Payments & cash approval filters / direct recording
   const [payStatusFilter, setPayStatusFilter] = useState<'pending' | 'paid' | 'failed' | 'cancelled' | 'all'>('pending');
@@ -1142,6 +1145,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
     { id: 'jobs', label: 'Jobs & DLQ', icon: RotateCcw },
     { id: 'etims_rejections', label: 'eTIMS Rejections', icon: AlertTriangle },
     { id: 'compliance_rules', label: 'Compliance & Rules', icon: Shield },
+    { id: 'analytics', label: 'Analytics & ML', icon: BarChart3 },
     { id: 'policies', label: 'Policies & Test Lab', icon: Scale },
   ];
 
@@ -1352,6 +1356,55 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                     shopName={targetVendor?.shop_name || session.username}
                     businessType={targetVendor?.business_type}
                     actorRole="admin"
+                    onNotify={(msg, tone) =>
+                      setFeedback({ type: tone === 'err' ? 'err' : 'ok', text: msg })
+                    }
+                  />
+                );
+              })()}
+            </div>
+          )}
+
+          {section === 'analytics' && (
+            <div className="space-y-4">
+              <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div>
+                  <h3 className="font-bold text-slate-900">
+                    Platform Analytics, Forecasting Registry &amp; Scoped API Keys
+                  </h3>
+                  <p className="text-slate-500">
+                    Inspect incremental rollups and ML forecasts for any business, or manage platform-wide (`*`) scoped API keys for GitHub Actions.
+                  </p>
+                </div>
+                <select
+                  value={analyticsTargetUid}
+                  onChange={(e) => setAnalyticsTargetUid(e.target.value)}
+                  className="px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold text-slate-800"
+                >
+                  <option value="*">Platform-Wide Keys (*)</option>
+                  <option value={session.uid}>Platform Admin Account ({session.username})</option>
+                  {(deepSummary?.vendors || []).map((v) => (
+                    <option key={v.uid} value={v.uid}>
+                      {v.shop_name} (@{v.username} · {v.business_type})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {(() => {
+                const targetVendor = (deepSummary?.vendors || []).find(
+                  (v) => v.uid === analyticsTargetUid
+                );
+                return (
+                  <AnalyticsConsole
+                    sessionToken={session.token}
+                    businessUid={analyticsTargetUid}
+                    shopName={
+                      analyticsTargetUid === '*'
+                        ? 'Platform-Wide'
+                        : targetVendor?.shop_name || session.username
+                    }
+                    actorRole="admin"
+                    isAdmin
                     onNotify={(msg, tone) =>
                       setFeedback({ type: tone === 'err' ? 'err' : 'ok', text: msg })
                     }

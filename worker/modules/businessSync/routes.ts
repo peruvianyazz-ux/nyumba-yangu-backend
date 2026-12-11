@@ -50,6 +50,7 @@ import {
   type BusinessContext,
 } from '../_shared/guards.ts';
 import type { WorkerModule } from '../registry.ts';
+import { enqueueAnalyticsAggregateJob } from '../analytics/aggregateJob.ts';
 
 const MAX_D1_BATCH_STATEMENTS = 100;
 const IDEMPOTENCY_TTL_SEC = 86_400;
@@ -1707,6 +1708,98 @@ export const businessSyncModule: WorkerModule = {
             normRow: w.normRow,
           })),
         });
+
+        const pushedSaleIds = new Set<string>();
+        const pushedRestockIds = new Set<string>();
+        for (const w of writesToApply) {
+          if (w.mut.op !== 'upsert') continue;
+          if (w.mut.table === 'vendor_sales') pushedSaleIds.add((w.normRow as NormalizedSaleRow).id);
+          if (w.mut.table === 'vendor_sale_lines') pushedSaleIds.add((w.normRow as NormalizedSaleLineRow).sale_id);
+          if (w.mut.table === 'vendor_restocks') pushedRestockIds.add((w.normRow as NormalizedRestockRow).id);
+          if (w.mut.table === 'vendor_restock_lines') pushedRestockIds.add((w.normRow as NormalizedRestockLineRow).restock_id);
+        }
+
+        for (const sId of pushedSaleIds) {
+          const [hdr, lns] = await Promise.all([
+            env.DB.prepare('SELECT * FROM vendor_sales WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1').bind(businessId, sId).first<NormalizedSaleRow>(),
+            env.DB.prepare(
+              `SELECT l.*, COALESCE(k.category, 'General') AS sku_category
+               FROM vendor_sale_lines l
+               LEFT JOIN vendor_skus k ON k.business_id = l.business_id AND k.id = l.sku_id
+               WHERE l.business_id = ? AND l.sale_id = ? AND l.deleted_at IS NULL LIMIT 100`
+            ).bind(businessId, sId).all<NormalizedSaleLineRow & { sku_category?: string }>(),
+          ]);
+          if (!hdr || !(lns.results?.length)) continue;
+          const totalMinor = Math.max(0, Number(hdr.total_minor || 0));
+          const method = String(hdr.payment_method || 'cash').toLowerCase();
+          const splitSum =
+            Number(hdr.cash_amount_minor || 0) +
+            Number(hdr.mpesa_amount_minor || 0) +
+            Number(hdr.card_amount_minor || 0) +
+            Number(hdr.wallet_amount_minor || 0) +
+            Number(hdr.bank_amount_minor || 0);
+          await enqueueAnalyticsAggregateJob(env.DB, {
+            event_type: 'SALE_POSTED',
+            event_id: hdr.id,
+            business_id: businessId,
+            branch_id: hdr.branch_id || 'main',
+            business_date: hdr.sale_date,
+            lines: lns.results.map((ln) => ({
+              sku_id: ln.sku_id,
+              sku_name: ln.sku_name,
+              category: ln.sku_category || 'General',
+              qty: Number(ln.qty || 0),
+              revenue_minor: Number(ln.total_minor || 0),
+              cogs_minor: Math.round(Number(ln.cost_price_minor || 0) * Number(ln.qty || 0)),
+              discount_minor: Number(ln.discount_amount_minor || 0),
+              tax_minor: Number(ln.tax_amount_minor || 0),
+              gross_profit_minor: Number(ln.profit_minor || 0),
+            })),
+            cash:
+              splitSum > 0
+                ? {
+                    cash_in_minor: Number(hdr.cash_amount_minor || 0),
+                    mpesa_in_minor: Number(hdr.mpesa_amount_minor || 0),
+                    card_in_minor: Number(hdr.card_amount_minor || 0),
+                    wallet_in_minor: Number(hdr.wallet_amount_minor || 0),
+                    bank_in_minor: Number(hdr.bank_amount_minor || 0),
+                    credit_issued_minor: method === 'credit' ? totalMinor : 0,
+                  }
+                : {
+                    cash_in_minor: method === 'cash' ? totalMinor : 0,
+                    mpesa_in_minor: method === 'mpesa' ? totalMinor : 0,
+                    card_in_minor: method === 'card' ? totalMinor : 0,
+                    wallet_in_minor: method === 'wallet' ? totalMinor : 0,
+                    bank_in_minor: method === 'bank' ? totalMinor : 0,
+                    credit_issued_minor: method === 'credit' ? totalMinor : 0,
+                  },
+          });
+        }
+
+        for (const rId of pushedRestockIds) {
+          const [hdr, lns] = await Promise.all([
+            env.DB.prepare('SELECT * FROM vendor_restocks WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1').bind(businessId, rId).first<NormalizedRestockRow>(),
+            env.DB.prepare('SELECT * FROM vendor_restock_lines WHERE business_id = ? AND restock_id = ? AND deleted_at IS NULL LIMIT 100').bind(businessId, rId).all<NormalizedRestockLineRow>(),
+          ]);
+          if (!hdr || !(lns.results?.length)) continue;
+          const totalCost = Math.max(0, Number(hdr.total_cost_minor || 0));
+          const isPaid = Boolean(hdr.paid);
+          await enqueueAnalyticsAggregateJob(env.DB, {
+            event_type: 'RESTOCK_POSTED',
+            event_id: hdr.id,
+            business_id: businessId,
+            branch_id: hdr.branch_id || 'main',
+            business_date: hdr.restock_date,
+            lines: lns.results.map((ln) => ({
+              sku_id: ln.sku_id || ln.item_name,
+              sku_name: ln.item_name,
+              category: ln.category || 'General',
+              qty: 0,
+              restocked_qty: Number(ln.actual_qty_received || ln.qty || 0),
+            })),
+            cash: isPaid && totalCost > 0 ? { cash_out_minor: totalCost } : undefined,
+          });
+        }
       }
 
       applied.sort((a, b) => a.index - b.index);

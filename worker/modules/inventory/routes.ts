@@ -52,6 +52,7 @@ import {
 import { postJournal } from '../accounting/posting.ts';
 import { appendAuditEventD1, enforceRules } from '../governance/enforce.ts';
 import type { WorkerModule } from '../registry.ts';
+import { enqueueAnalyticsAggregateJob } from '../analytics/aggregateJob.ts';
 
 type D1Statement = ReturnType<Env['DB']['prepare']>;
 
@@ -1149,6 +1150,23 @@ export const inventoryValuationModule: WorkerModule = {
           extraStatements,
         });
 
+        await enqueueAnalyticsAggregateJob(env.DB, {
+          event_type: 'INVENTORY_MOVEMENT_POSTED',
+          event_id: movId,
+          business_id: businessId,
+          branch_id: branchId,
+          business_date: receiptDate,
+          lines: [
+            {
+              sku_id: skuId,
+              category: res.next_state.category,
+              qty: 0,
+              restocked_qty: res.received_qty,
+            },
+          ],
+          tx_count_delta: 0,
+        });
+
         return jsonResponse(resultPayload, 201);
       } catch (err) {
         rethrowDomainOrGuard(err);
@@ -1273,6 +1291,23 @@ export const inventoryValuationModule: WorkerModule = {
 
         await postJournal(env.DB, res.journal_input, idempotencyKey, {
           extraStatements,
+        });
+
+        await enqueueAnalyticsAggregateJob(env.DB, {
+          event_type: 'INVENTORY_MOVEMENT_POSTED',
+          event_id: movId,
+          business_id: businessId,
+          branch_id: branchId,
+          business_date: issueDate,
+          lines: [
+            {
+              sku_id: skuId,
+              category: res.next_state.category,
+              qty: 0,
+              adjusted_qty: -res.issued_qty,
+            },
+          ],
+          tx_count_delta: 0,
         });
 
         return jsonResponse(resultPayload, 201);
@@ -2888,6 +2923,23 @@ export const inventoryValuationModule: WorkerModule = {
             journal_id: res.journal_input.id,
           },
           createdAt: nowIso,
+        });
+
+        await enqueueAnalyticsAggregateJob(env.DB, {
+          event_type: 'INVENTORY_MOVEMENT_POSTED',
+          event_id: movId,
+          business_id: businessId,
+          branch_id: branchId,
+          business_date: entryDate,
+          lines: [
+            {
+              sku_id: skuId,
+              category: res.next_state.category,
+              qty: 0,
+              adjusted_qty: res.qty_delta,
+            },
+          ],
+          tx_count_delta: 0,
         });
 
         return jsonResponse(resultPayload, 201);

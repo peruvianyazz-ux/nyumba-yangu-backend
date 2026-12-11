@@ -76,6 +76,8 @@ import {
 import { assertPosCreditLimitAllowed } from '../customerLedger/routes.ts';
 import type { Env } from '../../index.ts';
 import type { WorkerModule } from '../registry.ts';
+import type { AnalyticsEventLineItem } from '../../../src/shared/analytics/types.ts';
+import { enqueueAnalyticsAggregateJob } from '../analytics/aggregateJob.ts';
 import {
   ensureCommerceCoaAccounts,
   resolveBestActiveCommercePromoForListing,
@@ -1911,6 +1913,37 @@ export const commerceModule: WorkerModule = {
         );
 
         await runBatches(env.DB, stmts);
+        await enqueueAnalyticsAggregateJob(env.DB, {
+          event_type: 'COMMERCE_ORDER_POSTED',
+          event_id: orderId,
+          business_id: businessId,
+          branch_id: branchId,
+          business_date: orderDate,
+          lines: quote.lines.map((ln) => ({
+            sku_id: ln.sku_id,
+            sku_name: ln.sku_name,
+            category: ln.category,
+            qty: ln.qty,
+            revenue_minor: ln.total_minor,
+            cogs_minor: ln.cogs_minor,
+            discount_minor: ln.tier_discount_minor + ln.promo_discount_minor,
+            tax_minor: ln.tax_minor,
+            gross_profit_minor: ln.margin_minor,
+          })),
+          cash:
+            cashSettledMinor > 0
+              ? {
+                  cash_in_minor: paymentMethod === 'cash' ? cashSettledMinor : 0,
+                  mpesa_in_minor: paymentMethod === 'mpesa' ? cashSettledMinor : 0,
+                  card_in_minor: paymentMethod === 'card' ? cashSettledMinor : 0,
+                  bank_in_minor:
+                    paymentMethod === 'bank' || paymentMethod === 'bank_transfer' ? cashSettledMinor : 0,
+                  wallet_in_minor: paymentMethod === 'wallet' ? cashSettledMinor : 0,
+                  credit_issued_minor: paymentMethod === 'credit' ? cashSettledMinor : 0,
+                }
+              : undefined,
+          tx_count_delta: 1,
+        });
         return jsonResponse(result, 201);
       } catch (err) {
         rethrowDomainError(err);
@@ -2184,6 +2217,7 @@ export const commerceModule: WorkerModule = {
       let exchangeTaxTotal = 0;
       let exchangeTotal = 0;
       let exchangeCogsMinor = 0;
+      const analyticsLines: AnalyticsEventLineItem[] = [];
 
       try {
         for (let i = 0; i < rawReturnLines.length; i += 1) {
@@ -2264,6 +2298,18 @@ export const commerceModule: WorkerModule = {
               shouldRestock ? 1 : 0
             )
           );
+          analyticsLines.push({
+            sku_id: skuId,
+            sku_name: sku.name,
+            category: sku.category,
+            qty: 0,
+            returned_qty: qty,
+            restocked_qty: shouldRestock ? qty : 0,
+            revenue_minor: -taxCalc.totalMinor,
+            cogs_minor: shouldRestock ? -lineCost : 0,
+            tax_minor: -taxCalc.taxMinor,
+            gross_profit_minor: -(taxCalc.taxableMinor - (shouldRestock ? lineCost : 0)),
+          });
         }
 
         for (let i = 0; i < rawExchangeLines.length; i += 1) {
@@ -2328,6 +2374,16 @@ export const commerceModule: WorkerModule = {
               issueRes.total_cost_minor
             )
           );
+          analyticsLines.push({
+            sku_id: skuId,
+            sku_name: sku.name,
+            category: sku.category,
+            qty,
+            revenue_minor: taxCalc.totalMinor,
+            cogs_minor: issueRes.total_cost_minor,
+            tax_minor: taxCalc.taxMinor,
+            gross_profit_minor: taxCalc.taxableMinor - issueRes.total_cost_minor,
+          });
         }
 
         const journalInput = buildCommerceReturnExchangeJournalInput({
@@ -2440,6 +2496,33 @@ export const commerceModule: WorkerModule = {
         );
 
         await runBatches(env.DB, stmts);
+        await enqueueAnalyticsAggregateJob(env.DB, {
+          event_type: 'COMMERCE_RETURN_POSTED',
+          event_id: returnId,
+          business_id: businessId,
+          branch_id: branchId,
+          business_date: returnDate,
+          lines: analyticsLines,
+          cash:
+            netSettlementMinor > 0
+              ? settlementDirection === 'REFUND_TO_CUSTOMER'
+                ? {
+                    cash_out_minor: refundMethod === 'cash' ? netSettlementMinor : 0,
+                    mpesa_out_minor: refundMethod === 'mpesa' ? netSettlementMinor : 0,
+                    bank_out_minor:
+                      refundMethod === 'bank' || refundMethod === 'bank_transfer' ? netSettlementMinor : 0,
+                  }
+                : settlementDirection === 'CUSTOMER_TOPUP'
+                  ? {
+                      cash_in_minor: refundMethod === 'cash' ? netSettlementMinor : 0,
+                      mpesa_in_minor: refundMethod === 'mpesa' ? netSettlementMinor : 0,
+                      bank_in_minor:
+                        refundMethod === 'bank' || refundMethod === 'bank_transfer' ? netSettlementMinor : 0,
+                    }
+                  : undefined
+              : undefined,
+          tx_count_delta: 1,
+        });
         return jsonResponse(result, 201);
       } catch (err) {
         rethrowDomainError(err);
