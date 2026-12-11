@@ -87,6 +87,10 @@ import {
   type AgrovetSubTab,
 } from './agrovet/AgrovetConsole.tsx';
 import {
+  PharmacyConsole,
+  type PharmacySubTab,
+} from './pharmacy/PharmacyConsole.tsx';
+import {
   VerticalErpQuickStrip,
   getVerticalBlueprint,
   type VerticalErpModuleId,
@@ -189,7 +193,8 @@ type ErpWorkspaceTab =
   | 'real_estate'
   | 'isp'
   | 'energy_solar'
-  | 'agrovet';
+  | 'agrovet'
+  | 'pharmacy';
 
 type ErpCategoryId = 'overview' | 'ledgers' | 'operations' | 'compliance' | 'planning';
 type ErpRoleView = 'owner' | 'accountant' | 'inventory' | 'sales' | 'auditor';
@@ -408,6 +413,13 @@ const WORKSPACE_TABS: ReadonlyArray<{
     shortLabel: 'Agrovet & Farm',
     category: 'operations',
     description: 'Agricultural product catalogue with user-supplied registration/restriction flags, seed & fertiliser specs, batch & expiry tracking (1210), batch-to-customer traceability, recall customer lists & block rules, farmer harvest credit (1125) & seasonal planting demand',
+  },
+  {
+    id: 'pharmacy',
+    label: 'Pharmacy & Chemists',
+    shortLabel: 'Pharmacy',
+    category: 'operations',
+    description: 'Medicine master, enforced FEFO batch checkout, R2 prescriptions & refills, named staff dispensing, controlled medicine register, role restrictions, CSV drug interactions, allergy warnings requiring pharmacist sign-off, cold-chain logs, recalls & licence alerts',
   },
   {
     id: 'procurement',
@@ -747,6 +759,16 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
         : undefined,
     nonce: requestedVerticalLink?.nonce || 0,
   }));
+  const [pharmacySubTabReq, setPharmacySubTabReq] = useState<{
+    subTab: PharmacySubTab | undefined;
+    nonce: number;
+  }>(() => ({
+    subTab:
+      requestedVerticalLink?.erpTab === 'pharmacy'
+        ? (requestedVerticalLink.subTab as PharmacySubTab | undefined)
+        : undefined,
+    nonce: requestedVerticalLink?.nonce || 0,
+  }));
   const [statementTab, setStatementTab] = useState<StatementTab>('pnl');
 
   useEffect(() => {
@@ -815,6 +837,11 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
     } else if (requestedVerticalLink.erpTab === 'agrovet') {
       setAgrovetSubTabReq({
         subTab: requestedVerticalLink.subTab as AgrovetSubTab | undefined,
+        nonce: requestedVerticalLink.nonce,
+      });
+    } else if (requestedVerticalLink.erpTab === 'pharmacy') {
+      setPharmacySubTabReq({
+        subTab: requestedVerticalLink.subTab as PharmacySubTab | undefined,
         nonce: requestedVerticalLink.nonce,
       });
     }
@@ -1801,6 +1828,18 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
         />
       )}
 
+      {workspaceTab === 'pharmacy' && (
+        <PharmacyConsole
+          sessionToken={sessionToken}
+          shopName={shopName}
+          isReadOnlyRole={isReadOnlyRole}
+          initialSubTab={pharmacySubTabReq.subTab}
+          requestedNonce={pharmacySubTabReq.nonce}
+          onNotify={onNotify}
+          onRefreshErp={() => void loadErp(true)}
+        />
+      )}
+
       {workspaceTab === 'procurement' && (
         <ProcurementConsole
           sessionToken={sessionToken}
@@ -1998,6 +2037,11 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
               } else if (erpTab === 'agrovet') {
                 setAgrovetSubTabReq((prev) => ({
                   subTab: subTab as AgrovetSubTab | undefined,
+                  nonce: prev.nonce + 1,
+                }));
+              } else if (erpTab === 'pharmacy') {
+                setPharmacySubTabReq((prev) => ({
+                  subTab: subTab as PharmacySubTab | undefined,
                   nonce: prev.nonce + 1,
                 }));
               }

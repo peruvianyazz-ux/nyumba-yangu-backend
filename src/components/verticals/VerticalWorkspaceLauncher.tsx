@@ -68,7 +68,8 @@ export type VerticalErpModuleId =
   | 'real_estate'
   | 'isp'
   | 'energy_solar'
-  | 'agrovet';
+  | 'agrovet'
+  | 'pharmacy';
 
 export interface VerticalShortcutLink {
   id: string;
@@ -339,17 +340,22 @@ export const VERTICAL_BLUEPRINTS: Record<BusinessVerticalId, VerticalWorkspaceBl
   },
   'Pharmacy & Chemists': {
     verticalId: 'Pharmacy & Chemists',
-    primaryErpTab: 'produce',
-    deskTitle: 'Pharmacy FEFO Expiry, Pack Splits & Controlled Desk',
+    primaryErpTab: 'pharmacy',
+    deskTitle: 'Pharmacy Dispensary, FEFO Batches & Pharmacovigilance Desk',
     deskSubtitle:
-      'Enforce FEFO batch picking, box-to-strip-to-tablet conversions, expiry quarantine & pharmacist margin controls.',
-    moreTileTitle: 'FEFO Batches & Dispensary',
-    compactLabel: 'FEFO Dispensary',
+      'Enforced FEFO batch dispensing, R2 prescriptions & refills, allergy/interaction warnings with pharmacist sign-off, controlled register, cold-chain alerts, recalls & staff/premises licences.',
+    moreTileTitle: 'Dispensary FEFO, Rx & Controlled',
+    compactLabel: 'Pharmacy Dispensary',
     primaryIcon: Pill,
-    intakeTabLabel: 'Batch & FEFO Intake',
+    intakeTabLabel: 'Dispensary, FEFO & Cold Chain',
     shortcuts: [
-      { id: 'ph_bat', label: 'FEFO Batches & Expiry Alerts', shortLabel: 'FEFO & Expiry', erpTab: 'produce', icon: Pill },
-      { id: 'ph_crm', label: 'Patient Profiles & Prescriptions', shortLabel: 'Patient Records', erpTab: 'crm_sales', icon: ShieldCheck },
+      { id: 'ph_pos', label: 'Dispensary Checkout (FEFO)', shortLabel: 'Dispensary POS', erpTab: 'pharmacy', subTab: 'dispensary_pos', icon: Pill },
+      { id: 'ph_med', label: 'Medicine Master & Batches', shortLabel: 'Medicines & Batches', erpTab: 'pharmacy', subTab: 'medicines_batches', icon: Package },
+      { id: 'ph_rx', label: 'Patients, Allergies & Rx (R2)', shortLabel: 'Patients & Rx (R2)', erpTab: 'pharmacy', subTab: 'prescriptions_patients', icon: ClipboardCheck },
+      { id: 'ph_ctrl', label: 'Controlled Medicine Register', shortLabel: 'Controlled Register', erpTab: 'pharmacy', subTab: 'controlled_register', icon: ShieldCheck },
+      { id: 'ph_int', label: 'Interactions CSV Import', shortLabel: 'Interactions CSV', erpTab: 'pharmacy', subTab: 'interactions_csv', icon: ShieldAlert },
+      { id: 'ph_cc', label: 'Cold Chain & Batch Recalls', shortLabel: 'Cold Chain & Recalls', erpTab: 'pharmacy', subTab: 'cold_chain_recalls', icon: AlertTriangle },
+      { id: 'ph_lic', label: 'Licences, Staff & Rules', shortLabel: 'Licences & Staff', erpTab: 'pharmacy', subTab: 'credentials_policies', icon: KeyRound },
     ],
   },
   Furniture: {

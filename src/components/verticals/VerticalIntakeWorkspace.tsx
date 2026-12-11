@@ -91,6 +91,7 @@ import type { BusinessVerticalConfig, BusinessVerticalId } from '../../shared/bu
 import type { FleetFuelType, FleetVehicleClass, FleetVehicleRecord } from '../../shared/fleet/types.ts';
 import type { VendorSku } from '../../shared/types.ts';
 import { AgrovetInlineWorkbench } from '../agrovet/AgrovetInlineWorkbench.tsx';
+import { PharmacyInlineWorkbench } from '../pharmacy/PharmacyInlineWorkbench.tsx';
 import { EnergySolarInlineWorkbench } from '../energySolar/EnergySolarInlineWorkbench.tsx';
 import { IspInlineWorkbench } from '../isp/IspInlineWorkbench.tsx';
 import { getVerticalBlueprint, type VerticalErpModuleId } from './VerticalWorkspaceLauncher.tsx';
@@ -785,22 +786,31 @@ export const VerticalIntakeWorkspace: React.FC<VerticalIntakeWorkspaceProps> = (
       case 'Pharmacy & Chemists':
         return [
           {
-            id: 'ph_batch',
-            title: 'FEFO Batch & Expiry Intake (Box → Strip)',
-            badge: 'Dispensary Control',
-            description: 'Record manufacturer batch numbers, expiry dates, and pack-split ratios (box to blister strip to tablet) on every delivery.',
-            actionLabel: 'Enter Batch / Expiry Stock',
+            id: 'ph_pos',
+            title: 'Dispensary Checkout (Enforced FEFO & Warnings)',
+            badge: 'FEFO + Pharmacist Sign-off',
+            description: 'Enforce First-Expired First-Out batch allocation, allergy & CSV interaction warnings requiring pharmacist confirmation, and role restrictions.',
+            actionLabel: 'Open Dispensary POS',
             icon: Pill,
-            onAction: openBatches,
+            onAction: () => onOpenErpModule('pharmacy', 'dispensary_pos'),
           },
           {
-            id: 'ph_fefo',
-            title: 'Near-Expiry Quarantine & Margin Desk',
-            badge: 'PPB Compliance',
-            description: 'Identify expiring drugs early, quarantine expired lots, and audit dispensary gross margin.',
-            actionLabel: 'Open Batch & Expiry Desk',
+            id: 'ph_rx',
+            title: 'Patients, Allergies, Rx (R2) & Refills',
+            badge: 'Clinical Records',
+            description: 'Store patient allergy notes, capture prescriptions with R2 attachments, manage refill allowances, and audit controlled drugs.',
+            actionLabel: 'Open Patients & Rx',
             icon: ShieldCheck,
-            onAction: () => onOpenErpModule('produce'),
+            onAction: () => onOpenErpModule('pharmacy', 'prescriptions_patients'),
+          },
+          {
+            id: 'ph_cc',
+            title: 'Cold Chain, Recalls & Credential Alerts',
+            badge: 'PPB Compliance',
+            description: 'Log refrigerator temperatures with out-of-range alerts, trace batch recalls by patient, and track staff/premises licence expiries.',
+            actionLabel: 'Open Cold Chain & Recalls',
+            icon: ShieldAlert,
+            onAction: () => onOpenErpModule('pharmacy', 'cold_chain_recalls'),
           },
         ];
 
@@ -2309,6 +2319,15 @@ export const VerticalIntakeWorkspace: React.FC<VerticalIntakeWorkspaceProps> = (
         {/* Dedicated Agrovet & Farm Inputs Inline Workbench */}
         {vertical.id === 'Agrovet & Farm' && (
           <AgrovetInlineWorkbench
+            sessionToken={sessionToken}
+            onOpenErpModule={onOpenErpModule}
+            onNotify={onNotify}
+          />
+        )}
+
+        {/* Dedicated Pharmacy & Chemists Inline Workbench */}
+        {vertical.id === 'Pharmacy & Chemists' && (
+          <PharmacyInlineWorkbench
             sessionToken={sessionToken}
             onOpenErpModule={onOpenErpModule}
             onNotify={onNotify}
