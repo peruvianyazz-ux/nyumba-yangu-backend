@@ -266,7 +266,7 @@ import { JournalPostingError, type JournalEntryKind } from '../src/shared/accoun
 import { kesToMinor } from '../src/shared/migration/normalizeVendorState.ts';
 import { applyCommercePublishFilterToListings } from './modules/commerce/consumerPublish.ts';
 import { GuardError } from './modules/_shared/guards.ts';
-import { createModuleRouter, mountModules } from './modules/registry.ts';
+import { getModuleRouter } from './modules/registry.ts';
 import { awardLoyaltyPointsForSale } from './modules/crmSales/routes.ts';
 import { appendAuditEventD1, enforceRules } from './modules/governance/enforce.ts';
 import { runScheduledJobsBatch } from './modules/jobs/scheduled.ts';
@@ -2180,10 +2180,10 @@ function withCors(req: Request, res: Response): Response {
   headers.set('Access-Control-Allow-Origin', origin);
   headers.set('Vary', 'Origin');
   headers.set('Access-Control-Allow-Credentials', 'true');
-  headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+  headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
   headers.set(
     'Access-Control-Allow-Headers',
-    'Content-Type, Authorization, X-Requested-With, X-Store-Key, X-File-Mime, Idempotency-Key, X-Staff-Role, X-Business-Id'
+    'Content-Type, Authorization, X-Requested-With, X-Store-Key, X-File-Mime, Idempotency-Key, X-Staff-Role, X-Staff-Id, X-Business-Id'
   );
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 }
@@ -3994,8 +3994,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
   }
 
   try {
-    const moduleRouter = createModuleRouter();
-    mountModules(moduleRouter, env);
+    const moduleRouter = getModuleRouter(env);
     const moduleResponse = await moduleRouter.handle(request, env);
     if (moduleResponse) return moduleResponse;
 

@@ -744,7 +744,7 @@ export const GovernanceCenterModal: React.FC<GovernanceCenterModalProps> = ({
                       <option value="cash">Pay via Cash</option>
                     </select>
                   </div>
-                  <form onSubmit={handleCreateSupplierInvoice} className="grid grid-cols-3 gap-2">
+                  <form onSubmit={handleCreateSupplierInvoice} className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     <input
                       type="text"
                       placeholder="Inv #"
@@ -821,7 +821,7 @@ export const GovernanceCenterModal: React.FC<GovernanceCenterModalProps> = ({
                   <h3 className="text-xs font-bold text-slate-900">
                     Business Expenses (No Self-Approval)
                   </h3>
-                  <form onSubmit={handleSubmitExpense} className="grid grid-cols-3 gap-2">
+                  <form onSubmit={handleSubmitExpense} className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     <input
                       type="text"
                       placeholder="Expense title"
@@ -941,8 +941,8 @@ export const GovernanceCenterModal: React.FC<GovernanceCenterModalProps> = ({
                   />
                 </div>
 
-                <div className="grid grid-cols-3 gap-2">
-                  <div className="col-span-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <div className="sm:col-span-2">
                     <label className="block text-[11px] font-semibold text-slate-700 mb-1">
                       Metric
                     </label>
@@ -986,7 +986,7 @@ export const GovernanceCenterModal: React.FC<GovernanceCenterModalProps> = ({
                   ))}
                 </div>
 
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <div>
                     <label className="block text-[11px] font-semibold text-slate-700 mb-1">
                       Threshold (int)
@@ -1028,7 +1028,7 @@ export const GovernanceCenterModal: React.FC<GovernanceCenterModalProps> = ({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <div>
                     <label className="block text-[11px] font-semibold text-slate-700 mb-1">
                       Branch (* = all)

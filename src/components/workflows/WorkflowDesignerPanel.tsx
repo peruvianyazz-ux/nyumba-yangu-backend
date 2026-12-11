@@ -209,7 +209,7 @@ export const WorkflowDesignerPanel: React.FC<WorkflowDesignerPanelProps> = ({
             <h4 className="text-xs font-bold text-slate-900">
               Create / Update Table-Driven Workflow
             </h4>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <input
                 type="text"
                 placeholder="Code (e.g. CAPEX_SIGN)"

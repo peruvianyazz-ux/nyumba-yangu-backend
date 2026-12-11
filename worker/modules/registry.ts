@@ -10,6 +10,7 @@ import { businessSyncModule } from './businessSync/routes.ts';
 import { complianceModule } from './compliance/routes.ts';
 import { costAccountingModule } from './costAccounting/routes.ts';
 import { crmSalesModule } from './crmSales/routes.ts';
+import { crmSalesBootstrapModule } from './crmSales/bootstrap.ts';
 import { customerLedgerModule } from './customerLedger/routes.ts';
 import { devicesSyncModule } from './devices/routes.ts';
 import { etimsComplianceModule } from './etims/routes.ts';
@@ -177,6 +178,8 @@ export function registerModule(mod: WorkerModule): void {
   registeredModules.set(mod.name, mod);
 }
 
+let cachedModuleRouter: ModuleRouter | null = null;
+
 export function createModuleRouter(): ModuleRouter {
   return new ModuleRouter();
 }
@@ -185,6 +188,15 @@ export function mountModules(router: ModuleRouter, env: Env): void {
   for (const mod of registeredModules.values()) {
     mod.register(router, env);
   }
+}
+
+export function getModuleRouter(env: Env): ModuleRouter {
+  if (!cachedModuleRouter) {
+    const router = createModuleRouter();
+    mountModules(router, env);
+    cachedModuleRouter = router;
+  }
+  return cachedModuleRouter;
 }
 
 registerModule(healthModule);
@@ -212,6 +224,7 @@ registerModule(reportingModule);
 registerModule(budgetsCapitalModule);
 registerModule(costAccountingModule);
 registerModule(crmSalesModule);
+registerModule(crmSalesBootstrapModule);
 registerModule(procurementModule);
 registerModule(engineSwitchesModule);
 registerModule(fulfillmentModule);

@@ -1,4 +1,4 @@
-import { ApiHttpError, getStoredToken, resolveApiUrl } from './api.ts';
+import { v2Request } from './v2Fetch.ts';
 import type { StaffActorHeaders } from './governanceApi.ts';
 import type {
   DocumentExpiryReminderRecord,
@@ -7,14 +7,6 @@ import type {
   VaultDocumentStatus,
 } from '../shared/vault/contractVault.ts';
 
-function nextIdempotencyKey(prefix: string): string {
-  const rand =
-    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID()
-      : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
-  return `${prefix}_${rand}`;
-}
-
 async function vaultRequest<T>(
   method: 'GET' | 'POST' | 'PATCH',
   path: string,
@@ -22,45 +14,14 @@ async function vaultRequest<T>(
   body?: unknown,
   opts?: { idempotencyPrefix?: string; staffHeaders?: StaffActorHeaders }
 ): Promise<T> {
-  const headers: Record<string, string> = {
-    Accept: 'application/json',
-    'X-Requested-With': 'maze-web',
-  };
-  const effectiveToken = token || getStoredToken();
-  if (effectiveToken) headers.Authorization = `Bearer ${effectiveToken}`;
-  if (opts?.staffHeaders?.staffId) headers['x-staff-id'] = opts.staffHeaders.staffId;
-  if (opts?.staffHeaders?.staffRole) headers['x-staff-role'] = opts.staffHeaders.staffRole;
-  if (method === 'POST' || method === 'PATCH') {
-    headers['Content-Type'] = 'application/json';
-    headers['Idempotency-Key'] = nextIdempotencyKey(opts?.idempotencyPrefix || 'vlt');
-  }
-
-  const res = await fetch(resolveApiUrl(path), {
+  return v2Request<T>({
     method,
-    headers,
-    credentials: 'include',
-    body: method === 'GET' ? undefined : JSON.stringify(body ?? {}),
+    path,
+    token,
+    body,
+    idempotencyPrefix: opts?.idempotencyPrefix || 'vault',
+    staffHeaders: opts?.staffHeaders,
   });
-
-  const text = await res.text();
-  let parsed: Record<string, unknown> = {};
-  try {
-    parsed = text ? (JSON.parse(text) as Record<string, unknown>) : {};
-  } catch {
-    parsed = {};
-  }
-  if (!res.ok) {
-    const errObj =
-      parsed.error && typeof parsed.error === 'object'
-        ? (parsed.error as { code?: string; message?: string })
-        : null;
-    throw new ApiHttpError(
-      res.status,
-      errObj?.message || `Request failed (${res.status})`,
-      errObj?.code
-    );
-  }
-  return parsed as unknown as T;
 }
 
 export interface VaultListResponse {

@@ -1292,7 +1292,7 @@ export const BudgetsAndCapitalConsole: React.FC<BudgetsAndCapitalConsoleProps> =
                     Close
                   </button>
                 </div>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-slate-600 mb-1">Entry Date</label>
                     <input
@@ -1320,7 +1320,7 @@ export const BudgetsAndCapitalConsole: React.FC<BudgetsAndCapitalConsoleProps> =
                     </select>
                   </div>
                 </div>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-slate-600 mb-1">Debit Account</label>
                     <input
@@ -1533,7 +1533,7 @@ export const BudgetsAndCapitalConsole: React.FC<BudgetsAndCapitalConsoleProps> =
                   placeholder="Discount %"
                   className="px-2.5 py-2 rounded-lg border border-slate-200 font-mono"
                 />
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <input
                     type="number"
                     step="0.01"
@@ -1735,6 +1735,7 @@ export const BudgetsAndCapitalConsole: React.FC<BudgetsAndCapitalConsoleProps> =
                     Sensitivity Analysis (Tornado &amp; Switching Value) — {activeProjectEval.appraisal.code}
                   </h4>
                 </div>
+                <div className="w-full min-w-0 overflow-x-auto">
                 <table className="w-full text-xs text-left border-collapse">
                   <thead className="border-b border-slate-200 text-slate-500">
                     <tr>
@@ -1765,6 +1766,7 @@ export const BudgetsAndCapitalConsole: React.FC<BudgetsAndCapitalConsoleProps> =
                     })}
                   </tbody>
                 </table>
+                </div>
               </div>
 
               <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
@@ -1797,6 +1799,7 @@ export const BudgetsAndCapitalConsole: React.FC<BudgetsAndCapitalConsoleProps> =
                     </p>
                   </div>
                 </div>
+                <div className="w-full min-w-0 overflow-x-auto">
                 <table className="w-full text-xs text-left border-collapse">
                   <thead className="border-b border-slate-200 text-slate-500">
                     <tr>
@@ -1823,6 +1826,7 @@ export const BudgetsAndCapitalConsole: React.FC<BudgetsAndCapitalConsoleProps> =
                     ))}
                   </tbody>
                 </table>
+                </div>
               </div>
             </div>
           )}

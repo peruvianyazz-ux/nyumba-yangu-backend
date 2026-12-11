@@ -611,13 +611,13 @@ export const WarrantyServiceConsole: React.FC<WarrantyServiceConsoleProps> = ({
       </div>
 
       {/* Sub-tab Navigation */}
-      <div className="flex items-center gap-1 p-1 bg-[#F1F5F9] rounded-[8px] overflow-x-auto">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:flex lg:flex-wrap items-stretch gap-1 p-1 bg-[#F1F5F9] rounded-[8px]">
         {tabs.map((t) => (
           <button
             key={t.id}
             type="button"
             onClick={() => setSubTab(t.id)}
-            className={`px-3.5 py-2 rounded-[6px] text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+            className={`px-2.5 py-2 rounded-[6px] text-xs font-semibold min-w-0 text-center truncate transition-colors ${
               subTab === t.id
                 ? 'bg-[#FFFFFF] text-[#0F172A] shadow-xs'
                 : 'text-[#64748B] hover:text-[#0F172A]'
@@ -1042,7 +1042,7 @@ export const WarrantyServiceConsole: React.FC<WarrantyServiceConsoleProps> = ({
                   className="w-full px-3 py-2 rounded-[6px] border border-[#E2E8F0]"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
                   <label className="block font-medium text-[#475569] mb-1">Phone</label>
                   <input
@@ -1111,7 +1111,7 @@ export const WarrantyServiceConsole: React.FC<WarrantyServiceConsoleProps> = ({
                   ))}
                 </select>
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
                   <label className="block font-medium text-[#475569] mb-1">Warranty Reg</label>
                   <select
@@ -1187,7 +1187,7 @@ export const WarrantyServiceConsole: React.FC<WarrantyServiceConsoleProps> = ({
                   className="w-full px-3 py-2 rounded-[6px] border border-[#E2E8F0]"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
                   <label className="block font-medium text-[#475569] mb-1">Accessory SKU *</label>
                   <input
@@ -1469,7 +1469,7 @@ export const WarrantyServiceConsole: React.FC<WarrantyServiceConsoleProps> = ({
                   className="w-full px-3 py-2 rounded-[6px] border border-[#E2E8F0]"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
                   <label className="block font-medium text-[#475569] mb-1">Technician</label>
                   <input

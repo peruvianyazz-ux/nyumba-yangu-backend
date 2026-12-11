@@ -649,7 +649,7 @@ export const ProduceGroceriesConsole: React.FC<ProduceGroceriesConsoleProps> = (
 
             {/* Variable-weight price calculator */}
             <div className="pt-2 border-t border-[#E2E8F0] space-y-2 text-xs">
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <select
                   value={calcSkuId}
                   onChange={(e) => {
@@ -661,7 +661,7 @@ export const ProduceGroceriesConsole: React.FC<ProduceGroceriesConsoleProps> = (
                       setCalcGradeCode(found.default_grade_code || 'GRADE_1');
                     }
                   }}
-                  className="col-span-2 px-2 py-1.5 rounded-[6px] border border-[#E2E8F0] bg-white"
+                  className="sm:col-span-2 px-2 py-1.5 rounded-[6px] border border-[#E2E8F0] bg-white"
                 >
                   <option value="">Select produce item...</option>
                   {(data?.variable_items || []).map((it) => (

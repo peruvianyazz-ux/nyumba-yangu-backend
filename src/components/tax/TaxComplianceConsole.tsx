@@ -393,20 +393,20 @@ export const TaxComplianceConsole: React.FC<TaxComplianceConsoleProps> = ({
         </div>
       </div>
 
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:flex lg:flex-wrap items-stretch gap-1.5">
         {subTabs.map((t) => (
           <button
             key={t.id}
             type="button"
             onClick={() => setTab(t.id)}
-            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold whitespace-nowrap ${
+            className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-semibold min-w-0 transition-colors ${
               tab === t.id
                 ? 'bg-emerald-600 text-white'
                 : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
             }`}
           >
-            {t.icon}
-            {t.label}
+            <span className="shrink-0">{t.icon}</span>
+            <span className="truncate">{t.label}</span>
           </button>
         ))}
       </div>
@@ -514,7 +514,7 @@ export const TaxComplianceConsole: React.FC<TaxComplianceConsoleProps> = ({
                 ))}
               </select>
             </div>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Rate (bps, 1600=16%)</label>
                 <input
@@ -538,7 +538,7 @@ export const TaxComplianceConsole: React.FC<TaxComplianceConsoleProps> = ({
                 />
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Method</label>
                 <select
@@ -563,7 +563,7 @@ export const TaxComplianceConsole: React.FC<TaxComplianceConsoleProps> = ({
                 />
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Rule Version</label>
                 <input
@@ -652,7 +652,7 @@ export const TaxComplianceConsole: React.FC<TaxComplianceConsoleProps> = ({
                 ))}
               </select>
             </div>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">VAT Supply Category</label>
                 <select
@@ -689,7 +689,7 @@ export const TaxComplianceConsole: React.FC<TaxComplianceConsoleProps> = ({
                 </select>
               </div>
             </div>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">WHT Category</label>
                 <select
@@ -755,9 +755,14 @@ export const TaxComplianceConsole: React.FC<TaxComplianceConsoleProps> = ({
               </div>
               <div className="space-y-1">
                 {overview.product_classifications.map((c) => (
-                  <div key={c.id} className="flex items-center justify-between text-xs py-1 border-b border-slate-100">
-                    <span className="font-medium text-slate-800">{c.product_name || c.sku_id}</span>
-                    <span className="text-slate-500">
+                  <div
+                    key={c.id}
+                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-xs py-1.5 border-b border-slate-100"
+                  >
+                    <span className="font-medium text-slate-800 min-w-0 flex-1 break-words">
+                      {c.product_name || c.sku_id}
+                    </span>
+                    <span className="text-slate-500 shrink-0 whitespace-nowrap">
                       {c.tax_inclusive ? 'Inclusive' : 'Exclusive'} · {c.effective_from} · {c.verification_status}
                     </span>
                   </div>
@@ -768,7 +773,7 @@ export const TaxComplianceConsole: React.FC<TaxComplianceConsoleProps> = ({
 
           <form onSubmit={handleSaveExemption} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
             <h4 className="text-sm font-bold text-slate-900">Effective-Dated Tax Exemptions</h4>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Exemption Type</label>
                 <select
@@ -795,7 +800,7 @@ export const TaxComplianceConsole: React.FC<TaxComplianceConsoleProps> = ({
                 />
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Certificate Ref (Optional)</label>
                 <input
@@ -819,7 +824,7 @@ export const TaxComplianceConsole: React.FC<TaxComplianceConsoleProps> = ({
                 />
               </div>
             </div>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">From</label>
                 <input
@@ -981,7 +986,7 @@ export const TaxComplianceConsole: React.FC<TaxComplianceConsoleProps> = ({
               </button>
             </div>
             {estFamily === 'TOT' ? (
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">Gross Turnover (KES)</label>
                   <input
@@ -1002,7 +1007,7 @@ export const TaxComplianceConsole: React.FC<TaxComplianceConsoleProps> = ({
                 </div>
               </div>
             ) : (
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">Profit (KES)</label>
                   <input
@@ -1173,7 +1178,7 @@ export const TaxComplianceConsole: React.FC<TaxComplianceConsoleProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
           <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
             <h4 className="text-sm font-bold text-slate-900">Tax Calculator &amp; Adjustment Posting</h4>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Tx Date</label>
                 <input
@@ -1195,7 +1200,7 @@ export const TaxComplianceConsole: React.FC<TaxComplianceConsoleProps> = ({
                 </select>
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Adjustment</label>
                 <select
@@ -1223,7 +1228,7 @@ export const TaxComplianceConsole: React.FC<TaxComplianceConsoleProps> = ({
                 </select>
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Qty</label>
                 <input

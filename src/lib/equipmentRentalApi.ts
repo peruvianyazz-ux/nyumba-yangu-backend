@@ -1,4 +1,4 @@
-import { getStoredToken, resolveApiUrl } from './api.ts';
+import { v2Request } from './v2Fetch.ts';
 import type {
   RentalConditionGrade,
   RentalContractConsumableRecord,
@@ -20,14 +20,6 @@ import type {
 } from '../shared/equipmentRental/types.ts';
 import type { TaxRateRuleRow } from '../shared/migration/normalizeVendorState.ts';
 
-function nextIdempotencyKey(prefix: string): string {
-  const rand =
-    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID()
-      : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
-  return `${prefix}_${rand}`;
-}
-
 async function rentalRequest<T>(
   method: 'GET' | 'POST',
   path: string,
@@ -35,47 +27,13 @@ async function rentalRequest<T>(
   body?: unknown,
   idempotencyPrefix = 'eqrent'
 ): Promise<T> {
-  const headers: Record<string, string> = {
-    Accept: 'application/json',
-    'X-Requested-With': 'maze-web',
-  };
-  const effectiveToken = token || getStoredToken();
-  if (effectiveToken) {
-    headers.Authorization = `Bearer ${effectiveToken}`;
-  }
-  if (method === 'POST') {
-    headers['Content-Type'] = 'application/json';
-    headers['Idempotency-Key'] = nextIdempotencyKey(idempotencyPrefix);
-  }
-
-  const res = await fetch(resolveApiUrl(path), {
+  return v2Request<T>({
     method,
-    headers,
-    credentials: 'include',
-    body: method === 'POST' ? JSON.stringify(body ?? {}) : undefined,
+    path,
+    token,
+    body,
+    idempotencyPrefix: idempotencyPrefix || 'eqrent',
   });
-
-  const text = await res.text();
-  let parsed: Record<string, unknown> = {};
-  try {
-    parsed = text ? (JSON.parse(text) as Record<string, unknown>) : {};
-  } catch {
-    parsed = {};
-  }
-
-  if (!res.ok) {
-    const errObj =
-      parsed.error && typeof parsed.error === 'object'
-        ? (parsed.error as { message?: string })
-        : null;
-    const message =
-      errObj?.message ||
-      (typeof parsed.error === 'string' ? parsed.error : '') ||
-      `Request failed (${res.status})`;
-    throw new Error(message);
-  }
-
-  return parsed as T;
 }
 
 export interface EquipmentRentalConsumableSku {

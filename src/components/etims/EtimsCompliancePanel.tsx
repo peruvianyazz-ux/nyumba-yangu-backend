@@ -501,6 +501,7 @@ export const EtimsCompliancePanel: React.FC<EtimsCompliancePanelProps> = ({
             <h4 className="text-sm font-bold text-slate-900 mb-3">
               Invoice-by-Invoice Ledger vs eTIMS Status Reconciliation ({recon.period_ym})
             </h4>
+            <div className="w-full min-w-0 overflow-x-auto">
             <table className="w-full text-xs text-left">
               <thead>
                 <tr className="border-b border-slate-200 text-slate-500">
@@ -542,6 +543,7 @@ export const EtimsCompliancePanel: React.FC<EtimsCompliancePanelProps> = ({
                 )}
               </tbody>
             </table>
+            </div>
           </div>
         </div>
       )}
@@ -559,7 +561,7 @@ export const EtimsCompliancePanel: React.FC<EtimsCompliancePanelProps> = ({
             <p className="text-[11px] text-slate-500">
               For purchases from small or non-VAT suppliers. Uses effective-dated DB tax rates and posts balanced ERP journals.
             </p>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <select
                 value={revType}
                 onChange={(e) => setRevType(e.target.value as ReverseInvoiceType)}
@@ -582,7 +584,7 @@ export const EtimsCompliancePanel: React.FC<EtimsCompliancePanelProps> = ({
               placeholder="Small Supplier Legal Name"
               className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5"
             />
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <input
                 type="text"
                 value={revSupplierPin}
@@ -608,7 +610,7 @@ export const EtimsCompliancePanel: React.FC<EtimsCompliancePanelProps> = ({
               <option value="TOT_REGISTERED">TOT Registered Supplier</option>
               <option value="NEEDS_VERIFICATION">Needs Verification</option>
             </select>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <select
                 value={revVatCatId}
                 onChange={(e) => setRevVatCatId(e.target.value)}
@@ -640,7 +642,7 @@ export const EtimsCompliancePanel: React.FC<EtimsCompliancePanelProps> = ({
               placeholder="Goods / Produce Description"
               className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5"
             />
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <input
                 type="number"
                 step="0.01"
@@ -691,6 +693,7 @@ export const EtimsCompliancePanel: React.FC<EtimsCompliancePanelProps> = ({
             <h4 className="text-sm font-bold text-slate-900 mb-3">
               Buyer-Initiated &amp; Reverse Invoices ({reverseInvoices.length})
             </h4>
+            <div className="w-full min-w-0 overflow-x-auto">
             <table className="w-full text-xs text-left">
               <thead>
                 <tr className="border-b border-slate-200 text-slate-500">
@@ -744,6 +747,7 @@ export const EtimsCompliancePanel: React.FC<EtimsCompliancePanelProps> = ({
                 )}
               </tbody>
             </table>
+            </div>
           </div>
         </div>
       )}
@@ -794,7 +798,7 @@ export const EtimsCompliancePanel: React.FC<EtimsCompliancePanelProps> = ({
                 </option>
               ))}
             </select>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <input
                 type="number"
                 step="0.001"
@@ -841,6 +845,7 @@ export const EtimsCompliancePanel: React.FC<EtimsCompliancePanelProps> = ({
               <h4 className="text-sm font-bold text-slate-900 mb-2">
                 KRA Stock Master ({stockMaster.length} synced SKUs)
               </h4>
+              <div className="w-full min-w-0 overflow-x-auto">
               <table className="w-full text-xs text-left">
                 <thead>
                   <tr className="border-b border-slate-200 text-slate-500">
@@ -878,12 +883,14 @@ export const EtimsCompliancePanel: React.FC<EtimsCompliancePanelProps> = ({
                   )}
                 </tbody>
               </table>
+              </div>
             </div>
 
             <div className="rounded-xl border border-slate-200 bg-white p-4 overflow-x-auto">
               <h4 className="text-sm font-bold text-slate-900 mb-2">
                 KRA Stock Movements (saveStockIO · {movements.length})
               </h4>
+              <div className="w-full min-w-0 overflow-x-auto">
               <table className="w-full text-xs text-left">
                 <thead>
                   <tr className="border-b border-slate-200 text-slate-500">
@@ -923,6 +930,7 @@ export const EtimsCompliancePanel: React.FC<EtimsCompliancePanelProps> = ({
                   )}
                 </tbody>
               </table>
+              </div>
             </div>
           </div>
         </div>

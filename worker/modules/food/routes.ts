@@ -631,115 +631,88 @@ export const foodModule: WorkerModule = {
 
       await ensureFoodDefaultsSeeded(env.DB, businessId, actorUid);
 
-      const [
-        policiesRes,
-        taxRulesRes,
-        recipesRes,
-        ingredientsRes,
-        modifiersRes,
-        combosRes,
-        comboItemsRes,
-        tablesRes,
-        reservationsRes,
-        ordersRes,
-        orderLinesRes,
-        orderSplitsRes,
-        kdsRes,
-        dailyMenusRes,
-        dailyMenuItemsRes,
-        shiftsRes,
-        wastageRes,
-        deductionsRes,
-      ] = await Promise.all([
+      const bootstrapStmts = [
         env.DB.prepare(
           'SELECT * FROM food_policy_rules WHERE business_id = ? ORDER BY rule_key ASC, effective_from DESC LIMIT 50'
-        )
-          .bind(businessId)
-          .all<FoodPolicyRuleRecord>(),
+        ).bind(businessId),
         env.DB.prepare(
           'SELECT * FROM food_tax_rules WHERE business_id = ? ORDER BY tax_code ASC, effective_from DESC LIMIT 40'
-        )
-          .bind(businessId)
-          .all<FoodTaxRuleRecord>(),
+        ).bind(businessId),
         env.DB.prepare(
           'SELECT * FROM food_recipes WHERE business_id = ? AND active = 1 ORDER BY dish_name ASC LIMIT 120'
-        )
-          .bind(businessId)
-          .all<FoodRecipeRecord>(),
+        ).bind(businessId),
         env.DB.prepare(
           'SELECT * FROM food_recipe_ingredients WHERE business_id = ? ORDER BY line_no ASC LIMIT 500'
-        )
-          .bind(businessId)
-          .all<FoodRecipeIngredientRecord>(),
+        ).bind(businessId),
         env.DB.prepare(
           'SELECT * FROM food_modifiers WHERE business_id = ? AND active = 1 ORDER BY group_name ASC, modifier_name ASC LIMIT 120'
-        )
-          .bind(businessId)
-          .all<FoodModifierRecord>(),
+        ).bind(businessId),
         env.DB.prepare(
           'SELECT * FROM food_combos WHERE business_id = ? AND active = 1 ORDER BY name ASC LIMIT 60'
-        )
-          .bind(businessId)
-          .all<FoodComboRecord>(),
-        env.DB.prepare('SELECT * FROM food_combo_items WHERE business_id = ? LIMIT 250')
-          .bind(businessId)
-          .all<FoodComboItemRecord>(),
+        ).bind(businessId),
+        env.DB.prepare('SELECT * FROM food_combo_items WHERE business_id = ? LIMIT 250').bind(
+          businessId
+        ),
         env.DB.prepare(
           'SELECT * FROM food_tables WHERE business_id = ? AND branch_id = ? AND active = 1 ORDER BY table_code ASC LIMIT 80'
-        )
-          .bind(businessId, branchId)
-          .all<FoodTableRecord>(),
+        ).bind(businessId, branchId),
         env.DB.prepare(
           'SELECT * FROM food_reservations WHERE business_id = ? AND branch_id = ? ORDER BY reservation_date DESC, slot_time ASC LIMIT 80'
-        )
-          .bind(businessId, branchId)
-          .all<FoodReservationRecord>(),
+        ).bind(businessId, branchId),
         env.DB.prepare(
           'SELECT * FROM food_orders WHERE business_id = ? AND branch_id = ? ORDER BY created_at DESC LIMIT 80'
-        )
-          .bind(businessId, branchId)
-          .all<FoodOrderRecord>(),
+        ).bind(businessId, branchId),
         env.DB.prepare(
           'SELECT * FROM food_order_lines WHERE business_id = ? AND branch_id = ? ORDER BY created_at DESC LIMIT 400'
-        )
-          .bind(businessId, branchId)
-          .all<FoodOrderLineRecord>(),
+        ).bind(businessId, branchId),
         env.DB.prepare(
           'SELECT * FROM food_order_splits WHERE business_id = ? AND branch_id = ? ORDER BY created_at ASC LIMIT 200'
-        )
-          .bind(businessId, branchId)
-          .all<FoodOrderSplitRecord>(),
+        ).bind(businessId, branchId),
         env.DB.prepare(
           'SELECT * FROM food_kitchen_tickets WHERE business_id = ? AND branch_id = ? ORDER BY created_at DESC LIMIT 100'
-        )
-          .bind(businessId, branchId)
-          .all<FoodKitchenTicketRecord>(),
+        ).bind(businessId, branchId),
         env.DB.prepare(
           'SELECT * FROM food_daily_menus WHERE business_id = ? AND branch_id = ? ORDER BY menu_date DESC LIMIT 20'
-        )
-          .bind(businessId, branchId)
-          .all<FoodDailyMenuRecord>(),
+        ).bind(businessId, branchId),
         env.DB.prepare(
           'SELECT * FROM food_daily_menu_items WHERE business_id = ? AND branch_id = ? LIMIT 200'
-        )
-          .bind(businessId, branchId)
-          .all<FoodDailyMenuItemRecord>(),
+        ).bind(businessId, branchId),
         env.DB.prepare(
           'SELECT * FROM food_staff_shifts WHERE business_id = ? AND branch_id = ? ORDER BY shift_date DESC, created_at DESC LIMIT 80'
-        )
-          .bind(businessId, branchId)
-          .all<FoodStaffShiftRecord>(),
+        ).bind(businessId, branchId),
         env.DB.prepare(
           'SELECT * FROM food_wastage_events WHERE business_id = ? AND branch_id = ? ORDER BY wastage_date DESC, created_at DESC LIMIT 80'
-        )
-          .bind(businessId, branchId)
-          .all<FoodWastageEventRecord>(),
+        ).bind(businessId, branchId),
         env.DB.prepare(
           'SELECT * FROM food_order_ingredient_deductions WHERE business_id = ? AND branch_id = ? ORDER BY order_date DESC LIMIT 300'
-        )
-          .bind(businessId, branchId)
-          .all<FoodOrderIngredientDeductionRecord>(),
-      ]);
+        ).bind(businessId, branchId),
+      ];
+
+      const batchResults =
+        typeof env.DB.batch === 'function'
+          ? await env.DB.batch(bootstrapStmts)
+          : await Promise.all(bootstrapStmts.map((stmt) => stmt.all()));
+
+      const policiesRes = batchResults[0] as { results?: FoodPolicyRuleRecord[] };
+      const taxRulesRes = batchResults[1] as { results?: FoodTaxRuleRecord[] };
+      const recipesRes = batchResults[2] as { results?: FoodRecipeRecord[] };
+      const ingredientsRes = batchResults[3] as { results?: FoodRecipeIngredientRecord[] };
+      const modifiersRes = batchResults[4] as { results?: FoodModifierRecord[] };
+      const combosRes = batchResults[5] as { results?: FoodComboRecord[] };
+      const comboItemsRes = batchResults[6] as { results?: FoodComboItemRecord[] };
+      const tablesRes = batchResults[7] as { results?: FoodTableRecord[] };
+      const reservationsRes = batchResults[8] as { results?: FoodReservationRecord[] };
+      const ordersRes = batchResults[9] as { results?: FoodOrderRecord[] };
+      const orderLinesRes = batchResults[10] as { results?: FoodOrderLineRecord[] };
+      const orderSplitsRes = batchResults[11] as { results?: FoodOrderSplitRecord[] };
+      const kdsRes = batchResults[12] as { results?: FoodKitchenTicketRecord[] };
+      const dailyMenusRes = batchResults[13] as { results?: FoodDailyMenuRecord[] };
+      const dailyMenuItemsRes = batchResults[14] as { results?: FoodDailyMenuItemRecord[] };
+      const shiftsRes = batchResults[15] as { results?: FoodStaffShiftRecord[] };
+      const wastageRes = batchResults[16] as { results?: FoodWastageEventRecord[] };
+      const deductionsRes = batchResults[17] as {
+        results?: FoodOrderIngredientDeductionRecord[];
+      };
 
       const recipes = recipesRes.results || [];
       const ingMap = new Map<string, FoodRecipeIngredientRecord[]>();

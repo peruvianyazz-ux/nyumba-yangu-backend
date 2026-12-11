@@ -574,7 +574,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
                   ))}
                 </select>
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
                   <label className="block text-[11px] font-semibold text-[#475569] mb-1">
                     Price Override
@@ -1061,7 +1061,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
               <label className="block text-[11px] font-semibold text-[#475569] mb-1">
                 Precious Metal &amp; Karat Purity
               </label>
-              <div className="grid grid-cols-2 gap-1.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                 <input
                   type="text"
                   value={specMetalType}
@@ -1105,7 +1105,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
               <label className="block text-[11px] font-semibold text-[#475569] mb-1">
                 Gemstone Carats &amp; Cut/Clarity
               </label>
-              <div className="grid grid-cols-2 gap-1.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                 <input
                   type="number"
                   step="0.01"
@@ -1127,7 +1127,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
               <label className="block text-[11px] font-semibold text-[#475569] mb-1">
                 Hallmark &amp; Certificate No
               </label>
-              <div className="grid grid-cols-2 gap-1.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                 <input
                   type="text"
                   value={specHallmark}
@@ -2006,6 +2006,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
                   <div className="px-3 py-2 bg-[#F8FAFC] border-b border-[#E2E8F0] text-xs font-bold">
                     By Size
                   </div>
+                  <div className="w-full min-w-0 overflow-x-auto">
                   <table className="w-full text-xs">
                     <thead className="bg-[#F8FAFC] text-[#475569] border-b border-[#E2E8F0]">
                       <tr>
@@ -2028,12 +2029,14 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
                       ))}
                     </tbody>
                   </table>
+                  </div>
                 </div>
 
                 <div className="border border-[#E2E8F0] rounded-[10px] overflow-hidden">
                   <div className="px-3 py-2 bg-[#F8FAFC] border-b border-[#E2E8F0] text-xs font-bold">
                     By Collection &amp; Colour
                   </div>
+                  <div className="w-full min-w-0 overflow-x-auto">
                   <table className="w-full text-xs">
                     <thead className="bg-[#F8FAFC] text-[#475569] border-b border-[#E2E8F0]">
                       <tr>
@@ -2066,6 +2069,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
                       ))}
                     </tbody>
                   </table>
+                  </div>
                 </div>
               </div>
             </div>

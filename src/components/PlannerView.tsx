@@ -903,11 +903,11 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                   )}
                 </div>
 
-                <div className="mt-4 flex items-center gap-1.5 overflow-x-auto pb-1">
+                <div className="mt-4 grid grid-cols-2 sm:grid-cols-3 md:flex md:flex-wrap items-stretch gap-1.5">
                   <button
                     type="button"
                     onClick={() => setSelectedTripId('all')}
-                    className={`px-3.5 py-2 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 min-h-[36px] transition-colors ${
+                    className={`px-3 py-2 rounded-xl text-xs font-semibold min-w-0 truncate text-center min-h-[36px] transition-colors ${
                       selectedTripId === 'all'
                         ? 'bg-slate-900 text-white shadow-xs'
                         : 'bg-white/80 border border-slate-200 text-slate-700 hover:bg-white'
@@ -920,7 +920,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                       key={t.id}
                       type="button"
                       onClick={() => setSelectedTripId(t.id)}
-                      className={`px-3.5 py-2 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 min-h-[36px] transition-colors ${
+                      className={`px-3 py-2 rounded-xl text-xs font-semibold min-w-0 truncate text-center min-h-[36px] transition-colors ${
                         selectedTripId === t.id
                           ? 'bg-slate-900 text-white shadow-xs'
                           : 'bg-white/80 border border-slate-200 text-slate-700 hover:bg-white'
@@ -1590,7 +1590,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                   {tripGpsError}
                 </p>
               )}
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
                     From County
@@ -1915,7 +1915,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
               })}
               onChange={(url) => setItemForm((s) => ({ ...s, image_url: url }))}
             />
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Qty</label>
                 <input

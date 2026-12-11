@@ -1238,7 +1238,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
 
         {/* Navigation Strip */}
         <nav
-          className="max-w-[1440px] mx-auto mt-3 flex items-center gap-1.5 overflow-x-auto pb-0.5"
+          className="max-w-[1440px] mx-auto mt-3 grid grid-cols-2 sm:grid-cols-4 lg:flex lg:flex-wrap items-stretch gap-1.5"
           aria-label="Admin console sections"
         >
           {navItems.map((item) => {
@@ -1249,17 +1249,17 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => setSection(item.id)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-semibold min-w-0 transition-colors ${
                   active
                     ? 'bg-slate-900 text-white'
                     : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                 }`}
               >
-                <Icon className="w-3.5 h-3.5" />
-                <span>{item.label}</span>
+                <Icon className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{item.label}</span>
                 {typeof item.badge === 'number' && item.badge > 0 && (
                   <span
-                    className={`ml-0.5 px-1.5 py-0.2 rounded-md text-[10px] font-mono font-bold ${
+                    className={`ml-0.5 px-1.5 py-0.2 rounded-md text-[10px] font-mono font-bold shrink-0 ${
                       active ? 'bg-amber-400 text-slate-900' : 'bg-amber-100 text-amber-800'
                     }`}
                   >
@@ -2075,7 +2075,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
               {/* Subscription Invoices & Cash Approval Queue */}
               <section className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
                 <div className="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2.5 bg-slate-50/70">
-                  <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:flex lg:flex-wrap items-stretch gap-1.5 w-full lg:w-auto">
                     {(
                       [
                         { id: 'pending', label: `Pending (${pendingCount})` },
@@ -2089,7 +2089,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                         key={st.id}
                         type="button"
                         onClick={() => setPayStatusFilter(st.id)}
-                        className={`px-2.5 py-1 rounded-lg text-xs font-semibold whitespace-nowrap ${
+                        className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold min-w-0 truncate text-center ${
                           payStatusFilter === st.id
                             ? 'bg-slate-900 text-white'
                             : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
@@ -2364,7 +2364,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                         />
                       </div>
 
-                      <div className="grid grid-cols-2 gap-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         <div>
                           <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
                             Monthly KES
@@ -2616,7 +2616,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                           }
                           className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs"
                         />
-                        <div className="grid grid-cols-2 gap-2">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                           <div>
                             <label className="block text-[10px] font-semibold text-slate-600">KES</label>
                             <input
@@ -3055,7 +3055,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
           {section === 'vendors' && (
             <div className="space-y-4">
               <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:flex md:flex-wrap items-stretch gap-1.5 w-full">
                   {(
                     [
                       { id: 'all', label: `All (${deepSummary?.vendors.length ?? 0})` },
@@ -3077,7 +3077,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                       key={f.id}
                       type="button"
                       onClick={() => setVendorCohortFilter(f.id)}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-semibold whitespace-nowrap ${
+                      className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold min-w-0 truncate text-center ${
                         vendorCohortFilter === f.id
                           ? 'bg-slate-900 text-white'
                           : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
@@ -3475,7 +3475,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                     {loadingAccounts && <span className="text-xs text-slate-500">Loading...</span>}
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <div className="flex items-center gap-1.5 overflow-x-auto">
+                    <div className="grid grid-cols-3 sm:flex sm:flex-wrap items-stretch gap-1.5 w-full sm:w-auto">
                       {(
                         [
                           { id: 'all', label: 'All' },
@@ -3490,7 +3490,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                           key={f.id}
                           type="button"
                           onClick={() => setAccountsFilter(f.id)}
-                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap ${
+                          className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold min-w-0 truncate text-center ${
                             accountsFilter === f.id
                               ? 'bg-[#1F5FCF] text-white'
                               : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
@@ -3661,7 +3661,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
           {section === 'moderation' && (
             <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-stretch gap-1.5 w-full sm:w-auto">
                   {[
                     { id: 'ads' as const, label: `Sponsored Ads (${adminAds.length})` },
                     { id: 'listings' as const, label: `Vendor Listings (${adminOverview?.recent_vendor_listings.length ?? 0})` },
@@ -3672,7 +3672,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                       key={sec.id}
                       type="button"
                       onClick={() => setModSection(sec.id)}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap ${
+                      className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold min-w-0 truncate text-center ${
                         modSection === sec.id ? 'bg-[#1F5FCF] text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                       }`}
                     >
@@ -4033,7 +4033,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-stretch gap-1.5">
                   {[
                     { id: 'terms' as const, label: 'Terms & EULA' },
                     { id: 'privacy' as const, label: 'Privacy Policy' },
@@ -4044,7 +4044,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                       key={p.id}
                       type="button"
                       onClick={() => setPolicySubTab(p.id)}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap ${
+                      className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold min-w-0 truncate text-center ${
                         policySubTab === p.id ? 'bg-[#1F5FCF] text-white' : 'bg-slate-100 text-slate-700'
                       }`}
                     >

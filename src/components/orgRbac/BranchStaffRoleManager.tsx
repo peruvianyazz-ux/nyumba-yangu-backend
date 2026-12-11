@@ -600,13 +600,13 @@ export const BranchStaffRoleManager: React.FC<BranchStaffRoleManagerProps> = ({
                     <Plus className="w-3.5 h-3.5 text-[#2EAB48]" />
                     Add Branch
                   </h4>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <input
                       type="text"
                       value={branchName}
                       onChange={(e) => setBranchName(e.target.value)}
                       placeholder="Branch name (e.g. Westlands)"
-                      className="col-span-2 min-h-[38px] rounded-xl border border-slate-300 bg-white px-3 text-xs"
+                      className="sm:col-span-2 min-h-[38px] rounded-xl border border-slate-300 bg-white px-3 text-xs"
                     />
                     <input
                       type="text"
@@ -627,7 +627,7 @@ export const BranchStaffRoleManager: React.FC<BranchStaffRoleManagerProps> = ({
                       value={branchCounty}
                       onChange={(e) => setBranchCounty(e.target.value)}
                       placeholder="County (e.g. Nairobi)"
-                      className="col-span-2 min-h-[38px] rounded-xl border border-slate-300 bg-white px-3 text-xs"
+                      className="sm:col-span-2 min-h-[38px] rounded-xl border border-slate-300 bg-white px-3 text-xs"
                     />
                   </div>
                   <button
@@ -647,7 +647,7 @@ export const BranchStaffRoleManager: React.FC<BranchStaffRoleManagerProps> = ({
                     <Plus className="w-3.5 h-3.5 text-[#2EAB48]" />
                     Add Warehouse / Dept / Terminal
                   </h4>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <select
                       value={unitType}
                       onChange={(e) =>

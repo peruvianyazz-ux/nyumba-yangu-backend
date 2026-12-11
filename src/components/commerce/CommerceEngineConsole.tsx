@@ -812,6 +812,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                 <div className="text-[11px] font-medium text-slate-500 mb-1">
                   Live Consumer Storefront Price Preview ({consumerPreview.length} SKUs)
                 </div>
+                <div className="w-full min-w-0 overflow-x-auto">
                 <table className="w-full text-xs">
                   <thead>
                     <tr className="text-left text-slate-500 border-b border-slate-200">
@@ -848,6 +849,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                     ))}
                   </tbody>
                 </table>
+                </div>
               </div>
             )}
           </div>
@@ -1568,7 +1570,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
             <h3 className="text-sm font-semibold text-slate-900">
               Date-Bounded Promotions ({promotions.length})
             </h3>
-            <form onSubmit={handleCreatePromo} className="grid grid-cols-2 gap-2">
+            <form onSubmit={handleCreatePromo} className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <input
                 value={promoCode}
                 onChange={(e) => setPromoCode(e.target.value)}
@@ -1688,7 +1690,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                   className="w-full border border-slate-300 rounded px-2.5 py-1.5 text-xs"
                 />
               </label>
-              <label className="block col-span-2">
+              <label className="block sm:col-span-2">
                 <span className="block text-[10px] font-medium text-slate-500 mb-0.5">Minimum Quantity</span>
                 <input
                   type="number"
@@ -1738,7 +1740,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
               <button
                 type="submit"
                 disabled={busy || isReadOnlyRole}
-                className="col-span-2 px-3 py-2 text-xs font-semibold rounded bg-[#ea580c] text-white hover:bg-[#c2410c] disabled:opacity-50"
+                className="sm:col-span-2 px-3 py-2 text-xs font-semibold rounded bg-[#ea580c] text-white hover:bg-[#c2410c] disabled:opacity-50"
               >
                 Save Promotion
               </button>
@@ -1796,7 +1798,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
             <h3 className="text-sm font-semibold text-slate-900">
               Coupons ({coupons.length})
             </h3>
-            <form onSubmit={handleCreateCoupon} className="grid grid-cols-2 gap-2">
+            <form onSubmit={handleCreateCoupon} className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <input
                 value={cpnCode}
                 onChange={(e) => setCpnCode(e.target.value)}
@@ -1833,7 +1835,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                 placeholder="Min Order KES"
                 className="border border-slate-300 rounded px-2.5 py-1.5 text-xs"
               />
-              <div className="grid grid-cols-2 gap-1.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                 <input
                   type="number"
                   value={cpnMaxUses}
@@ -1864,7 +1866,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
               <button
                 type="submit"
                 disabled={busy || isReadOnlyRole}
-                className="col-span-2 px-3 py-1.5 text-xs font-medium rounded bg-slate-900 text-white hover:bg-slate-800"
+                className="sm:col-span-2 px-3 py-1.5 text-xs font-medium rounded bg-slate-900 text-white hover:bg-slate-800"
               >
                 Save Coupon
               </button>

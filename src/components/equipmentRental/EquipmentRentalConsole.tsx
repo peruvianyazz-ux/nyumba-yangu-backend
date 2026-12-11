@@ -1191,7 +1191,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                   className="w-full px-3 py-2 rounded-lg border border-stone-300 text-xs"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
                   <label className="block font-semibold text-stone-700 mb-1">Serial Number *</label>
                   <input
@@ -1214,7 +1214,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                   />
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
                   <label className="block font-semibold text-stone-700 mb-1">Category</label>
                   <select
@@ -1245,7 +1245,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                 <p className="text-[11px] font-bold text-[#9A3412] uppercase tracking-wide">
                   Rental Tariffs &amp; Refundable Deposit (KES)
                 </p>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <div>
                     <label className="block text-[10px] font-semibold text-stone-600 mb-0.5">Hourly (KES)</label>
                     <input
@@ -1280,7 +1280,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                     />
                   </div>
                 </div>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <div>
                     <label className="block text-[10px] font-semibold text-stone-600 mb-0.5">Deposit Held (KES)</label>
                     <input
@@ -1307,7 +1307,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
                   <label className="block font-semibold text-stone-700 mb-1">Meter Unit</label>
                   <select
@@ -1334,7 +1334,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>
                   <label className="block text-[11px] font-semibold text-stone-700 mb-1">Service / Meter</label>
                   <input
@@ -1371,7 +1371,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
               </div>
 
               <div className="rounded-lg border border-stone-200 bg-stone-50 p-2.5 space-y-2">
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <div>
                     <label className="block text-[11px] font-semibold text-stone-700 mb-1">Purchase Cost (KES)</label>
                     <input
@@ -1405,7 +1405,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                       Capitalize into Fixed Assets (GL 1500) &amp; Depreciate
                     </label>
                     {eqCreateFa && (
-                      <div className="grid grid-cols-2 gap-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         <select
                           value={eqDepMethod}
                           onChange={(e) => setEqDepMethod(e.target.value as typeof eqDepMethod)}
@@ -1880,7 +1880,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                 </div>
               )}
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
                   <label className="block font-semibold text-stone-700 mb-1">Contract Mode</label>
                   <select
@@ -1912,7 +1912,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>
                   <label className="block font-semibold text-stone-700 mb-1">Duration Qty</label>
                   <input
@@ -1923,7 +1923,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                     className="w-full px-2.5 py-2 rounded-lg border border-stone-300 font-mono"
                   />
                 </div>
-                <div className="col-span-2">
+                <div className="sm:col-span-2">
                   <label className="block font-semibold text-stone-700 mb-1">Start Date &amp; Time</label>
                   <input
                     type="datetime-local"
@@ -1939,7 +1939,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                 <strong>{fmtKes(estimatedHireTotalMinor)}</strong>
               </p>
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
                   <label className="block font-semibold text-stone-700 mb-1">Customer / Contractor *</label>
                   <input
@@ -1963,7 +1963,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
                   <label className="block font-semibold text-stone-700 mb-1">ID / Company Reg No</label>
                   <input
@@ -1986,7 +1986,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>
                   <label className="block font-semibold text-stone-700 mb-1">Deposit (KES)</label>
                   <input
@@ -2363,8 +2363,8 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
               <h3 className="text-sm font-bold text-stone-900 pb-2 border-b border-stone-200">
                 Schedule or Post Maintenance Work Order (GL 5235)
               </h3>
-              <div className="grid grid-cols-2 gap-2">
-                <div className="col-span-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div className="sm:col-span-2">
                   <label className="block font-semibold text-stone-700 mb-1">Equipment Unit *</label>
                   <select
                     value={mntEqId}
@@ -2419,7 +2419,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                   className="w-full px-3 py-2 rounded-lg border border-stone-300"
                 />
               </div>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>
                   <label className="block font-semibold text-stone-700 mb-1">Parts (KES)</label>
                   <input
@@ -2452,7 +2452,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                   />
                 </div>
               </div>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>
                   <label className="block font-semibold text-stone-700 mb-1">Technician / Vendor</label>
                   <input
@@ -3110,7 +3110,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                   className="w-full px-2.5 py-2 rounded-lg border border-stone-300"
                 />
               )}
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <input
                   type="number"
                   min="0.1"
@@ -3187,7 +3187,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                 </select>
               </div>
               {!linkExistingFaId && (
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <div>
                     <label className="block font-semibold text-stone-700 mb-1">Cost (KES) *</label>
                     <input

@@ -1161,13 +1161,15 @@ export const ReportingPolicyRatiosConsole: React.FC<ReportingPolicyRatiosConsole
                     {policies.map((p) => (
                       <div
                         key={p.id}
-                        className="text-[11px] flex items-center justify-between bg-slate-50 rounded px-2 py-1"
+                        className="text-[11px] flex flex-col sm:flex-row sm:items-center justify-between gap-1 bg-slate-50 rounded px-2.5 py-1.5"
                       >
-                        <span>
+                        <span className="min-w-0 flex-1 break-words">
                           {p.reporting_framework} · eff {p.effective_from} · IFRS18{' '}
                           {p.ifrs18_preview_enabled ? 'Preview On' : p.ifrs18_effective_from}
                         </span>
-                        <span className="font-mono text-slate-500">{p.verification_status}</span>
+                        <span className="font-mono text-slate-600 shrink-0 self-start sm:self-center whitespace-nowrap">
+                          {p.verification_status}
+                        </span>
                       </div>
                     ))}
                   </div>
@@ -1188,14 +1190,14 @@ export const ReportingPolicyRatiosConsole: React.FC<ReportingPolicyRatiosConsole
                   {rules.map((r) => (
                     <div
                       key={r.id}
-                      className="rounded-lg border border-slate-100 bg-slate-50 p-2.5 text-xs space-y-1"
+                      className="rounded-lg border border-slate-100 bg-slate-50 p-2.5 text-xs space-y-1 overflow-hidden"
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono font-semibold text-slate-900">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
+                        <span className="font-mono font-semibold text-slate-900 min-w-0 flex-1 break-all">
                           {r.rule_code}
                         </span>
                         <span
-                          className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-semibold shrink-0 self-start sm:self-center whitespace-nowrap ${
                             r.verification_status === 'VERIFIED'
                               ? 'bg-emerald-100 text-emerald-800'
                               : 'bg-amber-100 text-amber-800'
@@ -1210,7 +1212,7 @@ export const ReportingPolicyRatiosConsole: React.FC<ReportingPolicyRatiosConsole
                         {r.rule_value_int !== null && <span>int: {r.rule_value_int}</span>}
                         {r.rule_value_bps !== null && <span>bps: {r.rule_value_bps}</span>}
                       </div>
-                      {r.description && <p className="text-[11px] text-slate-500">{r.description}</p>}
+                      {r.description && <p className="text-[11px] text-slate-500 break-words">{r.description}</p>}
                     </div>
                   ))}
                 </div>
@@ -1218,7 +1220,7 @@ export const ReportingPolicyRatiosConsole: React.FC<ReportingPolicyRatiosConsole
                 {!isReadOnlyRole && (
                   <form onSubmit={handleSaveRule} className="pt-2 border-t border-slate-100 space-y-2 text-xs">
                     <p className="font-semibold text-slate-700">Add / Update Effective-Dated Rule</p>
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <input
                         type="text"
                         placeholder="Rule Code"
@@ -1239,7 +1241,7 @@ export const ReportingPolicyRatiosConsole: React.FC<ReportingPolicyRatiosConsole
                         onChange={(e) => setRuleText(e.target.value)}
                         className="px-2.5 py-1.5 rounded border border-slate-200"
                       />
-                      <div className="grid grid-cols-2 gap-1.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                         <input
                           type="number"
                           placeholder="Int (e.g. 365)"
@@ -1388,6 +1390,7 @@ export const ReportingPolicyRatiosConsole: React.FC<ReportingPolicyRatiosConsole
                   <p className="text-xs text-slate-600">
                     {selectedJournal.entry.source_type} · {selectedJournal.entry.memo || 'No memo'}
                   </p>
+                  <div className="w-full min-w-0 overflow-x-auto">
                   <table className="w-full text-xs">
                     <thead>
                       <tr className="border-b border-slate-200 text-slate-500 text-left">
@@ -1415,6 +1418,7 @@ export const ReportingPolicyRatiosConsole: React.FC<ReportingPolicyRatiosConsole
                       ))}
                     </tbody>
                   </table>
+                  </div>
                 </div>
               ) : null}
 
@@ -1427,6 +1431,7 @@ export const ReportingPolicyRatiosConsole: React.FC<ReportingPolicyRatiosConsole
                   No posted journal lines found for this filter.
                 </p>
               ) : (
+                <div className="w-full min-w-0 overflow-x-auto">
                 <table className="w-full text-xs">
                   <thead>
                     <tr className="border-b border-slate-200 text-slate-500 text-left">
@@ -1471,6 +1476,7 @@ export const ReportingPolicyRatiosConsole: React.FC<ReportingPolicyRatiosConsole
                     ))}
                   </tbody>
                 </table>
+                </div>
               )}
             </div>
           </div>

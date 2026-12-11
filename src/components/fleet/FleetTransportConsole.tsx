@@ -1049,7 +1049,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                   </div>
 
                   {!isReadOnlyRole && activeTrip.status !== 'COMPLETED' && (
-                    <div className="grid grid-cols-2 gap-2 text-[11px]">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
                       <input
                         type="number"
                         placeholder={`End Odometer (${activeTrip.start_odometer_km || 0}+ km)`}
@@ -1615,7 +1615,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                 <h3 className="font-bold text-slate-900 uppercase tracking-wide">
                   Create Route &amp; Fare Stages
                 </h3>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <input
                     type="text"
                     placeholder="Route Code (e.g. NBO-NKR)"
@@ -1760,11 +1760,11 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                 <h3 className="font-bold text-slate-900 uppercase tracking-wide">
                   Variable Effective-Dated Fare Table
                 </h3>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <select
                     value={ftRouteId}
                     onChange={(e) => setFtRouteId(e.target.value)}
-                    className="col-span-2 px-3 py-2 rounded-lg border border-slate-200 bg-white"
+                    className="sm:col-span-2 px-3 py-2 rounded-lg border border-slate-200 bg-white"
                     required
                   >
                     <option value="">Select Route...</option>
@@ -1963,7 +1963,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                 <h3 className="font-bold text-slate-900 uppercase tracking-wide">
                   Register Vehicle, Car, Truck or Equipment
                 </h3>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <input
                     type="text"
                     required
@@ -2002,7 +2002,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                     onChange={(e) => setVehMakeModel(e.target.value)}
                     className="px-3 py-2 rounded-lg border border-slate-200"
                   />
-                  <div className="grid grid-cols-2 gap-1.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                     <input
                       type="number"
                       min="1"
@@ -2121,7 +2121,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                 <h3 className="font-bold text-slate-900 uppercase tracking-wide">
                   Register Driver
                 </h3>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <input
                     type="text"
                     required
@@ -2223,6 +2223,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
               <h3 className="font-bold text-slate-900 uppercase tracking-wide mb-2">
                 Fleet Vehicles ({data?.vehicles.length || 0})
               </h3>
+              <div className="w-full min-w-0 overflow-x-auto">
               <table className="w-full text-left">
                 <thead className="border-b border-slate-200 text-slate-500">
                   <tr>
@@ -2255,12 +2256,14 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
 
             <div className="rounded-xl border border-slate-200 bg-white p-4 overflow-x-auto">
               <h3 className="font-bold text-slate-900 uppercase tracking-wide mb-2">
                 Drivers ({data?.drivers.length || 0})
               </h3>
+              <div className="w-full min-w-0 overflow-x-auto">
               <table className="w-full text-left">
                 <thead className="border-b border-slate-200 text-slate-500">
                   <tr>
@@ -2288,6 +2291,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           </div>
         </div>
@@ -2346,7 +2350,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                     </option>
                   ))}
                 </select>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <input
                     type="date"
                     value={fuelDate}
@@ -2470,11 +2474,11 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                     </option>
                   ))}
                 </select>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <select
                     value={svcSchedId}
                     onChange={(e) => setSvcSchedId(e.target.value)}
-                    className="col-span-2 px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
+                    className="sm:col-span-2 px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
                   >
                     <option value="">Unscheduled / Ad-hoc repair</option>
                     {(data?.maintenance_schedules || [])
@@ -2491,7 +2495,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                     placeholder="Service Type"
                     value={svcType}
                     onChange={(e) => setSvcType(e.target.value)}
-                    className="col-span-2 px-2.5 py-2 rounded-lg border border-slate-200"
+                    className="sm:col-span-2 px-2.5 py-2 rounded-lg border border-slate-200"
                   />
                   <input
                     type="date"
@@ -2598,7 +2602,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                     </option>
                   ))}
                 </select>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <input
                     type="text"
                     required
@@ -2758,6 +2762,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
               <h3 className="font-bold text-slate-900 uppercase tracking-wide mb-2">
                 Fuel Logs &amp; Efficiency ({data?.fuel_logs.length || 0})
               </h3>
+              <div className="w-full min-w-0 overflow-x-auto">
               <table className="w-full text-left">
                 <thead className="border-b border-slate-200 text-slate-500">
                   <tr>
@@ -2792,12 +2797,14 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                   })}
                 </tbody>
               </table>
+              </div>
             </div>
 
             <div className="rounded-xl border border-slate-200 bg-white p-4 overflow-x-auto">
               <h3 className="font-bold text-slate-900 uppercase tracking-wide mb-2">
                 Tyre Tracking ({data?.tyres.length || 0})
               </h3>
+              <div className="w-full min-w-0 overflow-x-auto">
               <table className="w-full text-left">
                 <thead className="border-b border-slate-200 text-slate-500">
                   <tr>
@@ -2865,6 +2872,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                   })}
                 </tbody>
               </table>
+              </div>
             </div>
           </div>
         </div>
@@ -2940,6 +2948,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
             <h3 className="font-bold text-slate-900 uppercase tracking-wide mb-2">
               Route Profitability &amp; Empty-Seat Analysis
             </h3>
+            <div className="w-full min-w-0 overflow-x-auto">
             <table className="w-full text-left">
               <thead className="border-b border-slate-200 text-slate-500">
                 <tr>
@@ -2976,6 +2985,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                 ))}
               </tbody>
             </table>
+            </div>
           </div>
 
           {/* Vehicle Cost/km & Cost/Passenger Table */}
@@ -2983,6 +2993,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
             <h3 className="font-bold text-slate-900 uppercase tracking-wide mb-2">
               Vehicle Efficiency, Cost per km &amp; Cost per Passenger
             </h3>
+            <div className="w-full min-w-0 overflow-x-auto">
             <table className="w-full text-left">
               <thead className="border-b border-slate-200 text-slate-500">
                 <tr>
@@ -3025,6 +3036,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                 ))}
               </tbody>
             </table>
+            </div>
           </div>
 
           {/* Driver Commissions & Payout Desk */}
@@ -3128,7 +3140,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                       setBusy(false);
                     }
                   }}
-                  className="pt-2 border-t border-slate-100 grid grid-cols-2 gap-2"
+                  className="pt-2 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-2"
                 >
                   <select
                     value={crDriverId}

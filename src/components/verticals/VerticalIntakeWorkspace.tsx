@@ -1346,7 +1346,7 @@ export const VerticalIntakeWorkspace: React.FC<VerticalIntakeWorkspaceProps> = (
                   className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-600 mb-1">Seats / Cap</label>
                   <input
@@ -2416,7 +2416,7 @@ export const VerticalIntakeWorkspace: React.FC<VerticalIntakeWorkspaceProps> = (
                 <option value="Concrete & Compaction">Concrete &amp; Compaction</option>
                 <option value="Scaffolding & Ladders">Scaffolding &amp; Ladders</option>
               </select>
-              <div className="grid grid-cols-2 gap-1.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                 <input
                   type="number"
                   min="0"

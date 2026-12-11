@@ -301,7 +301,7 @@ export const BomProductionConsole: React.FC<BomProductionConsoleProps> = ({
         </div>
       </div>
 
-      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
+      <div className="grid grid-cols-1 sm:grid-cols-3 lg:flex lg:flex-wrap items-stretch gap-2">
         {(
           [
             { id: 'production_orders', label: `Production Orders (${orders.length})`, icon: Factory },
@@ -315,14 +315,14 @@ export const BomProductionConsole: React.FC<BomProductionConsoleProps> = ({
               key={item.id}
               type="button"
               onClick={() => setTab(item.id)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold whitespace-nowrap ${
+              className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold min-w-0 ${
                 tab === item.id
                   ? 'bg-[#ECFDF5] border-[#0F5132] text-[#0F5132]'
                   : 'bg-white border-slate-200 text-slate-600 hover:text-slate-900'
               }`}
             >
-              <Icon className="w-3.5 h-3.5" />
-              {item.label}
+              <Icon className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">{item.label}</span>
             </button>
           );
         })}

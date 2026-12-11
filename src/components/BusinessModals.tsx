@@ -1878,7 +1878,7 @@ export const EditSaleModal: React.FC<{
           </div>
         )}
 
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">Qty</label>
             <input
@@ -2176,7 +2176,7 @@ export const EditRestockModal: React.FC<{
           </button>
         </div>
 
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">Qty</label>
             <input
@@ -2227,7 +2227,7 @@ export const EditRestockModal: React.FC<{
 
         <div>
           <label className="block text-xs font-semibold text-slate-700 mb-1">Date &amp; Note</label>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <input
               type="date"
               value={date}

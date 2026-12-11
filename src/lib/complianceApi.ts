@@ -1,4 +1,4 @@
-import { ApiHttpError, getStoredToken, resolveApiUrl } from './api.ts';
+import { v2Request } from './v2Fetch.ts';
 import type {
   ApplicabilityDecision,
   ComplianceBusinessProfile,
@@ -49,14 +49,6 @@ export interface ComplianceOverviewResponse {
   dashboard: ComplianceDashboardSummary;
 }
 
-function nextIdempotencyKey(prefix: string): string {
-  const rand =
-    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID()
-      : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
-  return `${prefix}_${rand}`;
-}
-
 async function complianceRequest<T>(
   method: 'GET' | 'POST' | 'PUT',
   path: string,
@@ -65,54 +57,14 @@ async function complianceRequest<T>(
   staffHeaders?: ComplianceStaffHeaders,
   idempotencyPrefix = 'comp'
 ): Promise<T> {
-  const headers: Record<string, string> = {
-    Accept: 'application/json',
-    'X-Requested-With': 'maze-web',
-  };
-  const effectiveToken = token || getStoredToken();
-  if (effectiveToken) {
-    headers.Authorization = `Bearer ${effectiveToken}`;
-  }
-  if (staffHeaders?.staffId) {
-    headers['x-staff-id'] = staffHeaders.staffId;
-  }
-  if (staffHeaders?.staffRole) {
-    headers['x-staff-role'] = staffHeaders.staffRole;
-  }
-  if (method === 'POST' || method === 'PUT') {
-    headers['Content-Type'] = 'application/json';
-    headers['Idempotency-Key'] = nextIdempotencyKey(idempotencyPrefix);
-  }
-
-  const res = await fetch(resolveApiUrl(path), {
+  return v2Request<T>({
     method,
-    headers,
-    credentials: 'include',
-    body: method === 'POST' || method === 'PUT' ? JSON.stringify(body ?? {}) : undefined,
+    path,
+    token,
+    body,
+    idempotencyPrefix: idempotencyPrefix || 'comp',
+    staffHeaders,
   });
-
-  const text = await res.text();
-  let parsed: Record<string, unknown> = {};
-  if (text) {
-    try {
-      parsed = JSON.parse(text) as Record<string, unknown>;
-    } catch {
-      parsed = { error: text };
-    }
-  }
-  if (!res.ok) {
-    const errMsg =
-      typeof parsed.error === 'string'
-        ? parsed.error
-        : typeof parsed.message === 'string'
-          ? parsed.message
-          : `Request failed (${res.status})`;
-    const errCode = typeof parsed.code === 'string' ? parsed.code : 'COMPLIANCE_ERROR';
-    const retryAfter =
-      typeof parsed.retryAfter === 'number' ? parsed.retryAfter : undefined;
-    throw new ApiHttpError(res.status, errMsg, errCode, retryAfter);
-  }
-  return parsed as T;
 }
 
 export const complianceApi = {

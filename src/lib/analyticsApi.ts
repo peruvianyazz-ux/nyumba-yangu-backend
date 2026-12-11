@@ -1,4 +1,4 @@
-import { ApiHttpError, getStoredToken, resolveApiUrl } from './api.ts';
+import { v2Request } from './v2Fetch.ts';
 import type { ComplianceStaffHeaders } from './complianceApi.ts';
 import type {
   AnalyticsApiKeyRecord,
@@ -12,14 +12,6 @@ import type {
   SkuStockSnapshot,
 } from '../shared/analytics/types.ts';
 
-function nextIdempotencyKey(prefix: string): string {
-  const rand =
-    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID()
-      : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
-  return `${prefix}_${rand}`;
-}
-
 async function analyticsRequest<T>(
   method: 'GET' | 'POST',
   path: string,
@@ -28,59 +20,14 @@ async function analyticsRequest<T>(
   staffHeaders?: ComplianceStaffHeaders,
   idempotencyPrefix = 'anly'
 ): Promise<T> {
-  const headers: Record<string, string> = {
-    Accept: 'application/json',
-    'X-Requested-With': 'maze-web',
-  };
-  const effectiveToken = token || getStoredToken();
-  if (effectiveToken) {
-    headers.Authorization = `Bearer ${effectiveToken}`;
-  }
-  if (staffHeaders?.staffId) {
-    headers['x-staff-id'] = staffHeaders.staffId;
-  }
-  if (staffHeaders?.staffRole) {
-    headers['x-staff-role'] = staffHeaders.staffRole;
-  }
-  if (method === 'POST') {
-    headers['Content-Type'] = 'application/json';
-    headers['Idempotency-Key'] = nextIdempotencyKey(idempotencyPrefix);
-  }
-
-  const res = await fetch(resolveApiUrl(path), {
+  return v2Request<T>({
     method,
-    headers,
-    credentials: 'include',
-    body: method === 'POST' ? JSON.stringify(body ?? {}) : undefined,
+    path,
+    token,
+    body,
+    idempotencyPrefix: idempotencyPrefix || 'anly',
+    staffHeaders,
   });
-
-  const text = await res.text();
-  let parsed: Record<string, unknown> = {};
-  if (text) {
-    try {
-      parsed = JSON.parse(text) as Record<string, unknown>;
-    } catch {
-      parsed = { error: text };
-    }
-  }
-
-  if (!res.ok) {
-    const errObj =
-      parsed.error && typeof parsed.error === 'object'
-        ? (parsed.error as { code?: string; message?: string })
-        : null;
-    const message =
-      errObj?.message ||
-      (typeof parsed.error === 'string' ? parsed.error : '') ||
-      `Request failed (${res.status})`;
-    throw new ApiHttpError(
-      res.status,
-      message,
-      errObj?.code || (typeof parsed.code === 'string' ? parsed.code : undefined)
-    );
-  }
-
-  return parsed as unknown as T;
 }
 
 export interface AnalyticsAggregatesResponse {

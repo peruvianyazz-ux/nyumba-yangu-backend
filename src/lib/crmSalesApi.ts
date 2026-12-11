@@ -1,4 +1,4 @@
-import { ApiHttpError, getStoredToken, resolveApiUrl } from './api.ts';
+import { v2Request } from './v2Fetch.ts';
 import type {
   ContractBillingFrequency,
   CrmLeadRecord,
@@ -27,14 +27,6 @@ import type {
 } from '../shared/crmSales/types.ts';
 import type { ArCustomerRecord, ArInvoiceLineInput, ArInvoiceRecord } from '../shared/customerLedger/types.ts';
 
-function nextIdempotencyKey(prefix: string): string {
-  const rand =
-    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID()
-      : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
-  return `${prefix}_${rand}`;
-}
-
 async function crmRequest<T>(
   method: 'GET' | 'POST',
   path: string,
@@ -43,52 +35,41 @@ async function crmRequest<T>(
   idempotencyPrefix = 'crm',
   extraHeaders?: Record<string, string>
 ): Promise<T> {
-  const headers: Record<string, string> = {
-    Accept: 'application/json',
-    'X-Requested-With': 'maze-web',
-    ...(extraHeaders || {}),
-  };
-  const effectiveToken = token || getStoredToken();
-  if (effectiveToken) {
-    headers.Authorization = `Bearer ${effectiveToken}`;
-  }
-  if (method === 'POST') {
-    headers['Content-Type'] = 'application/json';
-    headers['Idempotency-Key'] = nextIdempotencyKey(idempotencyPrefix);
-  }
-
-  const res = await fetch(resolveApiUrl(path), {
+  return v2Request<T>({
     method,
-    headers,
-    credentials: 'include',
-    body: method === 'POST' ? JSON.stringify(body ?? {}) : undefined,
+    path,
+    token,
+    body,
+    idempotencyPrefix: idempotencyPrefix || 'crm',
+    extraHeaders,
   });
+}
 
-  const text = await res.text();
-  let parsed: Record<string, unknown> = {};
-  try {
-    parsed = text ? (JSON.parse(text) as Record<string, unknown>) : {};
-  } catch {
-    parsed = {};
-  }
+export interface CrmSalesBootstrapResponse {
+  ok: boolean;
+  business_id: string;
+  customers: ArCustomerRecord[];
+  invoices: ArInvoiceRecord[];
+  leads: CrmLeadRecord[];
+  opportunities: CrmOpportunityRecord[];
+  quotations: SalesQuotationRecord[];
+  orders: SalesOrderRecord[];
+  contracts: CustomerContractRecord[];
+  loyalty_accounts: LoyaltyAccountRecord[];
+  loyalty_transactions: LoyaltyTransactionRecord[];
+  gift_cards: GiftCardRecord[];
+  layaways: LayawayPlanRecord[];
+  deposits: CustomerDepositRecord[];
+  tickets: SupportTicketRecord[];
+  policy_rules: CrmPolicyRuleRow[];
+  loyalty_rules: LoyaltyRuleRow[];
+  sla_policies: SupportSlaPolicyRow[];
+}
 
-  if (!res.ok) {
-    const errObj =
-      parsed.error && typeof parsed.error === 'object'
-        ? (parsed.error as { code?: string; message?: string })
-        : null;
-    const message =
-      errObj?.message ||
-      (typeof parsed.error === 'string' ? parsed.error : '') ||
-      `Request failed (${res.status})`;
-    throw new ApiHttpError(
-      res.status,
-      message,
-      errObj?.code || (typeof parsed.code === 'string' ? parsed.code : undefined)
-    );
-  }
-
-  return parsed as unknown as T;
+export async function getCrmSalesBootstrap(
+  token?: string | null
+): Promise<CrmSalesBootstrapResponse> {
+  return crmRequest<CrmSalesBootstrapResponse>('GET', '/api/v2/crm-sales/bootstrap', token);
 }
 
 // Policy Rules

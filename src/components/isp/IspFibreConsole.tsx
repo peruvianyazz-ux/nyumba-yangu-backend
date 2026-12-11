@@ -831,7 +831,7 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
                   {data?.plans.length ?? 0} plans
                 </span>
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <input
                   type="text"
                   value={planCode}
@@ -855,7 +855,7 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
                   value={planName}
                   onChange={(e) => setPlanName(e.target.value)}
                   placeholder="Plan Name (e.g. Home 25 Mbps) *"
-                  className="col-span-2 px-2.5 py-1.5 rounded-lg border border-slate-300"
+                  className="sm:col-span-2 px-2.5 py-1.5 rounded-lg border border-slate-300"
                 />
                 <label className="space-y-1">
                   <span className="text-[10px] font-semibold text-slate-500">Down Mbps</span>
@@ -953,14 +953,14 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
               className="rounded-xl border border-slate-200 bg-white p-4 space-y-3 text-xs"
             >
               <h3 className="text-sm font-bold text-slate-900">Onboard Subscriber</h3>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <input
                   type="text"
                   required
                   value={subName}
                   onChange={(e) => setSubName(e.target.value)}
                   placeholder="Full Name / Business *"
-                  className="col-span-2 px-2.5 py-1.5 rounded-lg border border-slate-300"
+                  className="sm:col-span-2 px-2.5 py-1.5 rounded-lg border border-slate-300"
                 />
                 <input
                   type="text"
@@ -1234,7 +1234,7 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
                     </option>
                   ))}
               </select>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <input
                   type="number"
                   min="1"
@@ -1367,7 +1367,7 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
               placeholder="MAC Address (AA:BB:CC:...)"
               className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 font-mono uppercase"
             />
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <select
                 value={cpeType}
                 onChange={(e) => setCpeType(e.target.value as IspCpeDeviceType)}
@@ -1490,14 +1490,14 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
               className="rounded-xl border border-slate-200 bg-white p-4 space-y-3 text-xs"
             >
               <h3 className="text-sm font-bold text-slate-900">Generate Hotspot Voucher Batch</h3>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <input
                   type="text"
                   required
                   value={hsProfile}
                   onChange={(e) => setHsProfile(e.target.value)}
                   placeholder="Profile (e.g. 1DAY-UNLIMITED)"
-                  className="col-span-2 px-2.5 py-1.5 rounded-lg border border-slate-300"
+                  className="sm:col-span-2 px-2.5 py-1.5 rounded-lg border border-slate-300"
                 />
                 <label className="space-y-1">
                   <span className="text-[10px] font-semibold text-slate-500">Quantity</span>
@@ -1709,7 +1709,7 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
                   </option>
                 ))}
               </select>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <select
                   value={tktCat}
                   onChange={(e) => setTktCat(e.target.value as IspTicketCategory)}
@@ -1762,7 +1762,7 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
                 Multiplier: <strong>{((pol?.outage_credit_multiplier_bps ?? 10000) / 10000).toFixed(2)}x</strong>{' '}
                 pro-rata posted to Contra-Revenue (4038) / AR (1100).
               </p>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <input
                   type="text"
                   value={outZone}
@@ -1906,7 +1906,7 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
                 placeholder="POP / OLT Node Name"
                 className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 font-mono"
               />
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <label className="space-y-1">
                   <span className="text-[10px] font-semibold text-slate-500">Capacity (Mbps)</span>
                   <input
@@ -1997,7 +1997,7 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
                 <option value="DEFAULT_SLA_RESOLUTION_HOURS">DEFAULT_SLA_RESOLUTION_HOURS</option>
                 <option value="DEFAULT_DEFERRED_REVENUE_DAYS">DEFAULT_DEFERRED_REVENUE_DAYS</option>
               </select>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <input
                   type="number"
                   value={polValInt}

@@ -1272,7 +1272,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                 ))}
               </div>
 
-              <div className="grid grid-cols-3 gap-2.5 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
                 <div>
                   <label className="block text-[11px] font-semibold text-[#64748B] mb-1">
                     Install Labour (KES)
@@ -1498,7 +1498,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                 onChange={(e) => setLabDesc(e.target.value)}
                 className="w-full px-2.5 py-2 rounded-[6px] border border-[#E2E8F0]"
               />
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <input
                   type="number"
                   step="0.5"
@@ -1544,7 +1544,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                 <Cpu className="w-4 h-4 text-[#0F5132]" />
                 <span>Equipment &amp; Warranty Serial Register</span>
               </h4>
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <input
                   type="text"
                   required
@@ -1588,7 +1588,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                   onChange={(e) => setEqCustomer(e.target.value)}
                   className="px-2.5 py-2 rounded-[6px] border border-[#E2E8F0]"
                 />
-                <div className="grid grid-cols-2 gap-1.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                   <input
                     type="number"
                     min="0"
@@ -1644,7 +1644,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                 onChange={(e) => setClmIssue(e.target.value)}
                 className="w-full px-2.5 py-2 rounded-[6px] border border-[#E2E8F0]"
               />
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <select
                   value={clmResolution}
                   onChange={(e) => setClmResolution(e.target.value as EnergyWarrantyResolutionType)}
@@ -1685,7 +1685,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
               <h4 className="font-bold uppercase tracking-wide text-[#0F172A]">
                 O&amp;M Maintenance Contracts ({data?.maintenance_contracts.length || 0})
               </h4>
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <input
                   type="text"
                   required
@@ -1712,7 +1712,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                   <option value="BIANNUAL">Bi-Annual O&amp;M</option>
                   <option value="ANNUAL">Annual Audit</option>
                 </select>
-                <div className="grid grid-cols-2 gap-1.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                   <input
                     type="number"
                     min="0"
@@ -1781,7 +1781,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                   </option>
                 ))}
               </select>
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <input
                   type="text"
                   required
@@ -1874,7 +1874,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                 <BatteryCharging className="w-4 h-4 text-[#0F5132]" />
                 <span>Originate PAYG Solar Plan (1120)</span>
               </h4>
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <input
                   type="text"
                   required
@@ -1940,7 +1940,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                     className="w-full px-2.5 py-1.5 rounded-[6px] border border-[#E2E8F0] font-mono"
                   />
                 </div>
-                <div className="grid grid-cols-2 gap-1.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                   <div>
                     <label className="block text-[10px] font-semibold text-[#64748B] mb-0.5">
                       Inst. Count
@@ -2009,7 +2009,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                   </option>
                 ))}
               </select>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <input
                   type="number"
                   min="1"
@@ -2097,7 +2097,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                 <Flame className="w-4 h-4 text-orange-600" />
                 <span>LPG Cylinder Stock &amp; Deposit Liability Setup (2310)</span>
               </h4>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <input
                   type="text"
                   required
@@ -2117,7 +2117,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                   <option value="22_5KG">22.5 KG</option>
                   <option value="3KG">3 KG</option>
                 </select>
-                <div className="grid grid-cols-2 gap-1">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1">
                   <input
                     type="number"
                     min="0"
@@ -2212,7 +2212,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                   </option>
                 ))}
               </select>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <select
                   value={lpgTxType}
                   onChange={(e) => setLpgTxType(e.target.value as LpgTransactionType)}
@@ -2270,7 +2270,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                 <Gauge className="w-4 h-4 text-[#0F5132]" />
                 <span>Fuel Forecourt Dispenser &amp; Nozzles</span>
               </h4>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <input
                   type="text"
                   required
@@ -2340,7 +2340,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
               <h4 className="font-bold uppercase tracking-wide text-[#0F172A]">
                 Close Pump Shift &amp; Meter Reconciliation (4026 / 5235)
               </h4>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <select
                   value={reconPumpId}
                   onChange={(e) => setReconPumpId(e.target.value)}
@@ -2454,7 +2454,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                 placeholder="Scenario Name"
                 className="w-full px-2.5 py-2 rounded-[6px] border border-[#E2E8F0] font-semibold"
               />
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
                   <label className="block text-[10px] font-semibold text-[#64748B] mb-0.5">
                     System Size (kWp)
@@ -2723,7 +2723,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
               <ShieldCheck className="w-4 h-4 text-[#0F5132]" />
               <span>EPRA / KEBS / NEMA Regulator Licences</span>
             </h4>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <select
                 value={licAuth}
                 onChange={(e) => setLicAuth(e.target.value as EnergyRegulatorAuthority)}
@@ -2824,11 +2824,11 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
             <h4 className="font-bold uppercase tracking-wide text-[#0F172A]">
               Effective-Dated Energy Policy &amp; Tax Rules
             </h4>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <select
                 value={polKey}
                 onChange={(e) => setPolKey(e.target.value as EnergyPolicyRuleKey)}
-                className="col-span-2 px-2.5 py-2 rounded-[6px] border border-[#E2E8F0] bg-white font-mono"
+                className="sm:col-span-2 px-2.5 py-2 rounded-[6px] border border-[#E2E8F0] bg-white font-mono"
               >
                 <option value="ENERGY_SOLAR_VAT_RATE_BPS">ENERGY_SOLAR_VAT_RATE_BPS</option>
                 <option value="ENERGY_FUEL_VAT_RATE_BPS">ENERGY_FUEL_VAT_RATE_BPS</option>
@@ -2888,13 +2888,13 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
               {(data?.policies || []).map((r) => (
                 <div
                   key={r.id}
-                  className="rounded-[6px] border border-[#E2E8F0] px-2.5 py-1.5 flex items-center justify-between text-[11px]"
+                  className="rounded-[6px] border border-[#E2E8F0] px-2.5 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 text-[11px]"
                 >
-                  <span className="font-mono">
+                  <span className="font-mono min-w-0 flex-1 break-all">
                     {r.rule_key} = {r.text_value || r.value_int} (eff {r.effective_from})
                   </span>
                   <span
-                    className={`font-bold ${
+                    className={`font-bold shrink-0 self-start sm:self-center whitespace-nowrap ${
                       r.verification_status === 'VERIFIED' ? 'text-[#0F5132]' : 'text-amber-700'
                     }`}
                   >

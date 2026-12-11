@@ -303,6 +303,17 @@ async function requestJson<T>(
   const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
   if (!response.ok) {
     const errInfo = extractApiErrorInfo(data, 'Request failed. Please try again.');
+    if (response.status === 401 && typeof window !== 'undefined' && path !== '/api/session') {
+      try {
+        window.dispatchEvent(
+          new CustomEvent('maze:unauthorized', {
+            detail: { message: errInfo.message, code: errInfo.code },
+          })
+        );
+      } catch {
+        // ignore
+      }
+    }
     throw new ApiHttpError(response.status, errInfo.message, errInfo.code, errInfo.retryAfter);
   }
   return data as T;

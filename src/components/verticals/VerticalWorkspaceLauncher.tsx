@@ -493,7 +493,7 @@ export const VerticalQuickAccessBar: React.FC<{
         <p className="text-xs font-semibold text-[#111827]">{bp.deskTitle}</p>
         <p className="text-xs text-[#6B7280]">{bp.deskSubtitle}</p>
       </div>
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:flex lg:flex-wrap items-stretch gap-1.5 w-full lg:w-auto">
         {bp.shortcuts.map((link, idx) => {
           const Icon = link.icon;
           return (
@@ -503,12 +503,12 @@ export const VerticalQuickAccessBar: React.FC<{
               onClick={() => onOpenErpModule(link.erpTab, link.subTab)}
               className={
                 idx === 0
-                  ? 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-[#111827] text-white text-xs font-semibold hover:bg-[#1F2937] transition-colors'
-                  : 'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[6px] border border-[#E5E7EB] bg-[#FFFFFF] text-[#111827] text-xs font-semibold hover:bg-[#F6F6F4] transition-colors'
+                  ? 'inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-[8px] bg-[#111827] text-white text-xs font-semibold hover:bg-[#1F2937] transition-colors min-w-0'
+                  : 'inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-[8px] border border-[#E5E7EB] bg-[#FFFFFF] text-[#111827] text-xs font-semibold hover:bg-[#F6F6F4] transition-colors min-w-0'
               }
             >
               <Icon className="w-3.5 h-3.5 shrink-0" />
-              <span>{link.shortLabel}</span>
+              <span className="truncate">{link.shortLabel}</span>
             </button>
           );
         })}
@@ -560,7 +560,7 @@ export const VerticalErpQuickStrip: React.FC<{
         <h3 className="text-sm font-bold text-[#0F172A]">{bp.deskTitle}</h3>
         <p className="text-xs text-[#64748B]">{bp.deskSubtitle}</p>
       </div>
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:flex lg:flex-wrap items-stretch gap-1.5 w-full lg:w-auto">
         {bp.shortcuts.map((link) => {
           const Icon = link.icon;
           return (
@@ -568,10 +568,10 @@ export const VerticalErpQuickStrip: React.FC<{
               key={link.id}
               type="button"
               onClick={() => onSelectErpModule(link.erpTab, link.subTab)}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF] hover:bg-[#ECFDF5] hover:border-[#0F5132] text-xs font-semibold text-[#0F172A] hover:text-[#0F5132] transition-colors"
+              className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:bg-[#ECFDF5] hover:border-[#0F5132] text-xs font-semibold text-[#0F172A] hover:text-[#0F5132] transition-colors min-w-0"
             >
               <Icon className="w-3.5 h-3.5 shrink-0" />
-              <span>{link.label}</span>
+              <span className="truncate">{link.label}</span>
             </button>
           );
         })}

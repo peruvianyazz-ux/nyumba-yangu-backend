@@ -616,13 +616,13 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
             <h4 className="text-sm font-bold text-[#0F172A] flex items-center gap-1.5">
               <Plus className="w-4 h-4 text-[#0F5132]" /> Book Appointment
             </h4>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <input
                 type="text"
                 placeholder="Client Name *"
                 value={aptCustName}
                 onChange={(e) => setAptCustName(e.target.value)}
-                className="col-span-2 px-2.5 py-1.5 text-xs border border-[#E2E8F0] rounded-[6px]"
+                className="sm:col-span-2 px-2.5 py-1.5 text-xs border border-[#E2E8F0] rounded-[6px]"
                 required
               />
               <input
@@ -630,7 +630,7 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
                 placeholder="Client Phone (SMS reminder)"
                 value={aptCustPhone}
                 onChange={(e) => setAptCustPhone(e.target.value)}
-                className="col-span-2 px-2.5 py-1.5 text-xs border border-[#E2E8F0] rounded-[6px]"
+                className="sm:col-span-2 px-2.5 py-1.5 text-xs border border-[#E2E8F0] rounded-[6px]"
               />
               <select
                 value={aptStaffId}
@@ -705,7 +705,7 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
                 )}
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <input
                 type="number"
                 min="0"
@@ -906,7 +906,7 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
               className="w-full px-2.5 py-1.5 text-xs border border-[#E2E8F0] rounded-[6px]"
               required
             />
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <input
                 type="text"
                 placeholder="Category"
@@ -945,7 +945,7 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
                 placeholder="Rebook reminder (days)"
                 value={srvRebookDays}
                 onChange={(e) => setSrvRebookDays(e.target.value)}
-                className="col-span-2 px-2.5 py-1.5 text-xs border border-[#E2E8F0] rounded-[6px]"
+                className="sm:col-span-2 px-2.5 py-1.5 text-xs border border-[#E2E8F0] rounded-[6px]"
               />
             </div>
 
@@ -967,13 +967,13 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
                   ))}
                 </select>
               )}
-              <div className="grid grid-cols-3 gap-1.5">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
                 <input
                   type="text"
                   placeholder="Or item name"
                   value={srvConsName}
                   onChange={(e) => setSrvConsName(e.target.value)}
-                  className="col-span-3 px-2 py-1 text-xs border border-[#E2E8F0] rounded-[6px]"
+                  className="sm:col-span-3 px-2 py-1 text-xs border border-[#E2E8F0] rounded-[6px]"
                 />
                 <input
                   type="number"
@@ -1072,7 +1072,7 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
             className="bg-[#FFFFFF] border border-[#E2E8F0] rounded-[8px] p-4 space-y-2.5"
           >
             <h4 className="text-sm font-bold text-[#0F172A]">Stylists &amp; Staff</h4>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <input
                 type="text"
                 placeholder="Stylist Name *"
@@ -1109,7 +1109,7 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
                 placeholder="Hourly Labour Cost (KES)"
                 value={stfHourlyKes}
                 onChange={(e) => setStfHourlyKes(e.target.value)}
-                className="col-span-2 px-2.5 py-1.5 text-xs border border-[#E2E8F0] rounded-[6px]"
+                className="sm:col-span-2 px-2.5 py-1.5 text-xs border border-[#E2E8F0] rounded-[6px]"
               />
             </div>
             <button
@@ -1138,7 +1138,7 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
             className="bg-[#FFFFFF] border border-[#E2E8F0] rounded-[8px] p-4 space-y-2.5"
           >
             <h4 className="text-sm font-bold text-[#0F172A]">Chairs &amp; Treatment Stations</h4>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <input
                 type="text"
                 placeholder="Station Code (e.g. CHAIR-1)"
@@ -1201,7 +1201,7 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
             className="bg-[#FFFFFF] border border-[#E2E8F0] rounded-[8px] p-4 space-y-2.5"
           >
             <h4 className="text-sm font-bold text-[#0F172A]">Staff Calendar &amp; Shift Roster</h4>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <select
                 value={schStaffId}
                 onChange={(e) => setSchStaffId(e.target.value)}
@@ -1281,7 +1281,7 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
             <h4 className="text-sm font-bold text-[#0F172A]">
               Commission Structure (Per Staff &amp; Service)
             </h4>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <select
                 value={cmrStaffId}
                 onChange={(e) => setCmrStaffId(e.target.value)}
@@ -1378,7 +1378,7 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
               className="w-full px-2.5 py-1.5 text-xs border border-[#E2E8F0] rounded-[6px]"
               required
             />
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <select
                 value={pkgType}
                 onChange={(e) => setPkgType(e.target.value as SalonPackageType)}
@@ -1634,7 +1634,7 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
               <h4 className="text-sm font-bold text-[#0F172A]">
                 Effective-Dated Salon Tax Rules
               </h4>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <input
                   type="text"
                   value={taxCode}
@@ -1687,21 +1687,27 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
               <h4 className="text-sm font-bold text-[#0F172A]">
                 Active Rules &amp; Verification Status
               </h4>
-              <div className="space-y-1 max-h-48 overflow-y-auto text-xs">
+              <div className="space-y-1.5 max-h-48 overflow-y-auto text-xs">
                 {(data?.tax_rules || []).map((tr) => (
-                  <div key={tr.id} className="flex justify-between border-t border-[#E2E8F0] pt-1">
-                    <span>
+                  <div
+                    key={tr.id}
+                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 border-t border-[#E2E8F0] pt-1.5"
+                  >
+                    <span className="min-w-0 flex-1 break-words">
                       {tr.tax_code} ({tr.effective_from})
                     </span>
-                    <span className="font-mono tabular-nums">
+                    <span className="font-mono tabular-nums shrink-0 whitespace-nowrap text-slate-700">
                       {fmtPct(tr.rate_bps)} · {tr.verification_status}
                     </span>
                   </div>
                 ))}
                 {(data?.policies || []).map((pr) => (
-                  <div key={pr.id} className="flex justify-between border-t border-[#E2E8F0] pt-1">
-                    <span>{pr.rule_key}</span>
-                    <span className="font-mono tabular-nums">
+                  <div
+                    key={pr.id}
+                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 border-t border-[#E2E8F0] pt-1.5"
+                  >
+                    <span className="min-w-0 flex-1 break-all font-mono">{pr.rule_key}</span>
+                    <span className="font-mono tabular-nums shrink-0 whitespace-nowrap text-slate-700">
                       {pr.value_text || pr.value_int} ({pr.unit}) · {pr.verification_status}
                     </span>
                   </div>

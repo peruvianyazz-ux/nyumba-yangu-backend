@@ -901,7 +901,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                   className="w-full rounded-md border border-slate-200 px-2.5 py-2"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Dimension Type</label>
                   <select
@@ -935,7 +935,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                   </select>
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Sell Price (KES / unit)</label>
                   <input
@@ -957,7 +957,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                   />
                 </div>
               </div>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Std Len (mm)</label>
                   <input
@@ -986,7 +986,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                   />
                 </div>
               </div>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Bag Wt (kg)</label>
                   <input
@@ -1186,8 +1186,8 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
             <form onSubmit={handleAddStockPiece} className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
               <h4 className="text-sm font-bold text-slate-900">Register Parent Stock Lengths / Sheets</h4>
-              <div className="grid grid-cols-2 gap-2.5 text-xs">
-                <div className="col-span-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                <div className="sm:col-span-2">
                   <label className="block font-medium text-slate-600 mb-1">Material</label>
                   <select
                     value={pcSkuId}
@@ -1254,7 +1254,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                     />
                   </div>
                 )}
-                <div className="col-span-2">
+                <div className="sm:col-span-2">
                   <label className="block font-medium text-slate-600 mb-1">Cost per Whole Piece (KES)</label>
                   <input
                     type="number"
@@ -1281,8 +1281,8 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
               <p className="text-[11px] text-slate-500">
                 Prioritizes matching reusable offcuts before consuming full stock. Recoverable remnants stay in inventory; scrap posts to GL 5105.
               </p>
-              <div className="grid grid-cols-2 gap-2.5 text-xs">
-                <div className="col-span-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                <div className="sm:col-span-2">
                   <label className="block font-medium text-slate-600 mb-1">Material</label>
                   <select
                     value={cutSkuId}
@@ -1348,7 +1348,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                     />
                   </div>
                 )}
-                <div className="col-span-2">
+                <div className="sm:col-span-2">
                   <label className="block font-medium text-slate-600 mb-1">Cut Pieces Needed</label>
                   <input
                     type="number"
@@ -1477,8 +1477,8 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
             {/* Contractor Form */}
             <form onSubmit={handleSaveContractor} className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
               <h4 className="text-sm font-bold text-slate-900">Add Contractor Credit Account</h4>
-              <div className="grid grid-cols-2 gap-2.5 text-xs">
-                <div className="col-span-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                <div className="sm:col-span-2">
                   <label className="block font-medium text-slate-600 mb-1">Contractor / Company Name</label>
                   <input
                     type="text"
@@ -1543,7 +1543,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                     className="w-full rounded-md border border-slate-200 px-2.5 py-2 tabular-nums"
                   />
                 </div>
-                <div className="col-span-2">
+                <div className="sm:col-span-2">
                   <label className="block font-medium text-slate-600 mb-1">Project Tags (comma-separated)</label>
                   <input
                     type="text"
@@ -1570,7 +1570,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                 <ClipboardList className="w-4 h-4 text-[#0F5132]" />
                 <h4 className="text-sm font-bold text-slate-900">Create Project Bill of Quantities (BOQ)</h4>
               </div>
-              <div className="grid grid-cols-2 gap-2.5 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Project Name</label>
                   <input
@@ -1658,7 +1658,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                     className="sm:col-span-2 rounded-md border border-slate-200 bg-white px-2 py-1.5"
                   />
                 </div>
-                <div className="grid grid-cols-5 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
                   <input
                     type="number"
                     step="0.01"
@@ -1887,7 +1887,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
             <form onSubmit={handleCreateQuotation} className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
               <h4 className="text-sm font-bold text-slate-900">Create Hardware Quotation</h4>
-              <div className="grid grid-cols-2 gap-2.5 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Project Name</label>
                   <input
@@ -1913,7 +1913,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                     ))}
                   </select>
                 </div>
-                <div className="col-span-2">
+                <div className="sm:col-span-2">
                   <label className="block font-medium text-slate-600 mb-1">Material (auto-converts units)</label>
                   <select
                     value={qteSkuId}
@@ -1937,7 +1937,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                     ))}
                   </select>
                 </div>
-                <div className="col-span-2">
+                <div className="sm:col-span-2">
                   <input
                     type="text"
                     required
@@ -1975,7 +1975,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                     className="w-full rounded-md border border-slate-200 px-2.5 py-2 tabular-nums"
                   />
                 </div>
-                <label className="col-span-2 flex items-center gap-2">
+                <label className="sm:col-span-2 flex items-center gap-2">
                   <input
                     type="checkbox"
                     checked={qteReserve}
@@ -1997,7 +1997,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
 
             <form onSubmit={handleScheduleDelivery} className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
               <h4 className="text-sm font-bold text-slate-900">Schedule Site Material Delivery</h4>
-              <div className="grid grid-cols-2 gap-2.5 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Link Quotation (Optional)</label>
                   <select
@@ -2050,7 +2050,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                     <option value="EXPRESS">Express</option>
                   </select>
                 </div>
-                <div className="col-span-2">
+                <div className="sm:col-span-2">
                   <label className="block font-medium text-slate-600 mb-1">Site Address / Plot No.</label>
                   <input
                     type="text"
@@ -2298,7 +2298,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                 placeholder="Supplier Name (e.g. Athi River Depot)"
                 className="w-full rounded-md border border-slate-200 px-2.5 py-2"
               />
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Quoted Unit</label>
                   <input
@@ -2338,7 +2338,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                   />
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-2 items-center">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-center">
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Lead Time (Days)</label>
                   <input
@@ -2389,6 +2389,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                       Max Savings: {fmtKes(grp.potential_savings_minor)}/{grp.base_unit}
                     </div>
                   </div>
+                  <div className="w-full min-w-0 overflow-x-auto">
                   <table className="w-full text-xs">
                     <thead className="text-slate-500 border-b border-slate-200">
                       <tr>
@@ -2424,6 +2425,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                       ))}
                     </tbody>
                   </table>
+                  </div>
                 </div>
               ))
             )}
@@ -2503,8 +2505,8 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
             {/* Issue Material to Project */}
             <form onSubmit={handleIssueMaterial} className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
               <h4 className="text-sm font-bold text-slate-900">Issue Materials to Project (WIP 1345)</h4>
-              <div className="grid grid-cols-2 gap-2.5 text-xs">
-                <div className="col-span-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                <div className="sm:col-span-2">
                   <label className="block font-medium text-slate-600 mb-1">Project ID</label>
                   <input
                     type="text"
@@ -2515,7 +2517,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                     className="w-full rounded-md border border-slate-200 px-2.5 py-2"
                   />
                 </div>
-                <div className="col-span-2">
+                <div className="sm:col-span-2">
                   <label className="block font-medium text-slate-600 mb-1">Material</label>
                   <select
                     value={issSkuId}
@@ -2544,7 +2546,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                   value={issItemName}
                   onChange={(e) => setIssItemName(e.target.value)}
                   placeholder="Material name"
-                  className="col-span-2 rounded-md border border-slate-200 px-2.5 py-2"
+                  className="sm:col-span-2 rounded-md border border-slate-200 px-2.5 py-2"
                 />
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Qty &amp; Unit</label>
@@ -2589,7 +2591,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
             {/* Progress Billing Claim */}
             <form onSubmit={handleCreateProgressClaim} className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
               <h4 className="text-sm font-bold text-slate-900">Raise Project Progress Billing Claim</h4>
-              <div className="grid grid-cols-2 gap-2.5 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Project ID</label>
                   <input
@@ -2768,12 +2770,15 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
               {(data?.tax_rules || []).map((tr) => (
-                <div key={tr.id} className="rounded-md border border-slate-200 p-3 flex items-center justify-between gap-2">
-                  <div>
-                    <p className="font-semibold text-slate-900">
+                <div
+                  key={tr.id}
+                  className="rounded-md border border-slate-200 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 overflow-hidden"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="font-semibold text-slate-900 break-words">
                       {tr.tax_code} · {fmtBps(tr.rate_bps)}
                     </p>
-                    <p className="text-[11px] text-slate-500">
+                    <p className="text-[11px] text-slate-500 break-words">
                       Eff {tr.effective_from} · {tr.verification_status}
                     </p>
                   </div>
@@ -2782,7 +2787,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                       type="button"
                       disabled={busy}
                       onClick={() => void handleVerifyTaxRule(tr.tax_code, tr.label)}
-                      className="px-2.5 py-1 rounded border border-slate-300 bg-white hover:bg-slate-50 font-semibold"
+                      className="px-2.5 py-1.5 rounded border border-slate-300 bg-white hover:bg-slate-50 font-semibold shrink-0 self-start sm:self-center whitespace-nowrap"
                     >
                       Apply &amp; Verify
                     </button>
@@ -2790,12 +2795,15 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                 </div>
               ))}
               {(data?.policy_rules || []).slice(0, 6).map((pr) => (
-                <div key={pr.id} className="rounded-md border border-slate-200 p-3 flex items-center justify-between gap-2">
-                  <div>
-                    <p className="font-semibold text-slate-900">
+                <div
+                  key={pr.id}
+                  className="rounded-md border border-slate-200 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 overflow-hidden"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="font-semibold text-slate-900 break-all">
                       {pr.rule_key} = {pr.value_int} {pr.unit}
                     </p>
-                    <p className="text-[11px] text-slate-500">
+                    <p className="text-[11px] text-slate-500 break-words">
                       Eff {pr.effective_from} · {pr.verification_status}
                     </p>
                   </div>
@@ -2804,9 +2812,9 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                       type="button"
                       disabled={busy}
                       onClick={() => void handleVerifyPolicyRule(pr.rule_key, pr.value_int, pr.unit)}
-                      className="px-2.5 py-1 rounded border border-slate-300 bg-white hover:bg-slate-50 font-semibold inline-flex items-center gap-1"
+                      className="px-2.5 py-1.5 rounded border border-slate-300 bg-white hover:bg-slate-50 font-semibold inline-flex items-center gap-1 shrink-0 self-start sm:self-center whitespace-nowrap"
                     >
-                      <CheckCircle2 className="w-3 h-3 text-[#0F5132]" />
+                      <CheckCircle2 className="w-3 h-3 text-[#0F5132] shrink-0" />
                       Verify
                     </button>
                   )}

@@ -276,7 +276,7 @@ export const ProjectsConsole: React.FC<ProjectsConsoleProps> = ({
         </div>
       </div>
 
-      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
+      <div className="grid grid-cols-1 sm:grid-cols-3 lg:flex lg:flex-wrap items-stretch gap-2">
         {(
           [
             { id: 'portfolio', label: `Projects & Profitability (${projects.length})`, icon: TrendingUp },
@@ -290,14 +290,14 @@ export const ProjectsConsole: React.FC<ProjectsConsoleProps> = ({
               key={item.id}
               type="button"
               onClick={() => setTab(item.id)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold whitespace-nowrap ${
+              className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold min-w-0 ${
                 tab === item.id
                   ? 'bg-[#ECFDF5] border-[#0F5132] text-[#0F5132]'
                   : 'bg-white border-slate-200 text-slate-600 hover:text-slate-900'
               }`}
             >
-              <Icon className="w-3.5 h-3.5" />
-              {item.label}
+              <Icon className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">{item.label}</span>
             </button>
           );
         })}
@@ -466,7 +466,7 @@ export const ProjectsConsole: React.FC<ProjectsConsoleProps> = ({
                   Milestones &amp; Progress Billing
                 </h4>
                 {!isReadOnlyRole && engineEnabled && (
-                  <form onSubmit={handleAddMilestone} className="grid grid-cols-3 gap-2">
+                  <form onSubmit={handleAddMilestone} className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     <input
                       type="text"
                       required
@@ -523,7 +523,7 @@ export const ProjectsConsole: React.FC<ProjectsConsoleProps> = ({
                   Labour, Material &amp; Subcontract Costs
                 </h4>
                 {!isReadOnlyRole && engineEnabled && (
-                  <form onSubmit={handleRecordCost} className="grid grid-cols-2 gap-2">
+                  <form onSubmit={handleRecordCost} className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <select
                       value={costType}
                       onChange={(e) => setCostType(e.target.value as 'MATERIAL' | 'LABOUR' | 'SUBCONTRACT' | 'OVERHEAD')}
@@ -573,7 +573,7 @@ export const ProjectsConsole: React.FC<ProjectsConsoleProps> = ({
                     <button
                       type="submit"
                       disabled={busy}
-                      className="col-span-2 rounded-lg bg-[#0F5132] px-3 py-1.5 text-xs font-semibold text-white"
+                      className="sm:col-span-2 rounded-lg bg-[#0F5132] px-3 py-1.5 text-xs font-semibold text-white"
                     >
                       Record Cost to WIP (1345)
                     </button>

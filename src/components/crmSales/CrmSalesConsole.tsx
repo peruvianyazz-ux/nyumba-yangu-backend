@@ -31,24 +31,11 @@ import {
   createSupportTicket,
   earnLoyaltyPoints,
   enrollLoyaltyCustomer,
+  getCrmSalesBootstrap,
   getCustomerFullProfile,
   getSupportTicketDetail,
   invoiceContractSchedule,
   issueGiftCard,
-  listCrmLeads,
-  listCrmOpportunities,
-  listCrmPolicyRules,
-  listCustomerContracts,
-  listCustomerDeposits,
-  listGiftCards,
-  listLayaways,
-  listLoyaltyAccounts,
-  listLoyaltyRules,
-  listLoyaltyTransactions,
-  listSalesOrders,
-  listSalesQuotations,
-  listSlaPolicies,
-  listSupportTickets,
   payLayawayInstallment,
   redeemGiftCard,
   redeemLoyaltyPoints,
@@ -64,7 +51,7 @@ import {
   upsertLoyaltyRule,
   upsertSlaPolicy,
 } from '../../lib/crmSalesApi.ts';
-import { listArCustomers, listArInvoices, upsertArCustomer } from '../../lib/customerLedgerApi.ts';
+import { upsertArCustomer } from '../../lib/customerLedgerApi.ts';
 import type {
   ContractBillingFrequency,
   CrmLeadRecord,
@@ -231,56 +218,25 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [
-        custList,
-        invList,
-        leadList,
-        oppList,
-        qtList,
-        ordList,
-        ctrList,
-        loyList,
-        loyTxList,
-        gcList,
-        layList,
-        depList,
-        tktList,
-        polList,
-        loyRuleList,
-        slaList,
-      ] = await Promise.all([
-        listArCustomers(sessionToken),
-        listArInvoices(sessionToken),
-        listCrmLeads(sessionToken),
-        listCrmOpportunities(sessionToken),
-        listSalesQuotations(sessionToken),
-        listSalesOrders(sessionToken),
-        listCustomerContracts(sessionToken),
-        listLoyaltyAccounts(sessionToken),
-        listLoyaltyTransactions(sessionToken),
-        listGiftCards(sessionToken),
-        listLayaways(sessionToken),
-        listCustomerDeposits(sessionToken),
-        listSupportTickets(sessionToken),
-        listCrmPolicyRules(sessionToken),
-        listLoyaltyRules(sessionToken),
-        listSlaPolicies(sessionToken),
-      ]);
+      const data = await getCrmSalesBootstrap(sessionToken);
+      const custList = data.customers || [];
+      const invList = data.invoices || [];
+      const loyRuleList = data.loyalty_rules || [];
 
       setCustomers(custList);
       setOpenInvoices(invList.filter((i) => i.status === 'OPEN' || i.status === 'PARTIAL'));
-      setLeads(leadList);
-      setOpportunities(oppList);
-      setQuotations(qtList);
-      setOrders(ordList);
-      setContracts(ctrList);
-      setLoyaltyAccounts(loyList);
-      setLoyaltyTransactions(loyTxList);
-      setGiftCards(gcList);
-      setLayaways(layList);
-      setDeposits(depList);
-      setTickets(tktList);
-      setPolicyRules(polList);
+      setLeads(data.leads || []);
+      setOpportunities(data.opportunities || []);
+      setQuotations(data.quotations || []);
+      setOrders(data.orders || []);
+      setContracts(data.contracts || []);
+      setLoyaltyAccounts(data.loyalty_accounts || []);
+      setLoyaltyTransactions(data.loyalty_transactions || []);
+      setGiftCards(data.gift_cards || []);
+      setLayaways(data.layaways || []);
+      setDeposits(data.deposits || []);
+      setTickets(data.tickets || []);
+      setPolicyRules(data.policy_rules || []);
       setLoyaltyRules(loyRuleList);
       const activeRule = loyRuleList.find((r) => Number(r.active) !== 0) || loyRuleList[0];
       if (activeRule) {
@@ -290,7 +246,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
         setLoyRuleMinPts(String(activeRule.min_redeem_points));
         setLoyRuleMaxPct(String(Math.round(activeRule.max_redeem_bps / 100)));
       }
-      setSlaPolicies(slaList);
+      setSlaPolicies(data.sla_policies || []);
 
       if (custList.length > 0) {
         const firstId = custList[0].id;
@@ -412,20 +368,20 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-1">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:flex lg:flex-wrap items-stretch gap-1.5 pt-1">
           {tabs.map((t) => (
             <button
               key={t.id}
               type="button"
               onClick={() => setSubTab(t.id)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] border text-xs font-semibold whitespace-nowrap shrink-0 ${
+              className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-[6px] border text-xs font-semibold min-w-0 transition-colors ${
                 subTab === t.id
                   ? 'bg-[#ECFDF5] border-[#0F5132] text-[#0F5132]'
                   : 'bg-[#FFFFFF] border-[#E2E8F0] text-[#64748B] hover:text-[#0F172A]'
               }`}
             >
-              {t.icon}
-              {t.label}
+              <span className="shrink-0">{t.icon}</span>
+              <span className="truncate">{t.label}</span>
             </button>
           ))}
         </div>
@@ -601,7 +557,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                     onChange={(e) => setNewCustName(e.target.value)}
                     className="w-full px-2.5 py-1.5 rounded border border-[#E2E8F0] text-xs"
                   />
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <input
                       type="text"
                       placeholder="Phone (07...)"
@@ -685,6 +641,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                       Full Chronological History ({customerProfile.timeline.length})
                     </h5>
                     <div className="max-h-72 overflow-y-auto border border-[#E2E8F0] rounded">
+                      <div className="w-full min-w-0 overflow-x-auto">
                       <table className="w-full text-xs">
                         <thead className="bg-[#F8FAFC] text-[#64748B]">
                           <tr>
@@ -720,6 +677,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                           )}
                         </tbody>
                       </table>
+                      </div>
                     </div>
                   </div>
                 </>
@@ -994,14 +952,14 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                     'Lead saved'
                   );
                 }}
-                className="grid grid-cols-4 gap-2"
+                className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2"
               >
                 <input
                   type="text"
                   placeholder="Lead Name"
                   value={leadName}
                   onChange={(e) => setLeadName(e.target.value)}
-                  className="col-span-2 px-2 py-1.5 rounded border border-[#E2E8F0] text-xs"
+                  className="sm:col-span-2 px-2 py-1.5 rounded border border-[#E2E8F0] text-xs"
                 />
                 <input
                   type="text"
@@ -1119,7 +1077,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                     'Opportunity added'
                   );
                 }}
-                className="grid grid-cols-4 gap-2"
+                className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2"
               >
                 <select
                   value={oppCustId}
@@ -1679,6 +1637,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                 </div>
               </div>
             )}
+            <div className="w-full min-w-0 overflow-x-auto">
             <table className="w-full text-xs">
               <thead className="bg-[#F8FAFC] text-[#64748B]">
                 <tr>
@@ -1708,6 +1667,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                 )}
               </tbody>
             </table>
+            </div>
 
             {loyaltyTransactions.length > 0 && (
               <div className="border-t border-[#E2E8F0] pt-2 space-y-1">
@@ -1743,7 +1703,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
               <Gift className="w-4 h-4 text-[#0F5132]" /> Gift Cards
             </h4>
             {!isReadOnlyRole && (
-              <div className="grid grid-cols-4 gap-2 border-b border-[#E2E8F0] pb-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 border-b border-[#E2E8F0] pb-3">
                 <select
                   value={gcCustId}
                   onChange={(e) => setGcCustId(e.target.value)}
@@ -1796,6 +1756,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                 </button>
               </div>
             )}
+            <div className="w-full min-w-0 overflow-x-auto">
             <table className="w-full text-xs">
               <thead className="bg-[#F8FAFC] text-[#64748B]">
                 <tr>
@@ -1859,6 +1820,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                 ))}
               </tbody>
             </table>
+            </div>
           </div>
         </div>
         );
@@ -1890,7 +1852,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                     true
                   );
                 }}
-                className="grid grid-cols-4 gap-2 border-b border-[#E2E8F0] pb-3"
+                className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 border-b border-[#E2E8F0] pb-3"
               >
                 <select
                   value={layCustId}
@@ -1926,6 +1888,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                 </button>
               </form>
             )}
+            <div className="w-full min-w-0 overflow-x-auto">
             <table className="w-full text-xs">
               <thead className="bg-[#F8FAFC] text-[#64748B]">
                 <tr>
@@ -1991,12 +1954,13 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                 ))}
               </tbody>
             </table>
+            </div>
           </div>
 
           <div className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] p-4 space-y-3">
             <h4 className="text-xs font-bold text-[#0F172A]">Customer Deposits ({deposits.length})</h4>
             {!isReadOnlyRole && (
-              <div className="grid grid-cols-4 gap-2 border-b border-[#E2E8F0] pb-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 border-b border-[#E2E8F0] pb-3">
                 <select
                   value={depCustId}
                   onChange={(e) => setDepCustId(e.target.value)}
@@ -2048,6 +2012,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                 </button>
               </div>
             )}
+            <div className="w-full min-w-0 overflow-x-auto">
             <table className="w-full text-xs">
               <thead className="bg-[#F8FAFC] text-[#64748B]">
                 <tr>
@@ -2114,6 +2079,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                 })}
               </tbody>
             </table>
+            </div>
           </div>
         </div>
       )}
@@ -2186,6 +2152,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
               </form>
             )}
 
+            <div className="w-full min-w-0 overflow-x-auto">
             <table className="w-full text-xs">
               <thead className="bg-[#F8FAFC] text-[#64748B]">
                 <tr>
@@ -2266,6 +2233,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                 })}
               </tbody>
             </table>
+            </div>
           </div>
 
           <div className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] p-4 space-y-3">

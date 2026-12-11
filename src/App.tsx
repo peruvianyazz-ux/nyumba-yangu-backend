@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   BarChart3,
   Briefcase,
   CalendarDays,
@@ -34,7 +35,6 @@ import { SupportChatModal } from './components/SupportChatModal.tsx';
 import { VaultUnlockModal } from './components/VaultUnlockModal.tsx';
 import { PermissionsHardwareModal } from './components/PermissionsHardwareModal.tsx';
 import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall.ts';
-import { useScrollCollapse } from './hooks/useScrollCollapse.ts';
 import { ApiHttpError, api } from './lib/api.ts';
 import {
   clearDecryptedFileCacheForUser,
@@ -235,7 +235,6 @@ export default function App() {
 
   const isOnline = useOnlineStatus();
   const { isInstallable, isInstalled, install } = usePWAInstall();
-  const noticeCollapsed = useScrollCollapse({ threshold: 40 });
 
   const cacheRef = useRef(cache);
   cacheRef.current = cache;
@@ -273,6 +272,22 @@ export default function App() {
     const t = window.setTimeout(() => setToast(null), 4000);
     return () => window.clearTimeout(t);
   }, [toast]);
+
+  useEffect(() => {
+    const onUnauthorized = (ev: Event) => {
+      if (!sessionRef.current) return;
+      const custom = ev as CustomEvent<{ message?: string }>;
+      lockAndWipeDek();
+      setConsumerLocation(null);
+      setSession(null);
+      notify(
+        custom.detail?.message || 'Your session has expired. Please sign in again.',
+        'err'
+      );
+    };
+    window.addEventListener('maze:unauthorized', onUnauthorized);
+    return () => window.removeEventListener('maze:unauthorized', onUnauthorized);
+  }, [lockAndWipeDek, notify]);
 
   useEffect(() => {
     const onPopState = () => {
@@ -1717,15 +1732,9 @@ export default function App() {
             )}
           </header>
 
-          {/* Platform-Neutral Update Notice (collapses on mobile scroll-down) */}
+          {/* Platform-Neutral Update Notice */}
           {hasNewUpdate && (
-            <div
-              className={`bg-[#EFF6FF] border-[#BFDBFE] px-4 text-xs text-[#0F172A] transition-all duration-200 overflow-hidden ${
-                noticeCollapsed
-                  ? 'max-h-0 opacity-0 py-0 border-b-0 lg:max-h-20 lg:opacity-100 lg:py-2 lg:border-b'
-                  : 'max-h-20 opacity-100 py-2 border-b'
-              }`}
-            >
+            <div className="bg-[#EFF6FF] border-b border-[#BFDBFE] px-4 py-2 text-xs text-[#0F172A]">
               <div className="maze-container flex flex-wrap items-center justify-between gap-2">
                 <span>
                   New update ready (<strong>v{policies.latest_android_version}</strong>)
@@ -2478,23 +2487,34 @@ export default function App() {
         />
       )}
 
-      {/* Toast Notification */}
+      {/* Toast Notification (positioned cleanly above mobile bottom navigation) */}
       {toast && (
-        <div className="fixed bottom-4 lg:bottom-6 right-4 sm:right-6 z-50 max-w-sm">
+        <div
+          className={`fixed left-3 right-3 sm:left-auto sm:right-6 z-50 sm:max-w-sm ${
+            session
+              ? 'bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] lg:bottom-6'
+              : 'bottom-4 lg:bottom-6'
+          }`}
+        >
           <div
             role="status"
-            className={`rounded-[8px] border px-4 py-3 text-xs sm:text-sm font-medium bg-[#FFFFFF] flex items-center gap-2.5 ${
+            className={`rounded-[10px] border px-3.5 py-2.5 text-xs sm:text-sm font-medium bg-[#FFFFFF] shadow-lg flex items-center gap-2.5 ${
               toast.tone === 'err'
                 ? 'border-[#FECACA] text-[#DC2626]'
                 : 'border-[#A7F3D0] text-[#0F5132]'
             }`}
           >
-            <CheckCircle2 className="w-4 h-4 shrink-0" />
-            <span className="flex-1 text-[#111827]">{toast.text}</span>
+            {toast.tone === 'err' ? (
+              <AlertCircle className="w-4 h-4 shrink-0" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+            )}
+            <span className="flex-1 text-[#111827] break-words">{toast.text}</span>
             <button
               type="button"
               onClick={() => setToast(null)}
-              className="text-[#6B7280] hover:text-[#111827] p-0.5"
+              aria-label="Dismiss notification"
+              className="text-[#6B7280] hover:text-[#111827] p-0.5 shrink-0"
             >
               <X className="w-4 h-4" />
             </button>

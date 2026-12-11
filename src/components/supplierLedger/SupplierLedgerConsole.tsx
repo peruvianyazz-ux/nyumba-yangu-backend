@@ -577,7 +577,7 @@ export const SupplierLedgerConsole: React.FC<SupplierLedgerConsoleProps> = ({
               onChange={(e) => setSupName(e.target.value)}
               className="w-full px-3 py-2 rounded-lg border border-slate-200"
             />
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <input
                 type="text"
                 placeholder="Phone (07...)"
@@ -593,7 +593,7 @@ export const SupplierLedgerConsole: React.FC<SupplierLedgerConsoleProps> = ({
                 className="w-full px-3 py-2 rounded-lg border border-slate-200 font-mono"
               />
             </div>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <input
                 type="text"
                 placeholder="Paybill"
@@ -616,7 +616,7 @@ export const SupplierLedgerConsole: React.FC<SupplierLedgerConsoleProps> = ({
                 className="w-full px-2.5 py-2 rounded-lg border border-slate-200"
               />
             </div>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <div>
                 <label className="block text-[11px] text-slate-500 mb-0.5">Net Days</label>
                 <input
@@ -649,7 +649,7 @@ export const SupplierLedgerConsole: React.FC<SupplierLedgerConsoleProps> = ({
                 />
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <select
                 value={supPayableAcct}
                 onChange={(e) => setSupPayableAcct(e.target.value)}

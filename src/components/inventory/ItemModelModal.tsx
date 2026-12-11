@@ -1370,6 +1370,7 @@ export const ItemModelModal: React.FC<ItemModelModalProps> = ({
                           new Set(variantRows.map((v) => v.colour.trim() || 'Standard'))
                         );
                         return (
+                          <div className="w-full min-w-0 overflow-x-auto">
                           <table className="w-full text-left text-xs">
                             <thead className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[11px] font-semibold text-[#475569]">
                               <tr>
@@ -1436,6 +1437,7 @@ export const ItemModelModal: React.FC<ItemModelModalProps> = ({
                               })}
                             </tbody>
                           </table>
+                          </div>
                         );
                       })()}
                     </div>

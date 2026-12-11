@@ -1,4 +1,4 @@
-import { getStoredToken, resolveApiUrl } from './api.ts';
+import { v2Request } from './v2Fetch.ts';
 import type { JobRecord } from '../shared/jobs/types.ts';
 import type { TaxRateRuleRow } from '../shared/migration/normalizeVendorState.ts';
 import type {
@@ -37,14 +37,6 @@ import type {
   ServiceChargeAllocationMethod,
 } from '../shared/realEstate/types.ts';
 
-function nextIdempotencyKey(prefix: string): string {
-  const rand =
-    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID()
-      : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
-  return `${prefix}_${rand}`;
-}
-
 async function reRequest<T>(
   method: 'GET' | 'POST',
   path: string,
@@ -52,47 +44,13 @@ async function reRequest<T>(
   body?: unknown,
   idempotencyPrefix = 'realestate'
 ): Promise<T> {
-  const headers: Record<string, string> = {
-    Accept: 'application/json',
-    'X-Requested-With': 'maze-web',
-  };
-  const effectiveToken = token || getStoredToken();
-  if (effectiveToken) {
-    headers.Authorization = `Bearer ${effectiveToken}`;
-  }
-  if (method === 'POST') {
-    headers['Content-Type'] = 'application/json';
-    headers['Idempotency-Key'] = nextIdempotencyKey(idempotencyPrefix);
-  }
-
-  const res = await fetch(resolveApiUrl(path), {
+  return v2Request<T>({
     method,
-    headers,
-    credentials: 'include',
-    body: method === 'POST' ? JSON.stringify(body ?? {}) : undefined,
+    path,
+    token,
+    body,
+    idempotencyPrefix: idempotencyPrefix || 'realestate',
   });
-
-  const text = await res.text();
-  let parsed: Record<string, unknown> = {};
-  try {
-    parsed = text ? (JSON.parse(text) as Record<string, unknown>) : {};
-  } catch {
-    throw new Error(text || `Real Estate request failed (${res.status})`);
-  }
-  if (!res.ok) {
-    const nestedErr =
-      parsed.error && typeof parsed.error === 'object'
-        ? (parsed.error as { message?: unknown }).message
-        : undefined;
-    throw new Error(
-      typeof nestedErr === 'string'
-        ? nestedErr
-        : typeof parsed.message === 'string'
-          ? parsed.message
-          : `Real Estate request failed (${res.status})`
-    );
-  }
-  return parsed as T;
 }
 
 export interface RealEstateBootstrapResponse {

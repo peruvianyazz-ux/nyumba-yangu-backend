@@ -1,4 +1,4 @@
-import { ApiHttpError, getStoredToken, resolveApiUrl } from './api.ts';
+import { v2Request } from './v2Fetch.ts';
 import type {
   ApprovalRecord,
   BusinessExpenseRecord,
@@ -28,14 +28,6 @@ export interface AuditVerifyApiResponse extends AuditChainVerifyResult {
   next_cursor_seq: number | null;
 }
 
-function nextIdempotencyKey(prefix: string): string {
-  const rand =
-    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID()
-      : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
-  return `${prefix}_${rand}`;
-}
-
 async function governanceRequest<T>(
   method: 'GET' | 'POST',
   path: string,
@@ -46,53 +38,14 @@ async function governanceRequest<T>(
     staffHeaders?: StaffActorHeaders;
   }
 ): Promise<T> {
-  const headers: Record<string, string> = {
-    Accept: 'application/json',
-    'X-Requested-With': 'maze-web',
-  };
-  const effectiveToken = token || getStoredToken();
-  if (effectiveToken) {
-    headers.Authorization = `Bearer ${effectiveToken}`;
-  }
-  if (opts?.staffHeaders?.staffId) {
-    headers['x-staff-id'] = opts.staffHeaders.staffId;
-  }
-  if (opts?.staffHeaders?.staffRole) {
-    headers['x-staff-role'] = opts.staffHeaders.staffRole;
-  }
-  if (method === 'POST') {
-    headers['Content-Type'] = 'application/json';
-    headers['Idempotency-Key'] = nextIdempotencyKey(opts?.idempotencyPrefix || 'gov');
-  }
-
-  const res = await fetch(resolveApiUrl(path), {
+  return v2Request<T>({
     method,
-    headers,
-    credentials: 'include',
-    body: method === 'POST' ? JSON.stringify(body ?? {}) : undefined,
+    path,
+    token,
+    body,
+    idempotencyPrefix: opts?.idempotencyPrefix || 'governan',
+    staffHeaders: opts?.staffHeaders,
   });
-
-  const text = await res.text();
-  let parsed: Record<string, unknown> = {};
-  try {
-    parsed = text ? (JSON.parse(text) as Record<string, unknown>) : {};
-  } catch {
-    parsed = {};
-  }
-
-  if (!res.ok) {
-    const errObj =
-      parsed.error && typeof parsed.error === 'object'
-        ? (parsed.error as { code?: string; message?: string })
-        : null;
-    const message =
-      errObj?.message ||
-      (typeof parsed.error === 'string' ? parsed.error : '') ||
-      `Request failed (${res.status})`;
-    throw new ApiHttpError(res.status, message, errObj?.code || (typeof parsed.code === 'string' ? parsed.code : undefined));
-  }
-
-  return parsed as unknown as T;
 }
 
 export const governanceApi = {

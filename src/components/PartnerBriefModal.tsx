@@ -136,6 +136,7 @@ export const PartnerBriefModal: React.FC<PartnerBriefModalProps> = ({
     <li><strong>Customer Privacy Promise:</strong> Exact consumer search counts and individual search histories are never tracked per person or shown to shops.</li>
   </ul>
   <h2>3. Aligned Pricing Tiers &amp; Admin-Selected Founding Partner Pilot</h2>
+  <div className="w-full min-w-0 overflow-x-auto">
   <table>
     <thead>
       <tr><th>Plan Tier</th><th>Included Capacity</th><th>Standard Monthly</th><th>${
@@ -159,6 +160,7 @@ export const PartnerBriefModal: React.FC<PartnerBriefModalProps> = ({
         .join('')}
     </tbody>
   </table>
+  </div>
   <p style="font-size:12px;margin-top:12px;"><strong>Admin Selection Policy:</strong> New businesses receive a 30-Day Growth Free Trial followed by non-destructive Free plan protection. Founding Partner status, custom rate locks, and promotional comps are evaluated and assigned exclusively by Maze® Admin.</p>
 </body>
 </html>`;

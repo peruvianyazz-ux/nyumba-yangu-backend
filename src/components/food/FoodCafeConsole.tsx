@@ -690,7 +690,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                 ))}
               </div>
               {!isReadOnlyRole && (
-                <form onSubmit={handleSaveTable} className="grid grid-cols-4 gap-2 pt-2 border-t border-slate-100">
+                <form onSubmit={handleSaveTable} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pt-2 border-t border-slate-100">
                   <input
                     value={tblCode}
                     onChange={(e) => setTblCode(e.target.value)}
@@ -701,7 +701,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                     value={tblZone}
                     onChange={(e) => setTblZone(e.target.value)}
                     placeholder="Zone"
-                    className="col-span-2 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs"
+                    className="sm:col-span-2 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs"
                   />
                   <button
                     type="submit"
@@ -751,7 +751,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                   </select>
                 )}
 
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <input
                     value={ordGuestName}
                     onChange={(e) => setOrdGuestName(e.target.value)}
@@ -767,12 +767,12 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                 </div>
 
                 {ordChannel === 'DELIVERY' && (
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     <input
                       value={ordAddress}
                       onChange={(e) => setOrdAddress(e.target.value)}
                       placeholder="Delivery Address"
-                      className="col-span-2 px-3 py-1.5 rounded-lg border border-slate-200 text-xs"
+                      className="sm:col-span-2 px-3 py-1.5 rounded-lg border border-slate-200 text-xs"
                     />
                     <input
                       value={ordRider}
@@ -784,7 +784,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                 )}
 
                 {ordChannel !== 'DINE_IN' && (
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <input
                       type="number"
                       min="0"
@@ -1155,12 +1155,12 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                 <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wide">
                   Create Recipe (BOM Costing)
                 </h3>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <input
                     value={rcpName}
                     onChange={(e) => setRcpName(e.target.value)}
                     placeholder="Dish Name (e.g. Nyama Choma Platter)"
-                    className="col-span-2 px-3 py-1.5 rounded-lg border border-slate-200 text-xs"
+                    className="sm:col-span-2 px-3 py-1.5 rounded-lg border border-slate-200 text-xs"
                   />
                   <input
                     value={rcpCat}
@@ -1286,7 +1286,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                 <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wide">
                   Add Modifier / Extra
                 </h3>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <input
                     value={modGroup}
                     onChange={(e) => setModGroup(e.target.value)}
@@ -1371,7 +1371,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                 <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wide flex items-center gap-1.5">
                   <Layers className="w-3.5 h-3.5" /> Create Meal Combo
                 </h3>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <input
                     value={cmbName}
                     onChange={(e) => setCmbName(e.target.value)}
@@ -1426,7 +1426,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
               Table Reservations
             </h3>
             {!isReadOnlyRole && (
-              <form onSubmit={handleCreateReservation} className="grid grid-cols-2 gap-2 pb-3 border-b border-slate-100">
+              <form onSubmit={handleCreateReservation} className="grid grid-cols-1 sm:grid-cols-2 gap-2 pb-3 border-b border-slate-100">
                 <input
                   value={resGuest}
                   onChange={(e) => setResGuest(e.target.value)}
@@ -1471,7 +1471,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                     </option>
                   ))}
                 </select>
-                <button type="submit" disabled={busy} className="col-span-2 py-1.5 rounded-lg bg-[#0F5132] text-white text-xs font-semibold">
+                <button type="submit" disabled={busy} className="sm:col-span-2 py-1.5 rounded-lg bg-[#0F5132] text-white text-xs font-semibold">
                   Book Table
                 </button>
               </form>
@@ -1515,7 +1515,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
               Daily Menu &amp; 86&apos;d Control
             </h3>
             {!isReadOnlyRole && (
-              <form onSubmit={handleSaveDailyMenu} className="grid grid-cols-2 gap-2 pb-3 border-b border-slate-100">
+              <form onSubmit={handleSaveDailyMenu} className="grid grid-cols-1 sm:grid-cols-2 gap-2 pb-3 border-b border-slate-100">
                 <input
                   type="date"
                   value={dmDate}
@@ -1536,7 +1536,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                   value={dmTitle}
                   onChange={(e) => setDmTitle(e.target.value)}
                   placeholder="Menu Title"
-                  className="col-span-2 px-2.5 py-1.5 rounded border border-slate-200 text-xs"
+                  className="sm:col-span-2 px-2.5 py-1.5 rounded border border-slate-200 text-xs"
                 />
                 <select
                   value={dmRecipeId}
@@ -1557,7 +1557,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                   placeholder="Planned Portions"
                   className="px-2.5 py-1.5 rounded border border-slate-200 text-xs"
                 />
-                <label className="col-span-2 inline-flex items-center gap-1.5 text-xs text-slate-700">
+                <label className="sm:col-span-2 inline-flex items-center gap-1.5 text-xs text-slate-700">
                   <input
                     type="checkbox"
                     checked={dmIs86}
@@ -1565,7 +1565,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                   />
                   Mark 86&apos;d (Unavailable for Ordering)
                 </label>
-                <button type="submit" disabled={busy} className="col-span-2 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold">
+                <button type="submit" disabled={busy} className="sm:col-span-2 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold">
                   Publish / Update Daily Menu Item
                 </button>
               </form>
@@ -1601,7 +1601,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
               <Clock className="w-3.5 h-3.5" /> Kitchen &amp; Floor Staff Shifts
             </h3>
             {!isReadOnlyRole && (
-              <form onSubmit={handleSaveShift} className="grid grid-cols-2 gap-2 pb-3 border-b border-slate-100">
+              <form onSubmit={handleSaveShift} className="grid grid-cols-1 sm:grid-cols-2 gap-2 pb-3 border-b border-slate-100">
                 <input
                   value={shfName}
                   onChange={(e) => setShfName(e.target.value)}
@@ -1638,7 +1638,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                     className="w-1/2 px-2 py-1.5 rounded border border-slate-200 text-xs"
                   />
                 </div>
-                <button type="submit" disabled={busy} className="col-span-2 py-1.5 rounded-lg bg-[#0F5132] text-white text-xs font-semibold">
+                <button type="submit" disabled={busy} className="sm:col-span-2 py-1.5 rounded-lg bg-[#0F5132] text-white text-xs font-semibold">
                   Schedule Shift
                 </button>
               </form>
@@ -1676,7 +1676,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
               <Trash2 className="w-3.5 h-3.5 text-red-600" /> Kitchen Wastage (GL 5105)
             </h3>
             {!isReadOnlyRole && (
-              <form onSubmit={handleRecordWastage} className="grid grid-cols-2 gap-2 pb-3 border-b border-slate-100">
+              <form onSubmit={handleRecordWastage} className="grid grid-cols-1 sm:grid-cols-2 gap-2 pb-3 border-b border-slate-100">
                 <select
                   value={wstSkuId}
                   onChange={(e) => setWstSkuId(e.target.value)}
@@ -1705,7 +1705,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                     value={wstName}
                     onChange={(e) => setWstName(e.target.value)}
                     placeholder="Item Name *"
-                    className="col-span-2 px-2.5 py-1.5 rounded border border-slate-200 text-xs"
+                    className="sm:col-span-2 px-2.5 py-1.5 rounded border border-slate-200 text-xs"
                   />
                 )}
                 <input
@@ -1723,7 +1723,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                   placeholder="Unit Cost KES"
                   className="px-2.5 py-1.5 rounded border border-slate-200 text-xs"
                 />
-                <button type="submit" disabled={busy} className="col-span-2 py-1.5 rounded-lg bg-red-600 text-white text-xs font-semibold">
+                <button type="submit" disabled={busy} className="sm:col-span-2 py-1.5 rounded-lg bg-red-600 text-white text-xs font-semibold">
                   Record Wastage &amp; Post 5105 Journal
                 </button>
               </form>
@@ -1756,28 +1756,28 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
             <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wide">
               Menu Engineering (Popularity vs Contribution Margin)
             </h3>
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs text-left">
+            <div className="overflow-x-auto -mx-1 px-1">
+              <table className="w-full min-w-[460px] text-xs text-left">
                 <thead>
                   <tr className="border-b border-slate-200 text-slate-500">
-                    <th className="py-2 pr-3">Dish</th>
-                    <th className="py-2 pr-3 text-right">Sold</th>
-                    <th className="py-2 pr-3 text-right">Popularity</th>
-                    <th className="py-2 pr-3 text-right">Unit Margin</th>
-                    <th className="py-2 pr-3 text-right">Food Cost %</th>
-                    <th className="py-2 text-right">Quadrant</th>
+                    <th className="py-2 pr-3 whitespace-nowrap">Dish</th>
+                    <th className="py-2 pr-3 text-right whitespace-nowrap">Sold</th>
+                    <th className="py-2 pr-3 text-right whitespace-nowrap">Popularity</th>
+                    <th className="py-2 pr-3 text-right whitespace-nowrap">Unit Margin</th>
+                    <th className="py-2 pr-3 text-right whitespace-nowrap">Food Cost %</th>
+                    <th className="py-2 text-right whitespace-nowrap">Quadrant</th>
                   </tr>
                 </thead>
                 <tbody>
                   {(data?.menu_engineering.items || []).map((it) => (
                     <tr key={it.recipe_id} className="border-b border-slate-100">
-                      <td className="py-2 pr-3 font-semibold text-slate-900">{it.dish_name}</td>
-                      <td className="py-2 pr-3 text-right font-mono">{it.qty_sold}</td>
-                      <td className="py-2 pr-3 text-right font-mono">{fmtPct(it.popularity_bps)}</td>
-                      <td className="py-2 pr-3 text-right font-mono">{fmtKes(it.contribution_margin_minor)}</td>
-                      <td className="py-2 pr-3 text-right font-mono">{fmtPct(it.food_cost_bps)}</td>
-                      <td className="py-2 text-right">
-                        <span className="px-2 py-0.5 rounded bg-slate-100 font-bold text-[10px]">
+                      <td className="py-2 pr-3 font-semibold text-slate-900 whitespace-nowrap">{it.dish_name}</td>
+                      <td className="py-2 pr-3 text-right font-mono whitespace-nowrap">{it.qty_sold}</td>
+                      <td className="py-2 pr-3 text-right font-mono whitespace-nowrap">{fmtPct(it.popularity_bps)}</td>
+                      <td className="py-2 pr-3 text-right font-mono whitespace-nowrap">{fmtKes(it.contribution_margin_minor)}</td>
+                      <td className="py-2 pr-3 text-right font-mono whitespace-nowrap">{fmtPct(it.food_cost_bps)}</td>
+                      <td className="py-2 text-right whitespace-nowrap">
+                        <span className="px-2 py-0.5 rounded bg-slate-100 font-bold text-[10px] inline-block whitespace-nowrap">
                           {it.quadrant}
                         </span>
                       </td>
@@ -1792,33 +1792,33 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
             <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wide">
               Theoretical vs Actual Ingredient Consumption
             </h3>
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs text-left">
+            <div className="overflow-x-auto -mx-1 px-1">
+              <table className="w-full min-w-[460px] text-xs text-left">
                 <thead>
                   <tr className="border-b border-slate-200 text-slate-500">
-                    <th className="py-2 pr-3">Ingredient</th>
-                    <th className="py-2 pr-3 text-right">Theoretical</th>
-                    <th className="py-2 pr-3 text-right">Actual + Waste</th>
-                    <th className="py-2 pr-3 text-right">Variance Qty</th>
-                    <th className="py-2 text-right">Variance Value</th>
+                    <th className="py-2 pr-3 whitespace-nowrap">Ingredient</th>
+                    <th className="py-2 pr-3 text-right whitespace-nowrap">Theoretical</th>
+                    <th className="py-2 pr-3 text-right whitespace-nowrap">Actual + Waste</th>
+                    <th className="py-2 pr-3 text-right whitespace-nowrap">Variance Qty</th>
+                    <th className="py-2 text-right whitespace-nowrap">Variance Value</th>
                   </tr>
                 </thead>
                 <tbody>
                   {(data?.theoretical_vs_actual || []).map((row) => (
                     <tr key={row.material_sku_id} className="border-b border-slate-100">
-                      <td className="py-2 pr-3 font-semibold text-slate-900">
+                      <td className="py-2 pr-3 font-semibold text-slate-900 whitespace-nowrap">
                         {row.material_sku_name} ({row.unit})
                       </td>
-                      <td className="py-2 pr-3 text-right font-mono">
+                      <td className="py-2 pr-3 text-right font-mono whitespace-nowrap">
                         {(row.theoretical_qty_milli / 1000).toFixed(3)}
                       </td>
-                      <td className="py-2 pr-3 text-right font-mono">
+                      <td className="py-2 pr-3 text-right font-mono whitespace-nowrap">
                         {(row.total_actual_qty_milli / 1000).toFixed(3)}
                       </td>
-                      <td className="py-2 pr-3 text-right font-mono">
+                      <td className="py-2 pr-3 text-right font-mono whitespace-nowrap">
                         {(row.variance_qty_milli / 1000).toFixed(3)}
                       </td>
-                      <td className="py-2 text-right font-mono font-semibold">
+                      <td className="py-2 text-right font-mono font-semibold whitespace-nowrap">
                         {fmtKes(row.variance_cost_minor)}
                       </td>
                     </tr>
@@ -1834,21 +1834,27 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
             </h3>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
               {(data?.tax_rules || []).map((tr) => (
-                <div key={tr.id} className="rounded-lg border border-slate-200 p-2.5 flex justify-between">
-                  <span>
+                <div
+                  key={tr.id}
+                  className="rounded-lg border border-slate-200 p-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                >
+                  <span className="min-w-0 flex-1 break-words text-slate-800">
                     {tr.tax_code} · {tr.label} ({fmtPct(tr.rate_bps)})
                   </span>
-                  <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold">
+                  <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold shrink-0 self-start sm:self-center whitespace-nowrap">
                     {tr.verification_status}
                   </span>
                 </div>
               ))}
               {(data?.policies || []).map((pr) => (
-                <div key={pr.id} className="rounded-lg border border-slate-200 p-2.5 flex justify-between">
-                  <span>
+                <div
+                  key={pr.id}
+                  className="rounded-lg border border-slate-200 p-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                >
+                  <span className="min-w-0 flex-1 break-words text-slate-800">
                     {pr.rule_key}: {pr.value_text || pr.value_int} ({pr.unit})
                   </span>
-                  <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold">
+                  <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold shrink-0 self-start sm:self-center whitespace-nowrap">
                     {pr.verification_status}
                   </span>
                 </div>

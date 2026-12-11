@@ -345,7 +345,7 @@ export const CommerceVanRepsPanel: React.FC<CommerceVanRepsPanelProps> = ({
             </h4>
           </div>
           {!isReadOnlyRole && (
-            <form onSubmit={handleCreateTerritory} className="grid grid-cols-3 gap-2">
+            <form onSubmit={handleCreateTerritory} className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <input
                 value={terrCode}
                 onChange={(e) => setTerrCode(e.target.value)}
@@ -586,7 +586,7 @@ export const CommerceVanRepsPanel: React.FC<CommerceVanRepsPanelProps> = ({
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 bg-slate-50 p-3 rounded border border-slate-200">
             <form onSubmit={handleCreateRoute} className="space-y-2">
               <div className="text-xs font-medium text-slate-700">Register Van Route</div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <input
                   value={routeCode}
                   onChange={(e) => setRouteCode(e.target.value)}
@@ -631,7 +631,7 @@ export const CommerceVanRepsPanel: React.FC<CommerceVanRepsPanelProps> = ({
 
             <form onSubmit={handleCreateVanLoad} className="space-y-2">
               <div className="text-xs font-medium text-slate-700">Dispatch New Van Load</div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <select
                   value={loadRouteId}
                   onChange={(e) => setLoadRouteId(e.target.value)}

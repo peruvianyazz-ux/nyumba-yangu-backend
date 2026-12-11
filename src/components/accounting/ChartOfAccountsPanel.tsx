@@ -786,7 +786,7 @@ export const ChartOfAccountsPanel: React.FC<ChartOfAccountsPanelProps> = ({
               </button>
             </div>
             <form onSubmit={handleCreateAccount} className="p-5 space-y-3 text-xs">
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Account Code *</label>
                   <input
@@ -827,7 +827,7 @@ export const ChartOfAccountsPanel: React.FC<ChartOfAccountsPanelProps> = ({
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Account Type</label>
                   <select
@@ -861,7 +861,7 @@ export const ChartOfAccountsPanel: React.FC<ChartOfAccountsPanelProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">System Role (Optional)</label>
                   <select

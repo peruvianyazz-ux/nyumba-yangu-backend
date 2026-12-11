@@ -1213,7 +1213,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
                     className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300"
                   />
                 </Field>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <Field label="Thread Count">
                     <input
                       type="number"
@@ -1241,7 +1241,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
                     className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300"
                   />
                 </Field>
-                <div className="grid grid-cols-3 gap-2 sm:col-span-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 sm:col-span-2">
                   <Field label="Pieces">
                     <input
                       type="number"
@@ -1344,7 +1344,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
                     ))}
                   </select>
                 </Field>
-                <div className="grid grid-cols-3 gap-2 sm:col-span-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 sm:col-span-2">
                   <Field label="Width (cm)">
                     <input
                       type="number"
@@ -1402,7 +1402,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
                     className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 font-mono"
                   />
                 </Field>
-                <div className="grid grid-cols-3 gap-2 sm:col-span-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 sm:col-span-2">
                   <Field label="Quote Total (KES)">
                     <input
                       type="number"
@@ -2325,7 +2325,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
                         className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300"
                       />
                     </Field>
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <Field label="Hours Worked">
                         <input
                           type="number"

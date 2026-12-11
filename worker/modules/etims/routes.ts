@@ -512,9 +512,9 @@ interface StoredSubmissionRow {
 
 export const etimsComplianceModule: WorkerModule = {
   name: 'etims_compliance',
-  register(router, env) {
+  register(router) {
     // 1. GET /api/v2/etims/submissions — Per-invoice submission status tracker
-    router.get('/api/v2/etims/submissions', async ({ request, url }) => {
+    router.get('/api/v2/etims/submissions', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
@@ -595,7 +595,7 @@ export const etimsComplianceModule: WorkerModule = {
     });
 
     // 2. POST /api/v2/etims/submissions/track — Register/queue a tracked submission idempotently
-    router.post('/api/v2/etims/submissions/track', async ({ request }) => {
+    router.post('/api/v2/etims/submissions/track', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
@@ -722,7 +722,7 @@ export const etimsComplianceModule: WorkerModule = {
     });
 
     // 3. POST /api/v2/etims/submissions/:id/transition — Update status or dispatch OSCU retry
-    router.post('/api/v2/etims/submissions/:id/transition', async ({ request, params }) => {
+    router.post('/api/v2/etims/submissions/:id/transition', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
@@ -911,7 +911,7 @@ export const etimsComplianceModule: WorkerModule = {
     });
 
     // 4. GET /api/v2/etims/reconciliation — Submission tracker vs Ledger reconciliation
-    router.get('/api/v2/etims/reconciliation', async ({ request, url }) => {
+    router.get('/api/v2/etims/reconciliation', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
@@ -990,7 +990,7 @@ export const etimsComplianceModule: WorkerModule = {
     });
 
     // 5. GET /api/v2/etims/reverse-invoices & POST /api/v2/etims/reverse-invoices
-    router.get('/api/v2/etims/reverse-invoices', async ({ request, url }) => {
+    router.get('/api/v2/etims/reverse-invoices', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
@@ -1040,7 +1040,7 @@ export const etimsComplianceModule: WorkerModule = {
       });
     });
 
-    router.post('/api/v2/etims/reverse-invoices', async ({ request }) => {
+    router.post('/api/v2/etims/reverse-invoices', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
@@ -1399,7 +1399,7 @@ export const etimsComplianceModule: WorkerModule = {
     });
 
     // 6. GET /api/v2/etims/stock-master & POST /api/v2/etims/stock-master/sync
-    router.get('/api/v2/etims/stock-master', async ({ request, url }) => {
+    router.get('/api/v2/etims/stock-master', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
@@ -1453,7 +1453,7 @@ export const etimsComplianceModule: WorkerModule = {
       });
     });
 
-    router.post('/api/v2/etims/stock-master/sync', async ({ request }) => {
+    router.post('/api/v2/etims/stock-master/sync', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
@@ -1589,7 +1589,7 @@ export const etimsComplianceModule: WorkerModule = {
     });
 
     // 7. GET /api/v2/etims/stock-movements & POST /api/v2/etims/stock-movements
-    router.get('/api/v2/etims/stock-movements', async ({ request, url }) => {
+    router.get('/api/v2/etims/stock-movements', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
@@ -1616,7 +1616,7 @@ export const etimsComplianceModule: WorkerModule = {
       });
     });
 
-    router.post('/api/v2/etims/stock-movements', async ({ request }) => {
+    router.post('/api/v2/etims/stock-movements', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
@@ -1801,7 +1801,7 @@ export const etimsComplianceModule: WorkerModule = {
     });
 
     // 8. Admin Cross-Tenant Rejections Dashboard
-    router.get('/api/v2/etims/admin/rejections', async ({ request, url }) => {
+    router.get('/api/v2/etims/admin/rejections', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
       if (ctx.role !== 'admin') {
         throw new GuardError(403, 'FORBIDDEN', 'Platform admin access required.');
@@ -1865,7 +1865,7 @@ export const etimsComplianceModule: WorkerModule = {
       });
     });
 
-    router.post('/api/v2/etims/admin/rejections/:id/resolve', async ({ request, params }) => {
+    router.post('/api/v2/etims/admin/rejections/:id/resolve', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
       if (ctx.role !== 'admin') {
         throw new GuardError(403, 'FORBIDDEN', 'Platform admin access required.');

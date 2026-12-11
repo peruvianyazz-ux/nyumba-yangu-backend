@@ -1852,8 +1852,8 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
             </div>
 
             {/* Sub-Tabs & Desktop Utility Controls */}
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-gray-100 text-[11px]">
-              <div className="flex items-center gap-1 overflow-x-auto no-scrollbar rounded-lg bg-gray-100 p-0.5 border border-gray-200">
+            <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2 pt-1.5 border-t border-gray-100 text-[11px]">
+              <div className="grid grid-cols-2 sm:grid-cols-4 md:flex md:flex-wrap items-stretch gap-1 rounded-lg bg-gray-100 p-1 border border-gray-200 w-full sm:w-auto">
                 {(
                   [
                     { id: 'vendors' as const, label: `Shelves (${filteredVendors.length})` },
@@ -1869,7 +1869,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                     key={btn.id}
                     type="button"
                     onClick={() => setSubTab(btn.id)}
-                    className={`px-2.5 py-1 rounded-md font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                    className={`px-2.5 py-1.5 rounded-md font-semibold transition-colors min-w-0 truncate text-center ${
                       subTab === btn.id
                         ? 'bg-gray-900 text-white shadow-xs'
                         : 'text-gray-600 hover:text-gray-900 hover:bg-white'
@@ -3867,7 +3867,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <div>
                   <label className="block text-xs font-semibold text-[#111827] mb-1">Qty</label>
                   <input

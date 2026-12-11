@@ -1101,7 +1101,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                   placeholder="Pack Size (e.g. Box 3x10)"
                   className="px-2.5 py-1.5 rounded border border-slate-300"
                 />
-                <div className="grid grid-cols-2 gap-1.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                   <input
                     value={medBaseUnit}
                     onChange={(e) => setMedBaseUnit(e.target.value)}
@@ -1242,7 +1242,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                   </option>
                 ))}
               </select>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <input
                   value={batNo}
                   onChange={(e) => setBatNo(e.target.value)}
@@ -1536,7 +1536,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
               <h3 className="text-sm font-bold text-slate-900">
                 Patient Record &amp; Allergy Profile
               </h3>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <input
                   value={patName}
                   onChange={(e) => setPatName(e.target.value)}
@@ -1598,7 +1598,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
               <h3 className="text-sm font-bold text-slate-900">
                 Capture Prescription (R2 Attachment &amp; Refill Allowance)
               </h3>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <select
                   value={rxPatientId}
                   onChange={(e) => setRxPatientId(e.target.value)}
@@ -1641,7 +1641,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                     </option>
                   ))}
                 </select>
-                <div className="grid grid-cols-2 gap-1.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                   <input
                     type="number"
                     min="1"
@@ -1665,7 +1665,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                   placeholder="Dosage instructions"
                   className="px-2.5 py-1.5 rounded border border-slate-300"
                 />
-                <div className="grid grid-cols-2 gap-1.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                   <input
                     type="date"
                     value={rxNextRefill}
@@ -1968,7 +1968,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
               }}
               className="space-y-2"
             >
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <input
                   value={ccUnit}
                   onChange={(e) => setCcUnit(e.target.value)}
@@ -2133,7 +2133,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                     );
                   })}
               </select>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <input
                   value={recReason}
                   onChange={(e) => setRecReason(e.target.value)}
@@ -2313,17 +2313,17 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                 <Users className="w-4 h-4 text-teal-700" />
                 <span>Dispensary Staff Roles &amp; Practitioner Credentials</span>
               </h3>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <input
                   value={prName}
                   onChange={(e) => setPrName(e.target.value)}
                   placeholder="Staff Full Name *"
-                  className="px-2.5 py-1.5 rounded border border-slate-300"
+                  className="w-full min-w-0 px-2.5 py-2 rounded border border-slate-300"
                 />
                 <select
                   value={prRole}
                   onChange={(e) => setPrRole(e.target.value as PharmacyPractitionerRoleCode)}
-                  className="px-2.5 py-1.5 rounded border border-slate-300 bg-white"
+                  className="w-full min-w-0 px-2.5 py-2 rounded border border-slate-300 bg-white"
                 >
                   <option value="pharmacist">pharmacist (Full Rx + Controlled + Confirm)</option>
                   <option value="pharm_tech">pharm_tech (Rx + Pharmacy-Only)</option>
@@ -2335,24 +2335,24 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                   value={prBody}
                   onChange={(e) => setPrBody(e.target.value)}
                   placeholder="Credential Body (e.g. PPB)"
-                  className="px-2.5 py-1.5 rounded border border-slate-300"
+                  className="w-full min-w-0 px-2.5 py-2 rounded border border-slate-300"
                 />
                 <input
                   value={prLicNo}
                   onChange={(e) => setPrLicNo(e.target.value)}
                   placeholder="Practice Licence No (Empty by default)"
-                  className="px-2.5 py-1.5 rounded border border-slate-300"
+                  className="w-full min-w-0 px-2.5 py-2 rounded border border-slate-300"
                 />
                 <input
                   type="date"
                   value={prExpiry}
                   onChange={(e) => setPrExpiry(e.target.value)}
-                  className="px-2.5 py-1.5 rounded border border-slate-300 font-mono"
+                  className="w-full min-w-0 px-2.5 py-2 rounded border border-slate-300 font-mono"
                 />
                 <select
                   value={prVerif}
                   onChange={(e) => setPrVerif(e.target.value as PharmacyVerificationStatus)}
-                  className="px-2.5 py-1.5 rounded border border-slate-300 bg-white"
+                  className="w-full min-w-0 px-2.5 py-2 rounded border border-slate-300 bg-white"
                 >
                   <option value="NEEDS_VERIFICATION">NEEDS_VERIFICATION</option>
                   <option value="VERIFIED">VERIFIED</option>
@@ -2404,41 +2404,41 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                 <ShieldCheck className="w-4 h-4 text-teal-700" />
                 <span>Premises &amp; Regulatory Licences (Empty Defaults)</span>
               </h3>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <input
                   value={licType}
                   onChange={(e) => setLicType(e.target.value)}
                   placeholder="Licence Type (e.g. PREMISES_REGISTRATION)"
-                  className="px-2.5 py-1.5 rounded border border-slate-300"
+                  className="w-full min-w-0 px-2.5 py-2 rounded border border-slate-300"
                 />
                 <input
                   value={licAuthority}
                   onChange={(e) => setLicAuthority(e.target.value)}
                   placeholder="Authority (e.g. PPB / County)"
-                  className="px-2.5 py-1.5 rounded border border-slate-300"
+                  className="w-full min-w-0 px-2.5 py-2 rounded border border-slate-300"
                 />
                 <input
                   value={licNo}
                   onChange={(e) => setLicNo(e.target.value)}
                   placeholder="Licence Number (User-Supplied)"
-                  className="px-2.5 py-1.5 rounded border border-slate-300"
+                  className="w-full min-w-0 px-2.5 py-2 rounded border border-slate-300"
                 />
                 <input
                   value={licHolder}
                   onChange={(e) => setLicHolder(e.target.value)}
                   placeholder="Superintendent / Holder"
-                  className="px-2.5 py-1.5 rounded border border-slate-300"
+                  className="w-full min-w-0 px-2.5 py-2 rounded border border-slate-300"
                 />
                 <input
                   type="date"
                   value={licExpiry}
                   onChange={(e) => setLicExpiry(e.target.value)}
-                  className="px-2.5 py-1.5 rounded border border-slate-300 font-mono"
+                  className="w-full min-w-0 px-2.5 py-2 rounded border border-slate-300 font-mono"
                 />
                 <select
                   value={licVerif}
                   onChange={(e) => setLicVerif(e.target.value as PharmacyVerificationStatus)}
-                  className="px-2.5 py-1.5 rounded border border-slate-300 bg-white"
+                  className="w-full min-w-0 px-2.5 py-2 rounded border border-slate-300 bg-white"
                 >
                   <option value="NEEDS_VERIFICATION">NEEDS_VERIFICATION</option>
                   <option value="VERIFIED">VERIFIED</option>
@@ -2562,20 +2562,27 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-2">
               {(data?.policy_rules || []).map((r) => (
-                <div key={r.id} className="border border-slate-200 rounded p-2 flex justify-between gap-2">
-                  <div>
-                    <span className="font-mono font-bold text-slate-900">{r.rule_key}</span>
-                    <span className="block text-[11px] text-slate-500">
+                <div
+                  key={r.id}
+                  className="border border-slate-200 rounded-lg p-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 overflow-hidden"
+                >
+                  <div className="min-w-0 flex-1">
+                    <span className="font-mono font-bold text-slate-900 break-all block">
+                      {r.rule_key}
+                    </span>
+                    <span className="block text-[11px] text-slate-500 break-words">
                       From {r.effective_from} · {r.notes}
                     </span>
                   </div>
-                  <div className="text-right font-mono shrink-0">
-                    <span className="font-bold">
+                  <div className="sm:text-right font-mono shrink-0 flex sm:flex-col items-center sm:items-end gap-2 sm:gap-0.5">
+                    <span className="font-bold text-slate-900">
                       {r.text_value || r.value_int}
                     </span>
                     <span
-                      className={`block text-[10px] ${
-                        r.verification_status === 'VERIFIED' ? 'text-emerald-700' : 'text-amber-700'
+                      className={`inline-block px-1.5 py-0.5 rounded text-[10px] font-bold whitespace-nowrap ${
+                        r.verification_status === 'VERIFIED'
+                          ? 'bg-emerald-50 text-emerald-700'
+                          : 'bg-amber-100 text-amber-800'
                       }`}
                     >
                       {r.verification_status}

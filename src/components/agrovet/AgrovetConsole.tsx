@@ -1311,7 +1311,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                 </label>
               )}
 
-              <div className="grid grid-cols-3 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <label className="text-xs text-slate-700">
                   Default Cost (KES)
                   <input
@@ -2826,7 +2826,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                 <option value="SEASONAL_DEMAND_SAFETY_BUFFER_BPS">SEASONAL_DEMAND_SAFETY_BUFFER_BPS</option>
               </select>
             </label>
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <label className="text-xs text-slate-700">
                 Integer Value (bps / days / minor)
                 <input

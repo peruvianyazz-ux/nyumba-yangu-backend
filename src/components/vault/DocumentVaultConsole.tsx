@@ -313,7 +313,7 @@ export const DocumentVaultConsole: React.FC<DocumentVaultConsoleProps> = ({
               onChange={(e) => setContractRef(e.target.value)}
               className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs"
             />
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <div>
                 <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
                   Expiry Date

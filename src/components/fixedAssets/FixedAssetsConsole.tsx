@@ -494,7 +494,7 @@ export const FixedAssetsConsole: React.FC<FixedAssetsConsoleProps> = ({
       </div>
 
       {/* Sub-navigation Tabs */}
-      <div className="px-5 py-2.5 border-b border-slate-200 bg-slate-50 flex items-center gap-1 overflow-x-auto">
+      <div className="px-4 sm:px-5 py-2.5 border-b border-slate-200 bg-slate-50 grid grid-cols-2 sm:grid-cols-3 lg:flex lg:flex-wrap items-stretch gap-1.5">
         {(
           [
             { id: 'register', label: 'Asset Register & Setup', icon: Layers },
@@ -510,14 +510,14 @@ export const FixedAssetsConsole: React.FC<FixedAssetsConsoleProps> = ({
               key={t.id}
               type="button"
               onClick={() => setTab(t.id)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+              className={`px-2.5 py-2 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 min-w-0 transition-colors ${
                 tab === t.id
                   ? 'bg-white text-slate-900 border border-slate-200 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
+                  : 'bg-white/60 border border-transparent text-slate-600 hover:text-slate-900'
               }`}
             >
-              <Icon className="w-3.5 h-3.5" />
-              {t.label}
+              <Icon className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">{t.label}</span>
             </button>
           );
         })}
@@ -1045,6 +1045,7 @@ export const FixedAssetsConsole: React.FC<FixedAssetsConsoleProps> = ({
                 <div className="px-3.5 py-2.5 bg-slate-50 border-b border-slate-200 font-bold text-slate-800">
                   Depreciation Run History
                 </div>
+                <div className="w-full min-w-0 overflow-x-auto">
                 <table className="w-full text-xs">
                   <thead>
                     <tr className="border-b border-slate-200 text-slate-500">
@@ -1067,12 +1068,14 @@ export const FixedAssetsConsole: React.FC<FixedAssetsConsoleProps> = ({
                     ))}
                   </tbody>
                 </table>
+                </div>
               </div>
 
               <div className="border border-slate-200 rounded-lg overflow-hidden">
                 <div className="px-3.5 py-2.5 bg-slate-50 border-b border-slate-200 font-bold text-slate-800">
                   Recent Lifecycle Events
                 </div>
+                <div className="w-full min-w-0 overflow-x-auto">
                 <table className="w-full text-xs">
                   <thead>
                     <tr className="border-b border-slate-200 text-slate-500">
@@ -1097,6 +1100,7 @@ export const FixedAssetsConsole: React.FC<FixedAssetsConsoleProps> = ({
                     ))}
                   </tbody>
                 </table>
+                </div>
               </div>
             </div>
           </div>
@@ -1393,6 +1397,7 @@ export const FixedAssetsConsole: React.FC<FixedAssetsConsoleProps> = ({
               <div className="px-3.5 py-2.5 bg-slate-50 border-b border-slate-200 font-bold text-slate-800">
                 Effective-Dated Tax &amp; Policy Rules (Database Rows)
               </div>
+              <div className="w-full min-w-0 overflow-x-auto">
               <table className="w-full text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 text-slate-500">
@@ -1449,6 +1454,7 @@ export const FixedAssetsConsole: React.FC<FixedAssetsConsoleProps> = ({
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
 
             {editingRule && (
@@ -1737,7 +1743,7 @@ export const FixedAssetsConsole: React.FC<FixedAssetsConsoleProps> = ({
 
               {actionModal.kind === 'impair' && (
                 <>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <div>
                       <label className="block font-medium text-slate-600 mb-1">
                         Fair Value Less Costs (KES)
@@ -1777,7 +1783,7 @@ export const FixedAssetsConsole: React.FC<FixedAssetsConsoleProps> = ({
               )}
 
               {actionModal.kind === 'dispose' && (
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <div>
                     <label className="block font-medium text-slate-600 mb-1">
                       Disposal Proceeds (KES)

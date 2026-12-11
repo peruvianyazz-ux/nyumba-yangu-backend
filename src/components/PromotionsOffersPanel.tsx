@@ -263,7 +263,7 @@ export const PromotionsOffersPanel: React.FC<PromotionsOffersPanelProps> = ({
 
         {/* 1-Tap Business Type Filter Bar (Defaults to All) */}
         <div
-          className="flex items-center gap-1.5 overflow-x-auto pb-1 pt-0.5 no-scrollbar"
+          className="grid grid-cols-2 sm:grid-cols-4 md:flex md:flex-wrap items-stretch gap-1.5 pt-0.5"
           role="tablist"
           aria-label="Filter promotions by business type"
         >
@@ -272,7 +272,7 @@ export const PromotionsOffersPanel: React.FC<PromotionsOffersPanelProps> = ({
             role="tab"
             aria-selected={deptFilter === 'All'}
             onClick={() => setDeptFilter('All')}
-            className={`px-3 py-1.5 rounded-[6px] border text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
+            className={`px-2.5 py-1.5 rounded-[6px] border text-[11px] font-semibold min-w-0 truncate text-center transition-colors ${
               deptFilter === 'All'
                 ? 'bg-[#0F5132] border-[#0F5132] text-white'
                 : 'bg-[#FFFFFF] border-[#E5E7EB] text-[#111827] hover:bg-[#F6F6F4]'
@@ -289,7 +289,7 @@ export const PromotionsOffersPanel: React.FC<PromotionsOffersPanelProps> = ({
                 role="tab"
                 aria-selected={active}
                 onClick={() => setDeptFilter(v.id)}
-                className={`px-3 py-1.5 rounded-[6px] border text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                className={`px-2.5 py-1.5 rounded-[6px] border text-[11px] font-semibold min-w-0 truncate text-center transition-colors ${
                   active
                     ? 'bg-[#0F5132] border-[#0F5132] text-white'
                     : 'bg-[#FFFFFF] border-[#E5E7EB] text-[#111827] hover:bg-[#F6F6F4]'

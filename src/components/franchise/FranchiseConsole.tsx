@@ -401,7 +401,7 @@ export const FranchiseConsole: React.FC<FranchiseConsoleProps> = ({
                 <option value="TECH_FEE">POS / ERP Tech Fee (KES)</option>
                 <option value="INITIAL_FRANCHISE_FEE">Initial Franchise Fee (KES)</option>
               </select>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <input
                   type="number"
                   step="0.01"

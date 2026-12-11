@@ -352,7 +352,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                 className="rounded-xl border border-slate-200 bg-white p-5 space-y-3"
               >
                 <h4 className="text-sm font-bold text-slate-900">Add / Update Employee</h4>
-                <div className="grid grid-cols-2 gap-2.5 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                   <input
                     required
                     placeholder="Employee Code (e.g. EMP-001)"
@@ -468,12 +468,12 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                 className="rounded-xl border border-slate-200 bg-white p-5 space-y-3"
               >
                 <h4 className="text-sm font-bold text-slate-900">Assign Employment Contract</h4>
-                <div className="grid grid-cols-2 gap-2.5 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                   <select
                     required
                     value={ctrEmpId}
                     onChange={(e) => setCtrEmpId(e.target.value)}
-                    className="col-span-2 px-3 py-2 rounded-lg border border-slate-200 bg-white"
+                    className="sm:col-span-2 px-3 py-2 rounded-lg border border-slate-200 bg-white"
                   >
                     <option value="">Select Employee...</option>
                     {(overview?.employees || []).map((emp) => (
@@ -808,7 +808,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                 className="rounded-xl border border-slate-200 bg-white p-5 space-y-3"
               >
                 <h4 className="text-sm font-bold text-slate-900">Configure Leave Type</h4>
-                <div className="grid grid-cols-2 gap-2.5 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                   <input
                     required
                     placeholder="Code (ANNUAL)"
@@ -878,7 +878,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                 className="rounded-xl border border-slate-200 bg-white p-5 space-y-3"
               >
                 <h4 className="text-sm font-bold text-slate-900">Submit Leave Request</h4>
-                <div className="grid grid-cols-2 gap-2.5 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                   <select
                     required
                     value={lvReqEmpId}
@@ -924,7 +924,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                     placeholder="Reason"
                     value={lvReqReason}
                     onChange={(e) => setLvReqReason(e.target.value)}
-                    className="col-span-2 px-3 py-2 rounded-lg border border-slate-200"
+                    className="sm:col-span-2 px-3 py-2 rounded-lg border border-slate-200"
                   />
                 </div>
                 <button
@@ -960,7 +960,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                       onNotify('Leave balance initialized', 'ok');
                     });
                   }}
-                  className="grid grid-cols-4 gap-2 text-xs"
+                  className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs"
                 >
                   <select
                     value={lvBalEmpId}
@@ -1000,6 +1000,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                   </button>
                 </form>
               )}
+              <div className="w-full min-w-0 overflow-x-auto">
               <table className="w-full text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 text-slate-500">
@@ -1024,10 +1025,12 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
 
             <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
               <h4 className="text-sm font-bold text-slate-900">Leave Requests</h4>
+              <div className="w-full min-w-0 overflow-x-auto">
               <table className="w-full text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 text-slate-500">
@@ -1081,6 +1084,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           </div>
 
@@ -1190,6 +1194,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
               </form>
             )}
 
+            <div className="w-full min-w-0 overflow-x-auto">
             <table className="w-full text-xs">
               <thead>
                 <tr className="border-b border-slate-200 text-slate-500">
@@ -1214,6 +1219,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                 ))}
               </tbody>
             </table>
+            </div>
           </div>
         </div>
       )}
@@ -1251,7 +1257,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                 <h4 className="text-sm font-bold text-slate-900">
                   Update Effective-Dated Statutory Rule
                 </h4>
-                <div className="grid grid-cols-2 gap-2.5 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                   <select
                     value={statCode}
                     onChange={(e) => {
@@ -1427,7 +1433,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                   Format: <span className="font-mono">lower_kes,upper_kes,rate_bps</span> per line
                   (leave upper blank for top band).
                 </p>
-                <div className="grid grid-cols-2 gap-2.5 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                   <input
                     type="date"
                     value={bandFrom}
@@ -1532,7 +1538,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                       onNotify('Deduction type saved', 'ok');
                     });
                   }}
-                  className="grid grid-cols-2 gap-2 text-xs"
+                  className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs"
                 >
                   <input
                     required
@@ -1590,7 +1596,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                       onNotify('Employee deduction assigned', 'ok');
                     });
                   }}
-                  className="grid grid-cols-2 gap-2 text-xs"
+                  className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs"
                 >
                   <select
                     required
@@ -1937,6 +1943,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
               </form>
             )}
 
+            <div className="w-full min-w-0 overflow-x-auto">
             <table className="w-full text-xs">
               <thead>
                 <tr className="border-b border-slate-200 text-slate-500">
@@ -1961,6 +1968,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                 ))}
               </tbody>
             </table>
+            </div>
           </div>
 
           {/* Statutory Return Export + P9 Annual Tax Card */}
@@ -2136,6 +2144,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
               </form>
             )}
 
+            <div className="w-full min-w-0 overflow-x-auto">
             <table className="w-full text-xs">
               <thead>
                 <tr className="border-b border-slate-200 text-slate-500">
@@ -2189,6 +2198,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                 )}
               </tbody>
             </table>
+            </div>
           </div>
         </div>
       )}

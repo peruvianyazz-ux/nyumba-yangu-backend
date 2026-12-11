@@ -11,13 +11,15 @@ interface UseScrollCollapseOptions {
 
 /**
  * Collapses auxiliary info banners when scrolling down on mobile/tablet viewports,
- * while expanding cleanly on scroll-up or near top of page.
+ * while expanding cleanly on scroll-up or near top of page with a cooldown lock
+ * to prevent layout-shift scroll bounce.
  */
 export function useScrollCollapse(options: UseScrollCollapseOptions = {}): boolean {
-  const { threshold = 52, mobileMaxWidth = 1024, disabled = false } = options;
+  const { threshold = 80, mobileMaxWidth = 1024, disabled = false } = options;
   const [collapsed, setCollapsed] = useState(false);
   const lastYRef = useRef(0);
   const tickingRef = useRef(false);
+  const cooldownUntilRef = useRef(0);
 
   useEffect(() => {
     if (disabled || typeof window === 'undefined') {
@@ -33,18 +35,31 @@ export function useScrollCollapse(options: UseScrollCollapseOptions = {}): boole
         setCollapsed(false);
         return;
       }
+      const now = Date.now();
       const y = window.scrollY || 0;
       const delta = y - lastYRef.current;
+      lastYRef.current = y;
 
-      if (y <= 20) {
-        setCollapsed(false);
-      } else if (delta > 10 && y > threshold) {
-        setCollapsed(true);
-      } else if (delta < -14) {
-        setCollapsed(false);
+      if (now < cooldownUntilRef.current) {
+        return;
       }
 
-      lastYRef.current = y;
+      if (y <= 12) {
+        setCollapsed((prev) => {
+          if (prev) cooldownUntilRef.current = now + 350;
+          return false;
+        });
+      } else if (delta > 16 && y > threshold) {
+        setCollapsed((prev) => {
+          if (!prev) cooldownUntilRef.current = now + 350;
+          return true;
+        });
+      } else if (delta < -20) {
+        setCollapsed((prev) => {
+          if (prev) cooldownUntilRef.current = now + 350;
+          return false;
+        });
+      }
     };
 
     const onScroll = () => {

@@ -335,7 +335,7 @@ export const FulfillmentConsole: React.FC<FulfillmentConsoleProps> = ({
       </div>
 
       {/* Sub-navigation */}
-      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
+      <div className="grid grid-cols-2 sm:grid-cols-4 lg:flex lg:flex-wrap items-stretch gap-2">
         {(
           [
             { id: 'pick_lists', label: `Pick Lists (${pickLists.length})`, icon: ClipboardCheck },
@@ -350,14 +350,14 @@ export const FulfillmentConsole: React.FC<FulfillmentConsoleProps> = ({
               key={item.id}
               type="button"
               onClick={() => setTab(item.id)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold whitespace-nowrap ${
+              className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg border text-xs font-semibold min-w-0 ${
                 tab === item.id
                   ? 'bg-[#ECFDF5] border-[#0F5132] text-[#0F5132]'
                   : 'bg-white border-slate-200 text-slate-600 hover:text-slate-900'
               }`}
             >
-              <Icon className="w-3.5 h-3.5" />
-              {item.label}
+              <Icon className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">{item.label}</span>
             </button>
           );
         })}

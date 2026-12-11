@@ -372,8 +372,8 @@ export const TreasuryFxConsole: React.FC<TreasuryFxConsoleProps> = ({
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
                 <h4 className="text-xs font-bold uppercase tracking-wide text-slate-700">Register Treasury Account</h4>
-                <div className="grid grid-cols-2 gap-2 text-xs">
-                  <input value={tAcctName} onChange={(e) => setTAcctName(e.target.value)} placeholder="Account name (e.g. KCB USD Call)" className="col-span-2 px-2.5 py-1.5 rounded-lg border border-slate-200" />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                  <input value={tAcctName} onChange={(e) => setTAcctName(e.target.value)} placeholder="Account name (e.g. KCB USD Call)" className="sm:col-span-2 px-2.5 py-1.5 rounded-lg border border-slate-200" />
                   <input value={tAcctInst} onChange={(e) => setTAcctInst(e.target.value)} placeholder="Bank / Institution" className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
                   <select value={tAcctKind} onChange={(e) => setTAcctKind(e.target.value as 'CASH' | 'MPESA' | 'BANK' | 'FX_WALLET')} className="px-2.5 py-1.5 rounded-lg border border-slate-200">
                     <option value="BANK">Bank Account</option>
@@ -387,7 +387,7 @@ export const TreasuryFxConsole: React.FC<TreasuryFxConsoleProps> = ({
                     ))}
                   </select>
                   <input value={tAcctCurrency} onChange={(e) => setTAcctCurrency(e.target.value.toUpperCase())} placeholder="Currency (KES/USD/EUR)" className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
-                  <input type="number" step="0.01" value={tAcctBalance} onChange={(e) => setTAcctBalance(e.target.value)} placeholder="Current Balance" className="col-span-2 px-2.5 py-1.5 rounded-lg border border-slate-200" />
+                  <input type="number" step="0.01" value={tAcctBalance} onChange={(e) => setTAcctBalance(e.target.value)} placeholder="Current Balance" className="sm:col-span-2 px-2.5 py-1.5 rounded-lg border border-slate-200" />
                 </div>
                 <button
                   type="button"
@@ -415,7 +415,7 @@ export const TreasuryFxConsole: React.FC<TreasuryFxConsoleProps> = ({
 
               <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
                 <h4 className="text-xs font-bold uppercase tracking-wide text-slate-700">Schedule Short-Term Liquidity Item</h4>
-                <div className="grid grid-cols-2 gap-2 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
                   <select value={liqDir} onChange={(e) => setLiqDir(e.target.value as 'INFLOW' | 'OUTFLOW')} className="px-2.5 py-1.5 rounded-lg border border-slate-200">
                     <option value="INFLOW">Inflow</option>
                     <option value="OUTFLOW">Outflow</option>
@@ -613,7 +613,7 @@ export const TreasuryFxConsole: React.FC<TreasuryFxConsoleProps> = ({
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
               <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5">
                 <h4 className="text-xs font-bold uppercase tracking-wide text-slate-800">1. Per-Transaction FX Journal</h4>
-                <div className="grid grid-cols-2 gap-2 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
                   <input type="date" value={fxJDate} onChange={(e) => setFxJDate(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
                   <input value={fxJCur} onChange={(e) => setFxJCur(e.target.value.toUpperCase())} placeholder="Currency (USD)" className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
                   <input type="number" step="0.0001" value={fxJRate} onChange={(e) => setFxJRate(e.target.value)} placeholder="Rate (blank=effective DB)" className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
@@ -628,7 +628,7 @@ export const TreasuryFxConsole: React.FC<TreasuryFxConsoleProps> = ({
                       <option key={c.account_code} value={c.account_code}>Cr {c.account_code} · {c.name}</option>
                     ))}
                   </select>
-                  <input value={fxJMemo} onChange={(e) => setFxJMemo(e.target.value)} placeholder="Journal Memo" className="col-span-2 px-2.5 py-1.5 rounded-lg border border-slate-200" />
+                  <input value={fxJMemo} onChange={(e) => setFxJMemo(e.target.value)} placeholder="Journal Memo" className="sm:col-span-2 px-2.5 py-1.5 rounded-lg border border-slate-200" />
                 </div>
                 <button
                   type="button"
@@ -660,8 +660,8 @@ export const TreasuryFxConsole: React.FC<TreasuryFxConsoleProps> = ({
 
               <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5">
                 <h4 className="text-xs font-bold uppercase tracking-wide text-slate-800">2. Realised FX Settlement</h4>
-                <div className="grid grid-cols-2 gap-2 text-xs">
-                  <select value={settleDir} onChange={(e) => setSettleDir(e.target.value as 'RECEIVABLE_COLLECTION' | 'PAYABLE_PAYMENT')} className="col-span-2 px-2.5 py-1.5 rounded-lg border border-slate-200">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                  <select value={settleDir} onChange={(e) => setSettleDir(e.target.value as 'RECEIVABLE_COLLECTION' | 'PAYABLE_PAYMENT')} className="sm:col-span-2 px-2.5 py-1.5 rounded-lg border border-slate-200">
                     <option value="RECEIVABLE_COLLECTION">Receivable Collection (AR)</option>
                     <option value="PAYABLE_PAYMENT">Payable Payment (AP)</option>
                   </select>
@@ -707,17 +707,17 @@ export const TreasuryFxConsole: React.FC<TreasuryFxConsoleProps> = ({
 
               <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5">
                 <h4 className="text-xs font-bold uppercase tracking-wide text-slate-800">3. Month-End Unrealised Revaluation</h4>
-                <div className="grid grid-cols-2 gap-2 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
                   <input type="date" value={revalDate} onChange={(e) => setRevalDate(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
                   <input value={revalCur} onChange={(e) => setRevalCur(e.target.value.toUpperCase())} placeholder="Position Currency" className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
-                  <select value={revalAcct} onChange={(e) => setRevalAcct(e.target.value)} className="col-span-2 px-2.5 py-1.5 rounded-lg border border-slate-200">
+                  <select value={revalAcct} onChange={(e) => setRevalAcct(e.target.value)} className="sm:col-span-2 px-2.5 py-1.5 rounded-lg border border-slate-200">
                     {monetaryCoaAccounts.map((c) => (
                       <option key={c.account_code} value={c.account_code}>{c.account_code} · {c.name}</option>
                     ))}
                   </select>
                   <input type="number" step="0.01" value={revalForeignBal} onChange={(e) => setRevalForeignBal(e.target.value)} placeholder="Foreign Balance" className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
                   <input type="number" step="0.01" value={revalCarryingBal} onChange={(e) => setRevalCarryingBal(e.target.value)} placeholder="Carrying KES Bal" className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
-                  <input type="number" step="0.0001" value={revalClosingRate} onChange={(e) => setRevalClosingRate(e.target.value)} placeholder="Closing Rate (blank=DB)" className="col-span-2 px-2.5 py-1.5 rounded-lg border border-slate-200" />
+                  <input type="number" step="0.0001" value={revalClosingRate} onChange={(e) => setRevalClosingRate(e.target.value)} placeholder="Closing Rate (blank=DB)" className="sm:col-span-2 px-2.5 py-1.5 rounded-lg border border-slate-200" />
                 </div>
                 <button
                   type="button"

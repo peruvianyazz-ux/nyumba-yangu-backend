@@ -1552,7 +1552,7 @@ export const CustomerLedgerConsole: React.FC<CustomerLedgerConsoleProps> = ({
                   ))}
                 </select>
               </label>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <label className="space-y-1">
                   <span className="text-[11px] font-semibold text-slate-600">Write-Off Date</span>
                   <input
@@ -1927,14 +1927,14 @@ export const CustomerLedgerConsole: React.FC<CustomerLedgerConsoleProps> = ({
                 {dunningRules.map((r) => (
                   <div
                     key={r.id}
-                    className="flex items-center justify-between gap-2 py-1.5 border-b border-slate-100"
+                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 py-2 border-b border-slate-100"
                   >
-                    <div>
+                    <div className="min-w-0 flex-1 break-words">
                       <span className="font-mono font-bold">{r.stage_code}</span> ({r.days_overdue_min}–
                       {r.days_overdue_max ?? '∞'}d) · eff {r.effective_from}
                     </div>
                     <span
-                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 self-start sm:self-center whitespace-nowrap ${
                         r.verification_status === 'NEEDS_VERIFICATION'
                           ? 'bg-amber-50 text-amber-800 border border-amber-200'
                           : 'bg-emerald-50 text-emerald-700'

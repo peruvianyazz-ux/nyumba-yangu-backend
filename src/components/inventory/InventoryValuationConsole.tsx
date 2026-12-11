@@ -232,7 +232,7 @@ export const InventoryValuationConsole: React.FC<InventoryValuationConsoleProps>
           </h3>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg overflow-x-auto">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-stretch gap-1 p-1 bg-slate-100 rounded-lg w-full sm:w-auto">
             {(
               [
                 { id: 'overview', label: 'Valuation & Layers', icon: Layers },
@@ -247,14 +247,14 @@ export const InventoryValuationConsole: React.FC<InventoryValuationConsoleProps>
                   key={t.id}
                   type="button"
                   onClick={() => setTab(t.id)}
-                  className={`px-3 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                  className={`px-2.5 py-2 rounded-md text-xs font-semibold inline-flex items-center justify-center gap-1.5 min-w-0 transition-colors ${
                     tab === t.id
                       ? 'bg-white text-slate-900 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  <Icon className="w-3.5 h-3.5" />
-                  {t.label}
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{t.label}</span>
                 </button>
               );
             })}
@@ -503,7 +503,7 @@ export const InventoryValuationConsole: React.FC<InventoryValuationConsoleProps>
               }}
               className="space-y-3 text-xs"
             >
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">
                     Category (* for all)
@@ -532,7 +532,7 @@ export const InventoryValuationConsole: React.FC<InventoryValuationConsoleProps>
                   </select>
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Effective From</label>
                   <input
@@ -630,7 +630,7 @@ export const InventoryValuationConsole: React.FC<InventoryValuationConsoleProps>
               }}
               className="space-y-3 text-xs"
             >
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">SKU</label>
                   <select
@@ -663,7 +663,7 @@ export const InventoryValuationConsole: React.FC<InventoryValuationConsoleProps>
                   />
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Effective From</label>
                   <input
@@ -780,7 +780,7 @@ export const InventoryValuationConsole: React.FC<InventoryValuationConsoleProps>
                     'Posted inventory receipt & updated cost layers'
                   );
                 }}
-                className="grid grid-cols-2 gap-3 text-xs"
+                className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs"
               >
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Qty</label>
@@ -863,7 +863,7 @@ export const InventoryValuationConsole: React.FC<InventoryValuationConsoleProps>
                     'Posted inventory issue & COGS journal'
                   );
                 }}
-                className="grid grid-cols-2 gap-3 text-xs"
+                className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs"
               >
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Issue Qty</label>
@@ -929,7 +929,7 @@ export const InventoryValuationConsole: React.FC<InventoryValuationConsoleProps>
                     'Allocated landed cost across cost layers'
                   );
                 }}
-                className="grid grid-cols-3 gap-2.5 text-xs"
+                className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs"
               >
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Basis</label>
@@ -1041,7 +1041,7 @@ export const InventoryValuationConsole: React.FC<InventoryValuationConsoleProps>
                     'Posted governed stock adjustment'
                   );
                 }}
-                className="grid grid-cols-3 gap-2.5 text-xs border-b border-slate-100 pb-4"
+                className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs border-b border-slate-100 pb-4"
               >
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Qty Δ</label>
@@ -1110,7 +1110,7 @@ export const InventoryValuationConsole: React.FC<InventoryValuationConsoleProps>
                     'Assessed & posted NRV write-down'
                   );
                 }}
-                className="grid grid-cols-3 gap-2.5 text-xs"
+                className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs"
               >
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Est. Sell (KES)</label>
@@ -1188,7 +1188,7 @@ export const InventoryValuationConsole: React.FC<InventoryValuationConsoleProps>
                   'Dispatched shipment into Goods in Transit (1310)'
                 );
               }}
-              className="grid grid-cols-2 gap-2.5 text-xs border-b border-slate-100 pb-4"
+              className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs border-b border-slate-100 pb-4"
             >
               <div>
                 <label className="block font-medium text-slate-600 mb-1">SKU</label>
@@ -1278,7 +1278,7 @@ export const InventoryValuationConsole: React.FC<InventoryValuationConsoleProps>
                   'Received GIT shipment into warehouse inventory'
                 );
               }}
-              className="grid grid-cols-3 gap-2.5 text-xs"
+              className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs"
             >
               <div>
                 <label className="block font-medium text-slate-600 mb-1">GIT ID *</label>
@@ -1353,7 +1353,7 @@ export const InventoryValuationConsole: React.FC<InventoryValuationConsoleProps>
                   `Recorded consignment action: ${cnsAction}`
                 );
               }}
-              className="grid grid-cols-2 gap-3 text-xs"
+              className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs"
             >
               <div>
                 <label className="block font-medium text-slate-600 mb-1">Action</label>

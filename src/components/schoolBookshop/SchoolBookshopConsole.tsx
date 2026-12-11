@@ -933,7 +933,7 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
         </div>
 
         {/* Sub-Tab Bar */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 border-t border-[#E2E8F0] pt-3">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:flex lg:flex-wrap items-stretch gap-1.5 border-t border-[#E2E8F0] pt-3">
           {tabs.map((t) => {
             const Icon = t.icon;
             const active = subTab === t.id;
@@ -942,14 +942,14 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                 key={t.id}
                 type="button"
                 onClick={() => setSubTab(t.id)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] text-xs font-semibold whitespace-nowrap transition-colors ${
+                className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-[6px] text-xs font-semibold min-w-0 transition-colors ${
                   active
                     ? 'bg-[#0F5132] text-white'
                     : 'border border-[#E2E8F0] bg-[#FFFFFF] text-[#334155] hover:bg-[#F8FAFC]'
                 }`}
               >
                 <Icon className="w-3.5 h-3.5 shrink-0" />
-                <span>{t.label}</span>
+                <span className="truncate">{t.label}</span>
               </button>
             );
           })}
@@ -1430,7 +1430,7 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                       className="w-full px-2.5 py-2 rounded-[6px] border border-[#CBD5E1]"
                     />
                   </label>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <label className="block">
                       <span className="block font-semibold text-[#334155] mb-1">Term</span>
                       <input
@@ -1668,7 +1668,7 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                     className="w-full px-2.5 py-2 rounded-[6px] border border-[#CBD5E1]"
                   />
                 </label>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <label className="block">
                     <span className="block font-semibold text-[#334155] mb-1">Unit</span>
                     <input
@@ -1729,7 +1729,7 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                     className="w-full px-2.5 py-2 rounded-[6px] border border-[#CBD5E1] font-mono"
                   />
                 </label>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <label className="block">
                     <span className="block font-semibold text-[#334155] mb-1">Term Marker</span>
                     <select
@@ -1985,7 +1985,7 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                         })}
                     </select>
                   </label>
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <label className="block">
                       <span className="block font-semibold text-[#334155] mb-1">Payment Method</span>
                       <select
@@ -2150,7 +2150,7 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                       className="w-full px-2.5 py-2 rounded-[6px] border border-[#CBD5E1] font-mono uppercase"
                     />
                   </label>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <label className="block">
                       <span className="block font-semibold text-[#334155] mb-1">Term</span>
                       <input

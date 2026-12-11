@@ -1775,13 +1775,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4">
           <div className="w-full max-w-2xl bg-white rounded-3xl border border-slate-200 flex flex-col max-h-[85vh] shadow-2xl">
             <div className="p-5 border-b border-slate-200 flex items-center justify-between gap-4">
-              <div className="flex items-center gap-2 overflow-x-auto">
+              <div className="grid grid-cols-3 sm:flex sm:flex-wrap items-stretch gap-1.5 min-w-0 flex-1">
                 {(['setup', 'privacy', 'terms'] as const).map((tab) => (
                   <button
                     key={tab}
                     type="button"
                     onClick={() => setLegalTab(tab)}
-                    className={`px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                    className={`px-2.5 sm:px-3.5 py-2 rounded-xl text-xs font-semibold min-w-0 truncate text-center transition-colors ${
                       legalTab === tab ? `${accentBg} text-white` : 'text-slate-600 hover:bg-slate-100'
                     }`}
                   >

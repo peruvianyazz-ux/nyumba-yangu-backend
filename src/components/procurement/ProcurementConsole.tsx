@@ -619,7 +619,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
               className="lg:col-span-5 rounded-xl border border-slate-200 bg-white p-4 space-y-3 text-xs"
             >
               <h4 className="text-sm font-bold text-slate-900">New Purchase Requisition</h4>
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Department</label>
                   <input
@@ -900,7 +900,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
                   ))}
                 </select>
               </div>
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">PO Date</label>
                   <input
@@ -1260,7 +1260,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
                   ))}
                 </select>
               </div>
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Received Date</label>
                   <input
@@ -1298,7 +1298,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
                             Open {remaining} / {ln.qty_ordered}
                           </span>
                         </div>
-                        <div className="grid grid-cols-3 gap-2">
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                           <div>
                             <label className="block text-[10px] text-slate-500">Delivered</label>
                             <input
@@ -1430,7 +1430,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
                   ))}
                 </select>
               </div>
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Supplier Bill No *</label>
                   <input
@@ -1467,7 +1467,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
                             PO {ln.qty_ordered} · Rec {ln.qty_received} @ {fmtMinorKes(ln.unit_cost_minor)}
                           </span>
                         </div>
-                        <div className="grid grid-cols-2 gap-2">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                           <div>
                             <label className="block text-[10px] text-slate-500">Bill Qty</label>
                             <input
@@ -1699,7 +1699,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
                   onChange={(e) => setQuoteItemName(e.target.value)}
                   className="w-full px-2.5 py-2 rounded-lg border border-slate-200"
                 />
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <input
                     type="number"
                     required
@@ -1839,25 +1839,28 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
             <h4 className="text-sm font-bold text-slate-900">Effective-Dated Procurement Rules</h4>
             <div className="space-y-2">
               {rules.map((r) => (
-                <div key={r.id} className="rounded-lg border border-slate-200 p-2.5 flex items-start justify-between gap-2">
-                  <div>
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-mono font-semibold text-slate-900">{r.rule_key}</span>
+                <div
+                  key={r.id}
+                  className="rounded-lg border border-slate-200 p-2.5 flex flex-col sm:flex-row sm:items-start justify-between gap-2 overflow-hidden"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-mono font-semibold text-slate-900 break-all">{r.rule_key}</span>
                       {r.verification_status === 'NEEDS_VERIFICATION' ? (
-                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-semibold">
-                          <AlertTriangle className="w-2.5 h-2.5" /> NEEDS_VERIFICATION
+                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-semibold shrink-0 whitespace-nowrap">
+                          <AlertTriangle className="w-2.5 h-2.5 shrink-0" /> NEEDS_VERIFICATION
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-semibold">
-                          <CheckCircle2 className="w-2.5 h-2.5" /> VERIFIED
+                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-semibold shrink-0 whitespace-nowrap">
+                          <CheckCircle2 className="w-2.5 h-2.5 shrink-0" /> VERIFIED
                         </span>
                       )}
                     </div>
-                    <p className="text-[11px] text-slate-500 mt-0.5">
+                    <p className="text-[11px] text-slate-500 mt-0.5 break-words">
                       Effective {r.effective_from} · {r.note || ''}
                     </p>
                   </div>
-                  <span className="font-mono font-bold text-slate-900 shrink-0">
+                  <span className="font-mono font-bold text-slate-900 shrink-0 whitespace-nowrap">
                     {r.unit === 'minor'
                       ? fmtMinorKes(r.value_int)
                       : r.unit === 'bps'
@@ -1885,7 +1888,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
                   <option value="SUPPLIER_WEIGHT_PRICE_BPS">SUPPLIER_WEIGHT_PRICE_BPS (bps)</option>
                   <option value="REORDER_MAX_DRAFT_LINES">REORDER_MAX_DRAFT_LINES (count)</option>
                 </select>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <input
                     type="number"
                     required

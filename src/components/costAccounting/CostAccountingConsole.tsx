@@ -867,7 +867,7 @@ export const CostAccountingConsole: React.FC<CostAccountingConsoleProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <form onSubmit={handleCreateCostCentre} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
             <h3 className="text-sm font-bold text-slate-900">Create Cost / Profit / Service Centre</h3>
-            <div className="grid grid-cols-2 gap-2.5 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
               <label className="space-y-1">
                 <span className="text-slate-600 font-medium">Code</span>
                 <input value={ccCode} onChange={(e) => setCcCode(e.target.value)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5" required />
@@ -882,7 +882,7 @@ export const CostAccountingConsole: React.FC<CostAccountingConsoleProps> = ({
                   <option value="SERVICE">SERVICE</option>
                 </select>
               </label>
-              <label className="col-span-2 space-y-1">
+              <label className="sm:col-span-2 space-y-1">
                 <span className="text-slate-600 font-medium">Name</span>
                 <input value={ccName} onChange={(e) => setCcName(e.target.value)} placeholder="e.g. Logistics & Cold Chain" className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5" required />
               </label>
@@ -906,7 +906,7 @@ export const CostAccountingConsole: React.FC<CostAccountingConsoleProps> = ({
 
           <form onSubmit={handlePostReallocation} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
             <h3 className="text-sm font-bold text-slate-900">Post Overhead Reallocation Journal</h3>
-            <div className="grid grid-cols-2 gap-2.5 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
               <label className="space-y-1">
                 <span className="text-slate-600 font-medium">From Cost Centre</span>
                 <select value={allocFromCc} onChange={(e) => setAllocFromCc(e.target.value)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5">
@@ -974,7 +974,7 @@ export const CostAccountingConsole: React.FC<CostAccountingConsoleProps> = ({
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <form onSubmit={handleSaveJob} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
               <h3 className="text-sm font-bold text-slate-900">Create Job / Project</h3>
-              <div className="grid grid-cols-2 gap-2.5 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                 <label className="space-y-1">
                   <span className="text-slate-600 font-medium">Job Code</span>
                   <input value={jobCode} onChange={(e) => setJobCode(e.target.value)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5" required />
@@ -983,7 +983,7 @@ export const CostAccountingConsole: React.FC<CostAccountingConsoleProps> = ({
                   <span className="text-slate-600 font-medium">Contract Price (KES)</span>
                   <input value={jobContractKes} onChange={(e) => setJobContractKes(e.target.value)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 tabular-nums" />
                 </label>
-                <label className="col-span-2 space-y-1">
+                <label className="sm:col-span-2 space-y-1">
                   <span className="text-slate-600 font-medium">Project Name</span>
                   <input value={jobName} onChange={(e) => setJobName(e.target.value)} placeholder="e.g. Borehole Solar Installation" className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5" required />
                 </label>
@@ -1003,8 +1003,8 @@ export const CostAccountingConsole: React.FC<CostAccountingConsoleProps> = ({
 
             <form onSubmit={handlePostJobEntry} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
               <h3 className="text-sm font-bold text-slate-900">Post Job Cost / WIP Close / Revenue</h3>
-              <div className="grid grid-cols-2 gap-2.5 text-xs">
-                <label className="col-span-2 space-y-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                <label className="sm:col-span-2 space-y-1">
                   <span className="text-slate-600 font-medium">Job</span>
                   <select value={selectedJobId} onChange={(e) => setSelectedJobId(e.target.value)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5">
                     {jobs.map((j) => (
@@ -1035,7 +1035,7 @@ export const CostAccountingConsole: React.FC<CostAccountingConsoleProps> = ({
                   <span className="text-slate-600 font-medium">Date</span>
                   <input type="date" value={jobEntryDate} onChange={(e) => setJobEntryDate(e.target.value)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5" />
                 </label>
-                <label className="col-span-2 space-y-1">
+                <label className="sm:col-span-2 space-y-1">
                   <span className="text-slate-600 font-medium">Description</span>
                   <input value={jobEntryDesc} onChange={(e) => setJobEntryDesc(e.target.value)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5" />
                 </label>
@@ -1087,7 +1087,7 @@ export const CostAccountingConsole: React.FC<CostAccountingConsoleProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <form onSubmit={handleSaveAbcPool} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
             <h3 className="text-sm font-bold text-slate-900">Define ABC Activity Cost Pool</h3>
-            <div className="grid grid-cols-2 gap-2.5 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
               <label className="space-y-1">
                 <span className="text-slate-600 font-medium">Pool Code</span>
                 <input value={abcCode} onChange={(e) => setAbcCode(e.target.value)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5" required />
@@ -1096,7 +1096,7 @@ export const CostAccountingConsole: React.FC<CostAccountingConsoleProps> = ({
                 <span className="text-slate-600 font-medium">Pool Cost (KES)</span>
                 <input value={abcPoolCostKes} onChange={(e) => setAbcPoolCostKes(e.target.value)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 tabular-nums" required />
               </label>
-              <label className="col-span-2 space-y-1">
+              <label className="sm:col-span-2 space-y-1">
                 <span className="text-slate-600 font-medium">Activity Name</span>
                 <input value={abcName} onChange={(e) => setAbcName(e.target.value)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5" required />
               </label>
@@ -1116,7 +1116,7 @@ export const CostAccountingConsole: React.FC<CostAccountingConsoleProps> = ({
 
           <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
             <h3 className="text-sm font-bold text-slate-900">Allocate ABC Pool to Cost Objects</h3>
-            <div className="grid grid-cols-2 gap-2 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
               <label className="space-y-1">
                 <span className="text-slate-600 font-medium">Pool</span>
                 <select value={selectedPoolId} onChange={(e) => setSelectedPoolId(e.target.value)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5">
@@ -1135,7 +1135,7 @@ export const CostAccountingConsole: React.FC<CostAccountingConsoleProps> = ({
                   <option value="DEPARTMENT">DEPARTMENT</option>
                 </select>
               </label>
-              <label className="col-span-2 space-y-1">
+              <label className="sm:col-span-2 space-y-1">
                 <span className="text-slate-600 font-medium">Targets (`id|name|driver_qty` per line)</span>
                 <textarea rows={3} value={abcTargetsText} onChange={(e) => setAbcTargetsText(e.target.value)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 font-mono" />
               </label>
@@ -1195,7 +1195,7 @@ export const CostAccountingConsole: React.FC<CostAccountingConsoleProps> = ({
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <form onSubmit={handleSaveStdCard} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
               <h3 className="text-sm font-bold text-slate-900">Standard Cost Card</h3>
-              <div className="grid grid-cols-2 gap-2 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
                 <label className="space-y-1">
                   <span className="text-slate-600 font-medium">SKU ID</span>
                   <input value={scSkuId} onChange={(e) => setScSkuId(e.target.value)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5" required />
@@ -1228,7 +1228,7 @@ export const CostAccountingConsole: React.FC<CostAccountingConsoleProps> = ({
                   <span className="text-slate-600 font-medium">Std Fixed OH (KES/hr)</span>
                   <input value={scFixOhRateKes} onChange={(e) => setScFixOhRateKes(e.target.value)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 tabular-nums" />
                 </label>
-                <label className="col-span-2 space-y-1">
+                <label className="sm:col-span-2 space-y-1">
                   <span className="text-slate-600 font-medium">Budgeted Output Units</span>
                   <input value={scBudgetUnits} onChange={(e) => setScBudgetUnits(e.target.value)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 tabular-nums" />
                 </label>
@@ -1240,8 +1240,8 @@ export const CostAccountingConsole: React.FC<CostAccountingConsoleProps> = ({
 
             <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
               <h3 className="text-sm font-bold text-slate-900">Actual Run &amp; 8-Way Variance Analysis</h3>
-              <div className="grid grid-cols-2 gap-2 text-xs">
-                <label className="col-span-2 space-y-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                <label className="sm:col-span-2 space-y-1">
                   <span className="text-slate-600 font-medium">Select Standard Card</span>
                   <select value={selectedCardId} onChange={(e) => setSelectedCardId(e.target.value)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5">
                     {stdCards.map((c) => (
@@ -1350,7 +1350,7 @@ export const CostAccountingConsole: React.FC<CostAccountingConsoleProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
           <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5 text-xs">
             <h3 className="text-sm font-bold text-slate-900">Costing &amp; CVP Parameters</h3>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <label className="space-y-1">
                 <span className="text-slate-600">Opening Inv Units</span>
                 <input value={cvpOpenUnits} onChange={(e) => setCvpOpenUnits(e.target.value)} className="w-full rounded-lg border border-slate-200 px-2 py-1 tabular-nums" />
@@ -1468,7 +1468,7 @@ export const CostAccountingConsole: React.FC<CostAccountingConsoleProps> = ({
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <form onSubmit={handleSaveTpPolicy} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
               <h3 className="text-sm font-bold text-slate-900">Transfer Pricing Policy</h3>
-              <div className="grid grid-cols-2 gap-2 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
                 <label className="space-y-1">
                   <span className="text-slate-600">Code</span>
                   <input value={tpPolicyCode} onChange={(e) => setTpPolicyCode(e.target.value)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5" required />
@@ -1498,7 +1498,7 @@ export const CostAccountingConsole: React.FC<CostAccountingConsoleProps> = ({
 
             <form onSubmit={handlePostTransfer} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
               <h3 className="text-sm font-bold text-slate-900">Post Inter-Branch Transfer Pricing</h3>
-              <div className="grid grid-cols-2 gap-2 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
                 <label className="space-y-1">
                   <span className="text-slate-600">From Branch</span>
                   <select value={tpFromBranch} onChange={(e) => setTpFromBranch(e.target.value)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5">
@@ -1607,8 +1607,8 @@ export const CostAccountingConsole: React.FC<CostAccountingConsoleProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <form onSubmit={handleSaveRule} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
             <h3 className="text-sm font-bold text-slate-900">Update Effective-Dated Cost / Regulatory Rule</h3>
-            <div className="grid grid-cols-2 gap-2 text-xs">
-              <label className="col-span-2 space-y-1">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+              <label className="sm:col-span-2 space-y-1">
                 <span className="text-slate-600">Rule Code</span>
                 <select value={ruleCode} onChange={(e) => setRuleCode(e.target.value)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5">
                   <option value="INTERBRANCH_TRANSFER_TAX_BPS">INTERBRANCH_TRANSFER_TAX_BPS</option>

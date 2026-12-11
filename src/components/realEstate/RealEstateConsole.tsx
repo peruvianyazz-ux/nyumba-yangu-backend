@@ -799,7 +799,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                 onChange={(e) => setLlName(e.target.value)}
                 className="w-full px-2.5 py-2 rounded-lg border border-slate-300"
               />
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <input
                   type="text"
                   placeholder="Phone (07...)"
@@ -815,7 +815,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                   className="px-2.5 py-2 rounded-lg border border-slate-300"
                 />
               </div>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <select
                   value={llPayoutMethod}
                   onChange={(e) => setLlPayoutMethod(e.target.value as RealEstatePaymentMethod)}
@@ -867,7 +867,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                 onChange={(e) => setPropName(e.target.value)}
                 className="w-full px-2.5 py-2 rounded-lg border border-slate-300"
               />
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <select
                   value={propType}
                   onChange={(e) => setPropType(e.target.value as RealEstatePropertyType)}
@@ -887,7 +887,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                   <option value="SALE_LISTING_ONLY">For Sale (Listings Only)</option>
                 </select>
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <select
                   value={propLandlordId}
                   onChange={(e) => setPropLandlordId(e.target.value)}
@@ -906,7 +906,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                   className="px-2.5 py-2 rounded-lg border border-slate-300"
                 />
               </div>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <input
                   type="text"
                   placeholder="County"
@@ -931,7 +931,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                   className="px-2.5 py-2 rounded-lg border border-slate-300 font-mono"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <input
                   type="number"
                   min="0"
@@ -1000,7 +1000,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                   </option>
                 ))}
               </select>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <input
                   type="text"
                   required
@@ -1019,7 +1019,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                   ))}
                 </select>
               </div>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <input
                   type="number"
                   min="0"
@@ -1048,7 +1048,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                   className="px-2.5 py-2 rounded-lg border border-slate-300 font-mono"
                 />
               </div>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <input
                   type="number"
                   min="0"
@@ -1077,7 +1077,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                   className="px-2.5 py-2 rounded-lg border border-slate-300 font-mono"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <input
                   type="text"
                   placeholder="Water Meter No"
@@ -1402,7 +1402,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                   </option>
                 ))}
               </select>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <input
                   type="date"
                   required
@@ -1429,7 +1429,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                   className="px-2 py-2 rounded-lg border border-slate-300 font-mono"
                 />
               </div>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <input
                   type="number"
                   min="0"
@@ -1494,7 +1494,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                   </option>
                 ))}
               </select>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <select
                   value={depType}
                   onChange={(e) => setDepType(e.target.value as RealEstateDepositMovementType)}
@@ -1770,7 +1770,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                   </option>
                 ))}
               </select>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <input
                   type="number"
                   required
@@ -1813,7 +1813,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                 <Gauge className="w-4 h-4 text-[#0F5132]" />
                 Utility Billing from Meter Readings
               </h3>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <select
                   required
                   value={mtrUnitId}
@@ -1838,7 +1838,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                   <option value="OTHER">OTHER</option>
                 </select>
               </div>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <input
                   type="number"
                   min="0"
@@ -1909,7 +1909,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                 onChange={(e) => setScDesc(e.target.value)}
                 className="w-full px-2.5 py-2 rounded-lg border border-slate-300"
               />
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <select
                   value={scMethod}
                   onChange={(e) => setScMethod(e.target.value as ServiceChargeAllocationMethod)}
@@ -2135,7 +2135,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                 <Wrench className="w-4 h-4 text-[#0F5132]" />
                 Log / Complete Property Maintenance Request
               </h3>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <select
                   required
                   value={mntPropId}
@@ -2168,7 +2168,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                 onChange={(e) => setMntTitle(e.target.value)}
                 className="w-full px-2.5 py-2 rounded-lg border border-slate-300"
               />
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <select
                   value={mntCat}
                   onChange={(e) => setMntCat(e.target.value as MaintenanceCategory)}
@@ -2203,7 +2203,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                   <option value="MANAGEMENT">Management Opex</option>
                 </select>
               </div>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <input
                   type="text"
                   placeholder="Contractor / Vendor"
@@ -2268,7 +2268,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                     </option>
                   ))}
               </select>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <input
                   type="text"
                   readOnly
@@ -2600,7 +2600,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                   </option>
                 ))}
               </select>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 {POLICY_LABELS[polKey].isText ? (
                   <input
                     type="text"

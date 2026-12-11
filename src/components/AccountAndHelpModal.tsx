@@ -535,19 +535,19 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
       <div className="w-full max-w-3xl bg-white rounded-3xl border border-slate-200 shadow-2xl flex flex-col max-h-[92vh]">
         {/* Modal Header & Tabs */}
         <div className="px-3.5 sm:px-5 py-3.5 sm:py-4 border-b border-slate-200 flex items-center justify-between gap-2 sm:gap-3 shrink-0">
-          <div className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto min-w-0">
+          <div className="grid grid-cols-3 sm:flex sm:flex-wrap items-stretch gap-1 sm:gap-1.5 min-w-0 flex-1">
             <button
               type="button"
               onClick={() => {
                 setFeedback(null);
                 setTab('account');
               }}
-              className={`inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 ${
+              className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold min-w-0 ${
                 tab === 'account' ? 'bg-[#1F5FCF] text-white' : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
               <User className="w-3.5 h-3.5 shrink-0" />
-              <span>
+              <span className="truncate">
                 Settings<span className="hidden sm:inline"> &amp; Account</span>
               </span>
             </button>
@@ -557,12 +557,12 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                 setFeedback(null);
                 setTab('help');
               }}
-              className={`inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 ${
+              className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold min-w-0 ${
                 tab === 'help' ? 'bg-[#1F5FCF] text-white' : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
               <FileText className="w-3.5 h-3.5 shrink-0" />
-              <span>Help &amp; Legal</span>
+              <span className="truncate">Help &amp; Legal</span>
             </button>
             {session.admin && (
               <button
@@ -571,12 +571,12 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                   setFeedback(null);
                   setTab('admin');
                 }}
-                className={`inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 ${
+                className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold min-w-0 ${
                   tab === 'admin' ? 'bg-[#1F5FCF] text-white' : 'text-slate-600 hover:bg-slate-100'
                 }`}
               >
                 <Shield className="w-3.5 h-3.5 shrink-0" />
-                <span>
+                <span className="truncate">
                   Admin<span className="hidden sm:inline"> Console</span>
                 </span>
               </button>
@@ -1238,7 +1238,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                   )}
                 </div>
 
-                <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:flex md:flex-wrap items-stretch gap-1.5">
                   {(
                     [
                       ['setup', 'Setup & Accounts'],
@@ -1256,7 +1256,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                         setHelpQuery('');
                         setHelpSection(secKey);
                       }}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                      className={`px-2.5 py-2 rounded-xl text-xs font-semibold min-w-0 truncate text-center transition-colors ${
                         !helpQuery.trim() && helpSection === secKey
                           ? 'bg-slate-900 text-white'
                           : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
