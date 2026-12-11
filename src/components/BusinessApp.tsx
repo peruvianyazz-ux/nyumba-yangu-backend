@@ -825,6 +825,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     subTab?: string;
     nonce: number;
   } | null>(null);
+  const [complianceDeskLink, setComplianceDeskLink] = useState<{ nonce: number } | null>(null);
 
   // KRA eTIMS, Multi-Tenant Shop Daraja STK & Offline POS Batches
   const [etimsConfig, setEtimsConfig] = useState<EtimsVendorConfig>(() => defaultEtimsConfig());
@@ -17640,9 +17641,16 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                 profile={profile}
                 isStoreApp={isStoreApp}
                 isReadOnlyRole={isReadOnlyFinanceRole}
+                actorRole={activeCashier?.role || (session.admin ? 'admin' : 'owner')}
+                staffHeaders={
+                  activeCashier
+                    ? { staffId: activeCashier.id, staffRole: activeCashier.role }
+                    : undefined
+                }
                 mediaStorageMode={mediaStorageMode}
                 requestedHardwareLink={hardwareDeskLink}
                 requestedVerticalLink={verticalDeskLink}
+                requestedComplianceLink={complianceDeskLink}
                 onUpdateProfile={(patch) =>
                   handleSaveProfileControls(patch, 'Storefront & Affiliate settings updated')
                 }
@@ -17924,6 +17932,28 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       </div>
                       <span className="text-xs font-semibold text-[#0F172A] leading-snug">
                         KRA eTIMS Setup
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setComplianceDeskLink({ nonce: Date.now() });
+                        selectTab('erp');
+                      }}
+                      className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start gap-2 text-left transition-colors"
+                    >
+                      <div
+                        className="w-8 h-8 rounded-[6px] border flex items-center justify-center"
+                        style={{
+                          background: vertical.theme.tintBgCss,
+                          borderColor: vertical.theme.tintBorderCss,
+                        }}
+                      >
+                        <ShieldCheck className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
+                      </div>
+                      <span className="text-xs font-semibold text-[#0F172A] leading-snug">
+                        Compliance &amp; Licences
                       </span>
                     </button>
 

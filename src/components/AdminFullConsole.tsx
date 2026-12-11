@@ -34,6 +34,7 @@ import { downloadTextPdf } from '../lib/pdfGenerator.ts';
 import { AdminSaasErpPanel } from './AdminSaasErpPanel.tsx';
 import { AdminFailedJobsPanel } from './jobs/AdminFailedJobsPanel.tsx';
 import { AdminEtimsRejectionsPanel } from './etims/AdminEtimsRejectionsPanel.tsx';
+import { ComplianceDashboardConsole } from './compliance/ComplianceDashboardConsole.tsx';
 import { TenantStoragePanel } from './storage/TenantStoragePanel.tsx';
 import { ProductThumbnail } from './ProductThumbnail.tsx';
 import {
@@ -73,6 +74,7 @@ export type AdminConsoleSection =
   | 'moderation'
   | 'jobs'
   | 'etims_rejections'
+  | 'compliance_rules'
   | 'policies';
 
 interface AdminFullConsoleProps {
@@ -133,6 +135,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
   const [adminAds, setAdminAds] = useState<SponsoredAd[]>([]);
   const [stkProfiles, setStkProfiles] = useState<PlatformStkProfile[]>([]);
   const [testAccountsStatus, setTestAccountsStatus] = useState<TestAccountsStatusResponse | null>(null);
+  const [complianceTargetUid, setComplianceTargetUid] = useState<string>(session.uid);
 
   // Payments & cash approval filters / direct recording
   const [payStatusFilter, setPayStatusFilter] = useState<'pending' | 'paid' | 'failed' | 'cancelled' | 'all'>('pending');
@@ -1138,6 +1141,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
     { id: 'moderation', label: 'Moderation & Ads', icon: Megaphone },
     { id: 'jobs', label: 'Jobs & DLQ', icon: RotateCcw },
     { id: 'etims_rejections', label: 'eTIMS Rejections', icon: AlertTriangle },
+    { id: 'compliance_rules', label: 'Compliance & Rules', icon: Shield },
     { id: 'policies', label: 'Policies & Test Lab', icon: Scale },
   ];
 
@@ -1311,6 +1315,50 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                 setFeedback({ type: tone === 'err' ? 'err' : 'ok', text: msg })
               }
             />
+          )}
+
+          {section === 'compliance_rules' && (
+            <div className="space-y-4">
+              <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div>
+                  <h3 className="font-bold text-slate-900">
+                    Admin Regulatory Registry &amp; Business Compliance Inspection
+                  </h3>
+                  <p className="text-slate-500">
+                    Select any registered business to inspect effective-dated regulatory rules, verify rule rows, or review audit history.
+                  </p>
+                </div>
+                <select
+                  value={complianceTargetUid}
+                  onChange={(e) => setComplianceTargetUid(e.target.value)}
+                  className="px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold text-slate-800"
+                >
+                  <option value={session.uid}>Platform Admin Account ({session.username})</option>
+                  {(deepSummary?.vendors || []).map((v) => (
+                    <option key={v.uid} value={v.uid}>
+                      {v.shop_name} (@{v.username} · {v.business_type})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {(() => {
+                const targetVendor = (deepSummary?.vendors || []).find(
+                  (v) => v.uid === complianceTargetUid
+                );
+                return (
+                  <ComplianceDashboardConsole
+                    sessionToken={session.token}
+                    businessUid={complianceTargetUid}
+                    shopName={targetVendor?.shop_name || session.username}
+                    businessType={targetVendor?.business_type}
+                    actorRole="admin"
+                    onNotify={(msg, tone) =>
+                      setFeedback({ type: tone === 'err' ? 'err' : 'ok', text: msg })
+                    }
+                  />
+                );
+              })()}
+            </div>
           )}
 
           {/* 1. SUMMARY & P&L */}

@@ -39,6 +39,8 @@ import { ProjectsConsole } from './projects/ProjectsConsole.tsx';
 import { ReportingPolicyRatiosConsole } from './reporting/ReportingPolicyRatiosConsole.tsx';
 import { SupplierLedgerConsole } from './supplierLedger/SupplierLedgerConsole.tsx';
 import { TaxComplianceConsole } from './tax/TaxComplianceConsole.tsx';
+import { ComplianceDashboardConsole } from './compliance/ComplianceDashboardConsole.tsx';
+import type { ComplianceStaffHeaders } from '../lib/complianceApi.ts';
 import { TreasuryFxConsole } from './treasuryFx/TreasuryFxConsole.tsx';
 import { WarehouseOperationsConsole } from './warehouse/WarehouseOperationsConsole.tsx';
 import { FranchiseConsole } from './franchise/FranchiseConsole.tsx';
@@ -142,6 +144,8 @@ interface BusinessErpPanelProps {
   profile: VendorProfile;
   isStoreApp: boolean;
   isReadOnlyRole?: boolean;
+  actorRole?: string;
+  staffHeaders?: ComplianceStaffHeaders;
   mediaStorageMode?: MediaStorageMode;
   requestedHardwareLink?: { subTab?: HardwareSubTab; nonce: number } | null;
   requestedVerticalLink?: {
@@ -149,6 +153,7 @@ interface BusinessErpPanelProps {
     subTab?: string;
     nonce: number;
   } | null;
+  requestedComplianceLink?: { nonce: number } | null;
   onUpdateProfile: (patch: Partial<VendorProfile>) => Promise<void>;
   onNotify: (msg: string, tone?: 'ok' | 'err') => void;
   onOpenUpgradeTab?: () => void;
@@ -170,6 +175,7 @@ type ErpWorkspaceTab =
   | 'procurement'
   | 'fixed_assets'
   | 'tax'
+  | 'compliance_registry'
   | 'payroll'
   | 'treasury_fx'
   | 'reporting_ratios'
@@ -443,6 +449,13 @@ const WORKSPACE_TABS: ReadonlyArray<{
     description: 'KRA VAT returns, WHT, TOT & eTIMS compliance',
   },
   {
+    id: 'compliance_registry',
+    label: 'Compliance & Licences',
+    shortLabel: 'Compliance',
+    category: 'compliance',
+    description: 'Kenya regulatory rules registry, applicability engine, 11 authority packs, checklists & evidence upload',
+  },
+  {
     id: 'payroll',
     label: 'Payroll & HR',
     shortLabel: 'Payroll',
@@ -614,9 +627,12 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
   profile,
   isStoreApp,
   isReadOnlyRole = false,
+  actorRole = 'owner',
+  staffHeaders,
   mediaStorageMode = 'd1_inline_webp',
   requestedHardwareLink = null,
   requestedVerticalLink = null,
+  requestedComplianceLink = null,
   onUpdateProfile,
   onNotify,
   onOpenUpgradeTab,
@@ -643,11 +659,13 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
     [normalizedVertical]
   );
   const [workspaceTab, setWorkspaceTab] = useState<ErpWorkspaceTab>(() =>
-    requestedVerticalLink
-      ? requestedVerticalLink.erpTab
-      : requestedHardwareLink
-        ? 'hardware'
-        : ERP_ROLE_PRESETS[loadStoredRoleView(businessUid, isReadOnlyRole)].defaultTab
+    requestedComplianceLink
+      ? 'compliance_registry'
+      : requestedVerticalLink
+        ? requestedVerticalLink.erpTab
+        : requestedHardwareLink
+          ? 'hardware'
+          : ERP_ROLE_PRESETS[loadStoredRoleView(businessUid, isReadOnlyRole)].defaultTab
   );
   const [hardwareSubTabReq, setHardwareSubTabReq] = useState<{
     subTab: HardwareSubTab | null;
@@ -780,6 +798,12 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
       });
     }
   }, [requestedHardwareLink]);
+
+  useEffect(() => {
+    if (requestedComplianceLink?.nonce) {
+      setWorkspaceTab('compliance_registry');
+    }
+  }, [requestedComplianceLink]);
 
   useEffect(() => {
     if (!requestedVerticalLink?.nonce) return;
@@ -1866,6 +1890,22 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
           sessionToken={sessionToken}
           shopName={shopName}
           periodYm={periodYm}
+          isReadOnlyRole={isReadOnlyRole}
+          onNotify={onNotify}
+          onRefreshErp={() => void loadErp(true)}
+        />
+      )}
+
+      {workspaceTab === 'compliance_registry' && (
+        <ComplianceDashboardConsole
+          sessionToken={sessionToken}
+          businessUid={businessUid}
+          shopName={shopName}
+          county={county}
+          town={town}
+          businessType={normalizedVertical}
+          actorRole={actorRole}
+          staffHeaders={staffHeaders}
           isReadOnlyRole={isReadOnlyRole}
           onNotify={onNotify}
           onRefreshErp={() => void loadErp(true)}
