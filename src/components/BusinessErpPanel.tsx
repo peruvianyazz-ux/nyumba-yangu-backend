@@ -32,6 +32,7 @@ import { CustomerLedgerConsole } from './customerLedger/CustomerLedgerConsole.ts
 import { FixedAssetsConsole } from './fixedAssets/FixedAssetsConsole.tsx';
 import { FulfillmentConsole } from './fulfillment/FulfillmentConsole.tsx';
 import { InventoryValuationConsole } from './inventory/InventoryValuationConsole.tsx';
+import { InventoryScienceConsole } from './inventoryScience/InventoryScienceConsole.tsx';
 import { BomProductionConsole } from './manufacturing/BomProductionConsole.tsx';
 import { PayrollHrConsole } from './payroll/PayrollHrConsole.tsx';
 import { ProcurementConsole } from './procurement/ProcurementConsole.tsx';
@@ -170,6 +171,7 @@ type ErpWorkspaceTab =
   | 'payables'
   | 'bank_recon'
   | 'inventory_valuation'
+  | 'inventory_science'
   | 'warehouse'
   | 'fulfillment'
   | 'manufacturing'
@@ -295,6 +297,13 @@ const WORKSPACE_TABS: ReadonlyArray<{
     shortLabel: 'Valuation',
     category: 'operations',
     description: 'FIFO / Weighted Average stock cost & write-downs',
+  },
+  {
+    id: 'inventory_science',
+    label: 'Inventory Science',
+    shortLabel: 'Inv. Science',
+    category: 'operations',
+    description: 'EOQ, safety stock, ROP, stockout/excess probabilities, turnover, DIO, expiry, shrinkage & draft POs',
   },
   {
     id: 'warehouse',
@@ -1643,6 +1652,16 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
           isReadOnlyRole={isReadOnlyRole}
           onNotify={onNotify}
           onRefreshErp={() => void loadErp(true)}
+        />
+      )}
+
+      {workspaceTab === 'inventory_science' && (
+        <InventoryScienceConsole
+          sessionToken={sessionToken}
+          isReadOnlyRole={isReadOnlyRole}
+          onNotify={onNotify}
+          onRefreshErp={() => void loadErp(true)}
+          onOpenProcurement={() => selectWorkspaceModule('procurement')}
         />
       )}
 

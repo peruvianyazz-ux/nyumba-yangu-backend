@@ -38,6 +38,12 @@ import {
   upsertProcurementRule,
 } from '../../lib/procurementApi.ts';
 import { listApSuppliers } from '../../lib/supplierLedgerApi.ts';
+import {
+  createDraftPosFromInventoryScience,
+  listInventoryScienceSnapshots,
+} from '../../lib/inventoryScienceApi.ts';
+import { buildScienceDraftPoPlans } from '../../shared/inventoryScience/engine.ts';
+import type { InventoryScienceSkuMetric } from '../../shared/inventoryScience/types.ts';
 import type {
   GoodsReceivedNoteRecord,
   ProcurementPolicyBundle,
@@ -130,6 +136,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
   const [priceHistory, setPriceHistory] = useState<SupplierPriceHistoryRecord[]>([]);
   const [priceComparisons, setPriceComparisons] = useState<SupplierPriceComparisonRow[]>([]);
   const [reorderPlans, setReorderPlans] = useState<ReorderDraftPoPlan[]>([]);
+  const [scienceMetrics, setScienceMetrics] = useState<InventoryScienceSkuMetric[]>([]);
   const [rules, setRules] = useState<ProcurementRuleRecord[]>([]);
   const [policy, setPolicy] = useState<ProcurementPolicyBundle | null>(null);
 
@@ -202,6 +209,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
         priceRes,
         reorderList,
         ruleRes,
+        scienceSnaps,
       ] = await Promise.all([
         listApSuppliers(sessionToken).catch(() => []),
         listPurchaseRequisitions(sessionToken),
@@ -212,6 +220,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
         listSupplierPrices(sessionToken),
         previewReorderDrafts(sessionToken).catch(() => []),
         getProcurementRules(sessionToken),
+        listInventoryScienceSnapshots(sessionToken).catch(() => []),
       ]);
       setSuppliers(supList);
       setRequisitions(prList);
@@ -224,6 +233,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
       setReorderPlans(reorderList);
       setRules(ruleRes.rules || []);
       setPolicy(ruleRes.policy || null);
+      setScienceMetrics(scienceSnaps || []);
       if (!poSupId && supList.length > 0) setPoSupId(supList[0].id);
       if (!quoteSupId && supList.length > 0) setQuoteSupId(supList[0].id);
     } catch (err) {
@@ -1833,6 +1843,71 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
                 </p>
               )}
             </div>
+
+            {(() => {
+              const sciencePlans = buildScienceDraftPoPlans({
+                metrics: scienceMetrics,
+                branch_id: 'main',
+                warehouse_id: 'default',
+                as_of_date: todayIso(),
+                max_lines: policy?.reorder_max_draft_lines || 50,
+              });
+              if (sciencePlans.length === 0) return null;
+              return (
+                <div className="pt-3 border-t border-slate-200 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h5 className="text-xs font-bold text-slate-900">
+                        Inventory Science Reorder Recommendations ({sciencePlans.length} PO plan(s))
+                      </h5>
+                      <p className="text-[11px] text-slate-500">
+                        Derived from EOQ, safety stock &amp; stockout probabilities; drafted as DRAFT for human approval.
+                      </p>
+                    </div>
+                    {!isReadOnlyRole && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={async () => {
+                          setBusy(true);
+                          try {
+                            const res = await createDraftPosFromInventoryScience(
+                              { plans: sciencePlans, as_of_date: todayIso() },
+                              sessionToken
+                            );
+                            onNotify(
+                              `Created ${res.drafted_count} Inventory Science DRAFT PO(s) for approval.`,
+                              'ok'
+                            );
+                            await loadAll();
+                            onRefreshErp?.();
+                          } catch (err) {
+                            onNotify(
+                              err instanceof Error ? err.message : 'Failed to create science draft POs',
+                              'err'
+                            );
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold"
+                      >
+                        Draft {sciencePlans.length} Science PO(s)
+                      </button>
+                    )}
+                  </div>
+                  {sciencePlans.map((sp, idx) => (
+                    <div key={`sci_${idx}`} className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-[11px] space-y-1">
+                      <div className="flex justify-between font-semibold text-slate-800">
+                        <span>{sp.supplier_name} (DRAFT · Approval Required)</span>
+                        <span className="font-mono">{fmtMinorKes(sp.estimated_subtotal_minor)}</span>
+                      </div>
+                      <p className="text-slate-600">{sp.rationale_summary}</p>
+                    </div>
+                  ))}
+                </div>
+              );
+            })()}
           </div>
 
           <div className="lg:col-span-5 rounded-xl border border-slate-200 bg-white p-4 space-y-3 text-xs">
