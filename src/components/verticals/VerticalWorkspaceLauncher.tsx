@@ -15,10 +15,12 @@ import {
   FileSpreadsheet,
   Flame,
   Fuel,
+  Gauge,
   Gem,
   GraduationCap,
   Grid3X3,
   Hammer,
+  KeyRound,
   Layers,
   MapPin,
   Megaphone,
@@ -55,7 +57,8 @@ export type VerticalErpModuleId =
   | 'home_kitchen_furniture'
   | 'school_bookshop'
   | 'events_planners'
-  | 'equipment_rental';
+  | 'equipment_rental'
+  | 'real_estate';
 
 export interface VerticalShortcutLink {
   id: string;
@@ -232,18 +235,20 @@ export const VERTICAL_BLUEPRINTS: Record<BusinessVerticalId, VerticalWorkspaceBl
   },
   'Real Estate': {
     verticalId: 'Real Estate',
-    primaryErpTab: 'projects',
-    deskTitle: 'Property Units, Leases & Project Costing Desk',
+    primaryErpTab: 'real_estate',
+    deskTitle: 'Property Register, Leases, Utilities & NOI Desk',
     deskSubtitle:
-      'Track property portfolios, tenancy contracts, maintenance projects, rent receivables & landlord statements.',
-    moreTileTitle: 'Properties, Leases & Projects',
-    compactLabel: 'Properties & Leases',
+      'Manage properties & units, sale-only listings, leases & deposits (2310), automated monthly rent jobs, meter utilities, service charge allocation, maintenance, arrears reminders, landlord statements & NOI/yield/tax.',
+    moreTileTitle: 'Properties, Leases & NOI',
+    compactLabel: 'Real Estate ERP',
     primaryIcon: Building2,
-    intakeTabLabel: 'Units, Leases & Ops',
+    intakeTabLabel: 'Properties, Leases & Meters',
     shortcuts: [
-      { id: 're_prj', label: 'Developments & Maintenance', shortLabel: 'Property Projects', erpTab: 'projects', icon: Building2 },
-      { id: 're_ast', label: 'Unit Register & Leases', shortLabel: 'Properties & Leases', erpTab: 'fixed_assets', icon: LandmarkStubIcon },
-      { id: 're_crm', label: 'Tenancy Contracts & Rent Billing', shortLabel: 'Tenancy Contracts', erpTab: 'crm_sales', icon: Receipt },
+      { id: 're_prop', label: 'Properties, Units & Listings', shortLabel: 'Properties & Listings', erpTab: 'real_estate', subTab: 'properties', icon: Building2 },
+      { id: 're_lease', label: 'Tenants, Leases & Deposits (2310)', shortLabel: 'Leases & Deposits', erpTab: 'real_estate', subTab: 'leases', icon: KeyRound },
+      { id: 're_bill', label: 'Rent Jobs, Meters & Arrears', shortLabel: 'Billing & Meters', erpTab: 'real_estate', subTab: 'billing', icon: Gauge },
+      { id: 're_mnt', label: 'Maintenance & Landlord Remit', shortLabel: 'Maint & Landlords', erpTab: 'real_estate', subTab: 'maintenance_landlords', icon: Wrench },
+      { id: 're_rep', label: 'NOI, Yield, Occupancy & Tax', shortLabel: 'NOI, Yield & Tax', erpTab: 'real_estate', subTab: 'reports_tax', icon: BarChart3 },
     ],
   },
   ISPs: {

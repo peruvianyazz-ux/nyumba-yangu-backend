@@ -17,6 +17,7 @@ import {
 } from '../accounting/posting.ts';
 import { releaseDueAccountingSchedules } from '../accountingClose/routes.ts';
 import { runFixedAssetMonthlyDepreciation } from '../fixedAssets/routes.ts';
+import { runRealEstateMonthlyRentInvoicing } from '../realEstate/routes.ts';
 import { WorkerStorageService } from '../storage/service.ts';
 
 type D1Statement = ReturnType<Env['DB']['prepare']>;
@@ -481,6 +482,37 @@ const fixedAssetDepreciationHandler: JobHandler = async ({ env, job, payload, no
   };
 };
 
+const realEstateRentInvoicingHandler: JobHandler = async ({ env, job, payload, nowIso }) => {
+  const issueDate = strOrNull(payload.issue_date, 10) || nowIso.slice(0, 10);
+  const periodYm = strOrNull(payload.period_ym, 7) || issueDate.slice(0, 7);
+  const leaseId = strOrNull(payload.lease_id, 64) || undefined;
+  const respectBillingDay = Boolean(payload.respect_billing_day);
+  const res = await runRealEstateMonthlyRentInvoicing(env.DB, {
+    businessId: job.business_id,
+    branchId: job.branch_id || 'main',
+    periodYm,
+    issueDate,
+    leaseId,
+    respectBillingDay,
+    source: 'JOB_AUTO',
+    actorUid: 'job:real_estate_rent_invoicing',
+    nowIso,
+  });
+  return {
+    output: {
+      handler: 'real_estate_rent_invoicing',
+      business_id: job.business_id,
+      period_ym: res.period_ym,
+      invoiced_count: res.invoiced_count,
+      skipped_count: res.skipped_count,
+      total_invoiced_minor: res.total_invoiced_minor,
+      invoice_ids: res.invoice_ids,
+      status: 'COMPLETED',
+      processed_at: nowIso,
+    },
+  };
+};
+
 export function createDefaultJobHandlers(): Map<JobType, JobHandler> {
   return new Map<JobType, JobHandler>([
     ['etims_submit', etimsSubmitStub],
@@ -494,6 +526,7 @@ export function createDefaultJobHandlers(): Map<JobType, JobHandler> {
     ['gl_integrity_check', glIntegrityCheckHandler],
     ['schedule_release', scheduleReleaseHandler],
     ['fixed_asset_depreciation', fixedAssetDepreciationHandler],
+    ['real_estate_rent_invoicing', realEstateRentInvoicingHandler],
   ]);
 }
 

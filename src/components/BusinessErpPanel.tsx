@@ -71,6 +71,10 @@ import {
   type EquipmentRentalSubTab,
 } from './equipmentRental/EquipmentRentalConsole.tsx';
 import {
+  RealEstateConsole,
+  type RealEstateSubTab,
+} from './realEstate/RealEstateConsole.tsx';
+import {
   VerticalErpQuickStrip,
   getVerticalBlueprint,
   type VerticalErpModuleId,
@@ -169,7 +173,8 @@ type ErpWorkspaceTab =
   | 'home_kitchen_furniture'
   | 'school_bookshop'
   | 'events_planners'
-  | 'equipment_rental';
+  | 'equipment_rental'
+  | 'real_estate';
 
 type ErpCategoryId = 'overview' | 'ledgers' | 'operations' | 'compliance' | 'planning';
 type ErpRoleView = 'owner' | 'accountant' | 'inventory' | 'sales' | 'auditor';
@@ -360,6 +365,13 @@ const WORKSPACE_TABS: ReadonlyArray<{
     shortLabel: 'Tools & Rental',
     category: 'operations',
     description: 'Serialized tools & equipment register, hour/day/week rates, availability calendar, deposit liabilities (2310), contracts, return inspections, consumables, meter maintenance, fixed-asset depreciation & yield reports',
+  },
+  {
+    id: 'real_estate',
+    label: 'Real Estate & Property Mgmt',
+    shortLabel: 'Real Estate',
+    category: 'operations',
+    description: 'Property & unit register, sale-only listings, tenants, leases, deposit liabilities (2310), automated rent jobs, meter utilities, service charge allocation, maintenance, arrears reminders, landlord statements & NOI/yield/tax',
   },
   {
     id: 'procurement',
@@ -659,6 +671,16 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
         : undefined,
     nonce: requestedVerticalLink?.nonce || 0,
   }));
+  const [realEstateSubTabReq, setRealEstateSubTabReq] = useState<{
+    subTab: RealEstateSubTab | undefined;
+    nonce: number;
+  }>(() => ({
+    subTab:
+      requestedVerticalLink?.erpTab === 'real_estate'
+        ? (requestedVerticalLink.subTab as RealEstateSubTab | undefined)
+        : undefined,
+    nonce: requestedVerticalLink?.nonce || 0,
+  }));
   const [statementTab, setStatementTab] = useState<StatementTab>('pnl');
 
   useEffect(() => {
@@ -707,6 +729,11 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
     } else if (requestedVerticalLink.erpTab === 'equipment_rental') {
       setEquipmentRentalSubTabReq({
         subTab: requestedVerticalLink.subTab as EquipmentRentalSubTab | undefined,
+        nonce: requestedVerticalLink.nonce,
+      });
+    } else if (requestedVerticalLink.erpTab === 'real_estate') {
+      setRealEstateSubTabReq({
+        subTab: requestedVerticalLink.subTab as RealEstateSubTab | undefined,
         nonce: requestedVerticalLink.nonce,
       });
     }
@@ -1644,6 +1671,19 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
         />
       )}
 
+      {workspaceTab === 'real_estate' && (
+        <RealEstateConsole
+          sessionToken={sessionToken}
+          businessUid={businessUid}
+          shopName={shopName}
+          isReadOnlyRole={isReadOnlyRole}
+          initialSubTab={realEstateSubTabReq.subTab}
+          requestedNonce={realEstateSubTabReq.nonce}
+          onNotify={onNotify}
+          onRefreshErp={() => void loadErp(true)}
+        />
+      )}
+
       {workspaceTab === 'procurement' && (
         <ProcurementConsole
           sessionToken={sessionToken}
@@ -1821,6 +1861,11 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
               } else if (erpTab === 'equipment_rental') {
                 setEquipmentRentalSubTabReq((prev) => ({
                   subTab: subTab as EquipmentRentalSubTab | undefined,
+                  nonce: prev.nonce + 1,
+                }));
+              } else if (erpTab === 'real_estate') {
+                setRealEstateSubTabReq((prev) => ({
+                  subTab: subTab as RealEstateSubTab | undefined,
                   nonce: prev.nonce + 1,
                 }));
               }

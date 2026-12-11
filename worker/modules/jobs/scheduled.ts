@@ -189,6 +189,52 @@ async function enqueueNightlyAccountingJobs(
       );
     }
 
+    const currentPeriodYm = todayDate.slice(0, 7);
+    const currentDay = Math.max(1, Math.min(31, Number(todayDate.slice(8, 10) || '1')));
+    const dueRentBizRes = await env.DB.prepare(
+      `SELECT DISTINCT l.business_id, l.branch_id
+       FROM re_leases l
+       WHERE l.status = 'ACTIVE'
+         AND l.start_date <= ?
+         AND l.end_date >= ?
+         AND l.billing_day <= ?
+         AND COALESCE(l.last_billed_period_ym, '') != ?
+         AND NOT EXISTS (
+           SELECT 1 FROM jobs j
+           WHERE j.business_id = l.business_id
+             AND j.type = 'real_estate_rent_invoicing'
+             AND j.idempotency_key = ?
+         )
+       LIMIT 10`
+    )
+      .bind(todayDate, `${currentPeriodYm}-01`, currentDay, currentPeriodYm, `re_rent_sched:${currentPeriodYm}`)
+      .all<{ business_id: string; branch_id: string }>()
+      .catch(() => ({ results: [] as Array<{ business_id: string; branch_id: string }> }));
+
+    for (const rentBiz of dueRentBizRes.results || []) {
+      stmts.push(
+        env.DB.prepare(
+          `INSERT OR IGNORE INTO jobs (
+            id, business_id, branch_id, type, payload, status, attempts, max_attempts,
+            next_run_at, idempotency_key, last_error, created_at, updated_at
+          ) VALUES (?, ?, ?, 'real_estate_rent_invoicing', ?, 'pending', 0, 5, ?, ?, NULL, ?, ?)`
+        ).bind(
+          `job_rerent_${rentBiz.business_id}_${currentPeriodYm}`.slice(0, 96),
+          rentBiz.business_id,
+          rentBiz.branch_id || 'main',
+          JSON.stringify({
+            period_ym: currentPeriodYm,
+            issue_date: todayDate,
+            respect_billing_day: true,
+          }),
+          nowIso,
+          `re_rent_sched:${currentPeriodYm}`,
+          nowIso,
+          nowIso
+        )
+      );
+    }
+
     if (stmts.length > 0) {
       if (typeof env.DB.batch === 'function') {
         await env.DB.batch(stmts);

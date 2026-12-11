@@ -57,10 +57,10 @@ function splitSqlStatements(sql: string): string[] {
 }
 
 function isJobsEvolutionStatement(stmt: string): boolean {
-  if (/^CREATE TABLE IF NOT EXISTS jobs(?:_v[234])?\b/i.test(stmt)) return true;
-  if (/^INSERT OR IGNORE INTO jobs_v[234]\b/i.test(stmt)) return true;
+  if (/^CREATE TABLE IF NOT EXISTS jobs(?:_v[2345])?\b/i.test(stmt)) return true;
+  if (/^INSERT OR IGNORE INTO jobs_v[2345]\b/i.test(stmt)) return true;
   if (/^DROP TABLE jobs\b/i.test(stmt)) return true;
-  if (/^ALTER TABLE jobs_v[234] RENAME TO jobs\b/i.test(stmt)) return true;
+  if (/^ALTER TABLE jobs_v[2345] RENAME TO jobs\b/i.test(stmt)) return true;
   if (/^CREATE INDEX IF NOT EXISTS idx_jobs_/i.test(stmt)) return true;
   return false;
 }
@@ -131,7 +131,7 @@ for (const file of files) {
   const stmts = splitSqlStatements(raw);
   for (const stmt of stmts) {
     if (isJobsEvolutionStatement(stmt)) {
-      if (file.startsWith('0035_') && !jobsFinalEmitted) {
+      if (file.startsWith('0061_') && !jobsFinalEmitted) {
         steps.push({ kind: 'jobs_final' });
         jobsFinalEmitted = true;
       }
@@ -157,7 +157,7 @@ for (const file of files) {
 
 const outPath = path.resolve(process.cwd(), 'worker/modules/_shared/v2SchemaBootstrap.ts');
 const content = `/* eslint-disable */
-// AUTO-GENERATED from migrations/0020..0060 by scripts/generate-v2-schema-bootstrap.ts.
+// AUTO-GENERATED from migrations/0020..0061 by scripts/generate-v2-schema-bootstrap.ts.
 // Ensures Cloudflare D1 databases missing recent migrations automatically bootstrap
 // all ERP, Ledger, and Business v2 tables, columns, indexes, triggers, and seed rules
 // idempotently on first worker module request.
@@ -171,7 +171,7 @@ type BootstrapStep =
   | { kind: 'vendor_sale_uuids_backfill' }
   | { kind: 'jobs_final' };
 
-const V2_SCHEMA_KV_KEY = 'schema:v2_erp_all_v10';
+const V2_SCHEMA_KV_KEY = 'schema:v2_erp_all_v11';
 const MAX_D1_BATCH_STATEMENTS = 80;
 
 const CORE_BASE_DDL_STATEMENTS: readonly string[] = ${JSON.stringify(CORE_BASE_DDL_STATEMENTS, null, 2)};
@@ -192,7 +192,8 @@ const JOBS_FINAL_CREATE_SQL = \`CREATE TABLE IF NOT EXISTS jobs (
       'recurring_journal',
       'gl_integrity_check',
       'schedule_release',
-      'fixed_asset_depreciation'
+      'fixed_asset_depreciation',
+      'real_estate_rent_invoicing'
     )
   ),
   payload TEXT NOT NULL,
@@ -229,7 +230,8 @@ const JOBS_V4_CREATE_SQL = \`CREATE TABLE IF NOT EXISTS jobs_v4 (
       'recurring_journal',
       'gl_integrity_check',
       'schedule_release',
-      'fixed_asset_depreciation'
+      'fixed_asset_depreciation',
+      'real_estate_rent_invoicing'
     )
   ),
   payload TEXT NOT NULL,
@@ -308,7 +310,7 @@ async function ensureJobsFinalTable(db: Env['DB']): Promise<void> {
     return;
   }
 
-  if (existing.sql && existing.sql.includes('fixed_asset_depreciation')) {
+  if (existing.sql && existing.sql.includes('real_estate_rent_invoicing')) {
     await executeD1Batch(db, JOBS_INDEX_SQLS);
     return;
   }
@@ -350,7 +352,7 @@ async function runV2Bootstrap(db: Env['DB']): Promise<void> {
     const [tablesRow, jobsRow, approvalCols, expenseCols] = await Promise.all([
       db
         .prepare(
-          "SELECT COUNT(*) AS cnt FROM sqlite_master WHERE type = 'table' AND name IN ('ar_customers', 'salon_services', 'fleet_vehicles', 'workflow_definitions', 'produce_sourcing_batches', 'approvals', 'hw_contractors', 'warranty_registrations', 'repair_orders', 'fashion_collections', 'linen_fabric_rolls', 'kitchen_set_definitions', 'furniture_custom_orders', 'bookshop_isbn_catalogue', 'bookshop_school_orders', 'erp_events', 'event_qr_tickets', 'rental_equipment', 'rental_contracts')"
+          "SELECT COUNT(*) AS cnt FROM sqlite_master WHERE type = 'table' AND name IN ('ar_customers', 'salon_services', 'fleet_vehicles', 'workflow_definitions', 'produce_sourcing_batches', 'approvals', 'hw_contractors', 'warranty_registrations', 'repair_orders', 'fashion_collections', 'linen_fabric_rolls', 'kitchen_set_definitions', 'furniture_custom_orders', 'bookshop_isbn_catalogue', 'bookshop_school_orders', 'erp_events', 'event_qr_tickets', 'rental_equipment', 'rental_contracts', 're_properties', 're_leases')"
         )
         .first<{ cnt: number }>()
         .catch(() => null),
@@ -374,8 +376,8 @@ async function runV2Bootstrap(db: Env['DB']): Promise<void> {
       (c) => String(c.name).toLowerCase() === 'expense_stage'
     );
     if (
-      Number(tablesRow?.cnt || 0) === 19 &&
-      Boolean(jobsRow?.sql && jobsRow.sql.includes('fixed_asset_depreciation')) &&
+      Number(tablesRow?.cnt || 0) === 21 &&
+      Boolean(jobsRow?.sql && jobsRow.sql.includes('real_estate_rent_invoicing')) &&
       hasApprovalWf &&
       hasExpenseStage
     ) {

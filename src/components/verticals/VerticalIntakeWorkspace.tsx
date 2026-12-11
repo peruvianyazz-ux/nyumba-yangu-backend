@@ -19,10 +19,12 @@ import {
   FileSpreadsheet,
   Flame,
   Fuel,
+  Gauge,
   Gem,
   GraduationCap,
   Grid3X3,
   Hammer,
+  KeyRound,
   Layers,
   Package,
   Pill,
@@ -54,6 +56,19 @@ import {
   equipmentRentalApi,
   type EquipmentRentalBootstrapResponse,
 } from '../../lib/equipmentRentalApi.ts';
+import {
+  realEstateApi,
+  type RealEstateBootstrapResponse,
+} from '../../lib/realEstateApi.ts';
+import {
+  computeRealEstateReports,
+  kesToMinorInt as reKesToMinorInt,
+  minorToKesDisplay as reMinorToKesDisplay,
+} from '../../shared/realEstate/engine.ts';
+import type {
+  RealEstateListingMode,
+  RealEstatePropertyType,
+} from '../../shared/realEstate/types.ts';
 import {
   computeEquipmentRentalReports,
   kesToMinorInt,
@@ -234,6 +249,88 @@ export const VerticalIntakeWorkspace: React.FC<VerticalIntakeWorkspaceProps> = (
   const [qToolDailyKes, setQToolDailyKes] = useState('1800');
   const [qToolDepositKes, setQToolDepositKes] = useState('5000');
   const [qToolSaving, setQToolSaving] = useState(false);
+
+  // Real Estate live workbench state
+  const isRealEstatePrimary = vertical.id === 'Real Estate';
+  const [reData, setReData] = useState<RealEstateBootstrapResponse | null>(null);
+  const [reLoading, setReLoading] = useState(false);
+  const [qPropName, setQPropName] = useState('');
+  const [qPropTown, setQPropTown] = useState('');
+  const [qPropType, setQPropType] = useState<RealEstatePropertyType>('RESIDENTIAL');
+  const [qPropMode, setQPropMode] = useState<RealEstateListingMode>('MANAGED_RENTAL');
+  const [qPropValueKes, setQPropValueKes] = useState('');
+  const [qPropSaving, setQPropSaving] = useState(false);
+
+  const loadRealEstateWorkbench = useCallback(async () => {
+    if (!sessionToken || !isRealEstatePrimary) return;
+    setReLoading(true);
+    try {
+      const res = await realEstateApi.bootstrap(sessionToken);
+      setReData(res);
+    } catch {
+      // Non-blocking while offline or before provisioning
+    } finally {
+      setReLoading(false);
+    }
+  }, [isRealEstatePrimary, sessionToken]);
+
+  useEffect(() => {
+    if (isRealEstatePrimary) {
+      void loadRealEstateWorkbench();
+    }
+  }, [isRealEstatePrimary, loadRealEstateWorkbench]);
+
+  const reReports = useMemo(() => {
+    if (!reData) return null;
+    return computeRealEstateReports({
+      properties: reData.properties,
+      units: reData.units,
+      tenants: reData.tenants,
+      leases: reData.leases,
+      invoices: reData.invoices,
+      payments: reData.payments,
+      maintenance: reData.maintenance_requests,
+      policy: reData.policy,
+      as_of_date: reData.as_of_date,
+      period_ym: reData.period_ym,
+    });
+  }, [reData]);
+
+  const handleQuickSaveProperty = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!qPropName.trim()) {
+      onNotify('Enter property or listing name.', 'err');
+      return;
+    }
+    const valMinor = reKesToMinorInt(Number(qPropValueKes || 0));
+    setQPropSaving(true);
+    try {
+      const res = await realEstateApi.upsertProperty(
+        {
+          name: qPropName.trim(),
+          town: qPropTown.trim() || undefined,
+          property_type: qPropType,
+          listing_mode: qPropMode,
+          market_value_minor: qPropMode === 'SALE_LISTING_ONLY' ? 0 : valMinor,
+          asking_price_minor: qPropMode === 'SALE_LISTING_ONLY' ? valMinor : 0,
+          listing_status: qPropMode === 'SALE_LISTING_ONLY' ? 'FOR_SALE' : 'NONE',
+        },
+        sessionToken
+      );
+      onNotify(
+        res.listings_only_notice || `Saved ${res.property.name} (${res.property.property_code}).`,
+        'ok'
+      );
+      setQPropName('');
+      setQPropTown('');
+      setQPropValueKes('');
+      await loadRealEstateWorkbench();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to save property.', 'err');
+    } finally {
+      setQPropSaving(false);
+    }
+  };
 
   const loadToolsRentalWorkbench = useCallback(async () => {
     if (!sessionToken || !isToolsRentalPrimary) return;
@@ -745,22 +842,40 @@ export const VerticalIntakeWorkspace: React.FC<VerticalIntakeWorkspaceProps> = (
       case 'Real Estate':
         return [
           {
-            id: 're_prj',
-            title: 'Property Units, Renovations & Projects',
-            badge: 'Site Costing',
-            description: 'Track apartment/commercial blocks, renovation material costs, contractor milestones, and project margins.',
-            actionLabel: 'Open Property Projects',
+            id: 're_props',
+            title: 'Property Register, Units & Sale-Only Listings',
+            badge: 'Portfolio & Listings',
+            description: 'Register managed rental blocks & spaces or keep properties marked for sale strictly as non-ledger listings.',
+            actionLabel: 'Properties & Listings',
             icon: Building2,
-            onAction: () => onOpenErpModule('projects'),
+            onAction: () => onOpenErpModule('real_estate', 'properties'),
           },
           {
-            id: 're_lease',
-            title: 'Tenancy Contracts & Monthly Rent Billing',
-            badge: 'Leases & Assets',
-            description: 'Register properties as Fixed Assets/Leases and bill recurring monthly rent + service-charge invoices.',
-            actionLabel: 'Properties & Leases',
-            icon: Receipt,
-            onAction: () => onOpenErpModule('fixed_assets'),
+            id: 're_leases',
+            title: 'Tenants, Leases & Security Deposits (2310)',
+            badge: 'Leasing & Liability',
+            description: 'Onboard tenants, prevent overlapping leases, hold security deposits in 2310, and apply or refund on exit.',
+            actionLabel: 'Leases & Deposits',
+            icon: KeyRound,
+            onAction: () => onOpenErpModule('real_estate', 'leases'),
+          },
+          {
+            id: 're_billing',
+            title: 'Monthly Rent Jobs, Meter Utilities & Arrears',
+            badge: 'Automated Billing',
+            description: 'Run automated monthly rent invoicing jobs, bill water/power meter readings, allocate service charges & queue arrears reminders.',
+            actionLabel: 'Rent Jobs & Meters',
+            icon: Gauge,
+            onAction: () => onOpenErpModule('real_estate', 'billing'),
+          },
+          {
+            id: 're_reports',
+            title: 'Landlords, Maintenance, NOI, Yield & Rental Tax',
+            badge: 'NOI & Compliance',
+            description: 'Dispatch maintenance orders, remit landlord statements net of commission, and view NOI, rental yield, occupancy & tax rules.',
+            actionLabel: 'NOI, Yield & Tax',
+            icon: BarChart3,
+            onAction: () => onOpenErpModule('real_estate', 'reports_tax'),
           },
         ];
 
@@ -1833,6 +1948,172 @@ export const VerticalIntakeWorkspace: React.FC<VerticalIntakeWorkspaceProps> = (
               >
                 <Calendar className="w-3.5 h-3.5" />
                 Term Demand &amp; Obsolescence
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Dedicated Real Estate Property, Lease, Billing & NOI Inline Workbench */}
+        {isRealEstatePrimary && (
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-4 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-lg bg-[#0F5132] text-white flex items-center justify-center">
+                  <Building2 className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-stone-900">
+                    Real Estate Management Desk — Properties, Leases, Rent Jobs &amp; NOI
+                  </h3>
+                  <p className="text-[11px] text-stone-600">
+                    Track occupancy, liability deposits (2310), arrears &amp; lease expiry alerts; sale-only properties stay listings without conveyancing ledger postings.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => void loadRealEstateWorkbench()}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-stone-200 bg-white text-[11px] font-semibold text-stone-700 hover:bg-stone-50"
+              >
+                <RefreshCw className={`w-3 h-3 ${reLoading ? 'animate-spin' : ''}`} />
+                Sync Portfolio ({reData?.properties.length ?? 0} properties · {reData?.units.length ?? 0} units)
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+              <div className="rounded-lg border border-stone-200 bg-white p-2.5">
+                <p className="text-[10px] font-bold uppercase text-stone-500">Portfolio Occupancy</p>
+                <p className="text-base font-bold text-stone-900 font-mono">
+                  {reReports?.totals.occupancy_rate_pct ?? 0}% ({reReports?.totals.occupied_units_count ?? 0}/
+                  {reReports?.totals.rentable_units_count ?? 0} units)
+                </p>
+              </div>
+              <div className="rounded-lg border border-stone-200 bg-white p-2.5">
+                <p className="text-[10px] font-bold uppercase text-stone-500">Deposits Held (2310)</p>
+                <p className="text-base font-bold text-[#0F5132] font-mono">
+                  KES {reMinorToKesDisplay(reReports?.totals.deposits_held_minor ?? 0).toLocaleString('en-KE')}
+                </p>
+              </div>
+              <div className="rounded-lg border border-stone-200 bg-white p-2.5">
+                <p className="text-[10px] font-bold uppercase text-stone-500">Open Arrears / Overdue</p>
+                <p className="text-base font-bold text-amber-800 font-mono">
+                  KES {reMinorToKesDisplay(reReports?.totals.total_arrears_minor ?? 0).toLocaleString('en-KE')}
+                </p>
+              </div>
+              <div className="rounded-lg border border-stone-200 bg-white p-2.5">
+                <p className="text-[10px] font-bold uppercase text-stone-500">Lease Expiry &amp; Maint</p>
+                <p className="text-base font-bold text-rose-700 font-mono">
+                  {(reReports?.totals.expiring_leases_count ?? 0) + (reReports?.totals.expired_leases_count ?? 0)} expiry ·{' '}
+                  {reReports?.totals.open_maintenance_count ?? 0} maint
+                </p>
+              </div>
+            </div>
+
+            {reData?.policy.has_unverified_tax_rules && (
+              <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-900 flex items-center gap-2">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-700" />
+                <span>
+                  Rental income tax rules are marked <strong>NEEDS_VERIFICATION</strong>. Review &amp; verify KRA effective-dated rates under <strong>NOI, Yield &amp; Tax</strong> before posting statutory tax journals.
+                </span>
+              </div>
+            )}
+
+            <form onSubmit={handleQuickSaveProperty} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2 text-xs">
+              <input
+                type="text"
+                required
+                value={qPropName}
+                onChange={(e) => setQPropName(e.target.value)}
+                placeholder="Property / Listing Name *"
+                className="lg:col-span-2 px-2.5 py-2 rounded-lg border border-stone-300 bg-white"
+              />
+              <input
+                type="text"
+                value={qPropTown}
+                onChange={(e) => setQPropTown(e.target.value)}
+                placeholder="Town / Estate"
+                className="px-2.5 py-2 rounded-lg border border-stone-300 bg-white"
+              />
+              <select
+                value={qPropType}
+                onChange={(e) => setQPropType(e.target.value as RealEstatePropertyType)}
+                className="px-2.5 py-2 rounded-lg border border-stone-300 bg-white"
+              >
+                <option value="RESIDENTIAL">Residential</option>
+                <option value="COMMERCIAL">Commercial</option>
+                <option value="MIXED_USE">Mixed Use</option>
+                <option value="LAND">Land / Plot</option>
+                <option value="SHORT_STAY">Short Stay</option>
+              </select>
+              <select
+                value={qPropMode}
+                onChange={(e) => setQPropMode(e.target.value as RealEstateListingMode)}
+                className="px-2.5 py-2 rounded-lg border border-stone-300 bg-white"
+              >
+                <option value="MANAGED_RENTAL">Managed Rental</option>
+                <option value="SALE_LISTING_ONLY">Sale Listing Only</option>
+                <option value="MIXED">Mixed Rental + Listing</option>
+              </select>
+              <div className="flex gap-1.5">
+                <input
+                  type="number"
+                  min="0"
+                  value={qPropValueKes}
+                  onChange={(e) => setQPropValueKes(e.target.value)}
+                  placeholder={qPropMode === 'SALE_LISTING_ONLY' ? 'Ask KES' : 'Val KES'}
+                  className="w-full min-w-0 px-2 py-2 rounded-lg border border-stone-300 bg-white font-mono"
+                />
+                <button
+                  type="submit"
+                  disabled={qPropSaving}
+                  className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-lg bg-[#0F5132] hover:bg-[#0B3D26] disabled:opacity-50 text-white font-bold shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{qPropSaving ? '...' : 'Add'}</span>
+                </button>
+              </div>
+            </form>
+
+            <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-emerald-200/70">
+              <button
+                type="button"
+                onClick={() => onOpenErpModule('real_estate', 'properties')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0F5132] text-white text-xs font-semibold hover:bg-[#0B3D26]"
+              >
+                <Building2 className="w-3.5 h-3.5" />
+                Properties, Units &amp; Listings
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenErpModule('real_estate', 'leases')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-stone-200 bg-white text-stone-800 text-xs font-semibold hover:bg-stone-50"
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                Tenants, Leases &amp; Deposits
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenErpModule('real_estate', 'billing')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-stone-200 bg-white text-stone-800 text-xs font-semibold hover:bg-stone-50"
+              >
+                <Gauge className="w-3.5 h-3.5" />
+                Rent Jobs, Meters &amp; Arrears
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenErpModule('real_estate', 'maintenance_landlords')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-stone-200 bg-white text-stone-800 text-xs font-semibold hover:bg-stone-50"
+              >
+                <Wrench className="w-3.5 h-3.5" />
+                Maintenance &amp; Landlords
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenErpModule('real_estate', 'reports_tax')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-stone-200 bg-white text-stone-800 text-xs font-semibold hover:bg-stone-50"
+              >
+                <BarChart3 className="w-3.5 h-3.5" />
+                NOI, Yield, Occupancy &amp; Tax
               </button>
             </div>
           </div>
