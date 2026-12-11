@@ -4,9 +4,11 @@ import {
   AlertTriangle,
   Award,
   BarChart3,
+  BatteryCharging,
   BookOpen,
   Building2,
   Bus,
+  Calculator,
   Calendar,
   CalendarClock,
   Car,
@@ -34,6 +36,7 @@ import {
   Scissors,
   ShieldCheck,
   ShoppingBag,
+  Sun,
   Tag,
   Ticket,
   Truck,
@@ -60,7 +63,8 @@ export type VerticalErpModuleId =
   | 'events_planners'
   | 'equipment_rental'
   | 'real_estate'
-  | 'isp';
+  | 'isp'
+  | 'energy_solar';
 
 export interface VerticalShortcutLink {
   id: string;
@@ -276,17 +280,22 @@ export const VERTICAL_BLUEPRINTS: Record<BusinessVerticalId, VerticalWorkspaceBl
   },
   Energy: {
     verticalId: 'Energy',
-    primaryErpTab: 'warranty',
-    deskTitle: 'LPG Cylinders, Solar Kits & Delivery Fleet Desk',
+    primaryErpTab: 'energy_solar',
+    deskTitle: 'Solar BOM, PAYG, LPG Deposits & Forecourt Desk',
     deskSubtitle:
-      'Track solar inverter/battery serials & warranties, LPG cylinder swaps, and fuel/delivery vehicle routes.',
-    moreTileTitle: 'Solar Serials, LPG & Delivery',
-    compactLabel: 'Solar & LPG',
-    primaryIcon: Flame,
-    intakeTabLabel: 'Cylinders & Solar Kits',
+      'Build solar system BOM quotations, manage installation milestones & labour, track equipment warranties & O&M contracts, automate PAYG arrears/lockouts, track LPG cylinder deposits (2310), reconcile fuel pumps & run Payback/ROI/LCOE.',
+    moreTileTitle: 'Solar BOM, PAYG, LPG & Forecourt',
+    compactLabel: 'Energy & Solar ERP',
+    primaryIcon: Sun,
+    intakeTabLabel: 'Solar, PAYG, LPG & Forecourt',
     shortcuts: [
-      { id: 'en_war', label: 'Solar Serials & Warranties', shortLabel: 'Solar Serials', erpTab: 'warranty', icon: Flame },
-      { id: 'en_flt', label: 'Delivery Trucks & Fuel', shortLabel: 'Delivery Fleet', erpTab: 'fleet', subTab: 'fleet_drivers', icon: Truck },
+      { id: 'en_quotes', label: 'Solar BOM Quotes & Install Projects', shortLabel: 'BOM & Projects', erpTab: 'energy_solar', subTab: 'quotes_projects', icon: Sun },
+      { id: 'en_equip', label: 'Equipment Warranties & O&M Contracts', shortLabel: 'Warranties & O&M', erpTab: 'energy_solar', subTab: 'equipment_maintenance', icon: Wrench },
+      { id: 'en_payg', label: 'PAYG Plans, Arrears & Unlock Tokens', shortLabel: 'PAYG & Arrears', erpTab: 'energy_solar', subTab: 'payg_arrears', icon: BatteryCharging },
+      { id: 'en_lpg_fuel', label: 'LPG Deposits (2310) & Fuel Pump Shifts', shortLabel: 'LPG & Fuel Shifts', erpTab: 'energy_solar', subTab: 'lpg_fuel', icon: Fuel },
+      { id: 'en_lcoe', label: 'Payback, ROI & LCOE Calculator', shortLabel: 'ROI & LCOE', erpTab: 'energy_solar', subTab: 'calculators', icon: Calculator },
+      { id: 'en_comp', label: 'EPRA/KEBS Licences & Policy Rules', shortLabel: 'Compliance & Rules', erpTab: 'energy_solar', subTab: 'overview_licences', icon: ShieldCheck },
+      { id: 'en_flt', label: 'Delivery Trucks & Fuel Logistics', shortLabel: 'Delivery Fleet', erpTab: 'fleet', subTab: 'fleet_drivers', icon: Truck },
     ],
   },
   'Wholesalers & Distributors': {

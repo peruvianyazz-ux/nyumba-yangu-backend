@@ -4,10 +4,12 @@ import {
   AlertTriangle,
   Award,
   BarChart3,
+  BatteryCharging,
   BedDouble,
   BookOpen,
   Building2,
   Bus,
+  Calculator,
   Calendar,
   CalendarClock,
   Car,
@@ -35,6 +37,7 @@ import {
   Scale,
   Scissors,
   ShieldCheck,
+  Sun,
   Tag,
   Ticket,
   Truck,
@@ -84,6 +87,7 @@ import type { IsbnImportParseResult } from '../../shared/schoolBookshop/types.ts
 import type { BusinessVerticalConfig, BusinessVerticalId } from '../../shared/businessVerticals.ts';
 import type { FleetFuelType, FleetVehicleClass, FleetVehicleRecord } from '../../shared/fleet/types.ts';
 import type { VendorSku } from '../../shared/types.ts';
+import { EnergySolarInlineWorkbench } from '../energySolar/EnergySolarInlineWorkbench.tsx';
 import { IspInlineWorkbench } from '../isp/IspInlineWorkbench.tsx';
 import { getVerticalBlueprint, type VerticalErpModuleId } from './VerticalWorkspaceLauncher.tsx';
 
@@ -924,21 +928,39 @@ export const VerticalIntakeWorkspace: React.FC<VerticalIntakeWorkspaceProps> = (
         return [
           {
             id: 'en_sol',
-            title: 'Solar Inverter / Battery Serials & Warranties',
-            badge: 'Clean Energy',
-            description: 'Record inverter, solar panel, and lithium battery serial numbers with multi-year manufacturer warranty tracking.',
-            actionLabel: 'Open Solar Serials & Claims',
-            icon: Flame,
-            onAction: () => onOpenErpModule('warranty'),
+            title: 'Solar BOM Quotations & Installation Projects',
+            badge: 'Solar EPC',
+            description: 'Build component BOMs (panels Wp, inverters kVA, batteries kWh), convert to projects with labour logs & progress billing.',
+            actionLabel: 'Open BOM Quotes & Projects',
+            icon: Sun,
+            onAction: () => onOpenErpModule('energy_solar', 'quotes_projects'),
           },
           {
-            id: 'en_flt',
-            title: 'Cylinder Delivery Trucks, Routes & Fuel',
-            badge: 'Fleet Logistics',
-            description: 'Register LPG cylinder delivery vans/motorbikes, track driver routes, fuel costs, and vehicle servicing.',
-            actionLabel: 'Open Delivery Fleet Desk',
-            icon: Truck,
-            onAction: () => onOpenErpModule('fleet', 'fleet_drivers'),
+            id: 'en_payg',
+            title: 'PAYG Instalments, Arrears & Unlock Tokens',
+            badge: 'Solar PAYG',
+            description: 'Originate solar credit plans (1120), run automated grace/lockout arrears scans, and generate unlock tokens on collection.',
+            actionLabel: 'Open PAYG & Arrears',
+            icon: BatteryCharging,
+            onAction: () => onOpenErpModule('energy_solar', 'payg_arrears'),
+          },
+          {
+            id: 'en_lpg',
+            title: 'LPG Cylinder Deposits (2310) & Fuel Pump Shifts',
+            badge: 'LPG & Forecourt',
+            description: 'Track full/empty cylinders with refundable deposit liabilities (2310) and reconcile nozzle opening/closing meter shifts.',
+            actionLabel: 'Open LPG & Fuel Pumps',
+            icon: Fuel,
+            onAction: () => onOpenErpModule('energy_solar', 'lpg_fuel'),
+          },
+          {
+            id: 'en_lcoe',
+            title: 'Payback Period, ROI & LCOE Calculator',
+            badge: 'Financial Tool',
+            description: 'Model 25-year solar generation, degradation, battery replacement & tariff escalation with editable client-side assumptions.',
+            actionLabel: 'Open LCOE & ROI Tool',
+            icon: Calculator,
+            onAction: () => onOpenErpModule('energy_solar', 'calculators'),
           },
         ];
 
@@ -2247,6 +2269,15 @@ export const VerticalIntakeWorkspace: React.FC<VerticalIntakeWorkspaceProps> = (
         {/* Dedicated ISP & Fibre Inline Workbench (Subscribers, Deferred 2300, CPE Serials, SLA & POP Load) */}
         {vertical.id === 'ISPs' && (
           <IspInlineWorkbench
+            sessionToken={sessionToken}
+            onOpenErpModule={onOpenErpModule}
+            onNotify={onNotify}
+          />
+        )}
+
+        {/* Dedicated Energy, Solar, PAYG, LPG & Forecourt Inline Workbench */}
+        {vertical.id === 'Energy' && (
+          <EnergySolarInlineWorkbench
             sessionToken={sessionToken}
             onOpenErpModule={onOpenErpModule}
             onNotify={onNotify}

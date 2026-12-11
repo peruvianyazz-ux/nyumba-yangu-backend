@@ -79,6 +79,10 @@ import {
   type IspConsoleSubTab,
 } from './isp/IspFibreConsole.tsx';
 import {
+  EnergySolarConsole,
+  type EnergySolarSubTab,
+} from './energySolar/EnergySolarConsole.tsx';
+import {
   VerticalErpQuickStrip,
   getVerticalBlueprint,
   type VerticalErpModuleId,
@@ -179,7 +183,8 @@ type ErpWorkspaceTab =
   | 'events_planners'
   | 'equipment_rental'
   | 'real_estate'
-  | 'isp';
+  | 'isp'
+  | 'energy_solar';
 
 type ErpCategoryId = 'overview' | 'ledgers' | 'operations' | 'compliance' | 'planning';
 type ErpRoleView = 'owner' | 'accountant' | 'inventory' | 'sales' | 'auditor';
@@ -384,6 +389,13 @@ const WORKSPACE_TABS: ReadonlyArray<{
     shortLabel: 'ISP & Fibre',
     category: 'operations',
     description: 'Subscriber records, bandwidth plans, recurring & installation billing with deferred revenue schedules (2300), ONT/router serial tracking, vendor-neutral hotspot webhooks, SLA tickets, outage auto-credits & ARPU/churn/utilisation reports',
+  },
+  {
+    id: 'energy_solar',
+    label: 'Energy, Solar & Forecourt',
+    shortLabel: 'Energy & Solar',
+    category: 'operations',
+    description: 'Solar BOM quotations, installation projects & labour WIP, equipment & warranty registers, O&M contracts, PAYG arrears/lockouts, LPG cylinder deposits (2310), fuel pump shift reconciliation, LCOE/ROI calculators & EPRA/KEBS compliance',
   },
   {
     id: 'procurement',
@@ -703,6 +715,16 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
         : undefined,
     nonce: requestedVerticalLink?.nonce || 0,
   }));
+  const [energySolarSubTabReq, setEnergySolarSubTabReq] = useState<{
+    subTab: EnergySolarSubTab | undefined;
+    nonce: number;
+  }>(() => ({
+    subTab:
+      requestedVerticalLink?.erpTab === 'energy_solar'
+        ? (requestedVerticalLink.subTab as EnergySolarSubTab | undefined)
+        : undefined,
+    nonce: requestedVerticalLink?.nonce || 0,
+  }));
   const [statementTab, setStatementTab] = useState<StatementTab>('pnl');
 
   useEffect(() => {
@@ -761,6 +783,11 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
     } else if (requestedVerticalLink.erpTab === 'isp') {
       setIspSubTabReq({
         subTab: requestedVerticalLink.subTab as IspConsoleSubTab | undefined,
+        nonce: requestedVerticalLink.nonce,
+      });
+    } else if (requestedVerticalLink.erpTab === 'energy_solar') {
+      setEnergySolarSubTabReq({
+        subTab: requestedVerticalLink.subTab as EnergySolarSubTab | undefined,
         nonce: requestedVerticalLink.nonce,
       });
     }
@@ -1723,6 +1750,18 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
         />
       )}
 
+      {workspaceTab === 'energy_solar' && (
+        <EnergySolarConsole
+          sessionToken={sessionToken}
+          shopName={shopName}
+          isReadOnlyRole={isReadOnlyRole}
+          initialSubTab={energySolarSubTabReq.subTab}
+          requestedNonce={energySolarSubTabReq.nonce}
+          onNotify={onNotify}
+          onRefreshErp={() => void loadErp(true)}
+        />
+      )}
+
       {workspaceTab === 'procurement' && (
         <ProcurementConsole
           sessionToken={sessionToken}
@@ -1910,6 +1949,11 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
               } else if (erpTab === 'isp') {
                 setIspSubTabReq((prev) => ({
                   subTab: subTab as IspConsoleSubTab | undefined,
+                  nonce: prev.nonce + 1,
+                }));
+              } else if (erpTab === 'energy_solar') {
+                setEnergySolarSubTabReq((prev) => ({
+                  subTab: subTab as EnergySolarSubTab | undefined,
                   nonce: prev.nonce + 1,
                 }));
               }

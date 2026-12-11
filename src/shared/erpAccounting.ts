@@ -1415,12 +1415,15 @@ export function computeVerticalSpecificKpis(opts: {
     const installmentBal =
       opts.statements.balance_sheet.asset_lines.find((l) => l.account_code === '1120' || l.account_code === '1100')
         ?.balance || 0;
-    return [
+    const cards: ErpVerticalKpiCard[] = [
       {
         id: 'installment_rec',
-        label: 'Installment Receivables (1120)',
+        label: vertical === 'Energy' ? 'PAYG Solar Receivables (1120)' : 'Installment Receivables (1120)',
         value: `KES ${installmentBal.toLocaleString()}`,
-        subtitle: 'Active Lipa-Polepole & Hire Purchase balances',
+        subtitle:
+          vertical === 'Energy'
+            ? 'Active PAYG solar & battery balances'
+            : 'Active Lipa-Polepole & Hire Purchase balances',
         account_code: '1120',
         tone: 'neutral',
       },
@@ -1428,11 +1431,24 @@ export function computeVerticalSpecificKpis(opts: {
         id: 'warranty_2400',
         label: 'Warranty Reserve (2400)',
         value: `KES ${warrantyBal.toLocaleString()}`,
-        subtitle: '2% product warranty liability reserve',
+        subtitle: 'Equipment warranty liability reserve',
         account_code: '2400',
         tone: 'good',
       },
     ];
+    if (vertical === 'Energy') {
+      const lpgDepositBal =
+        opts.statements.balance_sheet.liability_lines.find((l) => l.account_code === '2310')?.balance || 0;
+      cards.push({
+        id: 'lpg_deposit_2310',
+        label: 'LPG Cylinder Deposits Held (2310)',
+        value: `KES ${lpgDepositBal.toLocaleString()}`,
+        subtitle: 'Refundable customer cylinder deposit liability',
+        account_code: '2310',
+        tone: 'neutral',
+      });
+    }
+    return cards;
   }
 
   // Retail / Groceries / Hardware / Wholesalers / Apparel / Fashion / Home / Kitchen / School (Bookshop)
