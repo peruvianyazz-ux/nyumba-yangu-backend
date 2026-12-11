@@ -45,6 +45,7 @@ import { AnalyticsConsole } from './analytics/AnalyticsConsole.tsx';
 import type { ComplianceStaffHeaders } from '../lib/complianceApi.ts';
 import { TreasuryFxConsole } from './treasuryFx/TreasuryFxConsole.tsx';
 import { CashRunwayExtensionPanel } from './cashFlow/CashRunwayExtensionPanel.tsx';
+import { RiskEngineConsole } from './risk/RiskEngineConsole.tsx';
 import { WarehouseOperationsConsole } from './warehouse/WarehouseOperationsConsole.tsx';
 import { FranchiseConsole } from './franchise/FranchiseConsole.tsx';
 import { DocumentVaultConsole } from './vault/DocumentVaultConsole.tsx';
@@ -185,6 +186,7 @@ type ErpWorkspaceTab =
   | 'reporting_ratios'
   | 'budgets_capital'
   | 'analytics'
+  | 'risk_engine'
   | 'projects'
   | 'cost_accounting'
   | 'franchise'
@@ -487,6 +489,13 @@ const WORKSPACE_TABS: ReadonlyArray<{
     shortLabel: 'Analytics',
     category: 'planning',
     description: 'Incremental SKU/category/cash rollups, ML quantile forecasts (p10/p50/p90) & scoped API keys',
+  },
+  {
+    id: 'risk_engine',
+    label: 'Risk Engine (Mgmt Est.)',
+    shortLabel: 'Risk Engine',
+    category: 'planning',
+    description: 'PD×LGD×EAD credit loss, CaR, solvency, RaR, supplier HHI, FX, VaR/CVaR & editable stress tests',
   },
   {
     id: 'projects',
@@ -1993,6 +2002,16 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
           staffHeaders={staffHeaders}
           isReadOnlyRole={isReadOnlyRole}
           onNotify={onNotify}
+        />
+      )}
+
+      {workspaceTab === 'risk_engine' && (
+        <RiskEngineConsole
+          sessionToken={sessionToken}
+          shopName={shopName}
+          isReadOnlyRole={isReadOnlyRole}
+          onNotify={onNotify}
+          onRefreshErp={() => void loadErp(true)}
         />
       )}
 
