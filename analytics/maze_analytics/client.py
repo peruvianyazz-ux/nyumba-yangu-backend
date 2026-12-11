@@ -87,6 +87,7 @@ class MazeAnalyticsClient:
         from_date: Optional[str] = None,
         to_date: Optional[str] = None,
         limit: int = 500,
+        include_stock: bool = True,
     ) -> Dict[str, Any]:
         url = self._build_url(
             "/api/v2/analytics/aggregates",
@@ -96,9 +97,25 @@ class MazeAnalyticsClient:
                 "from_date": from_date,
                 "to_date": to_date,
                 "limit": str(max(1, min(500, int(limit)))),
+                "include_stock": "1" if include_stock else None,
             },
         )
         return self._request_json("GET", url)
+
+    def fetch_calendar_rules(
+        self,
+        business_id: str,
+        event_type: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        url = self._build_url(
+            "/api/v2/analytics/calendar-rules",
+            {
+                "business_id": business_id,
+                "event_type": event_type,
+            },
+        )
+        resp = self._request_json("GET", url)
+        return list(resp.get("calendar_rules") or [])
 
     @staticmethod
     def build_idempotency_key(

@@ -9,6 +9,7 @@ import type {
   DailyCategorySummaryRow,
   DailySkuBranchSummaryRow,
   ForecastEntityType,
+  ForecastGranularity,
   ForecastRecord,
   ForecastRiskRow,
   ModelRegistryStatus,
@@ -37,8 +38,15 @@ export const ANALYTICS_SCOPES: readonly AnalyticsScope[] = [
 export const VALID_FORECAST_ENTITY_TYPES: readonly ForecastEntityType[] = [
   'sku',
   'category',
+  'branch',
   'cash_branch',
   'business',
+];
+
+export const VALID_FORECAST_GRANULARITIES: readonly ForecastGranularity[] = [
+  'day',
+  'week',
+  'month',
 ];
 
 export const VALID_MODEL_STATUSES: readonly ModelRegistryStatus[] = [
@@ -284,6 +292,7 @@ export interface NormalizedForecastInput {
   branch_id: string;
   entity_type: ForecastEntityType;
   entity_id: string;
+  granularity: ForecastGranularity;
   horizon: number;
   forecast_date: string;
   p10: number;
@@ -291,6 +300,10 @@ export interface NormalizedForecastInput {
   p90: number;
   model_id: string;
   model_version: string;
+  selected_model: string | null;
+  backtest_mape: number | null;
+  backtest_wape: number | null;
+  stockout_days_corrected: number;
   generated_at: string;
 }
 
@@ -316,6 +329,14 @@ export function validateAndNormalizeForecastInput(
   if (!entityId) {
     throw new AnalyticsDomainError(400, 'MISSING_ENTITY_ID', 'forecast entity_id is required.');
   }
+  const rawGranularity = String(raw.granularity || 'day').trim().toLowerCase() as ForecastGranularity;
+  if (!VALID_FORECAST_GRANULARITIES.includes(rawGranularity)) {
+    throw new AnalyticsDomainError(
+      400,
+      'INVALID_GRANULARITY',
+      `granularity must be one of: ${VALID_FORECAST_GRANULARITIES.join(', ')}`
+    );
+  }
   const branchId = cleanStr(raw.branch_id, opts.defaultBranchId || 'main', 48);
   const horizon = Math.trunc(Number(raw.horizon ?? 0));
   if (!Number.isFinite(horizon) || horizon < 1 || horizon > 365) {
@@ -333,7 +354,7 @@ export function validateAndNormalizeForecastInput(
     throw new AnalyticsDomainError(400, 'INVALID_QUANTILES', 'p10, p50, and p90 must be finite numbers.');
   }
 
-  // Monetary forecasts (category revenue, cash_branch net cash, business total) are stored as integer minor units;
+  // Monetary forecasts (category, branch sales, cash_branch net cash, business total) are stored as integer minor units;
   // SKU demand forecasts retain up to 4 decimal places.
   const isMonetaryForecast = entityType !== 'sku';
   const p10 = isMonetaryForecast ? Math.round(rawP10) : Math.round(rawP10 * 10000) / 10000;
@@ -350,6 +371,19 @@ export function validateAndNormalizeForecastInput(
 
   const modelId = cleanStr(raw.model_id, opts.defaultModelId || 'external_ts_v1', 80);
   const modelVersion = cleanStr(raw.model_version, opts.defaultModelVersion || '1.0.0', 48);
+  const selectedModel =
+    typeof raw.selected_model === 'string' && raw.selected_model.trim()
+      ? raw.selected_model.trim().slice(0, 64)
+      : null;
+  const backtestMape =
+    raw.backtest_mape !== undefined && raw.backtest_mape !== null && Number.isFinite(Number(raw.backtest_mape))
+      ? Math.max(0, Math.round(Number(raw.backtest_mape) * 1000000) / 1000000)
+      : null;
+  const backtestWape =
+    raw.backtest_wape !== undefined && raw.backtest_wape !== null && Number.isFinite(Number(raw.backtest_wape))
+      ? Math.max(0, Math.round(Number(raw.backtest_wape) * 1000000) / 1000000)
+      : null;
+  const stockoutDaysCorrected = Math.max(0, Math.trunc(Number(raw.stockout_days_corrected ?? 0)));
   const forecastDate = cleanDate(raw.forecast_date);
   const generatedAt =
     typeof raw.generated_at === 'string' && raw.generated_at.trim()
@@ -361,6 +395,7 @@ export function validateAndNormalizeForecastInput(
     branch_id: branchId,
     entity_type: entityType,
     entity_id: entityId,
+    granularity: rawGranularity,
     horizon,
     forecast_date: forecastDate,
     p10,
@@ -368,6 +403,10 @@ export function validateAndNormalizeForecastInput(
     p90,
     model_id: modelId,
     model_version: modelVersion,
+    selected_model: selectedModel,
+    backtest_mape: backtestMape,
+    backtest_wape: backtestWape,
+    stockout_days_corrected: stockoutDaysCorrected,
     generated_at: generatedAt,
   };
 }

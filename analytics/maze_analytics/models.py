@@ -1,29 +1,43 @@
-"""Damped seasonal exponential smoothing & quantile forecast models."""
+"""Champion-challenger probabilistic demand, sales, and cash-flow forecasting models."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 import math
-import statistics
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-Z_80 = 1.28155  # 80% interval -> p10 / p90 under approximately symmetric residuals
+from .baseline import (
+    BacktestScore,
+    rolling_origin_backtest_fn,
+    run_baseline_model,
+    select_best_baseline,
+)
+from .calendar_features import (
+    correct_stockout_demand,
+    iso_week_key,
+    month_key,
+    parse_iso_date,
+)
+from .heavy_models import (
+    forecast_gbdt,
+    forecast_prophet_style,
+    forecast_sarima,
+)
 
 
 @dataclass
 class ForecastModelConfig:
-    model_id: str = "maze_damped_seasonal"
-    version: str = "1.0.0"
-    alpha: float = 0.32
-    beta: float = 0.12
-    phi: float = 0.88
+    model_id: str = "maze_champion_challenger"
+    version: str = "2.0.0"
     horizons: Tuple[int, ...] = (7, 14, 30)
+    granularities: Tuple[str, ...] = ("day", "week", "month")
+    daily_steps: int = 7
     min_history_days: int = 3
-
-
-def _parse_iso_date(raw: str) -> date:
-    return datetime.strptime(raw[:10], "%Y-%m-%d").date()
+    enable_stockout_correction: bool = True
+    enable_heavy_models: bool = True
+    heavy_models: Tuple[str, ...] = ("sarima", "prophet_style", "gbdt")
+    min_heavy_wape_improvement: float = 1e-6
 
 
 def _dense_daily_series(
@@ -40,183 +54,287 @@ def _dense_daily_series(
     return series
 
 
-def _fit_damped_seasonal(
+def _round_val(val: float, is_monetary: bool) -> Any:
+    if is_monetary:
+        return int(round(val))
+    return round(val, 4)
+
+
+def _format_interval_row(
+    horizon: int,
+    forecast_dt: date,
+    granularity: str,
+    p10_raw: float,
+    p50_raw: float,
+    p90_raw: float,
+    is_monetary: bool,
+    allow_negative: bool,
+    selected_model: str,
+    backtest_mape: float,
+    backtest_wape: float,
+    stockout_days_corrected: int,
+) -> Dict[str, Any]:
+    if not allow_negative:
+        p10_raw = max(0.0, p10_raw)
+        p50_raw = max(0.0, p50_raw)
+        p90_raw = max(p50_raw, p90_raw)
+
+    p10_val = _round_val(p10_raw, is_monetary)
+    p50_val = max(p10_val, _round_val(p50_raw, is_monetary))
+    p90_val = max(p50_val, _round_val(p90_raw, is_monetary))
+
+    return {
+        "granularity": granularity,
+        "horizon": max(1, min(365, int(horizon))),
+        "forecast_date": forecast_dt.isoformat(),
+        "p10": p10_val,
+        "p50": p50_val,
+        "p90": p90_val,
+        "selected_model": selected_model,
+        "backtest_mape": round(max(0.0, backtest_mape), 6),
+        "backtest_wape": round(max(0.0, backtest_wape), 6),
+        "stockout_days_corrected": int(stockout_days_corrected),
+    }
+
+
+def _aggregate_daily_steps_to_buckets(
+    daily_steps: Sequence[Tuple[date, float, float, float]],
+    granularity: str,
+    is_monetary: bool,
+    allow_negative: bool,
+    selected_model: str,
+    backtest_mape: float,
+    backtest_wape: float,
+    stockout_days_corrected: int,
+) -> List[Dict[str, Any]]:
+    if not daily_steps:
+        return []
+    buckets: Dict[str, List[Tuple[int, date, float, float, float]]] = {}
+    ordered_keys: List[str] = []
+    for idx, (dt, p10, p50, p90) in enumerate(daily_steps):
+        h = idx + 1
+        key = iso_week_key(dt) if granularity == "week" else month_key(dt)
+        if key not in buckets:
+            buckets[key] = []
+            ordered_keys.append(key)
+        buckets[key].append((h, dt, p10, p50, p90))
+
+    rows: List[Dict[str, Any]] = []
+    for key in ordered_keys:
+        items = buckets[key]
+        sum_p50 = sum(x[3] for x in items)
+        low_var = sum(max(0.0, x[3] - x[2]) ** 2 for x in items)
+        high_var = sum(max(0.0, x[4] - x[3]) ** 2 for x in items)
+        half_low = math.sqrt(low_var) * 1.15
+        half_high = math.sqrt(high_var) * 1.15
+        last_h, last_dt = items[-1][0], items[-1][1]
+        rows.append(
+            _format_interval_row(
+                horizon=last_h,
+                forecast_dt=last_dt,
+                granularity=granularity,
+                p10_raw=sum_p50 - half_low,
+                p50_raw=sum_p50,
+                p90_raw=sum_p50 + half_high,
+                is_monetary=is_monetary,
+                allow_negative=allow_negative,
+                selected_model=selected_model,
+                backtest_mape=backtest_mape,
+                backtest_wape=backtest_wape,
+                stockout_days_corrected=stockout_days_corrected,
+            )
+        )
+    return rows
+
+
+def _run_heavy_model(
+    model_name: str,
     series: Sequence[Tuple[date, float]],
-    alpha: float,
-    beta: float,
-    phi: float,
-) -> Tuple[float, float, List[float], List[float]]:
-    """
-    Fits damped Holt level+trend with bounded day-of-week multiplicative factors.
-    Returns (last_level, last_trend, dow_factors[0..6], one_step_residuals).
-    """
-    values = [v for _, v in series]
-    n = len(values)
-    if n == 0:
-        return 0.0, 0.0, [1.0] * 7, [0.0]
-
-    # Compute bounded day-of-week seasonal factors when at least 14 days exist
-    overall_abs_mean = max(1e-6, sum(abs(v) for v in values) / n)
-    dow_buckets: List[List[float]] = [[] for _ in range(7)]
-    for dt, val in series:
-        dow_buckets[dt.weekday()].append(val)
-
-    dow_factors = [1.0] * 7
-    if n >= 14:
-        raw_means = [
-            (sum(b) / len(b)) if b else overall_abs_mean for b in dow_buckets
-        ]
-        raw_avg = sum(raw_means) / 7.0
-        if abs(raw_avg) > 1e-6:
-            for d_idx in range(7):
-                ratio = raw_means[d_idx] / raw_avg
-                dow_factors[d_idx] = max(0.55, min(1.65, ratio))
-
-    level = values[0] / dow_factors[series[0][0].weekday()]
-    trend = 0.0
-    if n >= 2:
-        trend = (values[1] - values[0]) * 0.25
-
-    residuals: List[float] = []
-    for idx in range(1, n):
-        dt, y = series[idx]
-        s_idx = dow_factors[dt.weekday()]
-        yhat = (level + phi * trend) * s_idx
-        err = y - yhat
-        residuals.append(err)
-
-        deseasonalized = y / s_idx if abs(s_idx) > 1e-6 else y
-        prev_level = level
-        level = alpha * deseasonalized + (1.0 - alpha) * (level + phi * trend)
-        trend = beta * (level - prev_level) + (1.0 - beta) * phi * trend
-
-    if not residuals:
-        residuals = [0.0]
-    return level, trend, dow_factors, residuals
+    horizon: int,
+    allow_negative: bool,
+    calendar_rules: Optional[Sequence[Dict[str, Any]]],
+) -> List[Tuple[date, float, float, float]]:
+    if model_name == "sarima":
+        return forecast_sarima(series, horizon, allow_negative=allow_negative)
+    if model_name == "prophet_style":
+        return forecast_prophet_style(
+            series, horizon, allow_negative=allow_negative, calendar_rules=calendar_rules
+        )
+    if model_name == "gbdt":
+        return forecast_gbdt(
+            series, horizon, allow_negative=allow_negative, calendar_rules=calendar_rules
+        )
+    return []
 
 
-def _quantile_sorted(sorted_vals: Sequence[float], q: float) -> float:
-    if not sorted_vals:
-        return 0.0
-    if len(sorted_vals) == 1:
-        return sorted_vals[0]
-    pos = max(0.0, min(1.0, q)) * (len(sorted_vals) - 1)
-    lo = int(math.floor(pos))
-    hi = int(math.ceil(pos))
-    if lo == hi:
-        return sorted_vals[lo]
-    frac = pos - lo
-    return sorted_vals[lo] * (1.0 - frac) + sorted_vals[hi] * frac
-
-
-def _forecast_series_quantiles(
+def _forecast_series_champion_challenger(
     series: Sequence[Tuple[date, float]],
     horizons: Sequence[int],
     config: ForecastModelConfig,
     is_monetary: bool,
     allow_negative: bool,
-) -> Tuple[List[Dict[str, Any]], Dict[str, float]]:
-    """
-    Produces cumulative or point horizon forecasts (sum over horizon days for SKU/category/cash)
-    and walk-forward validation metrics.
-    """
+    calendar_rules: Optional[Sequence[Dict[str, Any]]] = None,
+    stockout_flags: Optional[Dict[str, Dict[str, Any]]] = None,
+) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
     if len(series) < config.min_history_days:
-        return [], {"mae": 0.0, "mape": 0.0, "coverage_80": 0.0, "points": 0.0}
+        return [], {
+            "selected_model": "none",
+            "baseline_model": "none",
+            "baseline_wape": 0.0,
+            "baseline_mape": 0.0,
+            "heavy_beat_baseline": False,
+            "mae": 0.0,
+            "mape": 0.0,
+            "wape": 0.0,
+            "coverage_80": 0.0,
+            "points": 0,
+            "stockout_days_corrected": 0,
+        }
 
-    last_date = series[-1][0]
-    level, trend, dow_factors, residuals = _fit_damped_seasonal(
-        series, config.alpha, config.beta, config.phi
+    corrected_series, stockout_days_corrected = correct_stockout_demand(
+        series,
+        stockout_flags=stockout_flags,
+        calendar_rules=calendar_rules,
+        enabled=config.enable_stockout_correction and bool(stockout_flags),
     )
 
-    sorted_res = sorted(residuals)
-    q10_step = _quantile_sorted(sorted_res, 0.10)
-    q90_step = _quantile_sorted(sorted_res, 0.90)
-    res_std = statistics.pstdev(residuals) if len(residuals) > 1 else abs(residuals[0])
-    # Guard against collapsed empirical quantiles on tiny samples
-    low_offset = min(q10_step, -Z_80 * res_std * 0.5)
-    high_offset = max(q90_step, Z_80 * res_std * 0.5)
+    # 1. Evaluate TypeScript baseline models via rolling-origin backtesting
+    baseline_best, baseline_scores = select_best_baseline(
+        corrected_series,
+        allow_negative=allow_negative,
+        calendar_rules=calendar_rules,
+    )
 
-    # Walk-forward validation on last min(7, len // 3) points
-    val_errors: List[float] = []
-    val_apes: List[float] = []
-    val_covered = 0
-    val_steps = min(7, max(1, len(series) // 3))
-    if len(series) > val_steps + 2:
-        train_end = len(series) - val_steps
-        tr_level, tr_trend, tr_dow, tr_res = _fit_damped_seasonal(
-            series[:train_end], config.alpha, config.beta, config.phi
+    winner_score: BacktestScore = baseline_best
+    selected_is_heavy = False
+
+    # 2. Evaluate optional heavier Python models ONLY selected if backtest beats TS baseline
+    heavy_scores: List[BacktestScore] = []
+    if config.enable_heavy_models and len(corrected_series) >= 16:
+        for heavy_name in config.heavy_models:
+            h_score = rolling_origin_backtest_fn(
+                heavy_name,
+                lambda tr, h, allow_neg, _hn=heavy_name: _run_heavy_model(
+                    _hn, tr, h, allow_negative=allow_neg, calendar_rules=calendar_rules
+                ),
+                corrected_series,
+                allow_negative=allow_negative,
+                min_train_override=max(14, int(len(corrected_series) * 0.6))
+                if len(corrected_series) >= 20
+                else None,
+            )
+            if h_score.points > 0:
+                heavy_scores.append(h_score)
+
+        if heavy_scores:
+            heavy_scores.sort(key=lambda s: (s.wape, s.mape, s.mae))
+            best_heavy = heavy_scores[0]
+            beats_wape = best_heavy.wape < (baseline_best.wape - config.min_heavy_wape_improvement)
+            ties_wape_beats_mape = (
+                abs(best_heavy.wape - baseline_best.wape) <= 1e-6
+                and best_heavy.mape < (baseline_best.mape - 1e-6)
+            )
+            if beats_wape or ties_wape_beats_mape:
+                winner_score = best_heavy
+                selected_is_heavy = True
+
+    # 3. Refit winner on full history for max(horizons) days
+    max_h = max([30] + [int(h) for h in horizons if int(h) >= 1])
+    max_h = min(365, max_h)
+    if selected_is_heavy:
+        daily_steps = _run_heavy_model(
+            winner_score.model_name,
+            corrected_series,
+            max_h,
+            allow_negative=allow_negative,
+            calendar_rules=calendar_rules,
         )
-        tr_std = statistics.pstdev(tr_res) if len(tr_res) > 1 else abs(tr_res[0])
-        cur_level, cur_trend = tr_level, tr_trend
-        for step_idx in range(train_end, len(series)):
-            dt, actual = series[step_idx]
-            h = step_idx - train_end + 1
-            damp_sum = sum(config.phi ** k for k in range(1, h + 1))
-            pred_50 = (cur_level + damp_sum * cur_trend) * tr_dow[dt.weekday()]
-            if not allow_negative:
-                pred_50 = max(0.0, pred_50)
-            band = max(abs(pred_50) * 0.08, Z_80 * tr_std * math.sqrt(h))
-            lo = pred_50 - band if allow_negative else max(0.0, pred_50 - band)
-            hi = pred_50 + band
-            err = abs(actual - pred_50)
-            val_errors.append(err)
-            if abs(actual) > 1e-6:
-                val_apes.append(err / abs(actual))
-            if lo <= actual <= hi:
-                val_covered += 1
+        if not daily_steps:
+            # Graceful fallback to baseline if heavy model refused short series
+            winner_score = baseline_best
+            selected_is_heavy = False
+            daily_steps = run_baseline_model(
+                baseline_best.model_name,
+                corrected_series,
+                max_h,
+                allow_negative=allow_negative,
+                calendar_rules=calendar_rules,
+            )
+    else:
+        daily_steps = run_baseline_model(
+            winner_score.model_name,
+            corrected_series,
+            max_h,
+            allow_negative=allow_negative,
+            calendar_rules=calendar_rules,
+        )
 
-    # Generate cumulative horizon forecasts (expected total demand / revenue / net cash over H days)
     rows: List[Dict[str, Any]] = []
-    for h in sorted(set(int(x) for x in horizons if int(x) >= 1)):
-        cum_p50 = 0.0
-        phi_acc = 0.0
-        for step in range(1, h + 1):
-            phi_acc += config.phi ** step
-            target_dt = last_date + timedelta(days=step)
-            step_pred = (level + phi_acc * trend) * dow_factors[target_dt.weekday()]
-            if not allow_negative:
-                step_pred = max(0.0, step_pred)
-            cum_p50 += step_pred
+    granularities = set(config.granularities)
 
-        scale = math.sqrt(float(h))
-        min_spread = max(abs(cum_p50) * 0.06, 1.0 if not is_monetary else 100.0)
-        p10_raw = min(cum_p50 + low_offset * scale, cum_p50 - min_spread)
-        p90_raw = max(cum_p50 + high_offset * scale, cum_p50 + min_spread)
+    if "day" in granularities:
+        n_daily = max(1, min(len(daily_steps), int(config.daily_steps)))
+        for idx in range(n_daily):
+            dt, p10, p50, p90 = daily_steps[idx]
+            rows.append(
+                _format_interval_row(
+                    horizon=idx + 1,
+                    forecast_dt=dt,
+                    granularity="day",
+                    p10_raw=p10,
+                    p50_raw=p50,
+                    p90_raw=p90,
+                    is_monetary=is_monetary,
+                    allow_negative=allow_negative,
+                    selected_model=winner_score.model_name,
+                    backtest_mape=winner_score.mape,
+                    backtest_wape=winner_score.wape,
+                    stockout_days_corrected=stockout_days_corrected,
+                )
+            )
 
-        if not allow_negative:
-            p10_raw = max(0.0, p10_raw)
-            cum_p50 = max(0.0, cum_p50)
-            p90_raw = max(cum_p50, p90_raw)
+    if "week" in granularities:
+        rows.extend(
+            _aggregate_daily_steps_to_buckets(
+                daily_steps,
+                granularity="week",
+                is_monetary=is_monetary,
+                allow_negative=allow_negative,
+                selected_model=winner_score.model_name,
+                backtest_mape=winner_score.mape,
+                backtest_wape=winner_score.wape,
+                stockout_days_corrected=stockout_days_corrected,
+            )
+        )
 
-        if is_monetary:
-            p10_val = int(round(p10_raw))
-            p50_val = int(round(cum_p50))
-            p90_val = int(round(p90_raw))
-        else:
-            p10_val = round(p10_raw, 4)
-            p50_val = round(cum_p50, 4)
-            p90_val = round(p90_raw, 4)
-
-        # Enforce strict quantile monotonicity
-        p50_val = max(p10_val, p50_val)
-        p90_val = max(p50_val, p90_val)
-
-        target_end_date = (last_date + timedelta(days=h)).isoformat()
-        rows.append(
-            {
-                "horizon": h,
-                "forecast_date": target_end_date,
-                "p10": p10_val,
-                "p50": p50_val,
-                "p90": p90_val,
-            }
+    if "month" in granularities:
+        rows.extend(
+            _aggregate_daily_steps_to_buckets(
+                daily_steps,
+                granularity="month",
+                is_monetary=is_monetary,
+                allow_negative=allow_negative,
+                selected_model=winner_score.model_name,
+                backtest_mape=winner_score.mape,
+                backtest_wape=winner_score.wape,
+                stockout_days_corrected=stockout_days_corrected,
+            )
         )
 
     metrics = {
-        "mae": round(sum(val_errors) / len(val_errors), 4) if val_errors else 0.0,
-        "mape": round(sum(val_apes) / len(val_apes), 4) if val_apes else 0.0,
-        "coverage_80": round(val_covered / len(val_errors), 4) if val_errors else 0.0,
-        "points": float(len(val_errors)),
+        "selected_model": winner_score.model_name,
+        "baseline_model": baseline_best.model_name,
+        "baseline_wape": baseline_best.wape,
+        "baseline_mape": baseline_best.mape,
+        "heavy_beat_baseline": selected_is_heavy,
+        "mae": winner_score.mae,
+        "mape": winner_score.mape,
+        "wape": winner_score.wape,
+        "coverage_80": winner_score.coverage_80,
+        "points": winner_score.points,
+        "stockout_days_corrected": stockout_days_corrected,
+        "baseline_candidates": len(baseline_scores),
+        "heavy_candidates": len(heavy_scores),
     }
     return rows, metrics
 
@@ -226,10 +344,12 @@ def run_forecasting_pipeline(
     business_id: Optional[str] = None,
     config: Optional[ForecastModelConfig] = None,
     generated_at: Optional[str] = None,
+    calendar_rules: Optional[Sequence[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """
     Takes payload returned by GET /api/v2/analytics/aggregates and generates
-    model_registry metadata + quantile forecast rows ready for POST /api/v2/analytics/ingest.
+    model_registry metadata + prediction intervals (day, week, month) for
+    SKU, category, branch sales, cash_branch, and business total.
     """
     cfg = config or ForecastModelConfig()
     resolved_biz = str(business_id or aggregates_payload.get("business_id") or "").strip()
@@ -239,6 +359,12 @@ def run_forecasting_pipeline(
     sku_rows: List[Dict[str, Any]] = list(aggregates_payload.get("daily_sku_branch_summary") or [])
     cat_rows: List[Dict[str, Any]] = list(aggregates_payload.get("daily_category_summary") or [])
     cash_rows: List[Dict[str, Any]] = list(aggregates_payload.get("daily_cash_summary") or [])
+    stock_levels: List[Dict[str, Any]] = list(aggregates_payload.get("stock_levels") or [])
+    eff_calendar_rules = list(
+        calendar_rules
+        if calendar_rules is not None
+        else (aggregates_payload.get("calendar_rules") or [])
+    )
 
     all_dates: List[str] = []
     for row in sku_rows + cat_rows + cash_rows:
@@ -257,16 +383,18 @@ def run_forecasting_pipeline(
                 "trained_on_end": today_iso,
                 "status": "SHADOW",
                 "parameters": {
-                    "alpha": cfg.alpha,
-                    "beta": cfg.beta,
-                    "phi": cfg.phi,
                     "horizons": list(cfg.horizons),
+                    "granularities": list(cfg.granularities),
+                    "enable_heavy_models": cfg.enable_heavy_models,
+                    "heavy_models": list(cfg.heavy_models),
                 },
                 "validation_metrics": {
                     "series_count": 0,
                     "mae": 0.0,
                     "mape": 0.0,
+                    "wape": 0.0,
                     "coverage_80": 0.0,
+                    "heavy_selected_count": 0,
                 },
             },
             "forecasts": [],
@@ -274,18 +402,74 @@ def run_forecasting_pipeline(
 
     start_iso = min(all_dates)
     end_iso = max(all_dates)
-    start_dt = _parse_iso_date(start_iso)
-    end_dt = _parse_iso_date(end_iso)
+    start_dt = parse_iso_date(start_iso)
+    end_dt = parse_iso_date(end_iso)
     now_iso = generated_at or datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+    stock_by_key: Dict[Tuple[str, str], float] = {}
+    for s in stock_levels:
+        b = str(s.get("branch_id") or "main").strip() or "main"
+        sid = str(s.get("sku_id") or "").strip()
+        if sid:
+            stock_by_key[(b, sid)] = float(s.get("qty_on_hand") or 0.0)
 
     forecasts: List[Dict[str, Any]] = []
     agg_mae: List[float] = []
     agg_mape: List[float] = []
+    agg_wape: List[float] = []
     agg_cov: List[float] = []
+    model_win_counts: Dict[str, int] = {}
+    heavy_selected_count = 0
+    total_stockout_days_corrected = 0
     series_count = 0
 
-    # 1. SKU demand forecasts (units)
+    def record_series(
+        branch_id: str,
+        entity_type: str,
+        entity_id: str,
+        rows: List[Dict[str, Any]],
+        metrics: Dict[str, Any],
+    ) -> None:
+        nonlocal series_count, heavy_selected_count, total_stockout_days_corrected
+        if not rows:
+            return
+        series_count += 1
+        sel = str(metrics.get("selected_model") or "unknown")
+        model_win_counts[sel] = model_win_counts.get(sel, 0) + 1
+        if metrics.get("heavy_beat_baseline"):
+            heavy_selected_count += 1
+        total_stockout_days_corrected += int(metrics.get("stockout_days_corrected") or 0)
+        if int(metrics.get("points") or 0) > 0:
+            agg_mae.append(float(metrics["mae"]))
+            agg_mape.append(float(metrics["mape"]))
+            agg_wape.append(float(metrics["wape"]))
+            agg_cov.append(float(metrics["coverage_80"]))
+
+        for r in rows:
+            forecasts.append(
+                {
+                    "branch_id": branch_id,
+                    "entity_type": entity_type,
+                    "entity_id": entity_id,
+                    "granularity": r["granularity"],
+                    "horizon": r["horizon"],
+                    "forecast_date": r["forecast_date"],
+                    "p10": r["p10"],
+                    "p50": r["p50"],
+                    "p90": r["p90"],
+                    "model_id": cfg.model_id,
+                    "model_version": cfg.version,
+                    "selected_model": r["selected_model"],
+                    "backtest_mape": r["backtest_mape"],
+                    "backtest_wape": r["backtest_wape"],
+                    "stockout_days_corrected": r["stockout_days_corrected"],
+                    "generated_at": now_iso,
+                }
+            )
+
+    # 1. SKU demand forecasts (units, with stockout correction)
     sku_grouped: Dict[Tuple[str, str], Dict[str, float]] = {}
+    sku_stockouts: Dict[Tuple[str, str], Dict[str, Dict[str, Any]]] = {}
     for row in sku_rows:
         branch_id = str(row.get("branch_id") or "main").strip() or "main"
         sku_id = str(row.get("sku_id") or "").strip()
@@ -294,79 +478,96 @@ def run_forecasting_pipeline(
             continue
         bucket = sku_grouped.setdefault((branch_id, sku_id), {})
         bucket[bdate] = bucket.get(bdate, 0.0) + float(row.get("qty_sold") or 0.0)
+        if (
+            row.get("is_stockout")
+            or row.get("in_stock") is False
+            or row.get("closing_stock_qty") is not None
+            or row.get("stockout_hours") is not None
+        ):
+            so_map = sku_stockouts.setdefault((branch_id, sku_id), {})
+            so_map[bdate] = {
+                "is_stockout": row.get("is_stockout"),
+                "in_stock": row.get("in_stock"),
+                "closing_stock_qty": row.get("closing_stock_qty"),
+                "stockout_hours": row.get("stockout_hours"),
+            }
 
     for (branch_id, sku_id), pts in sorted(sku_grouped.items()):
         dense = _dense_daily_series(pts, start_dt, end_dt)
         if sum(1 for _, v in dense if v > 0) < 2 and len(dense) < cfg.min_history_days:
             continue
-        rows, metrics = _forecast_series_quantiles(
-            dense, cfg.horizons, cfg, is_monetary=False, allow_negative=False
+        so_flags = dict(sku_stockouts.get((branch_id, sku_id)) or {})
+        if (branch_id, sku_id) in stock_by_key and stock_by_key[(branch_id, sku_id)] <= 0:
+            so_flags.setdefault(end_iso, {})["closing_stock_qty"] = 0.0
+        rows, metrics = _forecast_series_champion_challenger(
+            dense,
+            cfg.horizons,
+            cfg,
+            is_monetary=False,
+            allow_negative=False,
+            calendar_rules=eff_calendar_rules,
+            stockout_flags=so_flags or None,
         )
-        if not rows:
-            continue
-        series_count += 1
-        if metrics["points"] > 0:
-            agg_mae.append(metrics["mae"])
-            agg_mape.append(metrics["mape"])
-            agg_cov.append(metrics["coverage_80"])
-        for r in rows:
-            forecasts.append(
-                {
-                    "branch_id": branch_id,
-                    "entity_type": "sku",
-                    "entity_id": sku_id,
-                    "horizon": r["horizon"],
-                    "forecast_date": r["forecast_date"],
-                    "p10": r["p10"],
-                    "p50": r["p50"],
-                    "p90": r["p90"],
-                    "model_id": cfg.model_id,
-                    "model_version": cfg.version,
-                    "generated_at": now_iso,
-                }
-            )
+        record_series(branch_id, "sku", sku_id, rows, metrics)
 
-    # 2. Category revenue forecasts (integer minor units)
+    # 2. Category sales revenue forecasts (integer minor units) + Branch & Business sales aggregation
     cat_grouped: Dict[Tuple[str, str], Dict[str, float]] = {}
-    for row in cat_rows:
+    branch_sales_grouped: Dict[str, Dict[str, float]] = {}
+    biz_sales_grouped: Dict[str, float] = {}
+
+    sales_source = cat_rows if cat_rows else sku_rows
+    for row in sales_source:
         branch_id = str(row.get("branch_id") or "main").strip() or "main"
         category = str(row.get("category") or "General").strip() or "General"
         bdate = str(row.get("business_date") or "").strip()[:10]
         if len(bdate) != 10:
             continue
-        bucket = cat_grouped.setdefault((branch_id, category), {})
-        bucket[bdate] = bucket.get(bdate, 0.0) + float(row.get("revenue_minor") or 0.0)
+        rev = float(row.get("revenue_minor") or 0.0)
+        c_bucket = cat_grouped.setdefault((branch_id, category), {})
+        c_bucket[bdate] = c_bucket.get(bdate, 0.0) + rev
+        b_bucket = branch_sales_grouped.setdefault(branch_id, {})
+        b_bucket[bdate] = b_bucket.get(bdate, 0.0) + rev
+        biz_sales_grouped[bdate] = biz_sales_grouped.get(bdate, 0.0) + rev
 
     for (branch_id, category), pts in sorted(cat_grouped.items()):
         dense = _dense_daily_series(pts, start_dt, end_dt)
-        rows, metrics = _forecast_series_quantiles(
-            dense, cfg.horizons, cfg, is_monetary=True, allow_negative=False
+        rows, metrics = _forecast_series_champion_challenger(
+            dense,
+            cfg.horizons,
+            cfg,
+            is_monetary=True,
+            allow_negative=False,
+            calendar_rules=eff_calendar_rules,
         )
-        if not rows:
-            continue
-        series_count += 1
-        if metrics["points"] > 0:
-            agg_mae.append(metrics["mae"])
-            agg_mape.append(metrics["mape"])
-            agg_cov.append(metrics["coverage_80"])
-        for r in rows:
-            forecasts.append(
-                {
-                    "branch_id": branch_id,
-                    "entity_type": "category",
-                    "entity_id": category,
-                    "horizon": r["horizon"],
-                    "forecast_date": r["forecast_date"],
-                    "p10": r["p10"],
-                    "p50": r["p50"],
-                    "p90": r["p90"],
-                    "model_id": cfg.model_id,
-                    "model_version": cfg.version,
-                    "generated_at": now_iso,
-                }
-            )
+        record_series(branch_id, "category", category, rows, metrics)
 
-    # 3. Cash branch net cash-flow forecasts (integer minor units, signed allowed)
+    # 3. Branch sales revenue forecasts (integer minor units)
+    for branch_id, pts in sorted(branch_sales_grouped.items()):
+        dense = _dense_daily_series(pts, start_dt, end_dt)
+        rows, metrics = _forecast_series_champion_challenger(
+            dense,
+            cfg.horizons,
+            cfg,
+            is_monetary=True,
+            allow_negative=False,
+            calendar_rules=eff_calendar_rules,
+        )
+        record_series(branch_id, "branch", branch_id, rows, metrics)
+
+    # 4. Business total sales revenue forecasts (integer minor units)
+    if biz_sales_grouped:
+        dense = _dense_daily_series(biz_sales_grouped, start_dt, end_dt)
+        rows, metrics = _forecast_series_champion_challenger(
+            dense,
+            cfg.horizons,
+            cfg,
+            is_monetary=True,
+            allow_negative=False,
+            calendar_rules=eff_calendar_rules,
+        )
+        record_series("all", "business", "all_branches", rows, metrics)
+
+    # 5. Cash branch net cash-flow forecasts (integer minor units, signed allowed)
     cash_grouped: Dict[str, Dict[str, float]] = {}
     for row in cash_rows:
         branch_id = str(row.get("branch_id") or "main").strip() or "main"
@@ -378,32 +579,15 @@ def run_forecasting_pipeline(
 
     for branch_id, pts in sorted(cash_grouped.items()):
         dense = _dense_daily_series(pts, start_dt, end_dt)
-        rows, metrics = _forecast_series_quantiles(
-            dense, cfg.horizons, cfg, is_monetary=True, allow_negative=True
+        rows, metrics = _forecast_series_champion_challenger(
+            dense,
+            cfg.horizons,
+            cfg,
+            is_monetary=True,
+            allow_negative=True,
+            calendar_rules=eff_calendar_rules,
         )
-        if not rows:
-            continue
-        series_count += 1
-        if metrics["points"] > 0:
-            agg_mae.append(metrics["mae"])
-            agg_mape.append(metrics["mape"])
-            agg_cov.append(metrics["coverage_80"])
-        for r in rows:
-            forecasts.append(
-                {
-                    "branch_id": branch_id,
-                    "entity_type": "cash_branch",
-                    "entity_id": branch_id,
-                    "horizon": r["horizon"],
-                    "forecast_date": r["forecast_date"],
-                    "p10": r["p10"],
-                    "p50": r["p50"],
-                    "p90": r["p90"],
-                    "model_id": cfg.model_id,
-                    "model_version": cfg.version,
-                    "generated_at": now_iso,
-                }
-            )
+        record_series(branch_id, "cash_branch", branch_id, rows, metrics)
 
     model_meta = {
         "model_id": cfg.model_id,
@@ -412,18 +596,24 @@ def run_forecasting_pipeline(
         "trained_on_end": end_iso,
         "status": "ACTIVE" if forecasts else "SHADOW",
         "parameters": {
-            "alpha": cfg.alpha,
-            "beta": cfg.beta,
-            "phi": cfg.phi,
             "horizons": list(cfg.horizons),
+            "granularities": list(cfg.granularities),
+            "daily_steps": cfg.daily_steps,
             "min_history_days": cfg.min_history_days,
+            "enable_stockout_correction": cfg.enable_stockout_correction,
+            "enable_heavy_models": cfg.enable_heavy_models,
+            "heavy_models": list(cfg.heavy_models),
+            "model_win_counts": model_win_counts,
         },
         "validation_metrics": {
             "series_count": series_count,
             "forecast_rows": len(forecasts),
             "mae": round(sum(agg_mae) / len(agg_mae), 4) if agg_mae else 0.0,
-            "mape": round(sum(agg_mape) / len(agg_mape), 4) if agg_mape else 0.0,
+            "mape": round(sum(agg_mape) / len(agg_mape), 6) if agg_mape else 0.0,
+            "wape": round(sum(agg_wape) / len(agg_wape), 6) if agg_wape else 0.0,
             "coverage_80": round(sum(agg_cov) / len(agg_cov), 4) if agg_cov else 0.0,
+            "heavy_selected_count": heavy_selected_count,
+            "stockout_days_corrected": total_stockout_days_corrected,
         },
     }
 

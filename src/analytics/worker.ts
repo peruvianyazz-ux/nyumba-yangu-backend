@@ -4,6 +4,7 @@ import {
   rankSkusAbcForWorker,
   summarizeAggregatesForWorker,
 } from '../shared/analytics/engine.ts';
+import { generateGranularSalesForecasts } from './forecast.ts';
 import type {
   AnalyticsWorkerRequest,
   AnalyticsWorkerResponse,
@@ -41,6 +42,13 @@ export function handleAnalyticsWorkerMessage(
           type: req.type,
           ok: true,
           result: computeCashTrendForWorker(req.payload),
+        };
+      case 'RUN_TS_FORECASTS':
+        return {
+          id: req.id,
+          type: req.type,
+          ok: true,
+          result: generateGranularSalesForecasts(req.payload),
         };
       default: {
         const neverReq = req as { id?: string; type?: string };

@@ -4,9 +4,11 @@ import type {
   AnalyticsWorkerRequest,
   AnalyticsWorkerResponse,
   CashTrendResult,
+  ClientForecastSuiteResult,
   DailyCashSummaryRow,
   DailyCategorySummaryRow,
   DailySkuBranchSummaryRow,
+  ForecastCalendarRuleRecord,
   ForecastRecord,
   ForecastRiskRow,
   SkuAbcRankingRow,
@@ -146,6 +148,24 @@ export class AnalyticsWorkerClient {
       id,
       type: 'COMPUTE_CASH_TREND',
       payload: { cashRows, forecasts },
+    }));
+    return res.result;
+  }
+
+  async runTsForecasts(payload: {
+    skuRows: DailySkuBranchSummaryRow[];
+    categoryRows: DailyCategorySummaryRow[];
+    stockLevels?: SkuStockSnapshot[];
+    calendarRules?: ForecastCalendarRuleRecord[];
+    horizonDays?: number;
+    maxSkus?: number;
+  }): Promise<ClientForecastSuiteResult> {
+    const res = await this.send<
+      Extract<AnalyticsWorkerResponse, { type: 'RUN_TS_FORECASTS'; ok: true }>
+    >((id) => ({
+      id,
+      type: 'RUN_TS_FORECASTS',
+      payload,
     }));
     return res.result;
   }

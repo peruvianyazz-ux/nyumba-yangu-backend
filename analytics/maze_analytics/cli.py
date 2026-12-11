@@ -36,7 +36,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--from-date", default=None)
     parser.add_argument("--to-date", default=None)
     parser.add_argument("--horizons", default="7,14,30")
-    parser.add_argument("--model-id", default="maze_damped_seasonal")
+    parser.add_argument("--granularities", default="day,week,month")
+    parser.add_argument("--disable-heavy-models", action="store_true")
+    parser.add_argument("--model-id", default="maze_champion_challenger")
     parser.add_argument(
         "--version",
         default=datetime.now(timezone.utc).strftime("%Y.%m.%d"),
@@ -45,10 +47,17 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--dry-run", action="store_true")
 
     args = parser.parse_args(argv)
+    grans = tuple(
+        g.strip()
+        for g in str(args.granularities).split(",")
+        if g.strip() in ("day", "week", "month")
+    ) or ("day", "week", "month")
     config = ForecastModelConfig(
         model_id=args.model_id,
         version=args.version,
         horizons=_parse_horizons(args.horizons),
+        granularities=grans,
+        enable_heavy_models=not bool(args.disable_heavy_models),
     )
 
     if args.input_json:
@@ -83,7 +92,16 @@ def main(argv: Optional[List[str]] = None) -> int:
             to_date=args.to_date,
             limit=500,
         )
-        output = run_forecasting_pipeline(aggregates, business_id=biz_id, config=config)
+        try:
+            cal_rules = client.fetch_calendar_rules(business_id=biz_id)
+        except Exception:
+            cal_rules = []
+        output = run_forecasting_pipeline(
+            aggregates,
+            business_id=biz_id,
+            config=config,
+            calendar_rules=cal_rules,
+        )
         if args.dry_run:
             print(
                 json.dumps(

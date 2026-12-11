@@ -3,6 +3,7 @@ import {
   Activity,
   AlertTriangle,
   BarChart3,
+  Calendar,
   Check,
   Copy,
   Cpu,
@@ -22,10 +23,14 @@ import type {
   AnalyticsApiKeyRecord,
   AnalyticsScope,
   AnalyticsSummaryMetrics,
+  CalendarRuleEventType,
   CashTrendResult,
+  ClientForecastSuiteResult,
   DailyCashSummaryRow,
   DailyCategorySummaryRow,
   DailySkuBranchSummaryRow,
+  ForecastCalendarRuleRecord,
+  ForecastGranularity,
   ForecastRecord,
   ForecastRiskRow,
   ModelRegistryRecord,
@@ -44,7 +49,7 @@ interface AnalyticsConsoleProps {
   onNotify?: (msg: string, tone?: 'ok' | 'err') => void;
 }
 
-type AnalyticsSubTab = 'overview' | 'skus' | 'categories' | 'models_keys';
+type AnalyticsSubTab = 'overview' | 'forecasts_calendar' | 'skus' | 'categories' | 'models_keys';
 
 function fmtMinorKes(minor: number): string {
   const kes = (Number(minor) || 0) / 100;
@@ -100,6 +105,7 @@ export const AnalyticsConsole: React.FC<AnalyticsConsoleProps> = ({
   const [stockLevels, setStockLevels] = useState<SkuStockSnapshot[]>([]);
   const [forecasts, setForecasts] = useState<ForecastRecord[]>([]);
   const [models, setModels] = useState<ModelRegistryRecord[]>([]);
+  const [calendarRules, setCalendarRules] = useState<ForecastCalendarRuleRecord[]>([]);
   const [apiKeys, setApiKeys] = useState<AnalyticsApiKeyRecord[]>([]);
 
   // Web Worker derived analytics state
@@ -107,6 +113,22 @@ export const AnalyticsConsole: React.FC<AnalyticsConsoleProps> = ({
   const [abcRows, setAbcRows] = useState<SkuAbcRankingRow[]>([]);
   const [riskRows, setRiskRows] = useState<ForecastRiskRow[]>([]);
   const [cashTrend, setCashTrend] = useState<CashTrendResult | null>(null);
+  const [tsForecastSuite, setTsForecastSuite] = useState<ClientForecastSuiteResult | null>(null);
+
+  // Prediction interval view filters
+  const [granularityFilter, setGranularityFilter] = useState<ForecastGranularity>('day');
+  const [dimensionFilter, setDimensionFilter] = useState<
+    'all' | 'business' | 'branch' | 'category' | 'sku'
+  >('all');
+  const [forecastSource, setForecastSource] = useState<'worker_ts' | 'persisted_d1'>('worker_ts');
+
+  // Effective-dated Kenyan calendar rule form state
+  const [ruleEventType, setRuleEventType] = useState<CalendarRuleEventType>('school_term');
+  const [ruleName, setRuleName] = useState<string>('');
+  const [ruleFrom, setRuleFrom] = useState<string>(() => new Date().toISOString().slice(0, 10));
+  const [ruleTo, setRuleTo] = useState<string>(() => new Date().toISOString().slice(0, 10));
+  const [ruleWeight, setRuleWeight] = useState<string>('1.0');
+  const [savingRule, setSavingRule] = useState<boolean>(false);
 
   // Scoped API Key creation form state
   const [keyName, setKeyName] = useState<string>('GitHub Actions Forecast Runner');
@@ -145,7 +167,7 @@ export const AnalyticsConsole: React.FC<AnalyticsConsoleProps> = ({
     setErrorMsg(null);
     try {
       const canQueryBusinessRollups = Boolean(effectiveTargetBusinessId);
-      const [aggRes, fcstRes, keysRes] = await Promise.all([
+      const [aggRes, fcstRes, calRes, keysRes] = await Promise.all([
         canQueryBusinessRollups
           ? analyticsApi.getAggregates(
               sessionToken,
@@ -166,10 +188,19 @@ export const AnalyticsConsole: React.FC<AnalyticsConsoleProps> = ({
               {
                 business_id: effectiveTargetBusinessId,
                 branch_id: branchFilter.trim() || undefined,
-                limit: 250,
+                limit: 300,
               },
               staffHeaders
             )
+          : Promise.resolve(null),
+        canQueryBusinessRollups
+          ? analyticsApi
+              .listCalendarRules(
+                sessionToken,
+                { business_id: effectiveTargetBusinessId },
+                staffHeaders
+              )
+              .catch(() => null)
           : Promise.resolve(null),
         canManageKeys
           ? analyticsApi
@@ -190,6 +221,7 @@ export const AnalyticsConsole: React.FC<AnalyticsConsoleProps> = ({
       const nextStock = aggRes?.stock_levels || [];
       const nextForecasts = fcstRes?.forecasts || [];
       const nextModels = fcstRes?.models || [];
+      const nextRules = calRes?.calendar_rules || [];
 
       setSkuRows(nextSkus);
       setCategoryRows(nextCats);
@@ -197,6 +229,7 @@ export const AnalyticsConsole: React.FC<AnalyticsConsoleProps> = ({
       setStockLevels(nextStock);
       setForecasts(nextForecasts);
       setModels(nextModels);
+      setCalendarRules(nextRules);
       if (keysRes) {
         setApiKeys(keysRes.api_keys || []);
       } else if (!canManageKeys) {
@@ -209,7 +242,7 @@ export const AnalyticsConsole: React.FC<AnalyticsConsoleProps> = ({
           1,
           Math.round((Date.parse(`${toDate}T00:00:00Z`) - Date.parse(`${fromDate}T00:00:00Z`)) / 86_400_000) + 1
         );
-        const [sRes, abcRes, riskRes, cashRes] = await Promise.all([
+        const [sRes, abcRes, riskRes, cashRes, tsRes] = await Promise.all([
           client.summarizeAggregates({
             skuRows: nextSkus,
             categoryRows: nextCats,
@@ -218,11 +251,20 @@ export const AnalyticsConsole: React.FC<AnalyticsConsoleProps> = ({
           client.rankSkusAbc(nextSkus, msDiff),
           client.evaluateForecastRisk(nextForecasts, nextStock),
           client.computeCashTrend(nextCash, nextForecasts),
+          client.runTsForecasts({
+            skuRows: nextSkus,
+            categoryRows: nextCats,
+            stockLevels: nextStock,
+            calendarRules: nextRules,
+            horizonDays: horizonFilter > 0 ? horizonFilter : 30,
+            maxSkus: 15,
+          }),
         ]);
         setSummary(sRes);
         setAbcRows(abcRes);
         setRiskRows(riskRes);
         setCashTrend(cashRes);
+        setTsForecastSuite(tsRes);
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to load analytics rollups';
@@ -236,6 +278,7 @@ export const AnalyticsConsole: React.FC<AnalyticsConsoleProps> = ({
     canManageKeys,
     effectiveTargetBusinessId,
     fromDate,
+    horizonFilter,
     isAdmin,
     sessionToken,
     staffHeaders,
@@ -338,6 +381,48 @@ export const AnalyticsConsole: React.FC<AnalyticsConsoleProps> = ({
     }
   };
 
+  const handleSaveCalendarRule = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canRefreshAggregates || !effectiveTargetBusinessId) return;
+    if (!ruleName.trim()) {
+      onNotify?.('Enter a name for the calendar event rule.', 'err');
+      return;
+    }
+    if (!ruleFrom) {
+      onNotify?.('Select an effective start date.', 'err');
+      return;
+    }
+    const weightNum = Number(ruleWeight);
+    if (!Number.isFinite(weightNum) || weightNum <= 0 || weightNum > 10) {
+      onNotify?.('Weight must be between 0.1 and 10.', 'err');
+      return;
+    }
+    setSavingRule(true);
+    try {
+      await analyticsApi.upsertCalendarRule(
+        sessionToken,
+        {
+          business_id: effectiveTargetBusinessId,
+          branch_id: branchFilter.trim() || 'all',
+          event_type: ruleEventType,
+          name: ruleName.trim(),
+          effective_from: ruleFrom,
+          effective_to: ruleTo && ruleTo >= ruleFrom ? ruleTo : ruleFrom,
+          weight: weightNum,
+          verification_status: 'NEEDS_VERIFICATION',
+        },
+        staffHeaders
+      );
+      setRuleName('');
+      onNotify?.('Saved effective-dated Kenyan calendar rule.', 'ok');
+      await loadAnalyticsData();
+    } catch (err) {
+      onNotify?.(err instanceof Error ? err.message : 'Failed to save calendar rule', 'err');
+    } finally {
+      setSavingRule(false);
+    }
+  };
+
   const filteredSkuRisks = useMemo(
     () =>
       riskRows.filter(
@@ -401,6 +486,24 @@ export const AnalyticsConsole: React.FC<AnalyticsConsoleProps> = ({
     for (const r of skuRows) if (r.branch_id) s.add(r.branch_id);
     return Array.from(s).sort();
   }, [cashRows, skuRows]);
+
+  const filteredWorkerIntervals = useMemo(() => {
+    const rows = tsForecastSuite?.forecasts || [];
+    return rows.filter((r) => {
+      if (r.granularity !== granularityFilter) return false;
+      if (dimensionFilter !== 'all' && r.entity_type !== dimensionFilter) return false;
+      return true;
+    });
+  }, [tsForecastSuite, granularityFilter, dimensionFilter]);
+
+  const filteredPersistedIntervals = useMemo(() => {
+    return forecasts.filter((f) => {
+      const g = f.granularity || 'day';
+      if (g !== granularityFilter) return false;
+      if (dimensionFilter !== 'all' && f.entity_type !== dimensionFilter) return false;
+      return true;
+    });
+  }, [forecasts, granularityFilter, dimensionFilter]);
 
   return (
     <div className="space-y-4">
@@ -507,6 +610,11 @@ export const AnalyticsConsole: React.FC<AnalyticsConsoleProps> = ({
         <div className="flex flex-wrap items-center gap-1.5 pt-1">
           {[
             { id: 'overview' as const, label: 'Cash & Executive Summary', icon: TrendingUp },
+            {
+              id: 'forecasts_calendar' as const,
+              label: `Forecast Intervals & Calendar (${tsForecastSuite?.series_summaries.length ?? 0})`,
+              icon: Calendar,
+            },
             { id: 'skus' as const, label: `SKU ABC & Stockout Risk (${abcRows.length})`, icon: PackageCheck },
             { id: 'categories' as const, label: `Categories (${categoryRollups.length})`, icon: Layers },
             {
@@ -726,7 +834,378 @@ export const AnalyticsConsole: React.FC<AnalyticsConsoleProps> = ({
         </div>
       )}
 
-      {/* SUBTAB 2: SKU ABC & STOCKOUT FORECAST RISK */}
+      {/* SUBTAB 2: PREDICTION INTERVALS, BACKTEST SELECTION & KENYAN CALENDAR RULES */}
+      {subTab === 'forecasts_calendar' && effectiveTargetBusinessId && (
+        <div className="space-y-4">
+          <div className="rounded-[10px] border border-[#E2E8F0] bg-white p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h4 className="text-xs font-bold uppercase tracking-wide text-[#334155]">
+                  Sales Prediction Intervals (p10 / p50 / p90) &amp; Rolling-Origin Backtest Selection
+                </h4>
+                <p className="text-[11px] text-[#64748B]">
+                  Evaluates Moving Average, WMA, SES, Double ES, Holt-Winters, Seasonal Naive &amp; Kenyan Calendar Regression in Web Worker with stockout demand correction, or inspects Python SARIMA / Prophet-style / GBDT champion forecasts persisted in D1.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <div className="inline-flex rounded-[7px] border border-[#CBD5E1] overflow-hidden">
+                  {(['day', 'week', 'month'] as const).map((g) => (
+                    <button
+                      key={g}
+                      type="button"
+                      onClick={() => setGranularityFilter(g)}
+                      className={`px-2.5 py-1 font-semibold capitalize ${
+                        granularityFilter === g
+                          ? 'bg-[#0F172A] text-white'
+                          : 'bg-white text-[#475569] hover:bg-[#F8FAFC]'
+                      }`}
+                    >
+                      {g}
+                    </button>
+                  ))}
+                </div>
+                <select
+                  value={dimensionFilter}
+                  onChange={(e) =>
+                    setDimensionFilter(
+                      e.target.value as 'all' | 'business' | 'branch' | 'category' | 'sku'
+                    )
+                  }
+                  className="px-2.5 py-1 rounded-[7px] border border-[#CBD5E1] bg-white text-xs text-[#0F172A]"
+                >
+                  <option value="all">All Dimensions</option>
+                  <option value="business">Business Total</option>
+                  <option value="branch">Per Branch</option>
+                  <option value="category">Per Category</option>
+                  <option value="sku">Per SKU</option>
+                </select>
+                <select
+                  value={forecastSource}
+                  onChange={(e) =>
+                    setForecastSource(e.target.value as 'worker_ts' | 'persisted_d1')
+                  }
+                  className="px-2.5 py-1 rounded-[7px] border border-[#CBD5E1] bg-white text-xs text-[#0F172A]"
+                >
+                  <option value="worker_ts">Live TypeScript Backtest (Web Worker)</option>
+                  <option value="persisted_d1">Persisted Cloud Forecasts (Python + TS)</option>
+                </select>
+              </div>
+            </div>
+
+            {forecastSource === 'worker_ts' ? (
+              <div className="space-y-4">
+                {/* Backtest Model Selection Summary */}
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs tabular-nums">
+                    <thead>
+                      <tr className="border-b border-[#E2E8F0] text-[11px] text-[#64748B]">
+                        <th className="py-2 pr-3 font-semibold">Dimension</th>
+                        <th className="py-2 pr-3 font-semibold">Entity</th>
+                        <th className="py-2 pr-3 font-semibold">Branch</th>
+                        <th className="py-2 pr-3 font-semibold">Selected Model</th>
+                        <th className="py-2 pr-3 font-semibold text-right">WAPE</th>
+                        <th className="py-2 pr-3 font-semibold text-right">MAPE</th>
+                        <th className="py-2 pr-3 font-semibold text-right">Stockout Days Imputed</th>
+                        <th className="py-2 font-semibold text-right">History Days</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(tsForecastSuite?.series_summaries || [])
+                        .filter(
+                          (s) =>
+                            dimensionFilter === 'all' || s.entity_type === dimensionFilter
+                        )
+                        .slice(0, 25)
+                        .map((s) => (
+                          <tr
+                            key={`${s.entity_type}_${s.branch_id}_${s.entity_id}`}
+                            className="border-b border-[#F1F5F9]"
+                          >
+                            <td className="py-2 pr-3 uppercase font-mono text-[10px] text-[#475569]">
+                              {s.entity_type}
+                            </td>
+                            <td className="py-2 pr-3 font-semibold text-[#0F172A]">
+                              {s.entity_label || s.entity_id}
+                            </td>
+                            <td className="py-2 pr-3 font-mono text-[#475569]">{s.branch_id}</td>
+                            <td className="py-2 pr-3 font-mono text-[11px] text-[#0F5132]">
+                              {s.selected_model}
+                            </td>
+                            <td className="py-2 pr-3 text-right font-mono">
+                              {(s.backtest_wape * 100).toFixed(1)}%
+                            </td>
+                            <td className="py-2 pr-3 text-right font-mono text-[#475569]">
+                              {(s.backtest_mape * 100).toFixed(1)}%
+                            </td>
+                            <td className="py-2 pr-3 text-right font-mono">
+                              {s.stockout_days_corrected}
+                            </td>
+                            <td className="py-2 text-right font-mono text-[#64748B]">
+                              {s.history_days}
+                            </td>
+                          </tr>
+                        ))}
+                      {(!tsForecastSuite || tsForecastSuite.series_summaries.length === 0) && (
+                        <tr>
+                          <td colSpan={8} className="py-6 text-center text-[#64748B]">
+                            Insufficient sales history in this window to run rolling-origin backtests.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Granular Prediction Interval Rows */}
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs tabular-nums">
+                    <thead>
+                      <tr className="border-b border-[#E2E8F0] text-[11px] text-[#64748B]">
+                        <th className="py-2 pr-3 font-semibold">Entity</th>
+                        <th className="py-2 pr-3 font-semibold">Branch</th>
+                        <th className="py-2 pr-3 font-semibold">Period ({granularityFilter})</th>
+                        <th className="py-2 pr-3 font-semibold">Model</th>
+                        <th className="py-2 pr-3 font-semibold text-right">p10 (Low)</th>
+                        <th className="py-2 pr-3 font-semibold text-right">p50 (Median)</th>
+                        <th className="py-2 font-semibold text-right">p90 (High)</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredWorkerIntervals.slice(0, 60).map((row) => (
+                        <tr
+                          key={`${row.entity_type}_${row.branch_id}_${row.entity_id}_${row.granularity}_${row.period_key}`}
+                          className="border-b border-[#F1F5F9]"
+                        >
+                          <td className="py-2 pr-3">
+                            <span className="font-semibold text-[#0F172A]">
+                              {row.entity_label || row.entity_id}
+                            </span>{' '}
+                            <span className="text-[10px] uppercase font-mono text-[#64748B]">
+                              ({row.entity_type})
+                            </span>
+                          </td>
+                          <td className="py-2 pr-3 font-mono text-[#475569]">{row.branch_id}</td>
+                          <td className="py-2 pr-3 font-mono text-[#334155]">
+                            {row.period_key}
+                          </td>
+                          <td className="py-2 pr-3 font-mono text-[11px] text-[#0F5132]">
+                            {row.selected_model}
+                          </td>
+                          <td className="py-2 pr-3 text-right font-mono text-[#64748B]">
+                            {row.is_monetary ? fmtMinorKes(row.p10) : `${row.p10} u`}
+                          </td>
+                          <td className="py-2 pr-3 text-right font-mono font-bold text-[#0F5132]">
+                            {row.is_monetary ? fmtMinorKes(row.p50) : `${row.p50} u`}
+                          </td>
+                          <td className="py-2 text-right font-mono text-[#0F172A]">
+                            {row.is_monetary ? fmtMinorKes(row.p90) : `${row.p90} u`}
+                          </td>
+                        </tr>
+                      ))}
+                      {filteredWorkerIntervals.length === 0 && (
+                        <tr>
+                          <td colSpan={7} className="py-6 text-center text-[#64748B]">
+                            No {granularityFilter}-level prediction intervals generated for this filter.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs tabular-nums">
+                  <thead>
+                    <tr className="border-b border-[#E2E8F0] text-[11px] text-[#64748B]">
+                      <th className="py-2 pr-3 font-semibold">Entity</th>
+                      <th className="py-2 pr-3 font-semibold">Branch</th>
+                      <th className="py-2 pr-3 font-semibold">Horizon ({granularityFilter})</th>
+                      <th className="py-2 pr-3 font-semibold">Champion Model</th>
+                      <th className="py-2 pr-3 font-semibold text-right">WAPE</th>
+                      <th className="py-2 pr-3 font-semibold text-right">p10</th>
+                      <th className="py-2 pr-3 font-semibold text-right">p50</th>
+                      <th className="py-2 font-semibold text-right">p90</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredPersistedIntervals.slice(0, 60).map((f) => {
+                      const isUnit = f.entity_type === 'sku';
+                      return (
+                        <tr key={f.id} className="border-b border-[#F1F5F9]">
+                          <td className="py-2 pr-3 font-semibold text-[#0F172A]">
+                            {f.entity_id}{' '}
+                            <span className="text-[10px] uppercase font-mono text-[#64748B]">
+                              ({f.entity_type})
+                            </span>
+                          </td>
+                          <td className="py-2 pr-3 font-mono text-[#475569]">{f.branch_id}</td>
+                          <td className="py-2 pr-3 font-mono text-[#334155]">
+                            {f.horizon}d ({f.forecast_date})
+                          </td>
+                          <td className="py-2 pr-3 font-mono text-[11px] text-[#0F5132]">
+                            {f.selected_model || f.model_id}
+                          </td>
+                          <td className="py-2 pr-3 text-right font-mono text-[#475569]">
+                            {f.backtest_wape != null
+                              ? `${(Number(f.backtest_wape) * 100).toFixed(1)}%`
+                              : '—'}
+                          </td>
+                          <td className="py-2 pr-3 text-right font-mono text-[#64748B]">
+                            {isUnit ? `${f.p10} u` : fmtMinorKes(f.p10)}
+                          </td>
+                          <td className="py-2 pr-3 text-right font-mono font-bold text-[#0F5132]">
+                            {isUnit ? `${f.p50} u` : fmtMinorKes(f.p50)}
+                          </td>
+                          <td className="py-2 text-right font-mono text-[#0F172A]">
+                            {isUnit ? `${f.p90} u` : fmtMinorKes(f.p90)}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    {filteredPersistedIntervals.length === 0 && (
+                      <tr>
+                        <td colSpan={8} className="py-6 text-center text-[#64748B]">
+                          No persisted cloud forecasts found for this granularity/dimension.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {/* Effective-Dated Kenyan Calendar Regressors */}
+          <div className="rounded-[10px] border border-[#E2E8F0] bg-white p-4 space-y-3">
+            <div>
+              <h4 className="text-xs font-bold uppercase tracking-wide text-[#334155]">
+                Effective-Dated Kenyan Calendar Features (Holidays, School Terms &amp; Month-End)
+              </h4>
+              <p className="text-[11px] text-[#64748B]">
+                Calendar regressors are stored as effective-dated database rows (unverified seeds remain flagged as NEEDS_VERIFICATION until reviewed).
+              </p>
+            </div>
+
+            {canRefreshAggregates && (
+              <form
+                onSubmit={handleSaveCalendarRule}
+                className="rounded-[8px] border border-[#E2E8F0] bg-[#F8FAFC] p-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 items-end text-xs"
+              >
+                <label className="space-y-1">
+                  <span className="block font-semibold text-[#334155]">Event Type</span>
+                  <select
+                    value={ruleEventType}
+                    onChange={(e) => setRuleEventType(e.target.value as CalendarRuleEventType)}
+                    className="w-full px-2.5 py-1.5 rounded-[7px] border border-[#CBD5E1] bg-white text-xs text-[#0F172A]"
+                  >
+                    <option value="school_term">School Term</option>
+                    <option value="public_holiday">Public Holiday</option>
+                    <option value="month_end">Month-End Window</option>
+                  </select>
+                </label>
+                <label className="space-y-1 sm:col-span-2">
+                  <span className="block font-semibold text-[#334155]">Label</span>
+                  <input
+                    type="text"
+                    value={ruleName}
+                    onChange={(e) => setRuleName(e.target.value)}
+                    placeholder="e.g. Term 1 Opening Window"
+                    className="w-full px-2.5 py-1.5 rounded-[7px] border border-[#CBD5E1] bg-white text-xs text-[#0F172A]"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="block font-semibold text-[#334155]">From</span>
+                  <input
+                    type="date"
+                    value={ruleFrom}
+                    onChange={(e) => setRuleFrom(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded-[7px] border border-[#CBD5E1] bg-white text-xs text-[#0F172A]"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="block font-semibold text-[#334155]">To</span>
+                  <input
+                    type="date"
+                    value={ruleTo}
+                    onChange={(e) => setRuleTo(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded-[7px] border border-[#CBD5E1] bg-white text-xs text-[#0F172A]"
+                  />
+                </label>
+                <div className="flex items-end gap-2">
+                  <label className="space-y-1 flex-1">
+                    <span className="block font-semibold text-[#334155]">Weight</span>
+                    <input
+                      type="number"
+                      step="0.1"
+                      min="0.1"
+                      max="10"
+                      value={ruleWeight}
+                      onChange={(e) => setRuleWeight(e.target.value)}
+                      className="w-full px-2 py-1.5 rounded-[7px] border border-[#CBD5E1] bg-white text-xs text-[#0F172A]"
+                    />
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={savingRule}
+                    className="px-3 py-1.5 rounded-[7px] bg-[#0F5132] hover:bg-[#0B3D26] text-white font-semibold text-xs disabled:opacity-50"
+                  >
+                    {savingRule ? 'Saving...' : 'Add Rule'}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs tabular-nums">
+                <thead>
+                  <tr className="border-b border-[#E2E8F0] text-[11px] text-[#64748B]">
+                    <th className="py-2 pr-3 font-semibold">Event</th>
+                    <th className="py-2 pr-3 font-semibold">Type</th>
+                    <th className="py-2 pr-3 font-semibold">Effective Dates</th>
+                    <th className="py-2 pr-3 font-semibold text-right">Weight</th>
+                    <th className="py-2 font-semibold">Verification</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {calendarRules.map((r) => (
+                    <tr key={r.id} className="border-b border-[#F1F5F9]">
+                      <td className="py-2 pr-3 font-semibold text-[#0F172A]">{r.name}</td>
+                      <td className="py-2 pr-3 font-mono text-[11px] text-[#475569]">
+                        {r.event_type}
+                      </td>
+                      <td className="py-2 pr-3 font-mono text-[#334155]">
+                        {r.effective_from} → {r.effective_to || r.effective_from}
+                      </td>
+                      <td className="py-2 pr-3 text-right font-mono">{r.weight}</td>
+                      <td className="py-2">
+                        <span
+                          className={`inline-block px-2 py-0.5 rounded-[5px] border text-[10px] font-bold ${
+                            r.verification_status === 'VERIFIED'
+                              ? 'bg-[#ECFDF5] border-[#A7F3D0] text-[#0F5132]'
+                              : 'bg-amber-50 border-amber-200 text-amber-800'
+                          }`}
+                        >
+                          {r.verification_status}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                  {calendarRules.length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="py-6 text-center text-[#64748B]">
+                        No custom calendar rules saved yet; add effective-dated Kenyan school term or holiday windows above.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SUBTAB 3: SKU ABC & STOCKOUT FORECAST RISK */}
       {subTab === 'skus' && effectiveTargetBusinessId && (
         <div className="rounded-[10px] border border-[#E2E8F0] bg-white p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">

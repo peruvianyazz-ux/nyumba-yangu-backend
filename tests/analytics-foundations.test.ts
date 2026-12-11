@@ -809,4 +809,165 @@ test('Web Worker host typed message protocol summarizes, ranks ABC, evaluates st
     assert.equal(cashRes.result.avg_daily_net_minor, 800000);
     assert.equal(cashRes.result.forecast_band.length, 1);
   }
+
+  const tsFcRes = handleAnalyticsWorkerMessage({
+    id: 'm5',
+    type: 'RUN_TS_FORECASTS',
+    payload: {
+      skuRows,
+      categoryRows,
+      stockLevels: [{ sku_id: 'sku_a', branch_id: 'main', qty_on_hand: 25, reorder_level: 10 }],
+      horizonDays: 14,
+    },
+  });
+  assert.equal(tsFcRes.ok, true);
+  if (tsFcRes.ok && tsFcRes.type === 'RUN_TS_FORECASTS') {
+    assert.ok(tsFcRes.result.forecasts.length > 0);
+    const entities = new Set(tsFcRes.result.forecasts.map((f) => f.entity_type));
+    assert.ok(entities.has('sku'));
+    assert.ok(entities.has('category'));
+    assert.ok(entities.has('branch'));
+    assert.ok(entities.has('business'));
+  }
 });
+
+test('forecast calendar rules API and multi-granularity branch forecasts enforce tenancy, idempotency, and verification flags', async () => {
+  const { sqlite, env } = createMigratedTestEnv();
+  const bizId = 'biz_cal_1';
+  const token = 'tok_cal_1';
+  seedTenant(sqlite, { uid: bizId, username: 'calshop', token });
+
+  // Seeded fixed Kenyan holidays exist globally and carry NEEDS_VERIFICATION
+  const listInitial = await apiReq(
+    env,
+    'GET',
+    '/api/v2/analytics/calendar-rules',
+    { Authorization: `Bearer ${token}` }
+  );
+  assert.equal(listInitial.status, 200);
+  const seededRules = listInitial.json.calendar_rules as Array<Record<string, unknown>>;
+  assert.ok(seededRules.length >= 1);
+  assert.ok(seededRules.every((r) => r.verification_status === 'NEEDS_VERIFICATION'));
+
+  // Cashier cannot create calendar rules
+  const cashierDeny = await apiReq(
+    env,
+    'POST',
+    '/api/v2/analytics/calendar-rules',
+    {
+      Authorization: `Bearer ${token}`,
+      'x-staff-id': 'st_cash',
+      'x-staff-role': 'cashier',
+    },
+    {
+      event_type: 'school_term',
+      name: 'School Term Test',
+      effective_from: '2026-09-01',
+      effective_to: '2026-10-30',
+    }
+  );
+  assert.equal(cashierDeny.status, 403);
+
+  // Owner creates effective-dated school term rule idempotently
+  const calIdem = 'cal_term_idem_1';
+  const rulePayload = {
+    event_type: 'school_term',
+    name: 'Term 3 Window',
+    effective_from: '2026-09-01',
+    effective_to: '2026-10-28',
+    weight: 1.2,
+    verification_status: 'NEEDS_VERIFICATION',
+  };
+  const createRuleRes = await apiReq(
+    env,
+    'POST',
+    '/api/v2/analytics/calendar-rules',
+    { Authorization: `Bearer ${token}`, 'Idempotency-Key': calIdem },
+    rulePayload
+  );
+  assert.equal(createRuleRes.status, 201);
+  assert.equal((createRuleRes.json.rule as Record<string, unknown>).verification_status, 'NEEDS_VERIFICATION');
+
+  const replayRuleRes = await apiReq(
+    env,
+    'POST',
+    '/api/v2/analytics/calendar-rules',
+    { Authorization: `Bearer ${token}`, 'Idempotency-Key': calIdem },
+    rulePayload
+  );
+  assert.equal(replayRuleRes.status, 200);
+
+  // Issue analytics key and ingest day + week + month forecasts for branch + business entities
+  const keyRes = await apiReq(
+    env,
+    'POST',
+    '/api/v2/analytics/api-keys',
+    { Authorization: `Bearer ${token}` },
+    { name: 'Granular Forecast Key', scopes: ['analytics:read', 'analytics:ingest'] }
+  );
+  assert.equal(keyRes.status, 201);
+  const apiKey = String(keyRes.json.plaintext_token || '');
+
+  const ingestRes = await apiReq(
+    env,
+    'POST',
+    '/api/v2/analytics/ingest',
+    { 'X-Analytics-Key': apiKey, 'Idempotency-Key': 'ingest_gran_1' },
+    {
+      model: {
+        model_id: 'maze_cc',
+        version: '2.0.0',
+        trained_on_start: '2026-10-01',
+        trained_on_end: '2026-11-15',
+      },
+      forecasts: [
+        {
+          branch_id: 'main',
+          entity_type: 'branch',
+          entity_id: 'main',
+          granularity: 'day',
+          horizon: 1,
+          forecast_date: '2026-11-16',
+          p10: 150000,
+          p50: 210000,
+          p90: 270000,
+          selected_model: 'holt_winters',
+          backtest_mape: 0.085,
+          backtest_wape: 0.072,
+          stockout_days_corrected: 0,
+        },
+        {
+          branch_id: 'main',
+          entity_type: 'branch',
+          entity_id: 'main',
+          granularity: 'week',
+          horizon: 7,
+          forecast_date: '2026-11-22',
+          p10: 1100000,
+          p50: 1470000,
+          p90: 1850000,
+          selected_model: 'prophet_style',
+          backtest_mape: 0.065,
+          backtest_wape: 0.058,
+          stockout_days_corrected: 2,
+        },
+      ],
+    }
+  );
+  assert.equal(ingestRes.status, 201);
+  assert.equal(ingestRes.json.ingested_count, 2);
+
+  const weekRes = await apiReq(
+    env,
+    'GET',
+    '/api/v2/analytics/forecasts?granularity=week&entity_type=branch',
+    { Authorization: `Bearer ${token}` }
+  );
+  assert.equal(weekRes.status, 200);
+  const weekRows = weekRes.json.forecasts as Array<Record<string, unknown>>;
+  assert.equal(weekRows.length, 1);
+  assert.equal(weekRows[0].granularity, 'week');
+  assert.equal(weekRows[0].selected_model, 'prophet_style');
+  assert.equal(Number(weekRows[0].stockout_days_corrected), 2);
+});
+

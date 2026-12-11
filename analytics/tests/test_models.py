@@ -67,23 +67,164 @@ class TestMazeAnalyticsModels(unittest.TestCase):
         self.assertEqual(out["model"]["status"], "ACTIVE")
 
         entity_types = {row["entity_type"] for row in out["forecasts"]}
-        self.assertEqual(entity_types, {"sku", "category", "cash_branch"})
+        self.assertEqual(entity_types, {"sku", "category", "branch", "cash_branch", "business"})
+
+        granularities = {row["granularity"] for row in out["forecasts"]}
+        self.assertEqual(granularities, {"day", "week", "month"})
 
         for row in out["forecasts"]:
             self.assertLessEqual(row["p10"], row["p50"])
             self.assertLessEqual(row["p50"], row["p90"])
-            if row["entity_type"] in ("category", "cash_branch"):
+            self.assertGreaterEqual(row["backtest_mape"], 0.0)
+            self.assertGreaterEqual(row["backtest_wape"], 0.0)
+            self.assertTrue(row["selected_model"])
+            if row["entity_type"] in ("category", "branch", "cash_branch", "business"):
                 self.assertIsInstance(row["p10"], int)
                 self.assertIsInstance(row["p50"], int)
                 self.assertIsInstance(row["p90"], int)
-            if row["entity_type"] in ("sku", "category"):
+            if row["entity_type"] in ("sku", "category", "branch", "business"):
                 self.assertGreaterEqual(row["p10"], 0)
 
         metrics = out["model"]["validation_metrics"]
-        self.assertEqual(metrics["series_count"], 3)
+        self.assertEqual(metrics["series_count"], 5)
         self.assertGreaterEqual(metrics["mae"], 0.0)
+        self.assertGreaterEqual(metrics["wape"], 0.0)
         self.assertGreaterEqual(metrics["coverage_80"], 0.0)
         self.assertLessEqual(metrics["coverage_80"], 1.0)
+
+    def test_stockout_correction_and_kenyan_calendar_features(self):
+        from datetime import date, timedelta
+        from maze_analytics.calendar_features import (
+            correct_stockout_demand,
+            extract_kenyan_calendar_features,
+        )
+
+        # Fixed statutory holiday fallback & effective-dated school term rule
+        rules = [
+            {
+                "event_type": "school_term",
+                "effective_from": "2026-09-01",
+                "effective_to": "2026-10-30",
+                "weight": 1.0,
+                "active": 1,
+            }
+        ]
+        f_holiday = extract_kenyan_calendar_features(date(2026, 10, 20), calendar_rules=rules)
+        self.assertEqual(f_holiday.is_public_holiday, 1.0)
+        self.assertEqual(f_holiday.is_school_term, 1.0)
+        self.assertEqual(f_holiday.is_month_end, 0.0)
+
+        f_monthend = extract_kenyan_calendar_features(date(2026, 11, 28), calendar_rules=rules)
+        self.assertEqual(f_monthend.is_month_end, 1.0)
+        self.assertEqual(f_monthend.is_school_term, 0.0)
+
+        # Stockout demand imputation uplifts censored stockout days
+        start = date(2026, 10, 1)
+        series = []
+        flags = {}
+        for i in range(14):
+            dt = start + timedelta(days=i)
+            iso = dt.isoformat()
+            if i in (5, 10):
+                series.append((dt, 0.0))
+                flags[iso] = {"is_stockout": True, "closing_stock_qty": 0.0}
+            elif i == 11:
+                series.append((dt, 10.0))
+                flags[iso] = {"stockout_hours": 12.0}
+            else:
+                series.append((dt, 20.0))
+
+        corrected, count = correct_stockout_demand(series, stockout_flags=flags, enabled=True)
+        self.assertEqual(count, 3)
+        self.assertGreater(corrected[5][1], 15.0)
+        self.assertGreater(corrected[10][1], 15.0)
+        self.assertGreater(corrected[11][1], 10.0)
+
+    def test_heavy_models_and_champion_challenger_selection_rule(self):
+        from datetime import date, timedelta
+        from maze_analytics.heavy_models import (
+            forecast_gbdt,
+            forecast_prophet_style,
+            forecast_sarima,
+        )
+
+        # 36-day series with weekly seasonality, piecewise changepoint, and month-end uplift
+        start = date(2026, 10, 1)
+        sku_rows = []
+        cat_rows = []
+        for i in range(36):
+            dt = start + timedelta(days=i)
+            bdate = dt.isoformat()
+            dow = dt.weekday()
+            base = 40 + (15 if i >= 18 else 0) + (18 if dow in (4, 5) else 0) + (22 if dt.day >= 25 or dt.day <= 3 else 0)
+            qty = base + (i % 3)
+            sku_rows.append(
+                {
+                    "business_id": "biz_heavy",
+                    "branch_id": "main",
+                    "business_date": bdate,
+                    "sku_id": "sku_oil_2l",
+                    "sku_name": "Oil 2L",
+                    "category": "Pantry",
+                    "qty_sold": qty,
+                    "revenue_minor": qty * 45000,
+                }
+            )
+            cat_rows.append(
+                {
+                    "business_id": "biz_heavy",
+                    "branch_id": "main",
+                    "business_date": bdate,
+                    "category": "Pantry",
+                    "revenue_minor": qty * 45000,
+                }
+            )
+
+        series = [(start + timedelta(days=i), float(sku_rows[i]["qty_sold"])) for i in range(36)]
+        for fn in (forecast_sarima, forecast_prophet_style, forecast_gbdt):
+            steps = fn(series, horizon=7, allow_negative=False)
+            self.assertEqual(len(steps), 7)
+            for _, p10, p50, p90 in steps:
+                self.assertGreaterEqual(p10, 0.0)
+                self.assertLessEqual(p10, p50)
+                self.assertLessEqual(p50, p90)
+
+        # Verify champion-challenger only promotes a heavy model if heavy beats baseline on WAPE/MAPE
+        cfg = ForecastModelConfig(model_id="m_cc", version="2.0", enable_heavy_models=True)
+        out = run_forecasting_pipeline(
+            {
+                "business_id": "biz_heavy",
+                "daily_sku_branch_summary": sku_rows,
+                "daily_category_summary": cat_rows,
+                "daily_cash_summary": [],
+            },
+            config=cfg,
+        )
+        self.assertGreater(len(out["forecasts"]), 0)
+        # Constant series -> baseline wins trivially (0 error), heavy_selected_count stays 0
+        const_rows = [
+            {
+                "business_id": "biz_const",
+                "branch_id": "main",
+                "business_date": (start + timedelta(days=i)).isoformat(),
+                "sku_id": "sku_const",
+                "sku_name": "Const",
+                "category": "Pantry",
+                "qty_sold": 10,
+                "revenue_minor": 10000,
+            }
+            for i in range(25)
+        ]
+        out_const = run_forecasting_pipeline(
+            {
+                "business_id": "biz_const",
+                "daily_sku_branch_summary": const_rows,
+                "daily_category_summary": [],
+                "daily_cash_summary": [],
+            },
+            config=cfg,
+        )
+        self.assertEqual(out_const["model"]["validation_metrics"]["heavy_selected_count"], 0)
 
     def test_empty_aggregates_handled_gracefully(self):
         out = run_forecasting_pipeline(
@@ -141,3 +282,4 @@ class TestMazeAnalyticsModels(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

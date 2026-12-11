@@ -6,7 +6,9 @@ import type {
   DailyCashSummaryRow,
   DailyCategorySummaryRow,
   DailySkuBranchSummaryRow,
+  ForecastCalendarRuleRecord,
   ForecastEntityType,
+  ForecastGranularity,
   ForecastRecord,
   ModelRegistryRecord,
   SkuStockSnapshot,
@@ -123,6 +125,7 @@ export const analyticsApi = {
       business_id?: string;
       branch_id?: string;
       entity_type?: ForecastEntityType;
+      granularity?: ForecastGranularity;
       horizon?: number;
       limit?: number;
     },
@@ -132,6 +135,7 @@ export const analyticsApi = {
       business_id: params.business_id,
       branch_id: params.branch_id,
       entity_type: params.entity_type,
+      granularity: params.granularity,
       horizon: params.horizon,
       limit: params.limit,
     });
@@ -141,6 +145,47 @@ export const analyticsApi = {
       token,
       undefined,
       staffHeaders
+    );
+  },
+
+  listCalendarRules(
+    token: string | null | undefined,
+    params?: { business_id?: string; event_type?: string },
+    staffHeaders?: ComplianceStaffHeaders
+  ): Promise<{ ok: true; business_id: string; calendar_rules: ForecastCalendarRuleRecord[] }> {
+    const query = buildQuery({
+      business_id: params?.business_id,
+      event_type: params?.event_type,
+    });
+    return analyticsRequest<{
+      ok: true;
+      business_id: string;
+      calendar_rules: ForecastCalendarRuleRecord[];
+    }>('GET', `/api/v2/analytics/calendar-rules${query}`, token, undefined, staffHeaders);
+  },
+
+  upsertCalendarRule(
+    token: string | null | undefined,
+    body: {
+      business_id?: string;
+      branch_id?: string;
+      event_type: 'public_holiday' | 'school_term' | 'month_end';
+      name: string;
+      effective_from: string;
+      effective_to?: string | null;
+      weight?: number;
+      verification_status?: 'NEEDS_VERIFICATION' | 'VERIFIED';
+      notes?: string;
+    },
+    staffHeaders?: ComplianceStaffHeaders
+  ): Promise<{ ok: true; rule: ForecastCalendarRuleRecord }> {
+    return analyticsRequest<{ ok: true; rule: ForecastCalendarRuleRecord }>(
+      'POST',
+      '/api/v2/analytics/calendar-rules',
+      token,
+      body,
+      staffHeaders,
+      'anly_cal'
     );
   },
 

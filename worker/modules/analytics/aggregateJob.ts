@@ -693,15 +693,20 @@ export async function ingestForecastsAndModel(
       db
         .prepare(
           `INSERT INTO forecasts (
-            id, business_id, branch_id, entity_type, entity_id, horizon,
-            forecast_date, p10, p50, p90, model_id, model_version, generated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT(business_id, branch_id, entity_type, entity_id, horizon, forecast_date, model_version)
+            id, business_id, branch_id, entity_type, entity_id, granularity, horizon,
+            forecast_date, p10, p50, p90, model_id, model_version,
+            selected_model, backtest_mape, backtest_wape, stockout_days_corrected, generated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(business_id, branch_id, entity_type, entity_id, granularity, horizon, forecast_date, model_version)
           DO UPDATE SET
             p10 = excluded.p10,
             p50 = excluded.p50,
             p90 = excluded.p90,
             model_id = excluded.model_id,
+            selected_model = excluded.selected_model,
+            backtest_mape = excluded.backtest_mape,
+            backtest_wape = excluded.backtest_wape,
+            stockout_days_corrected = excluded.stockout_days_corrected,
             generated_at = excluded.generated_at`
         )
         .bind(
@@ -710,6 +715,7 @@ export async function ingestForecastsAndModel(
           norm.branch_id,
           norm.entity_type,
           norm.entity_id,
+          norm.granularity,
           norm.horizon,
           norm.forecast_date,
           norm.p10,
@@ -717,6 +723,10 @@ export async function ingestForecastsAndModel(
           norm.p90,
           norm.model_id,
           norm.model_version,
+          norm.selected_model,
+          norm.backtest_mape,
+          norm.backtest_wape,
+          norm.stockout_days_corrected,
           norm.generated_at
         )
     );

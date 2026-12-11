@@ -5,9 +5,11 @@ import {
 import type {
   AnalyticsApiKeyRecord,
   AnalyticsScope,
+  CalendarRuleEventType,
   DailyCashSummaryRow,
   DailyCategorySummaryRow,
   DailySkuBranchSummaryRow,
+  ForecastCalendarRuleRecord,
   ForecastRecord,
   ModelRegistryRecord,
   SkuStockSnapshot,
@@ -381,6 +383,7 @@ export const analyticsModule: WorkerModule = {
         requestedBranchId: url.searchParams.get('branch_id'),
       });
       const entityType = cleanText(url.searchParams.get('entity_type'), 24);
+      const granularity = cleanText(url.searchParams.get('granularity'), 16);
       const horizonRaw = url.searchParams.get('horizon');
       const horizon =
         horizonRaw && Number.isFinite(Number(horizonRaw))
@@ -400,6 +403,10 @@ export const analyticsModule: WorkerModule = {
       if (entityType) {
         clauses.push('entity_type = ?');
         bindings.push(entityType);
+      }
+      if (granularity && ['day', 'week', 'month'].includes(granularity)) {
+        clauses.push('granularity = ?');
+        bindings.push(granularity);
       }
       if (horizon && horizon > 0) {
         clauses.push('horizon = ?');
@@ -766,6 +773,178 @@ export const analyticsModule: WorkerModule = {
       ]);
 
       return jsonResponse(result);
+    });
+
+    // 7. Effective-dated Kenyan public holiday, school term & month-end calendar rules (bounded read + idempotent write)
+    router.get('/api/v2/analytics/calendar-rules', async ({ request, env, url }) => {
+      const principal = await resolveAnalyticsPrincipal(request, env, {
+        requiredScope: 'analytics:read',
+        requestedBusinessId: url.searchParams.get('business_id'),
+      });
+      const eventType = cleanText(url.searchParams.get('event_type'), 24);
+      const clauses = ["business_id IN (?, '*')", 'active = 1'];
+      const bindings: unknown[] = [principal.businessId];
+      if (eventType && ['public_holiday', 'school_term', 'month_end'].includes(eventType)) {
+        clauses.push('event_type = ?');
+        bindings.push(eventType);
+      }
+
+      const res = await env.DB.prepare(
+        `SELECT id, business_id, branch_id, event_type, name, effective_from, effective_to,
+                weight, verification_status, active, notes, created_by, created_at, updated_at
+         FROM forecast_calendar_rules
+         WHERE ${clauses.join(' AND ')}
+         ORDER BY effective_from ASC
+         LIMIT 100`
+      )
+        .bind(...bindings)
+        .all<{
+          id: string;
+          business_id: string;
+          branch_id: string;
+          event_type: CalendarRuleEventType;
+          name: string;
+          effective_from: string;
+          effective_to: string | null;
+          weight: number;
+          verification_status: 'NEEDS_VERIFICATION' | 'VERIFIED';
+          active: number;
+          notes: string | null;
+          created_by: string | null;
+          created_at: string;
+          updated_at: string;
+        }>()
+        .catch(() => ({ results: [] }));
+
+      const calendarRules: ForecastCalendarRuleRecord[] = (res.results || []).map((r) => ({
+        ...r,
+        active: Boolean(r.active),
+      }));
+
+      return jsonResponse({
+        ok: true,
+        business_id: principal.businessId,
+        calendar_rules: calendarRules,
+      });
+    });
+
+    router.post('/api/v2/analytics/calendar-rules', async ({ request, env }) => {
+      const ctx = await requireBusiness(request, env);
+      if (ctx.role !== 'owner' && ctx.role !== 'admin') {
+        throw new GuardError(
+          403,
+          'FORBIDDEN',
+          'Only Business Owners or Platform Admins can manage forecast calendar rules.'
+        );
+      }
+      const body = await readJsonBody(request);
+      const businessId = resolveBusinessId(ctx, body.business_id);
+      const idempotencyKey = requireIdempotencyKey(request, body);
+      const replay = await checkIdempotencyReplay(env.DB, ctx.business_id, idempotencyKey);
+      if (replay) return jsonResponse(replay);
+
+      const eventType = cleanText(body.event_type, 24) as CalendarRuleEventType;
+      if (!['public_holiday', 'school_term', 'month_end'].includes(eventType)) {
+        throw new GuardError(
+          400,
+          'INVALID_EVENT_TYPE',
+          'event_type must be public_holiday, school_term, or month_end.'
+        );
+      }
+      const name = cleanText(body.name, 120);
+      if (!name) {
+        throw new GuardError(400, 'MISSING_RULE_NAME', 'name is required.');
+      }
+      const effectiveFrom = cleanText(body.effective_from, 10);
+      if (!effectiveFrom || !/^\d{4}-\d{2}-\d{2}$/.test(effectiveFrom)) {
+        throw new GuardError(400, 'INVALID_DATE', 'effective_from must be YYYY-MM-DD.');
+      }
+      const effectiveToRaw = cleanText(body.effective_to, 10);
+      const effectiveTo = effectiveToRaw
+        ? /^\d{4}-\d{2}-\d{2}$/.test(effectiveToRaw)
+          ? effectiveToRaw
+          : (() => {
+              throw new GuardError(400, 'INVALID_DATE', 'effective_to must be YYYY-MM-DD.');
+            })()
+        : effectiveFrom;
+      if (effectiveTo < effectiveFrom) {
+        throw new GuardError(
+          400,
+          'INVALID_DATE_RANGE',
+          'effective_to cannot be before effective_from.'
+        );
+      }
+
+      const verificationStatus =
+        String(body.verification_status || 'NEEDS_VERIFICATION').toUpperCase() === 'VERIFIED'
+          ? 'VERIFIED'
+          : 'NEEDS_VERIFICATION';
+      const weight =
+        body.weight !== undefined && Number.isFinite(Number(body.weight))
+          ? Math.max(0.1, Math.min(5, Number(body.weight)))
+          : 1.0;
+      const branchId =
+        typeof body.branch_id === 'string' && body.branch_id.trim()
+          ? resolveBranchId(ctx, body.branch_id)
+          : '*';
+      const notes = cleanText(body.notes, 240) || null;
+      const nowIso = new Date().toISOString();
+      const ruleId = nextId('fcal');
+      const actorUid = effectiveActorUid(ctx);
+
+      const rule: ForecastCalendarRuleRecord = {
+        id: ruleId,
+        business_id: businessId,
+        branch_id: branchId,
+        event_type: eventType,
+        name,
+        effective_from: effectiveFrom,
+        effective_to: effectiveTo,
+        weight,
+        verification_status: verificationStatus,
+        active: true,
+        notes,
+        created_by: actorUid,
+        created_at: nowIso,
+        updated_at: nowIso,
+      };
+      const result = { ok: true, rule };
+
+      await runBatches(env.DB, [
+        env.DB
+          .prepare(
+            `INSERT INTO forecast_calendar_rules (
+              id, business_id, branch_id, event_type, name, effective_from, effective_to,
+              weight, verification_status, active, notes, created_by, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`
+          )
+          .bind(
+            rule.id,
+            rule.business_id,
+            rule.branch_id,
+            rule.event_type,
+            rule.name,
+            rule.effective_from,
+            rule.effective_to,
+            rule.weight,
+            rule.verification_status,
+            rule.notes,
+            actorUid,
+            nowIso,
+            nowIso
+          ),
+        buildIdempotencyStatement(
+          env.DB,
+          ctx.business_id,
+          idempotencyKey,
+          'forecast_calendar_rules',
+          rule.id,
+          result,
+          nowIso
+        ),
+      ]);
+
+      return jsonResponse(result, 201);
     });
   },
 };

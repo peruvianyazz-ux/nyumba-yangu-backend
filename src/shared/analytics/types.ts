@@ -1,6 +1,10 @@
 export type AnalyticsScope = 'analytics:read' | 'analytics:ingest';
 
-export type ForecastEntityType = 'sku' | 'category' | 'cash_branch' | 'business';
+export type ForecastEntityType = 'sku' | 'category' | 'branch' | 'cash_branch' | 'business';
+
+export type ForecastGranularity = 'day' | 'week' | 'month';
+
+export type CalendarRuleEventType = 'public_holiday' | 'school_term' | 'month_end';
 
 export type ModelRegistryStatus = 'SHADOW' | 'ACTIVE' | 'DEPRECATED';
 
@@ -74,12 +78,30 @@ export interface ModelRegistryRecord {
   created_at: string;
 }
 
+export interface ForecastCalendarRuleRecord {
+  id: string;
+  business_id: string;
+  branch_id: string;
+  event_type: CalendarRuleEventType;
+  name: string;
+  effective_from: string;
+  effective_to: string | null;
+  weight: number;
+  verification_status: 'NEEDS_VERIFICATION' | 'VERIFIED';
+  active: boolean;
+  notes?: string | null;
+  created_by?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
 export interface ForecastRecord {
   id: string;
   business_id: string;
   branch_id: string;
   entity_type: ForecastEntityType;
   entity_id: string;
+  granularity?: ForecastGranularity;
   horizon: number;
   forecast_date: string;
   p10: number;
@@ -87,6 +109,10 @@ export interface ForecastRecord {
   p90: number;
   model_id: string;
   model_version: string;
+  selected_model?: string | null;
+  backtest_mape?: number | null;
+  backtest_wape?: number | null;
+  stockout_days_corrected?: number;
   generated_at: string;
 }
 
@@ -295,6 +321,48 @@ export interface CashTrendResult {
   }>;
 }
 
+export interface ClientForecastIntervalRow {
+  entity_type: 'sku' | 'category' | 'branch' | 'business';
+  entity_id: string;
+  entity_label?: string;
+  branch_id: string;
+  granularity: ForecastGranularity;
+  period_key: string;
+  forecast_date: string;
+  horizon: number;
+  p10: number;
+  p50: number;
+  p90: number;
+  is_monetary: boolean;
+  selected_model: string;
+  backtest_wape: number;
+  backtest_mape: number;
+  stockout_days_corrected: number;
+}
+
+export interface ClientForecastSuiteResult {
+  generated_at: string;
+  forecasts: ClientForecastIntervalRow[];
+  series_summaries: Array<{
+    entity_type: 'sku' | 'category' | 'branch' | 'business';
+    entity_id: string;
+    entity_label?: string;
+    branch_id: string;
+    selected_model: string;
+    backtest_wape: number;
+    backtest_mape: number;
+    stockout_days_corrected: number;
+    history_days: number;
+    candidates: Array<{
+      model: string;
+      wape: number;
+      mape: number;
+      mae: number;
+      coverage80: number;
+    }>;
+  }>;
+}
+
 export type AnalyticsWorkerRequest =
   | {
       id: string;
@@ -328,6 +396,18 @@ export type AnalyticsWorkerRequest =
         cashRows: DailyCashSummaryRow[];
         forecasts: ForecastRecord[];
       };
+    }
+  | {
+      id: string;
+      type: 'RUN_TS_FORECASTS';
+      payload: {
+        skuRows: DailySkuBranchSummaryRow[];
+        categoryRows: DailyCategorySummaryRow[];
+        stockLevels?: SkuStockSnapshot[];
+        calendarRules?: ForecastCalendarRuleRecord[];
+        horizonDays?: number;
+        maxSkus?: number;
+      };
     };
 
 export type AnalyticsWorkerResponse =
@@ -354,6 +434,12 @@ export type AnalyticsWorkerResponse =
       type: 'COMPUTE_CASH_TREND';
       ok: true;
       result: CashTrendResult;
+    }
+  | {
+      id: string;
+      type: 'RUN_TS_FORECASTS';
+      ok: true;
+      result: ClientForecastSuiteResult;
     }
   | {
       id: string;
