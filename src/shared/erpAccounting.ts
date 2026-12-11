@@ -1277,7 +1277,9 @@ export function computeVerticalSpecificKpis(opts: {
     );
     const shrinkageBal =
       opts.statements.profit_and_loss.cogs_lines.find((l) => l.account_code === '5105')?.balance || 0;
-    return [
+    const agroCreditBal =
+      opts.statements.balance_sheet.asset_lines.find((l) => l.account_code === '1125')?.balance || 0;
+    const kpis: ErpVerticalKpiCard[] = [
       {
         id: 'shrinkage_5105',
         label: 'Batch Expiry Shrinkage (5105)',
@@ -1302,6 +1304,17 @@ export function computeVerticalSpecificKpis(opts: {
         tone: 'good',
       },
     ];
+    if (vertical === 'Agrovet & Farm') {
+      kpis.push({
+        id: 'agrovet_credit_1125',
+        label: 'Farmer Harvest Credit (1125)',
+        value: `KES ${agroCreditBal.toLocaleString()}`,
+        subtitle: 'Seasonal farmer input receivables tied to harvest dates',
+        account_code: '1125',
+        tone: agroCreditBal > 0 ? 'neutral' : 'good',
+      });
+    }
+    return kpis;
   }
 
   if (vertical === 'ISPs' || vertical === 'Real Estate') {

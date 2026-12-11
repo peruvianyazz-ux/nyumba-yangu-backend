@@ -83,6 +83,10 @@ import {
   type EnergySolarSubTab,
 } from './energySolar/EnergySolarConsole.tsx';
 import {
+  AgrovetConsole,
+  type AgrovetSubTab,
+} from './agrovet/AgrovetConsole.tsx';
+import {
   VerticalErpQuickStrip,
   getVerticalBlueprint,
   type VerticalErpModuleId,
@@ -184,7 +188,8 @@ type ErpWorkspaceTab =
   | 'equipment_rental'
   | 'real_estate'
   | 'isp'
-  | 'energy_solar';
+  | 'energy_solar'
+  | 'agrovet';
 
 type ErpCategoryId = 'overview' | 'ledgers' | 'operations' | 'compliance' | 'planning';
 type ErpRoleView = 'owner' | 'accountant' | 'inventory' | 'sales' | 'auditor';
@@ -396,6 +401,13 @@ const WORKSPACE_TABS: ReadonlyArray<{
     shortLabel: 'Energy & Solar',
     category: 'operations',
     description: 'Solar BOM quotations, installation projects & labour WIP, equipment & warranty registers, O&M contracts, PAYG arrears/lockouts, LPG cylinder deposits (2310), fuel pump shift reconciliation, LCOE/ROI calculators & EPRA/KEBS compliance',
+  },
+  {
+    id: 'agrovet',
+    label: 'Agrovet & Farm Inputs',
+    shortLabel: 'Agrovet & Farm',
+    category: 'operations',
+    description: 'Agricultural product catalogue with user-supplied registration/restriction flags, seed & fertiliser specs, batch & expiry tracking (1210), batch-to-customer traceability, recall customer lists & block rules, farmer harvest credit (1125) & seasonal planting demand',
   },
   {
     id: 'procurement',
@@ -725,6 +737,16 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
         : undefined,
     nonce: requestedVerticalLink?.nonce || 0,
   }));
+  const [agrovetSubTabReq, setAgrovetSubTabReq] = useState<{
+    subTab: AgrovetSubTab | undefined;
+    nonce: number;
+  }>(() => ({
+    subTab:
+      requestedVerticalLink?.erpTab === 'agrovet'
+        ? (requestedVerticalLink.subTab as AgrovetSubTab | undefined)
+        : undefined,
+    nonce: requestedVerticalLink?.nonce || 0,
+  }));
   const [statementTab, setStatementTab] = useState<StatementTab>('pnl');
 
   useEffect(() => {
@@ -788,6 +810,11 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
     } else if (requestedVerticalLink.erpTab === 'energy_solar') {
       setEnergySolarSubTabReq({
         subTab: requestedVerticalLink.subTab as EnergySolarSubTab | undefined,
+        nonce: requestedVerticalLink.nonce,
+      });
+    } else if (requestedVerticalLink.erpTab === 'agrovet') {
+      setAgrovetSubTabReq({
+        subTab: requestedVerticalLink.subTab as AgrovetSubTab | undefined,
         nonce: requestedVerticalLink.nonce,
       });
     }
@@ -1762,6 +1789,18 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
         />
       )}
 
+      {workspaceTab === 'agrovet' && (
+        <AgrovetConsole
+          sessionToken={sessionToken}
+          shopName={shopName}
+          isReadOnlyRole={isReadOnlyRole}
+          initialSubTab={agrovetSubTabReq.subTab}
+          requestedNonce={agrovetSubTabReq.nonce}
+          onNotify={onNotify}
+          onRefreshErp={() => void loadErp(true)}
+        />
+      )}
+
       {workspaceTab === 'procurement' && (
         <ProcurementConsole
           sessionToken={sessionToken}
@@ -1954,6 +1993,11 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
               } else if (erpTab === 'energy_solar') {
                 setEnergySolarSubTabReq((prev) => ({
                   subTab: subTab as EnergySolarSubTab | undefined,
+                  nonce: prev.nonce + 1,
+                }));
+              } else if (erpTab === 'agrovet') {
+                setAgrovetSubTabReq((prev) => ({
+                  subTab: subTab as AgrovetSubTab | undefined,
                   nonce: prev.nonce + 1,
                 }));
               }

@@ -36,12 +36,15 @@ import {
   Ruler,
   Scale,
   Scissors,
+  ShieldAlert,
   ShieldCheck,
+  Sprout,
   Sun,
   Tag,
   Ticket,
   Truck,
   Upload,
+  Users,
   Utensils,
   Wifi,
   Wrench,
@@ -87,6 +90,7 @@ import type { IsbnImportParseResult } from '../../shared/schoolBookshop/types.ts
 import type { BusinessVerticalConfig, BusinessVerticalId } from '../../shared/businessVerticals.ts';
 import type { FleetFuelType, FleetVehicleClass, FleetVehicleRecord } from '../../shared/fleet/types.ts';
 import type { VendorSku } from '../../shared/types.ts';
+import { AgrovetInlineWorkbench } from '../agrovet/AgrovetInlineWorkbench.tsx';
 import { EnergySolarInlineWorkbench } from '../energySolar/EnergySolarInlineWorkbench.tsx';
 import { IspInlineWorkbench } from '../isp/IspInlineWorkbench.tsx';
 import { getVerticalBlueprint, type VerticalErpModuleId } from './VerticalWorkspaceLauncher.tsx';
@@ -804,21 +808,39 @@ export const VerticalIntakeWorkspace: React.FC<VerticalIntakeWorkspaceProps> = (
         return [
           {
             id: 'ag_bat',
-            title: 'Vaccine / Feed Batch & Withdrawal Log',
-            badge: 'FEFO Batches',
-            description: 'Track veterinary medicine expiry batches, 50kg sack-to-kg splits, and cold-chain storage notes.',
-            actionLabel: 'Open Batch & Scale Desk',
-            icon: Package,
-            onAction: openBatches,
+            title: 'Inputs, Seed/Fertiliser Specs & Batch Lots',
+            badge: 'Batch Traceability',
+            description: 'Log agricultural products with user-supplied registration/restriction flags, storage conditions, FEFO expiry & lot intake.',
+            actionLabel: 'Open Inputs & Batches',
+            icon: Sprout,
+            onAction: () => onOpenErpModule('agrovet', 'products_batches'),
           },
           {
-            id: 'ag_tiers',
-            title: 'Agrodealer Credit & Bulk Price Tiers',
-            badge: 'Dealer Pricing',
-            description: 'Manage seasonal farm cooperative price levels, bulk discounts, and credit accounts.',
-            actionLabel: 'Open Dealer Commerce',
-            icon: Tag,
-            onAction: () => onOpenErpModule('commerce'),
+            id: 'ag_rec',
+            title: 'Recall Locks & Affected Customer List',
+            badge: 'Recall Safety',
+            description: 'Block recalled batches from POS sales, automatically identify all buyers from the batch, and process recall return refunds.',
+            actionLabel: 'Open Recalls & Trace',
+            icon: ShieldAlert,
+            onAction: () => onOpenErpModule('agrovet', 'recalls'),
+          },
+          {
+            id: 'ag_frm',
+            title: 'Farmers & Harvest-Date Seasonal Credit',
+            badge: 'Harvest Credit',
+            description: 'Manage farmer acreage, crop seasons, expected harvest dates on 1125 receivables, and post-harvest settlements.',
+            actionLabel: 'Open Farmers & Credit',
+            icon: Users,
+            onAction: () => onOpenErpModule('agrovet', 'farmers_credit'),
+          },
+          {
+            id: 'ag_dem',
+            title: 'Planting-Cycle Seasonal Demand Forecast',
+            badge: 'Long & Short Rains',
+            description: 'Project Long Rains (MAM), Short Rains (OND), and Dry Irrigation restock shortfalls using farmer acreage & planting plans.',
+            actionLabel: 'Open Planting Demand',
+            icon: Calendar,
+            onAction: () => onOpenErpModule('agrovet', 'seasonal_demand'),
           },
         ];
 
@@ -2278,6 +2300,15 @@ export const VerticalIntakeWorkspace: React.FC<VerticalIntakeWorkspaceProps> = (
         {/* Dedicated Energy, Solar, PAYG, LPG & Forecourt Inline Workbench */}
         {vertical.id === 'Energy' && (
           <EnergySolarInlineWorkbench
+            sessionToken={sessionToken}
+            onOpenErpModule={onOpenErpModule}
+            onNotify={onNotify}
+          />
+        )}
+
+        {/* Dedicated Agrovet & Farm Inputs Inline Workbench */}
+        {vertical.id === 'Agrovet & Farm' && (
+          <AgrovetInlineWorkbench
             sessionToken={sessionToken}
             onOpenErpModule={onOpenErpModule}
             onNotify={onNotify}

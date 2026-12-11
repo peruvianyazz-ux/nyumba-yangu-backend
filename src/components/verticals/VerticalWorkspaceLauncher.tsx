@@ -34,12 +34,15 @@ import {
   Ruler,
   Scale,
   Scissors,
+  ShieldAlert,
   ShieldCheck,
   ShoppingBag,
+  Sprout,
   Sun,
   Tag,
   Ticket,
   Truck,
+  Users,
   Utensils,
   Wifi,
   Wrench,
@@ -64,7 +67,8 @@ export type VerticalErpModuleId =
   | 'equipment_rental'
   | 'real_estate'
   | 'isp'
-  | 'energy_solar';
+  | 'energy_solar'
+  | 'agrovet';
 
 export interface VerticalShortcutLink {
   id: string;
@@ -315,17 +319,22 @@ export const VERTICAL_BLUEPRINTS: Record<BusinessVerticalId, VerticalWorkspaceBl
   },
   'Agrovet & Farm': {
     verticalId: 'Agrovet & Farm',
-    primaryErpTab: 'produce',
-    deskTitle: 'Agrovet FEFO Batches, Dosage & Farm Produce Desk',
+    primaryErpTab: 'agrovet',
+    deskTitle: 'Agrovet Batch Traceability, Recalls & Harvest Credit Desk',
     deskSubtitle:
-      'Track FEFO expiry batches, repack bulk sacks/doses cleanly, monitor withdrawals & log farm inputs.',
-    moreTileTitle: 'FEFO Batches & Farm Desk',
-    compactLabel: 'Agro & Batches',
-    primaryIcon: Package,
-    intakeTabLabel: 'Batch & Vet Intake',
+      'Manage seed & fertiliser specs, user-supplied registration/restricted flags, batch expiry & recalls, farmer harvest credit & seasonal demand.',
+    moreTileTitle: 'Agrovet Batches & Recalls',
+    compactLabel: 'Agrovet & Farm',
+    primaryIcon: Sprout,
+    intakeTabLabel: 'Batch, Recall & Harvest Desk',
     shortcuts: [
-      { id: 'ag_prd', label: 'Agro Batches & Farm Input', shortLabel: 'Batches & Scale', erpTab: 'produce', icon: Package },
-      { id: 'ag_com', label: 'Dealer Tiers & Credit Terms', shortLabel: 'Dealer Pricing', erpTab: 'commerce', icon: Tag },
+      { id: 'ag_bat', label: 'Inputs, Batch Lots & Expiry (1210)', shortLabel: 'Inputs & Batches', erpTab: 'agrovet', subTab: 'products_batches', icon: Package },
+      { id: 'ag_sal', label: 'Batch-to-Customer Sales Traceability', shortLabel: 'Trace Sales', erpTab: 'agrovet', subTab: 'sales_traceability', icon: Sprout },
+      { id: 'ag_rec', label: 'Recall Locks & Affected Customer List', shortLabel: 'Recalls', erpTab: 'agrovet', subTab: 'recalls', icon: ShieldAlert },
+      { id: 'ag_frm', label: 'Farmers & Harvest-Date Credit (1125)', shortLabel: 'Harvest Credit', erpTab: 'agrovet', subTab: 'farmers_credit', icon: Users },
+      { id: 'ag_dem', label: 'Seasonal Planting-Cycle Demand', shortLabel: 'Planting Demand', erpTab: 'agrovet', subTab: 'seasonal_demand', icon: Calendar },
+      { id: 'ag_pol', label: 'Tax, Expiry & Credit Policies', shortLabel: 'Policies', erpTab: 'agrovet', subTab: 'policies', icon: ShieldCheck },
+      { id: 'ag_com', label: 'Agrodealer Bulk Price Tiers', shortLabel: 'Dealer Tiers', erpTab: 'commerce', icon: Tag },
     ],
   },
   'Pharmacy & Chemists': {
