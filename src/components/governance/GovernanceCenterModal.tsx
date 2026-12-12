@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { WorkflowDesignerPanel } from '../workflows/WorkflowDesignerPanel.tsx';
+import { FraudAnomalyConsole } from '../fraud/FraudAnomalyConsole.tsx';
 import { ApiHttpError } from '../../lib/api.ts';
 import {
   governanceApi,
@@ -35,7 +36,7 @@ import {
   type RuleOperator,
 } from '../../shared/rules.ts';
 
-export type GovernanceTab = 'approvals' | 'rules' | 'workflows' | 'audit';
+export type GovernanceTab = 'approvals' | 'rules' | 'workflows' | 'audit' | 'fraud';
 
 interface GovernanceCenterModalProps {
   open: boolean;
@@ -552,6 +553,18 @@ export const GovernanceCenterModal: React.FC<GovernanceCenterModalProps> = ({
           >
             <Link2 className="w-3.5 h-3.5" />
             SHA-256 Audit Chain ({auditEvents.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('fraud')}
+            className={`px-3.5 py-2 text-xs font-bold border-b-2 transition-colors flex items-center gap-1.5 ${
+              activeTab === 'fraud'
+                ? 'border-emerald-700 text-emerald-800 bg-white rounded-t-lg'
+                : 'border-transparent text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <AlertTriangle className="w-3.5 h-3.5" />
+            Fraud Inbox
           </button>
         </div>
 
@@ -1267,6 +1280,18 @@ export const GovernanceCenterModal: React.FC<GovernanceCenterModalProps> = ({
                 </table>
               </div>
             </div>
+          )}
+
+          {/* TAB 5: FRAUD & ANOMALY INBOX */}
+          {activeTab === 'fraud' && (
+            <FraudAnomalyConsole
+              sessionToken={token}
+              businessUid={businessId}
+              shopName={actorName || businessId}
+              actorUid={serverActorUid}
+              staffHeaders={staffHeaders}
+              onNotify={onNotify}
+            />
           )}
         </div>
       </div>

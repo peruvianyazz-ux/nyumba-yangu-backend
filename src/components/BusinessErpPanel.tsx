@@ -47,6 +47,7 @@ import { TreasuryFxConsole } from './treasuryFx/TreasuryFxConsole.tsx';
 import { CashRunwayExtensionPanel } from './cashFlow/CashRunwayExtensionPanel.tsx';
 import { RiskEngineConsole } from './risk/RiskEngineConsole.tsx';
 import { SimulationLabConsole } from './simulationLab/SimulationLabConsole.tsx';
+import { FraudAnomalyConsole } from './fraud/FraudAnomalyConsole.tsx';
 import { WarehouseOperationsConsole } from './warehouse/WarehouseOperationsConsole.tsx';
 import { FranchiseConsole } from './franchise/FranchiseConsole.tsx';
 import { DocumentVaultConsole } from './vault/DocumentVaultConsole.tsx';
@@ -189,6 +190,7 @@ type ErpWorkspaceTab =
   | 'analytics'
   | 'risk_engine'
   | 'simulation_lab'
+  | 'fraud_detection'
   | 'projects'
   | 'cost_accounting'
   | 'franchise'
@@ -470,6 +472,13 @@ const WORKSPACE_TABS: ReadonlyArray<{
     shortLabel: 'Compliance',
     category: 'compliance',
     description: 'Kenya regulatory rules registry, applicability engine, 11 authority packs, checklists & evidence upload',
+  },
+  {
+    id: 'fraud_detection',
+    label: 'Fraud & Anomaly Inbox',
+    shortLabel: 'Fraud Inbox',
+    category: 'compliance',
+    description: 'Statistical & rule-based fraud detectors, ranked alert inbox, status triage & audit evidence packs',
   },
   {
     id: 'payroll',
@@ -2029,6 +2038,19 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
           sessionToken={sessionToken}
           businessUid={businessUid}
           shopName={shopName}
+          isReadOnlyRole={isReadOnlyRole}
+          onNotify={onNotify}
+        />
+      )}
+
+      {workspaceTab === 'fraud_detection' && (
+        <FraudAnomalyConsole
+          sessionToken={sessionToken}
+          businessUid={businessUid}
+          shopName={shopName}
+          sales={sales}
+          actorUid={businessUid}
+          staffHeaders={staffHeaders}
           isReadOnlyRole={isReadOnlyRole}
           onNotify={onNotify}
         />
