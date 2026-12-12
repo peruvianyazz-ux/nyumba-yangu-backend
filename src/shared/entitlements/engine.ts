@@ -348,6 +348,7 @@ function extractGatesAndModulesFromMap(
     };
     const modules: Record<string, boolean> = {
       pos: true,
+      accounting: true,
       etims: true,
       inventory_science: true,
       warehouse: true,
@@ -412,6 +413,11 @@ function extractGatesAndModulesFromMap(
 
   const modules: Record<string, boolean> = {
     pos: !opts.suspended && readBool('module.pos', true),
+    accounting:
+      !opts.suspended &&
+      (readBool('module.accounting', false) ||
+        feature_gates.erp_tier_access === 'growth_statements' ||
+        feature_gates.erp_tier_access === 'enterprise_actuarial'),
     etims: kraEtims,
     inventory_science: readBool('module.inventory_science', false),
     warehouse: readBool('module.warehouse', false),
@@ -609,7 +615,12 @@ export function evaluateBusinessEntitlementsPure(
     Number.isFinite(paidUntilMs) &&
     (!Number.isFinite(computedGraceEndsMs) || computedGraceEndsMs <= nowMs);
 
-  const hasTrial = Number.isFinite(trialEndsMs);
+  const trialBlockedBySubState =
+    Boolean(sub) &&
+    sub!.status !== 'TRIAL' &&
+    sub!.status !== 'GRACE_PERIOD' &&
+    sub!.status !== 'PAST_DUE';
+  const hasTrial = Number.isFinite(trialEndsMs) && !trialBlockedBySubState;
   const isTrialWindow = hasTrial && trialEndsMs > nowMs && !isExplicitSuspended;
   const isTrialGrace =
     hasTrial &&
@@ -1185,7 +1196,7 @@ export function resolveDiscountReductionMinor(opts: {
       throw new EntitlementError(400, 'DISCOUNT_EXPIRED', `Discount code '${d.code}' is not valid on ${opts.asOfDate}.`);
     }
     if (d.max_redemptions !== null && d.max_redemptions !== undefined && d.redemptions_count >= d.max_redemptions) {
-      throw new EntitlementError(400, 'DISCOUNT_EXHAUSTED', `Discount code '${d.code}' has reached max redemptions.`);
+      throw new EntitlementError(400, 'DISCOUNT_MAX_REDEMPTIONS', `Discount code '${d.code}' has reached max redemptions.`);
     }
     if (d.applicable_plans_json) {
       try {
@@ -1230,6 +1241,7 @@ export function computeSubscriptionQuote(opts: {
   billingRules: readonly SubscriptionBillingRuleRow[];
   taxRateRules: readonly TaxRateRuleRow[];
   prorate?: boolean;
+  applyCreditBalance?: boolean;
   action?: 'subscribe' | 'upgrade' | 'downgrade' | 'renew' | 'seats' | 'addon' | 'reactivate';
   nowMs?: number;
 }): SubscriptionQuoteResult {
@@ -1481,7 +1493,8 @@ export function computeSubscriptionQuote(opts: {
 
   const afterDiscountMinor = Math.max(0, taxableBaseBeforeDiscount - discRes.discount_minor);
   const existingCreditBal = Math.max(0, Math.trunc(Number(sub?.credit_balance_minor || 0)));
-  const appliedCreditBalanceMinor = Math.min(existingCreditBal, afterDiscountMinor);
+  const appliedCreditBalanceMinor =
+    opts.applyCreditBalance === false ? 0 : Math.min(existingCreditBal, afterDiscountMinor);
   const creditBalanceRemainingMinor =
     existingCreditBal - appliedCreditBalanceMinor + newCreditEarnedMinor;
 

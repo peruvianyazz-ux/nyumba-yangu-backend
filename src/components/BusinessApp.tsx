@@ -18599,8 +18599,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                               <div className="flex flex-wrap items-center justify-between gap-2">
                                 <div>
                                   <p className="font-semibold text-[#0F172A]">
-                                    Checkout: {checkoutSpec.label} (
-                                    {subCheckoutTarget.billing === 'annual' ? 'Annual' : 'Monthly'})
+                                    Checkout: {checkoutSpec?.label} (
+                                    {subCheckoutTarget?.billing === 'annual' ? 'Annual' : 'Monthly'})
                                   </p>
                                   <p className="text-[11px] text-[#64748B] font-mono tabular-nums">
                                     Amount Due: KES{' '}
@@ -18687,12 +18687,14 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                 <button
                                   type="button"
                                   disabled={licenseBusy || !isOnline || Boolean(subPollingPaymentId)}
-                                  onClick={() =>
-                                    void handleCheckoutSubscription(
-                                      subCheckoutTarget.tier,
-                                      subCheckoutTarget.billing
-                                    )
-                                  }
+                                  onClick={() => {
+                                    if (subCheckoutTarget) {
+                                      void handleCheckoutSubscription(
+                                        subCheckoutTarget.tier,
+                                        subCheckoutTarget.billing
+                                      );
+                                    }
+                                  }}
                                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[6px] bg-[#0F5132] hover:bg-[#0B3D26] text-white font-semibold text-xs disabled:opacity-50"
                                 >
                                   {licenseBusy

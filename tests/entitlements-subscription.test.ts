@@ -164,10 +164,25 @@ function seedAccount(
       .run(`le_${opts.uid}`, `org_${opts.uid}`, opts.uid, `${opts.username} Ltd`, nowIso, nowIso);
     sqlite
       .prepare(
-        `INSERT INTO branches (id, organisation_id, legal_entity_id, business_id, name, is_main, active, created_at, updated_at)
-         VALUES ('main', ?, ?, ?, 'Main Branch', 1, 1, ?, ?)`
+        `INSERT INTO businesses (id, owner_uid, organisation_id, legal_entity_id, business_type, display_name, default_branch_id, status, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'main', 'ACTIVE', ?, ?)`
       )
-      .run(`org_${opts.uid}`, `le_${opts.uid}`, opts.uid, nowIso, nowIso);
+      .run(
+        opts.uid,
+        opts.uid,
+        `org_${opts.uid}`,
+        `le_${opts.uid}`,
+        opts.businessType || 'Retail & Wholesale',
+        `${opts.username} Store`,
+        nowIso,
+        nowIso
+      );
+    sqlite
+      .prepare(
+        `INSERT INTO branches (business_id, id, legal_entity_id, code, name, is_default, active, created_at, updated_at)
+         VALUES (?, 'main', ?, 'MAIN', 'Main Branch', 1, 1, ?, ?)`
+      )
+      .run(opts.uid, `le_${opts.uid}`, nowIso, nowIso);
   }
 }
 
@@ -202,7 +217,7 @@ function assertJournalBalanced(sqlite: DatabaseSync, journalId: string) {
   const row = sqlite
     .prepare(
       `SELECT COALESCE(SUM(debit_minor), 0) AS debits, COALESCE(SUM(credit_minor), 0) AS credits
-       FROM journal_lines WHERE entry_id = ?`
+       FROM journal_lines WHERE journal_id = ?`
     )
     .get(journalId) as { debits: number; credits: number };
   assert.ok(row.debits > 0, `Expected positive debits for journal ${journalId}`);
@@ -249,7 +264,7 @@ test('Entitlements & Subscription Engine: DB-driven plans, per-seat pricing, pro
       .run(sid, name, srole, active, status, nowIso);
   }
 
-  // 1. Worker is single authority & Pharmacy free tier resolves vertical cap (250) from D1
+  // 1. Worker is single authority & Pharmacy free tier resolves vertical cap (150) from D1
   const betaMe = await reqJson<{
     ok: boolean;
     entitlements: {
@@ -262,7 +277,7 @@ test('Entitlements & Subscription Engine: DB-driven plans, per-seat pricing, pro
   assert.equal(betaMe.status, 200);
   assert.equal(betaMe.data.entitlements.evaluated_by, 'cloudflare_worker');
   assert.equal(betaMe.data.entitlements.effective_tier, 'free');
-  assert.equal(betaMe.data.entitlements.max_skus, 250);
+  assert.equal(betaMe.data.entitlements.max_skus, 150);
   assert.equal(betaMe.data.entitlements.modules.pos, true);
   assert.equal(betaMe.data.entitlements.modules.accounting, false);
 
@@ -395,7 +410,7 @@ test('Entitlements & Subscription Engine: DB-driven plans, per-seat pricing, pro
   assert.equal(subStarter.data.invoice.total_minor, 156600);
   assert.equal(subStarter.data.entitlements.plan_code, 'starter');
   assert.equal(subStarter.data.entitlements.max_branches, 2); // 1 included + 1 extra
-  assert.equal(subStarter.data.entitlements.max_tills, 2); // 1 included + 1 extra
+  assert.equal(subStarter.data.entitlements.max_tills, 4); // 3 included + 1 extra
   assertJournalBalanced(sqlite, subStarter.data.invoice.tenant_journal_id);
   assertJournalBalanced(sqlite, subStarter.data.invoice.platform_journal_id);
 
@@ -465,7 +480,7 @@ test('Entitlements & Subscription Engine: DB-driven plans, per-seat pricing, pro
   assert.equal(seatAdj.status, 200);
   assert.equal(seatAdj.data.quote.proration.is_prorated, true);
   assert.equal(seatAdj.data.entitlements.purchased_employees, 1);
-  assert.equal(seatAdj.data.entitlements.max_users, 4); // Starter includes 3 + 1 extra
+  assert.equal(seatAdj.data.entitlements.max_users, 6); // Starter includes 5 + 1 extra
 
   // 7. Mid-cycle upgrade to Business with proration credit & balanced journals
   const upgradeBiz = await reqJson<{
@@ -522,13 +537,13 @@ test('Entitlements & Subscription Engine: DB-driven plans, per-seat pricing, pro
   assert.equal(meterReplay.status, 200);
   assert.equal(meterReplay.data.new_value, 5);
 
-  // Exceeding Free vertical SKU cap (120) triggers 402 QUOTA_EXCEEDED for beta after check
+  // Exceeding Free vertical SKU cap (150) triggers 402 QUOTA_EXCEEDED for beta after check
   const checkOver = await reqJson<{ ok: boolean; allowed: boolean; error?: { code: string } }>(
     env,
     'tok_beta_1',
     'POST',
     '/api/v2/entitlements/check',
-    { metric_key: 'skus_used', projected_total: 251 }
+    { metric_key: 'skus_used', projected_total: 151 }
   );
   assert.equal(checkOver.status, 402);
   assert.equal(checkOver.data.error?.code, 'QUOTA_EXCEEDED');

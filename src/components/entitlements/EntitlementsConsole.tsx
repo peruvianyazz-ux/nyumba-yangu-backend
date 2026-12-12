@@ -695,7 +695,12 @@ export const EntitlementsConsole: React.FC<EntitlementsConsoleProps> = ({
           <p className="text-[11px] text-[#64748B] font-mono">
             Evaluated by Worker · Offline grace{' '}
             {offlineLicense
-              ? `until ${new Date(offlineLicense.grace_until_ms).toISOString().slice(0, 10)}`
+              ? `until ${new Date(
+                  offlineLicense.payload.expires_at_ms +
+                    offlineLicense.payload.grace_days * 86_400_000
+                )
+                  .toISOString()
+                  .slice(0, 10)}`
               : 'not cached'}
             {entitlements.paused_staff_count > 0 &&
               ` · ${entitlements.paused_staff_count} staff paused by downgrade`}

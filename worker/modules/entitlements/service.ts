@@ -1,3 +1,4 @@
+import { normalizeBusinessVerticalId } from '../../../src/shared/businessVerticals.ts';
 import {
   assertFeatureGateEntitled,
   assertMeteredQuota,
@@ -11,10 +12,12 @@ import {
   EntitlementError,
   evaluateBusinessEntitlementsPure,
   isoDateFromMs,
+  isRowActiveFlag,
   listEffectiveAddons,
   resolveEffectiveAddon,
   resolveEffectiveBillingRule,
   resolveEffectivePlan,
+  resolveEffectiveTaxPolicy,
 } from '../../../src/shared/entitlements/engine.ts';
 import type {
   BillingCycle,
@@ -26,6 +29,7 @@ import type {
   EvaluatedPlanCatalogItem,
   PlanEntitlementRow,
   PlanVerticalSkuCapRow,
+  ResolvedTaxPolicy,
   SubscriptionAddonRow,
   SubscriptionBillingRuleRow,
   SubscriptionDiscountRow,
@@ -48,10 +52,10 @@ import {
 } from '../../../src/shared/subscriptionEntitlements.ts';
 import type {
   BusinessFeatureGates,
+  EtimsBillingSource,
   SignedOfflineLicense,
   SubscriptionTierId,
   VendorStaffMember,
-  VendorStateDoc,
   VendorSubscriptionOverride,
 } from '../../../src/shared/types.ts';
 import type { Env } from '../../index.ts';
@@ -128,7 +132,8 @@ interface LegacyEtimsRow {
   etims_enabled: number;
   etims_expires_at: string | null;
   etims_source: string | null;
-  etims_override_reason: string | null;
+  etims_override_reason?: string | null;
+  override_reason?: string | null;
 }
 
 interface LegacyQuotaSnapshotRow {
@@ -187,10 +192,23 @@ async function resolveWorkerLicenseSecret(env: Env): Promise<string> {
   return reRead?.v || generated;
 }
 
-function parseLegacyStateDoc(payload: string | null | undefined): Partial<VendorStateDoc> | null {
+export interface LegacyVendorStateSnapshot {
+  skus?: unknown[];
+  license?: SignedOfflineLicense | null;
+  subscription_tier?: SubscriptionTierId;
+  subscription_billing?: 'monthly' | 'annual';
+  subscription_paid_until?: string | null;
+  subscription_override?: VendorSubscriptionOverride | null;
+  etims_enabled?: boolean;
+  etims_expires_at?: string | null;
+  etims_source?: EtimsBillingSource;
+  etims_override_reason?: string | null;
+}
+
+function parseLegacyStateDoc(payload: string | null | undefined): Partial<LegacyVendorStateSnapshot> | null {
   if (!payload) return null;
   try {
-    return JSON.parse(payload) as Partial<VendorStateDoc>;
+    return JSON.parse(payload) as Partial<LegacyVendorStateSnapshot>;
   } catch {
     return null;
   }
@@ -400,7 +418,7 @@ export async function evaluateBusinessEntitlementsFromWorker(
     username?: string | null;
     admin?: boolean | number | null;
     vendorProfileRaw?: string | null;
-    legacyState?: VendorStateDoc | null;
+    legacyState?: LegacyVendorStateSnapshot | null;
     staffRows?: VendorStaffMember[];
     catalog?: LoadedEntitlementsCatalog;
     nowMs?: number;
@@ -454,9 +472,7 @@ export async function evaluateBusinessEntitlementsFromWorker(
       .first<VendorSubscriptionOverride>()
       .catch(() => null),
     db
-      .prepare(
-        'SELECT etims_enabled, etims_expires_at, etims_source, etims_override_reason FROM vendor_etims_billing WHERE uid = ? LIMIT 1'
-      )
+      .prepare('SELECT * FROM vendor_etims_billing WHERE uid = ? LIMIT 1')
       .bind(businessId)
       .first<LegacyEtimsRow>()
       .catch(() => null),
@@ -543,7 +559,10 @@ export async function evaluateBusinessEntitlementsFromWorker(
     legacyEtimsExpiresAt: etimsRow?.etims_expires_at ?? legacyState?.etims_expires_at ?? null,
     legacyEtimsSource: etimsRow?.etims_source ?? legacyState?.etims_source ?? null,
     legacyEtimsOverrideReason:
-      etimsRow?.etims_override_reason ?? legacyState?.etims_override_reason ?? null,
+      etimsRow?.etims_override_reason ??
+      etimsRow?.override_reason ??
+      legacyState?.etims_override_reason ??
+      null,
     staff: mappedStaff,
     nowMs,
   });
@@ -749,25 +768,6 @@ async function syncDowngradeAndLegacySnapshots(
         entitlements.active_manager_count,
         entitlements.paid_until,
         nowIso
-      ),
-    db
-      .prepare(
-        `INSERT INTO vendor_etims_billing (uid, etims_enabled, etims_expires_at, etims_source, etims_override_reason, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT(uid) DO UPDATE SET
-           etims_enabled = excluded.etims_enabled,
-           etims_expires_at = excluded.etims_expires_at,
-           etims_source = excluded.etims_source,
-           etims_override_reason = excluded.etims_override_reason,
-           updated_at = excluded.updated_at`
-      )
-      .bind(
-        businessId,
-        entitlements.etims_enabled ? 1 : 0,
-        entitlements.etims_expires_at,
-        entitlements.etims_source,
-        entitlements.etims_override_reason,
-        nowIso
       )
   );
 
@@ -800,6 +800,52 @@ async function syncDowngradeAndLegacySnapshots(
   }
 
   await runBatches(db, stmts);
+
+  try {
+    await db
+      .prepare(
+        `INSERT INTO vendor_etims_billing (uid, etims_enabled, etims_expires_at, etims_source, etims_override_reason, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(uid) DO UPDATE SET
+           etims_enabled = excluded.etims_enabled,
+           etims_expires_at = excluded.etims_expires_at,
+           etims_source = excluded.etims_source,
+           etims_override_reason = excluded.etims_override_reason,
+           updated_at = excluded.updated_at`
+      )
+      .bind(
+        businessId,
+        entitlements.etims_enabled ? 1 : 0,
+        entitlements.etims_expires_at,
+        entitlements.etims_source,
+        entitlements.etims_override_reason,
+        nowIso
+      )
+      .run();
+  } catch {
+    await db
+      .prepare(
+        `INSERT INTO vendor_etims_billing (uid, etims_enabled, etims_expires_at, etims_source, override_reason, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(uid) DO UPDATE SET
+           etims_enabled = excluded.etims_enabled,
+           etims_expires_at = excluded.etims_expires_at,
+           etims_source = excluded.etims_source,
+           override_reason = excluded.override_reason,
+           updated_at = excluded.updated_at`
+      )
+      .bind(
+        businessId,
+        entitlements.etims_enabled ? 1 : 0,
+        entitlements.etims_expires_at,
+        entitlements.etims_source,
+        entitlements.etims_override_reason,
+        nowIso
+      )
+      .run()
+      .catch(() => undefined);
+  }
+
   return { pausedIds: transition.pausedIds, restoredIds: transition.restoredIds };
 }
 
@@ -934,22 +980,31 @@ export async function getCatalogForBusiness(
   asOfDate = todayIsoDate()
 ): Promise<{
   as_of_date: string;
+  business_type: string;
   plans: EvaluatedPlanCatalogItem[];
   addons: SubscriptionAddonRow[];
+  tax_policy: ResolvedTaxPolicy;
   billing_rules: SubscriptionBillingRuleRow[];
   tax_rate_rules: TaxRateRuleRow[];
 }> {
   const catalog = await loadEntitlementsCatalog(db);
+  const resolvedBusinessType = normalizeBusinessVerticalId(businessType);
   return {
     as_of_date: asOfDate,
+    business_type: resolvedBusinessType,
     plans: buildPlanCatalogItems({
       plans: catalog.plans,
       planEntitlements: catalog.planEntitlements,
       verticalCaps: catalog.verticalCaps,
-      businessType,
+      businessType: resolvedBusinessType,
       asOfDate,
     }),
     addons: listEffectiveAddons(catalog.addonsCatalog, asOfDate),
+    tax_policy: resolveEffectiveTaxPolicy({
+      billingRules: catalog.billingRules,
+      taxRateRules: catalog.taxRateRules,
+      asOfDate,
+    }),
     billing_rules: catalog.billingRules,
     tax_rate_rules: catalog.taxRateRules,
   };
@@ -1020,25 +1075,6 @@ export async function previewSubscriptionQuoteForBusiness(
     }
   }
 
-  const rawDiscountCode = cleanText(body.discount_code || subRow?.discount_code, 64)?.toUpperCase() || null;
-  let discountRow: SubscriptionDiscountRow | null = null;
-  if (rawDiscountCode) {
-    discountRow = await db
-      .prepare('SELECT * FROM subscription_discounts WHERE UPPER(code) = ? LIMIT 1')
-      .bind(rawDiscountCode)
-      .first<SubscriptionDiscountRow>()
-      .catch(() => null);
-    if (!discountRow) {
-      throw new GuardError(404, 'DISCOUNT_NOT_FOUND', `Discount code '${rawDiscountCode}' was not found.`);
-    }
-  }
-
-  const overrideRow = await db
-    .prepare('SELECT * FROM vendor_subscription_overrides WHERE uid = ? LIMIT 1')
-    .bind(businessId)
-    .first<VendorSubscriptionOverride>()
-    .catch(() => null);
-
   const actionRaw = String(body.action || 'subscribe').trim().toLowerCase();
   const action: 'subscribe' | 'upgrade' | 'downgrade' | 'renew' | 'seats' | 'addon' | 'reactivate' =
     actionRaw === 'upgrade' ||
@@ -1049,6 +1085,43 @@ export async function previewSubscriptionQuoteForBusiness(
     actionRaw === 'reactivate'
       ? actionRaw
       : 'subscribe';
+
+  const explicitDiscountCode = cleanText(body.discount_code, 64)?.toUpperCase() || null;
+  const fallbackSubDiscount =
+    body.discount_code === undefined &&
+    action === 'renew' &&
+    subRow?.discount_code &&
+    (subRow.discount_cycles_remaining === null || subRow.discount_cycles_remaining > 0)
+      ? cleanText(subRow.discount_code, 64)?.toUpperCase() || null
+      : null;
+  const rawDiscountCode = explicitDiscountCode || fallbackSubDiscount;
+  let discountRow: SubscriptionDiscountRow | null = null;
+  if (rawDiscountCode) {
+    discountRow = await db
+      .prepare('SELECT * FROM subscription_discounts WHERE UPPER(code) = ? LIMIT 1')
+      .bind(rawDiscountCode)
+      .first<SubscriptionDiscountRow>()
+      .catch(() => null);
+    if (!discountRow && explicitDiscountCode) {
+      throw new GuardError(404, 'DISCOUNT_NOT_FOUND', `Discount code '${rawDiscountCode}' was not found.`);
+    }
+    if (discountRow && !explicitDiscountCode) {
+      if (
+        !isRowActiveFlag(discountRow.active) ||
+        (discountRow.max_redemptions !== null &&
+          discountRow.max_redemptions !== undefined &&
+          discountRow.redemptions_count >= discountRow.max_redemptions)
+      ) {
+        discountRow = null;
+      }
+    }
+  }
+
+  const overrideRow = await db
+    .prepare('SELECT * FROM vendor_subscription_overrides WHERE uid = ? LIMIT 1')
+    .bind(businessId)
+    .first<VendorSubscriptionOverride>()
+    .catch(() => null);
 
   try {
     return computeSubscriptionQuote({
@@ -1066,6 +1139,7 @@ export async function previewSubscriptionQuoteForBusiness(
       billingRules: catalog.billingRules,
       taxRateRules: catalog.taxRateRules,
       prorate: body.prorate !== false,
+      applyCreditBalance: body.apply_credit_balance !== false,
       action,
       nowMs,
     });
@@ -1093,7 +1167,7 @@ export async function startTrialForBusiness(
   const nowIso = new Date(nowMs).toISOString();
   const asOfDate = isoDateFromMs(nowMs);
   const catalog = await loadEntitlementsCatalog(env.DB);
-  const targetTrialPlanCode = String(body.trial_plan_code || 'growth').trim().toLowerCase();
+  const targetTrialPlanCode = String(body.trial_plan_code || body.plan_code || 'growth').trim().toLowerCase();
   const targetPlan = resolveEffectivePlan(catalog.plans, targetTrialPlanCode, asOfDate);
   if (!targetPlan || targetPlan.plan_code === 'free') {
     throw new GuardError(400, 'INVALID_TRIAL_PLAN', 'Trial must target a paid plan tier.');
@@ -1708,7 +1782,7 @@ export async function manageAddonForBusiness(
   if (!addonCode) {
     throw new GuardError(400, 'INVALID_ADDON', 'addon_code is required.');
   }
-  const action = body.action === 'cancel' ? 'cancel' : 'activate';
+  const action: 'activate' | 'cancel' = body.action === 'cancel' ? 'cancel' : 'activate';
   const nowMs = Date.now();
   const nowIso = new Date(nowMs).toISOString();
   const actorUid = effectiveActorUid(ctx);
@@ -1871,12 +1945,14 @@ export async function enterGracePeriodForBusiness(
   idempotencyKey: string
 ): Promise<{
   ok: boolean;
+  business_id: string;
+  grace_ends_at: string;
   entitlements: EvaluatedBusinessEntitlements;
 }> {
   const businessId = resolveBusinessId(ctx, body.business_id);
   const branchId = resolveBranchId(ctx, body.branch_id);
   const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-  if (replay) return replay as { ok: boolean; entitlements: EvaluatedBusinessEntitlements };
+  if (replay) return replay as { ok: boolean; business_id: string; grace_ends_at: string; entitlements: EvaluatedBusinessEntitlements };
 
   const nowMs = Date.now();
   const nowIso = new Date(nowMs).toISOString();
@@ -1913,7 +1989,7 @@ export async function enterGracePeriodForBusiness(
   ]);
 
   const entitlements = await evaluateBusinessEntitlementsFromWorker(env.DB, businessId, { nowMs });
-  const result = { ok: true, entitlements };
+  const result = { ok: true, business_id: businessId, grace_ends_at: graceEndsIso, entitlements };
   await runBatches(env.DB, [
     buildIdempotencyStatement(
       env.DB,
@@ -2284,11 +2360,12 @@ export async function issueRefundForInvoice(
   ok: boolean;
   refund: SubscriptionRefundRow;
   invoice: SubscriptionInvoiceRow;
+  invoice_status: string;
 }> {
   const businessId = resolveBusinessId(ctx, body.business_id);
   const branchId = resolveBranchId(ctx, body.branch_id);
   const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-  if (replay) return replay as { ok: boolean; refund: SubscriptionRefundRow; invoice: SubscriptionInvoiceRow };
+  if (replay) return replay as { ok: boolean; refund: SubscriptionRefundRow; invoice: SubscriptionInvoiceRow; invoice_status: string };
 
   const invoiceId = cleanText(body.invoice_id, 64);
   if (!invoiceId) {
@@ -2470,7 +2547,7 @@ export async function issueRefundForInvoice(
     updated_at: nowIso,
   };
 
-  const result = { ok: true, refund: refundRow, invoice: updatedInvoice };
+  const result = { ok: true, refund: refundRow, invoice: updatedInvoice, invoice_status: nextInvoiceStatus };
   await runBatches(env.DB, [
     buildIdempotencyStatement(
       env.DB,

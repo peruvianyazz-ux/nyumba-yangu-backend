@@ -178,7 +178,11 @@ export const entitlementsModule: WorkerModule = {
           max_managers: entitlements.max_managers,
           storage_bytes_limit: entitlements.storage_bytes_limit,
         },
-        events: eventsRes.results || [],
+        events: (eventsRes.results || []).map((e) => ({
+          ...e,
+          after_value: Number(e.new_value ?? 0),
+          reference_id: (e.idempotency_key as string | null) ?? null,
+        })),
       });
     });
 

@@ -203,7 +203,7 @@ export const partnerAffiliateModule: WorkerModule = {
 
     router.post('/api/v2/partners', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'settings:write');
+      requirePermission(ctx, 'branches.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
@@ -342,7 +342,7 @@ export const partnerAffiliateModule: WorkerModule = {
 
     router.patch('/api/v2/partners/:id', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'settings:write');
+      requirePermission(ctx, 'branches.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idemKey = requireIdempotencyKey(request, body);
@@ -460,7 +460,7 @@ export const partnerAffiliateModule: WorkerModule = {
 
     router.post('/api/v2/partners/schedules', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'settings:write');
+      requirePermission(ctx, 'branches.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
@@ -600,7 +600,7 @@ export const partnerAffiliateModule: WorkerModule = {
 
     router.post('/api/v2/partners/:id/feeds/enqueue-sync', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory:write');
+      requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
@@ -635,7 +635,7 @@ export const partnerAffiliateModule: WorkerModule = {
 
     router.post('/api/v2/partners/:id/images/sync', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory:write');
+      requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
@@ -1239,7 +1239,7 @@ export const partnerAffiliateModule: WorkerModule = {
 
     router.post('/api/v2/partners/reconciliations/:id/settle', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'accounting:write');
+      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
