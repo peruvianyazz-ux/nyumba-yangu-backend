@@ -15,6 +15,7 @@ import { getAppPlatform } from '../lib/appPlatform.ts';
 import { KENYA_COUNTIES } from '../shared/kenyaLocations.ts';
 import { formatKes } from '../shared/summaryCore.ts';
 import type { EventCategory, LocalEvent } from '../shared/types.ts';
+import { SponsoredSlotStrip } from './adMarketplace/SponsoredSlotStrip.tsx';
 
 interface EventsSectionProps {
   events: LocalEvent[];
@@ -263,6 +264,13 @@ export const EventsSection: React.FC<EventsSectionProps> = ({
             </button>
           </div>
         </div>
+
+        <SponsoredSlotStrip
+          slot="featured_event_slot"
+          surface="consumer_events"
+          county={countyFilter !== 'All' ? countyFilter : undefined}
+          heading="Promoted Events"
+        />
 
         {filteredEvents.length === 0 ? (
           <div className="rounded-2xl border border-slate-200/80 bg-white/75 p-4 text-xs text-slate-600 flex items-center justify-between gap-3">

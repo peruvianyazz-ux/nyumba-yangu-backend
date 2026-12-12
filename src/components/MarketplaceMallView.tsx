@@ -57,6 +57,7 @@ import type {
 import { QrSvgGraphic } from './BusinessModals.tsx';
 import { ProductStudioImage, resolveProductThumbnailUrl, resolveRenderableMediaUrl } from './ProductThumbnail.tsx';
 import { SponsoredAdBanner } from './SponsoredAdBanner.tsx';
+import { SponsoredSlotStrip } from './adMarketplace/SponsoredSlotStrip.tsx';
 import { StoreAvatar } from './StoreIconPicker.tsx';
 
 interface MarketplaceMallViewProps {
@@ -2318,6 +2319,15 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
               </>
             )}
 
+            <SponsoredSlotStrip
+              slot="hero_banner"
+              surface="maze_mall"
+              county={selectedCounty !== 'All' ? selectedCounty : undefined}
+              town={selectedTown || undefined}
+              query={query.trim() || undefined}
+              onSelectStoreSlug={openStore}
+            />
+
             {/* ---------------- (d) MERCHANT CATALOG GRID ---------------- */}
             <section id="mall-catalog-grid" className="space-y-3">
               {/* Compact Utility & Sort Bar */}
@@ -2504,6 +2514,14 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                 </div>
               )}
             </section>
+
+            <SponsoredSlotStrip
+              slot="featured_store_row"
+              surface="maze_mall_stores"
+              county={selectedCounty !== 'All' ? selectedCounty : undefined}
+              town={selectedTown || undefined}
+              onSelectStoreSlug={openStore}
+            />
 
             {/* Verified Kenyan Stores Directory */}
             {stores.length > 0 && (

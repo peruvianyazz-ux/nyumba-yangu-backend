@@ -101,6 +101,7 @@ import {
   resolveProductThumbnailUrl,
 } from './ProductThumbnail.tsx';
 import { SponsoredAdBanner } from './SponsoredAdBanner.tsx';
+import { SponsoredSlotStrip } from './adMarketplace/SponsoredSlotStrip.tsx';
 import { StoreAvatar } from './StoreIconPicker.tsx';
 import { BasketOptimizerV2Panel } from './priceIntelligence/BasketOptimizerV2Panel.tsx';
 import { PriceAlertsPanel } from './priceIntelligence/PriceAlertsPanel.tsx';
@@ -2066,6 +2067,15 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                 </select>
               </label>
             </div>
+
+            <SponsoredSlotStrip
+              slot="sponsored_product_slot"
+              surface="market_prices"
+              county={countyFilter !== 'All' ? countyFilter : consumerLocation?.county}
+              town={townFilter || consumerLocation?.town}
+              query={vendorSearch || undefined}
+              heading="Sponsored Offers"
+            />
 
             {filteredVendors.length === 0 ? (
               <div className="py-12 text-center bg-white rounded-xl border border-gray-200">

@@ -2187,7 +2187,11 @@ export type ErpJournalSourceType =
   | 'PHARMACY_BATCH_INTAKE'
   | 'PHARMACY_DISPENSE_SALE'
   | 'PHARMACY_BATCH_WRITEOFF'
-  | 'PHARMACY_RECALL_RETURN';
+  | 'PHARMACY_RECALL_RETURN'
+  | 'AD_WALLET_TOPUP'
+  | 'AD_CAMPAIGN_SPEND'
+  | 'AD_WALLET_REFUND'
+  | 'EVENT_BOOST';
 
 export interface JournalEntryRecord {
   id: string;

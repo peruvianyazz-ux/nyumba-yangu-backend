@@ -27,6 +27,7 @@ import { BankReconciliationConsole } from './bankReconciliation/BankReconciliati
 import { BudgetsAndCapitalConsole } from './budgets/BudgetsAndCapitalConsole.tsx';
 import { CostAccountingConsole } from './costAccounting/CostAccountingConsole.tsx';
 import { CommerceEngineConsole } from './commerce/CommerceEngineConsole.tsx';
+import { AdMarketplaceConsole } from './adMarketplace/AdMarketplaceConsole.tsx';
 import { CrmSalesConsole } from './crmSales/CrmSalesConsole.tsx';
 import { CustomerLedgerConsole } from './customerLedger/CustomerLedgerConsole.tsx';
 import { FixedAssetsConsole } from './fixedAssets/FixedAssetsConsole.tsx';
@@ -184,6 +185,7 @@ type ErpWorkspaceTab =
   | 'receivables'
   | 'crm_sales'
   | 'commerce'
+  | 'ad_marketplace'
   | 'payables'
   | 'bank_recon'
   | 'inventory_valuation'
@@ -298,6 +300,13 @@ const WORKSPACE_TABS: ReadonlyArray<{
     shortLabel: 'Commerce',
     category: 'ledgers',
     description: 'Price levels, promos, loyalty/layaway checkout, returns, reps, van routes & margin reports',
+  },
+  {
+    id: 'ad_marketplace',
+    label: 'Ad & Promo Marketplace',
+    shortLabel: 'Ads & Promos',
+    category: 'ledgers',
+    description: 'Sponsored products, banners, geo promos, CPC/CPM/CPA billing, M-Pesa ad wallet, ROAS & paid events',
   },
   {
     id: 'payables',
@@ -1842,6 +1851,21 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
           sessionToken={sessionToken}
           skus={skus}
           isReadOnlyRole={isReadOnlyRole}
+          onNotify={onNotify}
+          onRefreshErp={() => void loadErp(true)}
+        />
+      )}
+
+      {workspaceTab === 'ad_marketplace' && (
+        <AdMarketplaceConsole
+          sessionToken={sessionToken}
+          shopName={shopName}
+          county={county}
+          town={town}
+          businessType={businessType}
+          skus={skus}
+          isReadOnlyRole={isReadOnlyRole}
+          staffHeaders={staffHeaders}
           onNotify={onNotify}
           onRefreshErp={() => void loadErp(true)}
         />

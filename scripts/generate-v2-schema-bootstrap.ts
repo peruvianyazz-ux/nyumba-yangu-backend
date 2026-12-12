@@ -173,7 +173,7 @@ type BootstrapStep =
   | { kind: 'vendor_sale_uuids_backfill' }
   | { kind: 'jobs_final' };
 
-const V2_SCHEMA_KV_KEY = 'schema:v2_erp_all_v21';
+const V2_SCHEMA_KV_KEY = 'schema:v2_erp_all_v22';
 const MAX_D1_BATCH_STATEMENTS = 80;
 
 const CORE_BASE_DDL_STATEMENTS: readonly string[] = ${JSON.stringify(CORE_BASE_DDL_STATEMENTS, null, 2)};
@@ -366,7 +366,7 @@ async function runV2Bootstrap(db: Env['DB']): Promise<void> {
     const [tablesRow, jobsRow, approvalCols, expenseCols, pfTxCols] = await Promise.all([
       db
         .prepare(
-          "SELECT COUNT(*) AS cnt FROM sqlite_master WHERE type = 'table' AND name IN ('ar_customers', 'salon_services', 'fleet_vehicles', 'workflow_definitions', 'produce_sourcing_batches', 'approvals', 'hw_contractors', 'warranty_registrations', 'repair_orders', 'fashion_collections', 'linen_fabric_rolls', 'kitchen_set_definitions', 'furniture_custom_orders', 'bookshop_isbn_catalogue', 'bookshop_school_orders', 'erp_events', 'event_qr_tickets', 'rental_equipment', 'rental_contracts', 're_properties', 're_leases', 'isp_plans', 'isp_subscribers', 'energy_solar_quotes', 'energy_payg_plans', 'agrovet_products', 'agrovet_batches', 'pharmacy_medicines', 'pharmacy_batches', 'pharmacy_drug_interactions', 'regulatory_rules', 'daily_sku_branch_summary', 'daily_category_summary', 'daily_cash_summary', 'model_registry', 'forecasts', 'analytics_api_keys', 'model_governance_rules', 'model_governance_profiles', 'analytic_figure_provenance', 'analytic_figure_overrides', 'model_backtest_runs', 'price_intelligence_rules', 'canonical_price_history', 'canonical_product_substitutes', 'price_alerts', 'price_alert_deliveries', 'pf_project_plans', 'pf_project_plan_items', 'pf_project_plan_rules', 'partners', 'partner_rules', 'partner_commission_schedules', 'partner_feed_runs', 'partner_catalog_items', 'partner_clicks', 'partner_conversions', 'partner_reconciliations', 'partner_reconciliation_lines')"
+          "SELECT COUNT(*) AS cnt FROM sqlite_master WHERE type = 'table' AND name IN ('ar_customers', 'salon_services', 'fleet_vehicles', 'workflow_definitions', 'produce_sourcing_batches', 'approvals', 'hw_contractors', 'warranty_registrations', 'repair_orders', 'fashion_collections', 'linen_fabric_rolls', 'kitchen_set_definitions', 'furniture_custom_orders', 'bookshop_isbn_catalogue', 'bookshop_school_orders', 'erp_events', 'event_qr_tickets', 'rental_equipment', 'rental_contracts', 're_properties', 're_leases', 'isp_plans', 'isp_subscribers', 'energy_solar_quotes', 'energy_payg_plans', 'agrovet_products', 'agrovet_batches', 'pharmacy_medicines', 'pharmacy_batches', 'pharmacy_drug_interactions', 'regulatory_rules', 'daily_sku_branch_summary', 'daily_category_summary', 'daily_cash_summary', 'model_registry', 'forecasts', 'analytics_api_keys', 'model_governance_rules', 'model_governance_profiles', 'analytic_figure_provenance', 'analytic_figure_overrides', 'model_backtest_runs', 'price_intelligence_rules', 'canonical_price_history', 'canonical_product_substitutes', 'price_alerts', 'price_alert_deliveries', 'pf_project_plans', 'pf_project_plan_items', 'pf_project_plan_rules', 'partners', 'partner_rules', 'partner_commission_schedules', 'partner_feed_runs', 'partner_catalog_items', 'partner_clicks', 'partner_conversions', 'partner_reconciliations', 'partner_reconciliation_lines', 'ad_pricing_rules', 'ad_wallets', 'ad_wallet_transactions', 'ad_campaigns', 'ad_dedup_buckets', 'ad_telemetry_events', 'ad_daily_metrics', 'ad_conversions', 'ad_paid_event_promos')"
         )
         .first<{ cnt: number }>()
         .catch(() => null),
@@ -397,7 +397,7 @@ async function runV2Bootstrap(db: Env['DB']): Promise<void> {
       (c) => String(c.name).toLowerCase() === 'project_plan_id'
     );
     if (
-      Number(tablesRow?.cnt || 0) === 59 &&
+      Number(tablesRow?.cnt || 0) === 68 &&
       Boolean(jobsRow?.sql && jobsRow.sql.includes('partner_image_sync')) &&
       hasApprovalWf &&
       hasExpenseStage &&
