@@ -19,6 +19,7 @@ import {
   ShoppingCart,
   Store,
   User,
+  Wallet,
   WifiOff,
   X,
 } from 'lucide-react';
@@ -65,6 +66,11 @@ const MarketplaceMallView = React.lazy(() =>
     default: m.MarketplaceMallView,
   }))
 );
+const PersonalFinanceConsole = React.lazy(() =>
+  import('./components/personalFinance/PersonalFinanceConsole.tsx').then((m) => ({
+    default: m.PersonalFinanceConsole,
+  }))
+);
 import {
   clearAccountCache,
   emptyAccountCache,
@@ -104,7 +110,7 @@ import {
   type SyncConflict,
 } from './shared/types.ts';
 
-type MainTab = 'calendar' | 'purchases' | 'planner' | 'summary' | 'prices' | 'more';
+type MainTab = 'calendar' | 'purchases' | 'planner' | 'finance' | 'summary' | 'prices' | 'more';
 type PortalKind = 'consumer' | 'vendor';
 
 const POLL_INTERVAL_MS = 600_000; // 10-minute background data sync
@@ -1251,6 +1257,7 @@ export default function App() {
     { id: 'prices', label: 'Prices', icon: <Store className="w-4 h-4" strokeWidth={1.75} /> },
     { id: 'planner', label: 'Planner', icon: <ShoppingCart className="w-4 h-4" strokeWidth={1.75} /> },
     { id: 'purchases', label: 'Purchases', icon: <Receipt className="w-4 h-4" strokeWidth={1.75} /> },
+    { id: 'finance', label: 'Finance', icon: <Wallet className="w-4 h-4" strokeWidth={1.75} /> },
   ];
 
   const moreDropdownActive =
@@ -1635,6 +1642,7 @@ export default function App() {
                     { id: 'prices' as MainTab, label: 'Prices', icon: <Store className="w-4 h-4" /> },
                     { id: 'planner' as MainTab, label: `Planner (${basketTripCount})`, icon: <ShoppingCart className="w-4 h-4" /> },
                     { id: 'purchases' as MainTab, label: 'Purchases', icon: <Receipt className="w-4 h-4" /> },
+                    { id: 'finance' as MainTab, label: 'Finance', icon: <Wallet className="w-4 h-4" /> },
                     { id: 'calendar' as MainTab, label: 'Calendar', icon: <CalendarDays className="w-4 h-4" /> },
                     { id: 'summary' as MainTab, label: 'Summary', icon: <BarChart3 className="w-4 h-4" /> },
                     { id: 'more' as MainTab, label: 'More & Tools', icon: <LayoutGrid className="w-4 h-4" /> },
@@ -1856,6 +1864,22 @@ export default function App() {
                 onMessageUser={handleOpenDirectChat}
                 onNotify={(msg) => notify(msg)}
               />
+            )}
+
+            {activeTab === 'finance' && (
+              <React.Suspense
+                fallback={
+                  <div className="bg-white border border-slate-200 rounded-lg p-6 text-xs font-medium text-slate-600">
+                    Loading Personal Finance module...
+                  </div>
+                }
+              >
+                <PersonalFinanceConsole
+                  session={session}
+                  householdData={cache.local}
+                  onNotify={(msg) => notify(msg)}
+                />
+              </React.Suspense>
             )}
 
             {activeTab === 'prices' && (
@@ -2093,6 +2117,24 @@ export default function App() {
                         </p>
                         <p className="text-[11px] text-[#64748B] truncate">
                           Shop stores &amp; deals
+                        </p>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('finance')}
+                      className="rounded-[8px] bg-[#FFFFFF] border border-[#E2E8F0] hover:border-[#0F5132] p-3.5 flex flex-col items-start justify-between gap-2.5 text-left min-h-[96px] transition-colors"
+                    >
+                      <div className="w-9 h-9 rounded-[6px] bg-[#ECFDF5] border border-[#A7F3D0] text-[#0F5132] flex items-center justify-center shrink-0">
+                        <Wallet className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0 w-full">
+                        <p className="text-xs sm:text-sm font-bold text-[#0F172A] truncate">
+                          Personal Finance
+                        </p>
+                        <p className="text-[11px] text-[#64748B] truncate">
+                          Wallets, budgets, goals &amp; debts
                         </p>
                       </div>
                     </button>
