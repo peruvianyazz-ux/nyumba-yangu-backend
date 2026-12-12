@@ -14,11 +14,13 @@ import {
   Plus,
   RefreshCw,
   ShieldAlert,
+  Tag,
   TrendingUp,
 } from 'lucide-react';
 import { AnalyticsWorkerClient } from '../../analytics/client.ts';
 import { analyticsApi } from '../../lib/analyticsApi.ts';
 import type { ComplianceStaffHeaders } from '../../lib/complianceApi.ts';
+import { PricingCustomerAnalyticsPanel } from './PricingCustomerAnalyticsPanel.tsx';
 import type {
   AnalyticsApiKeyRecord,
   AnalyticsScope,
@@ -49,7 +51,13 @@ interface AnalyticsConsoleProps {
   onNotify?: (msg: string, tone?: 'ok' | 'err') => void;
 }
 
-type AnalyticsSubTab = 'overview' | 'forecasts_calendar' | 'skus' | 'categories' | 'models_keys';
+type AnalyticsSubTab =
+  | 'overview'
+  | 'forecasts_calendar'
+  | 'skus'
+  | 'categories'
+  | 'pricing_customers'
+  | 'models_keys';
 
 function fmtMinorKes(minor: number): string {
   const kes = (Number(minor) || 0) / 100;
@@ -618,6 +626,11 @@ export const AnalyticsConsole: React.FC<AnalyticsConsoleProps> = ({
             { id: 'skus' as const, label: `SKU ABC & Stockout Risk (${abcRows.length})`, icon: PackageCheck },
             { id: 'categories' as const, label: `Categories (${categoryRollups.length})`, icon: Layers },
             {
+              id: 'pricing_customers' as const,
+              label: 'Pricing, Bundles, CLV & ABC-XYZ',
+              icon: Tag,
+            },
+            {
               id: 'models_keys' as const,
               label: canManageKeys ? 'ML Models & Scoped API Keys' : 'ML Model Registry',
               icon: canManageKeys ? KeyRound : Cpu,
@@ -663,6 +676,22 @@ export const AnalyticsConsole: React.FC<AnalyticsConsoleProps> = ({
           </button>{' '}
           to issue platform-wide forecasting keys.
         </div>
+      )}
+
+      {/* SUBTAB: PRICING, BUNDLES, CLV & ABC-XYZ */}
+      {subTab === 'pricing_customers' && effectiveTargetBusinessId && (
+        <PricingCustomerAnalyticsPanel
+          sessionToken={sessionToken}
+          businessUid={effectiveTargetBusinessId}
+          branchId={branchFilter.trim() || undefined}
+          fromDate={fromDate}
+          toDate={toDate}
+          actorRole={actorRole}
+          staffHeaders={staffHeaders}
+          isReadOnlyRole={isReadOnlyRole}
+          isAdmin={isAdmin}
+          onNotify={onNotify}
+        />
       )}
 
       {/* SUBTAB 1: CASH & EXECUTIVE OVERVIEW */}

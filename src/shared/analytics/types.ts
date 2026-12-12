@@ -1,3 +1,8 @@
+import type {
+  PricingCustomerAnalyticsSuite,
+  PricingCustomerDatasetInput,
+} from '../pricingCustomerAnalytics/types.ts';
+
 export type AnalyticsScope = 'analytics:read' | 'analytics:ingest';
 
 export type ForecastEntityType = 'sku' | 'category' | 'branch' | 'cash_branch' | 'business';
@@ -408,6 +413,11 @@ export type AnalyticsWorkerRequest =
         horizonDays?: number;
         maxSkus?: number;
       };
+    }
+  | {
+      id: string;
+      type: 'RUN_PRICING_CUSTOMER_ANALYTICS';
+      payload: PricingCustomerDatasetInput;
     };
 
 export type AnalyticsWorkerResponse =
@@ -440,6 +450,12 @@ export type AnalyticsWorkerResponse =
       type: 'RUN_TS_FORECASTS';
       ok: true;
       result: ClientForecastSuiteResult;
+    }
+  | {
+      id: string;
+      type: 'RUN_PRICING_CUSTOMER_ANALYTICS';
+      ok: true;
+      result: PricingCustomerAnalyticsSuite;
     }
   | {
       id: string;

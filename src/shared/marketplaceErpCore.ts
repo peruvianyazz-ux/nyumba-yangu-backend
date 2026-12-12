@@ -28,6 +28,7 @@ import {
 import { normalizeBusinessVerticalId } from './businessVerticals.ts';
 import type { VendorUsageSummaryInput } from './adminBilling.ts';
 import { resolveEffectiveBusinessEntitlements } from './subscriptionEntitlements.ts';
+import { computePlatformSaaSMetrics } from './platformSaaSMetrics.ts';
 
 function round2(val: number): number {
   return Math.round((Number(val || 0) + Number.EPSILON) * 100) / 100;
@@ -603,6 +604,15 @@ export function buildAdminSaasErpSummary(opts: {
   const periodBurn = Math.max(0, round2(exp5210 + exp5220 + exp5230 - (posSubMrr + marketSyncRev + etimsAddonRev + adEventRev + affiliateRev)));
   const runwayMonths = periodBurn > 0 && cashBal > 0 ? round2(cashBal / periodBurn) : null;
 
+  const platformMetrics = computePlatformSaaSMetrics({
+    periodYm: opts.periodYm,
+    subscriptionPayments: opts.subscriptionPayments,
+    expenses: opts.expenses,
+    vendorsInput: opts.vendorsInput,
+    pricing: opts.pricing,
+    nowIso: opts.nowIso,
+  });
+
   return {
     ok: true as const,
     period_ym: opts.periodYm,
@@ -631,6 +641,7 @@ export function buildAdminSaasErpSummary(opts: {
       platform_runway_months: runwayMonths,
       churn_by_business_type: churnByBusinessType,
     },
+    platform_metrics: platformMetrics,
     recent_journals: journals.sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 40),
   };
 }

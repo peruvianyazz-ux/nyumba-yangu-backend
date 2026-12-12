@@ -1,3 +1,5 @@
+import type { AdminPlatformSaaSMetrics } from './platformSaaSMetrics.ts';
+
 export type Category =
   | 'Pantry & Kitchen'
   | 'Cleaning & Laundry'
@@ -2422,6 +2424,7 @@ export interface AdminSaasErpResponse {
       ltv_kes: number;
     }>;
   };
+  platform_metrics?: AdminPlatformSaaSMetrics;
   recent_journals: JournalEntryRecord[];
 }
 

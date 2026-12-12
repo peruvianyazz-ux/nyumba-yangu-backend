@@ -5,6 +5,7 @@ import {
   summarizeAggregatesForWorker,
 } from '../shared/analytics/engine.ts';
 import { generateGranularSalesForecasts } from './forecast.ts';
+import { computePricingCustomerAnalyticsSuite } from '../shared/pricingCustomerAnalytics/engine.ts';
 import type {
   AnalyticsWorkerRequest,
   AnalyticsWorkerResponse,
@@ -49,6 +50,13 @@ export function handleAnalyticsWorkerMessage(
           type: req.type,
           ok: true,
           result: generateGranularSalesForecasts(req.payload),
+        };
+      case 'RUN_PRICING_CUSTOMER_ANALYTICS':
+        return {
+          id: req.id,
+          type: req.type,
+          ok: true,
+          result: computePricingCustomerAnalyticsSuite(req.payload),
         };
       default: {
         const neverReq = req as { id?: string; type?: string };

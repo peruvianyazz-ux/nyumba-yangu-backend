@@ -14,6 +14,10 @@ import type {
   SkuAbcRankingRow,
   SkuStockSnapshot,
 } from '../shared/analytics/types.ts';
+import type {
+  PricingCustomerAnalyticsSuite,
+  PricingCustomerDatasetInput,
+} from '../shared/pricingCustomerAnalytics/types.ts';
 
 type PendingResolver = {
   resolve: (res: AnalyticsWorkerResponse) => void;
@@ -165,6 +169,19 @@ export class AnalyticsWorkerClient {
     >((id) => ({
       id,
       type: 'RUN_TS_FORECASTS',
+      payload,
+    }));
+    return res.result;
+  }
+
+  async runPricingCustomerAnalytics(
+    payload: PricingCustomerDatasetInput
+  ): Promise<PricingCustomerAnalyticsSuite> {
+    const res = await this.send<
+      Extract<AnalyticsWorkerResponse, { type: 'RUN_PRICING_CUSTOMER_ANALYTICS'; ok: true }>
+    >((id) => ({
+      id,
+      type: 'RUN_PRICING_CUSTOMER_ANALYTICS',
       payload,
     }));
     return res.result;

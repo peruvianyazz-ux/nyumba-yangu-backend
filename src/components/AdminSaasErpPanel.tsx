@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { api } from '../lib/api.ts';
 import { exportAdminSaasErpExcel } from '../lib/erpExports.ts';
+import { PlatformSaasMetricsSection } from './admin/PlatformSaasMetricsSection.tsx';
 import type { AdminSaasErpResponse } from '../shared/types.ts';
 
 interface AdminSaasErpPanelProps {
@@ -34,7 +35,7 @@ function fmtKes(n: number): string {
 
 const EXPENSE_ACCOUNT_LABELS: Record<'5210' | '5220' | '5230', string> = {
   '5210': '5210 · Infrastructure & API Costs',
-  '5220': '5220 · Field Agent Commissions',
+  '5220': '5220 · Field Agent Commissions & Acquisition',
   '5230': '5230 · Admin & Operating Expenses',
 };
 
@@ -268,6 +269,11 @@ export const AdminSaasErpPanel: React.FC<AdminSaasErpPanelProps> = ({
           </p>
         </div>
       </div>
+
+      {/* Platform SaaS Metrics: MRR, ARR, Growth, CAC/LTV, GRR/NRR, Cohorts & Renewal Probability */}
+      {erp.platform_metrics && (
+        <PlatformSaasMetricsSection metrics={erp.platform_metrics} />
+      )}
 
       {/* 6 SaaS Revenue & Deferred Liability Stream Cards */}
       <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
