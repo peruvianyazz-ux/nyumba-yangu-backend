@@ -51,6 +51,15 @@ import type {
   WhatIfScenarioLevers,
   WhatIfSimulationResult,
 } from '../../shared/simulationLab/types.ts';
+import {
+  AboutNumberTrigger,
+  AboutThisNumberDrawer,
+} from '../modelGovernance/AboutThisNumberDrawer.tsx';
+import { useGovernedFigures } from '../modelGovernance/useGovernedFigures.ts';
+import type {
+  AboutThisNumberPayload,
+  UpsertFigureProvenanceInput,
+} from '../../shared/modelGovernance/types.ts';
 
 interface SimulationLabConsoleProps {
   sessionToken?: string | null;
@@ -496,6 +505,147 @@ export const SimulationLabConsole: React.FC<SimulationLabConsoleProps> = ({
   const selectedCompareScenarios = useMemo(
     () => scenarios.filter((s) => compareIds.includes(s.id)).slice(0, 4),
     [compareIds, scenarios]
+  );
+
+  const calcDate = useMemo(() => new Date().toISOString().slice(0, 10), []);
+
+  const governedFigures = useMemo<UpsertFigureProvenanceInput[]>(() => {
+    if (!simResult) return [];
+    const sc = simResult.scenario;
+    const winStart = simResult.scenario_twin.as_of_date || calcDate;
+    const sources = ['business_digital_twin', 'simulation_lab_rules', 'monte_carlo_worker'];
+    const limitations = [
+      `Seeded Monte Carlo (${sc.effective_runs} trials, seed=${seed}) over ${sc.horizon_days}-day horizon.`,
+      unverifiedCount > 0
+        ? `${unverifiedCount} simulation policy rule(s) remain NEEDS_VERIFICATION.`
+        : 'All simulation elasticity & tax parameters verified.',
+    ];
+    return [
+      {
+        figure_key: `sim_ending_cash_${branchId}_${sc.horizon_days}d`,
+        figure_label: `Simulated Ending Cash (${sc.horizon_days}d P50)`,
+        domain: 'simulation',
+        branch_id: branchId || '__consolidated__',
+        point_value_text: fmtMinor(sc.ending_cash_distribution.p50_minor, currency),
+        point_value_minor: sc.ending_cash_distribution.p50_minor,
+        unit: currency,
+        ci_lower_text: fmtMinor(sc.ending_cash_distribution.p10_minor, currency),
+        ci_upper_text: fmtMinor(sc.ending_cash_distribution.p90_minor, currency),
+        confidence_level_bps: 8000,
+        data_provenance: { sources, preset: levers.preset },
+        model_id: 'monte_carlo_digital_twin_v1',
+        model_version: 'mc_twin_v1',
+        baseline_model_id: 'deterministic_baseline_twin',
+        calculation_date: calcDate,
+        training_window_start: winStart,
+        training_window_end: calcDate,
+        validation_metrics: { run_count: sc.effective_runs, seed },
+        known_limitations: limitations,
+        inputs: [
+          { name: 'Horizon', value_text: `${sc.horizon_days} days`, role: 'horizon' },
+          { name: 'Min Trough (P10)', value_text: fmtMinor(sc.min_cash_trough_p10_minor, currency), role: 'trough' },
+          { name: 'Delta vs Base', value_text: fmtSignedMinor(simResult.deltas.ending_cash_p50_delta_minor, currency), role: 'delta' },
+        ],
+      },
+      {
+        figure_key: `sim_net_profit_${branchId}_${sc.horizon_days}d`,
+        figure_label: `Simulated Net Profit (${sc.horizon_days}d P50)`,
+        domain: 'simulation',
+        branch_id: branchId || '__consolidated__',
+        point_value_text: fmtMinor(sc.profit_distribution.p50_minor, currency),
+        point_value_minor: sc.profit_distribution.p50_minor,
+        unit: currency,
+        ci_lower_text: fmtMinor(sc.profit_distribution.p10_minor, currency),
+        ci_upper_text: fmtMinor(sc.profit_distribution.p90_minor, currency),
+        confidence_level_bps: 8000,
+        data_provenance: { sources, preset: levers.preset },
+        model_id: 'monte_carlo_digital_twin_v1',
+        model_version: 'mc_twin_v1',
+        baseline_model_id: 'deterministic_baseline_twin',
+        calculation_date: calcDate,
+        training_window_start: winStart,
+        training_window_end: calcDate,
+        validation_metrics: { run_count: sc.effective_runs, seed },
+        known_limitations: limitations,
+        inputs: [
+          { name: 'Revenue P50', value_text: fmtMinor(sc.revenue_p50_minor, currency), role: 'revenue' },
+          { name: 'Delta vs Base', value_text: fmtSignedMinor(simResult.deltas.profit_p50_delta_minor, currency), role: 'delta' },
+        ],
+      },
+      {
+        figure_key: `sim_break_even_${branchId}_${sc.horizon_days}d`,
+        figure_label: 'Simulated Monthly Break-Even Revenue',
+        domain: 'simulation',
+        branch_id: branchId || '__consolidated__',
+        point_value_text: `${fmtMinor(sc.break_even.monthly_break_even_revenue_minor, currency)}/mo`,
+        point_value_minor: sc.break_even.monthly_break_even_revenue_minor,
+        unit: currency,
+        data_provenance: { sources, preset: levers.preset },
+        model_id: 'monte_carlo_digital_twin_v1',
+        model_version: 'mc_twin_v1',
+        baseline_model_id: 'deterministic_baseline_twin',
+        calculation_date: calcDate,
+        training_window_start: winStart,
+        training_window_end: calcDate,
+        validation_metrics: { contribution_margin_bps: sc.break_even.contribution_margin_bps },
+        known_limitations: limitations,
+        inputs: [
+          { name: 'Contribution Margin', value_text: fmtBps(sc.break_even.contribution_margin_bps), role: 'margin' },
+          { name: 'Break-Even Units/Day', value_text: String(sc.break_even.daily_break_even_units), role: 'units' },
+        ],
+      },
+      {
+        figure_key: `sim_working_capital_${branchId}_${sc.horizon_days}d`,
+        figure_label: 'Simulated Net Working Capital',
+        domain: 'simulation',
+        branch_id: branchId || '__consolidated__',
+        point_value_text: fmtMinor(sc.working_capital.net_working_capital_minor, currency),
+        point_value_minor: sc.working_capital.net_working_capital_minor,
+        unit: currency,
+        data_provenance: { sources, preset: levers.preset },
+        model_id: 'monte_carlo_digital_twin_v1',
+        model_version: 'mc_twin_v1',
+        baseline_model_id: 'deterministic_baseline_twin',
+        calculation_date: calcDate,
+        training_window_start: winStart,
+        training_window_end: calcDate,
+        validation_metrics: { ccc_days: sc.working_capital.cash_conversion_cycle_days },
+        known_limitations: limitations,
+        inputs: [
+          { name: 'Cash Conversion Cycle', value_text: `${sc.working_capital.cash_conversion_cycle_days}d`, role: 'ccc' },
+          { name: 'Carrying Cost', value_text: fmtMinor(sc.working_capital.inventory_holding_cost_minor, currency), role: 'cost' },
+        ],
+      },
+      {
+        figure_key: `sim_shortfall_risk_${branchId}_${sc.horizon_days}d`,
+        figure_label: `Simulated Cash Shortfall Risk (${sc.horizon_days}d)`,
+        domain: 'simulation',
+        branch_id: branchId || '__consolidated__',
+        point_value_text: fmtBps(sc.risk.cash_shortfall_probability_bps),
+        unit: 'bps',
+        data_provenance: { sources, preset: levers.preset },
+        model_id: 'monte_carlo_digital_twin_v1',
+        model_version: 'mc_twin_v1',
+        baseline_model_id: 'deterministic_baseline_twin',
+        calculation_date: calcDate,
+        training_window_start: winStart,
+        training_window_end: calcDate,
+        validation_metrics: {
+          loss_probability_bps: sc.risk.loss_probability_bps,
+          var_95_profit_minor: sc.risk.var_95_profit_minor,
+        },
+        known_limitations: limitations,
+        inputs: [
+          { name: 'Loss Probability', value_text: fmtBps(sc.risk.loss_probability_bps), role: 'loss_prob' },
+          { name: 'Profit VaR (95%)', value_text: fmtMinor(sc.risk.var_95_profit_minor, currency), role: 'var95' },
+        ],
+      },
+    ];
+  }, [branchId, calcDate, currency, levers.preset, seed, simResult, unverifiedCount]);
+
+  const { openAbout, drawerProps } = useGovernedFigures(
+    { sessionToken, businessUid, isReadOnlyRole, onNotify },
+    governedFigures
   );
 
   return (
@@ -1105,7 +1255,18 @@ export const SimulationLabConsole: React.FC<SimulationLabConsoleProps> = ({
                 <div className="rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] p-4 shadow-sm">
                   <div className="flex items-center justify-between text-xs font-bold uppercase text-[#475569]">
                     <span>Cash Flow ({simResult.scenario.horizon_days}d)</span>
-                    <Coins className="h-4 w-4 text-[#0F5132]" />
+                    <div className="flex items-center gap-1">
+                      <AboutNumberTrigger
+                        compact
+                        onClick={() => {
+                          const fig = governedFigures.find(
+                            (g) => g.figure_key === `sim_ending_cash_${branchId}_${simResult.scenario.horizon_days}d`
+                          );
+                          if (fig) openAbout(fig as AboutThisNumberPayload);
+                        }}
+                      />
+                      <Coins className="h-4 w-4 text-[#0F5132]" />
+                    </div>
                   </div>
                   <div className="mt-2 font-mono text-lg font-bold text-[#0F172A] tabular-nums">
                     {fmtMinor(simResult.scenario.ending_cash_distribution.p50_minor, currency)}
@@ -1147,7 +1308,18 @@ export const SimulationLabConsole: React.FC<SimulationLabConsoleProps> = ({
                 <div className="rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] p-4 shadow-sm">
                   <div className="flex items-center justify-between text-xs font-bold uppercase text-[#475569]">
                     <span>Net Profit (P50)</span>
-                    <TrendingUp className="h-4 w-4 text-[#0F5132]" />
+                    <div className="flex items-center gap-1">
+                      <AboutNumberTrigger
+                        compact
+                        onClick={() => {
+                          const fig = governedFigures.find(
+                            (g) => g.figure_key === `sim_net_profit_${branchId}_${simResult.scenario.horizon_days}d`
+                          );
+                          if (fig) openAbout(fig as AboutThisNumberPayload);
+                        }}
+                      />
+                      <TrendingUp className="h-4 w-4 text-[#0F5132]" />
+                    </div>
                   </div>
                   <div className="mt-2 font-mono text-lg font-bold text-[#0F172A] tabular-nums">
                     {fmtMinor(simResult.scenario.profit_distribution.p50_minor, currency)}
@@ -1187,7 +1359,18 @@ export const SimulationLabConsole: React.FC<SimulationLabConsoleProps> = ({
                 <div className="rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] p-4 shadow-sm">
                   <div className="flex items-center justify-between text-xs font-bold uppercase text-[#475569]">
                     <span>Break-Even</span>
-                    <Activity className="h-4 w-4 text-[#0F5132]" />
+                    <div className="flex items-center gap-1">
+                      <AboutNumberTrigger
+                        compact
+                        onClick={() => {
+                          const fig = governedFigures.find(
+                            (g) => g.figure_key === `sim_break_even_${branchId}_${simResult.scenario.horizon_days}d`
+                          );
+                          if (fig) openAbout(fig as AboutThisNumberPayload);
+                        }}
+                      />
+                      <Activity className="h-4 w-4 text-[#0F5132]" />
+                    </div>
                   </div>
                   <div className="mt-2 font-mono text-lg font-bold text-[#0F172A] tabular-nums">
                     {fmtMinor(simResult.scenario.break_even.monthly_break_even_revenue_minor, currency)}
@@ -1230,7 +1413,18 @@ export const SimulationLabConsole: React.FC<SimulationLabConsoleProps> = ({
                 <div className="rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] p-4 shadow-sm">
                   <div className="flex items-center justify-between text-xs font-bold uppercase text-[#475569]">
                     <span>Working Capital</span>
-                    <Package className="h-4 w-4 text-[#0F5132]" />
+                    <div className="flex items-center gap-1">
+                      <AboutNumberTrigger
+                        compact
+                        onClick={() => {
+                          const fig = governedFigures.find(
+                            (g) => g.figure_key === `sim_working_capital_${branchId}_${simResult.scenario.horizon_days}d`
+                          );
+                          if (fig) openAbout(fig as AboutThisNumberPayload);
+                        }}
+                      />
+                      <Package className="h-4 w-4 text-[#0F5132]" />
+                    </div>
                   </div>
                   <div className="mt-2 font-mono text-lg font-bold text-[#0F172A] tabular-nums">
                     {fmtMinor(simResult.scenario.working_capital.net_working_capital_minor, currency)}
@@ -1271,7 +1465,18 @@ export const SimulationLabConsole: React.FC<SimulationLabConsoleProps> = ({
                 <div className="rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] p-4 shadow-sm">
                   <div className="flex items-center justify-between text-xs font-bold uppercase text-[#475569]">
                     <span>Downside &amp; Risk</span>
-                    <ShieldAlert className="h-4 w-4 text-[#B91C1C]" />
+                    <div className="flex items-center gap-1">
+                      <AboutNumberTrigger
+                        compact
+                        onClick={() => {
+                          const fig = governedFigures.find(
+                            (g) => g.figure_key === `sim_shortfall_risk_${branchId}_${simResult.scenario.horizon_days}d`
+                          );
+                          if (fig) openAbout(fig as AboutThisNumberPayload);
+                        }}
+                      />
+                      <ShieldAlert className="h-4 w-4 text-[#B91C1C]" />
+                    </div>
                   </div>
                   <div className="mt-2 font-mono text-lg font-bold text-[#0F172A] tabular-nums">
                     {fmtBps(simResult.scenario.risk.cash_shortfall_probability_bps)}
@@ -2472,6 +2677,7 @@ export const SimulationLabConsole: React.FC<SimulationLabConsoleProps> = ({
           </form>
         </div>
       )}
+      <AboutThisNumberDrawer {...drawerProps} />
     </div>
   );
 };

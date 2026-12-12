@@ -49,6 +49,16 @@ import { RiskEngineConsole } from './risk/RiskEngineConsole.tsx';
 import { SimulationLabConsole } from './simulationLab/SimulationLabConsole.tsx';
 import { FraudAnomalyConsole } from './fraud/FraudAnomalyConsole.tsx';
 import { BusinessHealthConsole } from './businessHealth/BusinessHealthConsole.tsx';
+import { ModelGovernanceConsole } from './modelGovernance/ModelGovernanceConsole.tsx';
+import {
+  AboutNumberTrigger,
+  AboutThisNumberDrawer,
+} from './modelGovernance/AboutThisNumberDrawer.tsx';
+import { useGovernedFigures } from './modelGovernance/useGovernedFigures.ts';
+import type {
+  AboutThisNumberPayload,
+  UpsertFigureProvenanceInput,
+} from '../shared/modelGovernance/types.ts';
 import { WarehouseOperationsConsole } from './warehouse/WarehouseOperationsConsole.tsx';
 import { FranchiseConsole } from './franchise/FranchiseConsole.tsx';
 import { DocumentVaultConsole } from './vault/DocumentVaultConsole.tsx';
@@ -192,6 +202,7 @@ type ErpWorkspaceTab =
   | 'analytics'
   | 'risk_engine'
   | 'simulation_lab'
+  | 'model_governance'
   | 'fraud_detection'
   | 'projects'
   | 'cost_accounting'
@@ -523,6 +534,13 @@ const WORKSPACE_TABS: ReadonlyArray<{
     shortLabel: 'Simulation Lab',
     category: 'planning',
     description: 'Seeded Monte Carlo (5,000 runs), What-If lab & configurable 7-pillar Business Digital Twin',
+  },
+  {
+    id: 'model_governance',
+    label: 'Model Governance & Explainability',
+    shortLabel: 'Model Gov',
+    category: 'planning',
+    description: 'Provenance, confidence intervals, monthly backtesting, automatic baseline fallback & override log',
   },
   {
     id: 'projects',
@@ -1314,6 +1332,165 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
       .join(' ');
   }, [projectedRunway]);
 
+  const calcDate = useMemo(() => new Date().toISOString().slice(0, 10), []);
+
+  const erpGovernedFigures = useMemo<UpsertFigureProvenanceInput[]>(() => {
+    if (!erp) return [];
+    const winStart = `${periodYm}-01`;
+    const items: UpsertFigureProvenanceInput[] = [
+      {
+        figure_key: `erp_7d_revenue_${periodYm}`,
+        figure_label: '7-Day Rolling Revenue',
+        domain: 'forecast',
+        branch_id: '__consolidated__',
+        point_value_text: fmtMoneyCur(erp.starter_taste.rolling_7d_revenue_kes, currency),
+        point_value_minor: Math.round(erp.starter_taste.rolling_7d_revenue_kes * 100),
+        unit: currency,
+        data_provenance: { sources: ['erp_journals', 'sales'], period_ym: periodYm },
+        model_id: 'rolling_ledger_summary_v1',
+        model_version: 'erp_summary_v1',
+        baseline_model_id: 'rolling_7d_sales_baseline_v1',
+        calculation_date: calcDate,
+        training_window_start: winStart,
+        training_window_end: calcDate,
+        validation_metrics: { gross_margin_pct: erp.starter_taste.monthly_gross_margin_pct },
+        known_limitations: ['Aggregates posted ledger sales over the trailing 7 days.'],
+        inputs: [
+          {
+            name: '7-Day COGS & Opex',
+            value_text: fmtMoneyCur(erp.starter_taste.rolling_7d_cogs_and_expenses_kes, currency),
+            role: 'cost',
+          },
+        ],
+      },
+      {
+        figure_key: `erp_7d_net_profit_${periodYm}`,
+        figure_label: '7-Day Rolling Net Profit',
+        domain: 'forecast',
+        branch_id: '__consolidated__',
+        point_value_text: fmtMoneyCur(erp.starter_taste.rolling_7d_net_profit_kes, currency),
+        point_value_minor: Math.round(erp.starter_taste.rolling_7d_net_profit_kes * 100),
+        unit: currency,
+        data_provenance: { sources: ['erp_journals', 'sales', 'expenses'], period_ym: periodYm },
+        model_id: 'rolling_ledger_summary_v1',
+        model_version: 'erp_summary_v1',
+        baseline_model_id: 'rolling_7d_sales_baseline_v1',
+        calculation_date: calcDate,
+        training_window_start: winStart,
+        training_window_end: calcDate,
+        validation_metrics: { gross_margin_pct: erp.starter_taste.monthly_gross_margin_pct },
+        known_limitations: ['Excludes unposted draft accruals not yet journaled.'],
+        inputs: [
+          { name: '7-Day Revenue', value_text: fmtMoneyCur(erp.starter_taste.rolling_7d_revenue_kes, currency), role: 'revenue' },
+          { name: 'Monthly Gross Margin', value_text: `${erp.starter_taste.monthly_gross_margin_pct}%`, role: 'margin' },
+        ],
+      },
+      {
+        figure_key: `erp_7d_cash_flow_${periodYm}`,
+        figure_label: '7-Day Net Cash Flow',
+        domain: 'cash_flow',
+        branch_id: '__consolidated__',
+        point_value_text: fmtMoneyCur(erp.starter_taste.rolling_7d_net_cash_flow_kes, currency),
+        point_value_minor: Math.round(erp.starter_taste.rolling_7d_net_cash_flow_kes * 100),
+        unit: currency,
+        data_provenance: { sources: ['erp_journals', 'mpesa_reconciliation'], period_ym: periodYm },
+        model_id: 'rolling_ledger_summary_v1',
+        model_version: 'erp_summary_v1',
+        baseline_model_id: 'linear_net_burn_runway_v1',
+        calculation_date: calcDate,
+        training_window_start: winStart,
+        training_window_end: calcDate,
+        validation_metrics: { period_ym: periodYm },
+        known_limitations: ['Derived from posted cash, till & bank account movements.'],
+        inputs: [
+          { name: 'Cash In', value_text: fmtMoneyCur(erp.starter_taste.rolling_7d_cash_in_kes, currency), role: 'inflow' },
+          { name: 'Cash Out', value_text: fmtMoneyCur(erp.starter_taste.rolling_7d_cash_out_kes, currency), role: 'outflow' },
+        ],
+      },
+      {
+        figure_key: `erp_live_net_worth_${periodYm}`,
+        figure_label: 'Live Net Worth (Equity)',
+        domain: 'business_health',
+        branch_id: '__consolidated__',
+        point_value_text: fmtMoneyCur(erp.starter_taste.live_net_worth_kes, currency),
+        point_value_minor: Math.round(erp.starter_taste.live_net_worth_kes * 100),
+        unit: currency,
+        data_provenance: { sources: ['erp_journals', 'balance_sheet'], period_ym: periodYm },
+        model_id: 'double_entry_trial_balance_v1',
+        model_version: 'erp_summary_v1',
+        baseline_model_id: 'double_entry_trial_balance_v1',
+        calculation_date: calcDate,
+        training_window_start: winStart,
+        training_window_end: calcDate,
+        validation_metrics: { break_even_progress_pct: erp.starter_taste.monthly_break_even_progress_pct },
+        known_limitations: ['Reflects double-entry asset minus liability balances as of today.'],
+        inputs: [
+          { name: 'Break-Even Progress', value_text: `${erp.starter_taste.monthly_break_even_progress_pct}%`, role: 'progress' },
+        ],
+      },
+      {
+        figure_key: `erp_ecl_aging_net_${periodYm}`,
+        figure_label: 'Deni Net Realizable Receivables (ECL Aging)',
+        domain: 'risk',
+        branch_id: '__consolidated__',
+        point_value_text: fmtMoneyCur(erp.ecl_aging.total_net_kes, currency),
+        point_value_minor: Math.round(erp.ecl_aging.total_net_kes * 100),
+        unit: currency,
+        data_provenance: { sources: ['customer_credit_ledger', 'erp_ecl_buckets'], period_ym: periodYm },
+        model_id: 'ifrs9_aging_ecl_v1',
+        model_version: 'erp_ecl_v1',
+        baseline_model_id: 'flat_writeoff_baseline_v1',
+        calculation_date: calcDate,
+        training_window_start: winStart,
+        training_window_end: calcDate,
+        validation_metrics: { bucket_count: erp.ecl_aging.buckets.length },
+        known_limitations: ['Provision matrix uses ageing bucket rates applied to open Deni invoices.'],
+        inputs: erp.ecl_aging.buckets.map((b) => ({
+          name: `${b.bucket}d (${b.ecl_rate_pct}%)`,
+          value_text: `Gross ${fmtMoneyCur(b.gross_receivable_kes, currency)} · ECL ${fmtMoneyCur(b.ecl_allowance_kes, currency)}`,
+          role: 'bucket',
+        })),
+      },
+    ];
+    if (projectedRunway) {
+      items.push({
+        figure_key: `erp_cash_runway_90d_${periodYm}`,
+        figure_label: '90-Day Cash Runway Projection',
+        domain: 'cash_flow',
+        branch_id: '__consolidated__',
+        point_value_text:
+          projectedRunway.runway_days === null
+            ? 'Cash-flow positive'
+            : `${projectedRunway.runway_days} days`,
+        unit: 'days',
+        data_provenance: {
+          sources: ['erp_journals', 'cash_runway_forecast'],
+          period_ym: periodYm,
+          stress_inflow_pct: stressInflowPct,
+        },
+        model_id: 'linear_net_burn_runway_v1',
+        model_version: 'erp_runway_v1',
+        baseline_model_id: 'linear_net_burn_runway_v1',
+        calculation_date: calcDate,
+        training_window_start: winStart,
+        training_window_end: calcDate,
+        validation_metrics: { stress_inflow_pct: stressInflowPct },
+        known_limitations: ['Deterministic linear trajectory adjusted by interactive revenue sensitivity slider.'],
+        inputs: [
+          { name: 'Starting Cash', value_text: fmtMoneyCur(projectedRunway.starting_cash_kes, currency), role: 'initial_cash' },
+          { name: 'Avg Daily Inflow', value_text: fmtMoneyCur(projectedRunway.avg_daily_inflow_kes, currency), role: 'inflow' },
+          { name: 'Avg Daily Outflow', value_text: fmtMoneyCur(projectedRunway.avg_daily_outflow_kes, currency), role: 'outflow' },
+        ],
+      });
+    }
+    return items;
+  }, [calcDate, currency, erp, periodYm, projectedRunway, stressInflowPct]);
+
+  const { openAbout, drawerProps } = useGovernedFigures(
+    { sessionToken, businessUid, staffHeaders, isReadOnlyRole, onNotify },
+    erpGovernedFigures
+  );
+
   const accessLevel = erp?.access_level || 'preview';
   const showGrowthFeatures =
     accessLevel === 'growth_statements' || accessLevel === 'enterprise_actuarial';
@@ -2064,6 +2241,18 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
         />
       )}
 
+      {workspaceTab === 'model_governance' && (
+        <ModelGovernanceConsole
+          sessionToken={sessionToken}
+          businessUid={businessUid}
+          shopName={shopName}
+          actorRole={actorRole}
+          staffHeaders={staffHeaders}
+          isReadOnlyRole={isReadOnlyRole}
+          onNotify={onNotify}
+        />
+      )}
+
       {workspaceTab === 'fraud_detection' && (
         <FraudAnomalyConsole
           sessionToken={sessionToken}
@@ -2294,7 +2483,16 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 <div className="rounded-lg border border-slate-200 p-4">
-                  <p className="text-xs text-slate-500">7-Day Rolling Revenue</p>
+                  <div className="flex items-center justify-between gap-1">
+                    <p className="text-xs text-slate-500">7-Day Rolling Revenue</p>
+                    <AboutNumberTrigger
+                      compact
+                      onClick={() => {
+                        const fig = erpGovernedFigures.find((g) => g.figure_key === `erp_7d_revenue_${periodYm}`);
+                        if (fig) openAbout(fig as AboutThisNumberPayload);
+                      }}
+                    />
+                  </div>
                   <p className="text-xl font-mono font-bold text-slate-900 mt-1 tabular-nums">
                     {fmtMoneyCur(erp.starter_taste.rolling_7d_revenue_kes, currency)}
                   </p>
@@ -2303,7 +2501,16 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
                   </p>
                 </div>
                 <div className="rounded-lg border border-slate-200 p-4">
-                  <p className="text-xs text-slate-500">7-Day Net Profit</p>
+                  <div className="flex items-center justify-between gap-1">
+                    <p className="text-xs text-slate-500">7-Day Net Profit</p>
+                    <AboutNumberTrigger
+                      compact
+                      onClick={() => {
+                        const fig = erpGovernedFigures.find((g) => g.figure_key === `erp_7d_net_profit_${periodYm}`);
+                        if (fig) openAbout(fig as AboutThisNumberPayload);
+                      }}
+                    />
+                  </div>
                   <p className="text-xl font-mono font-bold text-slate-900 mt-1 tabular-nums">
                     {fmtMoneyCur(erp.starter_taste.rolling_7d_net_profit_kes, currency)}
                   </p>
@@ -2312,7 +2519,16 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
                   </p>
                 </div>
                 <div className="rounded-lg border border-slate-200 p-4">
-                  <p className="text-xs text-slate-500">7-Day Net Cash Flow</p>
+                  <div className="flex items-center justify-between gap-1">
+                    <p className="text-xs text-slate-500">7-Day Net Cash Flow</p>
+                    <AboutNumberTrigger
+                      compact
+                      onClick={() => {
+                        const fig = erpGovernedFigures.find((g) => g.figure_key === `erp_7d_cash_flow_${periodYm}`);
+                        if (fig) openAbout(fig as AboutThisNumberPayload);
+                      }}
+                    />
+                  </div>
                   <p className="text-xl font-mono font-bold text-slate-900 mt-1 tabular-nums">
                     {fmtMoneyCur(erp.starter_taste.rolling_7d_net_cash_flow_kes, currency)}
                   </p>
@@ -2322,7 +2538,16 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
                   </p>
                 </div>
                 <div className="rounded-lg border border-slate-200 p-4">
-                  <p className="text-xs text-slate-500">Live Net Worth</p>
+                  <div className="flex items-center justify-between gap-1">
+                    <p className="text-xs text-slate-500">Live Net Worth</p>
+                    <AboutNumberTrigger
+                      compact
+                      onClick={() => {
+                        const fig = erpGovernedFigures.find((g) => g.figure_key === `erp_live_net_worth_${periodYm}`);
+                        if (fig) openAbout(fig as AboutThisNumberPayload);
+                      }}
+                    />
+                  </div>
                   <p className="text-xl font-mono font-bold text-slate-900 mt-1 tabular-nums">
                     {fmtMoneyCur(erp.starter_taste.live_net_worth_kes, currency)}
                   </p>
@@ -2867,9 +3092,18 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
                 >
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
-                      <h3 className="text-sm font-bold text-slate-900">
-                        90-Day Cash Runway Projection
-                      </h3>
+                      <div className="flex items-center gap-2">
+                        <h3 className="text-sm font-bold text-slate-900">
+                          90-Day Cash Runway Projection
+                        </h3>
+                        <AboutNumberTrigger
+                          compact
+                          onClick={() => {
+                            const fig = erpGovernedFigures.find((g) => g.figure_key === `erp_cash_runway_90d_${periodYm}`);
+                            if (fig) openAbout(fig as AboutThisNumberPayload);
+                          }}
+                        />
+                      </div>
                       <p className="text-xs text-slate-500">
                         {projectedRunway.runway_days === null
                           ? 'Cash-flow positive at current trajectory'
@@ -2972,9 +3206,18 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
                   } rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] p-4 sm:p-5 space-y-3`}
                 >
                   <div>
-                    <h3 className="text-sm font-bold text-slate-900">
-                      Deni Expected Credit Loss (ECL Aging)
-                    </h3>
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-sm font-bold text-slate-900">
+                        Deni Expected Credit Loss (ECL Aging)
+                      </h3>
+                      <AboutNumberTrigger
+                        compact
+                        onClick={() => {
+                          const fig = erpGovernedFigures.find((g) => g.figure_key === `erp_ecl_aging_net_${periodYm}`);
+                          if (fig) openAbout(fig as AboutThisNumberPayload);
+                        }}
+                      />
+                    </div>
                     <p className="text-xs text-slate-500">
                       Net realizable receivables:{' '}
                       <span className="font-mono font-semibold text-slate-900">
@@ -3856,6 +4099,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
           </div>
         </div>
       )}
+      <AboutThisNumberDrawer {...drawerProps} />
     </div>
   );
 };

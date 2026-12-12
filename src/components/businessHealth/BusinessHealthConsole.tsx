@@ -45,6 +45,15 @@ import {
   type TransactionEvidenceLink,
 } from '../../shared/businessHealth/types.ts';
 import { periodYmFromDate } from '../../shared/erpAccounting.ts';
+import {
+  AboutNumberTrigger,
+  AboutThisNumberDrawer,
+} from '../modelGovernance/AboutThisNumberDrawer.tsx';
+import { useGovernedFigures } from '../modelGovernance/useGovernedFigures.ts';
+import type {
+  AboutThisNumberPayload,
+  UpsertFigureProvenanceInput,
+} from '../../shared/modelGovernance/types.ts';
 
 interface BusinessHealthConsoleProps {
   sessionToken: string;
@@ -223,6 +232,84 @@ export const BusinessHealthConsole: React.FC<BusinessHealthConsoleProps> = ({
     if (!dataset) return null;
     return computeBusinessHealthAssessment(dataset, rules);
   }, [dataset, rules]);
+
+  const calcDate = useMemo(() => new Date().toISOString().slice(0, 10), []);
+
+  const governedFigures = useMemo<UpsertFigureProvenanceInput[]>(() => {
+    if (!assessment) return [];
+    const baseSources = ['erp_journals', 'sales', 'inventory_science', 'health_rules', 'pos_shifts'];
+    const items: UpsertFigureProvenanceInput[] = [
+      {
+        figure_key: `health_composite_${assessment.period_ym}`,
+        figure_label: `Composite Business Health Score (${assessment.period_ym})`,
+        domain: 'business_health',
+        branch_id: '__consolidated__',
+        point_value_text: `${fmtScore100(assessment.overall_score_bps)}/100 (Grade ${assessment.overall_grade})`,
+        unit: 'score_100',
+        data_provenance: {
+          sources: baseSources,
+          period_ym: assessment.period_ym,
+          completeness_bps: assessment.data_completeness_bps,
+        },
+        model_id: 'business_health_8pillar_v1',
+        model_version: 'health_8pillar_v1',
+        baseline_model_id: 'equal_weight_health_baseline',
+        calculation_date: calcDate,
+        training_window_start: `${assessment.period_ym}-01`,
+        training_window_end: calcDate,
+        validation_metrics: {
+          data_completeness_bps: assessment.data_completeness_bps,
+          rules_verified: assessment.rules_verified,
+        },
+        known_limitations: [
+          assessment.unverified_rule_keys.length > 0
+            ? `${assessment.unverified_rule_keys.length} effective-dated health rule(s) remain NEEDS_VERIFICATION.`
+            : 'All health scoring weights verified.',
+          assessment.missing_data_summary.length > 0
+            ? `Missing data gaps detected in ${assessment.missing_data_summary.length} pillar(s).`
+            : 'No missing pillar inputs detected.',
+        ],
+        inputs: assessment.pillars.map((p) => ({
+          name: p.label,
+          value_text: `${fmtScore100(p.score_bps)}/100 (w=${fmtBpsPct(p.configured_weight_bps)})`,
+          role: 'pillar_score',
+        })),
+      },
+    ];
+    for (const p of assessment.pillars) {
+      items.push({
+        figure_key: `health_pillar_${p.pillar}_${assessment.period_ym}`,
+        figure_label: `${p.label} Score (${assessment.period_ym})`,
+        domain: 'business_health',
+        branch_id: '__consolidated__',
+        point_value_text: `${fmtScore100(p.score_bps)}/100 (${p.status})`,
+        unit: 'score_100',
+        data_provenance: { sources: baseSources, period_ym: assessment.period_ym },
+        model_id: 'business_health_8pillar_v1',
+        model_version: 'health_8pillar_v1',
+        baseline_model_id: 'equal_weight_health_baseline',
+        calculation_date: calcDate,
+        training_window_start: `${assessment.period_ym}-01`,
+        training_window_end: calcDate,
+        validation_metrics: {
+          data_completeness_bps: p.data_completeness_bps,
+          configured_weight_bps: p.configured_weight_bps,
+        },
+        known_limitations: p.missing_data.length > 0 ? p.missing_data : ['Deterministic formula evaluation over ledger and operational data.'],
+        inputs: p.indicators.map((ind) => ({
+          name: ind.label,
+          value_text: `${ind.raw_metric_display} (${fmtScore100(ind.score_bps)}/100)`,
+          role: 'indicator',
+        })),
+      });
+    }
+    return items;
+  }, [assessment, calcDate]);
+
+  const { openAbout, drawerProps } = useGovernedFigures(
+    { sessionToken, isReadOnlyRole, onNotify },
+    governedFigures
+  );
 
   const handleSaveSnapshot = async () => {
     if (!assessment) return;
@@ -509,8 +596,17 @@ export const BusinessHealthConsole: React.FC<BusinessHealthConsoleProps> = ({
         {assessment && (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-1">
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5">
-              <div className="text-[11px] font-medium text-slate-500 uppercase tracking-wide">
-                Composite Health Score
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-[11px] font-medium text-slate-500 uppercase tracking-wide">
+                  Composite Health Score
+                </div>
+                <AboutNumberTrigger
+                  compact
+                  onClick={() => {
+                    const first = governedFigures[0];
+                    if (first) openAbout(first as AboutThisNumberPayload);
+                  }}
+                />
               </div>
               <div className="mt-1 flex items-baseline gap-2">
                 <span className="text-2xl font-bold font-mono text-slate-900">
@@ -524,8 +620,45 @@ export const BusinessHealthConsole: React.FC<BusinessHealthConsoleProps> = ({
             </div>
 
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5">
-              <div className="text-[11px] font-medium text-slate-500 uppercase tracking-wide">
-                Data Completeness
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-[11px] font-medium text-slate-500 uppercase tracking-wide">
+                  Data Completeness
+                </div>
+                <AboutNumberTrigger
+                  compact
+                  onClick={() =>
+                    openAbout({
+                      figure_key: `health_completeness_${assessment.period_ym}`,
+                      figure_label: `Health Data Completeness (${assessment.period_ym})`,
+                      domain: 'business_health',
+                      branch_id: '__consolidated__',
+                      point_value_text: fmtBpsPct(assessment.data_completeness_bps),
+                      unit: 'bps',
+                      data_provenance: {
+                        sources: ['erp_journals', 'sales', 'inventory_science', 'pos_shifts'],
+                        period_ym: assessment.period_ym,
+                      },
+                      model_id: 'business_health_8pillar_v1',
+                      model_version: 'health_8pillar_v1',
+                      baseline_model_id: 'equal_weight_health_baseline',
+                      calculation_date: calcDate,
+                      training_window_start: `${assessment.period_ym}-01`,
+                      training_window_end: calcDate,
+                      validation_metrics: { pillars_with_gaps: assessment.missing_data_summary.length },
+                      known_limitations:
+                        assessment.missing_data_summary.length > 0
+                          ? assessment.missing_data_summary.flatMap((m) =>
+                              m.items.map((it) => `${m.pillar_label}: ${it}`)
+                            )
+                          : ['All expected tables populated.'],
+                      inputs: assessment.pillars.map((p) => ({
+                        name: p.label,
+                        value_text: fmtBpsPct(p.data_completeness_bps),
+                        role: 'completeness',
+                      })),
+                    })
+                  }
+                />
               </div>
               <div className="mt-1 flex items-baseline gap-2">
                 <span className="text-2xl font-bold font-mono text-slate-900">
@@ -642,13 +775,22 @@ export const BusinessHealthConsole: React.FC<BusinessHealthConsoleProps> = ({
                         {pillar.description}
                       </p>
                     </div>
-                    <div className="text-right">
+                    <div className="text-right space-y-1">
                       <div className="text-xl font-bold font-mono text-slate-900">
                         {fmtScore100(pillar.score_bps)}
                       </div>
                       <div className="text-[10px] text-slate-500">
                         {fmtBpsPct(pillar.data_completeness_bps)} data
                       </div>
+                      <AboutNumberTrigger
+                        compact
+                        onClick={() => {
+                          const match = governedFigures.find(
+                            (g) => g.figure_key === `health_pillar_${pillar.pillar}_${assessment.period_ym}`
+                          );
+                          if (match) openAbout(match as AboutThisNumberPayload);
+                        }}
+                      />
                     </div>
                   </div>
 
@@ -723,20 +865,58 @@ export const BusinessHealthConsole: React.FC<BusinessHealthConsoleProps> = ({
                               </button>
                             ))}
                           </div>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setChallengeTarget({
-                                pillar: pillar.pillar,
-                                indicatorKey: ind.indicator_key,
-                                indicatorLabel: ind.label,
-                              })
-                            }
-                            className="px-2 py-0.5 rounded border border-amber-300 bg-amber-50 hover:bg-amber-100 text-[10px] font-semibold text-amber-900 inline-flex items-center gap-1"
-                          >
-                            <Flag className="w-3 h-3" />
-                            Challenge
-                          </button>
+                          <div className="flex items-center gap-1.5">
+                            <AboutNumberTrigger
+                              compact
+                              onClick={() =>
+                                openAbout({
+                                  figure_key: `health_ind_${ind.indicator_key}_${assessment.period_ym}`,
+                                  figure_label: `${ind.label} (${assessment.period_ym})`,
+                                  domain: 'business_health',
+                                  branch_id: '__consolidated__',
+                                  point_value_text: `${ind.raw_metric_display} (${fmtScore100(ind.score_bps)}/100)`,
+                                  unit: 'score_100',
+                                  data_provenance: {
+                                    sources: ['erp_journals', 'sales', 'health_rules'],
+                                    formula: ind.formula,
+                                  },
+                                  model_id: 'business_health_8pillar_v1',
+                                  model_version: 'health_8pillar_v1',
+                                  baseline_model_id: 'equal_weight_health_baseline',
+                                  calculation_date: calcDate,
+                                  training_window_start: `${assessment.period_ym}-01`,
+                                  training_window_end: calcDate,
+                                  validation_metrics: {
+                                    target: ind.target_display,
+                                    sub_weight_bps: ind.weight_within_pillar_bps,
+                                  },
+                                  known_limitations: [
+                                    `Formula: ${ind.formula}`,
+                                    'Scored against effective-dated target rules.',
+                                  ],
+                                  inputs: ind.operands.map((op) => ({
+                                    name: op.label,
+                                    value_text: op.value_text,
+                                    role: 'operand',
+                                  })),
+                                })
+                              }
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setChallengeTarget({
+                                  pillar: pillar.pillar,
+                                  indicatorKey: ind.indicator_key,
+                                  indicatorLabel: ind.label,
+                                })
+                              }
+                              className="px-2 py-0.5 rounded border border-amber-300 bg-amber-50 hover:bg-amber-100 text-[10px] font-semibold text-amber-900 inline-flex items-center gap-1"
+                            >
+                              <Flag className="w-3 h-3" />
+                              Challenge
+                            </button>
+                          </div>
                         </div>
                       </div>
                     ))}
@@ -1567,6 +1747,7 @@ export const BusinessHealthConsole: React.FC<BusinessHealthConsoleProps> = ({
           </div>
         </div>
       )}
+      <AboutThisNumberDrawer {...drawerProps} />
     </div>
   );
 };

@@ -12,6 +12,7 @@ export const JOB_TYPES = [
   'fixed_asset_depreciation',
   'real_estate_rent_invoicing',
   'analytics_aggregate',
+  'model_backtest_monthly',
 ] as const;
 
 export type JobType = (typeof JOB_TYPES)[number];

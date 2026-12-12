@@ -4,6 +4,7 @@ import { D1JobBus } from './d1JobBus.ts';
 import { createDefaultJobHandlers, executeJobIdempotently } from './handlers.ts';
 import { escalateDueWorkflowsD1 } from '../workflows/service.ts';
 import { ensureV2Schema } from '../_shared/v2SchemaBootstrap.ts';
+import { enqueueMonthlyModelBacktestJobs } from '../modelGovernance/monthlyBacktestJob.ts';
 
 export interface ScheduledJobsRunSummary {
   claimed: number;
@@ -234,6 +235,13 @@ async function enqueueNightlyAccountingJobs(
         )
       );
     }
+
+    const monthlyBacktestStmts = await enqueueMonthlyModelBacktestJobs(
+      env.DB,
+      nowIso,
+      forceNightly
+    );
+    stmts.push(...monthlyBacktestStmts);
 
     if (stmts.length > 0) {
       if (typeof env.DB.batch === 'function') {

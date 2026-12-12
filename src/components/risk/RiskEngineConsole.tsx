@@ -25,6 +25,15 @@ import {
 } from '../../lib/riskApi.ts';
 import { RiskWorkerClient } from '../../risk/client.ts';
 import {
+  AboutNumberTrigger,
+  AboutThisNumberDrawer,
+} from '../modelGovernance/AboutThisNumberDrawer.tsx';
+import { useGovernedFigures } from '../modelGovernance/useGovernedFigures.ts';
+import type {
+  AboutThisNumberPayload,
+  UpsertFigureProvenanceInput,
+} from '../../shared/modelGovernance/types.ts';
+import {
   RISK_ESTIMATE_DISCLAIMER,
   type RiskDatasetPayload,
   type RiskEngineResult,
@@ -353,6 +362,157 @@ export const RiskEngineConsole: React.FC<RiskEngineConsoleProps> = ({
     return Math.max(1, ...result.var_cvar.histogram_30d_pnl.map((b) => b.count));
   }, [result]);
 
+  const governedFigures = useMemo<UpsertFigureProvenanceInput[]>(() => {
+    if (!result) return [];
+    const asOf = result.as_of_date || new Date().toISOString().slice(0, 10);
+    const winStart = new Date(Date.parse(`${asOf}T00:00:00Z`) - Math.max(30, result.var_cvar.historical_sample_days) * 86_400_000)
+      .toISOString()
+      .slice(0, 10);
+    return [
+      {
+        branch_id: branchId,
+        domain: 'risk',
+        figure_key: 'risk_ecl_total',
+        figure_label: 'Expected Credit Loss (PD × LGD × EAD)',
+        point_value_text: fmtMinor(result.ecl.total_el_minor, currency),
+        point_value_minor: result.ecl.total_el_minor,
+        unit: currency,
+        data_provenance: {
+          sources: ['customer_invoices', 'customers', 'risk_rules'],
+          sample_count: result.ecl.customers.length,
+          date_range: `${winStart}..${asOf}`,
+        },
+        model_id: 'ecl_pd_lgd_ead_v1',
+        model_version: 'v1',
+        baseline_model_id: 'static_ar_aging_provision',
+        calculation_date: asOf,
+        training_window_start: winStart,
+        training_window_end: asOf,
+        validation_metrics: {
+          weighted_pd_bps: result.ecl.weighted_pd_bps,
+          weighted_lgd_bps: result.ecl.weighted_lgd_bps,
+          coverage_bps: result.ecl.coverage_bps,
+        },
+        known_limitations: [
+          'Internal management estimate only; not a statutory IFRS 9 external audit valuation.',
+          'Receivables without linked customer repayment history fall back to effective-dated ageing PD/LGD priors.',
+        ],
+        inputs: [
+          { name: 'Total Exposure (EAD)', value_text: fmtMinor(result.ecl.total_ead_minor, currency), source: 'customer_invoices' },
+          { name: 'Weighted PD', value_text: fmtBpsPct(result.ecl.weighted_pd_bps), source: 'risk_rules' },
+          { name: 'Weighted LGD', value_text: fmtBpsPct(result.ecl.weighted_lgd_bps), source: 'risk_rules' },
+          { name: 'GL Allowance (1150)', value_text: fmtMinor(result.ecl.recorded_allowance_minor, currency), source: 'journal_lines' },
+        ],
+      },
+      {
+        branch_id: branchId,
+        domain: 'risk',
+        figure_key: 'risk_car_30d_95',
+        figure_label: '30-Day Cash-at-Risk (95%)',
+        point_value_text: fmtMinor(result.liquidity.cash_at_risk_30d_95_minor, currency),
+        point_value_minor: result.liquidity.cash_at_risk_30d_95_minor,
+        unit: currency,
+        data_provenance: {
+          sources: ['daily_cash_summary', 'journal_lines', 'risk_rules'],
+          sample_count: result.var_cvar.historical_sample_days,
+          date_range: `${winStart}..${asOf}`,
+        },
+        model_id: 'var_cvar_historical_mc',
+        model_version: `trials_${result.var_cvar.trials}`,
+        baseline_model_id: 'parametric_normal_var_7d',
+        calculation_date: asOf,
+        training_window_start: winStart,
+        training_window_end: asOf,
+        validation_metrics: {
+          current_ratio_bps: result.liquidity.current_ratio_bps,
+          shortfall_prob_30d_bps: result.liquidity.shortfall_prob_30d_bps,
+        },
+        known_limitations: [
+          'Assumes daily net cash flow shocks scale with observed historical variance.',
+        ],
+        inputs: [
+          { name: 'Current Ratio', value_text: fmtRatioFromBps(result.liquidity.current_ratio_bps), source: 'balance_sheet' },
+          { name: 'Net Working Capital', value_text: fmtMinor(result.liquidity.net_working_capital_minor, currency), source: 'balance_sheet' },
+          { name: '30d Shortfall Prob', value_text: fmtBpsPct(result.liquidity.shortfall_prob_30d_bps), source: 'cash_sim' },
+        ],
+      },
+      {
+        branch_id: branchId,
+        domain: 'risk',
+        figure_key: 'risk_var_30d_95',
+        figure_label: '30-Day Monte Carlo Value-at-Risk (95%)',
+        point_value_text: fmtMinor(result.var_cvar.sim_30d_var_95_minor, currency),
+        point_value_minor: result.var_cvar.sim_30d_var_95_minor,
+        unit: currency,
+        ci_lower_text: fmtMinor(result.var_cvar.worst_simulated_30d_pnl_minor, currency),
+        ci_upper_text: fmtMinor(result.var_cvar.best_simulated_30d_pnl_minor, currency),
+        confidence_level_bps: 9500,
+        data_provenance: {
+          sources: ['daily_cash_summary', 'daily_category_summary', 'journal_lines'],
+          sample_count: result.var_cvar.historical_sample_days,
+          date_range: `${winStart}..${asOf}`,
+        },
+        model_id: 'var_cvar_historical_mc',
+        model_version: `seed_${result.var_cvar.seed}`,
+        baseline_model_id: 'historical_1d_scaled_var',
+        calculation_date: asOf,
+        training_window_start: winStart,
+        training_window_end: asOf,
+        validation_metrics: {
+          trials: result.var_cvar.trials,
+          historical_sample_days: result.var_cvar.historical_sample_days,
+          cvar_30d_95_minor: result.var_cvar.sim_30d_cvar_95_minor,
+        },
+        known_limitations: [
+          'Uses deterministic seeded bootstrap/Monte Carlo draws in client Web Worker.',
+          'Extreme black-swan shocks beyond observed daily samples require manual Stress Tests.',
+        ],
+        inputs: [
+          { name: 'Trials', value_text: String(result.var_cvar.trials), role: 'simulation_count' },
+          { name: 'Seed', value_text: String(result.var_cvar.seed), role: 'reproducibility' },
+          { name: 'CVaR (Tail Mean)', value_text: fmtMinor(result.var_cvar.sim_30d_cvar_95_minor, currency), role: 'tail_risk' },
+        ],
+      },
+      {
+        branch_id: branchId,
+        domain: 'risk',
+        figure_key: 'risk_rar_30d_95',
+        figure_label: '30-Day Revenue-at-Risk (95%)',
+        point_value_text: fmtMinor(result.revenue_earnings.revenue_at_risk_30d_95_minor, currency),
+        point_value_minor: result.revenue_earnings.revenue_at_risk_30d_95_minor,
+        unit: currency,
+        data_provenance: {
+          sources: ['daily_cash_summary', 'sales', 'supplier_invoices', 'skus'],
+          sample_count: result.revenue_earnings.sample_days,
+          date_range: `${winStart}..${asOf}`,
+        },
+        model_id: 'revenue_volatility_parametric',
+        model_version: 'v1',
+        baseline_model_id: 'trailing_30d_min_revenue',
+        calculation_date: asOf,
+        training_window_start: winStart,
+        training_window_end: asOf,
+        validation_metrics: {
+          annualized_rev_volatility_bps: result.revenue_earnings.annualized_rev_volatility_bps,
+          supplier_hhi_bps: result.supplier_concentration.hhi_bps,
+        },
+        known_limitations: [
+          'Assumes revenue dispersion around historical daily mean without regime shift.',
+        ],
+        inputs: [
+          { name: 'Mean Daily Revenue', value_text: fmtMinor(result.revenue_earnings.mean_daily_revenue_minor, currency), source: 'sales' },
+          { name: 'Daily Std Dev', value_text: fmtMinor(result.revenue_earnings.revenue_stddev_minor, currency), source: 'sales' },
+          { name: 'Supplier HHI', value_text: (result.supplier_concentration.hhi_bps / 10000).toFixed(3), source: 'supplier_invoices' },
+        ],
+      },
+    ];
+  }, [result, branchId, currency]);
+
+  const { openAbout, drawerProps } = useGovernedFigures(
+    { sessionToken, isReadOnlyRole, onNotify },
+    governedFigures
+  );
+
   return (
     <div className="space-y-4">
       {/* Mandatory Internal Management Estimate Banner */}
@@ -476,9 +636,17 @@ export const RiskEngineConsole: React.FC<RiskEngineConsoleProps> = ({
             <div className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 <div className="rounded-[10px] border border-[#E2E8F0] bg-[#FFFFFF] p-3.5">
-                  <p className="text-[11px] font-semibold text-[#64748B]">
-                    Expected Credit Loss (EL = PD × LGD × EAD)
-                  </p>
+                  <div className="flex items-center justify-between gap-1">
+                    <p className="text-[11px] font-semibold text-[#64748B]">
+                      Expected Credit Loss (EL = PD × LGD × EAD)
+                    </p>
+                    <AboutNumberTrigger
+                      compact
+                      onClick={() => {
+                        if (governedFigures[0]) openAbout(governedFigures[0] as AboutThisNumberPayload);
+                      }}
+                    />
+                  </div>
                   <p className="text-lg font-bold text-[#0F172A] tabular-nums mt-1">
                     {fmtMinor(result.ecl.total_el_minor, currency)}
                   </p>
@@ -490,9 +658,17 @@ export const RiskEngineConsole: React.FC<RiskEngineConsoleProps> = ({
                 </div>
 
                 <div className="rounded-[10px] border border-[#E2E8F0] bg-[#FFFFFF] p-3.5">
-                  <p className="text-[11px] font-semibold text-[#64748B]">
-                    30d Cash-at-Risk (95%) &amp; Liquidity
-                  </p>
+                  <div className="flex items-center justify-between gap-1">
+                    <p className="text-[11px] font-semibold text-[#64748B]">
+                      30d Cash-at-Risk (95%) &amp; Liquidity
+                    </p>
+                    <AboutNumberTrigger
+                      compact
+                      onClick={() => {
+                        if (governedFigures[1]) openAbout(governedFigures[1] as AboutThisNumberPayload);
+                      }}
+                    />
+                  </div>
                   <p className="text-lg font-bold text-[#0F172A] tabular-nums mt-1">
                     {fmtMinor(result.liquidity.cash_at_risk_30d_95_minor, currency)}
                   </p>
@@ -504,9 +680,17 @@ export const RiskEngineConsole: React.FC<RiskEngineConsoleProps> = ({
                 </div>
 
                 <div className="rounded-[10px] border border-[#E2E8F0] bg-[#FFFFFF] p-3.5">
-                  <p className="text-[11px] font-semibold text-[#64748B]">
-                    30d Monte Carlo VaR / CVaR (95%)
-                  </p>
+                  <div className="flex items-center justify-between gap-1">
+                    <p className="text-[11px] font-semibold text-[#64748B]">
+                      30d Monte Carlo VaR / CVaR (95%)
+                    </p>
+                    <AboutNumberTrigger
+                      compact
+                      onClick={() => {
+                        if (governedFigures[2]) openAbout(governedFigures[2] as AboutThisNumberPayload);
+                      }}
+                    />
+                  </div>
                   <p className="text-lg font-bold text-[#0F172A] tabular-nums mt-1">
                     {fmtMinor(result.var_cvar.sim_30d_var_95_minor, currency)}
                   </p>
@@ -517,9 +701,17 @@ export const RiskEngineConsole: React.FC<RiskEngineConsoleProps> = ({
                 </div>
 
                 <div className="rounded-[10px] border border-[#E2E8F0] bg-[#FFFFFF] p-3.5">
-                  <p className="text-[11px] font-semibold text-[#64748B]">
-                    30d Revenue-at-Risk (95%) &amp; Concentration
-                  </p>
+                  <div className="flex items-center justify-between gap-1">
+                    <p className="text-[11px] font-semibold text-[#64748B]">
+                      30d Revenue-at-Risk (95%) &amp; Concentration
+                    </p>
+                    <AboutNumberTrigger
+                      compact
+                      onClick={() => {
+                        if (governedFigures[3]) openAbout(governedFigures[3] as AboutThisNumberPayload);
+                      }}
+                    />
+                  </div>
                   <p className="text-lg font-bold text-[#0F172A] tabular-nums mt-1">
                     {fmtMinor(result.revenue_earnings.revenue_at_risk_30d_95_minor, currency)}
                   </p>
@@ -1671,6 +1863,7 @@ export const RiskEngineConsole: React.FC<RiskEngineConsoleProps> = ({
           )}
         </>
       )}
+      <AboutThisNumberDrawer {...drawerProps} />
     </div>
   );
 };

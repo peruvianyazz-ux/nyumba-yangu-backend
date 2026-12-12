@@ -31,6 +31,15 @@ import type {
   InventoryScienceSkuMetric,
   RiskTier,
 } from '../../shared/inventoryScience/types.ts';
+import {
+  AboutNumberTrigger,
+  AboutThisNumberDrawer,
+} from '../modelGovernance/AboutThisNumberDrawer.tsx';
+import { useGovernedFigures } from '../modelGovernance/useGovernedFigures.ts';
+import type {
+  AboutThisNumberPayload,
+  UpsertFigureProvenanceInput,
+} from '../../shared/modelGovernance/types.ts';
 
 interface InventoryScienceConsoleProps {
   sessionToken?: string | null;
@@ -227,6 +236,159 @@ export const InventoryScienceConsole: React.FC<InventoryScienceConsoleProps> = (
     [metrics, selectedSkuId]
   );
 
+  const calcDate = useMemo(
+    () => metrics[0]?.as_of_date || new Date().toISOString().slice(0, 10),
+    [metrics]
+  );
+  const sampleStart = metrics[0]?.sample_start_date || calcDate;
+
+  const governedFigures = useMemo<UpsertFigureProvenanceInput[]>(() => {
+    if (!metrics.length) return [];
+    const baseLimitation = [
+      `Evaluated over ${windowDays}-day lookback window; stockout/excess probabilities require sufficient sales observations.`,
+      policy && policy.unverified_rule_keys.length > 0
+        ? `${policy.unverified_rule_keys.length} inventory science rule(s) remain NEEDS_VERIFICATION.`
+        : 'Inventory science rules verified.',
+    ];
+    const items: UpsertFigureProvenanceInput[] = [
+      {
+        figure_key: `inv_carrying_cost_${branchId}`,
+        figure_label: 'Annual Inventory Carrying Cost',
+        domain: 'inventory_science',
+        branch_id: branchId || '__consolidated__',
+        point_value_text: `${fmtMinorKes(summary.total_carrying_cost_annual_minor)}/yr`,
+        point_value_minor: summary.total_carrying_cost_annual_minor,
+        unit: 'KES',
+        data_provenance: {
+          sources: ['products', 'daily_sku_branch_summary', 'inventory_science_rules'],
+          date_range: `${sampleStart}..${calcDate}`,
+        },
+        model_id: 'eoq_safety_stock_worker_v1',
+        model_version: 'inv_science_v1',
+        baseline_model_id: 'fixed_par_level_baseline',
+        calculation_date: calcDate,
+        training_window_start: sampleStart,
+        training_window_end: calcDate,
+        validation_metrics: { sku_count: summary.sku_count },
+        known_limitations: baseLimitation,
+        inputs: [
+          { name: 'Total Stock Value', value_text: fmtMinorKes(summary.total_stock_value_minor), role: 'principal' },
+          { name: 'SKUs Evaluated', value_text: String(summary.sku_count), role: 'sample_size' },
+        ],
+      },
+      {
+        figure_key: `inv_stockout_risk_count_${branchId}`,
+        figure_label: 'High Stockout Risk SKUs (>=70%)',
+        domain: 'inventory_science',
+        branch_id: branchId || '__consolidated__',
+        point_value_text: `${summary.high_stockout_risk_count} SKU(s)`,
+        unit: 'count',
+        data_provenance: {
+          sources: ['daily_sku_branch_summary', 'purchase_order_items', 'goods_received_notes'],
+          date_range: `${sampleStart}..${calcDate}`,
+        },
+        model_id: 'eoq_safety_stock_worker_v1',
+        model_version: 'inv_science_v1',
+        baseline_model_id: 'fixed_par_level_baseline',
+        calculation_date: calcDate,
+        training_window_start: sampleStart,
+        training_window_end: calcDate,
+        validation_metrics: {
+          reorder_candidates: summary.reorder_candidate_count,
+          insufficient_data_count: summary.insufficient_data_count,
+        },
+        known_limitations: baseLimitation,
+        inputs: [
+          { name: 'Reorder Suggested', value_text: `${summary.reorder_candidate_count} SKU(s)`, role: 'action' },
+          { name: 'Insufficient Data', value_text: `${summary.insufficient_data_count} SKU(s)`, role: 'coverage' },
+        ],
+      },
+      {
+        figure_key: `inv_dead_stock_exposure_${branchId}`,
+        figure_label: 'Dead-Stock Exposure',
+        domain: 'inventory_science',
+        branch_id: branchId || '__consolidated__',
+        point_value_text: fmtMinorKes(summary.total_dead_stock_value_minor),
+        point_value_minor: summary.total_dead_stock_value_minor,
+        unit: 'KES',
+        data_provenance: {
+          sources: ['products', 'daily_sku_branch_summary', 'stock_movements'],
+          date_range: `${sampleStart}..${calcDate}`,
+        },
+        model_id: 'eoq_safety_stock_worker_v1',
+        model_version: 'inv_science_v1',
+        baseline_model_id: 'fixed_par_level_baseline',
+        calculation_date: calcDate,
+        training_window_start: sampleStart,
+        training_window_end: calcDate,
+        validation_metrics: { high_excess_risk_count: summary.high_excess_risk_count },
+        known_limitations: baseLimitation,
+        inputs: [
+          { name: 'High Excess SKUs', value_text: String(summary.high_excess_risk_count), role: 'risk_count' },
+        ],
+      },
+      {
+        figure_key: `inv_supplier_reliability_${branchId}`,
+        figure_label: 'Average Supplier Reliability',
+        domain: 'inventory_science',
+        branch_id: branchId || '__consolidated__',
+        point_value_text: fmtPctBps(summary.avg_supplier_reliability_bps),
+        unit: 'bps',
+        data_provenance: {
+          sources: ['purchase_orders', 'goods_received_notes'],
+          date_range: `${sampleStart}..${calcDate}`,
+        },
+        model_id: 'eoq_safety_stock_worker_v1',
+        model_version: 'inv_science_v1',
+        baseline_model_id: 'fixed_par_level_baseline',
+        calculation_date: calcDate,
+        training_window_start: sampleStart,
+        training_window_end: calcDate,
+        validation_metrics: { sku_count: summary.sku_count },
+        known_limitations: baseLimitation,
+        inputs: [{ name: 'Window', value_text: `${windowDays} days`, role: 'window' }],
+      },
+    ];
+    if (selectedMetric) {
+      items.push({
+        figure_key: `inv_sku_${selectedMetric.sku_id}_${branchId}`,
+        figure_label: `${selectedMetric.sku_name} ROP & Stockout Risk`,
+        domain: 'inventory_science',
+        branch_id: branchId || '__consolidated__',
+        point_value_text: `ROP ${selectedMetric.reorder_point} · Stockout ${fmtPctBps(selectedMetric.stockout_prob_bps)}`,
+        unit: 'units',
+        data_provenance: {
+          sources: ['daily_sku_branch_summary', 'goods_received_notes', 'products'],
+          sample_range: `${selectedMetric.sample_start_date}..${selectedMetric.sample_end_date}`,
+        },
+        model_id: 'eoq_safety_stock_worker_v1',
+        model_version: 'inv_science_v1',
+        baseline_model_id: 'fixed_par_level_baseline',
+        calculation_date: calcDate,
+        training_window_start: selectedMetric.sample_start_date,
+        training_window_end: selectedMetric.sample_end_date,
+        validation_metrics: {
+          demand_observations: selectedMetric.demand_observations,
+          lead_time_observations: selectedMetric.lead_time_observations,
+        },
+        known_limitations: [
+          selectedMetric.stockout_message || 'Limited demand observations in selected window.',
+        ],
+        inputs: [
+          { name: 'Mean Daily Demand', value_text: `${selectedMetric.mean_daily_demand}/d (σ ${selectedMetric.demand_stddev})`, role: 'demand' },
+          { name: 'Mean Lead Time', value_text: `${selectedMetric.mean_lead_time_days}d (σ ${selectedMetric.lead_time_stddev_days}d)`, role: 'lead_time' },
+          { name: 'EOQ / Safety Stock / ROP', value_text: `${selectedMetric.eoq} / ${selectedMetric.safety_stock} / ${selectedMetric.reorder_point}`, role: 'output' },
+        ],
+      });
+    }
+    return items;
+  }, [branchId, calcDate, metrics.length, policy, sampleStart, selectedMetric, summary, windowDays]);
+
+  const { openAbout, drawerProps } = useGovernedFigures(
+    { sessionToken, isReadOnlyRole, onNotify },
+    governedFigures
+  );
+
   const urgentStockoutAlerts = useMemo(
     () =>
       metrics.filter(
@@ -421,7 +583,16 @@ export const InventoryScienceConsole: React.FC<InventoryScienceConsoleProps> = (
       {/* Portfolio KPI Strip */}
       <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
         <div className="rounded-xl border border-slate-200 bg-white p-3.5">
-          <p className="text-[11px] font-medium text-slate-500">Stock Value / Carrying (Yr)</p>
+          <div className="flex items-center justify-between gap-1">
+            <p className="text-[11px] font-medium text-slate-500">Stock Value / Carrying (Yr)</p>
+            <AboutNumberTrigger
+              compact
+              onClick={() => {
+                const fig = governedFigures.find((g) => g.figure_key === `inv_carrying_cost_${branchId}`);
+                if (fig) openAbout(fig as AboutThisNumberPayload);
+              }}
+            />
+          </div>
           <p className="text-base font-mono font-bold text-slate-900 mt-1 tabular-nums">
             {fmtMinorKes(summary.total_stock_value_minor)}
           </p>
@@ -431,7 +602,16 @@ export const InventoryScienceConsole: React.FC<InventoryScienceConsoleProps> = (
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-white p-3.5">
-          <p className="text-[11px] font-medium text-slate-500">Stockout Risk (&ge;70%)</p>
+          <div className="flex items-center justify-between gap-1">
+            <p className="text-[11px] font-medium text-slate-500">Stockout Risk (&ge;70%)</p>
+            <AboutNumberTrigger
+              compact
+              onClick={() => {
+                const fig = governedFigures.find((g) => g.figure_key === `inv_stockout_risk_count_${branchId}`);
+                if (fig) openAbout(fig as AboutThisNumberPayload);
+              }}
+            />
+          </div>
           <p className="text-base font-mono font-bold text-red-700 mt-1 tabular-nums">
             {summary.high_stockout_risk_count} SKU(s)
           </p>
@@ -442,7 +622,38 @@ export const InventoryScienceConsole: React.FC<InventoryScienceConsoleProps> = (
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-white p-3.5">
-          <p className="text-[11px] font-medium text-slate-500">Turnover &amp; DIO</p>
+          <div className="flex items-center justify-between gap-1">
+            <p className="text-[11px] font-medium text-slate-500">Turnover &amp; DIO</p>
+            <AboutNumberTrigger
+              compact
+              onClick={() =>
+                openAbout({
+                  figure_key: `inv_turnover_dio_${branchId}`,
+                  figure_label: 'Portfolio Inventory Turnover & DIO',
+                  domain: 'inventory_science',
+                  branch_id: branchId || '__consolidated__',
+                  point_value_text:
+                    summary.avg_inventory_turnover !== null
+                      ? `${summary.avg_inventory_turnover}x (${summary.avg_dio ?? 'N/A'}d DIO)`
+                      : 'N/A',
+                  unit: 'ratio',
+                  data_provenance: { sources: ['daily_sku_branch_summary', 'products'], date_range: `${sampleStart}..${calcDate}` },
+                  model_id: 'eoq_safety_stock_worker_v1',
+                  model_version: 'inv_science_v1',
+                  baseline_model_id: 'fixed_par_level_baseline',
+                  calculation_date: calcDate,
+                  training_window_start: sampleStart,
+                  training_window_end: calcDate,
+                  validation_metrics: { window_days: windowDays, sku_count: summary.sku_count },
+                  known_limitations: [`Computed over ${windowDays}-day window.`],
+                  inputs: [
+                    { name: 'Avg Turnover', value_text: String(summary.avg_inventory_turnover ?? 'N/A'), role: 'metric' },
+                    { name: 'Avg DIO', value_text: String(summary.avg_dio ?? 'N/A'), role: 'metric' },
+                  ],
+                })
+              }
+            />
+          </div>
           <p className="text-base font-mono font-bold text-slate-900 mt-1 tabular-nums">
             {summary.avg_inventory_turnover !== null ? `${summary.avg_inventory_turnover}x` : 'N/A'}
           </p>
@@ -452,7 +663,16 @@ export const InventoryScienceConsole: React.FC<InventoryScienceConsoleProps> = (
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-white p-3.5">
-          <p className="text-[11px] font-medium text-slate-500">Dead-Stock Exposure</p>
+          <div className="flex items-center justify-between gap-1">
+            <p className="text-[11px] font-medium text-slate-500">Dead-Stock Exposure</p>
+            <AboutNumberTrigger
+              compact
+              onClick={() => {
+                const fig = governedFigures.find((g) => g.figure_key === `inv_dead_stock_exposure_${branchId}`);
+                if (fig) openAbout(fig as AboutThisNumberPayload);
+              }}
+            />
+          </div>
           <p className="text-base font-mono font-bold text-amber-800 mt-1 tabular-nums">
             {fmtMinorKes(summary.total_dead_stock_value_minor)}
           </p>
@@ -462,7 +682,40 @@ export const InventoryScienceConsole: React.FC<InventoryScienceConsoleProps> = (
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-white p-3.5">
-          <p className="text-[11px] font-medium text-slate-500">Expiry &amp; Shrinkage</p>
+          <div className="flex items-center justify-between gap-1">
+            <p className="text-[11px] font-medium text-slate-500">Expiry &amp; Shrinkage</p>
+            <AboutNumberTrigger
+              compact
+              onClick={() =>
+                openAbout({
+                  figure_key: `inv_expiry_shrinkage_${branchId}`,
+                  figure_label: 'Expiry & Shrinkage Exposure',
+                  domain: 'inventory_science',
+                  branch_id: branchId || '__consolidated__',
+                  point_value_text: fmtMinorKes(summary.total_expiry_at_risk_value_minor),
+                  point_value_minor: summary.total_expiry_at_risk_value_minor,
+                  unit: 'KES',
+                  data_provenance: { sources: ['stock_batches', 'stocktakes'], date_range: `${sampleStart}..${calcDate}` },
+                  model_id: 'eoq_safety_stock_worker_v1',
+                  model_version: 'inv_science_v1',
+                  baseline_model_id: 'fixed_par_level_baseline',
+                  calculation_date: calcDate,
+                  training_window_start: sampleStart,
+                  training_window_end: calcDate,
+                  validation_metrics: {
+                    window_days: windowDays,
+                    sku_count: summary.sku_count,
+                    shrinkage_loss_minor: summary.total_shrinkage_loss_minor,
+                  },
+                  known_limitations: ['Derived from batch expiry schedules and physical stocktake variances.'],
+                  inputs: [
+                    { name: 'Expiry at Risk', value_text: fmtMinorKes(summary.total_expiry_at_risk_value_minor), role: 'expiry' },
+                    { name: 'Shrinkage Loss', value_text: fmtMinorKes(summary.total_shrinkage_loss_minor), role: 'shrinkage' },
+                  ],
+                })
+              }
+            />
+          </div>
           <p className="text-base font-mono font-bold text-orange-700 mt-1 tabular-nums">
             {fmtMinorKes(summary.total_expiry_at_risk_value_minor)}
           </p>
@@ -472,7 +725,16 @@ export const InventoryScienceConsole: React.FC<InventoryScienceConsoleProps> = (
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-white p-3.5">
-          <p className="text-[11px] font-medium text-slate-500">Supplier Reliability</p>
+          <div className="flex items-center justify-between gap-1">
+            <p className="text-[11px] font-medium text-slate-500">Supplier Reliability</p>
+            <AboutNumberTrigger
+              compact
+              onClick={() => {
+                const fig = governedFigures.find((g) => g.figure_key === `inv_supplier_reliability_${branchId}`);
+                if (fig) openAbout(fig as AboutThisNumberPayload);
+              }}
+            />
+          </div>
           <p className="text-base font-mono font-bold text-emerald-700 mt-1 tabular-nums">
             {fmtPctBps(summary.avg_supplier_reliability_bps)}
           </p>
@@ -656,9 +918,20 @@ export const InventoryScienceConsole: React.FC<InventoryScienceConsoleProps> = (
                       <h4 className="text-sm font-bold text-slate-900">
                         {selectedMetric.sku_name}
                       </h4>
-                      <span className="px-2 py-0.5 rounded bg-slate-100 text-[10px] font-mono font-semibold text-slate-700">
-                        {selectedMetric.recommendation_action}
-                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <AboutNumberTrigger
+                          compact
+                          onClick={() => {
+                            const fig = governedFigures.find(
+                              (g) => g.figure_key === `inv_sku_${selectedMetric.sku_id}_${branchId}`
+                            );
+                            if (fig) openAbout(fig as AboutThisNumberPayload);
+                          }}
+                        />
+                        <span className="px-2 py-0.5 rounded bg-slate-100 text-[10px] font-mono font-semibold text-slate-700">
+                          {selectedMetric.recommendation_action}
+                        </span>
+                      </div>
                     </div>
                     <p className="text-[11px] text-slate-500 mt-0.5">
                       Window: {selectedMetric.sample_start_date} to {selectedMetric.sample_end_date}{' '}
@@ -1113,6 +1386,7 @@ export const InventoryScienceConsole: React.FC<InventoryScienceConsoleProps> = (
           )}
         </div>
       )}
+      <AboutThisNumberDrawer {...drawerProps} />
     </div>
   );
 };

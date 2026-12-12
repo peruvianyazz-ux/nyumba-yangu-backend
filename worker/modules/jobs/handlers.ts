@@ -23,6 +23,7 @@ import {
   ingestForecastsAndModel,
   processAnalyticsAggregateJob,
 } from '../analytics/aggregateJob.ts';
+import { processMonthlyModelBacktestJob } from '../modelGovernance/monthlyBacktestJob.ts';
 
 type D1Statement = ReturnType<Env['DB']['prepare']>;
 
@@ -572,6 +573,12 @@ export function createDefaultJobHandlers(): Map<JobType, JobHandler> {
     ['fixed_asset_depreciation', fixedAssetDepreciationHandler],
     ['real_estate_rent_invoicing', realEstateRentInvoicingHandler],
     ['analytics_aggregate', analyticsAggregateHandler],
+    [
+      'model_backtest_monthly',
+      async ({ env, job, payload, nowIso }) => {
+        return processMonthlyModelBacktestJob(env, job, payload, nowIso);
+      },
+    ],
   ]);
 }
 

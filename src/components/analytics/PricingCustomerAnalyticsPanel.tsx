@@ -17,6 +17,12 @@ import {
 import { AnalyticsWorkerClient } from '../../analytics/client.ts';
 import type { ComplianceStaffHeaders } from '../../lib/complianceApi.ts';
 import { pricingAnalyticsApi } from '../../lib/pricingAnalyticsApi.ts';
+import {
+  AboutNumberTrigger,
+  AboutThisNumberDrawer,
+} from '../modelGovernance/AboutThisNumberDrawer.tsx';
+import { useGovernedFigures } from '../modelGovernance/useGovernedFigures.ts';
+import type { UpsertFigureProvenanceInput } from '../../shared/modelGovernance/types.ts';
 import type {
   AbcXyzCell,
   BundleSuggestion,
@@ -132,6 +138,82 @@ export const PricingCustomerAnalyticsPanel: React.FC<PricingCustomerAnalyticsPan
     isAdmin ||
     (!isReadOnlyRole &&
       (normalizedRole === 'owner' || normalizedRole === 'manager' || normalizedRole === 'admin'));
+
+  const governedFigures = useMemo<UpsertFigureProvenanceInput[]>(() => {
+    if (!suite) return [];
+    const branchScope = branchId || '__consolidated__';
+    return [
+      {
+        branch_id: branchScope,
+        domain: 'pricing',
+        figure_key: 'pricing_projected_cm_delta',
+        figure_label: 'Projected Contribution Margin Delta (Price Suggestions)',
+        point_value_text: fmtMinorKes(suite.summary.total_projected_contribution_delta_minor),
+        point_value_minor: suite.summary.total_projected_contribution_delta_minor,
+        unit: 'KES',
+        data_provenance: {
+          sources: ['daily_sku_branch_summary', 'pricing_analytics_rules', 'skus'],
+          sample_count: suite.summary.skus_with_elasticity,
+          date_range: `${fromDate}..${toDate}`,
+        },
+        model_id: 'log_log_ols_elasticity',
+        model_version: 'v1',
+        baseline_model_id: 'cost_plus_margin_floor',
+        calculation_date: toDate,
+        training_window_start: fromDate,
+        training_window_end: toDate,
+        validation_metrics: {
+          skus_with_elasticity: suite.summary.skus_with_elasticity,
+          actionable_suggestions: suite.summary.actionable_price_suggestions,
+        },
+        known_limitations: [
+          'Only estimates price elasticity where historical price variation exceeds policy threshold.',
+          'Requires human approval before updating catalogue prices.',
+        ],
+        inputs: [
+          { name: 'SKUs With Elasticity', value_text: String(suite.summary.skus_with_elasticity), source: 'log_log_ols' },
+          { name: 'Actionable Suggestions', value_text: String(suite.summary.actionable_price_suggestions), source: 'margin_guardrail' },
+        ],
+      },
+      {
+        branch_id: branchScope,
+        domain: 'pricing',
+        figure_key: 'customer_total_predicted_clv',
+        figure_label: 'Total Predicted 12-Month Customer CLV',
+        point_value_text: fmtMinorKes(suite.summary.total_predicted_clv_minor),
+        point_value_minor: suite.summary.total_predicted_clv_minor,
+        unit: 'KES',
+        data_provenance: {
+          sources: ['sales', 'customer_invoices', 'loyalty_accounts'],
+          sample_count: suite.summary.customers_analyzed,
+          date_range: `${fromDate}..${toDate}`,
+        },
+        model_id: 'rfm_clv_churn_scorer',
+        model_version: 'v1',
+        baseline_model_id: 'historical_12m_spend_avg',
+        calculation_date: toDate,
+        training_window_start: fromDate,
+        training_window_end: toDate,
+        validation_metrics: {
+          customers_analyzed: suite.summary.customers_analyzed,
+          avg_rebooking_prob_bps: suite.summary.avg_rebooking_prob_bps,
+          at_risk_customers: suite.summary.at_risk_customers,
+        },
+        known_limitations: [
+          'Anonymous walk-in POS receipts without phone/customer ID are excluded from CLV tracking.',
+        ],
+        inputs: [
+          { name: 'Customers Tracked', value_text: String(suite.summary.customers_analyzed), source: 'sales' },
+          { name: 'Avg Rebooking Prob', value_text: fmtBpsPct(suite.summary.avg_rebooking_prob_bps), source: 'rfm_scorer' },
+        ],
+      },
+    ];
+  }, [suite, branchId, fromDate, toDate]);
+
+  const { openAbout, drawerProps } = useGovernedFigures(
+    { sessionToken, businessUid, staffHeaders, isReadOnlyRole, onNotify },
+    governedFigures
+  );
 
   useEffect(() => {
     const client = new AnalyticsWorkerClient();
@@ -475,8 +557,46 @@ export const PricingCustomerAnalyticsPanel: React.FC<PricingCustomerAnalyticsPan
             </div>
 
             <div className="rounded-[8px] border border-[#E2E8F0] bg-[#F8FAFC] p-2.5">
-              <div className="text-[10px] font-semibold uppercase text-[#64748B]">
-                Price Suggestions
+              <div className="flex items-center justify-between gap-1">
+                <div className="text-[10px] font-semibold uppercase text-[#64748B]">
+                  Price Suggestions
+                </div>
+                <AboutNumberTrigger
+                  compact
+                  onClick={() =>
+                    openAbout({
+                      figure_key: 'pricing_projected_cm_delta',
+                      figure_label: 'Projected Contribution Margin Delta (Price Suggestions)',
+                      domain: 'pricing',
+                      branch_id: branchId || '__consolidated__',
+                      point_value_text: fmtMinorKes(suite.summary.total_projected_contribution_delta_minor),
+                      point_value_minor: suite.summary.total_projected_contribution_delta_minor,
+                      unit: 'KES',
+                      data_provenance: {
+                        sources: ['daily_sku_branch_summary', 'pricing_analytics_rules', 'skus'],
+                        sample_count: suite.summary.skus_with_elasticity,
+                        date_range: `${fromDate}..${toDate}`,
+                      },
+                      model_id: 'log_log_ols_elasticity',
+                      model_version: 'v1',
+                      baseline_model_id: 'cost_plus_margin_floor',
+                      calculation_date: toDate,
+                      training_window_start: fromDate,
+                      training_window_end: toDate,
+                      validation_metrics: {
+                        skus_with_elasticity: suite.summary.skus_with_elasticity,
+                        actionable_suggestions: suite.summary.actionable_price_suggestions,
+                      },
+                      known_limitations: [
+                        'Only estimates elasticity where historical price variation exceeds policy floor.',
+                      ],
+                      inputs: [
+                        { name: 'SKUs With Elasticity', value_text: String(suite.summary.skus_with_elasticity) },
+                        { name: 'Actionable SKUs', value_text: String(suite.summary.actionable_price_suggestions) },
+                      ],
+                    })
+                  }
+                />
               </div>
               <div className="text-base font-mono font-bold text-[#0F5132] mt-0.5">
                 {suite.summary.actionable_price_suggestions} Actionable
@@ -499,8 +619,46 @@ export const PricingCustomerAnalyticsPanel: React.FC<PricingCustomerAnalyticsPan
             </div>
 
             <div className="rounded-[8px] border border-[#E2E8F0] bg-[#F8FAFC] p-2.5">
-              <div className="text-[10px] font-semibold uppercase text-[#64748B]">
-                Customer CLV &amp; Rebook
+              <div className="flex items-center justify-between gap-1">
+                <div className="text-[10px] font-semibold uppercase text-[#64748B]">
+                  Customer CLV &amp; Rebook
+                </div>
+                <AboutNumberTrigger
+                  compact
+                  onClick={() =>
+                    openAbout({
+                      figure_key: 'customer_total_predicted_clv',
+                      figure_label: 'Total Predicted 12-Month Customer CLV',
+                      domain: 'pricing',
+                      branch_id: branchId || '__consolidated__',
+                      point_value_text: fmtMinorKes(suite.summary.total_predicted_clv_minor),
+                      point_value_minor: suite.summary.total_predicted_clv_minor,
+                      unit: 'KES',
+                      data_provenance: {
+                        sources: ['sales', 'customer_invoices', 'loyalty_accounts'],
+                        sample_count: suite.summary.customers_analyzed,
+                        date_range: `${fromDate}..${toDate}`,
+                      },
+                      model_id: 'rfm_clv_churn_scorer',
+                      model_version: 'v1',
+                      baseline_model_id: 'historical_12m_spend_avg',
+                      calculation_date: toDate,
+                      training_window_start: fromDate,
+                      training_window_end: toDate,
+                      validation_metrics: {
+                        customers_analyzed: suite.summary.customers_analyzed,
+                        avg_rebooking_prob_bps: suite.summary.avg_rebooking_prob_bps,
+                      },
+                      known_limitations: [
+                        'Walk-in cash sales without customer profile identifiers are excluded.',
+                      ],
+                      inputs: [
+                        { name: 'Customers Analyzed', value_text: String(suite.summary.customers_analyzed) },
+                        { name: 'Avg Rebooking Prob', value_text: fmtBpsPct(suite.summary.avg_rebooking_prob_bps) },
+                      ],
+                    })
+                  }
+                />
               </div>
               <div className="text-base font-mono font-bold text-[#0F172A] mt-0.5">
                 {fmtMinorKes(suite.summary.total_predicted_clv_minor)}
@@ -1122,16 +1280,56 @@ export const PricingCustomerAnalyticsPanel: React.FC<PricingCustomerAnalyticsPan
                       </span>
                     </td>
                     <td className="py-2 text-right whitespace-nowrap">
-                      {canApplyDecisions && (
-                        <button
-                          type="button"
-                          disabled={busyDecisionId === c.suggestion_id}
-                          onClick={() => void handleApplyCustomerAction(c)}
-                          className="px-2.5 py-1 rounded-[6px] bg-[#0F5132] text-white text-[11px] font-semibold disabled:opacity-50"
-                        >
-                          Log Action
-                        </button>
-                      )}
+                      <div className="inline-flex items-center gap-1">
+                        <AboutNumberTrigger
+                          compact
+                          onClick={() =>
+                            openAbout({
+                              figure_key: `customer_clv_${c.customer_key}`,
+                              figure_label: `${c.customer_name} — 12M Predicted CLV`,
+                              domain: 'pricing',
+                              branch_id: c.branch_id || branchId || '__consolidated__',
+                              point_value_text: fmtMinorKes(c.predicted_clv_minor),
+                              point_value_minor: c.predicted_clv_minor,
+                              unit: 'KES',
+                              data_provenance: {
+                                sources: ['sales', 'customer_invoices', 'loyalty_accounts'],
+                                sample_count: c.order_count,
+                                date_range: `${c.data_used.window_start}..${c.data_used.window_end}`,
+                                lineage_note: c.data_used.metrics_summary,
+                              },
+                              model_id: 'rfm_clv_churn_scorer',
+                              model_version: 'v1',
+                              baseline_model_id: 'historical_12m_spend_avg',
+                              calculation_date: toDate,
+                              training_window_start: c.data_used.window_start,
+                              training_window_end: c.data_used.window_end,
+                              validation_metrics: {
+                                churn_probability_bps: c.churn_probability_bps,
+                                rebooking_probability_bps: c.rebooking_probability_bps,
+                              },
+                              known_limitations: [
+                                'Confidence depends on repeat customer order count.',
+                              ],
+                              inputs: [
+                                { name: 'Orders', value_text: String(c.order_count), source: 'sales' },
+                                { name: 'Recency', value_text: `${c.recency_days} days`, source: 'sales' },
+                                { name: 'AOV', value_text: fmtMinorKes(c.avg_order_value_minor), source: 'sales' },
+                              ],
+                            })
+                          }
+                        />
+                        {canApplyDecisions && (
+                          <button
+                            type="button"
+                            disabled={busyDecisionId === c.suggestion_id}
+                            onClick={() => void handleApplyCustomerAction(c)}
+                            className="px-2.5 py-1 rounded-[6px] bg-[#0F5132] text-white text-[11px] font-semibold disabled:opacity-50"
+                          >
+                            Log Action
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -1438,6 +1636,7 @@ export const PricingCustomerAnalyticsPanel: React.FC<PricingCustomerAnalyticsPan
           </div>
         </div>
       )}
+      <AboutThisNumberDrawer {...drawerProps} />
     </div>
   );
 };

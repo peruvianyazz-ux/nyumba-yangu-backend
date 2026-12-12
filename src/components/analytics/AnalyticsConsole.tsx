@@ -21,6 +21,15 @@ import { AnalyticsWorkerClient } from '../../analytics/client.ts';
 import { analyticsApi } from '../../lib/analyticsApi.ts';
 import type { ComplianceStaffHeaders } from '../../lib/complianceApi.ts';
 import { PricingCustomerAnalyticsPanel } from './PricingCustomerAnalyticsPanel.tsx';
+import {
+  AboutNumberTrigger,
+  AboutThisNumberDrawer,
+} from '../modelGovernance/AboutThisNumberDrawer.tsx';
+import { useGovernedFigures } from '../modelGovernance/useGovernedFigures.ts';
+import type {
+  AboutThisNumberPayload,
+  UpsertFigureProvenanceInput,
+} from '../../shared/modelGovernance/types.ts';
 import type {
   AnalyticsApiKeyRecord,
   AnalyticsScope,
@@ -495,6 +504,123 @@ export const AnalyticsConsole: React.FC<AnalyticsConsoleProps> = ({
     return Array.from(s).sort();
   }, [cashRows, skuRows]);
 
+  const governedFigures = useMemo<UpsertFigureProvenanceInput[]>(() => {
+    const list: UpsertFigureProvenanceInput[] = [];
+    const branchScope = branchFilter.trim() || '__consolidated__';
+    if (summary) {
+      list.push({
+        branch_id: branchScope,
+        domain: 'forecast',
+        figure_key: 'analytics_net_cash_flow',
+        figure_label: 'Incremental Net Cash Flow',
+        point_value_text: fmtMinorKes(summary.net_cash_flow_minor),
+        point_value_minor: summary.net_cash_flow_minor,
+        unit: 'KES',
+        data_provenance: {
+          sources: ['daily_cash_summary', 'daily_sku_branch_summary'],
+          sample_count: cashRows.length,
+          date_range: `${fromDate}..${toDate}`,
+          completeness_bps: cashRows.length > 0 ? 10000 : 0,
+        },
+        model_id: 'incremental_cash_rollup',
+        model_version: 'v1',
+        baseline_model_id: 'moving_average_7d',
+        calculation_date: toDate,
+        training_window_start: fromDate,
+        training_window_end: toDate,
+        validation_metrics: { cash_rows: cashRows.length, transactions: summary.total_transactions },
+        known_limitations: ['Reflects posted POS/commerce receipts and GL cash summaries in window.'],
+        inputs: [
+          { name: 'Cash Inflow', value_text: fmtMinorKes(summary.total_cash_inflow_minor), source: 'daily_cash_summary' },
+          { name: 'Cash Outflow', value_text: fmtMinorKes(summary.total_cash_outflow_minor), source: 'daily_cash_summary' },
+          { name: 'Transactions', value_text: String(summary.total_transactions), source: 'daily_sku_branch_summary' },
+        ],
+      });
+    }
+    if (cashTrend) {
+      for (const b of cashTrend.forecast_band.slice(0, 3)) {
+        list.push({
+          branch_id: branchScope,
+          domain: 'forecast',
+          figure_key: `analytics_cash_band_${b.horizon}d`,
+          figure_label: `${b.horizon}-Day Net Cash Flow Forecast`,
+          point_value_text: fmtMinorKes(b.p50),
+          point_value_minor: b.p50,
+          unit: 'KES',
+          ci_lower_text: fmtMinorKes(b.p10),
+          ci_upper_text: fmtMinorKes(b.p90),
+          confidence_level_bps: 8000,
+          data_provenance: {
+            sources: ['daily_cash_summary', 'forecasts'],
+            sample_count: cashTrend.daily_series.length,
+            date_range: `${fromDate}..${toDate}`,
+          },
+          model_id: 'cash_trend_quantile_band',
+          model_version: 'v1',
+          baseline_model_id: 'moving_average_7d',
+          calculation_date: toDate,
+          training_window_start: fromDate,
+          training_window_end: toDate,
+          validation_metrics: { avg_daily_net_minor: cashTrend.avg_daily_net_minor },
+          known_limitations: ['Assumes short-horizon persistence of recent daily inflow/outflow variance.'],
+          inputs: [
+            { name: 'Horizon Days', value_text: `${b.horizon} days`, role: 'horizon' },
+            { name: 'Target Date', value_text: b.forecast_date, role: 'target_date' },
+            { name: 'Avg Daily Net', value_text: fmtMinorKes(cashTrend.avg_daily_net_minor), source: 'daily_cash_summary' },
+          ],
+        });
+      }
+    }
+    for (const s of (tsForecastSuite?.series_summaries || []).slice(0, 8)) {
+      list.push({
+        branch_id: s.branch_id || branchScope,
+        domain: 'forecast',
+        figure_key: `ts_forecast_${s.entity_type}_${s.entity_id}`,
+        figure_label: `${s.entity_label || s.entity_id} (${s.entity_type.toUpperCase()} Forecast)`,
+        point_value_text: `${(s.backtest_wape * 100).toFixed(1)}% WAPE`,
+        unit: 'bps',
+        data_provenance: {
+          sources: ['daily_sku_branch_summary', 'daily_category_summary', 'daily_cash_summary', 'forecast_calendar_rules'],
+          sample_count: s.history_days,
+          date_range: `${fromDate}..${toDate}`,
+        },
+        model_id: s.selected_model,
+        model_version: 'ts_worker_v1',
+        baseline_model_id: 'moving_average_7d',
+        calculation_date: toDate,
+        training_window_start: fromDate,
+        training_window_end: toDate,
+        validation_metrics: {
+          wape_bps: Math.round(s.backtest_wape * 10000),
+          mape_bps: Math.round(s.backtest_mape * 10000),
+          history_days: s.history_days,
+          stockout_days_corrected: s.stockout_days_corrected,
+        },
+        known_limitations: [
+          'Stockout days imputed from neighbor uncensored demand.',
+          'Auto-falls back to 7-day moving average when monthly backtest WAPE degrades.',
+        ],
+        inputs: [
+          { name: 'History Window', value_text: `${s.history_days} days`, source: 'daily_rollups' },
+          { name: 'Stockout Imputations', value_text: `${s.stockout_days_corrected} days`, role: 'cleaning' },
+          { name: 'Selected Model', value_text: s.selected_model, role: 'tournament_winner' },
+        ],
+      });
+    }
+    return list;
+  }, [summary, cashTrend, tsForecastSuite, branchFilter, cashRows.length, fromDate, toDate]);
+
+  const { openAbout, drawerProps } = useGovernedFigures(
+    {
+      sessionToken,
+      businessUid: effectiveTargetBusinessId || businessUid,
+      staffHeaders,
+      isReadOnlyRole,
+      onNotify,
+    },
+    governedFigures
+  );
+
   const filteredWorkerIntervals = useMemo(() => {
     const rows = tsForecastSuite?.forecasts || [];
     return rows.filter((r) => {
@@ -721,9 +847,46 @@ export const AnalyticsConsole: React.FC<AnalyticsConsoleProps> = ({
               </p>
             </div>
             <div className="rounded-[10px] border border-[#E2E8F0] bg-white p-4">
-              <p className="text-[11px] font-semibold uppercase tracking-wide text-[#64748B]">
-                Net Cash Flow
-              </p>
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-[#64748B]">
+                  Net Cash Flow
+                </p>
+                {summary && (
+                  <AboutNumberTrigger
+                    compact
+                    onClick={() =>
+                      openAbout({
+                        figure_key: 'analytics_net_cash_flow',
+                        figure_label: 'Incremental Net Cash Flow',
+                        domain: 'forecast',
+                        branch_id: branchFilter.trim() || '__consolidated__',
+                        point_value_text: fmtMinorKes(summary.net_cash_flow_minor),
+                        point_value_minor: summary.net_cash_flow_minor,
+                        unit: 'KES',
+                        data_provenance: {
+                          sources: ['daily_cash_summary', 'daily_sku_branch_summary'],
+                          sample_count: cashRows.length,
+                          date_range: `${fromDate}..${toDate}`,
+                        },
+                        model_id: 'incremental_cash_rollup',
+                        model_version: 'v1',
+                        baseline_model_id: 'moving_average_7d',
+                        calculation_date: toDate,
+                        training_window_start: fromDate,
+                        training_window_end: toDate,
+                        validation_metrics: { cash_rows: cashRows.length },
+                        known_limitations: [
+                          'Reflects posted POS/commerce receipts and GL cash summaries in selected range.',
+                        ],
+                        inputs: [
+                          { name: 'Total Inflow', value_text: fmtMinorKes(summary.total_cash_inflow_minor), source: 'daily_cash_summary' },
+                          { name: 'Total Outflow', value_text: fmtMinorKes(summary.total_cash_outflow_minor), source: 'daily_cash_summary' },
+                        ],
+                      })
+                    }
+                  />
+                )}
+              </div>
               <p
                 className={`mt-1 text-xl font-mono font-bold ${
                   (summary?.net_cash_flow_minor ?? 0) >= 0 ? 'text-[#0F5132]' : 'text-[#B91C1C]'
@@ -772,8 +935,44 @@ export const AnalyticsConsole: React.FC<AnalyticsConsoleProps> = ({
                         key={`${b.forecast_date}_${b.horizon}_${idx}`}
                         className="rounded-[6px] bg-white border border-[#A7F3D0] p-2.5"
                       >
-                        <div className="text-[10px] font-semibold text-[#475569]">
-                          {b.horizon}-Day ({b.forecast_date})
+                        <div className="flex items-center justify-between gap-1">
+                          <div className="text-[10px] font-semibold text-[#475569]">
+                            {b.horizon}-Day ({b.forecast_date})
+                          </div>
+                          <AboutNumberTrigger
+                            compact
+                            onClick={() =>
+                              openAbout({
+                                figure_key: `analytics_cash_band_${b.horizon}d`,
+                                figure_label: `${b.horizon}-Day Net Cash Flow Forecast (${b.forecast_date})`,
+                                domain: 'forecast',
+                                branch_id: branchFilter.trim() || '__consolidated__',
+                                point_value_text: fmtMinorKes(b.p50),
+                                point_value_minor: b.p50,
+                                unit: 'KES',
+                                ci_lower_text: fmtMinorKes(b.p10),
+                                ci_upper_text: fmtMinorKes(b.p90),
+                                confidence_level_bps: 8000,
+                                data_provenance: {
+                                  sources: ['daily_cash_summary', 'forecasts'],
+                                  sample_count: cashTrend.daily_series.length,
+                                  date_range: `${fromDate}..${toDate}`,
+                                },
+                                model_id: 'cash_trend_quantile_band',
+                                model_version: 'v1',
+                                baseline_model_id: 'moving_average_7d',
+                                calculation_date: toDate,
+                                training_window_start: fromDate,
+                                training_window_end: toDate,
+                                validation_metrics: { avg_daily_net_minor: cashTrend.avg_daily_net_minor },
+                                known_limitations: ['Assumes short-horizon persistence of daily inflow/outflow variance.'],
+                                inputs: [
+                                  { name: 'Horizon', value_text: `${b.horizon} days`, role: 'horizon' },
+                                  { name: 'Avg Daily Net', value_text: fmtMinorKes(cashTrend.avg_daily_net_minor), source: 'daily_cash_summary' },
+                                ],
+                              })
+                            }
+                          />
                         </div>
                         <div className="text-xs font-mono font-bold text-[#0F5132] mt-0.5">
                           p50: {fmtMinorKes(b.p50)}
@@ -996,7 +1195,8 @@ export const AnalyticsConsole: React.FC<AnalyticsConsoleProps> = ({
                         <th className="py-2 pr-3 font-semibold">Model</th>
                         <th className="py-2 pr-3 font-semibold text-right">p10 (Low)</th>
                         <th className="py-2 pr-3 font-semibold text-right">p50 (Median)</th>
-                        <th className="py-2 font-semibold text-right">p90 (High)</th>
+                        <th className="py-2 pr-3 font-semibold text-right">p90 (High)</th>
+                        <th className="py-2 font-semibold text-right">Explain</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1026,14 +1226,55 @@ export const AnalyticsConsole: React.FC<AnalyticsConsoleProps> = ({
                           <td className="py-2 pr-3 text-right font-mono font-bold text-[#0F5132]">
                             {row.is_monetary ? fmtMinorKes(row.p50) : `${row.p50} u`}
                           </td>
-                          <td className="py-2 text-right font-mono text-[#0F172A]">
+                          <td className="py-2 pr-3 text-right font-mono text-[#0F172A]">
                             {row.is_monetary ? fmtMinorKes(row.p90) : `${row.p90} u`}
+                          </td>
+                          <td className="py-2 text-right">
+                            <AboutNumberTrigger
+                              compact
+                              onClick={() => {
+                                const fmtV = (v: number) => (row.is_monetary ? fmtMinorKes(v) : `${v} units`);
+                                const payload: AboutThisNumberPayload = {
+                                  figure_key: `ts_interval_${row.entity_type}_${row.entity_id}_${row.period_key}`,
+                                  figure_label: `${row.entity_label || row.entity_id} Forecast (${row.period_key})`,
+                                  domain: 'forecast',
+                                  branch_id: row.branch_id || '__consolidated__',
+                                  point_value_text: fmtV(row.p50),
+                                  point_value_minor: row.is_monetary ? Math.round(row.p50) : null,
+                                  unit: row.is_monetary ? 'KES' : 'units',
+                                  ci_lower_text: fmtV(row.p10),
+                                  ci_upper_text: fmtV(row.p90),
+                                  confidence_level_bps: 8000,
+                                  data_provenance: {
+                                    sources: ['daily_sku_branch_summary', 'daily_category_summary', 'daily_cash_summary', 'forecast_calendar_rules'],
+                                    date_range: `${fromDate}..${toDate}`,
+                                  },
+                                  model_id: row.selected_model,
+                                  model_version: 'ts_worker_v1',
+                                  baseline_model_id: 'moving_average_7d',
+                                  calculation_date: toDate,
+                                  training_window_start: fromDate,
+                                  training_window_end: toDate,
+                                  validation_metrics: { granularity: row.granularity },
+                                  known_limitations: [
+                                    'Stockout days corrected before smoothing.',
+                                    'Falls back to 7-day moving average if monthly backtest degrades.',
+                                  ],
+                                  inputs: [
+                                    { name: 'Entity', value_text: `${row.entity_type}:${row.entity_id}`, role: 'target' },
+                                    { name: 'Period', value_text: `${row.period_key} (${row.granularity})`, role: 'horizon' },
+                                    { name: 'Selected Model', value_text: row.selected_model, role: 'model' },
+                                  ],
+                                };
+                                openAbout(payload);
+                              }}
+                            />
                           </td>
                         </tr>
                       ))}
                       {filteredWorkerIntervals.length === 0 && (
                         <tr>
-                          <td colSpan={7} className="py-6 text-center text-[#64748B]">
+                          <td colSpan={8} className="py-6 text-center text-[#64748B]">
                             No {granularityFilter}-level prediction intervals generated for this filter.
                           </td>
                         </tr>
@@ -1054,7 +1295,8 @@ export const AnalyticsConsole: React.FC<AnalyticsConsoleProps> = ({
                       <th className="py-2 pr-3 font-semibold text-right">WAPE</th>
                       <th className="py-2 pr-3 font-semibold text-right">p10</th>
                       <th className="py-2 pr-3 font-semibold text-right">p50</th>
-                      <th className="py-2 font-semibold text-right">p90</th>
+                      <th className="py-2 pr-3 font-semibold text-right">p90</th>
+                      <th className="py-2 font-semibold text-right">Explain</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1086,15 +1328,58 @@ export const AnalyticsConsole: React.FC<AnalyticsConsoleProps> = ({
                           <td className="py-2 pr-3 text-right font-mono font-bold text-[#0F5132]">
                             {isUnit ? `${f.p50} u` : fmtMinorKes(f.p50)}
                           </td>
-                          <td className="py-2 text-right font-mono text-[#0F172A]">
+                          <td className="py-2 pr-3 text-right font-mono text-[#0F172A]">
                             {isUnit ? `${f.p90} u` : fmtMinorKes(f.p90)}
+                          </td>
+                          <td className="py-2 text-right">
+                            <AboutNumberTrigger
+                              compact
+                              onClick={() => {
+                                const fmtV = (v: number) => (isUnit ? `${v} units` : fmtMinorKes(v));
+                                const payload: AboutThisNumberPayload = {
+                                  figure_key: `d1_forecast_${f.entity_type}_${f.entity_id}_${f.forecast_date}`,
+                                  figure_label: `${f.entity_id} Cloud Forecast (${f.forecast_date})`,
+                                  domain: 'forecast',
+                                  branch_id: f.branch_id || '__consolidated__',
+                                  point_value_text: fmtV(f.p50),
+                                  point_value_minor: isUnit ? null : Math.round(f.p50),
+                                  unit: isUnit ? 'units' : 'KES',
+                                  ci_lower_text: fmtV(f.p10),
+                                  ci_upper_text: fmtV(f.p90),
+                                  confidence_level_bps: 8000,
+                                  data_provenance: {
+                                    sources: ['forecasts', 'daily_sku_branch_summary', 'daily_cash_summary'],
+                                    date_range: `${fromDate}..${toDate}`,
+                                  },
+                                  model_id: f.selected_model || f.model_id || 'sarima_champion',
+                                  model_version: f.model_id || 'persisted_d1_v1',
+                                  baseline_model_id: 'moving_average_7d',
+                                  calculation_date: f.forecast_date || toDate,
+                                  training_window_start: fromDate,
+                                  training_window_end: toDate,
+                                  validation_metrics: {
+                                    wape_bps: f.backtest_wape != null ? Math.round(Number(f.backtest_wape) * 10000) : null,
+                                    horizon_days: f.horizon,
+                                  },
+                                  known_limitations: [
+                                    'Persisted forecast from scheduled Python/TS cloud runner; subject to monthly automated backtest checks.',
+                                  ],
+                                  inputs: [
+                                    { name: 'Entity', value_text: `${f.entity_type}:${f.entity_id}`, role: 'target' },
+                                    { name: 'Horizon', value_text: `${f.horizon}d (${f.forecast_date})`, role: 'horizon' },
+                                    { name: 'Champion Model', value_text: f.selected_model || f.model_id, role: 'model' },
+                                  ],
+                                };
+                                openAbout(payload);
+                              }}
+                            />
                           </td>
                         </tr>
                       );
                     })}
                     {filteredPersistedIntervals.length === 0 && (
                       <tr>
-                        <td colSpan={8} className="py-6 text-center text-[#64748B]">
+                        <td colSpan={9} className="py-6 text-center text-[#64748B]">
                           No persisted cloud forecasts found for this granularity/dimension.
                         </td>
                       </tr>
@@ -1689,6 +1974,7 @@ export const AnalyticsConsole: React.FC<AnalyticsConsoleProps> = ({
           )}
         </div>
       )}
+      <AboutThisNumberDrawer {...drawerProps} />
     </div>
   );
 };

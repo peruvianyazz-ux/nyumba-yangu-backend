@@ -55,6 +55,15 @@ import type {
   FraudThresholdPolicy,
 } from '../../shared/fraud/types.ts';
 import type { VendorSale } from '../../shared/types.ts';
+import {
+  AboutNumberTrigger,
+  AboutThisNumberDrawer,
+} from '../modelGovernance/AboutThisNumberDrawer.tsx';
+import { useGovernedFigures } from '../modelGovernance/useGovernedFigures.ts';
+import type {
+  AboutThisNumberPayload,
+  UpsertFigureProvenanceInput,
+} from '../../shared/modelGovernance/types.ts';
 
 interface FraudAnomalyConsoleProps {
   sessionToken?: string | null;
@@ -588,6 +597,119 @@ export const FraudAnomalyConsole: React.FC<FraudAnomalyConsoleProps> = ({
     });
   }, [alerts, detectorFilter, severityFilter, statusFilter]);
 
+  const calcDate = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  const windowStart = useMemo(
+    () => new Date(Date.now() - lookbackDays * 86_400_000).toISOString().slice(0, 10),
+    [lookbackDays]
+  );
+
+  const governedFigures = useMemo<UpsertFigureProvenanceInput[]>(() => {
+    const sources = ['sales', 'pos_audit_events', 'pos_shifts', 'stock_adjustments', 'supplier_invoices', 'erp_journals'];
+    const limitations = [
+      `Evaluated across ${lookbackDays}-day lookback window; statistical z-score detectors calibrate as history grows.`,
+      unverifiedCount > 0
+        ? `${unverifiedCount} fraud detector threshold(s) remain NEEDS_VERIFICATION.`
+        : 'All fraud detector thresholds verified.',
+    ];
+    const items: UpsertFigureProvenanceInput[] = [
+      {
+        figure_key: `fraud_open_alerts_${branchFilter}`,
+        figure_label: 'Open Fraud & Anomaly Alerts',
+        domain: 'fraud',
+        branch_id: branchFilter || '__consolidated__',
+        point_value_text: `${countsByStatus.open} open alerts`,
+        unit: 'count',
+        data_provenance: { sources, lookback_days: lookbackDays },
+        model_id: 'fraud_statistical_detectors_v1',
+        model_version: 'fraud_detectors_v1',
+        baseline_model_id: 'static_threshold_alert_baseline',
+        calculation_date: calcDate,
+        training_window_start: windowStart,
+        training_window_end: calcDate,
+        validation_metrics: {
+          confirmed: countsByStatus.confirmed,
+          reviewed: countsByStatus.reviewed,
+          dismissed: countsByStatus.dismissed,
+        },
+        known_limitations: limitations,
+        inputs: [
+          { name: 'Lookback Window', value_text: `${lookbackDays} days`, role: 'window' },
+          { name: 'Branch Scope', value_text: branchFilter, role: 'scope' },
+        ],
+      },
+      {
+        figure_key: `fraud_open_exposure_${branchFilter}`,
+        figure_label: 'Open Fraud Exposure at Risk',
+        domain: 'fraud',
+        branch_id: branchFilter || '__consolidated__',
+        point_value_text: fmtKesMinor(openExposureMinor),
+        point_value_minor: openExposureMinor,
+        unit: 'KES',
+        data_provenance: { sources, lookback_days: lookbackDays },
+        model_id: 'fraud_statistical_detectors_v1',
+        model_version: 'fraud_detectors_v1',
+        baseline_model_id: 'static_threshold_alert_baseline',
+        calculation_date: calcDate,
+        training_window_start: windowStart,
+        training_window_end: calcDate,
+        validation_metrics: { open_alerts: countsByStatus.open },
+        known_limitations: limitations,
+        inputs: [
+          { name: 'Open Alerts', value_text: String(countsByStatus.open), role: 'count' },
+        ],
+      },
+    ];
+    if (selectedAlert) {
+      items.push({
+        figure_key: `fraud_alert_score_${selectedAlert.id}`,
+        figure_label: `${selectedAlert.title} (Risk Score)`,
+        domain: 'fraud',
+        branch_id: selectedAlert.branch_id || '__consolidated__',
+        point_value_text: `${selectedAlert.risk_score}/100 (${selectedAlert.severity})`,
+        point_value_minor: selectedAlert.exposure_minor,
+        unit: 'score_100',
+        data_provenance: {
+          sources: [selectedAlert.detector_key, 'fraud_evidence'],
+          window: `${selectedAlert.window_start}..${selectedAlert.window_end}`,
+        },
+        model_id: selectedAlert.detector_key,
+        model_version: 'fraud_detectors_v1',
+        baseline_model_id: 'static_threshold_alert_baseline',
+        calculation_date: selectedAlert.detected_at.slice(0, 10),
+        training_window_start: selectedAlert.window_start,
+        training_window_end: selectedAlert.window_end,
+        validation_metrics: {
+          observed_metric: selectedAlert.metric_value,
+          threshold_value: selectedAlert.threshold_value,
+          evidence_count: selectedAlert.evidence_count,
+        },
+        known_limitations: limitations,
+        inputs: [
+          { name: 'Subject', value_text: selectedAlert.subject_label, role: 'subject' },
+          { name: 'Observed vs Threshold', value_text: `${selectedAlert.metric_value} vs ${selectedAlert.threshold_value}`, role: 'signal' },
+          { name: 'Financial Exposure', value_text: fmtKesMinor(selectedAlert.exposure_minor), role: 'exposure' },
+        ],
+      });
+    }
+    return items;
+  }, [branchFilter, calcDate, countsByStatus, lookbackDays, openExposureMinor, selectedAlert, unverifiedCount, windowStart]);
+
+  const normalizedStaffHeaders = useMemo(
+    () =>
+      staffHeaders
+        ? {
+            staffId: staffHeaders.staffId ?? undefined,
+            staffRole: staffHeaders.staffRole ?? undefined,
+          }
+        : undefined,
+    [staffHeaders]
+  );
+
+  const { openAbout, drawerProps } = useGovernedFigures(
+    { sessionToken, businessUid, staffHeaders: normalizedStaffHeaders, isReadOnlyRole, onNotify },
+    governedFigures
+  );
+
   return (
     <div className="space-y-4">
       {/* Header Toolbar */}
@@ -657,14 +779,32 @@ export const FraudAnomalyConsole: React.FC<FraudAnomalyConsoleProps> = ({
         {/* KPI Cards */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 pt-1">
           <div className="rounded-lg border border-slate-200 p-3">
-            <p className="text-[11px] text-slate-500 font-semibold">Open Alerts</p>
+            <div className="flex items-center justify-between gap-1">
+              <p className="text-[11px] text-slate-500 font-semibold">Open Alerts</p>
+              <AboutNumberTrigger
+                compact
+                onClick={() => {
+                  const fig = governedFigures.find((g) => g.figure_key === `fraud_open_alerts_${branchFilter}`);
+                  if (fig) openAbout(fig as AboutThisNumberPayload);
+                }}
+              />
+            </div>
             <p className="text-xl font-mono font-bold text-red-700 tabular-nums mt-0.5">
               {countsByStatus.open}
             </p>
             <p className="text-[11px] text-slate-500">Ranked by risk score &amp; exposure</p>
           </div>
           <div className="rounded-lg border border-slate-200 p-3">
-            <p className="text-[11px] text-slate-500 font-semibold">Open Exposure at Risk</p>
+            <div className="flex items-center justify-between gap-1">
+              <p className="text-[11px] text-slate-500 font-semibold">Open Exposure at Risk</p>
+              <AboutNumberTrigger
+                compact
+                onClick={() => {
+                  const fig = governedFigures.find((g) => g.figure_key === `fraud_open_exposure_${branchFilter}`);
+                  if (fig) openAbout(fig as AboutThisNumberPayload);
+                }}
+              />
+            </div>
             <p className="text-xl font-mono font-bold text-slate-900 tabular-nums mt-0.5">
               {fmtKesMinor(openExposureMinor)}
             </p>
@@ -914,6 +1054,13 @@ export const FraudAnomalyConsole: React.FC<FraudAnomalyConsoleProps> = ({
                   </div>
 
                   <div className="flex items-center gap-1.5">
+                    <AboutNumberTrigger
+                      compact
+                      onClick={() => {
+                        const fig = governedFigures.find((g) => g.figure_key === `fraud_alert_score_${selectedAlert.id}`);
+                        if (fig) openAbout(fig as AboutThisNumberPayload);
+                      }}
+                    />
                     <button
                       type="button"
                       disabled={exporting}
@@ -1273,6 +1420,7 @@ export const FraudAnomalyConsole: React.FC<FraudAnomalyConsoleProps> = ({
           </form>
         </div>
       )}
+      <AboutThisNumberDrawer {...drawerProps} />
     </div>
   );
 };

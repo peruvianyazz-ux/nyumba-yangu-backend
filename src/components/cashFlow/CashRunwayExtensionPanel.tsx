@@ -34,6 +34,15 @@ import type {
   CashFlowRuleRecord,
   CashFlowSnapshotRecord,
 } from '../../shared/cashFlow/types.ts';
+import {
+  AboutNumberTrigger,
+  AboutThisNumberDrawer,
+} from '../modelGovernance/AboutThisNumberDrawer.tsx';
+import { useGovernedFigures } from '../modelGovernance/useGovernedFigures.ts';
+import type {
+  AboutThisNumberPayload,
+  UpsertFigureProvenanceInput,
+} from '../../shared/modelGovernance/types.ts';
 
 interface CashRunwayExtensionPanelProps {
   sessionToken?: string | null;
@@ -275,6 +284,105 @@ export const CashRunwayExtensionPanel: React.FC<CashRunwayExtensionPanelProps> =
     void loadInitialState(branchScope);
   }, [branchScope, businessUid, loadInitialState]);
 
+  const governedFigures = useMemo<UpsertFigureProvenanceInput[]>(() => {
+    if (!forecast) return [];
+    const h90Snap =
+      forecast.horizons?.find((h) => h.horizon_days === 90) ||
+      forecast.horizons?.[forecast.horizons.length - 1];
+    const calcDate = forecast.as_of_date || new Date().toISOString().slice(0, 10);
+    const sources = [
+      'erp_journals',
+      'customer_invoices',
+      'supplier_bills',
+      'cash_flow_commitments',
+      'cash_flow_rules',
+    ];
+    const limitations = [
+      `Monte Carlo simulation across ${forecast.simulation_trials} trials using AR collection ageing priors.`,
+      policy?.has_unverified_rules
+        ? 'Effective-dated cash-flow policy includes NEEDS_VERIFICATION defaults.'
+        : 'Cash-flow threshold rules verified.',
+    ];
+
+    return [
+      {
+        figure_key: `cf_shortfall_prob_${branchScope}`,
+        figure_label: 'Cash Shortfall Probability (30d / 60d / 90d)',
+        domain: 'cash_flow',
+        branch_id: branchScope || '__consolidated__',
+        point_value_text: `30d ${fmtBpsPct(forecast.shortfall_prob_30d_bps)} · 60d ${fmtBpsPct(forecast.shortfall_prob_60d_bps)} · 90d ${fmtBpsPct(forecast.shortfall_prob_90d_bps)}`,
+        unit: 'bps',
+        data_provenance: { sources, as_of_date: calcDate },
+        model_id: 'cashflow_mc_ar_ageing_v1',
+        model_version: 'cashflow_mc_v1',
+        baseline_model_id: 'linear_net_burn_runway_v1',
+        calculation_date: calcDate,
+        training_window_start: calcDate,
+        training_window_end: calcDate,
+        validation_metrics: { simulation_trials: forecast.simulation_trials },
+        known_limitations: limitations,
+        inputs: [
+          { name: 'Starting Cash', value_text: fmtMinorCurrency(forecast.starting_cash_minor, currency), role: 'initial_cash' },
+          { name: '30d Shortfall Prob', value_text: fmtBpsPct(forecast.shortfall_prob_30d_bps), role: 'horizon_30d' },
+          { name: '90d Shortfall Prob', value_text: fmtBpsPct(forecast.shortfall_prob_90d_bps), role: 'horizon_90d' },
+        ],
+      },
+      {
+        figure_key: `cf_recommended_reserve_${branchScope}`,
+        figure_label: 'Recommended Minimum Cash Reserve',
+        domain: 'cash_flow',
+        branch_id: branchScope || '__consolidated__',
+        point_value_text: fmtMinorCurrency(forecast.recommended_min_reserve_minor, currency),
+        point_value_minor: forecast.recommended_min_reserve_minor,
+        unit: currency,
+        data_provenance: { sources, as_of_date: calcDate },
+        model_id: 'cashflow_mc_ar_ageing_v1',
+        model_version: 'cashflow_mc_v1',
+        baseline_model_id: 'linear_net_burn_runway_v1',
+        calculation_date: calcDate,
+        training_window_start: calcDate,
+        training_window_end: calcDate,
+        validation_metrics: { reserve_gap_minor: forecast.reserve_gap_minor },
+        known_limitations: limitations,
+        inputs: [
+          { name: 'Starting Cash', value_text: fmtMinorCurrency(forecast.starting_cash_minor, currency), role: 'actual' },
+          { name: 'Reserve Gap', value_text: fmtMinorCurrency(forecast.reserve_gap_minor, currency), role: 'gap' },
+        ],
+      },
+      {
+        figure_key: `cf_closing_cash_90d_${branchScope}`,
+        figure_label: '90-Day Closing Cash Projection',
+        domain: 'cash_flow',
+        branch_id: branchScope || '__consolidated__',
+        point_value_text: fmtMinorCurrency(h90Snap?.base_closing_cash_minor ?? 0, currency),
+        point_value_minor: h90Snap?.base_closing_cash_minor ?? 0,
+        unit: currency,
+        ci_lower_text: fmtMinorCurrency(h90Snap?.worst_closing_cash_minor ?? 0, currency),
+        ci_upper_text: fmtMinorCurrency(h90Snap?.best_closing_cash_minor ?? 0, currency),
+        confidence_level_bps: 8000,
+        data_provenance: { sources, as_of_date: calcDate },
+        model_id: 'cashflow_mc_ar_ageing_v1',
+        model_version: 'cashflow_mc_v1',
+        baseline_model_id: 'linear_net_burn_runway_v1',
+        calculation_date: calcDate,
+        training_window_start: calcDate,
+        training_window_end: calcDate,
+        validation_metrics: { simulation_trials: forecast.simulation_trials },
+        known_limitations: limitations,
+        inputs: [
+          { name: 'Starting Cash', value_text: fmtMinorCurrency(forecast.starting_cash_minor, currency), role: 'initial_cash' },
+          { name: 'Best Case', value_text: fmtMinorCurrency(h90Snap?.best_closing_cash_minor ?? 0, currency), role: 'upper_case' },
+          { name: 'Worst Case', value_text: fmtMinorCurrency(h90Snap?.worst_closing_cash_minor ?? 0, currency), role: 'lower_case' },
+        ],
+      },
+    ];
+  }, [branchScope, currency, forecast, policy]);
+
+  const { openAbout, drawerProps } = useGovernedFigures(
+    { sessionToken, businessUid, isReadOnlyRole, onNotify },
+    governedFigures
+  );
+
   const handleCreateCommitment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!sessionToken || isReadOnlyRole) return;
@@ -491,9 +599,18 @@ export const CashRunwayExtensionPanel: React.FC<CashRunwayExtensionPanelProps> =
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
             {/* Shortfall Probabilities 30 / 60 / 90d */}
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-1">
                 <span className="font-semibold text-slate-700">Shortfall Probability</span>
-                <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
+                <div className="flex items-center gap-1">
+                  <AboutNumberTrigger
+                    compact
+                    onClick={() => {
+                      const fig = governedFigures.find((g) => g.figure_key === `cf_shortfall_prob_${branchScope}`);
+                      if (fig) openAbout(fig as AboutThisNumberPayload);
+                    }}
+                  />
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
+                </div>
               </div>
               <div className="grid grid-cols-3 gap-1.5 text-center tabular-nums">
                 {(
@@ -516,9 +633,45 @@ export const CashRunwayExtensionPanel: React.FC<CashRunwayExtensionPanelProps> =
 
             {/* Estimated Shortage Date */}
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-1.5">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-1">
                 <span className="font-semibold text-slate-700">Estimated Shortage Date</span>
-                <CalendarClock className="w-3.5 h-3.5 text-slate-500" />
+                <div className="flex items-center gap-1">
+                  <AboutNumberTrigger
+                    compact
+                    onClick={() =>
+                      openAbout({
+                        figure_key: `cf_shortage_date_${branchScope}`,
+                        figure_label: 'Estimated Cash Shortage Date',
+                        domain: 'cash_flow',
+                        branch_id: branchScope || '__consolidated__',
+                        point_value_text:
+                          forecast.estimated_shortage_date_base ||
+                          forecast.estimated_shortage_date_expected ||
+                          'None in 90d',
+                        unit: 'date',
+                        ci_lower_text: forecast.estimated_shortage_date_worst || 'None',
+                        ci_upper_text: 'No shortage in 90d',
+                        data_provenance: {
+                          sources: ['erp_journals', 'cash_flow_commitments'],
+                          as_of_date: forecast.as_of_date,
+                        },
+                        model_id: 'cashflow_mc_ar_ageing_v1',
+                        model_version: 'cashflow_mc_v1',
+                        baseline_model_id: 'linear_net_burn_runway_v1',
+                        calculation_date: forecast.as_of_date,
+                        training_window_start: forecast.as_of_date,
+                        training_window_end: forecast.as_of_date,
+                        validation_metrics: { simulation_trials: forecast.simulation_trials },
+                        known_limitations: ['First date projected cash dips below minimum threshold floor.'],
+                        inputs: [
+                          { name: 'Base Shortage Date', value_text: forecast.estimated_shortage_date_base || 'None in 90d', role: 'base' },
+                          { name: 'Worst Case Date', value_text: forecast.estimated_shortage_date_worst || 'None', role: 'worst_case' },
+                        ],
+                      })
+                    }
+                  />
+                  <CalendarClock className="w-3.5 h-3.5 text-slate-500" />
+                </div>
               </div>
               <p className="font-mono font-bold text-sm text-slate-900">
                 {forecast.estimated_shortage_date_base ||
@@ -535,9 +688,18 @@ export const CashRunwayExtensionPanel: React.FC<CashRunwayExtensionPanelProps> =
 
             {/* Recommended Minimum Cash Reserve */}
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-1">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-1">
                 <span className="font-semibold text-slate-700">Recommended Min Reserve</span>
-                <ShieldCheck className="w-3.5 h-3.5 text-emerald-700" />
+                <div className="flex items-center gap-1">
+                  <AboutNumberTrigger
+                    compact
+                    onClick={() => {
+                      const fig = governedFigures.find((g) => g.figure_key === `cf_recommended_reserve_${branchScope}`);
+                      if (fig) openAbout(fig as AboutThisNumberPayload);
+                    }}
+                  />
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-700" />
+                </div>
               </div>
               <p className="font-mono font-bold text-sm text-slate-900 tabular-nums">
                 {fmtMinorCurrency(forecast.recommended_min_reserve_minor, currency)}
@@ -555,11 +717,15 @@ export const CashRunwayExtensionPanel: React.FC<CashRunwayExtensionPanelProps> =
 
             {/* 90-Day Scenario Envelope */}
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-1 tabular-nums">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-1">
                 <span className="font-semibold text-slate-700">90-Day Closing Cash</span>
-                <span className="text-[10px] text-slate-500">
-                  {forecast.simulation_trials} trials
-                </span>
+                <AboutNumberTrigger
+                  compact
+                  onClick={() => {
+                    const fig = governedFigures.find((g) => g.figure_key === `cf_closing_cash_90d_${branchScope}`);
+                    if (fig) openAbout(fig as AboutThisNumberPayload);
+                  }}
+                />
               </div>
               <p className="font-mono font-bold text-sm text-slate-900">
                 Base: {fmtMinorCurrency(h90?.base_closing_cash_minor ?? 0, currency)}
@@ -1073,6 +1239,7 @@ export const CashRunwayExtensionPanel: React.FC<CashRunwayExtensionPanelProps> =
           )}
         </>
       )}
+      <AboutThisNumberDrawer {...drawerProps} />
     </div>
   );
 };
