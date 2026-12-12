@@ -46,6 +46,7 @@ import type { ComplianceStaffHeaders } from '../lib/complianceApi.ts';
 import { TreasuryFxConsole } from './treasuryFx/TreasuryFxConsole.tsx';
 import { CashRunwayExtensionPanel } from './cashFlow/CashRunwayExtensionPanel.tsx';
 import { RiskEngineConsole } from './risk/RiskEngineConsole.tsx';
+import { SimulationLabConsole } from './simulationLab/SimulationLabConsole.tsx';
 import { WarehouseOperationsConsole } from './warehouse/WarehouseOperationsConsole.tsx';
 import { FranchiseConsole } from './franchise/FranchiseConsole.tsx';
 import { DocumentVaultConsole } from './vault/DocumentVaultConsole.tsx';
@@ -187,6 +188,7 @@ type ErpWorkspaceTab =
   | 'budgets_capital'
   | 'analytics'
   | 'risk_engine'
+  | 'simulation_lab'
   | 'projects'
   | 'cost_accounting'
   | 'franchise'
@@ -496,6 +498,13 @@ const WORKSPACE_TABS: ReadonlyArray<{
     shortLabel: 'Risk Engine',
     category: 'planning',
     description: 'PD×LGD×EAD credit loss, CaR, solvency, RaR, supplier HHI, FX, VaR/CVaR & editable stress tests',
+  },
+  {
+    id: 'simulation_lab',
+    label: 'Simulation Lab & Digital Twin',
+    shortLabel: 'Simulation Lab',
+    category: 'planning',
+    description: 'Seeded Monte Carlo (5,000 runs), What-If lab & configurable 7-pillar Business Digital Twin',
   },
   {
     id: 'projects',
@@ -2012,6 +2021,16 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
           isReadOnlyRole={isReadOnlyRole}
           onNotify={onNotify}
           onRefreshErp={() => void loadErp(true)}
+        />
+      )}
+
+      {workspaceTab === 'simulation_lab' && (
+        <SimulationLabConsole
+          sessionToken={sessionToken}
+          businessUid={businessUid}
+          shopName={shopName}
+          isReadOnlyRole={isReadOnlyRole}
+          onNotify={onNotify}
         />
       )}
 
